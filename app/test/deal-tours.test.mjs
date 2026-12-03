@@ -168,3 +168,61 @@ test('current frame invalidation retires the workspace and ignores subsequent fr
   dom.window.dispatchEvent(new dom.window.MessageEvent('message',{origin:'https://fixture.test',source,data:{type:'deal-tour-opened',id:tour,generation}}));
   assert.equal(root.querySelector('iframe'),null); panel.dispose();
 });
+
+
+test('the Engine tour planner requires stops and shows their visiting order after a reload', { timeout: 5000 }, async (t) => {
+  const planner = await uiBundle(path => readFile(new URL('../' + path, import.meta.url), 'utf8'), 'src/ui/deal-tour-plans.ts');
+  const { mountDealTourPlans } = await import('data:text/javascript;base64,' + planner.toString('base64'));
+  const dom = new JSDOM('<div id="view"></div>');
+  t.mock.method(globalThis, 'fetch', () => { throw Error('unexpected network'); });
+  t.mock.property(globalThis, 'document', dom.window.document);
+  const root = document.querySelector('#view');
+  const path = `/api/engine/deals/${deal}/tours`;
+  const summary = { id: tour, planned_on: '2026-12-01', planned_start_time: null };
+  const detail = {
+    ...summary, deal_id: deal, revision: 1, notes: null, completed_activity_id: null, cancelled_at: null,
+  };
+  const stops = [
+    { property_id: deal, position: 1, planned_start_time: null, name: null, address: '2 Example Way' },
+    { property_id: other, position: 2, planned_start_time: null, name: 'Example Clinic', address: '1 Example Way' },
+  ];
+  let reply = { ...detail, properties: stops };
+  const panel = mountDealTourPlans(root, {
+    dealId: deal,
+    tourSaved() { assert.fail('a read must not save the tour'); },
+    async request(url) {
+      if (url === path) return Response.json({ tours: [summary], past_tours: [] });
+      assert.equal(url, `${path}/${tour}`);
+      return Response.json(reply);
+    },
+  });
+  t.after(() => {
+    panel.dispose();
+    dom.window.close();
+  });
+
+  function when(selector) {
+    const found = root.querySelector(selector);
+    if (found) return Promise.resolve(found);
+    return new Promise((resolve) => {
+      const observer = new dom.window.MutationObserver(() => {
+        const node = root.querySelector(selector);
+        if (!node) return;
+        observer.disconnect();
+        resolve(node);
+      });
+      t.after(() => observer.disconnect());
+      observer.observe(root, { childList: true, subtree: true });
+    });
+  }
+
+  const planned = await when('details');
+  planned.open = true;
+  const reload = await when('details button');
+  assert.match(planned.textContent, /Could not load the tour/);
+  assert.equal(reload.textContent, 'Reload tour');
+  reply = { ...detail, stops };
+  reload.click();
+  const list = await when('[aria-label="Tour stops"]');
+  assert.deepEqual([...list.children].map(stop => stop.textContent), ['2 Example Way', 'Example Clinic, 1 Example Way']);
+});

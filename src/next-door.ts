@@ -1,10 +1,11 @@
 import type { Context } from "hono";
 import { createMiddleware } from "hono/factory";
-import type { Transaction } from "kysely";
+import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import { Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { failureKind, sqlState } from "./failure.ts";
+import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { type NextSave, runNextSave, type Stamp } from "./next-save.ts";
 import { SaveRefusal, type WriterEnv } from "./save.ts";
@@ -55,15 +56,22 @@ export async function answerNextSave<Request extends JsonObject>(
 		};
 		const run = () =>
 			runNextSave(writer.connectionString, save, (tx) => change(tx, request));
-		const result = await run().catch((error: unknown) => {
+		const result = await run().catch(async (error: unknown) => {
 			const state = sqlState(error);
-			// A merge can contend with the next step's owner lock. Retry with the same receipt key.
 			if (
-				verb === "doc-confirmation" &&
-				(state === "40P01" || state === "40001")
+				verb !== "doc-confirmation" ||
+				(state !== "40P01" && state !== "40001")
 			)
-				return run();
-			throw error;
+				throw error;
+			const { user } = save.stamp;
+			if (state === "40P01" && user !== undefined) {
+				// Let a merge release the step owner's row before the retry locks the target again.
+				await nextTransaction(writer.connectionString, "save", async (tx) => {
+					await sql`select from party p join app_user u on u.id = p.id
+						where u.slug = ${user} for key share of p`.execute(tx);
+				});
+			}
+			return run();
 		});
 		const outcome = typeof status === "function" ? status(result) : status;
 		if (outcome instanceof Refusal) return refused(outcome);

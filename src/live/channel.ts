@@ -13,6 +13,7 @@ import {
 	type NoticeInput,
 	nextAlarmAt,
 	publishNotices,
+	type ReplyDue,
 	runAlarm,
 	scheduleDue,
 	tabTags,
@@ -37,7 +38,7 @@ export function isWebSocketUpgrade(request: Request) {
 	return request.headers.get("Upgrade")?.toLowerCase() === "websocket";
 }
 
-type LiveChannelEnv = { LIVE_DOOR: Pick<LiveDoor, "due"> };
+type LiveChannelEnv = { LIVE_DOOR: Pick<LiveDoor, "due" | "dueReplies"> };
 type ChannelSocket = Pick<
 	WebSocket,
 	"close" | "readyState" | "deserializeAttachment" | "serializeAttachment"
@@ -80,6 +81,7 @@ const macWorkReadinessMessage = z.strictObject({
 });
 
 const noticeBatch = z.object({
+	replyDueAt: z.int().nonnegative().optional(),
 	notices: z.array(
 		z.object({
 			topic: z.string().min(1),
@@ -96,6 +98,19 @@ const noticeBatch = z.object({
 });
 
 type RevokedSessions = Record<string, number>;
+
+function scheduleReply(state: ChannelState, readyAt: number) {
+	const pending = state.due.reply_delivery;
+	if (pending && pending.dueAt <= readyAt) return;
+	scheduleDue(state, {
+		key: "reply_delivery",
+		kind: "reply_delivery",
+		dueAt: readyAt,
+		readyAt,
+	});
+}
+
+const replyRetryKey = ({ readyAt }: ReplyDue) => `reply_delivery:${readyAt}`;
 
 export class LiveChannel {
 	readonly #ctx: ChannelContext;
@@ -121,7 +136,8 @@ export class LiveChannel {
 		const { pathname, searchParams } = new URL(request.url);
 		if (pathname === "/timers" && request.method === "POST")
 			return this.#schedule(request);
-		if (pathname === "/mac") return this.#mac(request);
+		if (pathname === "/mac")
+			return this.#mac(request, searchParams.get("after"));
 		if (pathname === "/publish" && request.method === "POST")
 			return this.#publish(request);
 		if (pathname === "/job") {
@@ -185,7 +201,7 @@ export class LiveChannel {
 		return response;
 	}
 
-	#mac(request: Request) {
+	#mac(request: Request, after: string | null) {
 		const link = credentialHash.safeParse(request.headers.get(macHeaders.link));
 		if (!link.success) return new Response(null, { status: 400 });
 		const tag = macLinkTag(link.data);
@@ -230,7 +246,7 @@ export class LiveChannel {
 			readiness: null,
 		});
 		if (!mac.success) return new Response(null, { status: 400 });
-		return this.#connect(macTags(mac.data.userId, link.data), mac.data);
+		return this.#connect(macTags(mac.data.userId, link.data), mac.data, after);
 	}
 
 	#connect(
@@ -267,6 +283,8 @@ export class LiveChannel {
 		const state =
 			kv.get<ChannelState>("channel") ??
 			createChannelState(crypto.randomUUID());
+		if (batch.data.replyDueAt !== undefined)
+			scheduleReply(state, batch.data.replyDueAt);
 		publishNotices(state, this.#openSockets, batch.data.notices, now);
 		kv.put("channel", state);
 		await this.#armAlarm(now, tabAlarmAt);
@@ -306,16 +324,29 @@ export class LiveChannel {
 			? runAlarm(state, this.#openSockets, now, this.#workRetryAt)
 			: { dueItems: [], flushed: [] };
 		const cooling = state?.due.credit_retry !== undefined;
+		const expiries: WorkDue[] = [];
+		const replies: ReplyDue[] = [];
+		const backup: WorkDue[] = [];
 		if (state && (dueItems.length || flushed.length)) {
 			// Keep a durable retry until the Worker acknowledges the batch.
-			for (const item of dueItems)
-				scheduleDue(state, { ...item, dueAt: retryAt });
+			for (const item of dueItems) {
+				if (item.kind === "reply_delivery") {
+					replies.push(item);
+					// Leave the next deadline free for approvals during the read.
+					scheduleDue(state, {
+						...item,
+						key: replyRetryKey(item),
+						dueAt: retryAt,
+					});
+				} else {
+					(item.kind === "claim_expiry" ? expiries : backup).push(item);
+					scheduleDue(state, { ...item, dueAt: retryAt });
+				}
+			}
 			kv.put("channel", state);
 		}
 		if (!dueItems.length) return this.#armAlarm(now, tabAlarmAt);
 
-		const expiries = dueItems.filter((item) => item.kind === "claim_expiry");
-		const backup = dueItems.filter((item) => item.kind !== "claim_expiry");
 		if (backup.length) this.#workRetryAt = retryAt;
 		try {
 			await this.#armAlarm(now, tabAlarmAt);
@@ -325,10 +356,32 @@ export class LiveChannel {
 		}
 		if (expiries.length)
 			this.#ctx.waitUntil(this.#dispatchDue(expiries, retryAt, "expire"));
+		if (replies.length)
+			this.#ctx.waitUntil(this.#dispatchReplies(replies, now, retryAt));
 		if (backup.length)
 			this.#ctx.waitUntil(
 				this.#dispatchDue(backup, retryAt, cooling ? "cooldown" : "backup"),
 			);
+	}
+
+	async #dispatchReplies(items: ReplyDue[], now: number, retryAt: number) {
+		const { kv } = this.#ctx.storage;
+		try {
+			const from = Math.min(...items.map(({ readyAt }) => readyAt));
+			const { notices, nextReadyAt } = await this.#door.dueReplies(from, now);
+			const state = kv.get<ChannelState>("channel");
+			if (!state) return;
+			for (const item of items) {
+				const key = replyRetryKey(item);
+				if (state.due[key]?.dueAt === retryAt) delete state.due[key];
+			}
+			if (nextReadyAt !== undefined) scheduleReply(state, nextReadyAt);
+			publishNotices(state, this.#openSockets, notices, Date.now());
+			kv.put("channel", state);
+			await this.#armAlarm(Date.now());
+		} catch (error) {
+			console.warn("live_reply_due_failed", failureKind(error));
+		}
 	}
 
 	async #dispatchDue(

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { z } from "zod";
+import type { DocStandingJob, DocStandingJobOccurrence } from "../../../shared/doc.ts";
 import type { DocLinkRequest } from "./doc-link";
 
 const path = "/api/engine/doc/standing-jobs";
@@ -48,8 +49,12 @@ const occurrence = z.object({
   finished_at: z.iso.datetime({ offset: true }).nullable(),
   result_conversation_id: z.guid().nullable(),
   state: z.enum(["queued", "completed", "failed"]),
-});
-const job = input.extend({ id: z.guid(), version: z.int().positive(), last_run: occurrence.nullable() });
+}) satisfies z.ZodType<DocStandingJobOccurrence>;
+const job = input.extend({
+  id: z.guid(),
+  version: z.int().positive(),
+  last_run: occurrence.nullable(),
+}) satisfies z.ZodType<DocStandingJob>;
 const chatPage = z.object({
   conversations: z.array(z.object({ id: z.guid(), title: z.string() })),
   next_before: z.guid().nullable(),

@@ -39,7 +39,7 @@ import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
 import { performCommand, pendingCommand } from './command-feedback.mjs';
 import { createLiveClient, dealTypeLabel } from './live-client.js';
 import { emailSubject, emailPlaceholderText, loadEvidence, renderEvidence } from './correspondence.js';
-import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, resolveDealroomBoot } from './boot-mode.js';
+import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
 import { ACTOR_LABEL, authorLabel } from './client.js';
 import { mountNotificationBadge, mountPrefs } from './shell.js';
 import { formatCalendarDate } from './visual-system.js';
@@ -4594,18 +4594,7 @@ async function boot() {
     closeActivityFind?.();
     disposeOverviewPanels();
   }, { once: true });
-  try {
-    state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
-  } catch {
-    const reload = document.createElement('button');
-    reload.type = 'button';
-    reload.className = 'btn';
-    reload.textContent = 'Reload page';
-    reload.onclick = () => location.reload();
-    document.querySelector('.app-first-loading').replaceChildren('The board is unavailable. ', reload);
-    document.documentElement.setAttribute('data-first-paint', '');
-    return;
-  }
+  state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountDock();
   mountBoardControls();
   mountDealListViews();
@@ -4685,7 +4674,15 @@ async function boot() {
   }
 }
 
-if (globalThis.document) boot();
+if (globalThis.document) {
+  markPageEntryLoaded();
+  void boot().catch(error => {
+    if (document.documentElement.hasAttribute('data-first-paint')) {
+      document.dispatchEvent(new Event('doctorcre:page-startup-failed'));
+    }
+    reportError(error);
+  });
+}
 
 export { state };
 /** Read-only view of the command dock's entries, for tests that prove what it retains. */

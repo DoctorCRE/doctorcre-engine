@@ -1,13 +1,12 @@
 import { Hono } from "hono";
+import { PARTNERS, VENDOR_MEETING_VIEWS } from "../../shared/directory.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
-import { PARTNERS } from "../clients/read.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { isOneOf } from "../request-shape.ts";
 import {
 	type MeetingsQuery,
 	pageAfter,
 	readVendorMeetings,
-	VIEWS,
 } from "./meetings.ts";
 
 export const vendorMeetings = new Hono<DatabaseEnv>();
@@ -17,7 +16,8 @@ function queryOf(params: URLSearchParams): MeetingsQuery | null {
 	const [q = "", ...otherQ] = params.getAll("q");
 	const [cursor, ...otherCursors] = params.getAll("cursor");
 	const view =
-		VIEWS.find((given) => given === params.get("view")) ?? "research";
+		VENDOR_MEETING_VIEWS.find((given) => given === params.get("view")) ??
+		VENDOR_MEETING_VIEWS[0];
 	const limit = Number(params.get("limit") ?? 25);
 	const valid =
 		!otherQ.length &&
@@ -33,7 +33,7 @@ function queryOf(params: URLSearchParams): MeetingsQuery | null {
 vendorMeetings.get("/vendor-meetings", async (c) => {
 	const params = new URL(c.req.url).searchParams;
 	const refused = checkFields(params, ["view", "q", "limit", "cursor"], {
-		vocabularies: { view: VIEWS },
+		vocabularies: { view: VENDOR_MEETING_VIEWS },
 		numbers: ["limit"],
 	});
 	if (refused) return refuse(c, refused);

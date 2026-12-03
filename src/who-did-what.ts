@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { UpdateChanges } from "../shared/updates.ts";
 import { answerNextRead, Refusal } from "./answer.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
@@ -311,7 +312,9 @@ async function readChanges(
 					.where("other.id", "<>", viewer)
 					.executeTakeFirst();
 	if (viewer !== undefined && !counterpart)
-		return { changes: [], next_before: null };
+		return { changes: [], next_before: null } satisfies UpdateChanges<{
+			id: string;
+		}>;
 	const native = await readNative(db, cursor, counterpart?.id);
 	const imported = await readImported(db, cursor, counterpart?.id);
 	// A stable sort keeps engine rows first on ties and preserves each query's ID order.
@@ -333,7 +336,7 @@ async function readChanges(
 			last && native.length + imported.length > PAGE
 				? `${counterpart ? "partner_" : ""}${last.micros}_${last.source}_${last.key}`
 				: null,
-	};
+	} satisfies UpdateChanges<{ id: string }>;
 }
 
 export const changes = new Hono<DatabaseEnv>().get("/updates/changes", (c) => {

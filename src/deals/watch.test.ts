@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after, before, mock, test } from "node:test";
+import type { DealWatch, DealWatchRead } from "../../shared/watches.ts";
 import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
@@ -98,7 +99,10 @@ function request(
 	);
 }
 
-const policy = { change_kinds: ["reply_arrived"], include_self_changes: true };
+const policy = {
+	change_kinds: ["reply_arrived"],
+	include_self_changes: true,
+} satisfies DealWatch["policy"];
 const watch = {
 	id: randomUUID(),
 	actor_id: joe,
@@ -114,13 +118,13 @@ const watch = {
 		version: 8,
 	},
 	subscribed_at: "2026-01-01T00:00:00Z",
-};
+} satisfies DealWatch;
 const health = {
 	status: "healthy",
 	pending_count: 0,
 	last_success_at: null,
 	oldest_pending_at: null,
-};
+} satisfies NonNullable<DealWatchRead["health"]>;
 const v2 = { ok: true, schema_version: "subject-watch.v2", watch, health };
 const edit = () => ({
 	command: "pause",

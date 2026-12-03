@@ -1,6 +1,12 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
+import {
+	LEAD_CHANGE_ACTIONS,
+	type LeadChangeReceipt,
+	type LeadChangeRequest,
+	type LeadSelectionReceipt,
+} from "../../shared/leads.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { JsonObject } from "../database.d.ts";
@@ -15,9 +21,11 @@ import {
 } from "../parties/roles.ts";
 import { lockLead } from "../prospects/membership.ts";
 import {
+	type Check,
 	fit,
 	fitting,
 	isChangeId,
+	isOneOf,
 	isStoredText,
 	isText,
 	isUuid,
@@ -27,22 +35,18 @@ import { SaveRefusal } from "../save.ts";
 import { STAGE_ORDER } from "./board.ts";
 import { leadVersions } from "./versions.ts";
 
-const isAction = (
-	value: unknown,
-): value is "acknowledge_email" | "claim" | "stage" | "link" =>
-	value === "acknowledge_email" ||
-	value === "claim" ||
-	value === "stage" ||
-	value === "link";
 const SHAPE = {
 	idempotency_key: isUuid,
 	base_version: isChangeId,
 	expected_actor: isText,
-	action: isAction,
+	action: (value: unknown): value is LeadChangeRequest["action"] =>
+		isOneOf(LEAD_CHANGE_ACTIONS, value),
 	stage: optional(isText),
 	reason: optional(isStoredText),
 	client_id: optional(isUuid),
 	confirmed: optional((value): value is true => value === true),
+} satisfies {
+	[Field in keyof LeadChangeRequest]-?: Check<LeadChangeRequest[Field]>;
 };
 
 function parseLeadChange(
@@ -149,7 +153,7 @@ async function saveLeadChange(tx: Transaction<DB>, change: LeadChange) {
 	);
 	if (!lead || lead.stage === null)
 		throw new SaveRefusal(new Refusal(404, "not_found"));
-	const answer = { ok: true, lead_id };
+	const answer = { ok: true, lead_id } satisfies LeadChangeReceipt;
 	if (change.action === "acknowledge_email") {
 		await acknowledgeLeadEmail(tx, party_id);
 		return answer;
@@ -269,7 +273,7 @@ async function saveLeadSelection(tx: Transaction<DB>, intent: LeadSelection) {
 		revision: await leadRevision(tx, party_id),
 		undoable: kind === "save",
 		...(kind === "save" && { party_id }),
-	};
+	} satisfies LeadSelectionReceipt;
 }
 
 export const leadChanges = new Hono<

@@ -7,15 +7,19 @@ import {
 } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import {
-	BusinessRefusal,
 	type Contract,
-	type ListQuery,
+	DIRECTORY_CONTRACTS,
+	type DirectoryPartial,
+	PAGE_SIZE,
+	type VendorDirectoryRow,
+	type VendorQuery,
+} from "../../shared/directory.ts";
+import {
+	BusinessRefusal,
 	listAnswer,
 	ownedByViewer,
-	PAGE_SIZE,
 	partnerId,
 	recordAnswer,
-	SORTS,
 	type Stamp,
 	searched,
 	viewerIdOf,
@@ -47,19 +51,6 @@ import {
 	type TrackRecordFacts,
 	trackRecordFacts,
 } from "./track-record.ts";
-
-export const VENDOR_SORTS = [...SORTS, "territory", "relationship"] as const;
-export type VendorQuery = ListQuery<
-	"vendors",
-	(typeof VENDOR_SORTS)[number]
-> & {
-	category: string | null;
-	stage: string | null;
-	disposition: string | null;
-	quiet?: true;
-	no_category?: true;
-	markets?: true;
-};
 
 // The legacy `category` column has no lookup key; `category_slug` does.
 const category = sql<string>`coalesce(v.category_slug, v.category)`;
@@ -100,7 +91,7 @@ const liveVendors = (db: Kysely<DB>) =>
 const withTrackRecord = (vendors: ReturnType<typeof liveVendors>) =>
 	vendors.innerJoinLateral(trackRecordFacts.as("vr"), (join) => join.onTrue());
 
-const V2 = "vendor-directory.v2";
+const V2 = DIRECTORY_CONTRACTS[1];
 
 // v2 adds the vendor's people and, as the old read did, passes the whole row
 // through jsonb, which reorders its keys.
@@ -109,7 +100,9 @@ const contracted = <Row>(row: Row, contract: Contract) =>
 
 // Stage, disposition and level have foreign keys, so only the category can
 // be a code with no label.
-function unlabelled(rows: { recorded_category_label: string | null }[]) {
+function unlabelled(
+	rows: { recorded_category_label: string | null }[],
+): DirectoryPartial {
 	const count = rows.filter((r) => r.recorded_category_label === null).length;
 	return count
 		? {
@@ -224,6 +217,8 @@ export async function readVendorList(
 					return {
 						...shaped,
 						relationship: rateTrackRecord(shaped.relationship, now),
+					} satisfies VendorDirectoryRow & {
+						relationship: ReturnType<typeof rateTrackRecord>;
 					};
 				}
 				const {
@@ -234,7 +229,7 @@ export async function readVendorList(
 					territory,
 					...legacy
 				} = row;
-				return legacy;
+				return legacy satisfies VendorDirectoryRow;
 			}),
 			facets: territories ? { ...facets, territories } : facets,
 			partial: unlabelled(rows),
@@ -808,7 +803,13 @@ export async function readNextVendorList(
 		query,
 		total,
 		{
-			rows: rows.map((row) => rateNextVendor(row, stamp.observedAt.valueOf())),
+			rows: rows.map(
+				(row) =>
+					rateNextVendor(
+						row,
+						stamp.observedAt.valueOf(),
+					) satisfies VendorDirectoryRow,
+			),
 			facets: { ...facets, dispositions: NEXT_DISPOSITIONS },
 			partial: null,
 		},

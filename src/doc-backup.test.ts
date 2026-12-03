@@ -506,6 +506,38 @@ test("backup answers an unready partner's turn using Doc's read tools", async (t
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
 
+test("backup can explain why filling templates is unavailable without file storage", async (t) => {
+	const { conversation_id } = await client()("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "Fill the example Word template.",
+	});
+	const answer = "Filling Word and Excel templates is unavailable on backup.";
+	const fetch = t.mock.method(
+		globalThis,
+		"fetch",
+		async (_: unknown, init?: RequestInit) => {
+			const request = backupRequest(init);
+			assert.ok(
+				!request.tools.some(
+					({ name }: { name: string }) => name === "draft_from_file_template",
+				),
+			);
+			assert.match(
+				JSON.stringify(request.system),
+				/cannot fill Word or Excel templates/,
+			);
+			return reply({ kind: "answer", text: answer, sources: [] });
+		},
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.partialDeepStrictEqual(await chatTurn(conversation_id), {
+		state: "answered",
+		answered_by: "backup",
+		answer: { text: answer, proposal: null },
+	});
+});
+
 test("backup uses the fresh projection and settles without changing either Mac cursor", async (t) => {
 	const { conversation_id, turn: prior } = await askDoc();
 	const name = "Synthetic Backup Continuity Deal";

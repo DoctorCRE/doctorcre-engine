@@ -376,11 +376,21 @@ export async function fileDocTemplateArtifact(
 	const complete =
 		proposal.format === "xlsx" ? isCompleteWorkbook : isCompleteWordDocument;
 	if (!(await complete(bytes))) return fail(409, "target_changed");
+	const oldDefault =
+		!proposal.deal_name &&
+		(await tx
+			.selectFrom("company_document_template as template")
+			.leftJoin("document_kind as kind", "kind.slug", "template.role")
+			.select("template.key")
+			.where("template.key", "=", proposal.template_key)
+			.where("template.role", "=", proposal.document_kind)
+			.where("kind.slug", "is", null)
+			.executeTakeFirst());
 	return fileSkillDocument(
 		tx,
 		bucket,
 		bytes,
-		proposal,
+		oldDefault ? { ...proposal, document_kind: "other" } : proposal,
 		templateMime[proposal.format],
 	);
 }

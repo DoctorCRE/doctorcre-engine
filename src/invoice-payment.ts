@@ -1,16 +1,14 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	InvoicePaidReceipt,
+	MarkInvoicePaid,
+} from "../shared/invoices.ts";
 import { Refusal } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import {
-	type Fitted,
-	fit,
-	isChangeId,
-	isUuid,
-	orNull,
-} from "./request-shape.ts";
+import { fit, isChangeId, isUuid, orNull } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
 import { latestChange } from "./seen-change.ts";
 
@@ -27,9 +25,9 @@ export async function markInvoicePaid(
 		commission_id,
 		base_version,
 		received_on,
-	}: Omit<Fitted<typeof receipt>, "idempotency_key">,
+	}: Omit<MarkInvoicePaid, "idempotency_key">,
 	dealId?: string,
-) {
+): Promise<InvoicePaidReceipt> {
 	const payment = await tx
 		.selectFrom("commission_payment")
 		.select(["id", "deal_id", "invoiced_on", "received_on"])

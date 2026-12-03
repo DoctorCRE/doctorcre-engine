@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { readHomeReviewCards } from "./home-inbox-review.ts";
+import type { NoticeInput } from "./live/core.ts";
+import type { LiveChannelBinding } from "./live/session.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
 import { useFixturePartners } from "./test-copy.ts";
@@ -63,12 +65,18 @@ async function handoff(
 	user: string | undefined,
 	args: Partial<RoutingRequest>,
 	proof?: Record<string, string>,
+	live?: LiveChannelBinding,
 ) {
-	const response = await request({ user: user ?? aUser.user }, "home/handoff", {
-		method: "POST",
-		headers: user === undefined ? { Cookie: "" } : (proof ?? {}),
-		body: JSON.stringify(args),
-	});
+	const response = await request(
+		{ user: user ?? aUser.user },
+		"home/handoff",
+		{
+			method: "POST",
+			headers: user === undefined ? { Cookie: "" } : (proof ?? {}),
+			body: JSON.stringify(args),
+		},
+		{ LIVE_CHANNEL: live },
+	);
 	const body: Record<string, unknown> = await response.json();
 	return [response.status, body] as const;
 }
@@ -342,8 +350,18 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 		deal_id: target,
 		kind: "file_to_deal",
 	});
+	const pings: NoticeInput[] = [];
+	const live = {
+		getByName: () => ({
+			async fetch(request: Request) {
+				const { notices } = await request.json<{ notices: NoticeInput[] }>();
+				pings.push(...notices.filter(({ topic }) => topic === "partner_ping"));
+				return new Response(null, { status: 204 });
+			},
+		}),
+	};
 	const firstRequest = transfer(id);
-	const first = await handoff(aUser.user, firstRequest);
+	const first = await handoff(aUser.user, firstRequest, undefined, live);
 	assert.equal(first[0], 200, JSON.stringify(first[1]));
 	assert.deepEqual(first[1], {
 		ok: true,
@@ -353,6 +371,18 @@ test("handoff preserves Deal ownership, replays exactly, and rejects ABA after a
 		routing_revision: "1",
 	});
 	assert.equal(typeof first[1].partner_ask_id, "string");
+	assert.deepEqual(
+		await handoff(aUser.user, firstRequest, undefined, live),
+		first,
+	);
+	assert.deepEqual(pings, [
+		{
+			topic: "partner_ping",
+			id: first[1].partner_ask_id,
+			version: null,
+			audience: { kind: "user_mac", userId: b },
+		},
+	]);
 	const notice = await request(
 		bUser,
 		`home/cards/partner_ask:${first[1].partner_ask_id}`,

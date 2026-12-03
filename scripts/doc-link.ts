@@ -1,8 +1,10 @@
+import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, lstat, open, readdir, stat } from "node:fs/promises";
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { z } from "zod";
 import {
 	childClaim,
@@ -21,8 +23,11 @@ import {
 	docChoice,
 } from "../src/doc-models.ts";
 import { docLinkPromptBoundary, macDocPrompt } from "../src/doc-prompt.ts";
+import { MAX_REPLAY_NOTICES } from "../src/live/core.ts";
 import {
 	backends,
+	type CheckFailure,
+	cliCheckFailure,
 	codexHomeIssue,
 	type DiagramTool,
 	isCodexCatalogValid,
@@ -172,6 +177,8 @@ function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 type ReadinessCheck = {
 	status: DocLinkReadiness | null;
 	reason?: string;
+	check?: "plan_check" | "cli_probe";
+	diagnostic?: CheckFailure["diagnostic"];
 	checkAt: number;
 	resetsAt?: number | undefined;
 };
@@ -441,6 +448,7 @@ function linkBackend(
 ) {
 	const { now, managedSettings, managedCodexPolicy, codexCatalog } = runtime;
 	const backend = backends[name];
+	const label = name === "codex" ? "Codex" : "Claude Code";
 	const codexDirectory = "codex_home" in config ? config.codex_home : undefined;
 	let verifiedCodexHome: string | undefined;
 	let policyError: string | undefined;
@@ -471,8 +479,22 @@ function linkBackend(
 	};
 	const usesTools = (kind: DocWorkKind) => kind === "chat" || allowMailTools;
 	function remember(kind: DocWorkKind, next: ReadinessCheck) {
-		if (next.reason && next.reason !== checks[kind].reason)
-			console.error(`Doc ${kind}: ${next.reason}`);
+		const previous = checks[kind];
+		if (
+			next.reason &&
+			(next.reason !== previous.reason ||
+				next.check !== previous.check ||
+				JSON.stringify(next.diagnostic) !== JSON.stringify(previous.diagnostic))
+		) {
+			const message = `Doc ${kind}: ${next.reason}`;
+			if (next.check)
+				console.error(message, {
+					provider: name,
+					check: next.check,
+					...next.diagnostic,
+				});
+			else console.error(message);
+		}
 		checks[kind] = next;
 		readinessChanged();
 	}
@@ -483,33 +505,62 @@ function linkBackend(
 			verifiedCodexHome,
 		);
 		if (status === "ready") return true;
+		const signedOut = typeof status === "string";
 		remember(kind, {
-			status: status ? "signed_out" : null,
-			reason: status ? backend.personalPlanMessage : backend.settingsMessage,
+			status: signedOut ? "signed_out" : null,
+			...(typeof status === "object"
+				? status
+				: {
+						reason: signedOut
+							? backend.personalPlanMessage
+							: backend.settingsMessage,
+					}),
+			check: "plan_check",
 			checkAt: now() + retryReadinessAfter,
 		});
 		return false;
 	}
-	function rememberBlocker(kind: DocWorkKind, outcome: LinkOutcome) {
-		if (outcome.kind === "startup_failed" || outcome.readinessIssue)
+	function rememberBlocker(
+		kind: DocWorkKind,
+		outcome: LinkOutcome,
+		check?: "cli_probe",
+	) {
+		if (
+			outcome.kind === "startup_failed" ||
+			outcome.readinessIssue ||
+			(check && (outcome.kind === "answered" || outcome.kind === "failed"))
+		) {
+			const probe = `The ${label} readiness probe`;
+			const failure =
+				check && outcome.processFailure
+					? cliCheckFailure(probe, outcome.processFailure)
+					: undefined;
 			remember(kind, {
 				status: null,
 				reason:
-					(outcome.kind === "startup_failed"
-						? outcome.reason
-						: outcome.readinessIssue) ?? backend.settingsMessage,
+					outcome.readinessIssue ??
+					failure?.reason ??
+					(outcome.kind === "startup_failed" ? outcome.reason : undefined) ??
+					(check
+						? `${probe} did not confirm that Doc is ready.`
+						: backend.settingsMessage),
+				diagnostic: failure?.diagnostic,
+				...(check && { check }),
 				checkAt: now() + retryReadinessAfter,
 			});
+		}
 		if (outcome.kind === "signed_out")
 			remember(kind, {
 				status: "signed_out",
 				reason: backend.personalPlanMessage,
+				...(check && { check }),
 				checkAt: now() + retryReadinessAfter,
 			});
 		if (outcome.kind === "plan_limited")
 			remember(kind, {
 				status: "plan_limited",
 				reason: "The plan is at its usage limit.",
+				...(check && { check }),
 				resetsAt: outcome.resetsAt,
 				checkAt:
 					outcome.resetsAt && outcome.resetsAt * 1_000 > now()
@@ -542,14 +593,7 @@ function linkBackend(
 			!outcome.readinessIssue
 		)
 			remember(kind, { status: "ready", checkAt: now() + checkReadyEvery });
-		else
-			rememberBlocker(
-				kind,
-				!outcome.readinessIssue &&
-					(outcome.kind === "answered" || outcome.kind === "failed")
-					? { kind: "startup_failed" }
-					: outcome,
-			);
+		else rememberBlocker(kind, outcome, "cli_probe");
 	}
 	async function refresh(mail: boolean) {
 		const previous = { ...checks };
@@ -666,7 +710,10 @@ type DocSocket = Pick<
 	WebSocket,
 	"addEventListener" | "close" | "readyState" | "send"
 >;
+type MacNotification = { title: string; subtitle: string; message: string };
+
 type LiveRuntime = {
+	notify?: (notification: MacNotification) => Promise<void>;
 	connect: (url: string, headers: Record<string, string>) => DocSocket;
 	signal: AbortSignal;
 };
@@ -683,10 +730,92 @@ const wakeFrame = z.union([
 	z.object({ type: z.literal("batch"), notices: z.array(z.unknown()) }),
 ]);
 
+const noticeSequence = z.object({
+	type: z.literal("notice"),
+	seq: z.int().nonnegative(),
+});
+const cursorFrame = noticeSequence.omit({ type: true }).extend({
+	type: z.enum(["hello", "reset"]),
+	epoch: z.string().min(1),
+});
+const partnerPingFrame = noticeSequence.extend({
+	topic: z.literal("partner_ping"),
+	id: z.uuid(),
+});
+const partnerPingDetails = z.object({
+	kind: z.enum(["note", "assignment", "proposal"]),
+	author: z.string(),
+	message: z.string(),
+	subtitle: z.string(),
+});
+const pingLabels = {
+	note: "Note",
+	assignment: "Next step",
+	proposal: "Proposal",
+};
+
+async function readPartnerPing(
+	config: Config,
+	id: string,
+	fetch: LinkRuntime["fetch"],
+	signal: AbortSignal,
+): Promise<MacNotification | "gone" | "retry" | "invalid"> {
+	const response = await fetch(
+		new URL(`/api/engine/doc/link/partner-pings/${id}`, config.engine),
+		{
+			headers: { Authorization: `Bearer ${config.credential}` },
+			redirect: "error",
+			signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+		},
+	).catch(() => undefined);
+	if (
+		!response ||
+		response.status >= 500 ||
+		response.status === 408 ||
+		response.status === 429
+	)
+		return "retry";
+	if (response.status === 404 || response.status === 401) return "gone";
+	if (!response.ok) return "invalid";
+	const body = await response.text().catch(() => undefined);
+	if (body === undefined) return "retry";
+	const details = partnerPingDetails.safeParse(readJson(body)).data;
+	if (!details) return "invalid";
+	const { kind, author, message, subtitle } = details;
+	const fyi = kind === "assignment" || /^fyi\b/i.test(message.trimStart());
+	return {
+		title: `${fyi ? "ℹ️" : "❓"} ${pingLabels[kind]} from ${author} — ${fyi ? "FYI" : "needs your answer"}`,
+		message,
+		subtitle,
+	};
+}
+
+async function displayMacNotification({
+	message,
+	title,
+	subtitle,
+}: MacNotification) {
+	await promisify(execFile)(
+		"/usr/bin/osascript",
+		[
+			"-e",
+			"on run argv",
+			"-e",
+			"display notification (item 1 of argv) with title (item 2 of argv) subtitle (item 3 of argv)",
+			"-e",
+			"end run",
+			"--",
+			...[message, title, subtitle].map((text) => text.slice(0, 220)),
+		],
+		{ timeout: 10_000 },
+	);
+}
+
 function liveDocLink(
 	config: Config,
-	{ connect, signal }: LiveRuntime,
+	{ connect, signal, notify }: LiveRuntime,
 	work: {
+		fetch: LinkRuntime["fetch"];
 		refresh: () => Promise<boolean>;
 		claim: () => Promise<ClaimResult>;
 		readiness: () => {
@@ -706,6 +835,17 @@ function liveDocLink(
 	let sentReadiness: string | undefined;
 	let pending: "refresh" | "drain" | undefined;
 	let wake = Promise.withResolvers<void>();
+	let cursor: { epoch: string; seq: number } | undefined;
+	let handling = Promise.resolve();
+	const pingHistory = new Map<string, "retry" | "handled">();
+
+	function rememberPing(id: string, outcome: "retry" | "handled") {
+		pingHistory.set(id, outcome);
+		if (pingHistory.size > MAX_REPLAY_NOTICES) {
+			const oldest = pingHistory.keys().next();
+			if (!oldest.done) pingHistory.delete(oldest.value);
+		}
+	}
 
 	function request(next: "refresh" | "drain") {
 		if (pending !== "drain") pending = next;
@@ -740,6 +880,8 @@ function liveDocLink(
 	function open() {
 		let current: DocSocket;
 		try {
+			if (cursor)
+				url.searchParams.set("after", `${cursor.epoch}:${cursor.seq}`);
 			current = connect(url.href, {
 				Authorization: `Bearer ${config.credential}`,
 			});
@@ -785,14 +927,55 @@ function liveDocLink(
 				}
 				return;
 			}
-			const frame = wakeFrame.safeParse(readJson(event.data)).data;
-			if (!frame) return;
-			if (frame.type === "hello") opened();
+			const message = readJson(event.data);
+			const frame = wakeFrame.safeParse(message).data;
+			if (frame?.type === "hello") opened();
 			else if (
-				frame.type !== "batch" ||
-				frame.notices.some((notice) => docWorkNotice.safeParse(notice).success)
+				frame &&
+				(frame.type !== "batch" ||
+					frame.notices.some(
+						(notice) => docWorkNotice.safeParse(notice).success,
+					))
 			)
 				request("drain");
+
+			const checkpoint = cursorFrame.safeParse(message).data;
+			const notice = noticeSequence.safeParse(message).data;
+			if (!checkpoint && !notice) return;
+			handling = handling.then(async () => {
+				if (socket !== current) return;
+				if (checkpoint) {
+					cursor = checkpoint;
+					return;
+				}
+				if (!notice || !cursor || notice.seq <= cursor.seq) return;
+				const ping = partnerPingFrame.safeParse(message).data;
+				if (ping && notify && pingHistory.get(ping.id) !== "handled") {
+					const details = await readPartnerPing(
+						config,
+						ping.id,
+						work.fetch,
+						signal,
+					);
+					if (socket !== current) return;
+					if (details === "retry" && !pingHistory.has(ping.id)) {
+						rememberPing(ping.id, "retry");
+						closed();
+						return;
+					}
+					if (typeof details === "object") {
+						try {
+							await notify(details);
+						} catch {
+							console.warn("Partner ping display failed", ping.id);
+						}
+					} else if (details !== "gone") {
+						console.warn("Partner ping details unavailable", ping.id);
+					}
+					rememberPing(ping.id, "handled");
+				}
+				cursor.seq = notice.seq;
+			});
 		});
 	}
 
@@ -813,8 +996,8 @@ function liveDocLink(
 				const next = pending;
 				pending = undefined;
 				if (signal.aborted || socket?.readyState !== WebSocket.OPEN) continue;
-				const recovered = await work.refresh();
-				if (next !== "drain" && !recovered) continue;
+				const shouldDrain = await work.refresh();
+				if (next !== "drain" && !shouldDrain) continue;
 				clearTimeout(leaseWake);
 				while (!signal.aborted && socket?.readyState === WebSocket.OPEN) {
 					const result = await work.claim();
@@ -859,13 +1042,21 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			: drivers[0];
 	if (!mailDriver) throw new Error("Choose a registered Doc link backend.");
 	const runningChildren = new Set<Promise<void>>();
+	let reportedProviders: DocProviderReport[] = [];
 	async function refresh() {
 		refreshing = true;
 		try {
 			const recovered = await Promise.all(
 				drivers.map((driver) => driver.refresh(driver === mailDriver)),
 			);
-			return recovered.includes(true);
+			return (
+				recovered.includes(true) ||
+				drivers.some(
+					(driver, index) =>
+						driver.report().unavailable_reason !==
+						reportedProviders[index]?.unavailable_reason,
+				)
+			);
 		} finally {
 			refreshing = false;
 			live?.publishReadiness();
@@ -873,6 +1064,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	}
 	const claimOne = async (): Promise<ClaimResult> => {
 		const mail = mailDriver.report();
+		const providers = drivers.map((driver) => driver.report());
 		const headers = new Headers({
 			"Content-Type": "application/json",
 			"Doc-Link-Backend": mailDriver.name,
@@ -896,14 +1088,13 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			"claim",
 			{
 				headers,
-				body: JSON.stringify({
-					providers: drivers.map((driver) => driver.report()),
-				}),
+				body: JSON.stringify({ providers }),
 			},
 			fetch,
 		);
 		if (signal?.aborted) return "empty";
 		if (response?.status === 401) return "unauthorized";
+		if (response?.ok) reportedProviders = providers;
 		if (response?.status === 204) {
 			const seconds = response.headers.get("Retry-After");
 			const retryAfter = Number(seconds);
@@ -1075,7 +1266,8 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					outcome = { kind: "failed" };
 				}
 			}
-			if (!progress?.signal.aborted) driver.rememberBlocker(kind, outcome);
+			if (verified && !progress?.signal.aborted)
+				driver.rememberBlocker(kind, outcome);
 			const { claim_id } = claim;
 			let retriedRefusal = false;
 			while (now() < expires) {
@@ -1166,6 +1358,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 	const live =
 		runtime.live &&
 		liveDocLink(config, runtime.live, {
+			fetch,
 			refresh,
 			claim: claimOne,
 			readiness: () => {
@@ -1231,6 +1424,7 @@ if (import.meta.main) {
 			wait: () => delay(retryRequestAfter),
 			live: {
 				signal: stop.signal,
+				notify: displayMacNotification,
 				connect(url, headers) {
 					// @ts-expect-error Cloudflare's WebSocket types omit Node's headers option.
 					return new WebSocket(url, { headers });

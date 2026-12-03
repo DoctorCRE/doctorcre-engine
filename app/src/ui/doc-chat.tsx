@@ -11,6 +11,14 @@ import {
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import {
+  DOC_CHILD_JOB_STATES,
+  type DocChildJob,
+  type DocConversationDetail,
+  type DocConversationList,
+  type DocTurn,
+} from "../../../shared/doc.ts";
+import type { DocumentExtraction } from "../../../shared/documents.ts";
 import { centralToday } from "./central-time";
 import { documentRefusalMessages, fileExtensions, fileRefusal, sendDocument } from "./deal-document-upload";
 import { dealSkill, dealSkillNames, dealSkillSession, tourAskContext, tourStopLabels } from "./deal-overview-side";
@@ -51,6 +59,8 @@ const emailFiling = emailReply.extend({ workflow: z.literal("email_filing"), pro
 const contactRef = recordRef.extend({ kind: z.literal("contact") });
 const filingRef = recordRef.extend({ kind: z.literal("filing_review") });
 const vendorRef = recordRef.extend({ kind: z.literal("vendor") });
+const corporateVendorRef = recordRef.extend({ kind: z.literal("corporate_vendor") });
+const documentRef = recordRef.extend({ kind: z.literal("document") });
 const knowledgeRef = recordRef.extend({ kind: z.enum(["knowledge", "knowledge_source"]) });
 const pickerRecord = z.object({
   ref: recordRef.extend({ kind: z.enum(["deal", "lead", "client"]), id: z.guid().toLowerCase() }),
@@ -119,8 +129,12 @@ const filedReceipt = filedDocument.omit({ extraction_id: true }).extend({
   lead_id: z.guid().optional(),
 });
 const filedText = filedDocument.omit({ name: true }).extend({
-  pages: z.array(z.string()).transform((pages) => pages.map((text, index) => ({ number: index + 1, text }))),
-});
+  pages: z.array(z.string()),
+}) satisfies z.ZodType<Pick<DocumentExtraction, "document_id" | "extraction_id" | "pages">>;
+const displayedFiledText = filedText.transform((text) => ({
+  ...text,
+  pages: text.pages.map((page, index) => ({ number: index + 1, text: page })),
+}));
 type FiledDocument = z.infer<typeof filedDocument>;
 type DocumentSkill = z.infer<typeof documentSkill>;
 type DocumentUpload = { file: File; key: string };
@@ -133,7 +147,7 @@ const draftVersion = z.int().positive();
 const draftRequest = draftRef.extend({ version: draftVersion });
 const draftContext = draftRequest.extend({ activity_id: z.guid(), mailbox_user_id: z.guid() });
 const source = z.object({
-  ref: z.union([recordRef, draftRef, knowledgeRef, filingRef, contactRef, vendorRef]),
+  ref: z.union([recordRef, draftRef, knowledgeRef, filingRef, contactRef, vendorRef, corporateVendorRef, documentRef]),
   label: z.string(),
   href: z.string(),
   city: z.string().nullable().optional(),
@@ -435,18 +449,26 @@ const artifactFields = {
   preview_href: z.string(),
 };
 const websitePreview = z.object({ kind: z.literal("website_preview"), ...artifactFields });
+const fileArtifact = z.object({
+  ...artifactFields,
+  name: z.string(),
+  document_kind: z.string(),
+  supersedes_id: z.guid().optional(),
+});
+const fileReceipt = z.object({ deal_id: z.guid(), document_id: z.guid(), href: z.string() });
 const skillProposal = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("website_publish"),
     ...artifactFields,
     slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
   }),
-  z.object({
-    kind: z.literal("loi_comparison"),
-    ...artifactFields,
-    name: z.string(),
-    document_kind: z.string(),
-    supersedes_id: z.guid().optional(),
+  fileArtifact.extend({ kind: z.literal("loi_comparison") }),
+  fileArtifact.extend({
+    kind: z.literal("document_template"),
+    deal_name: z.string().min(1).optional(),
+    template_key: z.string().regex(/^[a-z][a-z0-9_]*$/),
+    format: z.enum(["docx", "xlsx"]),
+    unfilled_slots: z.array(z.object({ label: z.string() })),
   }),
 ]);
 const skillReceipt = z.discriminatedUnion("kind", [
@@ -456,11 +478,12 @@ const skillReceipt = z.discriminatedUnion("kind", [
     client_portal_url: z.string(),
     open_href: z.string(),
   }),
-  z.object({ kind: z.literal("loi_comparison"), deal_id: z.guid(), document_id: z.guid(), href: z.string() }),
+  fileReceipt.extend({ kind: z.literal("loi_comparison") }),
+  fileReceipt.extend({ kind: z.literal("document_template") }),
 ]);
 type SkillArtifact = z.infer<typeof websitePreview> | z.infer<typeof skillProposal>;
 type SkillReceipt = z.infer<typeof skillReceipt>;
-const skillResult = z.object({ result: skillReceipt });
+const skillResult = z.object({ result: skillReceipt, replayed: z.literal(true).optional() });
 const answer = z.object({
   kind: z.enum(["answer", "clarification", "refusal"]),
   text: z.string(),
@@ -528,7 +551,7 @@ const chatTurn = z
     has_question_files: z.boolean().optional(),
     waiting_reason: z.string().nullable(),
     waiting_reason_code: z.string().nullish(),
-    backend: z.unknown().optional(),
+    backend: z.string().nullish().catch(null),
     waiting_provider: docProvider.nullish(),
     waiting_resets_at: z.string().nullish(),
   })
@@ -540,8 +563,11 @@ const chatTurn = z
       turn.waiting_provider ?? docProvider.safeParse(turn.backend).data ?? null,
       turn.waiting_resets_at,
     ),
-  }));
-const conversationList = z.object({ conversations: z.array(conversation), next_before: z.guid().nullable() });
+  })) satisfies z.ZodType<DocTurn>;
+const conversationList = z.object({
+  conversations: z.array(conversation),
+  next_before: z.guid().nullable(),
+}) satisfies z.ZodType<DocConversationList>;
 const forkOrigin = z.object({ conversation_id: z.guid(), turn_id: z.guid(), revised_turn_id: z.guid() });
 const childJob = z.object({
   id: z.guid(),
@@ -550,19 +576,19 @@ const childJob = z.object({
   lead_id: z.guid(),
   queue_position: z.int().positive(),
   prompt: z.string(),
-  state: z.enum(["queued", "working", "ready", "needs_answer", "failed", "cancelled"]),
+  state: z.enum(DOC_CHILD_JOB_STATES),
   // eslint-disable-next-line no-restricted-syntax -- The wire field only identifies the prior failed attempt.
   retry_of: z.guid().nullable(),
   question: z.object({ id: z.guid(), text: z.string() }).nullable(),
   result: z.object({ text: z.string(), href: z.string() }).nullable(),
-});
+}) satisfies z.ZodType<DocChildJob>;
 const childBatch = z.object({ child_jobs: z.array(childJob) });
 const conversationDetail = z.object({
   conversation,
   turns: z.array(chatTurn),
   child_jobs: childBatch.shape.child_jobs.default([]),
   forked_from: forkOrigin.nullish(),
-});
+}) satisfies z.ZodType<DocConversationDetail>;
 const shareSummary = z.object({ share_id: z.guid(), created_at: conversation.shape.created_at });
 const incomingShares = z.object({ shares: z.array(shareSummary) });
 const outgoingShares = incomingShares.extend({
@@ -906,6 +932,8 @@ const sourceIcon = {
   client: icons.person,
   contact: icons.person,
   vendor: icons.person,
+  corporate_vendor: icons.person,
+  document: icons.paperclip,
   email: icons.mail,
   reply_draft: icons.mail,
   knowledge: icons.deal,
@@ -1055,7 +1083,7 @@ async function readFiledText(
     signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
   });
   if (!response.ok) throw Error("Document text could not be read");
-  const text = filedText.parse(await response.json());
+  const text = displayedFiledText.parse(await response.json());
   if (text.document_id !== documentId || (extractionId && text.extraction_id !== extractionId))
     throw Error("Document text does not match the filed version");
   return text;
@@ -1064,7 +1092,7 @@ async function readFiledText(
 function FiledDocumentText({ record, file, onClose }: { record: DocumentSkill; file: FiledDocument; onClose(): void }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const headingId = useId();
-  const [text, setText] = useState<z.infer<typeof filedText> | null>();
+  const [text, setText] = useState<z.infer<typeof displayedFiledText> | null>();
   const { kind, id } = record;
   const { document_id, extraction_id } = file;
   useEffect(() => {
@@ -1273,6 +1301,14 @@ function sourceLabel(item: AnswerSource, matches: AnswerSource[] | null) {
 }
 
 function sourceHref({ ref, href }: AnswerSource) {
+  if (ref.kind === "corporate_vendor") return href === `/vendors?corporate=${ref.id}` ? href : undefined;
+  if (ref.kind === "document") {
+    if (!recordHref(href)) return;
+    const target = /^\/deals\?deal=([^&]+)&document=([^&]+)&extraction=([^&]+)&page=[1-9]\d*$/.exec(href);
+    if (target?.[2] === ref.id && z.guid().safeParse(target[1]).success && z.guid().safeParse(target[3]).success)
+      return href;
+    return;
+  }
   if (ref.kind !== "knowledge" && ref.kind !== "knowledge_source") return recordHref(href);
   const revision = /^\/api\/engine\/knowledge\/([a-f0-9-]+)\/([1-9]\d*)$/i.exec(href);
   if (revision && z.guid().safeParse(revision[1]).success)
@@ -3058,17 +3094,24 @@ type WebsitePreview = { kind: "closed" } | { kind: "loading" } | { kind: "failed
 
 // A srcdoc frame does not receive the artifact response's security headers.
 const websitePreviewPolicy = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"><meta name="referrer" content="no-referrer">`;
+const templateFormat = {
+  docx: { label: "Word", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
+  xlsx: { label: "Excel", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
+};
+const destinationDeal = z.object({ deal_id: z.guid(), name: z.string().min(1) });
 
 function SkillResultCard({
   turnId,
   artifact,
   receipt,
+  dealLabel,
   storage,
   onSaved,
 }: {
   turnId: string;
   artifact: SkillArtifact;
   receipt: Confirmation | null;
+  dealLabel: string | undefined;
   storage: TextDraft;
   onSaved: (result: SkillReceipt) => void;
 }) {
@@ -3077,11 +3120,38 @@ function SkillResultCard({
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
+  const [decision, setDecision] = useState(() => storage.read());
+  const [legacyDealName, setLegacyDealName] = useState<string | null>();
   const request = useRef<AbortController | null>(null);
   const { kind, deal_id, sha256, preview_href } = artifact;
   const workbook = kind === "loi_comparison";
+  const template = kind === "document_template" ? artifact : null;
+  const namedDeal = template?.deal_name ?? dealLabel;
+  const dealName = namedDeal ?? legacyDealName;
   const publication = kind === "website_publish";
+  const pendingKey = z.guid().safeParse(decision).data;
+  const canConfirm = template ? Boolean(dealName && (reviewed || pendingKey)) : reviewed;
+  const confirmLabel = template
+    ? pendingKey
+      ? "Retry filing"
+      : "Confirm & file"
+    : workbook
+      ? "File comparison"
+      : "Publish";
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (kind !== "document_template" || namedDeal) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void docFetch(`/api/engine/deals/${deal_id}`, destinationDeal, { signal, boundRead: true })
+      .then((deal) => {
+        if (!signal.aborted) setLegacyDealName(deal.deal_id === deal_id ? deal.name : null);
+      })
+      .catch(() => {
+        if (!signal.aborted) setLegacyDealName(null);
+      });
+    return () => controller.abort();
+  }, [deal_id, kind, namedDeal]);
 
   if (preview_href !== `${api}/turns/${turnId}/skill-artifact/${sha256}`) return null;
   const filed = skillReceipt.safeParse(receipt).data;
@@ -3119,8 +3189,8 @@ function SkillResultCard({
     }
   }
 
-  async function openWorkbook() {
-    if (request.current || artifact.kind !== "loi_comparison") return;
+  async function openFile() {
+    if (request.current || (artifact.kind !== "loi_comparison" && artifact.kind !== "document_template")) return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
@@ -3129,7 +3199,8 @@ function SkillResultCard({
       const response = await documentRequest(preview_href, {
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]),
       });
-      if (!response.ok) throw Error("Workbook unavailable");
+      if (!response.ok || (template && response.headers.get("content-type") !== templateFormat[template.format].mime))
+        throw Error("File unavailable");
       const file = await response.blob();
       if (controller.signal.aborted) return;
       const href = URL.createObjectURL(file);
@@ -3140,7 +3211,13 @@ function SkillResultCard({
       }
       setReviewed(true);
     } catch {
-      if (!controller.signal.aborted) setNotice("Could not open the comparison workbook. Try again.");
+      if (!controller.signal.aborted) {
+        setNotice(
+          template
+            ? "Could not download the preview. Try again."
+            : "Could not open the comparison workbook. Try again.",
+        );
+      }
     } finally {
       request.current = null;
       if (!controller.signal.aborted) setBusy(false);
@@ -3148,12 +3225,13 @@ function SkillResultCard({
   }
 
   async function confirm() {
-    if (request.current || !reviewed || kind === "website_preview") return;
+    if (request.current || !canConfirm || kind === "website_preview") return;
     const controller = new AbortController();
     request.current = controller;
     setBusy(true);
     setNotice("");
-    const idempotency_key = z.guid().safeParse(storage.read()).data ?? crypto.randomUUID();
+    const idempotency_key = pendingKey ?? crypto.randomUUID();
+    setDecision(idempotency_key);
     storage.write(idempotency_key);
     try {
       const edits = publication ? { kind, deal_id, sha256, slug: artifact.slug, password } : { kind, deal_id, sha256 };
@@ -3168,8 +3246,21 @@ function SkillResultCard({
       onSaved(result);
       if (result.kind === "loi_comparison" && artifact.kind === "loi_comparison") download(result.href, artifact.name);
     } catch (error) {
-      if (!controller.signal.aborted)
-        setNotice(error instanceof DocRequestFailed ? proposalRefusal(error).text : saveUncertain);
+      if (controller.signal.aborted) return;
+      if (
+        !(error instanceof DocRequestFailed) ||
+        (template && (error.status >= 500 || [408, 425, 429].includes(error.status)))
+      ) {
+        setNotice(saveUncertain);
+      } else {
+        if (template) {
+          storage.write("");
+          setDecision("");
+          setReviewed(false);
+        }
+        const code = template && docRefusal.safeParse(error.payload).data?.error;
+        setNotice((code && documentRefusalMessages.get(code)) || proposalRefusal(error).text);
+      }
     } finally {
       request.current = null;
       if (!controller.signal.aborted) setBusy(false);
@@ -3178,6 +3269,33 @@ function SkillResultCard({
 
   return (
     <section className="doc-chat__proposal">
+      {template && (
+        <>
+          <p>
+            {template.name} · {templateFormat[template.format].label}
+          </p>
+          <p className="doc-chat__proposal-for">
+            Deal Documents ·{" "}
+            {dealName ? (
+              <a href={`/deals?deal=${deal_id}`}>{dealName}</a>
+            ) : legacyDealName === null ? (
+              "Destination deal unavailable"
+            ) : (
+              "Looking up destination deal…"
+            )}
+          </p>
+          {template.unfilled_slots.length > 0 && (
+            <div>
+              <p>Fields still to fill</p>
+              <ul>
+                {[...new Set(template.unfilled_slots.map(({ label }) => label))].map((label) => (
+                  <li key={label}>{label}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
       {filed && matchesArtifactReceipt(filed, artifact) ? (
         filed.kind === "website_publish" ? (
           <>
@@ -3204,18 +3322,27 @@ function SkillResultCard({
               Open published website
             </button>
           </>
+        ) : filed.kind === "document_template" ? (
+          <p className="doc-chat__saved" data-tone="ok">
+            <Icon path={icons.check} />
+            <span>
+              Filed in Deal Documents · <a href={filed.href}>Open filed document</a>
+            </span>
+          </p>
         ) : (
           <a className="doc-chat__action" href={filed.href}>
             Open filed comparison
           </a>
         )
+      ) : template && decision === "declined" ? (
+        <p>Dismissed in this tab</p>
       ) : (
         <>
           {publication && <p>Website name · {artifact.slug}</p>}
           {workbook && <p>{artifact.name}</p>}
-          {workbook ? (
-            <button className="btn" type="button" disabled={busy} onClick={() => void openWorkbook()}>
-              Open comparison workbook
+          {workbook || template ? (
+            <button className="btn" type="button" disabled={busy} onClick={() => void openFile()}>
+              {workbook ? "Open comparison workbook" : "Download preview"}
             </button>
           ) : (
             <button
@@ -3246,6 +3373,7 @@ function SkillResultCard({
           )}
           {kind !== "website_preview" && (
             <form
+              className={template ? "doc-chat__proposal-foot" : undefined}
               onSubmit={(event) => {
                 event.preventDefault();
                 void confirm();
@@ -3265,12 +3393,25 @@ function SkillResultCard({
                   />
                 </label>
               )}
+              {template && !pendingKey && (
+                <button
+                  className="btn"
+                  type="button"
+                  disabled={busy}
+                  onClick={() => {
+                    storage.write("declined");
+                    setDecision("declined");
+                  }}
+                >
+                  Decline
+                </button>
+              )}
               <button
                 className="btn btn-primary"
                 type="submit"
-                disabled={!reviewed || busy || (publication && !password)}
+                disabled={!canConfirm || busy || (publication && !password)}
               >
-                {workbook ? "File comparison" : "Publish"}
+                {confirmLabel}
               </button>
             </form>
           )}
@@ -5327,15 +5468,12 @@ function DocChat() {
                 const answer =
                   !opinionOf && turn.state === "answered" && turn.answer?.kind === "answer" ? turn.answer : null;
                 const candidate = answer?.proposal;
-                const artifact =
-                  answer?.artifact ??
-                  (candidate?.kind === "website_publish" || candidate?.kind === "loi_comparison" ? candidate : null);
-                const suggestion =
+                const skill =
                   candidate?.kind === "website_publish" ||
                   candidate?.kind === "loi_comparison" ||
-                  candidate?.kind === "knowledge_draft"
-                    ? null
-                    : candidate;
+                  candidate?.kind === "document_template";
+                const artifact = answer?.artifact ?? (skill ? candidate : null);
+                const suggestion = skill || candidate?.kind === "knowledge_draft" ? null : candidate;
                 const storage = ready && privateDraft.current?.("doc-proposal", turn.id);
                 function saveConfirmation(result: Confirmation) {
                   saveGeneration.current += 1;
@@ -5476,6 +5614,9 @@ function DocChat() {
                         turnId={turn.id}
                         artifact={artifact}
                         receipt={turn.confirmation}
+                        dealLabel={
+                          answer?.sources.find(({ ref }) => ref.kind === "deal" && ref.id === artifact.deal_id)?.label
+                        }
                         storage={storage}
                         onSaved={saveConfirmation}
                       />

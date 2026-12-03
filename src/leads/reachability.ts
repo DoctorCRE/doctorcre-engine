@@ -1,40 +1,16 @@
-// A recorded research finding about a lead's party, as `to_jsonb` printed it.
-export type Finding = {
-	flag_id: string;
-	kind: string;
-	found: boolean;
-	expired: boolean;
-	proposes_correction: boolean;
-	source: string;
-	observed_at: string;
-	expires_on: string | null;
-	value: unknown;
-};
-
-type ContactActivity = {
-	id: string;
-	lead_id: string;
-	kind: string;
-	connected: boolean | null;
-	occurred_at: string;
-	source: string;
-	detail: string | null;
-};
-
-// The party's routes and its recent captured activity, as `jsonb` printed them.
-export type ContactInputs = {
-	party_id: string;
-	created_at: string;
-	email: string | null;
-	cell: string | null;
-	phone: string | null;
-	activities: ContactActivity[];
-};
+import {
+	CONTACT_FRESHNESS_DAYS,
+	LEAD_REACHABILITY_BASIS,
+	LEAD_REACHABILITY_VERSION,
+	type LeadContactActivity,
+	type LeadContactInputs,
+	type LeadFinding,
+	type LeadReachability,
+	type LeadReachabilityReason,
+} from "../../shared/leads.ts";
 
 type Lead = { base_version: number; contact_eligible: boolean };
 
-export const EVIDENCE_LIMIT = 500;
-export const CONTACT_FRESHNESS_DAYS = 90;
 const DAY_MS = 86_400_000;
 const CONNECTED_KINDS = new Set([
 	"call",
@@ -44,11 +20,18 @@ const CONNECTED_KINDS = new Set([
 	"tour",
 ]);
 const MAIL_SOURCES = new Set(["mail_ingest", "local_mail"]);
-const ROUTE_KEYS = new Map<string, "phone" | "email" | "cell">([
-	["office_phone", "phone"],
-	["email", "email"],
-	["cell", "cell"],
-]);
+const ROUTE_KEYS = {
+	office_phone: "phone",
+	email: "email",
+	cell: "cell",
+} as const satisfies Record<
+	NonNullable<LeadReachability["usable_route"]>["kind"],
+	keyof LeadContactInputs
+>;
+
+function isRouteKind(kind: string): kind is keyof typeof ROUTE_KEYS {
+	return Object.hasOwn(ROUTE_KEYS, kind);
+}
 const chicagoDay = new Intl.DateTimeFormat("en-CA", {
 	timeZone: "America/Chicago",
 	year: "numeric",
@@ -58,14 +41,14 @@ const chicagoDay = new Intl.DateTimeFormat("en-CA", {
 
 // The old check counted a time with sub-millisecond digits from the next
 // millisecond. Infinite and out-of-range times parse to NaN and never count.
-const isCurrent = (f: Finding, now: number) =>
+const isCurrent = (f: LeadFinding, now: number) =>
 	!f.expired &&
 	Date.parse(f.observed_at) + (/\.\d{3}\d*[1-9]/.test(f.observed_at) ? 1 : 0) <=
 		now;
 
 function researchState(
-	current: Finding[],
-): "needs_review" | "verified" | "needs_research" {
+	current: LeadFinding[],
+): LeadReachability["research_state"] {
 	if (
 		current.some(
 			(f) => f.found && (f.kind === "discrepancy" || f.proposes_correction),
@@ -93,8 +76,8 @@ function parsedDetail(text: string | null): Record<string, unknown> {
 // Mail is a contact only when intake bound it to this party by hand-checked
 // evidence; any other source must be a connected conversation.
 function isSuccessfulContact(
-	a: ContactActivity,
-	input: ContactInputs,
+	a: LeadContactActivity,
+	input: LeadContactInputs,
 	now: number,
 ) {
 	const at = Date.parse(a.occurred_at);
@@ -120,9 +103,13 @@ function isSuccessfulContact(
 	return a.connected === true && CONNECTED_KINDS.has(a.kind);
 }
 
-function isUsableRoute(f: Finding, input: ContactInputs, today: string) {
-	const key = ROUTE_KEYS.get(f.kind);
-	if (!key) return false;
+function isUsableRoute(
+	f: LeadFinding,
+	input: LeadContactInputs,
+	today: string,
+): f is LeadFinding & { kind: keyof typeof ROUTE_KEYS } {
+	if (!isRouteKind(f.kind)) return false;
+	const key = ROUTE_KEYS[f.kind];
 	const route = input[key];
 	const expires = f.expires_on ?? "";
 	if (
@@ -156,8 +143,8 @@ const sha256 = async (text: string) =>
 // The Reachable or Research label, `lead-reachability.v2`.
 export async function reachability(
 	lead: Lead,
-	evidence: Finding[],
-	input: ContactInputs,
+	evidence: LeadFinding[],
+	input: LeadContactInputs,
 	now: number,
 ) {
 	const current = evidence.filter((f) => isCurrent(f, now));
@@ -175,13 +162,14 @@ export async function reachability(
 		isSuccessfulContact(a, input, now),
 	);
 	const route = current.find((f) => isUsableRoute(f, input, today));
-	const missing_reasons = [
-		...(lead.contact_eligible ? [] : ["contact_restricted"]),
-		...(evidence_state === "conflicting" ? ["conflicting_evidence"] : []),
-		...(evidence_state === "expired" ? ["expired_evidence"] : []),
-		...(route ? [] : ["verified_usable_route_not_established"]),
-		...(contact ? [] : ["recent_successful_contact_not_established"]),
-	];
+	const missing_reasons: LeadReachabilityReason[] = [];
+	if (!lead.contact_eligible) missing_reasons.push("contact_restricted");
+	if (evidence_state === "conflicting")
+		missing_reasons.push("conflicting_evidence");
+	if (evidence_state === "expired") missing_reasons.push("expired_evidence");
+	if (!route) missing_reasons.push("verified_usable_route_not_established");
+	if (!contact)
+		missing_reasons.push("recent_successful_contact_not_established");
 	// The fingerprint hashes JSON text, so key order and timestamp text must
 	// stay exactly as `jsonb` printed them.
 	const revision = JSON.stringify([
@@ -191,9 +179,9 @@ export async function reachability(
 		input,
 	]);
 	return {
-		schema_version: "lead-reachability.v2",
+		schema_version: LEAD_REACHABILITY_VERSION,
 		classification: missing_reasons.length > 0 ? "research" : "reachable",
-		basis: "successful_contact_and_current_route",
+		basis: LEAD_REACHABILITY_BASIS,
 		evidence_state,
 		contact_eligible: lead.contact_eligible,
 		research_state,
@@ -212,5 +200,5 @@ export async function reachability(
 		usable_route: route ? { flag_id: route.flag_id, kind: route.kind } : null,
 		contact_freshness_days: CONTACT_FRESHNESS_DAYS,
 		source_inputs: input,
-	};
+	} satisfies LeadReachability;
 }

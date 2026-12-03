@@ -1,5 +1,9 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	CalendarMeetings,
+	HomeTodayMeetings,
+} from "../../shared/calendar.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { OPEN_DEAL_TABLES, selectOpenDeals } from "../deals/next-read.ts";
@@ -50,10 +54,10 @@ type Clock = Record<"today" | "from_at" | "until_at", string> & {
 const readable = (tables: readonly string[]) =>
 	sql<boolean>`(select bool_and(coalesce(has_table_privilege(to_regclass(t), 'select'), false)) from unnest(${tables}::text[]) t)`;
 
-function stripReviews<T extends { follow_up_reviews: unknown }>({
+function stripReviews({
 	follow_up_reviews: _,
 	...section
-}: T) {
+}: HomeTodayMeetings["meetings"]) {
 	return section;
 }
 
@@ -188,7 +192,7 @@ export async function readCalendarMeetings(
 	userId: string,
 	{ from, to }: Range,
 	now_at: string,
-) {
+): Promise<CalendarMeetings | Refusal> {
 	// Pre-check relation grants so the healthy hot path avoids per-section SAVEPOINT round-trips.
 	const [clock] = (
 		await sql<Clock>`

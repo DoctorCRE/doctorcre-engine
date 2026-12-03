@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import type { LegacyFind } from "../../shared/search.ts";
 import { asText, type Reader } from "../reader.ts";
 
 const PARTIES = 10;
@@ -8,9 +9,9 @@ const CONNECTIONS = 12;
 const LINKS = 20;
 const RETIRED_REFS = 10;
 
-type Organization = ReturnType<typeof toOrganization>;
-type Link = Awaited<ReturnType<typeof linksTo>>[number];
-type FindDeal = Awaited<ReturnType<typeof dealsNamed>>[number];
+type Organization = LegacyFind["organizations"][number];
+type Link = LegacyFind["lead_client_links"][number];
+type FindDeal = LegacyFind["deals"][number];
 
 // The query goes into ilike unescaped, as the old system sent it, so % and _
 // stay wildcards. Trigram % uses the server's default threshold of 0.3.
@@ -162,7 +163,7 @@ const toOrganization = (
 	all_retired: org.live_rows === 0 && org.live_as_role === 0,
 });
 
-export async function readFind(db: Reader, query: string) {
+export async function readFind(db: Reader, query: string): Promise<LegacyFind> {
 	const parties = await partiesMatching(db, query);
 	const organizations = (await organizationsMatching(db, query)).map(
 		toOrganization,

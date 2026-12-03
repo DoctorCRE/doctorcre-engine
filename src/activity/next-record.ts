@@ -1,11 +1,19 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql, type Transaction } from "kysely";
+import type {
+	ActivityLink as About,
+	ActivityLinksReceipt,
+	ActivityLinksRequest,
+	CapturedActivityEmail,
+	RecordActivityReceipt,
+	RecordActivityRequest,
+	SentActivityCapture,
+} from "../../shared/deals.ts";
 import { Refusal, unregisteredFields } from "../answer.ts";
 import { isInstant } from "../calendar-date.ts";
 import type { JsonObject, JsonValue } from "../database.d.ts";
 import { lockReplyReviewConversation } from "../home-email-thread.ts";
 import {
-	type AskTarget,
 	askRecord,
 	isAskTarget,
 	requireAskTarget,
@@ -23,47 +31,32 @@ import { ACTING_USER, type Stamp } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
-import {
-	type About,
-	eligibleMailLinks,
-	knownMailDestination,
-} from "./filing-evidence.ts";
+import { eligibleMailLinks, knownMailDestination } from "./filing-evidence.ts";
 import { introductionMail } from "./introduction-judgment.ts";
 
-type Email = {
-	message_id: string;
-	conversation_id: string | null;
-	sender: string;
-	sender_name: string | null;
-	recipients: { address: string; kind: "to" | "cc" }[];
-	subject: string;
-	body: string;
-};
-type SentCapture = {
-	sent_item_id: string;
-	binding_id: string | null;
-	sent_at: string | null;
-};
+type Email = Omit<
+	CapturedActivityEmail,
+	"sent_capture" | "authored" | "history" | "conversation_id" | "sender_name"
+> &
+	Required<Pick<CapturedActivityEmail, "conversation_id" | "sender_name">>;
 type CapturedEmail = Email & {
 	split?: { authored: string; history: string };
-	sent_capture?: SentCapture;
+	sent_capture?: SentActivityCapture;
 };
-type ActivityFields = {
-	kind: string;
+type ActivityFields = Required<
+	Pick<RecordActivityRequest, "kind" | "summary" | "from_party_id" | "reached">
+> & {
 	happened_at: string | RawBuilder<string>;
-	summary: string | null;
-	from_party_id: string | null;
-	reached: boolean | null;
 };
-type NewActivity = Omit<ActivityFields, "happened_at"> & {
-	idempotency_key: JsonValue;
-	happened_at?: string;
-	about: About[];
-	email: CapturedEmail | null;
-	calendar_review_key?: string;
-	target?: AskTarget;
-	addressed_partner_id?: string;
-};
+type NewActivity = Omit<
+	RecordActivityRequest,
+	"idempotency_key" | "about" | "email"
+> &
+	Omit<ActivityFields, "happened_at"> & {
+		idempotency_key: JsonValue;
+		about: About[];
+		email: CapturedEmail | null;
+	};
 
 const optional = <T>(value: JsonValue, is: (value: unknown) => value is T) =>
 	value === null || is(value) ? value : undefined;
@@ -167,7 +160,7 @@ const isSentId = (value: unknown): value is string =>
 	value === value.trim() &&
 	!value.includes("\0");
 
-function parseSentCapture(value: unknown): SentCapture | undefined {
+function parseSentCapture(value: unknown): SentActivityCapture | undefined {
 	if (!isArguments(value)) return undefined;
 	const { sent_item_id, binding_id, sent_at, ...rest } = value;
 	if (
@@ -268,7 +261,15 @@ function parseActivity(args: JsonObject, stamp: Stamp): NewActivity | Refusal {
 	);
 }
 
-function parseLinks(activity_id: string, args: JsonObject) {
+function parseLinks(
+	activity_id: string,
+	args: JsonObject,
+):
+	| (Omit<ActivityLinksRequest, "idempotency_key"> & {
+			idempotency_key: JsonValue;
+			activity_id: string;
+	  })
+	| Refusal {
 	if (!isUuid(activity_id)) return new Refusal(404, "not_found");
 	const { idempotency_key, about } = args;
 	return settled({ idempotency_key, activity_id, about: filed(about) }, args);
@@ -607,7 +608,7 @@ export async function recordActivity(
 	}: NewActivity,
 	autoFile = false,
 	queueFiling = false,
-) {
+): Promise<RecordActivityReceipt> {
 	if (addressed_partner_id) await requireAskRecipient(tx, addressed_partner_id);
 	if (target) await requireAskTarget(tx, target);
 	await requireRecords(tx, about);
@@ -659,9 +660,9 @@ async function requireAskRecipient(tx: Transaction<DB>, recipient: string) {
 
 async function addLinks(
 	tx: Transaction<DB>,
-	{ activity_id, about }: { activity_id: string; about: About[] },
+	{ activity_id, about }: ActivityLinksReceipt,
 	mailCapture: boolean,
-) {
+): Promise<ActivityLinksReceipt> {
 	const stored = await tx
 		.selectFrom("activity")
 		.leftJoin("email", "email.activity_id", "activity.id")
@@ -713,7 +714,7 @@ export const activityDoor = new Hono<
 						existing: false,
 						about: [],
 						unmatched: error.unmatched,
-					};
+					} satisfies RecordActivityReceipt<null>;
 				}
 			}),
 			201,

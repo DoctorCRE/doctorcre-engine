@@ -2,10 +2,21 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import type { DocLinkCredential } from "../../../shared/doc.ts";
 
 import { type DocLink, type DocLinkRequest, docLinkMessage, readDocLinkStatus, requestDocLink } from "./doc-link";
 import { DocActionPreferenceSettings, DocPreferenceSettings } from "./doc-preference-settings";
 import { DocStandingJobSettings } from "./doc-standing-job-settings";
+
+function isDocLinkCredential(data: unknown): data is DocLinkCredential {
+  return (
+    !!data &&
+    typeof data === "object" &&
+    "credential" in data &&
+    typeof data.credential === "string" &&
+    /^[A-Za-z0-9_-]{43}$/.test(data.credential)
+  );
+}
 
 function DocLinkSettings({ request }: { request: DocLinkRequest }) {
   const [status, setStatus] = useState<DocLink | null>(null);
@@ -60,14 +71,7 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
       } else {
         const response = await requestDocLink(request, "POST");
         const data: unknown = await response.json();
-        if (
-          !data ||
-          typeof data !== "object" ||
-          !("credential" in data) ||
-          typeof data.credential !== "string" ||
-          !/^[A-Za-z0-9_-]{43}$/.test(data.credential)
-        )
-          throw new Error("Doc link code unavailable");
+        if (!isDocLinkCredential(data)) throw new Error("Doc link code unavailable");
         setStatus({ status: "mac_off", backend: null });
         if (view === codeView.current) setCode(data.credential);
       }

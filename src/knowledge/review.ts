@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
+import type {
+	KnowledgeList,
+	KnowledgeRevisionDetail,
+} from "../../shared/knowledge.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { sqlState } from "../failure.ts";
@@ -323,39 +327,49 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 	.get("/knowledge", async (c) => {
 		const filter = reviewFilters(new URL(c.req.url).searchParams);
 		if (filter instanceof Refusal) return refuse(c, filter);
-		return answerNextRead(c, "read-knowledge", async (db) => ({
-			revisions: await reviewRows(db, filter)
-				.orderBy("r.title")
-				.orderBy("r.item_id")
-				.orderBy("r.version", "desc")
-				.execute(),
-		}));
+		return answerNextRead(
+			c,
+			"read-knowledge",
+			async (db) =>
+				({
+					revisions: await reviewRows(db, filter)
+						.orderBy("r.title")
+						.orderBy("r.item_id")
+						.orderBy("r.version", "desc")
+						.execute(),
+				}) satisfies KnowledgeList,
+		);
 	})
 	.get("/knowledge/stale", async (c) => {
 		const invalid = checkFields(new URL(c.req.url).searchParams, []);
 		if (invalid) return refuse(c, invalid);
-		return answerNextRead(c, "read-knowledge", async (db) => ({
-			revisions: await staleRevisions(db)
-				.selectAll("review")
-				.orderBy("due_on")
-				.orderBy("item_id")
-				.execute(),
-			town_confirmations: await staleTowns(db)
-				.select([
-					"t.property_id",
-					"t.market_id",
-					"t.city",
-					"t.source_locator",
-					sql<string>`t.observed_on::text`.as("observed_on"),
-					sql<string>`t.last_checked_on::text`.as("last_checked_on"),
-					sql<string>`(${townDue})::text`.as("due_on"),
-					townReasons.as("stale_reasons"),
-				])
-				.orderBy("t.last_checked_on")
-				.orderBy("t.property_id")
-				.orderBy("t.market_id")
-				.execute(),
-		}));
+		return answerNextRead(
+			c,
+			"read-knowledge",
+			async (db) =>
+				({
+					revisions: await staleRevisions(db)
+						.selectAll("review")
+						.orderBy("due_on")
+						.orderBy("item_id")
+						.execute(),
+					town_confirmations: await staleTowns(db)
+						.select([
+							"t.property_id",
+							"t.market_id",
+							"t.city",
+							"t.source_locator",
+							sql<string>`t.observed_on::text`.as("observed_on"),
+							sql<string>`t.last_checked_on::text`.as("last_checked_on"),
+							sql<string>`(${townDue})::text`.as("due_on"),
+							townReasons.as("stale_reasons"),
+						])
+						.orderBy("t.last_checked_on")
+						.orderBy("t.property_id")
+						.orderBy("t.market_id")
+						.execute(),
+				}) satisfies KnowledgeList,
+		);
 	})
 	.get(revisionPath, async (c) => {
 		const key = revisionKey(c.req.param("item"), c.req.param("version"));
@@ -371,7 +385,9 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 				.where("r.item_id", "=", key.item_id)
 				.where("r.version", "=", key.version)
 				.executeTakeFirst();
-			return revision ? { revision } : new Refusal(404, "not_found");
+			return revision
+				? ({ revision } satisfies KnowledgeRevisionDetail)
+				: new Refusal(404, "not_found");
 		});
 	})
 	.post(`${revisionPath}/decision`, async (c) => {

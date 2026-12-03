@@ -1,18 +1,27 @@
+import type {
+  CONTACT_FRESHNESS_DAYS,
+  EVIDENCE_LIMIT,
+  LEAD_REACHABILITY_BASIS,
+  LEAD_REACHABILITY_VERSION,
+  LeadContactActivity,
+  LeadContactInputs,
+  LeadFinding,
+  LeadReachability,
+  LeadReachabilityReason,
+} from "../../../shared/leads.ts";
+
 const reasons = {
   contact_restricted: "Contact restricted",
   conflicting_evidence: "Conflicting evidence needs review",
   expired_evidence: "Recorded evidence has expired",
   verified_usable_route_not_established: "Verified usable route not established",
   recent_successful_contact_not_established: "Recent successful contact not established",
-};
-type Reason = keyof typeof reasons;
-type Reachability = {
-  classification: "reachable" | "research";
-  evidence_state: "unknown" | "current" | "expired" | "conflicting";
-  missing_reasons: Reason[];
-  source_revision: string;
-  evaluated_at: string;
-};
+} satisfies Record<LeadReachabilityReason, string>;
+
+type ReachabilityLabel = Pick<
+  LeadReachability,
+  "classification" | "evidence_state" | "missing_reasons" | "source_revision" | "evaluated_at"
+>;
 const object = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 type Check = (value: unknown) => boolean;
@@ -46,28 +55,31 @@ const nullable =
   (check: Check): Check =>
   (value) =>
     value === null || check(value);
-const fields = (value: unknown, checks: Record<string, Check>): boolean =>
-  object(value) &&
-  Object.keys(value).length === Object.keys(checks).length &&
-  Object.entries(checks).every(([key, check]) => Object.hasOwn(value, key) && check(value[key]));
+function fields<Shape extends object>(value: unknown, checks: { [Key in keyof Shape]-?: Check }): value is Shape {
+  return (
+    object(value) &&
+    Object.keys(value).length === Object.keys(checks).length &&
+    Object.entries<Check>(checks).every(([key, check]) => Object.hasOwn(value, key) && check(value[key]))
+  );
+}
 const list =
   (check: Check): Check =>
   (value) =>
-    Array.isArray(value) && value.length <= 500 && value.every(check);
+    Array.isArray(value) && value.length <= (500 satisfies typeof EVIDENCE_LIMIT) && value.every(check);
 const contact: Check = (value) =>
-  fields(value, {
+  fields<NonNullable<LeadReachability["successful_contact"]>>(value, {
     activity_id: uuid,
     occurred_at: timestamp,
     source: (value) => string(value) && value !== "",
     kind: string,
   });
 const route: Check = (value) =>
-  fields(value, {
+  fields<NonNullable<LeadReachability["usable_route"]>>(value, {
     flag_id: uuid,
     kind: (value) => value === "email" || value === "cell" || value === "office_phone",
   });
 const evidence: Check = (value) =>
-  fields(value, {
+  fields<LeadFinding>(value, {
     flag_id: uuid,
     kind: string,
     found: boolean,
@@ -79,7 +91,7 @@ const evidence: Check = (value) =>
     value: () => true,
   });
 const activity: Check = (value) =>
-  fields(value, {
+  fields<LeadContactActivity>(value, {
     id: uuid,
     lead_id: uuid,
     kind: string,
@@ -89,7 +101,7 @@ const activity: Check = (value) =>
     detail: nullable(string),
   });
 const sourceInputs: Check = (value) =>
-  fields(value, {
+  fields<LeadContactInputs>(value, {
     party_id: uuid,
     created_at: timestamp,
     email: nullable(string),
@@ -100,13 +112,12 @@ const sourceInputs: Check = (value) =>
 function invalid(): never {
   throw Object.assign(new Error("Reachability response refused"), { code: "invalid_projection" });
 }
-export function parseReachability(value: unknown): Reachability | null {
+export function parseReachability(value: unknown): ReachabilityLabel | null {
   if (value === undefined) return null;
   if (
-    !object(value) ||
-    !fields(value, {
-      schema_version: (value) => value === "lead-reachability.v2",
-      basis: (value) => value === "successful_contact_and_current_route",
+    !fields<LeadReachability>(value, {
+      schema_version: (value) => value === ("lead-reachability.v2" satisfies typeof LEAD_REACHABILITY_VERSION),
+      basis: (value) => value === ("successful_contact_and_current_route" satisfies typeof LEAD_REACHABILITY_BASIS),
       classification: (value) => value === "reachable" || value === "research",
       evidence_state: (value) =>
         value === "unknown" || value === "current" || value === "expired" || value === "conflicting",
@@ -115,10 +126,10 @@ export function parseReachability(value: unknown): Reachability | null {
       missing_reasons: (value) =>
         Array.isArray(value) &&
         new Set(value).size === value.length &&
-        value.every((reason) => typeof reason === "string" && Object.hasOwn(reasons, reason)),
+        Array.from(value).every((reason) => typeof reason === "string" && Object.hasOwn(reasons, reason)),
       contact_eligible: nullable(boolean),
       research_state: (value) => value === "needs_research" || value === "needs_review" || value === "verified",
-      contact_freshness_days: (value) => value === 90,
+      contact_freshness_days: (value) => value === (90 satisfies typeof CONTACT_FRESHNESS_DAYS),
       evidence: list(evidence),
       successful_contact: nullable(contact),
       usable_route: nullable(route),
@@ -126,40 +137,24 @@ export function parseReachability(value: unknown): Reachability | null {
     })
   )
     return invalid();
-  const missing: Reason[] = [];
-  if (!Array.isArray(value.missing_reasons)) return invalid();
-  for (const reason of value.missing_reasons) {
-    const key = Object.keys(reasons).find((key): key is Reason => key === reason);
-    if (!key) return invalid();
-    missing.push(key);
-  }
   if (
     value.classification === "reachable" &&
     (value.contact_eligible !== true ||
-      !object(value.successful_contact) ||
-      !object(value.usable_route) ||
+      value.successful_contact === null ||
+      value.usable_route === null ||
       value.evidence_state === "conflicting" ||
-      missing.length)
-  )
-    return invalid();
-  if (
-    (value.classification !== "reachable" && value.classification !== "research") ||
-    (value.evidence_state !== "unknown" &&
-      value.evidence_state !== "current" &&
-      value.evidence_state !== "expired" &&
-      value.evidence_state !== "conflicting") ||
-    typeof value.source_revision !== "string" ||
-    typeof value.evaluated_at !== "string"
+      value.missing_reasons.length)
   )
     return invalid();
   return {
     classification: value.classification,
     evidence_state: value.evidence_state,
-    missing_reasons: missing,
+    missing_reasons: [...value.missing_reasons],
     source_revision: value.source_revision,
     evaluated_at: value.evaluated_at,
   };
 }
+
 export function reachabilityText(value: unknown): string {
   const read = parseReachability(value);
   if (!read) return "Research · Unknown reachability";

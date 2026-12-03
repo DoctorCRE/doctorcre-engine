@@ -1,4 +1,5 @@
 import { type Expression, sql, type Transaction } from "kysely";
+import type { LegacyFind } from "../../shared/search.ts";
 import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 
@@ -142,7 +143,9 @@ const connectionEndpoint = (id: Expression<string>) =>
 		order by copied.ref is null, r.role limit 1`;
 
 const connections = (db: Transaction<DB>, ids: string[]) =>
-	sql`select f.ref as from_ref, f.name as from_name, l.kind,
+	sql<
+		LegacyFind["connections"][number]
+	>`select f.ref as from_ref, f.name as from_name, l.kind,
 		t.ref as to_ref, t.name as to_name, l.note
 		from party_link l
 		cross join lateral (${connectionEndpoint(sql.ref("l.party_id"))}) f
@@ -151,7 +154,7 @@ const connections = (db: Transaction<DB>, ids: string[]) =>
 		order by l.created_at desc, l.id limit 12`.execute(db);
 
 const leadClientLinks = (db: Transaction<DB>, ids: string[]) =>
-	sql<{ client_id: string }>`
+	sql<LegacyFind["lead_client_links"][number] & { client_id: string }>`
 		with pairs (lead_id, client_id) as (
 			select r.party_id, c.party_id
 			from party_role r join client c on c.party_id = r.party_id
@@ -175,7 +178,10 @@ const leadClientLinks = (db: Transaction<DB>, ids: string[]) =>
 		join party client on client.id = pairs.client_id
 		order by link_basis desc, lead_ref, client_ref limit 20`.execute(db);
 
-export async function readNextFind(db: Transaction<DB>, query: string) {
+export async function readNextFind(
+	db: Transaction<DB>,
+	query: string,
+): Promise<LegacyFind> {
 	const { rows: contacts } = await findContacts(db, query);
 	const names = [
 		...new Set(contacts.filter((p) => p.kind === "party").map((p) => p.name)),

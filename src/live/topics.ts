@@ -185,7 +185,18 @@ export type LiveChange = {
 	user_id: string | null;
 	is_meeting: boolean | null;
 	is_reply_approval: boolean;
+	reply_ready_at: number | null;
 };
+
+export const replyDeliveryNotice = (
+	id: string,
+	version: number,
+): NoticeInput => ({
+	topic: "reply_delivery",
+	id,
+	version,
+	audience: eventAudiences.reply_delivery,
+});
 
 export function changeNotices(change: LiveChange): NoticeInput[] {
 	const spec = recordTopics.get(change.table_name);
@@ -209,12 +220,6 @@ export function changeNotices(change: LiveChange): NoticeInput[] {
 		notices.push({ topic: "lead", id, version, audience });
 	if (change.is_meeting)
 		notices.push({ topic: "meeting", id, version, audience });
-	if (change.is_reply_approval)
-		notices.push({
-			topic: "reply_delivery",
-			id,
-			version,
-			audience: eventAudiences.reply_delivery,
-		});
+	if (change.is_reply_approval) notices.push(replyDeliveryNotice(id, version));
 	return notices;
 }

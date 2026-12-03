@@ -105,6 +105,13 @@ test("the network refuses more than 5000 people and deals or 20000 links", () =>
 	const nodes = (count: number) =>
 		Array.from({ length: count }, (_, n) => ({
 			id: `party:${n}`,
+			record_id: String(n),
+			name: `Person ${n}`,
+			kind: "contact" as const,
+			territory: null,
+			verticals: [],
+			owner: null,
+			summary: null,
 			contact_state: "active",
 		}));
 	const edges = (count: number) =>

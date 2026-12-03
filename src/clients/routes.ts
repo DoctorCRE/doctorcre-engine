@@ -1,4 +1,18 @@
 import { type Context, Hono } from "hono";
+import {
+	CLIENT_SORTS,
+	type ClientQuery,
+	type Contract,
+	type Dataset,
+	DIRECTORY_CONTRACTS,
+	type DirectoryQuery,
+	NO_DEAL_YET,
+	PAGE_SIZE,
+	PARTNERS,
+	PIPELINES,
+	VENDOR_SORTS,
+	type VendorQuery,
+} from "../../shared/directory.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { type DatabaseEnv, type Reader, readSnapshot } from "../reader.ts";
@@ -9,22 +23,10 @@ import {
 	readNextVendorList,
 	readVendor,
 	readVendorList,
-	VENDOR_SORTS,
-	type VendorQuery,
 } from "../vendors/read.ts";
 import {
 	BusinessRefusal,
-	CLIENT_SORTS,
-	type ClientQuery,
-	CONTRACTS,
-	type Contract,
-	type Dataset,
 	invalid,
-	type ListQuery,
-	NO_DEAL_YET,
-	PAGE_SIZE,
-	PARTNERS,
-	PIPELINES,
 	readClient,
 	readClientList,
 	readNextAccountCounts,
@@ -149,9 +151,9 @@ function listQuery<D extends Dataset, Sort extends string>(
 	viewer: string,
 	sorts: readonly ("name" | Sort)[],
 	defaultSort: "name" | Sort = "name",
-): ListQuery<D, "name" | Sort> {
+): DirectoryQuery<D, "name" | Sort> {
 	checkFields(params, LIST_FIELDS[dataset], viewer);
-	const contract = oneOf(params, "contract", CONTRACTS, null);
+	const contract = oneOf(params, "contract", DIRECTORY_CONTRACTS, null);
 	return {
 		dataset,
 		...(contract ? { contract } : {}),
@@ -328,7 +330,7 @@ async function record(
 		return c.json({ error: "not_found" }, 404);
 	return answer(c, (params, viewer) => {
 		checkFields(params, RECORD_FIELDS, viewer);
-		const contract = oneOf(params, "contract", CONTRACTS, null);
+		const contract = oneOf(params, "contract", DIRECTORY_CONTRACTS, null);
 		if (next)
 			return { next: (db, stamp) => next(db, viewer, id, contract, stamp) };
 		return (db, stamp) => read(db, viewer, id, contract, stamp);

@@ -4,6 +4,7 @@ import { createClient } from './client.js';
 import { invoiceReturnPath, resolveDealroomBoot } from './boot-mode.js';
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from './auto-refresh.mjs';
 import { mountLiveRefresh as subscribeLive } from './ui-live-channel.generated.js';
+import { readInvoicePayment } from './ui-record-contracts.generated.js';
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
@@ -281,7 +282,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     renderDetail();
     const paymentEntry = snapshot.entries.find(entry => entry.commission_id === row.key);
     let receipt,refusalMessage;
-    try{receipt=await client.markInvoicePaid(intent.args);}
+    try{receipt=readInvoicePayment(await client.markInvoicePaid(intent.args));}
     catch(error){
       const code=error?.payload?.error;
       refusalMessage=paymentRefusals.get(code);
@@ -292,9 +293,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if(disposed)return;
     const payment = invoiceStates.get(row.key);
     if (payment?.pending === intent) {
-      if(receipt?.engine_receipt === true && receipt.ok === true && receipt.id === intent.args.commission_id
-        && receipt.received_on === intent.args.received_on && Number.isSafeInteger(receipt.base_version)
-        && receipt.base_version > 0 && isEarlierVersion(intent.args.base_version, receipt.base_version)
+      if(receipt?.id === intent.args.commission_id && receipt.received_on === intent.args.received_on
+        && isEarlierVersion(intent.args.base_version, receipt.base_version)
         && !isEarlierVersion(receipt.base_version, paymentEntry.base_version)
         && receipt.received_on >= paymentEntry.commission_invoiced_on){
         const paid = { ...paymentEntry, status: 'received', base_version: receipt.base_version, received_on: receipt.received_on };

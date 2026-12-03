@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import type { DealChangesFeed } from "../../shared/deals.ts";
 import { asText, type Reader } from "../reader.ts";
 import { UUID } from "../uuid.ts";
 
@@ -118,7 +119,7 @@ export async function readChanges(
 	db: Reader,
 	after: Cursor | null,
 	given: string,
-) {
+): Promise<DealChangesFeed> {
 	const events = (await eventsAfter(db, after)).map((event) => ({
 		...event,
 		old_value: withoutPlaceholders(event.old_value),

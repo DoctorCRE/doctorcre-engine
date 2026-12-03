@@ -270,6 +270,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
             await topbar.getByRole("link", { name: "Local Deals", exact: true }).waitFor();
           }
           assert.equal(await loading.isVisible(), false);
+          assert.equal(await page.getByText("This page couldn’t load.", { exact: false }).count(), 0);
           assert.equal(await page.title(), `${screen.title} · DoctorCRE`);
           const navigation = await rail.boundingBox();
           const content = await topbar.boundingBox();
@@ -288,31 +289,122 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
 });
 
 test("Deals and Clients offer Reload when their page entry script fails", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(join(outDir, "site")),
+    env: { CARR: { fetch: async () => new Response(null) } },
+  });
+  t.after(() => server.close());
+  const failures = {
+    "request aborted": (route: Route) => route.abort(),
+    "HTTP error": (route: Route) => route.fulfill({ status: 500, contentType: "text/javascript", body: "" }),
+    "invalid JavaScript": (route: Route) =>
+      route.fulfill({ contentType: "text/javascript", body: "export const = 1;" }),
+  };
   for (const screen of [
-    { name: "Deals", path: "/deals", entry: "/js/pipeline.js" },
-    { name: "Clients", path: "/clients", entry: "/js/workspace-business.js" },
+    { name: "Deals", path: "/deals?view=list", entry: "/js/pipeline.js" },
+    { name: "Clients", path: "/clients?all=true", entry: "/js/workspace-business.js" },
   ]) {
-    await t.test(screen.name, async (t) => {
+    for (const [failure, fail] of Object.entries(failures)) {
+      await t.test(`${screen.name}, ${failure}`, async (t) => {
+        const page = await browser.newPage();
+        t.after(() => page.close());
+        await page.route(`**${screen.entry}`, fail, { times: 1 });
+
+        const destination = server.origin + screen.path;
+        const response = await page.goto(destination);
+        assert.match((await response?.headerValue("content-security-policy")) ?? "", /; script-src 'self';/);
+        const reload = page.getByRole("button", { name: "Reload", exact: true });
+        const message = page.getByRole("status").filter({ hasText: "This page couldn’t load." });
+        const loading = page.getByRole("status").filter({ hasText: /^Loading…$/ });
+        assert.equal(await message.isVisible(), true);
+        assert.equal(await loading.count(), 0);
+
+        await Promise.all([page.waitForEvent("load"), reload.click()]);
+        assert.equal(page.url(), destination);
+        assert.equal(await message.count(), 0);
+        await page.getByRole("region", { name: "App controls" }).waitFor();
+      });
+    }
+  }
+});
+
+test("A startup error offers Reload until the page mounts", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(join(outDir, "site")),
+    env: {
+      CARR: { fetch: async () => new Response(null) },
+      ENGINE_ROUTING: { get: async (key: string) => (key === "clients-vendors-from-engine" ? "on" : null) },
+    },
+  });
+  t.after(() => server.close());
+
+  for (const { name, path, element } of [
+    { name: "Deals", path: "/deals?view=list", element: "deploymentBadge" },
+    { name: "Clients", path: "/clients?all=true", element: "vendorTerritories" },
+  ]) {
+    await t.test(`${name} offers Reload when startup throws`, async (t) => {
       const page = await browser.newPage();
       t.after(() => page.close());
-      let requests = 0;
-      await page.route(`**${screen.entry}`, async (route) => {
-        requests += 1;
-        if (requests === 1) await route.fulfill({ status: 500, contentType: "text/javascript", body: "" });
-        else await route.continue();
-      });
+      const destination = server.origin + path;
+      await page.route(
+        destination,
+        async (route) => {
+          const response = await route.fetch();
+          const html = await response.text();
+          const id = `id="${element}"`;
+          assert.ok(html.includes(id));
+          await route.fulfill({ response, body: html.replace(id, "") });
+        },
+        { times: 1 },
+      );
 
-      await page.goto(origin + screen.path);
-      const reload = page.getByRole("button", { name: "Reload" });
-      await reload.waitFor();
-      assert.equal(await page.getByRole("status").filter({ hasText: "This page couldn’t load." }).count(), 1);
-
-      await Promise.all([page.waitForEvent("load"), reload.click()]);
-      await page.locator("#appLayout").waitFor();
-      assert.equal(requests, 2);
-      assert.equal(await reload.count(), 0);
+      const [response, error] = await Promise.all([page.goto(destination), page.waitForEvent("pageerror")]);
+      assert.match((await response?.headerValue("content-security-policy")) ?? "", /; script-src 'self';/);
+      assert.equal(error.name, "TypeError");
+      const message = page.getByRole("status").filter({ hasText: "This page couldn’t load." });
+      const loading = page.getByRole("status").filter({ hasText: /^Loading…$/ });
+      assert.equal(await message.isVisible(), true);
+      assert.equal(await loading.count(), 0);
+      await Promise.all([
+        page.waitForEvent("load"),
+        message.getByRole("button", { name: "Reload", exact: true }).click(),
+      ]);
+      assert.equal(page.url(), destination);
+      await page.getByRole("region", { name: "App controls" }).waitFor();
     });
   }
+
+  await t.test("Deals keeps its controls when boot throws after mount", async (t) => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    const message = "Synthetic Deals error after mount";
+    await page.addInitScript((message) => {
+      const removeAttribute = Element.prototype.removeAttribute;
+      Element.prototype.removeAttribute = function (name) {
+        removeAttribute.call(this, name);
+        if (this === document.documentElement && name === "data-first-paint") throw new Error(message);
+      };
+    }, message);
+
+    await Promise.all([
+      page.goto(`${server.origin}/deals?view=list`),
+      page.waitForEvent("pageerror", (error) => error.message === message),
+    ]);
+    await page.getByRole("region", { name: "App controls" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Reload", exact: true }).count(), 0);
+  });
+
+  await t.test("Clients mounts even if its editor import rejects", async (t) => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await page.route("**/js/ui-party-editor.generated.js", (route) => route.abort());
+    await Promise.all([
+      page.goto(`${server.origin}/clients?mode=live&all=true`),
+      page.waitForEvent("pageerror", (error) => error.message.includes("ui-party-editor.generated.js")),
+    ]);
+    await page.getByRole("region", { name: "App controls" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Reload", exact: true }).count(), 0);
+  });
 });
 
 test("A Plan deep link waits for the engine deal before showing optional tabs", async (t) => {

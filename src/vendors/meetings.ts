@@ -1,5 +1,12 @@
 import { sql, type Transaction } from "kysely";
 import {
+	type MeetingQuery,
+	type MeetingView,
+	VENDOR_MEETINGS_SCHEMA,
+	type VendorMeetingCandidate,
+	type VendorMeetingPage,
+} from "../../shared/directory.ts";
+import {
 	type Meeting,
 	meetingsFromSnapshot,
 	UNAVAILABLE,
@@ -17,17 +24,9 @@ import {
 	nextVendorContact,
 } from "./read.ts";
 
-export const VIEWS = ["research"] as const;
-type View = (typeof VIEWS)[number];
-export type MeetingsQuery = {
-	view: View;
-	q: string;
-	limit: number;
+export type MeetingsQuery = Omit<MeetingQuery, "cursor"> & {
+	view: MeetingView;
 	after: [string, string];
-};
-type Candidate = {
-	vendor_id: string;
-	contact: { id: string; email: string | null } | null;
 };
 
 const CURSOR_VERSION = 2;
@@ -55,7 +54,10 @@ function candidates(db: Transaction<DB>, { q, limit, after }: MeetingsQuery) {
 	const searched = q
 		? sql`where strpos(lower(searched), lower(${q})) > 0`
 		: sql``;
-	return sql<{ total: number; items: Candidate[] }>`with candidate as (
+	return sql<{
+		total: number;
+		items: VendorMeetingCandidate[];
+	}>`with candidate as (
 		select p.id as vendor_id, coalesce(c.id, ${ZERO}::uuid) as contact_key,
 			jsonb_build_object('vendor_id', p.id, 'ref', vendor.ref, 'party_id', p.id,
 				'company', ${company},
@@ -90,7 +92,7 @@ const isId = (id: unknown): id is string =>
 // view and search names.
 export function pageAfter(
 	cursor: string | undefined,
-	view: View,
+	view: MeetingView,
 	q: string,
 ): MeetingsQuery["after"] | null {
 	if (cursor === undefined) return [ZERO, ZERO];
@@ -152,7 +154,7 @@ export async function readVendorMeetings(
 	const has_more = page.items.length > limit;
 	const next = last && [last.vendor_id, last.contact?.id || ZERO];
 	return {
-		schema: "vendor-meetings.v1",
+		schema: VENDOR_MEETINGS_SCHEMA,
 		view,
 		total: page.total,
 		items,
@@ -167,5 +169,5 @@ export async function readVendorMeetings(
 					)
 				: null,
 		consistency: "live_keyset; restart after record changes",
-	};
+	} satisfies VendorMeetingPage;
 }

@@ -1,5 +1,10 @@
 import { type Kysely, sql } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import {
+	DEAL_ITEMS_VERSION,
+	DEAL_TIMELINE_VERSION,
+	type LegacyDealTimeline,
+} from "../../shared/deals.ts";
 import type { DB } from "../database.d.ts";
 import { asText } from "../reader.ts";
 import { readChecklist } from "./checklist.ts";
@@ -57,8 +62,8 @@ export async function readDealDetail(db: Kysely<DB>, deal: string) {
 		criticalDates,
 	);
 
-	return stripPlaceholders({
-		schema_version: "deal-timeline.v1",
+	const timeline = {
+		schema_version: DEAL_TIMELINE_VERSION,
 		checklist,
 		lease: lease ?? null,
 		deal_id: id,
@@ -69,7 +74,7 @@ export async function readDealDetail(db: Kysely<DB>, deal: string) {
 		thread_truncated: thread.length > HISTORY_CAP,
 		critical_dates: criticalDates,
 		next_actions: actions,
-		item_schema_version: "deal-items.v1",
+		item_schema_version: DEAL_ITEMS_VERSION,
 		items: actions
 			.filter(
 				(a) =>
@@ -93,7 +98,8 @@ export async function readDealDetail(db: Kysely<DB>, deal: string) {
 		documents,
 		events: events.slice(0, HISTORY_CAP),
 		events_truncated: events.length > HISTORY_CAP,
-	});
+	} satisfies LegacyDealTimeline;
+	return stripPlaceholders(timeline);
 }
 
 const notesOf = (db: Kysely<DB>, deal: string) =>

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
+import type { VendorRelationships } from "../../shared/relationships.ts";
 import { doorTest } from "../test-door.ts";
-import type { VendorRelationships } from "./relationships.ts";
 
 const { db, setup, cleanup, request } = doorTest();
 const [joe, dell, helper] = [randomUUID(), randomUUID(), randomUUID()];

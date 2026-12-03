@@ -62,7 +62,7 @@ test('one commission identity per installment; expected installments do not star
  assert.equal(invoiceSummary(rows).owed,47600);assert.equal(projectInvoices(data,{today,scope:'mine'}).some(row=>row.owner==='dell'),false);
 });
 test('invalid or incomplete snapshots remain unavailable rather than false zero',()=>{
- for(const change of [d=>d.schema_version='unversioned',d=>d.entries[0].gross_amount='NaN',d=>delete d.entries[0].invoiced_on,d=>d.entries.push(d.entries[0]),d=>d.entries[0].received_on='2026-02-30',d=>d.entries[0].status='received']){
+ for(const change of [d=>d.schema_version='unversioned',d=>delete d.observed_at,d=>delete d.entries[0].commission_invoiced_on,d=>d.entries[0].gross_amount='NaN',d=>delete d.entries[0].invoiced_on,d=>d.entries.push(d.entries[0]),d=>d.entries[0].received_on='2026-02-30',d=>d.entries[0].status='received']){
   const data=payload();change(data);assert.equal(validInvoiceTracker(data),false);assert.equal(projectInvoices(data,{today}),null);
  }
  assert.equal(projectInvoices({...payload(),entries:[]},{today}).length,0);

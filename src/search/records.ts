@@ -1,29 +1,18 @@
 import {
 	type Expression,
-	type InferResult,
 	type RawBuilder,
 	sql,
 	type Transaction,
 } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
+import {
+	SEARCH_RECORDS_VERSION,
+	type SearchRecords,
+	type SearchRecordsResponse,
+} from "../../shared/search.ts";
 import { selectNextDeals } from "../deals/next-board.ts";
 import type { DB } from "../next-database.d.ts";
 import { matchingDealFiles } from "./next-find.ts";
-
-type DealLink = { id: string; name: string; ref?: string };
-type SearchRecords = {
-	parties: {
-		id: string;
-		kind: "person" | "company";
-		name: string;
-		city: string | null;
-		lead_id: string | null;
-		roles: ("client" | "lead" | "vendor")[];
-		deals: DealLink[];
-	}[];
-	deals: (DealLink & { phase: string | null; owner: string })[];
-	files: InferResult<ReturnType<typeof matchingDealFiles>>;
-};
 
 // Keep the domain labels in step with the email_address constraint.
 const emailDomain =
@@ -59,10 +48,10 @@ export function searchRecordsQuery(
 	const bareDomain = Boolean(domain && !query.startsWith("@"));
 	const exactName = sql`lower(p.name) = ${lower}`;
 	const pattern = `%${query.replace(/[\\%_]/g, "\\$&")}%`;
-	const files =
+	const files: Expression<SearchRecords["files"]> =
 		query && !connector
 			? jsonArrayFrom(matchingDealFiles(db, pattern))
-			: sql`'[]'::jsonb`;
+			: sql<SearchRecords["files"]>`'[]'::jsonb`;
 	const partyMatch = connector?.exactRef
 		? sql`p.id::text = ${input}`
 		: byEmail
@@ -150,5 +139,11 @@ export async function readSearchRecords(db: Transaction<DB>, query: string) {
 	const {
 		rows: [result],
 	} = await searchRecordsQuery(db, query).execute(db);
-	return { schema_version: "search.v1", ...result };
+	if (!result) throw new Error("Search records query returned no row");
+	return {
+		schema_version: SEARCH_RECORDS_VERSION,
+		parties: result.parties,
+		deals: result.deals,
+		files: result.files,
+	} satisfies SearchRecordsResponse;
 }

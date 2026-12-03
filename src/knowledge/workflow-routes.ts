@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import type { Transaction } from "kysely";
+import type { WorkflowTodo } from "../../shared/knowledge.ts";
 import { Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
@@ -17,7 +18,6 @@ import {
 } from "../request-shape.ts";
 import {
 	completeTodo,
-	type DealTodo,
 	reopenTodo,
 	skipTodo,
 	writeOverride,
@@ -42,8 +42,8 @@ async function todoSave<S extends Shape>(
 	required: readonly (keyof S & string)[],
 	change: (
 		tx: Transaction<DB>,
-		request: Fitted<S> & DealTodo,
-	) => Promise<JsonObject>,
+		request: Fitted<S> & WorkflowTodo,
+	) => Promise<JsonObject & WorkflowTodo>,
 ): Promise<Response> {
 	const deal_id = c.req.param("deal");
 	if (!isUuid(deal_id)) return refuse(c, new Refusal(404, "not_found"));
