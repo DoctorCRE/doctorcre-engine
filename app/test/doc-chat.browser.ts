@@ -7977,7 +7977,7 @@ function filledTemplateBytes(format: "docx" | "xlsx", mime: string) {
 for (const [format, label, extensionMime, action] of [
   ["docx", "Word", "wordprocessingml.document", "file"],
   ["xlsx", "Excel", "spreadsheetml.sheet", "file"],
-  ["docx", "Word", "wordprocessingml.document", "decline"],
+  ["docx", "Word", "wordprocessingml.document", "dismiss"],
 ] as const) {
   test(`Doc can review a filled ${label} template and ${action} it`, async (t) => {
     const mime = `application/vnd.openxmlformats-officedocument.${extensionMime}`;
@@ -7985,18 +7985,49 @@ for (const [format, label, extensionMime, action] of [
     const sha256 = createHash("sha256").update(bytes).digest("hex");
     const name = `Example filled template.${format}`;
     const preview_href = `/api/engine/doc/turns/${answeredTurn.id}/skill-artifact/${sha256}`;
+    const document_id = "00000000-0000-4000-8000-000000000073";
+    const documentSource = {
+      ref: { kind: "document", id: document_id },
+      label: "Example source document",
+      href: `/deals?deal=${deal.ref.id}&document=${document_id}&extraction=${savedId}&page=2`,
+    };
+    const corporateSource = {
+      ref: { kind: "corporate_vendor", id: savedId },
+      label: "Example corporate vendor",
+      href: `/vendors?corporate=${savedId}`,
+    };
+    const sources =
+      format === "xlsx"
+        ? [
+            {
+              ref: { kind: "knowledge", id: savedId },
+              label: "Example knowledge revision",
+              href: `/api/engine/knowledge/${savedId}/2`,
+              version: 2,
+            },
+          ]
+        : [
+            documentSource,
+            corporateSource,
+            {
+              ...documentSource,
+              href: documentSource.href.replace(`document=${document_id}`, `document=${savedId}`),
+              label: "Example mismatched document URL",
+            },
+            { ...corporateSource, href: `//example.test${corporateSource.href}`, label: "Example external vendor URL" },
+          ];
     const proposal = {
       kind: "document_template",
       deal_id: deal.ref.id,
+      ...(action === "file" && { deal_name: deal.label }),
       template_key: "example_template",
       format,
       sha256,
       preview_href,
       name,
-      document_kind: "loi",
-      unfilled_slots: [],
+      document_kind: format === "docx" ? "loi" : "other",
+      unfilled_slots: format === "docx" ? [{ label: "Example suite number" }] : [],
     };
-    const document_id = "00000000-0000-4000-8000-000000000073";
     const href = `/api/engine/documents/${document_id}`;
     const result = { kind: proposal.kind, deal_id: deal.ref.id, document_id, href };
     const session = { name: "__Host-doctorcre_session", value: "synthetic-template-session", secure: true };
@@ -8014,8 +8045,8 @@ for (const [format, label, extensionMime, action] of [
               {
                 ...answeredTurn,
                 idempotency_key: id,
-                answer: { ...answeredTurn.answer, sources: [deal], proposal },
-                confirmation: writes.length > 1 ? result : null,
+                answer: { ...answeredTurn.answer, sources, proposal },
+                confirmation: files && writes.length > 1 ? result : null,
               },
             ],
           });
@@ -8030,6 +8061,8 @@ for (const [format, label, extensionMime, action] of [
               "cache-control": "private, no-store",
             },
           });
+        case `/api/engine/deals/${deal.ref.id}`:
+          return Response.json({ deal: { id: deal.ref.id, name: deal.label } });
         case confirmationPath: {
           assert.equal(request.method, "POST");
           assert.equal(request.headers.get("cookie"), `${session.name}=${session.value}`);
@@ -8039,6 +8072,7 @@ for (const [format, label, extensionMime, action] of [
           assert.match(command.idempotency_key, /^[\da-f-]{36}$/);
           assert.deepEqual(command.edits, { kind: proposal.kind, deal_id: deal.ref.id, sha256 });
           assert.equal(downloadRequests, 1);
+          if (action !== "file") return Response.json({ error: "predecessor_replaced" }, { status: 409 });
           if (writes.length === 1) {
             files++;
             return Response.json({}, { status: 503 });
@@ -8071,6 +8105,22 @@ for (const [format, label, extensionMime, action] of [
     await expect(card).toContainText(label);
     await expect(card).toContainText("Deal Documents");
     await expect(card.getByRole("link", { name: deal.label })).toHaveAttribute("href", deal.href);
+    const citations = page.getByRole("list", { name: "Sources" });
+    if (format === "docx") {
+      await expect(card.getByText("Example suite number")).toBeVisible();
+      for (const { label, href } of [documentSource, corporateSource]) {
+        await expect(citations.getByRole("link", { name: label })).toHaveAttribute("href", href);
+      }
+      await expect(citations.getByText("Example external vendor URL")).toBeVisible();
+      await expect(citations.getByRole("link", { name: "Example external vendor URL" })).toHaveCount(0);
+      await expect(citations.getByText("Example mismatched document URL")).toBeVisible();
+      await expect(citations.getByRole("link", { name: "Example mismatched document URL" })).toHaveCount(0);
+    } else {
+      await expect(citations.getByRole("link", { name: "Example knowledge revision · Version 2" })).toHaveAttribute(
+        "href",
+        knowledgeHref,
+      );
+    }
     await expect(confirm).toBeDisabled();
     const [download, response] = await Promise.all([
       page.waitForEvent("download"),
@@ -8082,16 +8132,19 @@ for (const [format, label, extensionMime, action] of [
     assert.deepEqual(await readFile(await download.path()), bytes);
     assert.equal(writes.length, 0);
     assert.equal(files, 0);
-    if (action === "decline") {
-      await card.getByRole("button", { name: "Decline", exact: true }).click();
-      await expect(card).toContainText("Filing declined");
+    await confirm.click();
+    await expect(card.getByRole("alert")).toBeVisible();
+    if (action !== "file") {
+      await expect(card.getByRole("button", { name: "Retry filing" })).toHaveCount(0);
       await page.reload();
-      await expect(card).toContainText("Filing declined");
+      await card.getByRole("button", { name: "Decline", exact: true }).click();
+      await expect(card).toContainText("Dismissed in this tab");
+      await page.reload();
+      await expect(card).toContainText("Dismissed in this tab");
       await expect(confirm).toHaveCount(0);
-      assert.equal(writes.length, 0);
+      assert.equal(writes.length, 1);
+      assert.equal(files, 0);
     } else {
-      await confirm.click();
-      await expect(card.getByRole("alert")).toBeVisible();
       await page.reload();
       await card.getByRole("button", { name: "Retry filing" }).click();
       const receipt = card.getByRole("link", { name: "Open filed document" });

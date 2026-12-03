@@ -286,6 +286,8 @@ test("Word drafting gates the read, coalesces split runs, injects clauses, and d
 	const {
 		ref: { id: dealId },
 	} = await sharedDeal("Example & Dental");
+	await db.query(`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into document_kind (slug, label) select 'loi', 'Example LOI' from stamp on conflict do nothing`);
 	const turnId = randomUUID();
 	const { files, bindings } = bucketMemory();
 	const redBold =
@@ -365,6 +367,7 @@ test("Word drafting gates the read, coalesces split runs, injects clauses, and d
 	assert.deepEqual(artifact, {
 		kind: "document_template",
 		deal_id: dealId,
+		deal_name: "Example & Dental",
 		template_key: input.template_key,
 		format: "docx",
 		sha256: artifact.sha256,
@@ -398,8 +401,6 @@ test("Word drafting gates the read, coalesces split runs, injects clauses, and d
 	);
 
 	await saveProposal(turnId, artifact);
-	await db.query(`with stamp as (select set_config('engine.job', 'old_system', true))
-		insert into document_kind (slug, label) select 'loi', 'Example LOI' from stamp on conflict do nothing`);
 	const get = artifactDownload(artifact.preview_href, bindings);
 	assert.equal((await get(other)).status, 404);
 	const download = await get();

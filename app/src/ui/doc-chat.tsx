@@ -51,6 +51,8 @@ const emailFiling = emailReply.extend({ workflow: z.literal("email_filing"), pro
 const contactRef = recordRef.extend({ kind: z.literal("contact") });
 const filingRef = recordRef.extend({ kind: z.literal("filing_review") });
 const vendorRef = recordRef.extend({ kind: z.literal("vendor") });
+const corporateVendorRef = recordRef.extend({ kind: z.literal("corporate_vendor") });
+const documentRef = recordRef.extend({ kind: z.literal("document") });
 const knowledgeRef = recordRef.extend({ kind: z.enum(["knowledge", "knowledge_source"]) });
 const pickerRecord = z.object({
   ref: recordRef.extend({ kind: z.enum(["deal", "lead", "client"]), id: z.guid().toLowerCase() }),
@@ -133,7 +135,7 @@ const draftVersion = z.int().positive();
 const draftRequest = draftRef.extend({ version: draftVersion });
 const draftContext = draftRequest.extend({ activity_id: z.guid(), mailbox_user_id: z.guid() });
 const source = z.object({
-  ref: z.union([recordRef, draftRef, knowledgeRef, filingRef, contactRef, vendorRef]),
+  ref: z.union([recordRef, draftRef, knowledgeRef, filingRef, contactRef, vendorRef, corporateVendorRef, documentRef]),
   label: z.string(),
   href: z.string(),
   city: z.string().nullable().optional(),
@@ -451,7 +453,10 @@ const skillProposal = z.discriminatedUnion("kind", [
   fileArtifact.extend({ kind: z.literal("loi_comparison") }),
   fileArtifact.extend({
     kind: z.literal("document_template"),
+    deal_name: z.string().min(1).optional(),
+    template_key: z.string().regex(/^[a-z][a-z0-9_]*$/),
     format: z.enum(["docx", "xlsx"]),
+    unfilled_slots: z.array(z.object({ label: z.string() })),
   }),
 ]);
 const skillReceipt = z.discriminatedUnion("kind", [
@@ -466,7 +471,7 @@ const skillReceipt = z.discriminatedUnion("kind", [
 ]);
 type SkillArtifact = z.infer<typeof websitePreview> | z.infer<typeof skillProposal>;
 type SkillReceipt = z.infer<typeof skillReceipt>;
-const skillResult = z.object({ result: skillReceipt });
+const skillResult = z.object({ result: skillReceipt, replayed: z.literal(true).optional() });
 const answer = z.object({
   kind: z.enum(["answer", "clarification", "refusal"]),
   text: z.string(),
@@ -912,6 +917,8 @@ const sourceIcon = {
   client: icons.person,
   contact: icons.person,
   vendor: icons.person,
+  corporate_vendor: icons.person,
+  document: icons.paperclip,
   email: icons.mail,
   reply_draft: icons.mail,
   knowledge: icons.deal,
@@ -1279,6 +1286,14 @@ function sourceLabel(item: AnswerSource, matches: AnswerSource[] | null) {
 }
 
 function sourceHref({ ref, href }: AnswerSource) {
+  if (ref.kind === "corporate_vendor") return href === `/vendors?corporate=${ref.id}` ? href : undefined;
+  if (ref.kind === "document") {
+    if (!recordHref(href)) return;
+    const target = /^\/deals\?deal=([^&]+)&document=([^&]+)&extraction=([^&]+)&page=[1-9]\d*$/.exec(href);
+    if (target?.[2] === ref.id && z.guid().safeParse(target[1]).success && z.guid().safeParse(target[3]).success)
+      return href;
+    return;
+  }
   if (ref.kind !== "knowledge" && ref.kind !== "knowledge_source") return recordHref(href);
   const revision = /^\/api\/engine\/knowledge\/([a-f0-9-]+)\/([1-9]\d*)$/i.exec(href);
   if (revision && z.guid().safeParse(revision[1]).success)
@@ -3068,6 +3083,7 @@ const templateFormat = {
   docx: { label: "Word", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" },
   xlsx: { label: "Excel", mime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" },
 };
+const destinationDeal = z.object({ deal: z.object({ id: z.guid(), name: z.string().min(1) }) });
 
 function SkillResultCard({
   turnId,
@@ -3090,13 +3106,16 @@ function SkillResultCard({
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [decision, setDecision] = useState(() => storage.read());
+  const [legacyDealName, setLegacyDealName] = useState<string | null>();
   const request = useRef<AbortController | null>(null);
   const { kind, deal_id, sha256, preview_href } = artifact;
   const workbook = kind === "loi_comparison";
   const template = kind === "document_template" ? artifact : null;
+  const namedDeal = template?.deal_name ?? dealLabel;
+  const dealName = namedDeal ?? legacyDealName;
   const publication = kind === "website_publish";
   const pendingKey = z.guid().safeParse(decision).data;
-  const canConfirm = reviewed || Boolean(template && pendingKey);
+  const canConfirm = template ? Boolean(dealName && (reviewed || pendingKey)) : reviewed;
   const confirmLabel = template
     ? pendingKey
       ? "Retry filing"
@@ -3105,6 +3124,19 @@ function SkillResultCard({
       ? "File comparison"
       : "Publish";
   useEffect(() => () => request.current?.abort(), []);
+  useEffect(() => {
+    if (kind !== "document_template" || namedDeal) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void docFetch(`/api/engine/deals/${deal_id}`, destinationDeal, { signal, boundRead: true })
+      .then(({ deal }) => {
+        if (!signal.aborted) setLegacyDealName(deal.id === deal_id ? deal.name : null);
+      })
+      .catch(() => {
+        if (!signal.aborted) setLegacyDealName(null);
+      });
+    return () => controller.abort();
+  }, [deal_id, kind, namedDeal]);
 
   if (preview_href !== `${api}/turns/${turnId}/skill-artifact/${sha256}`) return null;
   const filed = skillReceipt.safeParse(receipt).data;
@@ -3199,12 +3231,20 @@ function SkillResultCard({
       onSaved(result);
       if (result.kind === "loi_comparison" && artifact.kind === "loi_comparison") download(result.href, artifact.name);
     } catch (error) {
-      if (!controller.signal.aborted) {
-        setNotice(
-          error instanceof DocRequestFailed && (!template || error.status < 500)
-            ? proposalRefusal(error).text
-            : saveUncertain,
-        );
+      if (controller.signal.aborted) return;
+      if (
+        !(error instanceof DocRequestFailed) ||
+        (template && (error.status >= 500 || [408, 425, 429].includes(error.status)))
+      ) {
+        setNotice(saveUncertain);
+      } else {
+        if (template) {
+          storage.write("");
+          setDecision("");
+          setReviewed(false);
+        }
+        const code = template && docRefusal.safeParse(error.payload).data?.error;
+        setNotice((code && documentRefusalMessages.get(code)) || proposalRefusal(error).text);
       }
     } finally {
       request.current = null;
@@ -3220,8 +3260,25 @@ function SkillResultCard({
             {template.name} · {templateFormat[template.format].label}
           </p>
           <p className="doc-chat__proposal-for">
-            Deal Documents · <a href={`/deals?deal=${deal_id}`}>{dealLabel ?? "Open deal"}</a>
+            Deal Documents ·{" "}
+            {dealName ? (
+              <a href={`/deals?deal=${deal_id}`}>{dealName}</a>
+            ) : legacyDealName === null ? (
+              "Destination deal unavailable"
+            ) : (
+              "Looking up destination deal…"
+            )}
           </p>
+          {template.unfilled_slots.length > 0 && (
+            <div>
+              <p>Fields still to fill</p>
+              <ul>
+                {[...new Set(template.unfilled_slots.map(({ label }) => label))].map((label) => (
+                  <li key={label}>{label}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </>
       )}
       {filed && matchesArtifactReceipt(filed, artifact) ? (
@@ -3263,7 +3320,7 @@ function SkillResultCard({
           </a>
         )
       ) : template && decision === "declined" ? (
-        <p>Filing declined</p>
+        <p>Dismissed in this tab</p>
       ) : (
         <>
           {publication && <p>Website name · {artifact.slug}</p>}

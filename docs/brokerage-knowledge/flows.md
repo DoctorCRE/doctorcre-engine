@@ -597,18 +597,19 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
        - Keep any unresolved `[[FILL: <label>]]` placeholder verbatim inside an explicit red run (`<w:rPr><w:color w:val="C00000"/></w:rPr>`) and record `{ label }` in `unfilled_slots`.
        - Inject required and requested `clause_library` blocks at `[[CLAUSE: <slug>]]` anchors (or append under the designated clauses section in `schema_spec`).
        - Repack ZIP and verify `await isCompleteWordDocument(outputBytes)` is `true`.
-    8. Stage `outputBytes` to R2 `doc-skills/${turnId}/${outputSha256}` and store on `state.skill_artifact`:
+    8. Stage `outputBytes` to R2 `doc-skills/${turnId}/${outputSha256}` and store on `state.skill_artifact`. Use the destination deal name and the document kind supplied by the caller. Otherwise use the template role's matching document kind when it exists, or `other`.
 
        ```ts
        {
          kind: "document_template",
          deal_id,
+         deal_name,
          template_key: template.key,
          format: template.format,
          sha256: outputSha256,
          preview_href: `/api/engine/doc/turns/${turnId}/skill-artifact/${outputSha256}`,
          name: name ?? template.file_name,
-         document_kind: document_kind ?? template.role,
+         document_kind: document_kind ?? matchingDocumentKind ?? "other",
          unfilled_slots,
          ...(supersedes_id && { supersedes_id }),
        }
