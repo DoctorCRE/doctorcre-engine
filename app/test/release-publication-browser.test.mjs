@@ -1,9 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { fixture } from './release-publication-fixture.mjs';
 test('real browser preparation preserves tracked source and both publishers accept its artifact', t => {
+  const runnerOutput = join(temporaryDirectory('release-runner-', t), 'runner-output');
+  writeFileSync(runnerOutput, '');
+  t.mock.property(process, 'env', {
+    ...process.env,
+    APP_EXPECTED_VERSION: '00000000-0000-4000-8000-000000000000',
+    GITHUB_OUTPUT: runnerOutput,
+  });
   const f = fixture(t, { browser: true });
   const prepared = f.run('prepare-release');
   assert.equal(prepared.status, 0, prepared.stdout + prepared.stderr);
@@ -14,5 +22,6 @@ test('real browser preparation preserves tracked source and both publishers acce
     assert.equal(result.status, 0, result.stderr);
   }
   assert.equal(f.rows().filter(row => row.args.includes('upload')).length, 2);
+  assert.equal(readFileSync(runnerOutput, 'utf8'), '', 'publishers leave the test runner output alone');
 });
 
