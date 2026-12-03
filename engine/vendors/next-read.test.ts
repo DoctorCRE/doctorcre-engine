@@ -93,8 +93,8 @@ async function list(query: string) {
 	return response.json();
 }
 
-async function drawer(ref: string) {
-	const response = await get(`/${ref}?contract=vendor-directory.v2`);
+async function drawer(ref: string, contract = "vendor-directory.v2") {
+	const response = await get(`/${ref}?contract=${contract}`);
 	assert.equal(response.status, 200, ref);
 	const body = await response.json();
 	assert.ok(body && typeof body === "object" && "record" in body);
@@ -153,8 +153,15 @@ test("copied vendors open directly by UUID or typed ref", async () => {
 	}
 });
 
-test("a vendor drawer reads only its approved client needs, including through an old ref", async () => {
+test("v2 vendor drawers keep the record shape older App bundles read", async () => {
 	const record = await drawer("V-102");
+	assert.ok(
+		record && typeof record === "object" && !("client_needs" in record),
+	);
+});
+
+test("a v3 vendor drawer reads only its approved client needs, including through an old ref", async () => {
+	const record = await drawer("V-102", "vendor-directory.v3");
 	assert.ok(record && typeof record === "object" && "client_needs" in record);
 	assert.deepEqual(record.client_needs, [
 		{
@@ -174,6 +181,8 @@ test("a vendor drawer reads only its approved client needs, including through an
 			source_revision: "v1",
 		},
 	]);
+	const { client_needs: _, ...detail } = record;
+	assert.deepEqual(detail, await drawer("V-102"));
 });
 
 test("a long-running deal only gives credit from when the vendor joins", async () => {

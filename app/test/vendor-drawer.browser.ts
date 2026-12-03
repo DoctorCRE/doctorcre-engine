@@ -41,7 +41,11 @@ test("an old vendor link opens the drawer with its approved client needs", async
     }
     return route.fulfill({ json: payload });
   });
+  const read = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/v1/business/vendors/V-DEMO-1",
+  );
   await page.goto(`${server.url}/vendors?id=V-DEMO-1`);
+  assert.equal(new URL((await read).url()).searchParams.get("contract"), "vendor-directory.v3");
   const panel = page.locator("#recordPanel");
   const needs = panel.getByRole("region", { name: "Approved client needs" });
   await needs.getByText(description, { exact: true }).waitFor();

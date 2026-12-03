@@ -23,6 +23,11 @@ test('People reads explicitly negotiate v2 while callers without people retain v
   assert.equal(new URL(listRequestUrl(defaultQuery('vendors')), 'https://example.test').searchParams.get('contract'), 'vendor-directory.v1');
 });
 
+test('the vendor drawer negotiates a contract that includes approved client needs', () => {
+  const url = recordRequestUrl('vendors', id, { clientNeeds: true });
+  assert.equal(new URL(url, 'https://example.test').searchParams.get('contract'), 'vendor-directory.v3');
+});
+
 test('Negotiated people retain named contacts with unknown channels and office without changing v1 validation', () => {
   const payload = detail();
   assert.equal(validRecordPayload(payload, 'vendors', id, { people: true }), true);
