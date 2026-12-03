@@ -222,3 +222,22 @@ test("denied permission may be changed before another explicit enable", async ()
   await f.model.enable();
   assert.equal(f.model.state().kind, "enabled");
 });
+
+test("granted permission without endpoint does not enroll or report enabled", async () => {
+  let calls = 0;
+  const model = createPhonePush({
+    installation: "11111111-1111-4111-8111-111111111111",
+    supported: () => true,
+    permission: () => "granted",
+    requestPermission: async () => "granted",
+    subscribe: async () => ({ endpoint: "", p256dh: "synthetic", auth: "synthetic" }),
+    unsubscribe: async () => true,
+    call: async () => {
+      calls++;
+    },
+    changed() {},
+  });
+  await model.enable();
+  assert.equal(calls, 0);
+  assert.equal(model.state().kind, "off");
+});
