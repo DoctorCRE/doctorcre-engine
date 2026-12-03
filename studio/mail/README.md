@@ -1,0 +1,92 @@
+# Move Outlook jobs to the Studio mail runtime
+
+Use a private checkout of this repository on the Mac Studio. Each configured job runs for one partner and reads that partner's existing Outlook profile. The intake job starts Outlook in the background if the process is absent. It captures through a disposable profile copy, replaces the mailbox's agenda, and runs the Engine router. The triage label runs the same router in the evening.
+
+## Prepare the new jobs
+
+1. Provision the `outlook-outbox` job slug in `next.job` through the grants owner. The live connection needs `Engine-Job: outlook-outbox`. Mail and reply requests use the existing `mail_capture` job with `Engine-For-User` set to the configured partner.
+2. Obtain the approved `hxprobe` executable for the profile. The existing installation builds it outside the old checkout. Keep its tested version and record its SHA-256 for the rehearsal. Set `decoder` to the absolute path of that executable. The runtime uses its `db <store-copy> <database> <files-copy>` command.
+3. Use an independent Python 3.11 or later environment on the Studio. Install the pinned WebSocket client from [requirements.txt](requirements.txt). Give the exact interpreter executable in the rendered plists Full Disk Access. Grant Outlook Automation to the launchd sender as part of the approved consent procedure. A copied plist does not transfer the old helper's Full Disk Access.
+4. Create a 0700 work directory on the Outlook profile's APFS volume, a 0700 log directory, and a 0600 JSON config file. Keep these outside the repository. Use the existing signed-in Claude CLI for the Engine router. Use the installed `engine_credentials` file if it is private and still valid. It carries `ENGINE_URL`, `ENGINE_ACCESS_CLIENT_ID`, and `ENGINE_ACCESS_CLIENT_SECRET`.
+5. Carry forward the mailbox settings from the installed Outlook configuration. Use the same Outlook profile, account address, folder account ID, mailbox owner slug, business domain, time zone, and partner copy address. Preserve the original private state and any unacknowledged delivery receipts. Use separate state paths for each partner.
+
+This example shows private settings with synthetic values.
+
+```json
+{
+	"owner": "joe",
+	"account": "owner@example.test",
+	"partner_cc": "partner@example.test",
+	"internal_domain": "example.test",
+	"folder_account_id": 1,
+	"timezone": "America/Chicago",
+	"profile": "~/Library/Group Containers/UBF8T346G9.Office/Outlook/Outlook 15 Profiles/Main Profile",
+	"decoder": "~/studio-local/tools/hxprobe",
+	"engine_credentials": "~/.config/doctorcre/engine.env",
+	"intake_state": "~/studio-local/joe/outlook-intake/state.json",
+	"router_state": "~/studio-local/joe/email-router/state.json",
+	"send_state": "~/studio-local/joe/outlook-send",
+	"work_root": "~/studio-local/joe/work",
+	"claude": "~/studio-local/tools/claude",
+	"model": "haiku",
+	"contact_policy": "~/studio-local/tools/mail-contact-policy",
+	"attachment_max_bytes": 26214400
+}
+```
+
+The state paths have these migration sources.
+
+| Setting        | Preserve from the installed runtime                                                                                                                                                                                 |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `intake_state` | The old checkout's `out/outlook-intake/state.json` and its adjacent `binding.json`. Keep the existing Engine and calendar state in that file.                                                                       |
+| `router_state` | The old checkout's `out/email-router/state.json`.                                                                                                                                                                   |
+| `send_state`   | The directory named by the old `send_state` setting. Keep `ledger.jsonl`, `outbox/engine-reconcile-cursor`, saved receipts, and the managed attempt records. Point both runners at the same directory for rollback. |
+
+Use the contact policy from the approved replacement for the old `mail-contact-policy` verb. The runtime invokes the configured executable with `{"emails":[...]}` on stdin. It requires a JSON `recipients` array on stdout with exactly one `{"email":"…","blocked":false}` per address. Unreadable policy or an active hold prevents dispatch. The Engine has no Studio mail contact-policy door at this revision. Verify the replacement with the grants owner before enabling the sender.
+
+The AppleScript sender supports the existing approved-draft path. Managed drafts, including scheduled replies, need a saved-item transport whose binding the Outlook decoder can prove in the selected account's Sent folder. The installed decoder does not yet emit that binding. The runtime reports `managed_transport_unavailable` for due managed releases. Complete and rehearse that transport before switching managed delivery. The Engine owns the due time and publishes the wake notice.
+
+## Rehearse and cut over
+
+1. Render [the three plists](launchd/) into a private staging directory. Replace `{{PYTHON}}`, `{{CONFIG}}`, `{{ENGINE_CHECKOUT}}`, and `{{LOG_DIR}}` with absolute paths. Use a plist editor or an XML-aware renderer. Run `plutil -lint` on each rendered file.
+2. In the Studio's GUI launchd domain, rehearse with a disposable copy of the account profile and state. Give the rehearsal launcher the same Full Disk Access as the new intake launcher. Temporarily render the intake command with `inspect` in place of `intake`, remove its schedule, and give the rehearsal plist a different label and log file. Bootstrap that plist, kickstart it, read the counts, and boot it out. `inspect` opens a disposable copy and prints only mailbox, message, Sent, attachment, agenda, and follow-up counts. It leaves existing state and the Engine untouched.
+3. Compare those counts with the corresponding scoped legacy snapshot for each partner. On staging, use synthetic addresses and a synthetic approval to rehearse a late Sent copy and a lost delivery receipt. Verify that the candidate mailbox, links and attachments, and changed occurrence agree between the two runners. Reload the synthetic WebSocket peer and verify resume and reset. The hermetic tests exercise these paths with fake Outlook and Engine ports.
+4. At the approved cutover, back up the installed plists. Stop the old intake and sender and verify both have exited. Take the final intake and router state copies after they exit.
+
+   ```sh
+   domain="gui/$(id -u)"
+   launchctl bootout "$domain/com.carr.outlook-intake"
+   launchctl bootout "$domain/com.carr.outlook-outbox"
+   launchctl print "$domain/com.carr.outlook-intake"
+   launchctl print "$domain/com.carr.outlook-outbox"
+   ```
+
+   The two `print` commands should report that the services are absent. The old launch command was `~/carr-local/bin/outlook-intake-copy`. Keep that helper and its consent for rollback until verification finishes.
+5. Install the rendered plists with mode 0600 in `~/Library/LaunchAgents`. Bootstrap and kickstart them in the GUI domain. The outbox starts at load and stays up through `KeepAlive`.
+
+   ```sh
+   domain="gui/$(id -u)"
+   for job in intake outbox triage
+   do
+     label="com.doctorcre.outlook-$job"
+     launchctl bootstrap "$domain" "$HOME/Library/LaunchAgents/$label.plist"
+     launchctl print "$domain/$label"
+   done
+   launchctl kickstart "$domain/com.doctorcre.outlook-intake"
+   ```
+
+6. Check the job logs and the partner's Engine mailbox and agenda. Confirm Outlook starts in the background when closed and the next run completes. Check one authorized reply and its exact Sent copy. Pause the cutover on any blocked prerequisite or mailbox discrepancy.
+
+The legacy `com.carr.outlook-triage` moves messages in Outlook. Leave its disposition to the owner. The on-demand `com.carr.outlook-research-copy` also has a separate owner disposition. The new intake and router use copies and write to the Engine.
+
+To roll back, boot out the three new labels and verify the sender has exited before restoring either old mail label. Reconcile unsettled attempts against Sent and keep the original ledger, cursor, and receipt files. Carry forward the current intake state and its binding before restarting the old intake. Bootstrap the saved `com.carr.outlook-intake` and `com.carr.outlook-outbox` plists only after reviewing that state and confirming that the new sender is stopped.
+
+## Run the hermetic suite
+
+From the Engine checkout, run this command.
+
+```sh
+python3 -B -m unittest discover -s studio/mail/tests
+```
+
+The jobs use the existing Engine HTTP and WebSocket routes and macOS utilities. The WebSocket client uses the same pinned dependency as CARR #3330. Python's standard library supplies the HTTP client and state storage. [WebSocket client API](https://websockets.readthedocs.io/en/16.0/reference/sync/client.html)

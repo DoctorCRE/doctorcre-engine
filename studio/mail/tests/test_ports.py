@@ -1,0 +1,309 @@
+from collections import Counter
+from contextlib import contextmanager
+from datetime import timedelta
+from hashlib import sha256
+from io import BytesIO
+import json
+from pathlib import Path
+import plistlib
+import sqlite3
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from urllib.error import HTTPError
+
+from studio.mail.__main__ import policy, run_intake
+from studio.mail.engine import JobError, Reply, http_door
+from studio.mail.intake import capture
+from studio.mail.live import listen
+from studio.mail.outbox import Prepared, sweep
+from studio.mail.outlook import press_outlook, sender_ready, snapshot, start_outlook
+from studio.mail.router import route
+from studio.mail.state import read, save
+
+from test_runtime import ACCOUNT, CONFIG, DEAL, DRAFT, Engine, NOW, PARTNER, SENDER
+
+
+class BoundaryTests(unittest.TestCase):
+    def test_start_uses_background_launch_before_capture(self):
+        calls = []
+        statuses = iter([1, 0, 0])
+        def run(command, **kwargs):
+            calls.append((command, kwargs))
+            return SimpleNamespace(returncode=next(statuses))
+        start_outlook(run, lambda _: self.fail("Outlook was already ready"))
+        self.assertEqual(calls[1][0], ["/usr/bin/open", "-g", "-a", "Microsoft Outlook"])
+        self.assertTrue(calls[1][1]["check"])
+
+    def test_subprocesses_receive_script_on_stdin_and_verify_default_account(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = SimpleNamespace(**vars(CONFIG), profile=root)
+            prefs = root / "ProfilePreferences.plist"
+            prefs.write_bytes(plistlib.dumps({"DefaultAccountIdentifier": ACCOUNT + "_test"}))
+            calls = []
+            def run(cmd, **kwargs):
+                calls.append((cmd, kwargs))
+                return SimpleNamespace(stdout='"HIDIdleTime" = 300000000000' if "ioreg" in cmd[0] else "pressed")
+            self.assertTrue(sender_ready(config, run))
+            self.assertEqual(press_outlook({"subject": 'Review "draft"', "body": "Line one\nLine two",
+                                           "to": SENDER, "cc": PARTNER}, run), "pressed")
+            self.assertEqual(calls[1][0], ["/usr/bin/osascript", "-"])
+            self.assertIn("linefeed", calls[1][1]["input"])
+            self.assertIn("send draftMessage", calls[1][1]["input"])
+            prefs.write_bytes(plistlib.dumps({"DefaultAccountIdentifier": PARTNER + "_test"}))
+            with self.assertRaisesRegex(RuntimeError, "default_sender_mismatch"):
+                sender_ready(config, run)
+
+    def test_policy_denies_unavailable_duplicate_and_blocked_recipients(self):
+        config = SimpleNamespace(**vars(CONFIG), contact_policy=Path("/opt/example-check"))
+        draft = {"to": SENDER, "cc": PARTNER}
+        for entries, error in [
+            ([{"email": SENDER, "blocked": False}, {"email": SENDER, "blocked": False}], "policy_unreadable"),
+            ([{"email": SENDER, "blocked": True}, {"email": PARTNER, "blocked": False}], "blocks_recipient"),
+        ]:
+            def run(cmd, **kwargs):
+                self.assertEqual(cmd, ["/opt/example-check"])
+                self.assertEqual(json.loads(kwargs["input"]), {"emails": sorted([SENDER, PARTNER])})
+                return SimpleNamespace(stdout=json.dumps({"recipients": entries}))
+            with self.assertRaisesRegex(JobError, error):
+                policy(config, draft, run)
+
+    def test_http_uses_owner_and_job_stamp_and_surfaces_errors(self):
+        with TemporaryDirectory() as directory:
+            file = Path(directory) / "engine.env"
+            file.write_text("ENGINE_URL=https://engine.example.test\n"
+                            "ENGINE_ACCESS_CLIENT_ID=fixture-id\nENGINE_ACCESS_CLIENT_SECRET=fixture-value\n")
+            file.chmod(0o600)
+            errors = iter([403, 503, None])
+            def open_request(request, timeout):
+                headers = {key.lower(): val for key, val in request.header_items()}
+                self.assertEqual(headers["engine-job"], "mail_capture")
+                self.assertEqual(headers["engine-for-user"], "dell")
+                self.assertEqual(request.get_method(), "POST")
+                self.assertEqual(json.loads(request.data), {"example": True})
+                status = next(errors)
+                if status:
+                    raise HTTPError(request.full_url, status, "fixture", {}, BytesIO(b'{"error":"refused"}'))
+                raise ConnectionResetError
+            door = http_door(file, "dell", opener=open_request)
+            self.assertEqual([door("POST", "/jobs/activities", {"example": True}).status
+                              for _ in range(3)], [403, 503, 0])
+
+    def test_intake_checks_outlook_before_copy_and_keeps_private_state(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            config = SimpleNamespace(**vars(CONFIG), intake_state=root / "intake" / "state.json", binding={
+                "schema": "outlook-ledger-binding/v1", "mailbox_owner": "joe", "mailbox_account": ACCOUNT},
+                send_state=root / "send")
+            order = []
+            @contextmanager
+            def copy(_):
+                order.append("copy")
+                yield SimpleNamespace(messages=[], events=[], meta={}, sent=[], attachments=[]), self.fail
+            door = Engine(**{"/jobs/leads/sources": {"senders": []},
+                             "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {}})
+            self.assertTrue(run_intake(config, door, copy=copy, start=lambda: order.append("start"), clock=lambda: NOW))
+            self.assertEqual(order, ["start", "copy"])
+            self.assertEqual(read(config.intake_state)["high_water"], int(NOW.timestamp()))
+            self.assertEqual(config.intake_state.stat().st_mode & 0o777, 0o600)
+
+    def test_decoder_and_attachment_read_only_use_disposable_copies(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            profile = root / "profile"
+            cached = profile / "Files/S0/1/Attachments/1/example.pdf"
+            cached.parent.mkdir(parents=True)
+            cached.write_bytes(b"%PDF-synthetic\n%%EOF")
+            (profile / "HxStore.hxd").write_bytes(b"snapshot source")
+            config = SimpleNamespace(**vars(CONFIG), profile=profile, work_root=root, decoder=Path("/opt/example-decoder"))
+            def clone(source, target):
+                target.write_bytes(source.read_bytes())
+
+            def run(args, **_):
+                self.assertEqual(Path(args[2]).read_bytes(), b"snapshot source")
+                self.assertNotEqual(Path(args[2]).parent, profile)
+                with sqlite3.connect(args[3]) as db:
+                    db.executescript("""
+                        CREATE TABLE messages(id, sender, folder_links_unresolved, sent_item_id);
+                        INSERT INTO messages VALUES(1,'owner@example.test',0,'local-sent-1');
+                        CREATE TABLE folders(id, account_id, name);
+                        INSERT INTO folders VALUES(1,1,'Sent Items');
+                        CREATE TABLE message_folders(message_id,folder_id);
+                        INSERT INTO message_folders VALUES(1,1);
+                        CREATE TABLE events(id);
+                        CREATE TABLE event_attendees(event_id,name,email);
+                        CREATE TABLE meta(key,value);
+                    """)
+            with snapshot(config, run, clone) as (copied, attachment):
+                self.assertEqual(len(copied.sent), 1)
+                self.assertEqual(attachment("~/Files/S0/1/Attachments/1/example.pdf"), cached.read_bytes())
+                self.assertIsNone(attachment("~/Files/S0/1/Attachments/1/.."))
+                target = cached.with_name("linked.pdf")
+                target.symlink_to(cached)
+                with self.assertRaisesRegex(ValueError, "source_symlink"):
+                    attachment("~/Files/S0/1/Attachments/1/linked.pdf")
+            self.assertEqual((profile / "HxStore.hxd").read_bytes(), b"snapshot source")
+            self.assertEqual(list(root.iterdir()), [profile])
+
+
+class FilingTests(unittest.TestCase):
+    def test_sha_upload_is_tied_to_the_email_and_exact_deal_once(self):
+        data = b"%PDF-example\n%%EOF"
+        digest = sha256(data).hexdigest()
+        message_id = "attachment@example.net"
+        mail = {"id": 1, "message_id": "<" + message_id + ">", "sent_unix": int(NOW.timestamp()),
+                "body": "An example attachment", "body_kind": "full", "sender": SENDER,
+                "folders": ["Inbox/Active Deals/Example Deal"]}
+        item = {"id": 2, "message_id": 1, "name": "example.pdf", "size": len(data),
+                "name_verified": 1, "path": "~/Files/S0/1/Attachments/1/example.pdf"}
+        copy = SimpleNamespace(messages=[mail], attachments=[item], events=[], meta={}, sent=[])
+        routing = {message_id: {"sender": {"client_party_ids": ["client1"]}, "open_deals": [
+            {"client_party_id": "client1", "name": "Example Deal", "deal_id": DEAL},
+            {"client_party_id": "another", "name": "Example Deal", "deal_id": DRAFT},
+        ]}}
+        door = Engine(**{"/jobs/leads/sources": {"senders": []}, "/jobs/activities": {"status": "stored"},
+                         "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {},
+                         f"/jobs/files/{digest}": {}, "/jobs/attachments": {"status": "stored"}})
+        state = {}
+        for _ in range(2):
+            self.assertTrue(capture(CONFIG, state, lambda: None, door, copy, NOW, lambda _: data, routing))
+        self.assertEqual([(m, b) for m, p, b in door.calls if p == f"/jobs/files/{digest}"], [("PUT", data)])
+        links = [b for _, p, b in door.calls if p == "/jobs/attachments"]
+        self.assertEqual(len(links), 1)
+        self.assertEqual((links[0]["sha256"], links[0]["message_id"], links[0]["deal_id"]), (digest, message_id, DEAL))
+
+    def test_sent_binding_requires_exact_mailbox_and_becomes_unbound_on_conflicting_items(self):
+        mail = {"id": 1, "message_id": "sent@example.test", "sent_unix": NOW.timestamp(), "body": "Example body",
+                "body_kind": "full", "sender": ACCOUNT, "recipients": SENDER, "cc": PARTNER,
+                "sent_at": NOW.isoformat(), "sent_item_id": "sent-1", "binding_id": "binding", "mailbox_user_id": DRAFT}
+        competing = {**mail, "id": 2, "sent_item_id": "sent-2", "binding_id": None}
+        for rows, expected in [([mail], "binding"), ([mail, competing], None)]:
+            copy = SimpleNamespace(messages=rows, sent=rows, events=[], meta={}, attachments=[])
+            door = Engine(**{"/jobs/leads/sources": {"senders": []}, "/jobs/activities": {"status": "stored"},
+                             "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {}})
+            self.assertTrue(capture(CONFIG, {}, lambda: None, door, copy, NOW, self.fail,
+                                    bindings=Counter({(DRAFT, "binding"): 1})))
+            writes = [b for _, p, b in door.calls if p == "/jobs/activities"]
+            self.assertEqual(len(writes), 1)
+            self.assertEqual(writes[0]["email"]["sent_capture"]["binding_id"], expected)
+
+    def test_router_retries_same_grounded_proposal_and_leaves_other_mailbox_alone(self):
+        source = {"activity_id": DRAFT, "mailbox_user": "joe", "body": "Can you send the listing details?",
+                  "subject": "Listing", "happened_at": NOW.isoformat(), "sender": {"address": SENDER}}
+        statuses = iter([503, 200])
+        door = Engine(**{"/jobs/router-queue?days=3&limit=200": {"emails": [source], "open_deals": []},
+                         "/jobs/reply-drafts": lambda _: Reply(next(statuses), {})})
+        state = {}
+        model_calls = []
+        def model(*args):
+            model_calls.append(args)
+            return [
+                {"kind": "phase_move", "evidence": "Nothing in the email", "confidence": 1},
+                {"kind": "reply_draft", "evidence": source["body"], "confidence": .9, "body": "I can send the details."},
+            ]
+        self.assertFalse(route(CONFIG, state, lambda: None, door, model, NOW))
+        self.assertTrue(route(CONFIG, state, lambda: None, door, model, NOW))
+        self.assertEqual(len(model_calls), 1)
+        writes = [body for _, path, body in door.calls if path == "/jobs/reply-drafts"]
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(writes[0], writes[1])
+        source["mailbox_user"] = "dell"
+        with self.assertRaisesRegex(JobError, "mailbox_mismatch"):
+            route(CONFIG, {}, lambda: None, door, self.fail, NOW)
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_scheduled_release_dispatches_only_when_due_and_validated(self):
+        endpoint = f"/jobs/reply-drafts/{DRAFT}"
+        elapsed = [NOW]
+        due = NOW + timedelta(minutes=10)
+        sent = []
+        token = "00000000-0000-4000-8000-000000000003"
+        document = "00000000-0000-4000-8000-000000000004"
+        doc_bytes = b"%PDF-fixture\n%%EOF"
+        entry = {"document_id": document, "name": "example.pdf", "content_type": "application/pdf",
+                 "bytes": len(doc_bytes), "sha256": sha256(doc_bytes).hexdigest()}
+        manifest = {"draft_id": DRAFT, "approved_revision": 15, "mailbox_user_id": DEAL,
+                    "subject": "Draft subject", "body": "A scheduled example reply.",
+                    "to": SENDER, "cc": PARTNER, "attachments": [entry]}
+        claim = {"manifest": manifest, "manifest_sha256": sha256(
+            json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest(),
+            "claim_expires_at": (due + timedelta(minutes=5)).isoformat(), "claim_token": token, "attempt_id": None}
+        @contextmanager
+        def transport(draft, documents):
+            self.assertEqual(documents[0].read_bytes(), doc_bytes)
+            yield Prepared("proved-binding", lambda: sent.append(draft["draft_id"]))
+
+        def reply(payload, **extra):
+            return Reply(200, {k: payload[k] for k in ("version", "attempt_id")} | {"draft_id": DRAFT} | extra)
+
+        door = Engine(**{"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
+                         "/jobs/reply-draft-releases": lambda _: Reply(200, {
+                             "releases": [{"draft_id": DRAFT, "version": 15}] if elapsed[0] >= due else []}),
+                         endpoint + "/claim": claim,
+                         endpoint + f"/documents/{document}?version=15&claim_token={token}":
+                             lambda _: Reply(200, data=doc_bytes, content_type="application/pdf"),
+                         endpoint + "/dispatch": lambda p: reply(p, granted=True),
+                         endpoint + "/binding": lambda p: reply(p, binding_id=p["binding_id"])})
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            def run():
+                sweep(CONFIG, root, door, self.fail, self.fail, lambda _: True, lambda: elapsed[0], transport)
+            run()
+            self.assertFalse(sent)
+            self.assertFalse(any(path.endswith("/claim") for _, path, _ in door.calls))
+            elapsed[0] = due
+            run()
+            run()
+        self.assertEqual(sent, [DRAFT])
+        actions = [p.rsplit("/", 1)[1] for m, p, _ in door.calls if m == "POST"]
+        self.assertEqual(actions, ["claim", "dispatch", "binding"])
+        dispatch = next(payload for _, path, payload in door.calls if path == endpoint + "/dispatch")
+        self.assertEqual(dispatch["idempotency_key"], "00c763f4-2610-5f40-8c62-95c9f88805a3")
+
+        sent.clear()
+        door.calls.clear()
+        door.routes[endpoint + "/dispatch"] = lambda p: reply(p, granted=False)
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            run()
+            run()
+        self.assertEqual(sent, [])
+        self.assertFalse(any(path.endswith("/binding") for _, path, _ in door.calls))
+
+    def test_local_cursor_resumes_the_legacy_unconfirmed_page(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            cursor = root / "outbox" / "engine-reconcile-cursor"
+            save(cursor, {"after": DRAFT, "unresolved": True})
+            door = Engine(**{"/jobs/reply-drafts?limit=100": {"owner": "joe", "drafts": []},
+                             f"/jobs/reply-drafts?limit=100&unconfirmed=true&after={DRAFT}": {"owner": "joe", "drafts": []},
+                             "/jobs/reply-drafts?limit=100&unconfirmed=true": {"owner": "joe", "drafts": []},
+                             "/jobs/reply-draft-releases": {"releases": []}})
+            self.assertTrue(sweep(CONFIG, root, door, self.fail, self.fail, self.fail, lambda: NOW))
+            self.assertEqual(read(cursor), {})
+            self.assertFalse(sweep(CONFIG, root, door, self.fail, self.fail, self.fail, lambda: NOW))
+
+
+class HeartbeatTests(unittest.TestCase):
+    def test_idle_heartbeat_reconnects_without_extra_startup_or_periodic_sweep(self):
+        current, sent, wakes, opened = [0], [], [], []
+        @contextmanager
+        def connect(after):
+            opened.append(after)
+            if len(opened) > 1:
+                raise LookupError("stop fake")
+            def receive(timeout):
+                if current[0] == 0:
+                    current[0] += 1
+                    return '{"type":"hello","epoch":"one","seq":0}'
+                current[0] += timeout
+                raise TimeoutError
+            yield SimpleNamespace(recv=receive, send=sent.append)
+        with self.assertRaises(LookupError):
+            listen(connect, lambda: wakes.append("sweep"), now=lambda: current[0], pause=lambda _: None)
+        self.assertEqual(sent, ["ping"])
+        self.assertEqual(wakes, ["sweep"])
+        self.assertEqual(opened, [None, "one:0"])
