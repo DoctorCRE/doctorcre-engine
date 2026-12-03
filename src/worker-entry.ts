@@ -22,7 +22,10 @@ import {
 import { failureKind } from "./failure.ts";
 import type { WorkDue } from "./live/core.ts";
 import { livePublishContext } from "./live/publish.ts";
-import { dueReplyDelivery } from "./live/reply-delivery.ts";
+import {
+	dueReplyDelivery,
+	reconcileReplyDeadline,
+} from "./live/reply-delivery.ts";
 import {
 	type MorningDigestBindings,
 	runMorningDigest,
@@ -51,6 +54,7 @@ export default Object.assign(worker, {
 		const dispatch = () =>
 			Promise.all([
 				dispatchDocBackup(env, true),
+				reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env),
 				env.DATABASE_WRITER &&
 					dispatchStandingJobs(
 						env.DATABASE_WRITER.connectionString,

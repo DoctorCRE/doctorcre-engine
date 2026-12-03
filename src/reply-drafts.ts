@@ -30,6 +30,8 @@ import {
 	senderLabel,
 	sourceInMailbox,
 } from "./home-email-thread.ts";
+import { livePublishContext } from "./live/publish.ts";
+import { reconcileReplyDeadline } from "./live/reply-delivery.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -318,8 +320,8 @@ function savePendingDraft(
 
 export const replyDrafts = new Hono<AttachmentEnv>().post(
 	"/reply-drafts/:id/submission",
-	(c) =>
-		answerNextSave(
+	async (c) => {
+		const response = await answerNextSave(
 			c,
 			"reply-submission",
 			(body) => {
@@ -400,7 +402,25 @@ export const replyDrafts = new Hono<AttachmentEnv>().post(
 					status: "approved",
 				};
 			},
-		),
+		);
+		const live = livePublishContext.getStore();
+		if (response.ok && live?.LIVE_CHANNEL) {
+			const receipt: unknown = await response.clone().json();
+			if (
+				isArguments(receipt) &&
+				receipt.replayed === true &&
+				isInstant(receipt.scheduled_for) &&
+				isUuid(receipt.draft_id) &&
+				isChangeId(receipt.version)
+			)
+				await reconcileReplyDeadline(
+					c.env.DATABASE_WRITER?.connectionString,
+					live,
+					{ draftId: receipt.draft_id, revision: receipt.version },
+				);
+		}
+		return response;
+	},
 );
 
 replyDrafts

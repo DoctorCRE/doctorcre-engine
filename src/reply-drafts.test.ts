@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
-import { after, before, describe, test } from "node:test";
+import { after, before, describe, type TestContext, test } from "node:test";
 import { readReleasedAttention } from "./attention-sweeps.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import sendLater from "./fixtures/home-mail-send-later.json" with {
@@ -905,7 +905,7 @@ commit;`);
 	const releaseQueue = () =>
 		save(managedJob, "reply-draft-releases", {}, "GET");
 
-	test("scheduled approvals wake the Outlook outbox in order across midnight and a Doc backup", async (t) => {
+	async function replyWorker(t: TestContext) {
 		const hooks = registerHooks({
 			resolve(specifier, context, nextResolve) {
 				if (specifier === "cloudflare:workers")
@@ -917,7 +917,112 @@ commit;`);
 			},
 		});
 		t.after(() => hooks.deregister());
-		const { LiveDoor } = await import("./worker-entry.ts");
+		return import("./worker-entry.ts");
+	}
+
+	for (const recovery of ["approval replay", "minute trigger"] as const) {
+		test(`the ${recovery} recovers a scheduled reply after three failed registrations`, async (t) => {
+			const { default: worker, LiveDoor } = await replyWorker(t);
+			const door = Reflect.construct(LiveDoor, [
+				undefined,
+				{ DATABASE_WRITER: { connectionString: writerUrl } },
+			]);
+			assert.ok(door instanceof LiveDoor);
+			const h = channelTest(t, {
+				LIVE_DOOR: { dueReplies: (from, now) => door.dueReplies(from, now) },
+			});
+			const start = Date.parse("2090-06-12T16:00:00Z");
+			const readyAt = start + 10 * 60_000;
+			t.mock.timers.enable({ apis: ["Date"], now: start });
+			await h.alarm();
+			const midnight = h.alarmAt();
+			const opened = await h.fetch(
+				new Request("https://live-channel.internal/job", {
+					headers: { Upgrade: "websocket", "x-live-job": "outlook-outbox" },
+				}),
+			);
+			assert.equal(opened.status, 101);
+			const outbox = h.lastPair()[1];
+			assert.ok(outbox);
+			const draftId = await managedDraft(
+				recovery === "approval replay" ? 18823 : 18824,
+			);
+			const env = {
+				DATABASE_WRITER: { connectionString: writerUrl },
+				LIVE_CHANNEL: {
+					getByName: () => ({
+						async fetch(request: Request) {
+							if (unavailable) {
+								failed++;
+								return new Response(null, { status: 503 });
+							}
+							return h.fetch(request);
+						},
+					}),
+				},
+			};
+			let unavailable = true;
+			let failed = 0;
+			t.mock.method(console, "error", () => {});
+			const body = JSON.stringify({
+				...managed,
+				...mail,
+				idempotency_key: randomUUID(),
+				version: 1,
+				document_ids: [],
+				scheduled_for: new Date(readyAt).toISOString(),
+			});
+			const approve = () =>
+				request(
+					managedOwner,
+					`reply-drafts/${draftId}/submission`,
+					{
+						method: "POST",
+						body,
+					},
+					env,
+				);
+			const approved = await approve();
+			assert.equal(approved.status, 200);
+			t.after(async () => {
+				assert.equal(
+					(await ownerAction(draftId, "cancel"))[1].state,
+					"cancelled",
+				);
+			});
+			assert.equal(failed, 3);
+			assert.equal(h.alarmAt(), midnight);
+			unavailable = false;
+			if (recovery === "approval replay") {
+				const replay = await approve();
+				assert.equal(replay.status, 200);
+				assert.partialDeepStrictEqual(await replay.json(), {
+					replayed: true,
+					version: 2,
+				});
+			} else {
+				t.mock.timers.setTime(readyAt + 60_000);
+				await worker.scheduled(
+					{
+						cron: "* * * * *",
+						scheduledTime: Date.now(),
+						noRetry() {},
+					},
+					env,
+				);
+			}
+			assert.equal(h.alarmAt(), readyAt);
+			if (Date.now() < readyAt) t.mock.timers.setTime(readyAt);
+			await h.alarm();
+			await h.settleBackground();
+			assert.partialDeepStrictEqual(outbox.frames.slice(1), [
+				{ type: "notice", topic: "reply_delivery", id: draftId },
+			]);
+		});
+	}
+
+	test("scheduled approvals wake the Outlook outbox in order across midnight and a Doc backup", async (t) => {
+		const { LiveDoor } = await replyWorker(t);
 		const door = Reflect.construct(LiveDoor, [
 			undefined,
 			{ DATABASE_WRITER: { connectionString: writerUrl } },
