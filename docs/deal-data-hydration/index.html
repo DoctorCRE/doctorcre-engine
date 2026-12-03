@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Active deals · Data and workflow</title>
+	<style>
+		:root {
+			--ink: var(--foreground, #172939);
+			--muted-ink: var(--muted-foreground, #435d6f);
+			--line: #cbd9e2;
+			--page: #ffffff;
+			--panel: #f4f8fb;
+			--link: var(--primary, #184f68);
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		* { box-sizing: border-box; }
+		body { margin: 0; padding-inline: 16px; background: var(--page); }
+		main { max-width: 1120px; margin: 0 auto; }
+		header { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -.02em; }
+		header p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 65ch; }
+		.decisions p { margin-top: 10px; }
+		a { color: var(--link); text-underline-offset: .2em; }
+		:focus-visible { outline: 2px solid #196482; outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 184px minmax(0, 1fr); gap: 28px; }
+		nav { align-self: start; position: sticky; top: 16px; display: grid; gap: 8px; }
+		nav a { display: block; border-radius: 5px; padding: 8px 10px; font-size: .9rem; text-decoration: none; }
+		nav a[aria-current="location"], nav a:hover { background: #e7f1f7; color: #184f68; }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: white; }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 36px; min-height: 32px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: #172939; background: white; cursor: pointer; font: inherit; font-size: .88rem; }
+		.diagram-tools button:hover { background: #e7f1f7; }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: #435d6f; font-size: .82rem; }
+		.canvas { position: relative; height: 470px; overflow: hidden; background: radial-gradient(#d9e4eb 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		footer { padding-block: 20px 28px; font-size: .87rem; }
+		footer a + a { margin-left: 12px; }
+
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--ink: var(--foreground, #e8f0f5);
+				--muted-ink: var(--muted-foreground, #b5c7d3);
+				--line: #526979;
+				--panel: #202e3b;
+				--page: #141d27;
+				--link: var(--primary, #a7d8f1);
+			}
+			.diagram-tools output { color: var(--muted-ink); }
+		}
+
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav a { border: 1px solid var(--line); }
+			.canvas { height: 400px; }
+		}
+	</style>
+</head>
+<body>
+
+	<main>
+		<header>
+			<h1>Real data and progress on active deals</h1>
+			<p>Recover verified records and dates across Deal Detail, National Accounts, Leases, Invoices, Tours and Home. Keep the choices partners have already saved.</p>
+		</header>
+		<div class="layout">
+			<nav aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">Overview</a>
+				<a href="#workflow">Workflow and plan</a>
+				<a href="#next-step">Dated next steps</a>
+				<a href="#records">Linked records</a>
+				<a href="#apply">Rehearsal and release</a>
+				<a href="#decisions">Key decisions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>Overview</h2>
+					<p>Start with the active deals in Local Deals and National Accounts. Review what can be recovered, then verify the same records on the screens partners use.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Overview diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Overview diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/overview.svg" alt="The reviewed deal list leads to a reconciliation preview. Approved changes are rehearsed before they appear in partners’ screens.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="workflow" hidden>
+					<h2>Workflow and plan</h2>
+					<p>A decision on a suggestion and completion of a checklist item are separate. A plan target needs its own chosen date.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Workflow and plan diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Workflow and plan diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/workflow.svg" alt="The workflow must be ready. An existing decision is preserved while a new completion or target date needs its own evidence.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="next-step" hidden>
+					<h2>Dated next steps</h2>
+					<p>A step and its due date describe the same commitment. Existing steps stay in place, including steps waiting on a date.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Dated next steps diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Dated next steps diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/next-step.svg" alt="When a step exists, the partner keeps or dates that step. A missing step needs trusted action, owner, and date evidence before it can appear.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="records" hidden>
+					<h2>Linked records</h2>
+					<p>Use exact evidence for properties, people, files, deadlines, leases, invoices, space needs and tours. Save related records together when they depend on one another.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Linked records diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Linked records diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/records.svg" alt="An exact source identifies the deal and its linked records. A conflict is held for review, and a complete bundle goes to its existing screen.">
+						</div>
+					</div>
+				</section>
+				<section class="view" id="apply" hidden>
+					<h2>Rehearsal and release</h2>
+					<p>Preview the changes and open exceptions. Rehearse on a copy, then compare the live records again before saving.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Rehearsal and release diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Rehearsal and release diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/apply.svg" alt="A signed-off rehearsal leads to a final check for changed live records. A changed item stays for review, and replay verifies the committed changes.">
+						</div>
+					</div>
+				</section>
+				<section class="decisions" id="decisions" hidden>
+					<h2>Key decisions</h2>
+					<p>Decide how to handle dependencies outside active deals, prior checklist and deadline decisions, and evidence from mail, filed documents and tour itineraries.</p>
+					<p>Decide how to handle invoice dates that would move a deal out of the active list, and who can authorize production after rehearsal.</p>
+					<p>Gate 1 approval is pending. The coordinator will ask for approval of the exact drawing and a choice of build runner.</p>
+				</section>
+				<footer>
+					<a href="README.md">Drawing packet</a>
+					<a href="questions.md">Owner decisions</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(
+					1,
+					(canvas.clientWidth - 24) / diagram.naturalWidth,
+					(canvas.clientHeight - 24) / diagram.naturalHeight,
+				);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+
+		for (const view of document.querySelectorAll(".view")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) {
+					link.setAttribute("aria-current", "location");
+				} else {
+					link.removeAttribute("aria-current");
+				}
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+</body>
+</html>
