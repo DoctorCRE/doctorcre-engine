@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  Component,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -119,6 +120,12 @@ import {
 } from "./today-meetings.tsx";
 
 type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
+type InboxRowOptions = {
+  inModal?: boolean;
+  renderReviewOnly?: boolean;
+  inFilingGroup?: boolean;
+  rowRef?: (node: HTMLElement | null) => void;
+};
 type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
 type Save = "card" | "review";
 type Undo = { items: readonly InboxItem[] } & (
@@ -229,6 +236,48 @@ const cardTitle = ":is(h3 a, h3[tabindex])";
 const rowControls = ":scope > button.home-done, :scope > .home-done > input, :scope > .inbox-actions > button";
 const visibleRow = (node: HTMLElement) =>
   !node.closest("details:not([open]), [inert]") && node.getClientRects().length > 0;
+
+class FilingQueueEntry extends Component<{
+  row: FilingQueueRow<InboxItem>;
+  inModal: boolean;
+  renderRow: (item: InboxItem, options: InboxRowOptions) => ReactNode;
+}> {
+  private node: HTMLElement | null = null;
+
+  private setNode = (node: HTMLElement | null) => {
+    this.node = node;
+  };
+
+  getSnapshotBeforeUpdate(previous: Readonly<typeof this.props>): Element | null {
+    const active = document.activeElement;
+    return previous.row.kind !== this.props.row.kind && this.node?.contains(active) ? active : null;
+  }
+
+  componentDidUpdate(previous: Readonly<typeof this.props>, _state: unknown, focused: Element | null) {
+    const node = this.node;
+    if (!focused || !node) return;
+    const grouped = node instanceof HTMLDetailsElement;
+    const matchingEmail =
+      grouped && node.open && previous.row.kind === "item"
+        ? node.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(previous.row.item.item_id)}"] h3 a`)
+        : null;
+    (matchingEmail ?? node.querySelector<HTMLElement>(grouped ? "summary" : "h3 a"))?.focus({ preventScroll: true });
+  }
+
+  render() {
+    const { row, inModal, renderRow } = this.props;
+    if (row.kind === "item") return renderRow(row.item, { inModal, rowRef: this.setNode });
+    return (
+      <details className="home-filing-group" open={inModal} ref={this.setNode}>
+        <summary>
+          Choose deals for {row.sender.name} <span>{row.emails.length} emails</span>
+        </summary>
+        {row.emails.map((item) => renderRow(item, { inModal, inFilingGroup: true }))}
+      </details>
+    );
+  }
+}
+
 const isEngineStep = (item: InboxItem) => item.engine_marks && item.source_type === "next_action";
 const isDoneStep = (item: InboxItem) =>
   item.engine_marks && item.section === "done" && item.source_state === "done" && item.action_id !== null;
@@ -1249,11 +1298,8 @@ function Inbox({
     openedLink.current = route.key;
     openCard(item, opener ?? root.current);
   }, [home, openCard, openingLocked, placed.current, redesigned, route.key]);
-  function renderRow(
-    item: InboxItem,
-    options: { inModal?: boolean; renderReviewOnly?: boolean; inFilingGroup?: boolean } = {},
-  ) {
-    const { inModal = false, renderReviewOnly = false, inFilingGroup = false } = options;
+  function renderRow(item: InboxItem, options: InboxRowOptions = {}) {
+    const { inModal = false, renderReviewOnly = false, inFilingGroup = false, rowRef } = options;
     if (home && reviewing && cardKey(reviewing) === cardKey(item))
       item = reviewing.checklist
         ? (items.find((current) => cardKey(current) === cardKey(reviewing)) ?? reviewing)
@@ -1653,6 +1699,7 @@ function Inbox({
     return (
       <article
         key={cardKey(item)}
+        ref={rowRef}
         className={
           presentation || isDoneStep(item)
             ? `inbox-row inbox-row-explained${redesigned && tile === "waiting" && !inModal ? " home-waiting-card" : ""}`
@@ -1896,14 +1943,15 @@ function Inbox({
   const row = (item: InboxItem) => renderRow(item);
   const modalRow = (item: InboxItem) => renderRow(item, { inModal: true });
   function renderQueueRow(row: FilingQueueRow<InboxItem>, inModal = false) {
-    if (row.kind === "item") return renderRow(row.item, { inModal });
+    const sender = row.kind === "sender" ? row.sender : row.item.filingEmail?.sender;
+    if (row.kind === "item" && !sender) return renderRow(row.item, { inModal });
     return (
-      <details className="home-filing-group" key={`filing:${row.sender.address.toLowerCase()}`} open={inModal}>
-        <summary>
-          Choose deals for {row.sender.name} <span>{row.emails.length} emails</span>
-        </summary>
-        {row.emails.map((item) => renderRow(item, { inModal, inFilingGroup: true }))}
-      </details>
+      <FilingQueueEntry
+        key={`filing:${sender?.address.toLowerCase()}`}
+        row={row}
+        inModal={inModal}
+        renderRow={renderRow}
+      />
     );
   }
   const totalQueueCount = drawn.inbox.length + meetingOutcomes.length;
