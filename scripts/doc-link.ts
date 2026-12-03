@@ -23,6 +23,8 @@ import {
 import { docLinkPromptBoundary, macDocPrompt } from "../src/doc-prompt.ts";
 import {
 	backends,
+	type CheckFailure,
+	cliCheckFailure,
 	codexHomeIssue,
 	type DiagramTool,
 	isCodexCatalogValid,
@@ -172,6 +174,8 @@ function chatInput(claim: z.infer<typeof turnClaim>, cold = false) {
 type ReadinessCheck = {
 	status: DocLinkReadiness | null;
 	reason?: string;
+	check?: "plan_check" | "cli_probe";
+	diagnostic?: CheckFailure["diagnostic"];
 	checkAt: number;
 	resetsAt?: number | undefined;
 };
@@ -441,6 +445,7 @@ function linkBackend(
 ) {
 	const { now, managedSettings, managedCodexPolicy, codexCatalog } = runtime;
 	const backend = backends[name];
+	const label = name === "codex" ? "Codex" : "Claude Code";
 	const codexDirectory = "codex_home" in config ? config.codex_home : undefined;
 	let verifiedCodexHome: string | undefined;
 	let policyError: string | undefined;
@@ -471,8 +476,22 @@ function linkBackend(
 	};
 	const usesTools = (kind: DocWorkKind) => kind === "chat" || allowMailTools;
 	function remember(kind: DocWorkKind, next: ReadinessCheck) {
-		if (next.reason && next.reason !== checks[kind].reason)
-			console.error(`Doc ${kind}: ${next.reason}`);
+		const previous = checks[kind];
+		if (
+			next.reason &&
+			(next.reason !== previous.reason ||
+				next.check !== previous.check ||
+				JSON.stringify(next.diagnostic) !== JSON.stringify(previous.diagnostic))
+		) {
+			const message = `Doc ${kind}: ${next.reason}`;
+			if (next.check)
+				console.error(message, {
+					provider: name,
+					check: next.check,
+					...next.diagnostic,
+				});
+			else console.error(message);
+		}
 		checks[kind] = next;
 		readinessChanged();
 	}
@@ -483,33 +502,62 @@ function linkBackend(
 			verifiedCodexHome,
 		);
 		if (status === "ready") return true;
+		const signedOut = typeof status === "string";
 		remember(kind, {
-			status: status ? "signed_out" : null,
-			reason: status ? backend.personalPlanMessage : backend.settingsMessage,
+			status: signedOut ? "signed_out" : null,
+			...(typeof status === "object"
+				? status
+				: {
+						reason: signedOut
+							? backend.personalPlanMessage
+							: backend.settingsMessage,
+					}),
+			check: "plan_check",
 			checkAt: now() + retryReadinessAfter,
 		});
 		return false;
 	}
-	function rememberBlocker(kind: DocWorkKind, outcome: LinkOutcome) {
-		if (outcome.kind === "startup_failed" || outcome.readinessIssue)
+	function rememberBlocker(
+		kind: DocWorkKind,
+		outcome: LinkOutcome,
+		check?: "cli_probe",
+	) {
+		if (
+			outcome.kind === "startup_failed" ||
+			outcome.readinessIssue ||
+			(check && (outcome.kind === "answered" || outcome.kind === "failed"))
+		) {
+			const probe = `The ${label} readiness probe`;
+			const failure =
+				check && outcome.processFailure
+					? cliCheckFailure(probe, outcome.processFailure)
+					: undefined;
 			remember(kind, {
 				status: null,
 				reason:
-					(outcome.kind === "startup_failed"
-						? outcome.reason
-						: outcome.readinessIssue) ?? backend.settingsMessage,
+					outcome.readinessIssue ??
+					failure?.reason ??
+					(outcome.kind === "startup_failed" ? outcome.reason : undefined) ??
+					(check
+						? `${probe} did not confirm that Doc is ready.`
+						: backend.settingsMessage),
+				diagnostic: failure?.diagnostic,
+				...(check && { check }),
 				checkAt: now() + retryReadinessAfter,
 			});
+		}
 		if (outcome.kind === "signed_out")
 			remember(kind, {
 				status: "signed_out",
 				reason: backend.personalPlanMessage,
+				...(check && { check }),
 				checkAt: now() + retryReadinessAfter,
 			});
 		if (outcome.kind === "plan_limited")
 			remember(kind, {
 				status: "plan_limited",
 				reason: "The plan is at its usage limit.",
+				...(check && { check }),
 				resetsAt: outcome.resetsAt,
 				checkAt:
 					outcome.resetsAt && outcome.resetsAt * 1_000 > now()
@@ -542,14 +590,7 @@ function linkBackend(
 			!outcome.readinessIssue
 		)
 			remember(kind, { status: "ready", checkAt: now() + checkReadyEvery });
-		else
-			rememberBlocker(
-				kind,
-				!outcome.readinessIssue &&
-					(outcome.kind === "answered" || outcome.kind === "failed")
-					? { kind: "startup_failed" }
-					: outcome,
-			);
+		else rememberBlocker(kind, outcome, "cli_probe");
 	}
 	async function refresh(mail: boolean) {
 		const previous = { ...checks };
@@ -1075,7 +1116,8 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 					outcome = { kind: "failed" };
 				}
 			}
-			if (!progress?.signal.aborted) driver.rememberBlocker(kind, outcome);
+			if (verified && !progress?.signal.aborted)
+				driver.rememberBlocker(kind, outcome);
 			const { claim_id } = claim;
 			let retriedRefusal = false;
 			while (now() < expires) {

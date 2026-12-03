@@ -1,4 +1,8 @@
-import { type ChildProcess, execFile } from "node:child_process";
+import {
+	type ChildProcess,
+	type ExecFileException,
+	execFile,
+} from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstat, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -22,12 +26,24 @@ export type LinkOutcome = (
 	| { kind: "failed" | "signed_out" }
 	| { kind: "startup_failed"; reason?: string; parentUnusable?: true }
 	| { kind: "plan_limited"; resetsAt: number | undefined }
-) & { readinessIssue?: string };
+) & { readinessIssue?: string; processFailure?: ProcessFailure };
+
+type ProcessFailure =
+	| { cause: "timeout"; timeout_ms: number }
+	| { cause: "exit"; exit_code: number }
+	| { cause: "signal"; signal: NodeJS.Signals }
+	| { cause: "process_error"; code?: string };
+
+export type CheckFailure = {
+	reason: string;
+	diagnostic?: ProcessFailure | { cause: "rpc_error"; rpc_code: number };
+};
 
 type SignInStatus =
 	| "ready"
 	| "signed_out"
 	| "personal_plan_required"
+	| CheckFailure
 	| undefined;
 
 export type DiagramTool = { binary: string; out: string };
@@ -109,7 +125,49 @@ export function readJson(text: string): unknown {
 }
 
 const fields = z.record(z.string(), z.unknown());
-type CliResult = { ok: boolean; stdout: string; stderr: string };
+type CliResult = { stdout: string; stderr: string } & (
+	| { ok: true }
+	| { ok: false; failure: ProcessFailure }
+);
+
+function processFailure(
+	error: ExecFileException,
+	timeout: number,
+): ProcessFailure {
+	if (typeof error.code === "number")
+		return { cause: "exit", exit_code: error.code };
+	if (typeof error.code === "string")
+		return { cause: "process_error", code: error.code };
+	if (error.signal === "SIGKILL" && error.killed)
+		return { cause: "timeout", timeout_ms: timeout };
+	if (error.signal) return { cause: "signal", signal: error.signal };
+	return { cause: "process_error" };
+}
+
+export function cliCheckFailure(
+	check: string,
+	diagnostic: ProcessFailure,
+): CheckFailure {
+	let reason: string;
+	switch (diagnostic.cause) {
+		case "timeout":
+			reason = `${check} timed out after ${diagnostic.timeout_ms / 1_000} seconds.`;
+			break;
+		case "exit":
+			reason = `${check} ended with an error.`;
+			break;
+		case "signal":
+			reason = `${check} stopped unexpectedly.`;
+			break;
+		case "process_error":
+			reason =
+				diagnostic.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER"
+					? `${check} produced too much output.`
+					: `${check} could not start the CLI.`;
+			break;
+	}
+	return { reason, diagnostic };
+}
 
 function childEnvironment() {
 	const env = { ...process.env };
@@ -148,7 +206,17 @@ function runCli(
 				killSignal: "SIGKILL",
 				maxBuffer: 2 * 1024 * 1024,
 			},
-			(error, stdout, stderr) => resolve({ ok: !error, stdout, stderr }),
+			(error, stdout, stderr) =>
+				resolve(
+					error
+						? {
+								ok: false,
+								failure: processFailure(error, timeout),
+								stdout,
+								stderr,
+							}
+						: { ok: true, stdout, stderr },
+				),
 		);
 		child.stdin?.on("error", () => {});
 		if (onLine && child.stdout)
@@ -301,15 +369,24 @@ async function runClaude(
 		args.push("auth", "status");
 	}
 	let released = !task?.chat;
+	let gateRejected = false;
 	const result = await runCli(binary, args, timeout, {
 		...(task?.signal && { signal: task.signal }),
 		...(task?.onProgress && { onLine: claudeProgress(task.onProgress) }),
 		...(allowTools || task?.chat ? { cwd: homedir() } : {}),
 		input: task?.chat
 			? (child) =>
-					gateClaudeChat(child, task, () => {
-						released = true;
-					})
+					gateClaudeChat(
+						child,
+						task,
+						() => {
+							released = true;
+						},
+						() => {
+							gateRejected = true;
+							child.kill("SIGKILL");
+						},
+					)
 			: task?.input,
 		env: {
 			...childEnvironment(),
@@ -317,20 +394,22 @@ async function runClaude(
 			...(task?.chat ? { DOC_LINK_CREDENTIAL: task.chat.credential } : {}),
 		},
 	});
-	return { ...result, released, freshId };
+	return { ...result, released, gateRejected, freshId };
 }
 
 export async function signInStatus(
 	claude: string,
 	allowTools = true,
 ): Promise<SignInStatus> {
-	const { ok, stdout } = await runClaude(claude, 5_000, allowTools);
-	const auth = authStatus.safeParse(readJson(stdout));
-	if (!auth.success) return undefined;
-	if (!auth.data.loggedIn || auth.data.authMethod !== "claude.ai")
+	const result = await runClaude(claude, 5_000, allowTools);
+	const auth = authStatus.safeParse(readJson(result.stdout)).data;
+	if (auth && (!auth.loggedIn || auth.authMethod !== "claude.ai"))
 		return "signed_out";
-	if (!ok) return undefined;
-	return personalPlan.safeParse(auth.data.subscriptionType).success
+	if (!result.ok)
+		return cliCheckFailure("The Claude Code sign-in check", result.failure);
+	if (!auth)
+		return { reason: "Claude Code did not report its sign-in status." };
+	return personalPlan.safeParse(auth.subscriptionType).success
 		? "ready"
 		: "personal_plan_required";
 }
@@ -364,6 +443,7 @@ function gateClaudeChat(
 	child: ChildProcess,
 	task: ModelTask,
 	release: () => void,
+	fail: () => void,
 ) {
 	if (!child.stdout || !child.stdin) return;
 	const { stdin } = child;
@@ -374,7 +454,6 @@ function gateClaudeChat(
 				`${JSON.stringify({ type: "control_request", request_id: id, request: { subtype } })}\n`,
 			);
 	};
-	const fail = () => child.kill("SIGKILL");
 	const onLine = (line: string) => {
 		const response = controlReply.safeParse(readJson(line)).data?.response;
 		if (response?.request_id === "doc-init") {
@@ -427,19 +506,15 @@ function gateClaudeChat(
 }
 
 function claudeOutcome(
-	{
-		ok,
-		stdout,
-		stderr,
-		released,
-		freshId,
-	}: Awaited<ReturnType<typeof runClaude>>,
+	result: Awaited<ReturnType<typeof runClaude>>,
 	{ chat, nativeSession: session }: ModelTask,
 ): LinkOutcome {
+	const { ok, stdout, stderr, released, gateRejected, freshId } = result;
 	if (!released)
 		return {
 			kind: "startup_failed",
 			reason: docMcpIssue,
+			...(!ok && !gateRejected && { processFailure: result.failure }),
 			...(session?.mode === "fork" &&
 				stderr.includes(
 					`No conversation found with session ID: ${session.id}`,
@@ -509,8 +584,11 @@ function claudeOutcome(
 		/^(?:Not logged in\b|Invalid API key\b).*\/login/i.test(completed.result)
 	)
 		return { kind: "signed_out" };
-	if (!chat && !initialized && !ok) return { kind: "startup_failed" };
-	return { kind: "failed", ...(readinessIssue && { readinessIssue }) };
+	return {
+		kind: !chat && !initialized && !ok ? "startup_failed" : "failed",
+		...(!ok && { processFailure: result.failure }),
+		...(readinessIssue && { readinessIssue }),
+	};
 }
 
 function codexHome() {
@@ -675,13 +753,19 @@ function pickerModel(id: string, label: string, values: string[]): DocModel[] {
 	return model ? [model] : [];
 }
 
+const codexRequestError = z.object({
+	id: z.union([z.literal(1), z.literal(2)]),
+	error: z.object({ code: z.number().int() }),
+});
+const codexSettingsTimeout = 5_000;
+
 function codexRequest<T>(
 	binary: string,
 	env: NodeJS.ProcessEnv,
 	request: { method: string; params: object },
 	schema: z.ZodType<T>,
 	config: readonly string[] = [],
-): Promise<T | undefined> {
+): Promise<{ response: T } | { failure: CheckFailure }> {
 	return new Promise((resolve) => {
 		const child = execFile(
 			binary,
@@ -696,18 +780,35 @@ function codexRequest<T>(
 			{
 				cwd: "/",
 				env,
-				timeout: 5_000,
+				timeout: codexSettingsTimeout,
 				killSignal: "SIGKILL",
 				maxBuffer: 2 * 1024 * 1024,
 			},
-			() => resolve(undefined),
+			(error) =>
+				resolve({
+					failure: error
+						? cliCheckFailure(
+								"The Codex settings check",
+								processFailure(error, codexSettingsTimeout),
+							)
+						: { reason: "Codex finished without reporting your settings." },
+				}),
 		);
 		if (!child.stdout) return;
 		const lines = createInterface({ input: child.stdout });
 		lines.on("line", (line) => {
-			const response = schema.safeParse(readJson(line)).data;
-			if (!response) return;
-			resolve(response);
+			const value = readJson(line);
+			const error = codexRequestError.safeParse(value).data?.error;
+			const response = schema.safeParse(value);
+			if (error)
+				resolve({
+					failure: {
+						reason: "Codex returned an error while checking your settings.",
+						diagnostic: { cause: "rpc_error", rpc_code: error.code },
+					},
+				});
+			else if (response.success) resolve({ response: response.data });
+			else return;
 			lines.close();
 			child.kill("SIGKILL");
 		});
@@ -749,7 +850,7 @@ const codexModels = z.object({
 });
 
 async function listCodexModels(binary: string, home?: string) {
-	const response = await codexRequest(
+	const result = await codexRequest(
 		binary,
 		codexEnvironment(home),
 		{
@@ -759,16 +860,15 @@ async function listCodexModels(binary: string, home?: string) {
 		codexModels,
 		["-c", `model_catalog_json=${JSON.stringify(codexCatalog)}`],
 	);
-	return (
-		response?.result.data.flatMap((model) =>
-			pickerModel(
-				model.model,
-				model.displayName,
-				model.supportedReasoningEfforts.map(
-					({ reasoningEffort }) => reasoningEffort,
-				),
+	if ("failure" in result) return [];
+	return result.response.result.data.flatMap((model) =>
+		pickerModel(
+			model.model,
+			model.displayName,
+			model.supportedReasoningEfforts.map(
+				({ reasoningEffort }) => reasoningEffort,
 			),
-		) ?? []
+		),
 	);
 }
 
@@ -803,8 +903,9 @@ export async function checkCodexSignIn(
 	if (!isolatedHome) return "invalid_home";
 	const env = codexEnvironment(isolatedHome);
 	const version = await runCli(binary, ["--version"], 5_000, { env, cwd: "/" });
-	if (!version.ok || !isSupportedCodexVersion(version.stdout))
-		return "wrong_version";
+	if (!version.ok)
+		return cliCheckFailure("The Codex version check", version.failure);
+	if (!isSupportedCodexVersion(version.stdout)) return "wrong_version";
 	const status = await runCli(
 		binary,
 		["login", "status", ...codexAuthConfig, ...codexIsolationConfig],
@@ -813,10 +914,11 @@ export async function checkCodexSignIn(
 	);
 	const lines = status.stderr.split("\n").map((line) => line.trim());
 	if (lines.includes("Not logged in")) return "signed_out";
-	if (!status.ok) return undefined;
+	if (!status.ok)
+		return cliCheckFailure("The Codex sign-in check", status.failure);
 	if (!lines.includes("Logged in using ChatGPT"))
 		return "personal_plan_required";
-	const response = await codexRequest(
+	const result = await codexRequest(
 		binary,
 		env,
 		{
@@ -825,8 +927,8 @@ export async function checkCodexSignIn(
 		},
 		codexAccount,
 	);
-	if (!response) return undefined;
-	const { account } = response.result;
+	if ("failure" in result) return result.failure;
+	const { account } = result.response.result;
 	if (!account) return "signed_out";
 	return personalChatGptPlan.safeParse(account.planType).success
 		? "ready"
@@ -852,7 +954,8 @@ export function codexReset(message: string, nowMs = Date.now()) {
 	return milliseconds / 1_000;
 }
 
-function codexOutcome({ ok, stdout, stderr }: CliResult): LinkOutcome {
+function codexOutcome(result: CliResult): LinkOutcome {
+	const { ok, stdout, stderr } = result;
 	let started = false;
 	let completed = false;
 	let finalMessage: string | undefined;
@@ -879,7 +982,10 @@ function codexOutcome({ ok, stdout, stderr }: CliResult): LinkOutcome {
 	if (answer) return { kind: "answered", answer };
 	if (/required MCP servers failed to initialize/i.test(stderr))
 		return { kind: "startup_failed", reason: docMcpIssue };
-	return { kind: !ok && !started ? "startup_failed" : "failed" };
+	return {
+		kind: !ok && !started ? "startup_failed" : "failed",
+		...(!ok && { processFailure: result.failure }),
+	};
 }
 
 function codexTurnFailure(message: unknown): LinkOutcome {
@@ -1207,7 +1313,11 @@ export const backends = {
 	codex: {
 		signIn: async (binary, _allowTools, home?: string) => {
 			const status = await checkCodexSignIn(binary, home);
-			if (status === "wrong_version" || status === "invalid_home") return;
+			if (status === "wrong_version")
+				return {
+					reason: `Doc needs Codex CLI version ${codexVersion} or newer.`,
+				};
+			if (status === "invalid_home") return { reason: codexHomeIssue };
 			return status;
 		},
 		run: runCodex,

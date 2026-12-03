@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import {
+import childProcess, { type ExecFileException } from "node:child_process";
+import fs, {
 	copyFile,
 	mkdir,
 	mkdtempDisposable,
@@ -7,8 +8,10 @@ import {
 	symlink,
 	writeFile,
 } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { after, before, describe, mock, test } from "node:test";
 import { z } from "zod";
 import { readDocLinkConfig, runDocLink } from "../scripts/doc-link.ts";
@@ -279,6 +282,208 @@ process.exit(spawnSync(${JSON.stringify(codex)}, process.argv.slice(2), { stdio:
 	}
 });
 
+for (const {
+	provider = "codex",
+	failedCommand,
+	error,
+	reply,
+	check,
+	detail,
+	reason,
+} of [
+	{
+		provider: "claude",
+		failedCommand: "auth",
+		error: { code: 7 },
+		check: "plan_check",
+		detail: { cause: "exit", exit_code: 7 },
+		reason: "The Claude Code sign-in check ended with an error.",
+	},
+	{
+		failedCommand: "login",
+		error: { code: 7 },
+		check: "plan_check",
+		detail: { cause: "exit", exit_code: 7 },
+		reason: "The Codex sign-in check ended with an error.",
+	},
+	{
+		failedCommand: "exec",
+		error: { code: 7 },
+		check: "cli_probe",
+		detail: { cause: "exit", exit_code: 7 },
+		reason: "The Codex readiness probe ended with an error.",
+	},
+	{
+		failedCommand: "app-server",
+		error: { killed: true, signal: "SIGKILL" },
+		check: "plan_check",
+		detail: { cause: "timeout", timeout_ms: 5_000 },
+		reason: "The Codex settings check timed out after 5 seconds.",
+	},
+	{
+		failedCommand: "app-server",
+		error: { code: "ENOENT" },
+		check: "plan_check",
+		detail: { cause: "process_error", code: "ENOENT" },
+		reason: "The Codex settings check could not start the CLI.",
+	},
+	{
+		failedCommand: "app-server",
+		error: { code: 3 },
+		check: "plan_check",
+		detail: { cause: "exit", exit_code: 3 },
+		reason: "The Codex settings check ended with an error.",
+	},
+	{
+		failedCommand: "app-server",
+		reply: { id: 2, error: { code: -32603, message: `Bearer ${credential}` } },
+		check: "plan_check",
+		detail: { cause: "rpc_error", rpc_code: -32603 },
+		reason: "Codex returned an error while checking your settings.",
+	},
+	{
+		failedCommand: "app-server",
+		check: "plan_check",
+		detail: {},
+		reason: "Codex finished without reporting your settings.",
+	},
+] satisfies {
+	provider?: "claude" | "codex";
+	failedCommand: string;
+	error?: Partial<ExecFileException>;
+	reply?: object;
+	check: string;
+	detail: object;
+	reason: string;
+}[]) {
+	test(`Doc link reports ${reason}`, async (t) => {
+		const home = "/example/doc-codex";
+		const catalog = "/example/model-catalog.json";
+		const missing = () =>
+			Object.assign(new Error("Missing"), { code: "ENOENT" });
+		t.mock.method(fs, "realpath", async (path: string) => {
+			if (path === home) return home;
+			throw missing();
+		});
+		t.mock.method(fs, "stat", async () => ({
+			isDirectory: () => true,
+			mode: 0o700,
+			uid: process.geteuid?.(),
+		}));
+		t.mock.method(fs, "lstat", async (path: string) => {
+			if (path === catalog) return { isFile: () => true };
+			throw missing();
+		});
+		t.mock.method(fs, "readFile", async () =>
+			JSON.stringify({
+				models: [
+					{
+						slug: "example-model",
+						shell_type: "disabled",
+						apply_patch_tool_type: null,
+						experimental_supported_tools: [],
+					},
+				],
+			}),
+		);
+		t.mock.method(
+			childProcess,
+			"execFile",
+			(
+				_binary: string,
+				args: string[],
+				options: childProcess.ExecFileOptions,
+				done: (
+					error: ExecFileException | null,
+					stdout: string,
+					stderr: string,
+				) => void,
+			) => {
+				const stdout = new PassThrough();
+				const child = Object.assign(new childProcess.ChildProcess(), {
+					stdin: new PassThrough(),
+					stdout,
+				});
+				const secret = `Authorization: Bearer ${credential} api_key=example-private-token`;
+				queueMicrotask(() => {
+					const command = args.at(-2) === "auth" ? "auth" : args[0];
+					if (command === failedCommand) {
+						assert.equal(
+							options.timeout,
+							failedCommand === "exec" ? 15_000 : 5_000,
+						);
+						if (reply) stdout.end(`${JSON.stringify(reply)}\n`);
+						else stdout.end(secret);
+						done(
+							error
+								? Object.assign(new Error(secret), { cmd: secret }, error)
+								: null,
+							secret,
+							secret,
+						);
+						return;
+					}
+					if (args[0] === "app-server") {
+						const result = args.some((arg) =>
+							arg.startsWith("model_catalog_json="),
+						)
+							? { data: [] }
+							: {
+									requiresOpenaiAuth: true,
+									account: { type: "chatgpt", planType: "plus" },
+								};
+						stdout.end(`${JSON.stringify({ id: 2, result })}\n`);
+					}
+					done(null, "codex-cli 0.172.0", "Logged in using ChatGPT");
+				});
+				return child;
+			},
+		);
+		syncBuiltinESMExports();
+		t.after(() => {
+			t.mock.restoreAll();
+			syncBuiltinESMExports();
+		});
+		const errors = t.mock.method(console, "error", () => {});
+		const requests: Request[] = [];
+		await runDocLink(
+			{
+				engine,
+				credential,
+				default_backend: provider,
+				backends: [{ backend: provider, binary: "/example/cli" }],
+				codex_home: home,
+			},
+			{
+				codexCatalog: catalog,
+				now: () => 60_000,
+				wait: async () =>
+					assert.fail("Doc link should stop after the refused claim"),
+				async fetch(url, init) {
+					requests.push(new Request(url, init));
+					return status(401);
+				},
+			},
+		);
+		const report = docCatalogReport.parse(await requests[0]?.json());
+		assert.equal(report.providers[0]?.unavailable_reason, reason);
+		const logs = errors.mock.calls.map(({ arguments: args }) => args);
+		assert.deepEqual(
+			logs.sort(([first], [second]) =>
+				String(first).localeCompare(String(second)),
+			),
+			["chat", "mail"].map((kind) => [
+				`Doc ${kind}: ${reason}`,
+				{ provider, check, ...detail },
+			]),
+		);
+		assert.doesNotMatch(
+			JSON.stringify({ logs, report }),
+			/Authorization|Bearer|example-private-token|x{43}/i,
+		);
+	});
+}
+
 for (const [variant, chat, mail] of [
 	["chat-probe-fails", null, "ready"],
 	["mail-probe-fails", "ready", null],
@@ -293,8 +498,7 @@ for (const [variant, chat, mail] of [
 
 		const requests = await runLink([status(401)], binary, undefined, "codex");
 		assert.deepEqual(requests, [poll(chat, mail)]);
-		const reason =
-			"Codex could not check your settings. Fix or reset them, then rerun setup.";
+		const reason = "The Codex readiness probe ended with an error.";
 		assert.deepEqual(
 			errors.mock.calls.map((call) => String(call.arguments[0])).sort(),
 			[
