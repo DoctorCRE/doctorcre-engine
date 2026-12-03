@@ -357,16 +357,24 @@ async function matchingQuestionConcepts(db: Transaction<DB>, question: string) {
 	return rows.map(({ concept }) => concept);
 }
 
+export async function readQuestionAdvisories(
+	db: Transaction<DB>,
+	question: string,
+	deals: string[],
+) {
+	const questionConcepts = await matchingQuestionConcepts(db, question);
+	if (!questionConcepts.length) return [];
+	return applicableRules(db, deals, { questionConcepts });
+}
+
 export async function unreadAdvisoryRules(
 	db: Transaction<DB>,
 	question: string,
 	deals: string[],
 	sources: object,
 ) {
-	const questionConcepts = await matchingQuestionConcepts(db, question);
-	if (!questionConcepts.length) return [];
 	return unreadRules(
-		await applicableRules(db, deals, { questionConcepts }),
+		await readQuestionAdvisories(db, question, deals),
 		sources,
 	);
 }

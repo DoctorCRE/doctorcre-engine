@@ -159,7 +159,7 @@ async function dealFacts(db: Transaction<DB>, id: string) {
 		.executeTakeFirst();
 }
 
-async function readPlaybook(
+export async function readDealPlaybook(
 	db: Transaction<DB>,
 	dealId: string | null,
 ): Promise<DealPlaybook | Refusal> {
@@ -413,14 +413,14 @@ async function readPlaybook(
 export const workflowPlaybook = new Hono<DatabaseEnv & AttachmentEnv>()
 	.get("/knowledge/workflow-playbook", (c) =>
 		answerNextRead(c, "read-deal-workflow-playbook", (db) =>
-			readPlaybook(db, null),
+			readDealPlaybook(db, null),
 		),
 	)
 	.get("/deals/:deal/workflow-playbook", async (c) => {
 		const deal = c.req.param("deal");
 		return isUuid(deal)
 			? answerNextRead(c, "read-deal-workflow-playbook", (db) =>
-					readPlaybook(db, deal),
+					readDealPlaybook(db, deal),
 				)
 			: refuse(c, new Refusal(404, "not_found"));
 	})

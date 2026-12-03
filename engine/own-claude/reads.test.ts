@@ -174,7 +174,16 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 				.parse(await (await rpc("tools/list")).json());
 			assert.deepEqual(
 				result?.tools.map(({ name }: { name: string }) => name),
-				["find", "deal_board", "get_deal", "recent_activity"],
+				[
+					"find",
+					"deal_board",
+					"get_deal",
+					"recent_activity",
+					"search_knowledge",
+					"read_knowledge_items",
+					"read_quickparts",
+					"read_deal_playbook",
+				],
 			);
 			for (const [name, args] of [
 				["find", { query: "Example", extra: "do not echo" }],
@@ -594,4 +603,295 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 			await db.query("grant select on next.party to engine_reader");
 		}
 	});
+
+	await t.test(
+		"shares only partner-visible brokerage knowledge and workflow through the read grant",
+		async () => {
+			const rule = id(51);
+			const draft = id(52);
+			const declined = id(53);
+			const lesson = id(54);
+			const privateLesson = id(55);
+			const workflowDeal = id(56);
+			const variant = id(57);
+			await db.query(`begin;
+			select set_config('engine.user_id', '${joe}', true);
+			insert into knowledge_topic (slug, label) values ('example_estuary', 'Example estuary');
+			insert into knowledge_concept (slug, label, definition, kind)
+				values ('example_estuary', 'Example estuary', 'A synthetic concept.', 'term');
+			insert into knowledge_concept_synonym (alias, concept)
+				values ('example salt inlet', 'example_estuary');
+			insert into knowledge_item (id, kind) values
+				('${rule}', 'company_rule'), ('${draft}', 'procedure'),
+				('${declined}', 'procedure'), ('${lesson}', 'lesson');
+			insert into knowledge_revision (item_id, title, notes, gate_on) values
+				('${rule}', 'Review the waterline', 'Check the example estuary before making a recommendation.', '{advisory}'),
+				('${draft}', 'Estuary draft', 'Unreviewed example estuary text.', '{}'),
+				('${declined}', 'Estuary declined', 'Declined example estuary text.', '{}'),
+				('${lesson}', 'Estuary lesson', 'A historical example estuary observation.', '{}');
+			insert into knowledge_revision_topic (item_id, version, topic)
+				select id, 1, 'example_estuary' from knowledge_item where id in ('${rule}', '${draft}', '${declined}', '${lesson}');
+			insert into knowledge_source (item_id, version, locator, observed_on)
+				select id, 1, 'Example manual', date '2025-01-01'
+				from knowledge_item where id in ('${rule}', '${draft}', '${declined}', '${lesson}');
+			insert into knowledge_scope (item_id, version, concept) values ('${rule}', 1, 'example_estuary');
+			select decide_knowledge_revision('${rule}', 1, 'draft', 'proposed');
+			select decide_knowledge_revision('${rule}', 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day());
+			select decide_knowledge_revision('${declined}', 1, 'draft', 'proposed');
+			select decide_knowledge_revision('${declined}', 1, 'proposed', 'declined');
+			select decide_knowledge_revision('${lesson}', 1, 'draft', 'reference');
+			select set_config('engine.user_id', '${dell}', true);
+			insert into knowledge_item (id, kind, private_to_user_id) values ('${privateLesson}', 'lesson', '${dell}');
+			insert into knowledge_revision (item_id, title, notes) values ('${privateLesson}', 'Estuary private lesson', 'Private example estuary text.');
+			insert into knowledge_source (item_id, version, locator) values ('${privateLesson}', 1, 'Example notebook');
+			insert into knowledge_revision_topic (item_id, version, topic) values ('${privateLesson}', 1, 'example_estuary');
+			select decide_knowledge_revision('${privateLesson}', 1, 'draft', 'reference');
+			select set_config('engine.user_id', '${joe}', true);
+			select set_config('engine.job', 'old_system', true);
+			insert into phase (slug, label) values ('pending', 'Prospective Client'), ('site_selection', 'Site Selection'),
+				('negotiation', 'Negotiating'), ('legal', 'Legal'), ('due_diligence', 'Due Diligence'), ('closing', 'Closing')
+				on conflict do nothing;
+			insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase'), ('other', 'Other');
+			select seed_knowledge_workflows();
+			insert into deal (id, name, owner_user_id, kind) values ('${workflowDeal}', 'Example studio lease', '${joe}', 'lease');
+			select set_config('engine.job', '', true);
+			insert into todo (key, completion_mode) values ('example_key_count', 'partner_checked');
+			insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, subtasks, coaching, resources)
+				select id, 1, 'example_key_count', 'pending', 30, 'Count the keys', true, array['Check the spare'],
+					array['Label each key'], '[{"title":"Example key log","guidance":"Use one line per key"}]'
+				from workflow where (deal_kind, selector) = ('lease', 'standard');
+			update knowledge_revision set playbook_gates = '[{"key":"example_keys","target_phase":"research","label":"Confirm key count",
+				"all_of":[{"label":"Keys counted","todo_keys":["example_key_count"]}],"any_of":[]}]'
+			where item_id in (select id from workflow where (deal_kind, selector) = ('lease', 'standard'));
+			select decide_knowledge_revision(id, 1, 'draft', 'proposed') from workflow where (deal_kind, selector) = ('lease', 'standard');
+			select decide_knowledge_revision(id, 1, 'proposed', 'approved', knowledge_business_day(), knowledge_business_day())
+				from workflow where (deal_kind, selector) = ('lease', 'standard');
+			insert into knowledge_revision (item_id, title)
+				select id, 'Example pending edit' from workflow where (deal_kind, selector) = ('lease', 'standard');
+			insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common)
+				select id, 2, 'example_key_count', 'pending', 30, 'Example draft step', true
+				from workflow where (deal_kind, selector) = ('lease', 'standard');
+			insert into email_template_variant (id, template_key, tone, source_file)
+				values ('${variant}', 'rfp_loi', 'warm', 'example.emltpl');
+			insert into email_template_part (variant_id, field, position, kind, text, label, fills_from, options) values
+				('${variant}', 'subject', 0, 'text', 'Example subject', null, null, null),
+				('${variant}', 'body', 0, 'fill', null, 'Example deal', 'deal.name', null),
+				('${variant}', 'body', 1, 'choose', null, null, null, array['Example A', 'Example B']);
+			commit;`);
+			await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+			const writeCounts = async () =>
+				(
+					await db.query(`select
+				(select count(*) from change) as changes,
+				(select count(*) from knowledge_revision) as revisions,
+				(select count(*) from claude_proposal) as proposals,
+				(select count(*) from doc_email_draft) as drafts,
+				(select count(*) from playbook_completion) as completions,
+				(select count(*) from save_receipt) as receipts`)
+				).rows;
+			const before = await writeCounts();
+			const proposeOnly = await token(joe, "mcp:propose");
+			const question = { query: "How do I handle the example salt inlet?" };
+			for (const [name, args] of [
+				["search_knowledge", question],
+				["read_knowledge_items", { item_ids: [rule] }],
+				["read_quickparts", {}],
+				["read_deal_playbook", {}],
+			] as const) {
+				const denied = await rpc(
+					"tools/call",
+					{ name, arguments: args },
+					proposeOnly,
+				);
+				assert.equal(denied.status, 403);
+				assert.match(
+					denied.headers.get("WWW-Authenticate") ?? "",
+					/scope="mcp:read"/,
+				);
+				assert.deepEqual(await invoke(name, { ...args, extra: true }), {
+					status: "error",
+					code: "invalid_input",
+				});
+			}
+
+			const matched = await invoke("search_knowledge", {
+				...question,
+				kinds: ["lesson"],
+			});
+			assert.deepEqual(matched.advisories, [
+				{
+					item_id: rule,
+					version: 1,
+					title: "Review the waterline",
+					concept: "example_estuary",
+					gate_on: ["advisory"],
+				},
+			]);
+			const byTopic = { topic: "example_estuary" };
+			const cards = z.array(
+				z.object({
+					item_id: z.uuid(),
+					evidence_label: z.string(),
+					concepts: z.array(z.string()),
+				}),
+			);
+			assert.deepEqual(
+				cards.parse((await invoke("search_knowledge", byTopic)).cards),
+				[
+					{
+						item_id: lesson,
+						evidence_label: "historical_lesson",
+						concepts: [],
+					},
+				],
+			);
+			assert.deepEqual(
+				cards.parse(
+					(
+						await invoke("search_knowledge", {
+							...byTopic,
+							concept: "example_estuary",
+						})
+					).cards,
+				),
+				[
+					{
+						item_id: rule,
+						evidence_label: "approved_knowledge",
+						concepts: ["example_estuary"],
+					},
+				],
+			);
+			assert.deepEqual(
+				cards
+					.parse((await invoke("search_knowledge", byTopic, dellToken)).cards)
+					.map(({ item_id }) => item_id)
+					.sort(),
+				[lesson, privateLesson],
+			);
+			assert.partialDeepStrictEqual(
+				await invoke("read_knowledge_items", { item_ids: [rule, lesson] }),
+				{
+					status: "ok",
+					unavailable_ids: [],
+					items: [
+						{
+							item_id: rule,
+							status: "approved",
+							gate_on: ["advisory"],
+							notes:
+								"Check the example estuary before making a recommendation.",
+							evidence: { href: `${issuer}/api/engine/knowledge/${rule}/1` },
+						},
+						{
+							item_id: lesson,
+							status: "reference",
+							evidence_label: "historical_lesson",
+							snapshot_date: "2025-01-01",
+						},
+					],
+				},
+			);
+			assert.deepEqual(
+				await invoke("read_knowledge_items", {
+					item_ids: [draft, declined, privateLesson],
+				}),
+				{
+					status: "ok",
+					items: [],
+					unavailable_ids: [draft, declined, privateLesson],
+				},
+			);
+
+			assert.partialDeepStrictEqual(await invoke("read_quickparts", {}), {
+				status: "ok",
+				templates: [{ key: "rfp_loi", phase: "negotiation" }],
+			});
+			assert.deepEqual(
+				await invoke("read_quickparts", {
+					template_key: "vendor_meeting_request",
+				}),
+				{ status: "not_found" },
+			);
+			assert.partialDeepStrictEqual(
+				await invoke("read_quickparts", { template_key: "rfp_loi" }),
+				{
+					status: "ok",
+					template: {
+						key: "rfp_loi",
+						variants: [
+							{
+								tone: "warm",
+								parts: [
+									{ field: "subject", kind: "text", text: "Example subject" },
+									{
+										field: "body",
+										kind: "fill",
+										label: "Example deal",
+										fills_from: "deal.name",
+									},
+									{
+										field: "body",
+										kind: "choose",
+										options: ["Example A", "Example B"],
+									},
+								],
+							},
+						],
+					},
+				},
+			);
+
+			const playbook = await invoke("read_deal_playbook", {});
+			assert.partialDeepStrictEqual(playbook, {
+				status: "ok",
+				phases: [{ id: "pending" }],
+				gates: [{ key: "example_keys", target_phase: "research" }],
+				deal: null,
+			});
+			const steps = z
+				.array(
+					z.object({
+						todo_key: z.string(),
+						placements: z.array(z.record(z.string(), z.unknown())),
+					}),
+				)
+				.parse(playbook.steps);
+			assert.partialDeepStrictEqual(
+				steps.find(({ todo_key }) => todo_key === "example_key_count"),
+				{
+					placements: [
+						{
+							label: "Count the keys",
+							subtasks: ["Check the spare"],
+							coaching: ["Label each key"],
+							resources: [{ title: "Example key log" }],
+						},
+					],
+				},
+			);
+			assert.doesNotMatch(JSON.stringify(playbook), /Example draft step/);
+			const overlay = await invoke("read_deal_playbook", {
+				deal_id: workflowDeal,
+			});
+			assert.equal(overlay.status, "ok");
+			assert.partialDeepStrictEqual(overlay.deal, {
+				id: workflowDeal,
+				workflow: { version: 1 },
+				advisories: [
+					{
+						gate_key: "example_keys",
+						missing: [
+							{ label: "Keys counted", todo_keys: ["example_key_count"] },
+						],
+					},
+				],
+			});
+			assert.deepEqual(
+				await invoke("read_deal_playbook", { deal_id: id(58) }),
+				{ status: "not_found" },
+			);
+			assert.deepEqual(await writeCounts(), before);
+		},
+	);
 });
