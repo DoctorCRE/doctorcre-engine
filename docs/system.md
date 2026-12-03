@@ -88,6 +88,8 @@ Apply the [partner push migration](../schema/add-partner-push-devices.sql), [web
 
 Stage and verify each writer separately against a production copy. Before moving authority, record compatible App, Engine and share versions and the Studio runner version, settings, cursors, queues and receipts. Pause affected writers while applying the final copy and confirm roles, constraints and row counts. Stage the Deal Room hostname bridge and verify its root and deep bookmarks, HEAD, API, asset and POST cases while the previous route remains available.
 
+Check the final copy's `not_copied` results and resolve outstanding corrections before moving authority. Before moving Studio sender ownership, reconcile legacy `do_not_contact` and `paused` holds omitted for a missing reason or end date. Verify that `next.do_not_contact` preserves the active recipient holds.
+
 ## Going back
 
 Before the first committed effect, pause both writers, reconcile in-flight requests, and verify zero effects before restoring the recorded versions, settings and cursors. An uncertain effect keeps both sides paused for reconciliation. After the first committed effect the new authority stays in place. Reversing that boundary requires owner approval and an accounting of the saves and external effects since the change.

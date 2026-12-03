@@ -61,6 +61,8 @@ The AppleScript sender supports the existing approved-draft path. Managed drafts
    ```
 
    The two `print` commands should report that the services are absent. The old launch command was `~/carr-local/bin/outlook-intake-copy`. Keep that helper and its consent for rollback until verification finishes.
+
+   Complete the [final copy reconciliation](../../docs/system.md#retirement-rollout). Before starting the new sender, verify that its Engine contact policy blocks recipients with reconciled active holds.
 5. Install the rendered plists with mode 0600 in `~/Library/LaunchAgents`. Bootstrap and kickstart them in the GUI domain. The outbox starts at load and stays up through `KeepAlive`.
 
    ```sh

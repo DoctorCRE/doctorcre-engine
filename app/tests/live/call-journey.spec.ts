@@ -32,7 +32,11 @@ test("a native call review preserves the exact decision through a retry", async 
   await expect(review.getByText("Call review complete.")).toBeVisible();
   expect(app.decisions).toHaveLength(2);
   expect(app.decisions[1]).toEqual(app.decisions[0]);
-  expect(app.decisions[0]?.decision).toBe("accept");
+  expect(app.decisions[0]).toEqual({
+    decision: "accept",
+    idempotency_key: expect.any(String),
+    seen_current_step: null,
+  });
   const reopened = await openReview(page, app.origin);
   await expect(reopened.getByText("Accepted", { exact: true })).toBeVisible();
 });

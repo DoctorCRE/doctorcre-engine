@@ -9,13 +9,12 @@ const proof = "example-live-proof";
 export const deal = "00000000-0000-4000-8000-000000000001";
 const proposal = "00000000-0000-4000-8000-000000000002";
 const activity = "00000000-0000-4000-8000-000000000003";
-type Decision = { decision: string; idempotency_key: string };
 
 export const test = base.extend<{
-  app: { origin: string; decisions: Decision[]; paths: string[]; loseReceipt(): void };
+  app: { origin: string; decisions: unknown[]; paths: string[]; loseReceipt(): void };
 }>({
   app: async ({ page }, use) => {
-    const decisions: Decision[] = [];
+    const decisions: unknown[] = [];
     const paths: string[] = [];
     let status = "pending";
     let lost = false;
@@ -47,6 +46,7 @@ export const test = base.extend<{
                         status,
                         what: "Review the terms",
                         evidence: "I will check the terms.",
+                        current_step: null,
                       },
                     ],
                   },
@@ -66,7 +66,7 @@ export const test = base.extend<{
                 typeof command.idempotency_key !== "string"
               )
                 return Response.json({ error: "invalid_request" }, { status: 400 });
-              decisions.push({ decision: command.decision, idempotency_key: command.idempotency_key });
+              decisions.push(command);
               status = command.decision === "accept" ? "accepted" : "dismissed";
               if (lost && decisions.length === 1)
                 return Response.json({ error: "temporarily_unavailable" }, { status: 503 });
