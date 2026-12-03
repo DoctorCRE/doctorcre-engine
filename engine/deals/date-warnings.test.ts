@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
+import type { NoticeInput } from "../live/core.ts";
+import { livePublishContext } from "../live/publish.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
@@ -1248,6 +1250,95 @@ test("G02 Home reminder filter ignores malformed contract-date-warning refs with
 	const reminders = await fx.readHomeReminders(joeCaller);
 	assert.ok(Array.isArray(reminders));
 });
+
+for (const entry of ["scheduled job", "HTTP job route"] as const) {
+	test(`the ${entry} publishes new warnings after commit and skips repeat sweeps`, async (t) => {
+		const fx = await warningFixture(t);
+		const criticalDate = await fx.addConfirmedDate(
+			deal,
+			"option_notice",
+			"2026-04-04",
+		);
+		const now = new Date("2026-03-05T12:00:00Z");
+		const notices: { notice: NoticeInput; committed: number }[] = [];
+		let publishRequests = 0;
+		const bindings = {
+			LIVE_CHANNEL: {
+				getByName: () => ({
+					async fetch(req: Request) {
+						publishRequests++;
+						const batch = await req.json<{ notices: NoticeInput[] }>();
+						const warnings = batch.notices.filter(
+							({ topic }) => topic === "critical_date",
+						);
+						if (warnings.length === 0)
+							return new Response(null, { status: 204 });
+						const committed = await fx.db.query(
+							"select id from contract_date_warning where critical_date_id = $1",
+							[criticalDate],
+						);
+						for (const notice of warnings)
+							notices.push({ notice, committed: committed.rows.length });
+						return new Response(null, {
+							status: entry === "scheduled job" ? 204 : 503,
+						});
+					},
+				}),
+			},
+		};
+		t.mock.method(console, "error", () => {});
+		t.mock.timers.enable({ apis: ["Date"], now });
+		const requestSweep = () =>
+			fx.request(
+				warningJob,
+				"deals/contract-date-warnings",
+				{
+					method: "POST",
+					body: JSON.stringify({ idempotency_key: randomUUID() }),
+				},
+				bindings,
+			);
+		const sweep = async () => {
+			if (entry === "scheduled job")
+				return (
+					await livePublishContext.run(bindings, () =>
+						fx.runAt(now.toISOString()),
+					)
+				).sweep;
+			const response = await requestSweep();
+			assert.equal(response.status, 200);
+			return response.json();
+		};
+
+		if (entry === "HTTP job route") {
+			await fx.db.query(`alter table save_receipt add constraint reject_sweep
+				check (verb <> 'sweep-contract-date-warnings')`);
+			t.mock.method(console, "warn", () => {});
+			assert.equal((await requestSweep()).status, 422);
+			assert.equal(publishRequests, 0);
+			await fx.db.query(
+				"alter table save_receipt drop constraint reject_sweep",
+			);
+		}
+
+		assert.deepEqual(await sweep(), { created: 1, existing: 0 });
+		assert.deepEqual(
+			notices,
+			Array.from({ length: entry === "scheduled job" ? 1 : 3 }, () => ({
+				notice: {
+					topic: "critical_date",
+					id: criticalDate,
+					version: null,
+					audience: { kind: "tabs" },
+				},
+				committed: 1,
+			})),
+		);
+		const afterInsert = publishRequests;
+		assert.deepEqual(await sweep(), { created: 0, existing: 1 });
+		assert.equal(publishRequests, afterInsert);
+	});
+}
 
 test("a warning ID collision rejects the sweep and rolls back its inserts", async (t) => {
 	const fx = await warningFixture(t);

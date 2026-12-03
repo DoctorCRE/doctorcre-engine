@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "../answer.ts";
 import { failureKind } from "../failure.ts";
+import { livePublishContext, publishLiveNotices } from "../live/publish.ts";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
@@ -172,8 +173,9 @@ type CandidateWarning = {
 async function sweepContractDateWarnings(
 	tx: Transaction<DB>,
 	now = new Date(),
-): Promise<ContractDateWarningSweep> {
-	if (!(await hasWarningStorage(tx))) return { created: 0, existing: 0 };
+): Promise<{ summary: ContractDateWarningSweep; criticalDateIds: string[] }> {
+	if (!(await hasWarningStorage(tx)))
+		return { summary: { created: 0, existing: 0 }, criticalDateIds: [] };
 	const nowIso = now.toISOString();
 	const activeDeals = selectOpenDeals(tx, { activeOnly: true }).select([
 		"d.id",
@@ -207,7 +209,7 @@ async function sweepContractDateWarnings(
 
 	const dedupeKeys = candidates.map(contractDateWarningDedupeKey);
 	// The occurrence columns and their derived dedupe key can both conflict.
-	const inserted = await sql<{ id: string }>`
+	const inserted = await sql<{ critical_date_id: string }>`
 		insert into contract_date_warning (
 			critical_date_id, deal_id, applicable_due_on, offset_days,
 			owner_id, warning_on, scheduled_for, dedupe_key
@@ -228,7 +230,7 @@ async function sweepContractDateWarnings(
 			owner_id, warning_on, scheduled_for, dedupe_key
 		)
 		on conflict do nothing
-		returning id
+		returning critical_date_id
 	`.execute(tx);
 	const existing = candidates.length - inserted.rows.length;
 	if (existing > 0) {
@@ -294,7 +296,24 @@ async function sweepContractDateWarnings(
 		);
 	}
 
-	return { created: inserted.rows.length, existing };
+	return {
+		summary: { created: inserted.rows.length, existing },
+		criticalDateIds: inserted.rows.map((row) => row.critical_date_id),
+	};
+}
+
+async function publishWarningNotices(criticalDateIds: readonly string[]) {
+	const live = livePublishContext.getStore();
+	if (live)
+		await publishLiveNotices(
+			live,
+			criticalDateIds.map((id) => ({
+				topic: "critical_date",
+				id,
+				version: null,
+				audience: { kind: "tabs" },
+			})),
+		);
 }
 
 function warningJobTransaction<T>(
@@ -675,10 +694,11 @@ export async function runContractDateWarnings(
 			push: await dispatchContractDateWarningPushes(bindings, now),
 		};
 	}
-	const sweep = await warningJobTransaction(
+	const { summary: sweep, criticalDateIds } = await warningJobTransaction(
 		bindings.DATABASE_WRITER.connectionString,
 		(tx) => sweepContractDateWarnings(tx, now),
 	);
+	await publishWarningNotices(criticalDateIds);
 	const push = await dispatchContractDateWarningPushes(bindings, now);
 	return { sweep, push };
 }
@@ -752,11 +772,18 @@ export const contractDateWarningJobs = new Hono<NextSaveEnv>().post(
 	async (c) => {
 		if (c.get("stamp").job !== "contract_date_warnings")
 			return refuse(c, new Refusal(403, "unknown_job"));
-		return answerNextSave(
+		let criticalDateIds: string[] = [];
+		const response = await answerNextSave(
 			c,
 			"sweep-contract-date-warnings",
 			(body) => fit(body, { idempotency_key: isUuid }, ["idempotency_key"]),
-			(tx) => sweepContractDateWarnings(tx),
+			async (tx) => {
+				const sweep = await sweepContractDateWarnings(tx);
+				criticalDateIds = sweep.criticalDateIds;
+				return sweep.summary;
+			},
 		);
+		if (response.ok) await publishWarningNotices(criticalDateIds);
+		return response;
 	},
 );
