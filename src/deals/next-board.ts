@@ -72,16 +72,28 @@ export const isOpenBoardDeal = openBoardDeal(
 	sql`invoiced_on`,
 );
 
+const legacyOpenBoardPhases = new Map<
+	string,
+	(typeof OPEN_BOARD_PHASES)[number]
+>([
+	["On Deck", "pending"],
+	["Research", "research"],
+	["Site selection", "site_selection"],
+	["Negotiation", "negotiation"],
+	["Legal", "legal"],
+	["Diligence", "due_diligence"],
+	["Closing", "closing"],
+]);
+
+export function normalizeBoardPhase(phase: string | null) {
+	if (phase === "Closed") return "closed";
+	return phase === null ? null : (legacyOpenBoardPhases.get(phase) ?? phase);
+}
+
 // Local Deals counts only deals placed in a column. National Accounts counts every eligible active deal.
 const localBoardPhases = [
 	...OPEN_BOARD_PHASES,
-	"On Deck",
-	"Research",
-	"Site selection",
-	"Negotiation",
-	"Legal",
-	"Diligence",
-	"Closing",
+	...legacyOpenBoardPhases.keys(),
 ];
 export const countsAsOpenDeal = sql<boolean>`
 	client_id is not null and ${isOpenBoardDeal} and operating_state = 'active'

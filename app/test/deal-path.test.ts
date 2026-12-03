@@ -64,7 +64,7 @@ test("an unavailable or changed checklist reports unavailable instead of Nothing
   assert.doesNotMatch(withoutTodos, /Checklist is unavailable|Nothing listed/);
 });
 
-test("the move question asks no next step; Closed asks the outcome", () => {
+test("a move asks for a reason and Closed also asks for the outcome", () => {
   const move = pathQuestionHtml({ slug: "legal", label: "Legal" }, "2026-11-25");
   assert.deepEqual(
     [...move.matchAll(/name="(\w+)"/g)].map((m) => m[1]),
@@ -73,7 +73,7 @@ test("the move question asks no next step; Closed asks the outcome", () => {
   const close = pathQuestionHtml({ slug: "closed", label: "Closed" }, "2026-11-25");
   assert.deepEqual(
     [...close.matchAll(/name="(\w+)"/g)].map((m) => m[1]),
-    ["outcome", "outcome", "closedOn", "wonValue", "lostReason"],
+    ["outcome", "outcome", "closedOn", "wonValue", "lostReason", "reason"],
   );
 });
 

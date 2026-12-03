@@ -125,15 +125,17 @@ async function writeDraft(
 	item_id: string,
 	draft: DraftFields,
 	steps: z.infer<typeof step>[],
+	priorVersion: number | null = null,
 ) {
 	const {
 		rows: [saved],
 	} = await sql<{ version: number }>`
 		insert into knowledge_revision (item_id, title, notes, measure, unit, amount, upper_amount,
-			denominator, denominator_unit, age_band, vendor_party_id, loan_program, expires_on, gate_on)
+			denominator, denominator_unit, age_band, vendor_party_id, loan_program, expires_on, gate_on, playbook_gates)
 		select ${item_id}::uuid, r.title, r.notes, r.measure, r.unit, r.amount, r.upper_amount,
 			r.denominator, r.denominator_unit, r.age_band, r.vendor_party_id, r.loan_program, r.expires_on,
-			coalesce(r.gate_on, '{}'::text[])
+			coalesce(r.gate_on, '{}'::text[]),
+			coalesce((select playbook_gates from knowledge_revision where (item_id, version) = (${item_id}::uuid, ${priorVersion})), '[]'::jsonb)
 		from jsonb_populate_record(null::knowledge_revision, ${JSON.stringify(draft.revision)}::jsonb) r
 		returning version
 	`.execute(tx);
@@ -161,9 +163,14 @@ async function writeDraft(
 			on conflict (key) do nothing
 		`.execute(tx);
 		await sql`
-			insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, notes)
-			select ${item_id}::uuid, ${version}, todo_key, phase, position, label, common, notes
-			from jsonb_populate_recordset(null::playbook_step, ${placements}::jsonb)
+			insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, notes,
+				owner_role, track, subtasks, coaching, resources)
+			select ${item_id}::uuid, ${version}, step.todo_key, step.phase, step.position, step.label, step.common, step.notes,
+				coalesce(prior.owner_role, 'partner'), coalesce(prior.track, 'main'), coalesce(prior.subtasks, '{}'),
+				coalesce(prior.coaching, '{}'), coalesce(prior.resources, '[]')
+			from jsonb_populate_recordset(null::playbook_step, ${placements}::jsonb) step
+			left join playbook_step prior on (prior.workflow_id, prior.version, prior.todo_key) =
+				(${item_id}::uuid, ${priorVersion}, step.todo_key)
 		`.execute(tx);
 	}
 	if (draft.scopes.length)
@@ -259,7 +266,7 @@ export const knowledgeDrafts = new Hono<NextSaveEnv>()
 					throw new SaveRefusal(
 						new Refusal(400, "invalid_field_value", { fields: ["steps"] }),
 					);
-				return writeDraft(tx, item_id, draft, draft.steps ?? []);
+				return writeDraft(tx, item_id, draft, draft.steps ?? [], draft.version);
 			},
 			201,
 			undefined,

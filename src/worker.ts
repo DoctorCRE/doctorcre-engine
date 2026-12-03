@@ -139,6 +139,7 @@ import { vendorMeetings } from "./vendors/meeting-routes.ts";
 import { vendorRelationships } from "./vendors/relationships.ts";
 import { vendorSummary } from "./vendors/summary.ts";
 import { changes } from "./who-did-what.ts";
+import { workflowPlaybook } from "./workflow/playbook-graph.ts";
 
 export type WorkerEnv = NextSaveEnv &
 	OwnClaudeEnv &
@@ -220,6 +221,7 @@ partnerApi.route("/api/engine", recordVisitReads);
 partnerApi.route("/api/engine", recordVisitSaves);
 partnerApi.route("/api/engine", vendorEmailThread);
 partnerApi.route("/api/engine", playbookSnapshots);
+partnerApi.route("/api/engine", workflowPlaybook);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);
 partnerApi.route("/api/engine", callCaptureReview);

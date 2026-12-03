@@ -137,6 +137,7 @@ async function openDeal(
           });
         }
         if (path === `/api/engine/deals/${dealId}`) return Response.json(deal());
+        if (path.endsWith("/workflow-playbook")) return Response.json({ gates: [], deal: { advisories: [] } });
         if (path === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [deal()] });
         return Response.json({ error: "not_found" }, { status: 404 });
@@ -229,6 +230,23 @@ test("a phase click asks first and moves with only an optional note", async (t) 
   await page.screenshot({ path: `${shots}/ask-1440.png` });
   await ask.getByRole("button", { name: "Move to Legal" }).click();
   await page.waitForFunction(() => !document.querySelector(".deal-path-ask"));
+  assert.deepEqual(writes, [
+    { seen_change_id: 7, phase: { from: "negotiation", to: "legal", reason: "Example terms agreed" } },
+  ]);
+});
+
+test("Deal path shows an unavailable advisory and still lets the partner move", async (t) => {
+  const { page, writes, path } = await openDeal(t, { width: 1440, height: 772 });
+  await page.route(`**/api/engine/deals/${dealId}/workflow-playbook`, (route) =>
+    route.fulfill({ status: 503, json: { error: "unavailable" } }),
+  );
+  await path.getByRole("button", { name: "Legal", exact: true }).click();
+  const ask = path.getByRole("form", { name: "Move this deal to Legal?" });
+  await ask.getByText("Could not check playbook advisories.", { exact: true }).waitFor();
+  const confirm = ask.getByRole("button", { name: "Move to Legal" });
+  await ask.getByLabel("What changed (optional)").fill("Example terms agreed");
+  await confirm.click();
+  await ask.waitFor({ state: "hidden" });
   assert.deepEqual(writes, [
     { seen_change_id: 7, phase: { from: "negotiation", to: "legal", reason: "Example terms agreed" } },
   ]);

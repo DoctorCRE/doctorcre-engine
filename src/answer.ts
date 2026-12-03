@@ -350,6 +350,7 @@ export type Verb =
 	| "read-deal-document-text"
 	| "read-deal-email-thread"
 	| "read-deal-tour"
+	| "read-deal-workflow-playbook"
 	| "read-home-card"
 	| "read-home-drop-reasons"
 	| "read-home-inbox-v5"

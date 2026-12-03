@@ -33,6 +33,7 @@ const drawnPagesWithoutToday = new Set([
   "/client-portal",
   "/calendar",
   "/deals",
+  "/deal-workflow",
   "/clients",
   "/leads",
   "/vendors",

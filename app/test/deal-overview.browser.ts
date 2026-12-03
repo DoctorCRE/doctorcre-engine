@@ -1481,6 +1481,12 @@ for (const [width, height] of [
       thread: Array.from({ length: 10 }, (_, n) => noteAt(n)),
       checklist: denseChecklist,
     });
+    const [playbook, refresh] = await Promise.all([
+      page.getByRole("link", { name: "Deal workflow playbook" }).boundingBox(),
+      page.getByRole("button", { name: "Refresh deal" }).boundingBox(),
+    ]);
+    assert.ok(playbook && refresh);
+    assert.ok(playbook.y >= refresh.y && playbook.y + playbook.height <= refresh.y + refresh.height);
     const path = page.locator(".deal-path");
     await page.screenshot({ path: `${shots}/long-labels-${width}x${height}.png` });
     assert.ok((await path.evaluate((n) => n.getBoundingClientRect().height)) <= 160, "the path remains compact");
@@ -1497,7 +1503,7 @@ for (const [width, height] of [
     );
     assert.equal(
       await path
-        .locator("button.deal-path-name")
+        .locator(":scope > .deal-path-tile button.deal-path-name")
         .evaluateAll((all) =>
           all.every(
             (n) =>

@@ -1,12 +1,14 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import { playbookPhases } from "../../../shared/deal-playbook.ts";
 import type {
   KnowledgeRevisionDetail,
   KnowledgeList as List,
   KnowledgeRevisionKey as RevisionKey,
 } from "../../../shared/knowledge.ts";
 import { KnowledgeSources, knowledgeDate, knowledgeSaveError, shownValue, words } from "./knowledge-values.tsx";
+import { PlaybookResourceItem } from "./playbook-resource.tsx";
 
 const filterFields = {
   topic: "Topic",
@@ -93,6 +95,15 @@ const sourceSchema = z.object({
   activity_id: nullableText.default(null),
   deal_id: nullableText.default(null),
 });
+const playbookProofSchema = z.object({ label: z.string(), todo_keys: z.array(z.string()) });
+const workflowStepSchema = z.object({
+  todo_key: z.string(),
+  phase: z.string(),
+  position: z.int(),
+  label: z.string(),
+  common: z.boolean(),
+  notes: optionalText,
+});
 const revisionSchema = z.object({
   item_id: z.string(),
   version: z.int(),
@@ -125,15 +136,34 @@ const revisionSchema = z.object({
   topics: z.array(z.object({ topic: z.string() })),
   sources: z.array(sourceSchema),
   scopes: z.array(z.object({ id: z.string() }).catchall(nullableText)),
-  steps: z
+  playbook_gates: z
     .array(
       z.object({
-        todo_key: z.string(),
-        phase: z.string(),
-        position: z.int(),
+        key: z.string(),
+        target_phase: z.enum(playbookPhases.map(({ id }) => id)),
         label: z.string(),
-        common: z.boolean(),
-        notes: optionalText,
+        all_of: z.array(playbookProofSchema),
+        any_of: z.array(playbookProofSchema),
+      }),
+    )
+    .optional(),
+  steps: z
+    .array(
+      workflowStepSchema.extend({
+        owner_role: z.enum(["partner", "client", "counsel", "vendor", "lender", "accounting"]).optional(),
+        track: z.enum(["main", "alongside", "after_close", "conditional"]).optional(),
+        subtasks: z.array(z.string()).optional(),
+        coaching: z.array(z.string()).optional(),
+        resources: z
+          .array(
+            z.object({
+              title: z.string(),
+              guidance: z.string().optional(),
+              href: z.string().optional(),
+              template_key: z.string().optional(),
+            }),
+          )
+          .optional(),
       }),
     )
     .optional(),
@@ -302,7 +332,9 @@ function DraftEditor({
             .split(",")
             .map((topic) => topic.trim())
             .filter(Boolean),
-          ...(revision.kind === "workflow" && { steps: revision.steps ?? [] }),
+          ...(revision.kind === "workflow" && {
+            steps: revision.steps?.map((step) => workflowStepSchema.parse(step)) ?? [],
+          }),
         });
       }}
     >
@@ -392,19 +424,7 @@ function RevisionView({ revision }: { revision: Revision }) {
       )}
       {revision.topics.length > 0 && <p>Topics · {revision.topics.map(({ topic }) => words(topic)).join(", ")}</p>}
       <KnowledgeSources sources={revision.sources} />
-      {revision.steps && revision.steps.length > 0 && (
-        <section aria-label="Workflow to-dos">
-          <h3>Workflow to-dos</h3>
-          <ol>
-            {revision.steps.map((step) => (
-              <li key={step.todo_key}>
-                <strong>{step.label}</strong> · {words(step.phase)} · {step.common ? "Common" : "When it applies"}
-                {step.notes && <p>{step.notes}</p>}
-              </li>
-            ))}
-          </ol>
-        </section>
-      )}
+      <WorkflowReview revision={revision} />
       {revision.scopes.length > 0 && (
         <section aria-label="Where it applies">
           <h3>Where it applies</h3>
@@ -430,6 +450,83 @@ function RevisionView({ revision }: { revision: Revision }) {
       )}
     </>
   );
+}
+
+function WorkflowReview({ revision }: { revision: Revision }) {
+  const labels = new Map(revision.steps?.map((step) => [step.todo_key, step.label]));
+  return (
+    <>
+      {Boolean(revision.steps?.length) && (
+        <section aria-label="Workflow to-dos">
+          <h3>Workflow to-dos</h3>
+          <ol>
+            {revision.steps?.map((step) => (
+              <li key={step.todo_key}>
+                <strong>{step.label}</strong> · {words(step.phase)} · {step.common ? "Common" : "When it applies"}
+                {step.owner_role && ` · ${words(step.owner_role)}`}
+                {step.track && ` · ${words(step.track)}`}
+                {step.notes && <p>{step.notes}</p>}
+                <WorkflowReviewList title="Subtasks" entries={step.subtasks} />
+                <WorkflowReviewList title="Coaching notes" entries={step.coaching} />
+                {Boolean(step.resources?.length) && (
+                  <>
+                    <h4>Linked resources</h4>
+                    <ul>
+                      {step.resources?.map((resource) => (
+                        <PlaybookResourceItem key={JSON.stringify(resource)} resource={resource} />
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </li>
+            ))}
+          </ol>
+        </section>
+      )}
+      {Boolean(revision.playbook_gates?.length) && (
+        <section aria-label="Workflow advisories">
+          <h3>Workflow advisories</h3>
+          <ul>
+            {revision.playbook_gates?.map((gate) => (
+              <li key={gate.key}>
+                <strong>{gate.label}</strong> · Before{" "}
+                {playbookPhases.find(({ id }) => id === gate.target_phase)?.label}
+                {(
+                  [
+                    ["Expected evidence", gate.all_of],
+                    ["At least one of these", gate.any_of],
+                  ] as const
+                ).map(([title, proofs]) => (
+                  <WorkflowReviewList
+                    key={title}
+                    title={title}
+                    entries={proofs.map(({ label, todo_keys }) =>
+                      todo_keys.length
+                        ? `${label} · ${todo_keys.map((key) => labels.get(key) ?? words(key)).join(" or ")}`
+                        : label,
+                    )}
+                  />
+                ))}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
+  );
+}
+
+function WorkflowReviewList({ title, entries }: { title: string; entries?: string[] | undefined }) {
+  return entries?.length ? (
+    <>
+      <h4>{title}</h4>
+      <ul>
+        {[...new Set(entries)].map((entry) => (
+          <li key={entry}>{entry}</li>
+        ))}
+      </ul>
+    </>
+  ) : null;
 }
 
 function DateFact({ label, date }: { label: string | null | undefined; date: string | null | undefined }) {

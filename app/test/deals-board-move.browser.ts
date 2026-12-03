@@ -53,6 +53,7 @@ async function openBoard(
           }
           return Response.json(reply);
         }
+        if (path.endsWith("/workflow-playbook")) return Response.json({ gates: [], deal: { advisories: [] } });
         if (path === "/api/engine/deals") {
           if (holdBoard) await holdBoard.promise;
           return Response.json({
@@ -174,6 +175,54 @@ test("dragging a card asks one short question and moves only on Move to the phas
   assert.deepEqual(writes, [
     { seen_change_id: 7, phase: { from: "negotiation", to: "legal", reason: "Example terms agreed" } },
   ]);
+});
+
+test("a forward board move can be confirmed while advisories are loading", async (t) => {
+  const { page, card, question, writes } = await openBoard(t);
+  const release = Promise.withResolvers<void>();
+  await page.route(
+    `**/api/engine/deals/${dealId}/workflow-playbook`,
+    async (route) => {
+      await release.promise;
+      await route.fulfill({ json: { gates: [], deal: { advisories: [] } } });
+    },
+    { times: 1 },
+  );
+  try {
+    await card.dragTo(page.locator('.kanban-column[data-column="legal"]'));
+    await question.getByText("Checking playbook advisories…", { exact: true }).waitFor();
+    await question.getByRole("button", { name: "Move to Legal" }).click();
+    await question.waitFor({ state: "hidden" });
+    assert.deepEqual(writes, [{ seen_change_id: 7, phase: { from: "negotiation", to: "legal" } }]);
+  } finally {
+    release.resolve();
+  }
+});
+
+test("a forward board move shows missing evidence and can still be confirmed", async (t) => {
+  const { page, card, question, writes } = await openBoard(t);
+  await page.route(
+    `**/api/engine/deals/${dealId}/workflow-playbook`,
+    (route) =>
+      route.fulfill({
+        json: {
+          gates: [{ key: "example_walk", kind: "lease", label: "Example site review" }],
+          deal: {
+            kind: "lease",
+            advisories: [
+              { gate_key: "example_walk", target_phase: "legal", missing: [{ label: "Site walk recorded" }] },
+            ],
+          },
+        },
+      }),
+    { times: 1 },
+  );
+  await card.dragTo(page.locator('.kanban-column[data-column="legal"]'));
+  await question.getByText(/Site walk recorded/).waitFor();
+  assert.deepEqual(writes, []);
+  await question.getByRole("button", { name: "Move to Legal" }).click();
+  await question.waitFor({ state: "hidden" });
+  assert.deepEqual(writes, [{ seen_change_id: 7, phase: { from: "negotiation", to: "legal" } }]);
 });
 
 test("the keyboard move asks the same question", async (t) => {

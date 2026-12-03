@@ -858,6 +858,78 @@ test("a lender edit omits empty steps and preserves version and hidden-row confl
   });
 });
 
+test("an exact workflow proposal shows the playbook changes before approval", async (t) => {
+  const { page, origin } = await openApp(t);
+  const id = clientId(923);
+  await page.route("**/auth/session", (route) =>
+    route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
+  );
+  await page.route(`**/api/engine/knowledge/${id}/2`, (route) =>
+    route.fulfill({
+      json: {
+        revision: {
+          item_id: id,
+          version: 2,
+          latest_version: 2,
+          title: "Example revised workflow",
+          kind: "workflow",
+          status: "proposed",
+          current: false,
+          private: false,
+          sources: [],
+          scopes: [],
+          topics: [],
+          steps: [
+            {
+              todo_key: "example_walk",
+              label: "Example site walk",
+              phase: "research",
+              position: 1,
+              common: true,
+              owner_role: "client",
+              track: "alongside",
+              subtasks: ["Bring a floor plan"],
+              coaching: ["Record entry points"],
+              resources: [
+                {
+                  title: "Example visit guide",
+                  guidance: "Use the blank checklist",
+                  href: "https://example.test/guide",
+                },
+              ],
+            },
+          ],
+          playbook_gates: [
+            {
+              key: "example_visit",
+              target_phase: "site_selection",
+              label: "Example review before selection",
+              all_of: [{ label: "Findings recorded", todo_keys: ["example_walk"] }],
+              any_of: [],
+            },
+          ],
+        },
+      },
+    }),
+  );
+  await page.goto(`${origin}/knowledge?mode=live&item=${id}&version=2`);
+  await page.getByText("Version 2 · Proposed", { exact: true }).waitFor();
+  const steps = page.getByRole("region", { name: "Workflow to-dos" });
+  await steps.getByText(/Client.*Alongside/i).waitFor();
+  await steps.getByText("Bring a floor plan", { exact: true }).waitFor();
+  await steps.getByText("Record entry points", { exact: true }).waitFor();
+  await steps.getByText("Example visit guide", { exact: true }).click();
+  await steps.getByText("Use the blank checklist", { exact: true }).waitFor();
+  assert.equal(
+    await steps.getByRole("link", { name: "Open resource" }).getAttribute("href"),
+    "https://example.test/guide",
+  );
+  const gates = page.getByRole("region", { name: "Workflow advisories" });
+  await gates.getByText(/Example review before selection.*Before Site Selection/).waitFor();
+  await gates.getByText("Findings recorded · Example site walk", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Approve", exact: true }).waitFor();
+});
+
 test("lesson drafts and workflow proposals offer only their valid decisions", async (t) => {
   const { page, origin } = await openApp(t);
   await page.route("**/auth/session", (route) =>
