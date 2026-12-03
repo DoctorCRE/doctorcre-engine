@@ -353,8 +353,11 @@ test("Calendar shows both partners' meetings and tours on their Central day with
               "the view switch shares the row with Updated and Refresh",
             );
             if (!sheet) assert.ok(Math.abs(view.midY - period.midY) < 1, "the full-width toolbar fits on one row");
-            const lastWeek = await page.locator("#calGrid .cal-week:last-child").boundingBox();
-            assert.ok(lastWeek && lastWeek.y + lastWeek.height <= height, "the last week fits on screen");
+            const lastWeek = await page.evaluate(() => {
+              const box = document.querySelector("#calGrid .cal-week:last-child")?.getBoundingClientRect();
+              return box?.height ? box.bottom : null;
+            });
+            assert.ok(lastWeek !== null && lastWeek <= height, "the last week fits on screen");
           }
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         }
