@@ -49,8 +49,8 @@ export async function readDocAttention(
 		if (item.proposal_id) byItem.set(`suggestion:${item.proposal_id}`, item);
 
 	const releasedProposalIds = attention
-		.filter((item) => item.source_kind === "proposal")
-		.map((item) => item.source_id);
+		.map((item) => item.proposal_id)
+		.filter((id) => id !== null);
 	const workflows = await db
 		.selectFrom("proposal as p")
 		.innerJoin(

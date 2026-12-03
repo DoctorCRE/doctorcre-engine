@@ -181,6 +181,43 @@ test("Doc counts released workflow suggestions and links to their exact review",
 	assert.equal(summary.total, baseline.total + 1);
 });
 
+test("Doc counts a handed-off workflow suggestion once for the recipient", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const suggestion = randomUUID();
+	const access = await issue(other);
+	const request = send(access.credential, await claim(other));
+	const baseline = await tool(request, "attention_summary", {});
+	await db.query(`
+		begin;
+		set local engine.job = 'workflow_suggestions';
+		insert into proposal (id, kind, deal_id, what, evidence, proposed_by_job)
+		values ('${suggestion}', 'workflow_step', '${deal}', 'Check the floor plan', 'Synthetic evidence', 'workflow_suggestions');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+		values ('${owner}', 'proposal', '${suggestion}', 2, now() - interval '1 day');
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
+		update proposal set ball_user_id = '${other}' where id = '${suggestion}';
+		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind, deal_id)
+		values (gen_random_uuid(), '${suggestion}', '${owner}', '${other}', 'deal', '${deal}');
+		commit;
+	`);
+
+	const summary = await tool(request, "attention_summary", {});
+	const handedOff = summary.items.filter(
+		({ ref }: { ref: { id: string } }) => ref.id === suggestion,
+	);
+	assert.equal(handedOff.length, 1);
+	assert.partialDeepStrictEqual(handedOff[0], {
+		kind: "follow_up",
+		tier: 1,
+		ball_user_id: other,
+		ball_display_name: "Example Two",
+		href: `/inbox/card/suggestion%3A${suggestion}?exact=1`,
+	});
+	assert.equal(summary.total, baseline.total + 1);
+});
+
 for (const linked of [true, false]) {
 	test(`Doc links to the exact Home card for a building follow-up ${linked ? "with" : "without"} a deal`, async (t) => {
 		await setup();
