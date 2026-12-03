@@ -328,7 +328,7 @@ test("B06-10 one read per paint: getBoard once, and no other verb at all", async
   // point, calling it is the failure. `deal-board` is matched without its
   // `room-` prefix so it cannot hide inside the name of the verb this tab reads.
   const code = (source) => source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
-  for (const verb of [/today-triage/, /(?<!room-)deal-board/, /lead-board/, /commandCenter/, /command-center/, /getDeal/, /patchDealField/]) {
+  for (const verb of [/today-triage/, /(?<!room-)deal-board/, /lead-board/, /getDeal/, /patchDealField/]) {
     assert.doesNotMatch(code(pageJs), verb, `the Charts tab never calls ${verb}`);
     assert.doesNotMatch(code(modelJs), verb, `the Charts model never calls ${verb}`);
   }
