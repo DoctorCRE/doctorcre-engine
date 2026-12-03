@@ -1,4 +1,5 @@
 import { cloneCommittedApp } from './committed-app-fixture.ts';
+import { credentialFreeEnv } from '../scripts/release-environment.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
@@ -55,7 +56,7 @@ if (args.includes('upload')) console.log('Worker Version ID: ${versionId}');
   writeFileSync(join(provider, 'bin/wrangler.js'), entry);
   symlinkSync('../wrangler/bin/wrangler.js', join(root, 'node_modules/.bin/wrangler'));
   chmodSync(join(provider, 'bin/wrangler.js'), 0o755);
-  const env = { ...process.env, CLOUDFLARE_API_TOKEN: canary, CLOUDFLARE_ACCOUNT_ID: account, NEW_SECRET: canary };
+  const env = { ...credentialFreeEnv(), CLOUDFLARE_API_TOKEN: canary, CLOUDFLARE_ACCOUNT_ID: account, NEW_SECRET: canary };
   const run = entrypoint => spawnSync(process.execPath, [`scripts/${entrypoint}.mjs`], { cwd: root, env, encoding: 'utf8' });
   const rows = () => existsSync(trace) ? readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse) : [];
   return { parent, root, git, run, rows, trace };
