@@ -157,6 +157,7 @@ function draftRows(
 	draftId: string | undefined,
 	at: string | undefined,
 	releasedIds?: string[],
+	requireMailbox = false,
 ) {
 	return sql`
 		with drafts as (
@@ -198,7 +199,7 @@ function draftRows(
 				${releasedIds ? sql`and r.id = any(${releasedIds}::uuid[])` : sql``}
 				${mailGroups ? sql`and ${mailGroup} in (${mailGroups})` : sql``}
 				and ${sourceInMailbox(sql.ref("r.email_activity_id"), userId, {
-					requireMailbox: replyDraftNeedsMailbox,
+					requireMailbox: requireMailbox || replyDraftNeedsMailbox,
 				})}
 				and (
 					r.status in ('pending', 'approved', 'failed')
@@ -424,6 +425,7 @@ function visibleSuggestions(
 	mailGroups: RawBuilder<unknown> | undefined,
 	at: string | undefined,
 	releasedIds?: string[],
+	requireMailbox = false,
 ) {
 	return sql`
 			select p.id, p.kind, p.status, a.id as activity_id,
@@ -515,7 +517,11 @@ function visibleSuggestions(
 				${at ? sql`and (p.status <> 'pending' or ${attentionReleaseAllows(userId, "proposal", sql.ref("p.id"), at)})` : sql``}
 				${mailGroups ? sql`and ${mailSource} in (${mailGroups})` : sql``}
 				and ${visibleSuggestion(userId, sql<boolean>`route.proposal_id is not null`)}
-				and ${sourceInMailbox(sql.ref("p.activity_id"), userId)}
+				and ${sourceInMailbox(sql.ref("p.activity_id"), userId, {
+					requireMailbox:
+						requireMailbox &&
+						sql<boolean>`p.activity_kind is not distinct from 'email'`,
+				})}
 	`;
 }
 
@@ -548,12 +554,14 @@ function homeReviewGroups(
 		draftId,
 		at,
 		released,
+		requireMailbox,
 	}: {
 		dashboard?: boolean;
 		emailActivityIds?: string[] | undefined;
 		draftId?: string | undefined;
 		at?: string | undefined;
 		released?: readonly ReleasedAttentionItem[] | undefined;
+		requireMailbox?: boolean | undefined;
 	} = {},
 ) {
 	const mailGroups =
@@ -568,6 +576,7 @@ function homeReviewGroups(
 			released
 				?.filter((item) => item.source_kind === "reply_draft")
 				.map((item) => item.source_id),
+			requireMailbox,
 		)}),
 		visible_suggestions as (${visibleSuggestions(
 			userId,
@@ -576,6 +585,7 @@ function homeReviewGroups(
 			released
 				?.filter((item) => item.source_kind === "proposal")
 				.map((item) => item.source_id),
+			requireMailbox,
 		)}),
 		suggestion_groups as (${suggestionRows(dashboard)}),
 		draft_cards as (
@@ -965,6 +975,7 @@ export async function readHomeReviewCards(
 	scope?: HomeReviewLink | { kind: "email_sources"; activityIds: string[] },
 	at?: string,
 	released?: readonly ReleasedAttentionItem[],
+	requireMailbox = false,
 ) {
 	const emailActivityIds =
 		scope?.kind === "email_sources" ? scope.activityIds : undefined;
@@ -975,6 +986,7 @@ export async function readHomeReviewCards(
 		draftId,
 		at,
 		released,
+		requireMailbox,
 	});
 	const bySuggestion =
 		scope?.kind === "suggestion"

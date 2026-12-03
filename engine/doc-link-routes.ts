@@ -297,7 +297,11 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 			? docCatalogReport.safeParse(parseReadiness(body)).data
 			: undefined;
 		const boundary = c.req.header("Doc-Link-Prompt-Boundary");
-		if (body && (!report || !supportsPromptBoundary(boundary)))
+		// Boundary 5 can report health while waiting for a Mac update.
+		if (
+			body &&
+			(!report || (boundary !== "5" && !supportsPromptBoundary(boundary)))
+		)
 			return Response.json(
 				{ error: "invalid_catalog" },
 				{ status: 400, headers: noStore },

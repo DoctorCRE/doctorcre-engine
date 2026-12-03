@@ -1380,6 +1380,7 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 		"find_vendors",
 		"read_metric",
 		"read",
+		"attention_summary",
 		"mail_priorities",
 		"read_document_text",
 		"read_attachment",
