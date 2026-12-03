@@ -31,9 +31,10 @@ One instance, not one per partner. The two partners see the same business record
 
 The object never reads the database and never calls another service. Its storage holds recent notices and its due-time table. When something must happen in the database or outside the engine, the object calls back into the engine Worker through one door, `LiveDoor`, a named [RPC entrypoint](https://developers.cloudflare.com/workers/runtime-apis/bindings/service-bindings/rpc/) of the engine Worker reached by a service binding to itself. A named entrypoint has no public URL, so only the object can call it. The class gets its SQLite storage and the `LIVE_DOOR` binding and nothing else; its code is typed against an environment with only that binding. Because the database work runs in the Worker, the Worker's placement (decision 207) covers it, and the object needs no placement of its own.
 
-`LiveDoor` has three methods:
+`LiveDoor` has four methods:
 
 - `due(items)` runs what the due-time table says is due: the backup dispatcher for a partner, a retaken claim, the credit retry. The Worker reads the database and calls Claude as it does today.
+- `dueReplies(from, now)` returns notices for scheduled releases that became due in that window and the next pending deadline.
 - `dealWatch(ids)` passes changed deal ids to the old system's watch settings (unit U11).
 - `macGone(userId)` runs the backup dispatcher for that partner at once when the Mac's socket closes or turns unready while work waits.
 
@@ -50,7 +51,7 @@ The engine keeps one table, `src/live/topics.ts`, mapping each stamped table to 
 | `doc_turn`                                                                                                                                | Doc queue code, at each turn state change                     | `user:<turn owner>` tabs   |
 | `doc_work`                                                                                                                                | Doc queue code, when a turn or judgment job is ready to claim | `user:<owner>` Mac         |
 | `partner_ping`                                                                                                                            | A save that creates a partner ask (row C1)                    | `user:<that partner>` Mac  |
-| `reply_delivery`                                                                                                                          | Committed approval of a `reply_draft`                         | `job:outlook-outbox`       |
+| `reply_delivery`                                                                                                                          | Committed reply draft approval or scheduled send time         | `job:outlook-outbox`       |
 | `meeting_record`                                                                                                                          | Published after a meeting recording is stored (C3)            | `job:capture`              |
 | `day`                                                                                                                                     | The due-time table, at midnight Central                       | `tab` (both partners)      |
 
@@ -145,7 +146,7 @@ The move from polling to the socket happens in this order, so a Mac is never sho
 1. Unit U6 adds the socket door. `GET /api/engine/doc/link` counts a Mac as present when its socket is open or its last claim is recent, as today.
 2. Unit U7 adds the timers and `LiveDoor`. The minute cron stays, and the dispatcher does not yet run on a socket close.
 3. Unit U8 moves the Doc link onto the socket. It is installed on every Mac that holds a Doc link credential.
-4. Unit U9, once U8 runs on every such Mac, makes the socket the only presence, removes the poll-time presence write, runs the dispatcher on socket close or unready readiness through `LiveDoor.macGone`, and removes the cron.
+4. Unit U9, once U8 runs on every such Mac, makes the socket the only presence, removes the poll-time presence write, runs the dispatcher on socket close or unready readiness through `LiveDoor.macGone`, and removes the backup queue check from the minute trigger.
 
 ## Timers instead of the minute cron
 
@@ -155,11 +156,12 @@ When a turn is queued or requeued, or a mail judgment job is created, the engine
 - When the Mac's socket closes or its readiness turns unready while work waits, the object calls `LiveDoor.macGone` at once (from unit U9).
 - While prepaid credits are exhausted and work waits, the dispatcher tries one request a minute, as decision 204 allows today. It stops when no work waits.
 - The once-a-second flush and the `day` notice share the same table. Each `day` alarm schedules the next midnight in America/Chicago, accounting for daylight saving time.
-- Until U9 removes the `* * * * *` Cron Trigger, it requests a backup queue check through the same table. This preserves the earlier pickup for Macs that are already unready and shares the credit retry interval with due-time checks.
+- A committed scheduled reply approval arms the same alarm at the earliest pending `ready_at`. At the deadline, `LiveDoor` checks which scheduled releases are still waiting for delivery. The channel sends their `reply_delivery` notices and arms the next deadline returned by the database. Cancelled releases are skipped. Replaying an approval registers its deadline again if the release is still waiting. The Engine's minute trigger also checks for the earliest waiting release so a failed registration recovers after an outage, including when the send time has passed.
+- Until U9, the minute trigger requests a backup queue check through the same table. This preserves the earlier pickup for Macs that are already unready and shares the credit retry interval with due-time checks.
 
 ## What stays scheduled
 
-Only work whose cause is the clock keeps a clock: the `day` notice at midnight Central, claim expiry, the backup's grace period, the credit retry above, nightly and weekly jobs, the page clocks kept until every writer notifies, and the old system's `launchd` jobs that have no event to wait on. The build units name each one.
+Only work whose cause is the clock keeps a clock: the `day` notice at midnight Central, scheduled reply delivery, claim expiry, the backup's grace period, the credit retry above, nightly and weekly jobs, the page clocks kept until every writer notifies, and the old system's `launchd` jobs that have no event to wait on. The build units name each one.
 
 ## Rollout
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import { after, before, describe, test } from "node:test";
+import { registerHooks } from "node:module";
+import { after, before, describe, type TestContext, test } from "node:test";
 import { readReleasedAttention } from "./attention-sweeps.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import sendLater from "./fixtures/home-mail-send-later.json" with {
@@ -9,6 +10,7 @@ import sendLater from "./fixtures/home-mail-send-later.json" with {
 import fixture from "./fixtures/home-mail-send-outcomes.json" with {
 	type: "json",
 };
+import { channelTest } from "./live/test-channel.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
@@ -628,7 +630,8 @@ test("an invalid-recipient failure can be approved with corrected recipients and
 });
 
 describe("managed releases", () => {
-	const { db, setup, cleanup, save, request, readerUrl } = doorTest();
+	const { db, setup, cleanup, save, request, readerUrl, writerUrl } =
+		doorTest();
 	before(async () => {
 		await setup();
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
@@ -901,6 +904,260 @@ commit;`);
 		post(`reply-drafts/${d}/${action}`, { version }, managedOwner);
 	const releaseQueue = () =>
 		save(managedJob, "reply-draft-releases", {}, "GET");
+
+	async function replyWorker(t: TestContext) {
+		const hooks = registerHooks({
+			resolve(specifier, context, nextResolve) {
+				if (specifier === "cloudflare:workers")
+					return {
+						url: "data:text/javascript,export class WorkerEntrypoint { constructor(_ctx, env) { this.env = env } }",
+						shortCircuit: true,
+					};
+				return nextResolve(specifier, context);
+			},
+		});
+		t.after(() => hooks.deregister());
+		return import("./worker-entry.ts");
+	}
+
+	for (const recovery of ["approval replay", "minute trigger"] as const) {
+		test(`the ${recovery} recovers a scheduled reply after three failed registrations`, async (t) => {
+			const { default: worker, LiveDoor } = await replyWorker(t);
+			const door = Reflect.construct(LiveDoor, [
+				undefined,
+				{ DATABASE_WRITER: { connectionString: writerUrl } },
+			]);
+			assert.ok(door instanceof LiveDoor);
+			const h = channelTest(t, {
+				LIVE_DOOR: { dueReplies: (from, now) => door.dueReplies(from, now) },
+			});
+			const start = Date.parse("2090-06-12T16:00:00Z");
+			const readyAt = start + 10 * 60_000;
+			t.mock.timers.enable({ apis: ["Date"], now: start });
+			await h.alarm();
+			const midnight = h.alarmAt();
+			const opened = await h.fetch(
+				new Request("https://live-channel.internal/job", {
+					headers: { Upgrade: "websocket", "x-live-job": "outlook-outbox" },
+				}),
+			);
+			assert.equal(opened.status, 101);
+			const outbox = h.lastPair()[1];
+			assert.ok(outbox);
+			const draftId = await managedDraft(
+				recovery === "approval replay" ? 18823 : 18824,
+			);
+			const env = {
+				DATABASE_WRITER: { connectionString: writerUrl },
+				LIVE_CHANNEL: {
+					getByName: () => ({
+						async fetch(request: Request) {
+							if (unavailable) {
+								failed++;
+								return new Response(null, { status: 503 });
+							}
+							return h.fetch(request);
+						},
+					}),
+				},
+			};
+			let unavailable = true;
+			let failed = 0;
+			t.mock.method(console, "error", () => {});
+			const body = JSON.stringify({
+				...managed,
+				...mail,
+				idempotency_key: randomUUID(),
+				version: 1,
+				document_ids: [],
+				scheduled_for: new Date(readyAt).toISOString(),
+			});
+			const approve = () =>
+				request(
+					managedOwner,
+					`reply-drafts/${draftId}/submission`,
+					{
+						method: "POST",
+						body,
+					},
+					env,
+				);
+			const approved = await approve();
+			assert.equal(approved.status, 200);
+			t.after(async () => {
+				assert.equal(
+					(await ownerAction(draftId, "cancel"))[1].state,
+					"cancelled",
+				);
+			});
+			assert.equal(failed, 3);
+			assert.equal(h.alarmAt(), midnight);
+			unavailable = false;
+			if (recovery === "approval replay") {
+				const replay = await approve();
+				assert.equal(replay.status, 200);
+				assert.partialDeepStrictEqual(await replay.json(), {
+					replayed: true,
+					version: 2,
+				});
+			} else {
+				t.mock.timers.setTime(readyAt + 60_000);
+				await worker.scheduled(
+					{
+						cron: "* * * * *",
+						scheduledTime: Date.now(),
+						noRetry() {},
+					},
+					env,
+				);
+			}
+			assert.equal(h.alarmAt(), readyAt);
+			if (Date.now() < readyAt) t.mock.timers.setTime(readyAt);
+			await h.alarm();
+			await h.settleBackground();
+			assert.partialDeepStrictEqual(outbox.frames.slice(1), [
+				{ type: "notice", topic: "reply_delivery", id: draftId },
+			]);
+		});
+	}
+
+	test("scheduled approvals wake the Outlook outbox in order across midnight and a Doc backup", async (t) => {
+		const { LiveDoor } = await replyWorker(t);
+		const door = Reflect.construct(LiveDoor, [
+			undefined,
+			{ DATABASE_WRITER: { connectionString: writerUrl } },
+		]);
+		assert.ok(door instanceof LiveDoor);
+		const midnight = Date.parse("2199-01-02T06:00:00Z");
+		const earliest = midnight + 1;
+		const later = midnight + 3;
+		const start = midnight - 10_000;
+		t.mock.timers.enable({ apis: ["Date"], now: start });
+		const model = Promise.withResolvers<boolean>();
+		t.after(() => model.resolve(false));
+		const backup = t.mock.fn(() => model.promise);
+		const h = channelTest(t, {
+			LIVE_DOOR: {
+				due: backup,
+				dueReplies: (from, now) => door.dueReplies(from, now),
+			},
+		});
+		const jobSocket = async (job: string) => {
+			const response = await h.fetch(
+				new Request("https://live-channel.internal/job", {
+					headers: { Upgrade: "websocket", "x-live-job": job },
+				}),
+			);
+			assert.equal(response.status, 101);
+			const socket = h.lastPair()[1];
+			assert.ok(socket);
+			return socket;
+		};
+		const outbox = await jobSocket("outlook-outbox");
+		const unrelated = await jobSocket("capture");
+		const tabs = await h.fetch(
+			new Request("https://live-channel.internal/tab", {
+				headers: {
+					Upgrade: "websocket",
+					"x-live-user": fixture.attempts.confirmed.mailbox_user_id,
+					"x-live-session": "b".repeat(64),
+					"x-live-expiry": String(midnight + 2 * 86_400_000),
+				},
+			}),
+		);
+		assert.equal(tabs.status, 101);
+		const tab = h.lastPair()[1];
+		assert.ok(tab);
+
+		const approveAt = async (n: number, dueAt: number) => {
+			const draftId = await managedDraft(n);
+			const bindings = {
+				LIVE_CHANNEL: {
+					getByName: () => ({
+						async fetch(request: Request) {
+							const committed = await db.query(
+								"select from reply_draft_release where draft_id = $1 and ready_at = $2",
+								[draftId, new Date(dueAt).toISOString()],
+							);
+							assert.equal(committed.rowCount, 1);
+							return h.fetch(request);
+						},
+					}),
+				},
+			};
+			const response = await request(
+				managedOwner,
+				`reply-drafts/${draftId}/submission`,
+				{
+					method: "POST",
+					body: JSON.stringify({
+						...managed,
+						...mail,
+						idempotency_key: randomUUID(),
+						version: 1,
+						document_ids: [],
+						scheduled_for: new Date(dueAt).toISOString(),
+					}),
+				},
+				bindings,
+			);
+			assert.equal(response.status, 200, await response.text());
+			return draftId;
+		};
+		const second = await approveAt(18820, later);
+		const cancelled = await approveAt(18821, midnight + 2);
+		const first = await approveAt(18822, earliest);
+		assert.equal(
+			(await ownerAction(cancelled, "cancel"))[1].state,
+			"cancelled",
+		);
+		const approvals = outbox.frames.splice(1);
+		assert.partialDeepStrictEqual(approvals, [
+			{ type: "notice", topic: "reply_delivery", id: second },
+			{ type: "notice", topic: "reply_delivery", id: cancelled },
+			{ type: "notice", topic: "reply_delivery", id: first },
+		]);
+		const sameNotice = (frame: unknown, approval: unknown) => {
+			assert.ok(frame && typeof frame === "object" && "seq" in frame);
+			assert.ok(approval && typeof approval === "object" && "seq" in approval);
+			assert.deepEqual(frame, { ...approval, seq: frame.seq });
+			assert.ok(Number(frame.seq) > Number(approval.seq));
+		};
+		const backupTimer = await h.fetch(
+			new Request("https://live-channel.internal/timers", {
+				method: "POST",
+				body: JSON.stringify([{ kind: "sweep", dueAt: midnight }]),
+			}),
+		);
+		assert.equal(backupTimer.status, 204);
+		assert.equal(h.alarmAt(), midnight);
+		h.wake();
+		t.mock.timers.setTime(midnight);
+		await h.alarm();
+		assert.equal(backup.mock.callCount(), 1);
+		assert.partialDeepStrictEqual(tab.frames.at(-1), {
+			topic: "day",
+			id: "2199-01-02",
+		});
+		assert.equal(h.alarmAt(), earliest);
+		assert.equal(outbox.frames.length, 1);
+
+		t.mock.timers.setTime(earliest);
+		await h.alarm();
+		model.resolve(false);
+		await h.settleBackground();
+		assert.equal(outbox.frames.length, 2);
+		sameNotice(outbox.frames[1], approvals[2]);
+		assert.equal(h.alarmAt(), later);
+
+		t.mock.timers.setTime(later);
+		await h.alarm();
+		await h.settleBackground();
+		assert.equal(outbox.frames.length, 3);
+		sameNotice(outbox.frames[2], approvals[0]);
+		assert.equal(unrelated.frames.length, 1);
+		assert.equal(h.alarmAt(), midnight + 86_400_000);
+	});
 
 	test("a future approval is hidden from both queues until Send now and cannot be cancelled after dispatch", async () => {
 		const d = await managedDraft(301);

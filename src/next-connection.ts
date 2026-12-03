@@ -37,7 +37,7 @@ export async function nextTransaction<T>(
 	const db = connect<DB>(connectionString);
 	const settings = modes[mode];
 	const live = mode === "save" ? livePublishContext.getStore() : undefined;
-	const { result, notices } = await db
+	const { result, changes, partnerPings } = await db
 		.transaction()
 		.setIsolationLevel(settings.isolation)
 		.setAccessMode(settings.access)
@@ -63,20 +63,27 @@ export async function nextTransaction<T>(
 			const result = await run(tx);
 			return {
 				result,
-				notices: start
-					? [
-							...(await collectNotices(tx, start.id ?? "0")),
-							...(await collectPartnerPings(tx)),
-						]
-					: [],
+				changes: start ? await collectChanges(tx, start.id ?? "0") : [],
+				partnerPings: start ? await collectPartnerPings(tx) : [],
 			};
 		})
 		.finally(() => db.destroy());
-	if (live) await publishLiveNotices(live, notices);
+	if (live) {
+		const replyDueAt = changes.reduce(
+			(earliest, change) =>
+				Math.min(earliest, change.reply_ready_at ?? Infinity),
+			Infinity,
+		);
+		await publishLiveNotices(
+			live,
+			[...changes.flatMap(changeNotices), ...partnerPings],
+			replyDueAt === Infinity ? undefined : replyDueAt,
+		);
+	}
 	return result;
 }
 
-async function collectNotices(tx: Transaction<DB>, start: string) {
+async function collectChanges(tx: Transaction<DB>, start: string) {
 	const { rows } = await sql<LiveChange>`
 		select c.id, c.table_name, c.record,
 			case when c.table_name = 'home_update' then coalesce(
@@ -87,15 +94,23 @@ async function collectNotices(tx: Transaction<DB>, start: string) {
 				c.new_value ->> 'kind', c.old_value ->> 'kind',
 				(select kind from activity where id = (c.record ->> 'id')::uuid)
 			) = 'meeting' end as is_meeting,
-			case when c.table_name = 'reply_draft' and c.action = 'update' and c.new_value ? 'revision'
-				then exists (select from reply_draft where id = (c.record ->> 'id')::uuid
-					and revision = (c.new_value ->> 'revision')::integer and status = 'approved')
-				else false end as is_reply_approval
+			approved.draft_id is not null as is_reply_approval,
+			approved.reply_ready_at
 		from change c
+		left join lateral (
+			select d.id as draft_id,
+				ceil(extract(epoch from r.ready_at) * 1000)::float8 as reply_ready_at
+			from reply_draft d
+			left join reply_draft_release r on r.draft_id = d.id
+				and r.approved_revision = d.revision and r.scheduled_for is not null
+			where d.id = case when c.table_name = 'reply_draft' and c.action = 'update'
+				and c.new_value ? 'revision' then (c.record ->> 'id')::uuid end
+				and d.revision::text = c.new_value ->> 'revision' and d.status = 'approved'
+		) approved on true
 		where c.id > ${start} and c.saved_in = pg_current_xact_id_if_assigned()
 		order by c.id
 	`.execute(tx);
-	return rows.flatMap(changeNotices);
+	return rows;
 }
 
 export function setNextReadViewer(tx: Transaction<DB>, id: string) {
