@@ -54,11 +54,34 @@ export function workflowCandidate(value: unknown): Candidate {
 	const row = fact.parse(value);
 	const { deal, source, vacancy, todo, workflow, version } = row;
 	const checkPlan = async (tx: Transaction<DB>) => {
+		// The plan reader requires a partner or workflow job identity.
 		const result = await sql<{ eligible: boolean }>`
-			select exists (select from (select workflow_plan_for_deal(${deal}::uuid) as plan) p,
-				lateral jsonb_array_elements(p.plan -> 'steps') step
-				where p.plan ->> 'state' = 'current' and p.plan ->> 'id' = ${workflow}
-					and (p.plan ->> 'version')::integer = ${version} and step ->> 'todo_key' = ${todo}) as eligible
+			select exists (
+				select from deal d
+				cross join lateral (select case
+					when d.renews_lease_id is not null then 'lease'
+					when d.kind in ('lease', 'purchase') then d.kind
+					when d.kind is null and d.reason in ('start_up', 'relocation', 'expansion', 'additional_office') then 'lease'
+					else 'other' end as kind) selected
+				join workflow w on w.deal_kind = selected.kind and w.selector = case
+					when d.renews_lease_id is not null then 'renewal'
+					when selected.kind = 'other' then 'fallback'
+					else 'standard' end
+				left join deal_party client on client.deal_id = d.id and client.role = 'client'
+				left join party_role role on role.party_id = client.party_id and role.role = 'client'
+				left join client_vertical cv on cv.party_id = client.party_id
+				left join practice_type pt on pt.label = cv.vertical
+				cross join lateral current_knowledge_revision(w.id) r
+				join playbook_step p on (p.workflow_id, p.version) = (w.id, r.version)
+				where d.id = ${deal}::uuid and workflow_calendar_active()
+					and w.id = ${workflow}::uuid and r.version = ${version} and p.todo_key = ${todo}
+					and p.track in ('main', 'alongside') and (p.common or exists (select from knowledge_scope scope
+						where (scope.item_id, scope.version, scope.todo_key) = (p.workflow_id, p.version, p.todo_key)
+							and (scope.client_party_id is null or scope.client_party_id = client.party_id)
+							and (scope.deal_id is null or scope.deal_id = d.id)
+							and (scope.practice_type is null or scope.practice_type = pt.slug)
+							and (scope.practice_stage is null or scope.practice_stage = role.practice_stage)))
+			) as eligible
 		`.execute(tx);
 		return result.rows[0]?.eligible === true;
 	};

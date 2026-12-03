@@ -1,15 +1,18 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { Kysely, PostgresDialect } from "kysely";
+import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
-import { compareCandidate } from "../../scripts/deal-data-hydration/reconcile.ts";
+import {
+	compareCandidate,
+	insertCandidate,
+} from "../../scripts/deal-data-hydration/reconcile.ts";
 import {
 	preflight,
 	workflowCandidate,
 } from "../../scripts/deal-data-hydration/workflow.ts";
 import type { DB } from "../next-database.d.ts";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
 import { hydrationFixture } from "./reconcile.test.ts";
 
 test("Wave 0 requires the validated check with its original predicate", async (t) => {
@@ -92,4 +95,108 @@ test("Wave 0 retains accepted and dismissed keys as settlement, and a cleared ta
 		.execute((tx) => compareCandidate(tx, target, "local"));
 	assert.equal(decision.state, "protected");
 	assert.equal(decision.before?.target_on, null);
+});
+
+test("hydration checks the current workflow in both dry run and apply", async (t) => {
+	const { db, fixture, deal, failing, owner } = await hydrationFixture(t);
+	await useFixturePartners(fixture.db);
+	await fixture.db.query(`begin; set local engine.job = 'old_system';
+		insert into deal_kind (slug, label) values ('lease', 'Lease');
+		update deal set kind = 'lease' where id in ('${deal}', '${failing}');
+		insert into phase (slug, label)
+		select phase, phase from unnest(array['pending', 'site_selection', 'negotiation',
+			'legal', 'due_diligence', 'closing', 'closed']) phase;
+		select seed_knowledge_workflows();
+		insert into todo (key, completion_mode) values ('example_readiness', 'partner_checked');
+		insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, notes)
+		select id, 1, 'example_readiness', 'research', 99, 'Example readiness', false, 'Example deal condition'
+		from workflow where (deal_kind, selector) = ('lease', 'standard');
+		insert into knowledge_scope (item_id, version, todo_key, deal_id)
+		select id, 1, 'example_readiness', '${deal}' from workflow where (deal_kind, selector) = ('lease', 'standard');
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
+		select from decide_knowledge_revision((select id from workflow where (deal_kind, selector) = ('lease', 'standard')), 1, 'draft', 'proposed');
+		select from decide_knowledge_revision((select id from workflow where (deal_kind, selector) = ('lease', 'standard')), 1, 'proposed', 'approved', date '2000-01-01', date '2000-01-01');
+		commit`);
+	const workflow = await db
+		.selectFrom("workflow")
+		.select("id")
+		.where("deal_kind", "=", "lease")
+		.where("selector", "=", "standard")
+		.executeTakeFirstOrThrow();
+	const input = {
+		deal,
+		source: { kind: "target", record: "sample-review", revision: "snapshot" },
+		vacancy: "sample review",
+		workflow: workflow.id,
+		version: 1,
+		todo: "requirements",
+	};
+	const plan = {
+		...input,
+		kind: "plan_target",
+		target: "2031-05-08",
+	};
+	const target = workflowCandidate(plan);
+	const readOnly = () =>
+		db
+			.transaction()
+			.setAccessMode("read only")
+			.setIsolationLevel("repeatable read");
+	const beforeWave0 = await readOnly().execute((tx) =>
+		compareCandidate(tx, target, "local"),
+	);
+	assert.equal(beforeWave0.state, "unresolved");
+	await fixture.db.query(await readSchema("enforce-workflow-proposal-key.sql"));
+
+	const scopedPlan = { ...plan, todo: "example_readiness" };
+	const applicable = [target, workflowCandidate(scopedPlan)];
+	const inapplicable = [
+		workflowCandidate({ ...plan, version: 2 }),
+		workflowCandidate({ ...scopedPlan, deal: failing }),
+	];
+	const settlement = workflowCandidate({
+		...input,
+		kind: "workflow_settlement",
+		proposal: randomUUID(),
+	});
+	const check = async (tx: Transaction<DB>) => {
+		for (const candidate of applicable) {
+			const decision = await compareCandidate(tx, candidate, "local");
+			assert.equal(decision.state, "insert", decision.reason);
+		}
+		for (const candidate of inapplicable) {
+			const rejected = await compareCandidate(tx, candidate, "local");
+			assert.equal(rejected.state, "unresolved");
+			assert.equal(
+				rejected.reason,
+				"workflow revision is not current and applicable",
+			);
+		}
+		const unsettled = await compareCandidate(tx, settlement, "local");
+		assert.equal(unsettled.state, "unresolved");
+		assert.equal(
+			unsettled.reason,
+			"workflow suggestion requires Wave 0 reconciliation",
+		);
+	};
+	await t.test("dry run with no partner or job", async () => {
+		await readOnly().execute(check);
+	});
+	await t.test("apply as old_system", async () => {
+		await db.transaction().execute(async (tx) => {
+			await sql`select set_config('engine.user_id', '', true), set_config('engine.job', 'old_system', true)`.execute(
+				tx,
+			);
+			await check(tx);
+			await insertCandidate(tx, target);
+		});
+		const saved = await fixture.db.query(
+			"select target_on::text, changed_by_job from deal_plan_date where deal_id = $1 and todo = $2",
+			[deal, input.todo],
+		);
+		assert.deepEqual(saved.rows, [
+			{ target_on: "2031-05-08", changed_by_job: "old_system" },
+		]);
+	});
 });
