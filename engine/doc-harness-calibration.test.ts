@@ -197,6 +197,7 @@ async function finish(
 async function businessRows() {
 	const tables = [
 		"activity",
+		"activity_about",
 		"deal",
 		"next_step",
 		"proposal",
@@ -357,6 +358,7 @@ async function calibrate(t: TestContext, template?: string) {
 				["Who owns this deal and what phase is it in?", context],
 				["What should I follow up on for this deal?", workflow],
 			] as const) {
+				const before = await businessRows();
 				const turn = await start(t, owner, question, picked);
 				const request = turn.request();
 				assert.partialDeepStrictEqual(await readDeal(request), {
@@ -411,6 +413,7 @@ async function calibrate(t: TestContext, template?: string) {
 					[turn.id],
 				);
 				assert.deepEqual(new Set(pins.rows), new Set(expectedPins));
+				assert.deepEqual(await businessRows(), before);
 			}
 		});
 
