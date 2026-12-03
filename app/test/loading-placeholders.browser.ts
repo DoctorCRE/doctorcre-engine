@@ -328,6 +328,85 @@ test("Deals and Clients offer Reload when their page entry script fails", async 
   }
 });
 
+test("A startup error offers Reload until the page mounts", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(join(outDir, "site")),
+    env: {
+      CARR: { fetch: async () => new Response(null) },
+      ENGINE_ROUTING: { get: async (key: string) => (key === "clients-vendors-from-engine" ? "on" : null) },
+    },
+  });
+  t.after(() => server.close());
+
+  for (const { name, path, element } of [
+    { name: "Deals", path: "/deals?view=list", element: "deploymentBadge" },
+    { name: "Clients", path: "/clients?all=true", element: "vendorTerritories" },
+  ]) {
+    await t.test(`${name} offers Reload when startup throws`, async (t) => {
+      const page = await browser.newPage();
+      t.after(() => page.close());
+      const destination = server.origin + path;
+      await page.route(
+        destination,
+        async (route) => {
+          const response = await route.fetch();
+          const html = await response.text();
+          const id = `id="${element}"`;
+          assert.ok(html.includes(id));
+          await route.fulfill({ response, body: html.replace(id, "") });
+        },
+        { times: 1 },
+      );
+
+      const [response, error] = await Promise.all([page.goto(destination), page.waitForEvent("pageerror")]);
+      assert.match((await response?.headerValue("content-security-policy")) ?? "", /; script-src 'self';/);
+      assert.equal(error.name, "TypeError");
+      const message = page.getByRole("status").filter({ hasText: "This page couldn’t load." });
+      const loading = page.getByRole("status").filter({ hasText: /^Loading…$/ });
+      assert.equal(await message.isVisible(), true);
+      assert.equal(await loading.count(), 0);
+      await Promise.all([
+        page.waitForEvent("load"),
+        message.getByRole("button", { name: "Reload", exact: true }).click(),
+      ]);
+      assert.equal(page.url(), destination);
+      await page.getByRole("region", { name: "App controls" }).waitFor();
+    });
+  }
+
+  await t.test("Deals keeps its controls when boot throws after mount", async (t) => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    const message = "Synthetic Deals error after mount";
+    await page.addInitScript((message) => {
+      const removeAttribute = Element.prototype.removeAttribute;
+      Element.prototype.removeAttribute = function (name) {
+        removeAttribute.call(this, name);
+        if (this === document.documentElement && name === "data-first-paint") throw new Error(message);
+      };
+    }, message);
+
+    await Promise.all([
+      page.goto(`${server.origin}/deals?view=list`),
+      page.waitForEvent("pageerror", (error) => error.message === message),
+    ]);
+    await page.getByRole("region", { name: "App controls" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Reload", exact: true }).count(), 0);
+  });
+
+  await t.test("Clients mounts even if its editor import rejects", async (t) => {
+    const page = await browser.newPage();
+    t.after(() => page.close());
+    await page.route("**/js/ui-party-editor.generated.js", (route) => route.abort());
+    await Promise.all([
+      page.goto(`${server.origin}/clients?mode=live&all=true`),
+      page.waitForEvent("pageerror", (error) => error.message.includes("ui-party-editor.generated.js")),
+    ]);
+    await page.getByRole("region", { name: "App controls" }).waitFor();
+    assert.equal(await page.getByRole("button", { name: "Reload", exact: true }).count(), 0);
+  });
+});
+
 test("A Plan deep link waits for the engine deal before showing optional tabs", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(join(outDir, "site")),

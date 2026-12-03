@@ -240,9 +240,9 @@ test("a request left in storage is cleared by boot even when the board never loa
     await page.evaluate((key) => sessionStorage.setItem(key, "1"), addDealFlag);
     await page.route("**/board-seed.json", (route) => route.abort(), { times: 1 });
     await page.goto(`${server.url}/deals`);
-    await page.getByText("The board is unavailable.", { exact: false }).waitFor();
+    await page.getByText("This page couldn’t load.", { exact: false }).waitFor();
     assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), addDealFlag), null);
-    await page.getByRole("button", { name: "Reload page" }).click();
+    await page.getByRole("button", { name: "Reload", exact: true }).click();
     await page.locator(".card-open").first().waitFor();
     assert.equal(await page.locator("#addDealDialog[open]").count(), 0);
   } finally {

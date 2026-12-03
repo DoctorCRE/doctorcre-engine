@@ -4594,18 +4594,7 @@ async function boot() {
     closeActivityFind?.();
     disposeOverviewPanels();
   }, { once: true });
-  try {
-    state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
-  } catch {
-    const reload = document.createElement('button');
-    reload.type = 'button';
-    reload.className = 'btn';
-    reload.textContent = 'Reload page';
-    reload.onclick = () => location.reload();
-    document.querySelector('.app-first-loading').replaceChildren('The board is unavailable. ', reload);
-    document.documentElement.setAttribute('data-first-paint', '');
-    return;
-  }
+  state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountDock();
   mountBoardControls();
   mountDealListViews();
@@ -4687,7 +4676,12 @@ async function boot() {
 
 if (globalThis.document) {
   markPageEntryLoaded();
-  boot();
+  void boot().catch(error => {
+    if (document.documentElement.hasAttribute('data-first-paint')) {
+      document.dispatchEvent(new Event('doctorcre:page-startup-failed'));
+    }
+    reportError(error);
+  });
 }
 
 export { state };
