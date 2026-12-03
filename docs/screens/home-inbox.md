@@ -64,6 +64,7 @@ What the assistant could not settle alone. The goal is zero.
 - [ ] **Deals Needing Attention** lists quiet deals and deals missing a next step by name, with the reason each appears. Each name opens the deal in the shared record side panel beside Home. See [Deal attention](../new-database.md#deal-attention).
 - [ ] "7 have no next step" counts the open deals whose list row says "No next step set" and opens that list on Missing next step. An undated step still counts as a step, and so does a client step the row shows.
 - [ ] On the Deals board, **Monday review** shows this week's progress, "31 of 47", and opens the review. When a deal closed or was lost or a prospect was dropped this week, it adds "includes 1 closed or lost and 2 dropped this week" so the total still holds.
+- [ ] Home shows the board's phase counts, deals needing attention and missing next steps even while Monday review is loading or unavailable. The Monday review link stays available and Home shows review counts when it has them.
 - [ ] The Pipeline Pulse deals needing attention count matches the **Deals Needing Attention** list: quiet deals or active deals missing a next step. Other Deals counts match the Deals board, Deals list and Monday review at the same moment. See [Deals](deals.md).
 
 <a id="coming-up"></a>

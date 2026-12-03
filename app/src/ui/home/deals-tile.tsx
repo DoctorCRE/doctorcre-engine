@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pageScroller, TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import { mountRecordPanel } from "../record-panel";
@@ -8,44 +8,59 @@ import { dealsAtAGlance, reviewCounts, reviewWeek } from "./deal-tiles";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
-async function readDeals(week: string, signal: AbortSignal) {
+async function readDeals(signal: AbortSignal) {
   // The board's own modules supply its rules, so Home counts exactly as the board does.
-  const [{ createClient }, { sessionFetch }, ...rules] = await Promise.all(
-    ["./client.js", "./private-session.js", "./deal-items.js", "./deal-review-model.js", "./pipeline-model.js"].map(
-      sibling,
-    ),
+  const [{ createClient }, ...rules] = await Promise.all(
+    ["./client.js", "./deal-items.js", "./deal-review-model.js", "./pipeline-model.js"].map(sibling),
   );
-  const read = async (path: string): Promise<unknown> => {
-    const response: Response = await sessionFetch(path, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-    });
-    if (!response.ok) throw Error("Deals unavailable");
-    return response.json();
-  };
-  const [board, review] = await Promise.all([
-    createClient("live", { docContext: false }).then((client: { getBoard: (options: object) => Promise<unknown> }) =>
-      client.getBoard({ workspace: "team", signal }),
-    ),
-    read(`/api/engine/weekly-reviews?week_of=${week}`),
-  ]);
-  return { ...dealsAtAGlance(board, Object.assign({}, ...rules)), review: reviewCounts(review) };
+  const client = await createClient("live", { docContext: false });
+  const board: unknown = await client.getBoard({ workspace: "team", signal });
+  return dealsAtAGlance(board, Object.assign({}, ...rules));
 }
 
-export type HomeDealsData = Awaited<ReturnType<typeof readDeals>>;
+async function readDealReview(week: string, signal: AbortSignal) {
+  const { sessionFetch } = await sibling("./private-session.js");
+  const response: Response = await sessionFetch(`/api/engine/weekly-reviews?week_of=${week}`, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+  });
+  if (!response.ok) throw Error("Monday review unavailable");
+  return reviewCounts(await response.json());
+}
+
+export type HomeDealsData = Awaited<ReturnType<typeof readDeals>> & {
+  review: Awaited<ReturnType<typeof readDealReview>> | null;
+};
 export type AttentionDeal = HomeDealsData["attention"][number];
 
 export function homeDealsQueryKey(today: string) {
   return ["home-deals", reviewWeek(today)] as const;
 }
 
+export function homeDealReviewQueryKey(today: string) {
+  return [...homeDealsQueryKey(today), "review"] as const;
+}
+
 export function useHomeDeals(enabled: boolean, today: string) {
-  return useQuery({
-    queryKey: homeDealsQueryKey(today),
-    queryFn: ({ queryKey: [, week], signal }) => readDeals(week, signal),
+  const options = {
     enabled,
     // eslint-disable-next-line no-restricted-syntax -- The deals read once a minute while visible and online.
     refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
+  };
+  const board = useQuery({
+    ...options,
+    queryKey: homeDealsQueryKey(today),
+    queryFn: ({ signal }) => readDeals(signal),
   });
+  const review = useQuery({
+    ...options,
+    queryKey: homeDealReviewQueryKey(today),
+    queryFn: ({ queryKey: [, week], signal }) => readDealReview(week, signal),
+  });
+  const data = useMemo<HomeDealsData | undefined>(
+    () => board.data && { ...board.data, review: review.data ?? null },
+    [board.data, review.data],
+  );
+  return { data, isError: board.isError, isPending: board.isPending };
 }
 
 export function DealBreakdown({ data, unavailable }: { data: HomeDealsData | undefined; unavailable: boolean }) {
@@ -71,7 +86,7 @@ export function DealBreakdown({ data, unavailable }: { data: HomeDealsData | und
       </p>
     );
   }
-  if (!data || !review) return null;
+  if (!data) return null;
 
   return (
     <details className="home-deal-breakdown home-deals" open>
@@ -97,9 +112,11 @@ export function DealBreakdown({ data, unavailable }: { data: HomeDealsData | und
       )}
       <a className="home-deals-line" href="/deals?view=review">
         Monday review{" "}
-        <span>
-          {review.reviewed} of {review.total}
-        </span>
+        {review && (
+          <span>
+            {review.reviewed} of {review.total}
+          </span>
+        )}
         {!!settled.length && <small>includes {settled.join(" and ")} this week</small>}
       </a>
     </details>

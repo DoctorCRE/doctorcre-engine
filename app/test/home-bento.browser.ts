@@ -514,7 +514,10 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
   await page.locator("#homeRoot[data-home-ready]").waitFor();
   await Promise.all([
     page.getByRole("region", { name: "Action Queue", exact: true }).waitFor(),
-    page.getByRole("region", { name: "Deals Needing Attention", exact: true }).locator(".home-count-pill").waitFor(),
+    page
+      .getByRole("region", { name: "Deals Needing Attention", exact: true })
+      .locator('.home-count-pill, [role="status"]')
+      .waitFor(),
     page.locator('section[aria-label="Today\'s Schedule"][aria-busy="false"]').waitFor(),
     page
       .getByRole("button", { name: /No critical dates in next 14d/i })
@@ -1157,6 +1160,54 @@ test("Deals Needing Attention labels non-quiet reasons accurately and matches Mi
   ]);
   const kicker = (await dialog.locator(".home-detail-kicker").textContent()) ?? "";
   assert.equal(kicker, "Needs attention");
+});
+
+test("Home shows live deals while Monday review is pending and after it fails", async (t) => {
+  const review = Promise.withResolvers<void>();
+  t.after(() => review.resolve());
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    deals: [makeDeal(1, "Research", { next_step_required: true, open_actions: [] })],
+    prepare: async (page) => {
+      await page.route("**/api/engine/weekly-reviews*", async (route) => {
+        await review.promise;
+        await route.fulfill({ status: 500, json: { error: "temporary_failure" } });
+      });
+    },
+  });
+  const tile = page.getByRole("region", { name: "Deals Needing Attention", exact: true });
+  await expect(tile.getByRole("button", { name: /Example Deal 1/ })).toBeVisible();
+
+  const response = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/engine/weekly-reviews",
+  );
+  review.resolve();
+  assert.equal((await response).status(), 500);
+  await expect(page.getByRole("button", { name: /Active Deals.*1 attention/ })).toBeVisible();
+  await tile.getByRole("button", { name: "Open all ↗", exact: true }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Deals Needing Attention" });
+  await expect(dialog.getByRole("link", { name: "Research 1" })).toHaveAttribute("href", "/deals?column=research");
+  await expect(dialog.getByRole("link", { name: "1 has no next step" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Monday review", exact: true })).toBeVisible();
+  await expect(page.getByText("Deals unavailable.", { exact: true })).toHaveCount(0);
+});
+
+test("Home reports deals unavailable when the board read fails", async (t) => {
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    prepare: async (page) => {
+      await page.route("**/mcp", (route) =>
+        route.request().postDataJSON().params?.name === "deal-room-board"
+          ? route.fulfill({ status: 500, json: { error: "temporary_failure" } })
+          : route.fallback(),
+      );
+    },
+  });
+  const tile = page.getByRole("region", { name: "Deals Needing Attention", exact: true });
+  await expect(tile.getByRole("status")).toHaveText("Deals unavailable.");
 });
 
 test("Stacked 900px Focus Modal hides list while detail is open instead of rendering Back beside a split list", async (t) => {
