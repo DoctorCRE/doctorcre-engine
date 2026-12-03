@@ -25,6 +25,9 @@ export const leadSourceSenders = new Hono<NextSaveEnv>().get(
 						.selectFrom("lead_source_sender")
 						.select(["address", "domain", "name", "fields"])
 						.orderBy("name")
+						.orderBy("address", (ob) => ob.asc().nullsLast())
+						.orderBy("domain", (ob) => ob.asc().nullsLast())
+						.orderBy("id")
 						.execute();
 					return { senders };
 				},
