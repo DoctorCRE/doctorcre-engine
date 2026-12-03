@@ -76,9 +76,11 @@ const proposalLabel = entry => entry.status === "proposed" ? "Proposed" : "";
 const entryLabel = entry => [proposalLabel(entry), entry.label].filter(Boolean).join(" · ");
 const entryText = entry => [entryTime(entry), entryLabel(entry)].filter(Boolean).join(" ");
 
+const proposalBadge = label => `<span class="cal-proposal">${escapeHtml(label)}</span>`;
+
 function entryLabelHtml(entry) {
   const proposal = proposalLabel(entry);
-  return (proposal ? `<span class="cal-proposal">${escapeHtml(proposal)}</span> · ` : "") + escapeHtml(entry.label);
+  return (proposal ? `${proposalBadge(proposal)} · ` : "") + escapeHtml(entry.label);
 }
 
 const entryTextHtml = entry => [escapeHtml(entryTime(entry)), entryLabelHtml(entry)].filter(Boolean).join(" ");
@@ -102,9 +104,13 @@ function chipHtml(entry, { withDeal, overflow, place, day = entry.day }) {
   const byline = [forText(entry), ownerNames(entry)].filter(Boolean).join(" · ");
   const text = [typeLabel(entry), entryText(entry), byline, near.label].filter(Boolean).join(" · ");
   const draggable = entry.step && view.state.view !== "day" ? ' draggable="true"' : "";
+  const proposal = proposalLabel(entry);
+  const label = proposal
+    ? `${proposalBadge(proposal)}<span class="cal-chip-title">${escapeHtml(entry.label)}</span>`
+    : escapeHtml(entryText(entry));
   return `<li${overflow ? ' data-overflow="true"' : ""}${place ? ` data-place="${place}"` : ""}><button class="cal-chip" type="button"${draggable} data-entry="${escapeHtml(entry.key)}" data-day="${escapeHtml(day)}" data-kind="${entry.type}" data-band="${near.band}" aria-label="${escapeHtml(text)}" title="${escapeHtml(entryText(entry))}">`
     + `<span class="cal-mark" data-kind="${entry.type}" aria-hidden="true"></span>`
-    + `<span class="cal-chip-label">${entryTextHtml(entry)}</span>`
+    + `<span class="cal-chip-label">${label}</span>`
     + (withDeal && byline ? `<span class="cal-chip-deal">${escapeHtml(byline)}</span>` : "")
     + "</button></li>";
 }

@@ -227,11 +227,53 @@ test("Calendar counts each proposed and confirmed date once while its day panel 
   t.after(() => browser.close());
 
   const date = { owner: "joe", due_on: "2026-10-21", kind: "Lease expiration", done: false };
+  const proposal = {
+    ...date,
+    id: "date-proposed",
+    deal_id: "sample-renewal",
+    deal_name: "Sample renewal",
+    status: "proposed",
+  };
   const critical_dates = [
-    { ...date, id: "date-proposed", deal_id: "sample-renewal", deal_name: "Sample renewal", status: "proposed" },
+    proposal,
     { ...date, id: "date-confirmed", deal_id: "sample-lease", deal_name: "Sample lease", status: "confirmed" },
     { ...date, id: "date-completed", deal_id: "sample-lease", deal_name: "Sample lease", done: true },
   ];
+  for (const [width, panelOpen] of [
+    [1024, true],
+    [680, false],
+  ] as const) {
+    for (const view of ["month", "week"]) {
+      await t.test(`${view} at ${width}x900 with the day panel ${panelOpen ? "open" : "closed"}`, async (t) => {
+        const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+        t.after(() => page.close());
+        const query = `view=${view}&d=${date.due_on}${panelOpen ? `&day=${date.due_on}` : ""}`;
+        await openCalendar(page, server, `badge-fit-${width}-${view}`, "light", query);
+        await page.route("**/api/engine/calendar/critical-dates", (route) =>
+          route.fulfill({ json: { schema_version: calendar.schema_version, critical_dates: [proposal] } }),
+        );
+        await page.reload();
+        const panel = page.locator("#dayPanel");
+        if (panelOpen) await expect(panel).toBeVisible();
+        else await expect(panel).toBeHidden();
+        const chip = page.locator("#calGrid").getByRole("button", { name: /Proposed · Lease expiration/ });
+        const badge = chip.getByText("Proposed", { exact: true });
+        await expect(badge).toBeVisible();
+        const fit = await badge.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const parent = node.parentElement?.getBoundingClientRect();
+          return {
+            scroll: node.scrollWidth,
+            client: node.clientWidth,
+            chipWidth: Math.round(node.closest("button")?.getBoundingClientRect().width ?? 0),
+            badgeRight: Math.round(box.right),
+            parentRight: Math.round(parent?.right ?? 0),
+          };
+        });
+        assert.ok(fit.scroll <= fit.client && fit.badgeRight <= fit.parentRight, JSON.stringify(fit));
+      });
+    }
+  }
   for (const [width, height] of [
     [390, 844],
     [1280, 640],
