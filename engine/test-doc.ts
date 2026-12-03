@@ -18,6 +18,7 @@ import {
 } from "./doc-link-routes.ts";
 import { docMcp } from "./doc-mcp.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
+import type { DocTurnClaim } from "./doc-queue.ts";
 import { homeInbox } from "./home-inbox.ts";
 import { jobStamp, type NextSaveEnv, userStamp } from "./next-door.ts";
 import { replyDrafts, replyJobs } from "./reply-drafts.ts";
@@ -747,3 +748,107 @@ export {
 	tick,
 	waitForBlockedTransaction,
 };
+
+export async function continuityClaim(
+	credential: string,
+	providers: ("claude" | "codex")[] = ["claude"],
+) {
+	const response = await mac.request(
+		"/claim",
+		{
+			method: "POST",
+			headers: {
+				Authorization: `Bearer ${credential}`,
+				"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+				"Doc-Link-Backend": providers[0] ?? "claude",
+				"Doc-Link-Work": "continuity, question_files",
+			},
+			body: JSON.stringify({
+				providers: providers.map((provider) => ({
+					provider,
+					readiness: "ready",
+					mail_readiness: "ready",
+					resets_at: null,
+					models: [],
+				})),
+			}),
+		},
+		{ DATABASE_WRITER: { connectionString }, DATABASE: { connectionString } },
+	);
+	assert.equal(response.status, 200, await response.clone().text());
+	return response.json<DocTurnClaim>();
+}
+
+export async function nativeRows(conversation_id: string) {
+	const { rows } = await db.query(
+		`select native_session_id, provider, last_synced_turn_id, observed_sources, expires_at::text, stale_reason
+		 from doc_provider_thread where conversation_id = $1 order by provider`,
+		[conversation_id],
+	);
+	return rows;
+}
+
+export async function approveContinuityKnowledge(
+	itemId: string,
+	version: number,
+	options: {
+		retire?: boolean;
+		supersedes?: string;
+		activity?: string;
+		title?: string;
+		expiry?: { vendor: string; date: string };
+	} = {},
+) {
+	const source = randomUUID();
+	await db.query("begin");
+	try {
+		await db.query("select set_config('engine.user_id', $1, true)", [owner]);
+		if (version === 1)
+			await db.query("insert into knowledge_item (id, kind) values ($1, $2)", [
+				itemId,
+				options.expiry ? "lender_term" : "doctrine",
+			]);
+		await db.query(
+			`insert into knowledge_revision
+				(item_id, version, title, notes, expires_on, vendor_party_id, loan_program, measure, unit, amount)
+			 values ($1, $2, $5, 'Synthetic fixture notes.', $3, $4::uuid,
+				case when $4 is not null then 'Synthetic Program' end,
+				case when $4 is not null then 'loan_amount' end,
+				case when $4 is not null then 'usd' end,
+				case when $4 is not null then 100000 end)`,
+			[
+				itemId,
+				version,
+				options.expiry?.date ?? null,
+				options.expiry?.vendor ?? null,
+				options.title ?? "Synthetic guidance",
+			],
+		);
+		await db.query(
+			"insert into knowledge_source (id, item_id, version, locator, observed_on, activity_id) values ($1, $2, $3, case when $4::uuid is null then 'Synthetic fixture source' end, knowledge_business_day(), $4)",
+			[source, itemId, version, options.activity ?? null],
+		);
+		await db.query(
+			"insert into knowledge_revision_topic (item_id, version, topic) values ($1, $2, 'negotiation')",
+			[itemId, version],
+		);
+		if (options.supersedes)
+			await db.query(
+				"insert into knowledge_supersession (item_id, version, supersedes_item_id) values ($1, $2, $3)",
+				[itemId, version, options.supersedes],
+			);
+		await db.query(
+			"select decide_knowledge_revision($1, $2, 'draft', 'proposed')",
+			[itemId, version],
+		);
+		await db.query(
+			"select decide_knowledge_revision($1, $2, 'proposed', $3, knowledge_business_day(), knowledge_business_day())",
+			[itemId, version, options.retire ? "retired" : "approved"],
+		);
+		await db.query("commit");
+		return source;
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+}

@@ -24,6 +24,7 @@ import {
 	claimed,
 	codex,
 	firstClaim,
+	signedInFixture,
 	status,
 	credential as testCredential,
 	engine as testEngine,
@@ -2405,12 +2406,13 @@ test("Codex does not run a fresh-read correction when MCP preflight exhausts the
 	let preflights = 0;
 	let answers = 0;
 	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-link-"));
+	const binary = await signedInFixture("codex", codex, codexHome.path);
 	await runDocLink(
 		{
 			engine: testEngine,
 			credential: testCredential,
 			default_backend: "codex",
-			backends: [{ backend: "codex", binary: codex }],
+			backends: [{ backend: "codex", binary }],
 			codex_home: codexHome.path,
 		},
 		{
@@ -2457,12 +2459,13 @@ test("the Mac runs an exact lead child without MCP and reports the result for it
 	const completions: unknown[] = [];
 	let polls = 0;
 	await using codexHome = await mkdtempDisposable(join(tmpdir(), "doc-link-"));
+	const binary = await signedInFixture("codex", codex, codexHome.path);
 	await runDocLink(
 		{
 			engine: testEngine,
 			credential: testCredential,
 			default_backend: "codex",
-			backends: [{ backend: "codex", binary: codex }],
+			backends: [{ backend: "codex", binary }],
 			codex_home: codexHome.path,
 		},
 		{

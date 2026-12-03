@@ -577,7 +577,11 @@ async function serveChat(mcp: string) {
 				}
 				process.exit(1);
 			}
-			const workflow = await fixtureWorkflow(input.turn);
+			const workflow =
+				!settings.fixtureContinuity &&
+				endpoint &&
+				new URL(endpoint).hostname === "127.0.0.1" &&
+				(await fixtureWorkflow(input.turn));
 			const answer =
 				settings.fixtureContinuity && endpoint
 					? await answerContinuity(
@@ -586,7 +590,7 @@ async function serveChat(mcp: string) {
 							endpoint,
 							claim,
 						)
-					: workflow && endpoint && new URL(endpoint).hostname === "127.0.0.1"
+					: workflow && endpoint
 						? await answerWorkflow(workflow, endpoint, claim)
 						: {
 								kind: "answer",
@@ -747,7 +751,6 @@ if (import.meta.main && command === "--version") {
 	const mcp = args.find((arg) => arg.startsWith("mcp_servers"));
 	if (probe)
 		assert.ok(!args.some((arg) => arg.startsWith("mcp_servers.open-diagram")));
-	const traced = await fixtureWorkflow(input.turn);
 	const loopback = /^mcp_servers\.doc=\{url="https?:\/\/127\.0\.0\.1:/.test(
 		mcp ?? "",
 	);
@@ -832,6 +835,7 @@ if (import.meta.main && command === "--version") {
 			emit({ type: "turn.completed" });
 			process.exit(0);
 		}
+		const traced = endpoint && claim && (await fixtureWorkflow(input.turn));
 		const answer =
 			traced && endpoint && claim
 				? await answerWorkflow(traced, endpoint, claim)

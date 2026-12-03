@@ -172,7 +172,8 @@ if (args.includes("auth")) {
 		new URL(doc.url).hostname === "127.0.0.1"
 			? await import("./fake-doc-codex.ts")
 			: undefined;
-	const traced = await fixture?.fixtureWorkflow(input.turn);
+	const traced =
+		!settings.fixtureContinuity && (await fixture?.fixtureWorkflow(input.turn));
 	if (probe) {
 		assert.ok(!("open-diagram" in servers));
 		finished({ ready: true });
