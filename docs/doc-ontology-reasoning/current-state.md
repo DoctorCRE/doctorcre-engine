@@ -35,27 +35,27 @@ Each row is `id|repo|expected|path|extended regex`. Extract the Bash block below
 ```text
 O1-SEED|engine|present|schema/add-ontology.sql|values \('open_deals', 1, 'open_deals.v1'
 O1-BOARD|engine|present|app/pipeline.html|What counts
-O2-VIEW|engine|present|engine/ontology/connections.ts|next_partner.ontology_connections
+O2-VIEW|engine|present|src/ontology/connections.ts|next_partner.ontology_connections
 O2-PUBLISH|engine|present|schema/approve-ontology-connections.sql|set active = true where key = 'connections-1'
-O2-HISTORY|engine|present|engine/ontology/routes.ts|release === undefined \? 503 : 404
+O2-HISTORY|engine|present|src/ontology/routes.ts|release === undefined \? 503 : 404
 O2-NAMED-PATHS|engine|absent|schema/add-ontology.sql|'deal_(client|listing_agents)'
 O2-APP|engine|absent|app/src|/ontology/connections
 O3-REV2|engine|present|schema/approve-open-deals-ontology.sql|values \('open-deals-2', 'metric', 'open_deals', 2\)
-O3-REGISTERED|engine|present|engine/ontology/open-deals.ts|export async function readOpenDeals\(
-O3-HOME|engine|present|engine/monday-review/read.ts|readOpenDeals\(db, \{ surface: "home" \}
-O3-BOARD|engine|present|engine/deals/routes.ts|await readLocalOpenDeals\(db, headline\)
-O3-OWN|engine|present|engine/own-claude/reads.ts|await readLocalOpenDeals\(db\)
-S8-METRIC|engine|absent|engine/doc-tools.ts|"read_metric"
-S8-MAP|engine|absent|engine/doc-queue.ts|ontology_(release|publication)
+O3-REGISTERED|engine|present|src/ontology/open-deals.ts|export async function readOpenDeals\(
+O3-HOME|engine|present|src/monday-review/read.ts|readOpenDeals\(db, \{ surface: "home" \}
+O3-BOARD|engine|present|src/deals/routes.ts|await readLocalOpenDeals\(db, headline\)
+O3-OWN|engine|present|src/own-claude/reads.ts|await readLocalOpenDeals\(db\)
+S8-METRIC|engine|absent|src/doc-tools.ts|"read_metric"
+S8-MAP|engine|absent|src/doc-queue.ts|ontology_(release|publication)
 S8-PINS|engine|absent|schema|create table( if not exists)? doc_ontology_revision
-S8-KNOWLEDGE|engine|present|engine/doc-queue.ts|insertInto\("doc_knowledge_revision"\)
-S8-HISTORY|engine|absent|engine/doc.ts|ontology.*(citation|revision)
-S9-MAIL|engine|present|engine/doc-mail.ts|where\("mailbox.user_id", "=", userId\)
-S9-SAVE|engine|present|engine/doc-confirmation.ts|confirmed_doc_turn_id: turn_id
-S9-REPLAY|engine|present|engine/next-save.ts|return \{ replayed: true, \.\.\.prior.answer \}
-S9-BASIS|engine|absent|engine/doc-tools.ts|proposal_basis|why_doc_acted
-S9-PROJECTION|engine|present|engine/doc.ts|projectTurnContexts\(tx, turns\)
-S9-CONTINUITY|engine|present|engine/doc-queue.ts|parseProviderSources\(candidate.observed_sources\)
+S8-KNOWLEDGE|engine|present|src/doc-queue.ts|insertInto\("doc_knowledge_revision"\)
+S8-HISTORY|engine|absent|src/doc.ts|ontology.*(citation|revision)
+S9-MAIL|engine|present|src/doc-mail.ts|where\("mailbox.user_id", "=", userId\)
+S9-SAVE|engine|present|src/doc-confirmation.ts|confirmed_doc_turn_id: turn_id
+S9-REPLAY|engine|present|src/next-save.ts|return \{ replayed: true, \.\.\.prior.answer \}
+S9-BASIS|engine|absent|src/doc-tools.ts|proposal_basis|why_doc_acted
+S9-PROJECTION|engine|present|src/doc.ts|projectTurnContexts\(tx, turns\)
+S9-CONTINUITY|engine|present|src/doc-queue.ts|parseProviderSources\(candidate.observed_sources\)
 S9-APP|engine|present|app/src/ui/doc-chat.tsx|function SavedProposal\(
 S9-DISCLOSURE|engine|absent|app/src/ui/doc-chat.tsx|Why Doc acted
 ```
