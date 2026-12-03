@@ -8,7 +8,7 @@ import { chromium } from "./browser-harness.mjs";
 const server = await startWorkerFixture({
   routes: await appAssetSnapshot(),
   demo: true,
-  env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response(null) } },
+  env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response(null) } },
 });
 test.after(() => server.close());
 

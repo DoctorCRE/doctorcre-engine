@@ -217,10 +217,10 @@ async function openDeal(
     GIT_SHA: "0".repeat(40),
     APP_ENV: "staging",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         if (path === "/auth/session") return Response.json(session);
         if (path === "/api/engine/preferences")
           return Response.json({
@@ -368,13 +368,12 @@ async function openDeal(
       },
     },
   };
-  const signedIn = handoff ? { PARTNER_SIGN_IN: "engine" as const, PARTNER_APP: env.ENGINE } : {};
+  const signedIn = { PARTNER_APP: env.PARTNER_APP };
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
       ...signedIn,
       ...(handoff && { WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true" as const }),
-      CARR: { fetch: async () => Response.json(session) },
       ENGINE_ROUTING: { get: async () => "on" },
     },
   });

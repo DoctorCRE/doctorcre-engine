@@ -167,7 +167,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
     assets: await appAssetSnapshot(join(outDir, "site")),
     env: {
       APP_ENV: "production",
-      CARR: { fetch: async () => new Response(null) },
+      PARTNER_APP: { fetch: async () => new Response(null) },
       ENGINE_ROUTING: { get: async (key: string) => (key === "deals-from-engine" ? "on" : null) },
     },
   });
@@ -291,7 +291,7 @@ test("Deals and Clients keep the rail steady and show controls only after the pa
 test("Deals and Clients offer Reload when their page entry script fails", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(join(outDir, "site")),
-    env: { CARR: { fetch: async () => new Response(null) } },
+    env: { PARTNER_APP: { fetch: async () => new Response(null) } },
   });
   t.after(() => server.close());
   const failures = {
@@ -332,7 +332,7 @@ test("A startup error offers Reload until the page mounts", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(join(outDir, "site")),
     env: {
-      CARR: { fetch: async () => new Response(null) },
+      PARTNER_APP: { fetch: async () => new Response(null) },
       ENGINE_ROUTING: { get: async (key: string) => (key === "clients-vendors-from-engine" ? "on" : null) },
     },
   });
@@ -411,7 +411,7 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(join(outDir, "site")),
     env: {
-      CARR: { fetch: async () => new Response(null) },
+      PARTNER_APP: { fetch: async () => new Response(null) },
       ENGINE_ROUTING: { get: async (key: string) => (key === "deals-from-engine" ? "on" : null) },
     },
   });

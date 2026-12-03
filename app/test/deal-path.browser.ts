@@ -66,7 +66,7 @@ async function openDeal(
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { CARR: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -122,10 +122,10 @@ async function openDeal(
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         if (request.method === "POST" && path === `/api/engine/deals/${dealId}/changes`) {
           const { idempotency_key: _key, ...body } = await request.json();
           if (moveGate) await moveGate;

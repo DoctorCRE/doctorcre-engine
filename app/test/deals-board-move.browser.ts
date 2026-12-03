@@ -36,10 +36,10 @@ async function openBoard(
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json({ actor: { slug: actor }, csrf_token: "synthetic-csrf" }) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json({ actor: { slug: actor }, csrf_token: "synthetic-csrf" });
         if (request.method === "POST" && path === `/api/engine/deals/${dealId}/changes`) {
           const { idempotency_key: _key, ...body } = await request.json();
           writes.push(body);

@@ -17,7 +17,7 @@ const digest = (value: unknown) => `sha256:${createHash("sha256").update(JSON.st
 test("the saved cart and reviewed route preserve property identities and require explicit acceptance", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

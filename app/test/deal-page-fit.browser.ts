@@ -10,7 +10,7 @@ const shots = "out/test-artifacts/deal-page-fit";
 test("a deal page puts the deal in the top bar and the full tab row beside its facts", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -92,7 +92,7 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
 test("a scrolled deal page shows nothing above its pinned header", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -125,7 +125,7 @@ test("a scrolled deal page shows nothing above its pinned header", async (t) => 
 test("Documents takes a file by keyboard, click or drop and names it", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

@@ -8,7 +8,7 @@ import { chromium } from "./browser-harness.mjs";
 test("standalone inbox task absent from board opens its exact card in each viewport and theme", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -41,7 +41,7 @@ test("standalone inbox task absent from board opens its exact card in each viewp
 test("canonical tasks deduplicate, isolate source failures and fence retired reads", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -157,7 +157,7 @@ test("canonical tasks deduplicate, isolate source failures and fence retired rea
 test("ready sources remain visible while inbox is pending, joins or fails, and late updates are fenced", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response("synthetic") } },
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();

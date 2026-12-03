@@ -178,6 +178,8 @@ const switchDayKeys = new Set([
   "deals-saves-from-engine",
 ]);
 
+const partnerModes: ("engine" | "carr")[] = ["engine"];
+
 async function app(
   t: TestContext,
   {
@@ -655,7 +657,13 @@ async function app(
     }
   }
   const routes = new Map();
-  if (keepLegacyDayWorker) {
+  if (legacyDayAssets) {
+    const dayPath = "/tours/day.html";
+    const day = site.get(dayPath);
+    assert.ok(day);
+    routes.set(dayPath, day);
+  }
+  if (keepLegacyDayWorker || legacyDayAssets) {
     const workerPath = "/tours/day-sw.js";
     const worker = site.get(workerPath);
     assert.ok(worker);
@@ -929,34 +937,9 @@ test("Closing anniversaries rejects an engine response with a missing record ID 
   }
 });
 
-test("Closing anniversaries on CARR keeps its bounded Lease Radar snapshot", async (t) => {
-  const { more } = JSON.parse(
-    await readFile(new URL("./fixtures/client-anniversary-panel/recordings.json", import.meta.url), "utf8"),
-  );
-  const requests: string[] = [];
-  const { server, context, partnerReads } = await app(t, {
-    signIn: "carr",
-    readAnniversaries: (request) => {
-      const url = new URL(request.url);
-      requests.push(url.pathname + url.search);
-      return Response.json(more.output);
-    },
-  });
-  const page = await context.newPage();
-  await page.goto(server.origin + "/leases?mode=live");
-  const panel = page.getByRole("region", { name: "Closing anniversaries" });
-  await panel
-    .getByText("More anniversary rows exist. This first slice shows at most 20.", { exact: true })
-    .waitFor({ timeout: 5000 });
-  assert.equal(await panel.getByRole("listitem").count(), 20);
-  await panel.getByText(/As of .* Scanned .* Skipped invalid/).waitFor({ timeout: 5000 });
-  assert.deepEqual(requests, [carrAnniversaries + "?horizon_days=30&limit=20&offset=0"]);
-  assert.equal(partnerReads.size, 0);
-});
-
 for (const width of [1440, 390]) {
   test(`Review workflows guides partners back to Home at ${width}px`, async (t) => {
-    const { server, context } = await app(t, { width, signIn: "carr", touch: width === 390 });
+    const { server, context } = await app(t, { width, touch: width === 390 });
     const page = await context.newPage();
     const response = await page.goto(server.origin + "/review-workflows?email=example#homeEmailFollowups");
     assert.equal(response?.status(), 200);
@@ -1130,19 +1113,6 @@ for (const width of [390, 1440]) {
     await send.click();
     assert.equal((await sent).postDataJSON().question, maximum);
   });
-
-  test(`Open Doc follows Ask Doc availability on switched CARR sign-in at ${width}px`, async (t) => {
-    const { context, server, carrTools } = await app(t, { width, signIn: "carr", switchDay: true });
-    const page = await context.newPage();
-    await page.goto(server.origin + "/invoices?mode=live");
-    await page.getByRole("button", { name: "Joe: account and settings" }).waitFor({ timeout: 5000 });
-    assert.equal(await page.getByRole("link", { name: "Ask Doc", exact: true }).count(), 0);
-    await firstInvoiceRow(page).click({ timeout: 5000 });
-    const drawer = page.getByRole("dialog", { name: invoiceName });
-    await drawer.getByRole("button", { name: "Close invoice", exact: true }).waitFor();
-    assert.equal(await drawer.getByRole("link", { name: "Open Doc", exact: true }).count(), 0);
-    assert.ok(!carrTools.includes("read-invoice-tracker"));
-  });
 }
 
 test("engine sign-in shows historical client fit with the charts switch off", async (t) => {
@@ -1157,16 +1127,6 @@ test("engine sign-in shows historical client fit with the charts switch off", as
   await fit.getByRole("button", { name: "Refresh history" }).click();
   await fit.getByRole("alert").filter({ hasText: "Historical client fit unavailable" }).waitFor();
   assert.deepEqual(carrTools, []);
-});
-
-test("CARR sign-in still reads invoices and client fit and saves payments through CARR with switches off", async (t) => {
-  const { context, server, partnerReads, carrTools } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  await recordInvoicePayment(page, server.origin);
-  await openHistoricalFit(page, server.origin);
-  for (const name of ["read-invoice-tracker", "record-commission-receipt", "ideal-client-profile"])
-    assert.ok(carrTools.includes(name), name);
-  assert.equal(partnerReads.size, 0);
 });
 
 test("an engine action link opens the successor reply with Home review controls", async (t) => {
@@ -1218,9 +1178,9 @@ test("unavailable engine action links show the same page for missing and retired
   assert.equal(carrChecks(), 0);
 });
 
-test("retired action links show Home at both screen sizes and sign-ins", async (t) => {
+test("retired action links show Home at both screen sizes", async (t) => {
   const id = "44444444-4444-4444-8444-444444444444";
-  for (const signIn of ["engine", "carr"] as const) {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     for (const width of [390, 1440]) {
@@ -1233,17 +1193,6 @@ test("retired action links show Home at both screen sizes and sign-ins", async (
       }
     }
   }
-});
-
-test("a CARR action link still opens the approval screen through its legacy resolver", async (t) => {
-  const { server, context, partnerReads } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  const path = `/a/${carrReply.ref}?mode=live`;
-  await page.goto(server.origin + path);
-  await page.getByRole("heading", { name: carrReply.card.subject }).waitFor({ timeout: 5000 });
-  await page.getByRole("button", { name: "Submit reply for sending", exact: true }).waitFor({ timeout: 5000 });
-  assert.equal(page.url(), server.origin + path);
-  assert.equal(partnerReads.size, 0);
 });
 
 test("Home filing searches vendors on the engine session", async (t) => {
@@ -1382,8 +1331,8 @@ test("A refused clipboard selects the Doc link code for Cmd+C", async (t) => {
   assert.equal(await settings.getByText("Press Cmd+C to copy.", { exact: true }).count(), 0);
 });
 
-test("phone alerts ask the Engine for configuration only when Updates uses the Engine", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("phone alerts ask the Engine for its configuration", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     const configMethods: string[] = [];
@@ -1417,8 +1366,8 @@ test("phone alerts ask the Engine for configuration only when Updates uses the E
   }
 });
 
-test("Doc link settings are available only with engine sign-in", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("Doc link settings use engine sign-in", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     if (signIn === "carr") {
@@ -1537,7 +1486,7 @@ test("the served install manifests omit the old phone share target", async (t) =
   }
 });
 
-for (const signIn of ["engine", "carr"] as const) {
+for (const signIn of partnerModes) {
   test(`Deal Documents files, reads and downloads through the engine with ${signIn} sign-in`, async (t) => {
     const text = "Synthetic lease page.";
     const { server, context } = await app(t, { signIn, switchDay: true, documentText: [text], documents: [] });
@@ -1634,26 +1583,6 @@ test("the engine document text close icon leaves Back ready to return to the boa
   await page.goBack();
   await dealCard.waitFor({ timeout: 4000 });
   assert.equal(new URL(page.url()).searchParams.has("deal"), false);
-});
-
-test("CARR deal Documents still reads document text through the existing verb", async (t) => {
-  const { server, context, partnerReads } = await app(t, { signIn: "carr", documentText: [] });
-  const page = await context.newPage();
-  await page.goto(server.origin + dealPage);
-  await page.getByRole("tab", { name: "Documents", exact: true }).click();
-  const open = page.getByRole("button", { name: `Open text for ${filedDocument.name}`, exact: true });
-  const reading = page.waitForRequest(
-    (request) => request.url().endsWith("/mcp") && request.postDataJSON()?.params?.name === "read-deal-document-text",
-  );
-  await open.click();
-  assert.deepEqual((await reading).postDataJSON().params.arguments, {
-    deal_id: dealId,
-    attachment_id: filedDocument.id,
-    content_hash: carrDocumentText.content_hash,
-  });
-  const text = page.getByRole("region", { name: "Document text", exact: true });
-  await text.getByText("first", { exact: true }).waitFor();
-  assert.equal(partnerReads.has(documentTextPath), false);
 });
 
 const tour = "33333333-3333-4333-8333-333333333333";
@@ -2435,8 +2364,8 @@ test("a saved Leads link with a second copied UUID opens the lead and supports c
 });
 
 for (const width of [390, 1440]) {
-  test(`Vendor rows show only the contact date on switched CARR sign-in at ${width}px`, async (t) => {
-    const { context, server } = await app(t, { width, signIn: "carr", switchDay: true });
+  test(`Vendor rows show only the contact date on partner sign-in at ${width}px`, async (t) => {
+    const { context, server } = await app(t, { width, switchDay: true });
     const page = await context.newPage();
     await page.goto(server.origin + "/vendors?all=true&sort=name");
     for (const [index, note] of vendorContactNotes.entries()) {
@@ -2452,8 +2381,8 @@ for (const width of [390, 1440]) {
     }
   });
 
-  test(`Clients has one level-one heading on switched CARR sign-in at ${width}px`, async (t) => {
-    const { context, server } = await app(t, { width, signIn: "carr", switchDay: true });
+  test(`Clients has one level-one heading on partner sign-in at ${width}px`, async (t) => {
+    const { context, server } = await app(t, { width, switchDay: true });
     const page = await context.newPage();
     await page.goto(server.origin + "/clients?all=true");
     await page.getByRole("link", { name: /^Demo Practice 01\b/ }).waitFor({ timeout: 5000 });
@@ -2461,8 +2390,8 @@ for (const width of [390, 1440]) {
   });
 }
 
-test("the Vendor card shows deal-history metrics with no rating in either sign-in", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("the Vendor card shows deal-history metrics with no rating", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context, carrChecks } = await app(t, { signIn });
     await context.addCookies([
       {
@@ -2488,15 +2417,6 @@ test("the Vendor card shows deal-history metrics with no rating in either sign-i
     if (signIn === "engine") assert.equal(carrChecks(), 0);
   }
 });
-
-// The old read still lists its history under Updates.
-function carrAttributionButton(page: Page, update: string) {
-  return page
-    .getByRole("region", { name: "Deal updates" })
-    .getByRole("article")
-    .filter({ hasText: update })
-    .getByRole("button", { name: "Show deal attribution" });
-}
 
 // A history entry opens beside Activity, where its deal attribution is offered.
 async function attributionButton(page: Page, update: string) {
@@ -2598,28 +2518,6 @@ test("an attribution timeout aborts the read and shows a sign-in prompt", async 
   await cancelled.promise;
   await page.getByRole("heading", { name: dealName }).waitFor();
   assert.equal(await page.getByText("1 credited activities", { exact: true }).count(), 0);
-});
-
-test("CARR deal history uses its existing reads", async (t) => {
-  const { server, context } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  await page.goto(server.origin + dealPage);
-  await page.locator(".updates-history summary").click();
-  await page.getByRole("region", { name: "Deal updates" }).getByText(noteSummary, { exact: true }).waitFor();
-  assert.equal(await carrAttributionButton(page, noteSummary).count(), 0);
-  const reading = page.waitForRequest(
-    (request) =>
-      request.url().endsWith("/mcp") && request.postDataJSON()?.params?.name === "read-activity-deal-attribution",
-  );
-  await carrAttributionButton(page, callSummary).click();
-  assert.deepEqual((await reading).postDataJSON().params.arguments, { activity_id: activityId });
-  await page.getByRole("heading", { name: "Activity attribution unknown" }).waitFor();
-  await page.getByText("Version evidence", { exact: true }).waitFor();
-  await page.getByRole("button", { name: "Close attribution" }).click();
-  assert.equal(
-    server.requests.some(({ path }) => path === attributionPath || path === noteAttributionPath),
-    false,
-  );
 });
 
 for (const width of [390, 1440])
@@ -2951,19 +2849,6 @@ test("settled call proposals open as a completed review without a write", async 
   assert.deepEqual(methods, ["GET"]);
 });
 
-test("Carr sign-in keeps its deal page and makes no engine call review request", async (t) => {
-  const { server, context } = await app(t, { signIn: "carr" });
-  const page = await context.newPage();
-  const requests: string[] = [];
-  page.on("request", (request) => {
-    if (new URL(request.url()).pathname.endsWith("/call-outcomes")) requests.push(request.url());
-  });
-  await page.goto(server.origin + dealPage);
-  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
-  assert.equal(await page.getByText("Review calls", { exact: true }).count(), 0);
-  assert.deepEqual(requests, []);
-});
-
 const recorderSummary = "Private synthetic recorder summary.";
 const recorderSource = "11111111-1111-4111-8111-111111111112";
 const recorderGrant = `9999999999.${"a".repeat(64)}`;
@@ -3125,7 +3010,7 @@ test("engine phone capture bookmark recovers the partner's recordings without ca
   assert.equal(carrChecks(), 0);
 });
 
-for (const signIn of ["engine", "carr"] as const) {
+for (const signIn of partnerModes) {
   test(`${signIn} menu and quick switcher list the right phone capture destination`, async (t) => {
     const { server, context } = await app(t, { signIn, switchDay: signIn === "carr" });
     const page = await context.newPage();
@@ -3303,7 +3188,7 @@ test("an uncertain call decision keeps its key after leaving and reopening the d
   assert.deepEqual(writes[1], writes[0]);
 });
 
-for (const signIn of ["engine", "carr"] as const) {
+for (const signIn of partnerModes) {
   test(`${signIn} sign-out preserves the original retired bookmark at login`, async (t) => {
     const { server, context } = await app(t, { signIn, switchDay: signIn === "carr" });
     const page = await context.newPage();
@@ -3326,17 +3211,13 @@ for (const signIn of ["engine", "carr"] as const) {
 for (const [signIn, width] of [
   ["engine", 390],
   ["engine", 1440],
-  ["carr", 390],
-  ["carr", 1440],
 ] as const) {
   test(`${signIn} sign-in opens retired bookmarks on Home and renders the kept business pages at ${width}px`, async (t) => {
     const { server, context } = await app(t, {
       width,
       signIn,
-      switchDay: signIn === "carr",
       tourPlans: true,
-      readAnniversaries: () =>
-        Response.json(signIn === "engine" ? anniversaries.ready.output.rows : anniversaries.ready.output),
+      readAnniversaries: () => Response.json(anniversaries.ready.output.rows),
     });
     const page = await context.newPage();
     page.setDefaultTimeout(5000);
@@ -3367,19 +3248,14 @@ for (const [signIn, width] of [
       ["/clients?all=true", page.getByRole("link", { name: /^Demo Practice 01\b/ })],
       ["/calendar?day=2026-11-24", page.locator("#dayPanelBody").getByText(dealName, { exact: false }).first()],
       ["/invoices", page.getByText(invoiceName, { exact: true }).first()],
-      [
-        "/doc-chats",
-        signIn === "engine"
-          ? page.getByRole("complementary", { name: "Chats" }).getByText(chat.title, { exact: true })
-          : page.getByRole("heading", { name: chat.title, exact: true }),
-      ],
+      ["/doc-chats", page.getByRole("complementary", { name: "Chats" }).getByText(chat.title, { exact: true })],
       ["/leases", page.getByText("Synthetic Clinic", { exact: true })],
     ] as const;
     for (const [path, ready] of screens) {
       const url = new URL(path, server.origin);
       url.searchParams.set("mode", "live");
       assert.equal((await page.goto(url.href))?.status(), 200, path);
-      if (path === "/doc-chats" && signIn === "engine" && width === 390)
+      if (path === "/doc-chats" && width === 390)
         await page.getByRole("button", { name: "Recent chats", exact: true }).click();
       await ready.waitFor().catch(async (error) => {
         throw new Error(`${path} did not render its fixture. ${await page.locator("main").first().textContent()}`, {
@@ -3486,8 +3362,8 @@ test("old Tours bookmarks open Deals with local recovery and no old Tours reques
   assert.deepEqual(oldRequests, []);
 });
 
-test("the quick switcher offers the standalone Tours page only in CARR mode", async (t) => {
-  for (const signIn of ["engine", "carr"] as const) {
+test("the quick switcher omits the retired standalone Tours page", async (t) => {
+  for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn });
     const page = await context.newPage();
     await page.request.get(server.origin + "/auth/callback/google?fixture=first");
@@ -3518,7 +3394,7 @@ for (const openDay of [true, false]) {
       ? "an in-flight CARR day refresh keeps the recording before the storage event"
       : "a first bookmark visit escapes the installed CARR day cache",
     async (t) => {
-      const carr = await app(t, { signIn: "carr", legacyDayAssets: !openDay });
+      const carr = await app(t, { legacyDayAssets: true });
       const day = await carr.context.newPage();
       if (openDay) {
         await day.addInitScript(() => {
@@ -3595,10 +3471,9 @@ for (const openDay of [true, false]) {
         const partner = await carr.context.newPage();
         await partner.goto(carr.server.origin + "/tours/property-panel.css");
         await day.route("**/auth/session", async (route) => {
-          const response = await route.fetch();
           oldRead.resolve();
           await releaseRead.promise;
-          await route.fulfill({ response });
+          await route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "legacy-cached-sign-in" } });
         });
         await day.locator("#day-refresh").click();
         await oldRead.promise;

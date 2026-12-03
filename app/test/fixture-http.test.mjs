@@ -170,17 +170,17 @@ test('fixed Worker seam routes POST through the real router and serves a copied 
   const { startWorkerFixture } = await import('../scripts/fixture-http.mjs');
   const assets = new Map([['/workspace.html', { body: 'admitted shell', contentType: 'text/html' }]]);
   const calls = [];
-  const fixture = await startWorkerFixture({ assets, env: { CARR: { fetch: async request => {
+  const fixture = await startWorkerFixture({ assets, env: { PARTNER_APP: { fetch: async request => {
     calls.push({path:new URL(request.url).pathname, method:request.method, body:request.method === 'POST' ? await request.text() : ''});
     return Response.json({ result: 'synthetic producer response' });
   } } } });
   t.after(() => fixture.close());
   assets.get('/workspace.html').body = 'changed after listen';
   assert.equal(await (await fetch(fixture.origin + '/?mode=live')).text(), 'admitted shell');
-  const response = await fetch(fixture.origin + '/mcp', { method: 'POST', body: '{"method":"tools/call"}', headers: { 'content-type': 'application/json' } });
+  const response = await fetch(fixture.origin + '/api/engine/deals/example/changes', { method: 'POST', body: '{"example":true}' });
   assert.equal(response.status, 200);
   assert.equal((await response.json()).result, 'synthetic producer response');
-  assert.ok(calls.some(row => row.path === '/mcp' && row.method === 'POST' && row.body.includes('tools/call')));
+  assert.ok(calls.some(row => row.path === '/api/engine/deals/example/changes' && row.method === 'POST' && row.body === '{"example":true}'));
   const before = calls.length;
   assert.equal((await raw(fixture.origin, '/..%2fprivate')).status, 400);
   assert.equal(calls.length, before);
@@ -193,19 +193,19 @@ test('staging Worker fixture serves HTML rewritten for the engine frame', async 
   const { startWorkerFixture } = await import('../scripts/fixture-http.mjs');
   const fixture = await startWorkerFixture({
     assets: new Map([['/workspace.html', asset('<html><body>Synthetic Home</body></html>', 'text/html')]]),
-    env: { APP_ENV: 'staging', CARR: { fetch: async () => new Response(null) } },
+    env: { APP_ENV: 'staging', PARTNER_APP: { fetch: async () => new Response(null) } },
   });
   t.after(() => fixture.close());
   const response = await fetch(fixture.origin + '/');
   assert.equal(response.status, 200);
-  assert.match(await response.text(), /<html data-home-today-from-engine="">/);
+  assert.match(await response.text(), /<html\b[^>]* data-home-today-from-engine=""/);
 });
 
 test('Worker seam bounds request bodies, preserves cookies and cancels pending bindings on close', async t => {
   const { startWorkerFixture } = await import('../scripts/fixture-http.mjs');
   let reads = 0, entered;
   const pending = new Promise(resolve => { entered = resolve; });
-  const fixture = await startWorkerFixture({ limits: { body: 32 }, env: { CARR: { fetch: request => {
+  const fixture = await startWorkerFixture({ limits: { body: 32 }, env: { PARTNER_APP: { fetch: request => {
     reads++;
     if (new URL(request.url).pathname === '/auth/session') return new Response('{}', { headers: [
       ['set-cookie', 'one=1; Path=/'], ['set-cookie', 'two=2; Path=/'],
@@ -214,12 +214,12 @@ test('Worker seam bounds request bodies, preserves cookies and cancels pending b
     return new Promise((resolve, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason), { once: true }));
   } } } });
   t.after(() => fixture.close());
-  const oversized = await fetch(fixture.origin + '/mcp', { method: 'POST', body: 'x'.repeat(33) });
+  const oversized = await fetch(fixture.origin + '/api/engine/deals/example/changes', { method: 'POST', body: 'x'.repeat(33) });
   assert.equal(oversized.status, 413);
   assert.equal(reads, 0);
   const session = await fetch(fixture.origin + '/auth/session');
   assert.deepEqual(session.headers.getSetCookie(), ['one=1; Path=/', 'two=2; Path=/']);
-  const request = fetch(fixture.origin + '/mcp', { method: 'POST', body: '{}' });
+  const request = fetch(fixture.origin + '/api/engine/deals/example/changes', { method: 'POST', body: '{}' });
   const refused = assert.rejects(request);
   await pending;
   await fixture.close();
@@ -231,19 +231,19 @@ test('Worker seam refuses response streams beyond its body budget and executable
   const { startWorkerFixture } = await import('../scripts/fixture-http.mjs');
   await assert.rejects(startWorkerFixture({assets:new Map([['/a.js',{body:'x',hold:'ignored'}]])}), /Unknown fixture field/);
   await assert.rejects(startWorkerFixture({assets:new Map([['/a.js',{sequence:[{body:'x'}]}]])}), /Unknown fixture field/);
-  const fixture = await startWorkerFixture({limits:{body:4},env:{CARR:{fetch:async () => new Response('too long')}}});
+  const fixture = await startWorkerFixture({limits:{body:4},env:{PARTNER_APP:{fetch:async () => new Response('too long')}}});
   t.after(() => fixture.close());
-  assert.equal((await fetch(fixture.origin + '/mcp',{method:'POST',body:'{}'})).status,502);
+  assert.equal((await fetch(fixture.origin + '/api/engine/deals/example/changes',{method:'POST',body:'{}'})).status,502);
 });
 
 test('Worker route overrides are copied GET descriptors while POST still crosses the real router', async t => {
   const { startWorkerFixture } = await import('../scripts/fixture-http.mjs');
-  const routes = new Map([['/mcp',{body:'finite document',contentType:'text/html'}]]);
-  const fixture = await startWorkerFixture({routes,env:{CARR:{fetch:async () => Response.json({producer:true})}}});
+  const routes = new Map([['/api/engine/deals/example/changes',{body:'finite document',contentType:'text/html'}]]);
+  const fixture = await startWorkerFixture({routes,env:{PARTNER_APP:{fetch:async () => Response.json({producer:true})}}});
   t.after(() => fixture.close());
   routes.clear();
-  assert.equal(await (await fetch(fixture.origin + '/mcp')).text(),'finite document');
-  assert.deepEqual(await (await fetch(fixture.origin + '/mcp',{method:'POST',body:'{}'})).json(),{producer:true});
+  assert.equal(await (await fetch(fixture.origin + '/api/engine/deals/example/changes')).text(),'finite document');
+  assert.deepEqual(await (await fetch(fixture.origin + '/api/engine/deals/example/changes',{method:'POST',body:'{}'})).json(),{producer:true});
 });
 
 test('Worker integration can bind the explicit loopback port its companion contract requires', async t => {
@@ -261,7 +261,7 @@ test('Worker integration can bind the explicit loopback port its companion contr
 test('demo profile preserves outage controls without replacing the Worker asset router', async t => {
   const { startWorkerFixture } = await import('../scripts/fixture-http.mjs');
   const fixture = await startWorkerFixture({demo:true,assets:new Map([['/workspace.html',{body:'demo shell',contentType:'text/html'}]]),
-    env:{APP_ENV:'fixture',GIT_SHA:'0'.repeat(40),CARR:{fetch:async () => new Response(null)}}});
+    env:{APP_ENV:'fixture',GIT_SHA:'0'.repeat(40),PARTNER_APP:{fetch:async () => new Response(null)}}});
   t.after(() => fixture.close());
   assert.equal(await (await fetch(fixture.origin + '/')).text(),'demo shell');
   const release = await fetch(fixture.origin + '/app-release');
@@ -276,7 +276,7 @@ test('demo profile preserves outage controls without replacing the Worker asset 
 test('Worker admits encoded identifiers only through declared application routes', async t => {
   const { startWorkerFixture } = await import('../scripts/fixture-http.mjs');
   const fixture = await startWorkerFixture({assets:new Map([['/inbox.html',{body:'admitted inbox',contentType:'text/html'}]]),
-    env:{CARR:{fetch:async () => new Response(null)}}});
+    env:{PARTNER_APP:{fetch:async () => new Response(null)}}});
   t.after(() => fixture.close());
   assert.equal(await (await fetch(fixture.origin + '/inbox/card/next_action%3At1')).text(),'admitted inbox');
   for (const path of ['/js/module%3Aprivate.js','/inbox/card/%2e%2e','/inbox/card/next%2Faction','/inbox/card/next%252Faction','/inbox/card/next%5caction','/inbox/card/%00','/inbox/card/%zz'])

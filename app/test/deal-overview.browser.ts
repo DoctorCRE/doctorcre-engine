@@ -171,10 +171,10 @@ async function openDeal(
     APP_ENV: "fixture",
     ...(engineSignIn && { PARTNER_SIGN_IN: "engine", PARTNER_APP: { fetch: partnerFetch } }),
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         const decided = /^\/api\/engine\/critical-dates\/([^/]+)\/(confirm|resolve)$/.exec(path);
         if (request.method === "POST" && decided) {
           const { idempotency_key: _key, ...body } = await request.json();
@@ -232,8 +232,9 @@ async function openDeal(
     if (new URL(request.url).pathname === "/auth/session") {
       return Response.json({ actor: { slug }, csrf_token: `synthetic-csrf${slug === "joe" ? "" : "-dell"}` });
     }
-    return (await tourFixture?.respond(request)) ?? env.ENGINE.fetch(request);
+    return (await tourFixture?.respond(request)) ?? env.PARTNER_APP.fetch(request);
   }
+  const requestEnv = { ...env, PARTNER_APP: { fetch: partnerFetch } };
   await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
     const request = route.request();
     const body = request.postData();
@@ -243,7 +244,7 @@ async function openDeal(
         headers: await request.allHeaders(),
         ...(body === null ? {} : { body }),
       }),
-      env,
+      requestEnv,
     );
     await route.fulfill({
       status: reply.status,

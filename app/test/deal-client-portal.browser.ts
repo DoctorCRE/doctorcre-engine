@@ -47,7 +47,7 @@ async function openPortal(
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { CARR: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -130,10 +130,10 @@ async function openPortal(
     APP_ENV: "fixture",
     CLIENT_WEBSITE_ORIGIN: share,
     ENGINE_ROUTING: { get: async () => "on" },
-    CARR: { fetch: async () => Response.json(session) },
-    ENGINE: {
-      fetch: async (request: Request) => {
+    PARTNER_APP: {
+      async fetch(request: Request) {
         const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
         if (request.method === "POST" && path === `/api/engine/deals/${dealId}/client-website/open`) {
           grants.push(path);
           return Response.json({ url: grant });

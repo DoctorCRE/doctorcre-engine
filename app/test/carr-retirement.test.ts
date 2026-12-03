@@ -2,9 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker from "../src/worker.js";
 
+const release = { APP_ENV: "staging", GIT_SHA: "0".repeat(40) };
+
 test("the App uses PartnerApp and closes old transport paths with no CARR binding", async () => {
   const calls: string[] = [];
   const env = {
+    ...release,
     PARTNER_APP: {
       fetch: async (request: Request) => {
         calls.push(new URL(request.url).pathname);
@@ -23,7 +26,7 @@ test("the App uses PartnerApp and closes old transport paths with no CARR bindin
 });
 
 test("the Deal Room hostname only redirects its admitted bookmarks", async () => {
-  const env = { PARTNER_APP: { fetch: async () => assert.fail("bookmark used a service binding") } };
+  const env = { ...release, PARTNER_APP: { fetch: async () => assert.fail("bookmark used a service binding") } };
   const send = (path: string, method: string) =>
     worker.fetch(new Request(`https://dealroom.doctorcre.com${path}`, { method }), env);
   for (const [path, method] of [
