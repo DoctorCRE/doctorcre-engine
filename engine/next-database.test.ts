@@ -2769,6 +2769,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"credential_hash",
 		"issued_at",
 		"last_seen_at",
+		"protocol_version",
 		"readiness",
 		"readiness_by_kind",
 	],
