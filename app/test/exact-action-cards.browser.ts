@@ -108,7 +108,7 @@ test("reply links show the exact draft without inbox reads at phone and desktop 
     await server.close();
   }
 });
-test("wrong partner malformed near-match offline and expired session disclose no card; sign-in preserves reference", async () => {
+test("wrong partner, malformed, near-match and offline links disclose no card", async () => {
   const server = await fixture(),
     browser = await chromium.launch({ headless: true, args: [...CHROMIUM_SAFETY_ARGS] });
   try {
@@ -124,11 +124,23 @@ test("wrong partner malformed near-match offline and expired session disclose no
     await page.goto(`${server.origin}/a/${reply.ref}?mode=live`);
     await page.getByText("This review is unavailable.", { exact: true }).waitFor();
     assert.equal(await send.count(), 0);
-    server.setUnavailable(false);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+});
+
+test("sign-in preserves the exact reference and session invalidation hides the card", async () => {
+  const server = await fixture(),
+    browser = await chromium.launch({ headless: true, args: [...CHROMIUM_SAFETY_ARGS] });
+  try {
+    const page = await browser.newPage();
+    const send = page.getByRole("button", { name: "Send reply", exact: true });
     server.setSignedIn(false);
-    const signedOut = await page.request.get(`${server.origin}/a/${reply.ref}?mode=live`, { maxRedirects: 0 });
-    assert.equal(signedOut.status(), 302);
-    const login = new URL(signedOut.headers().location ?? "", server.origin);
+    const response = await page.goto(`${server.origin}/a/${reply.ref}?mode=live`);
+    const signedOut = await response?.request().redirectedFrom()?.response();
+    assert.equal(signedOut?.status(), 302);
+    const login = new URL(page.url());
     assert.equal(login.pathname, "/auth/login");
     const returnTo = login.searchParams.get("return_to");
     assert.equal(returnTo, `/a/${reply.ref}?mode=live`);
