@@ -113,11 +113,13 @@ export async function evaluateDealWatches(
 				and (coalesce(w.include_self, true) or (
 					c.changed_by_user_id is distinct from ${userId}::uuid
 					and c.changed_for_user_id is distinct from ${userId}::uuid))
-				and case when c.changed_at >= pos.catch_up_after
-					then c.changed_at > greatest(w.material_floor, pos.material_floor)
-					when w.floor_snapshot is not null and c.saved_in is not null
-					then not pg_visible_in_snapshot(c.saved_in, w.floor_snapshot)
-					else w.material_floor is null or c.changed_at > w.material_floor end
+				-- An open transaction's audit timestamp can predate the cutover.
+				and (
+					(c.saved_in is not null and not pg_visible_in_snapshot(c.saved_in, pos.snapshot)
+						and (w.floor_snapshot is null or not pg_visible_in_snapshot(c.saved_in, w.floor_snapshot)))
+					or (c.changed_at >= pos.catch_up_after
+						and c.changed_at > greatest(w.material_floor, pos.material_floor))
+				)
 				and not exists (select from deal_watch_delivery r where r.user_id = ${userId}::uuid
 					and (r.deal_id, r.source_key) = (d.id, 'engine:' || c.id))
 		), stamped as (

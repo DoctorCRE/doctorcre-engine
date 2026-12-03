@@ -119,7 +119,7 @@ export async function sendPhonePush(
 			.sign(config.signingKey);
 		request = new Request(job.endpoint, {
 			method: "POST",
-			redirect: "error",
+			redirect: "manual",
 			signal: AbortSignal.timeout(10_000),
 			headers: {
 				authorization: `vapid t=${authorization}, k=${config.publicKey}`,
@@ -138,6 +138,7 @@ export async function sendPhonePush(
 		const { status } = response;
 		const retry = response.headers.get("Retry-After");
 		await response.body?.cancel().catch(() => undefined);
+		if (status >= 300 && status < 400) return { kind: "failed" };
 		if (response.ok) return { kind: "accepted" };
 		if (status === 404 || status === 410) return { kind: "gone" };
 		if (status === 429 || status >= 500) {

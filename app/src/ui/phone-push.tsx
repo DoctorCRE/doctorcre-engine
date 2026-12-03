@@ -21,7 +21,7 @@ function notice(element: Element, text: string) {
   card.className = "card glass";
   card.setAttribute("aria-label", "Phone notifications");
   const title = document.createElement("h2");
-  title.textContent = "Phone notifications";
+  title.textContent = "Phone alerts";
   const line = document.createElement("p");
   line.textContent = text;
   card.append(title, line);
@@ -41,7 +41,7 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
     const disabling = ["enabled", "revoking", "revoke-unknown", "local-cleanup"].includes(state.kind);
     root.render(
       <section aria-label="Phone notifications" className="card glass">
-        <h2>Phone notifications</h2>
+        <h2>Phone alerts</h2>
         <p role="status" aria-live="polite">
           {messages[state.kind]}
         </p>

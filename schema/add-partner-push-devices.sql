@@ -1,15 +1,25 @@
 begin;
 set local lock_timeout = '5s';
 
-alter table doctorcre_auth.session add constraint session_push_identity unique (id, "userId", origin);
-alter table doctorcre_auth."user" add constraint user_push_identity unique (id, partner_user_id);
+select pg_advisory_xact_lock(hashtextextended('next.partner_push_device', 0));
 
-create view next.partner_push_session as
+do $$ begin
+	if not exists (select from pg_constraint
+		where conrelid = 'doctorcre_auth.session'::regclass and conname = 'session_push_identity') then
+		alter table doctorcre_auth.session add constraint session_push_identity unique (id, "userId", origin);
+	end if;
+	if not exists (select from pg_constraint
+		where conrelid = 'doctorcre_auth."user"'::regclass and conname = 'user_push_identity') then
+		alter table doctorcre_auth."user" add constraint user_push_identity unique (id, partner_user_id);
+	end if;
+end $$;
+
+create or replace view next.partner_push_session as
 select s.id as session_id, s."userId" as auth_user_id, p.app_user_id as user_id,
        s.origin, s."expiresAt" as expires_at
 from doctorcre_auth.session s join doctorcre_auth.partner p on p.auth_user_id = s."userId";
 
-create table next.partner_push_device (
+create table if not exists next.partner_push_device (
 	id uuid primary key default gen_random_uuid(),
 	user_id uuid not null,
 	session_id text not null,
@@ -32,10 +42,10 @@ create table next.partner_push_device (
 	unique (session_id, installation_id),
 	unique (id, user_id)
 );
-create unique index partner_push_endpoint_owner on next.partner_push_device (endpoint) where state = 'active';
-create index partner_push_recipient on next.partner_push_device (user_id, origin) where state = 'active';
+create unique index if not exists partner_push_endpoint_owner on next.partner_push_device (endpoint) where state = 'active';
+create index if not exists partner_push_recipient on next.partner_push_device (user_id, origin) where state = 'active';
 
-create table next.partner_push_command (
+create table if not exists next.partner_push_command (
 	session_id text not null references doctorcre_auth.session (id) on delete cascade,
 	command_id uuid not null,
 	fingerprint text not null,
@@ -45,7 +55,7 @@ create table next.partner_push_command (
 	primary key (session_id, command_id)
 );
 
-create table next.partner_push_event (
+create table if not exists next.partner_push_event (
 	id uuid not null,
 	user_id uuid not null references next.app_user,
 	target_ref text check (target_ref ~ '^al1_[A-Za-z0-9_-]{1,120}$'),
@@ -54,7 +64,7 @@ create table next.partner_push_event (
 	primary key (id, user_id)
 );
 
-create table next.partner_push_delivery (
+create table if not exists next.partner_push_delivery (
 	event_id uuid not null,
 	user_id uuid not null,
 	device_id uuid not null,
@@ -69,17 +79,17 @@ create table next.partner_push_delivery (
 	foreign key (device_id, user_id) references next.partner_push_device (id, user_id) on delete cascade,
 	primary key (event_id, device_id)
 );
-create index partner_push_due on next.partner_push_delivery (next_due_at)
+create index if not exists partner_push_due on next.partner_push_delivery (next_due_at)
 	where next_due_at is not null;
-create index partner_push_delivery_device on next.partner_push_delivery (device_id, user_id);
+create index if not exists partner_push_delivery_device on next.partner_push_delivery (device_id, user_id);
 
-create table next.deal_watch_cursor (
+create table if not exists next.deal_watch_cursor (
 	user_id uuid primary key references next.app_user on delete cascade,
 	snapshot pg_snapshot not null,
 	material_floor timestamptz not null,
 	catch_up_after timestamptz
 );
-create table next.deal_watch_subscription (
+create table if not exists next.deal_watch_subscription (
 	user_id uuid not null references next.app_user on delete cascade,
 	deal_id uuid not null references next.deal on delete cascade,
 	state text not null check (state in ('watching', 'paused', 'removed')),
@@ -88,7 +98,7 @@ create table next.deal_watch_subscription (
 	floor_snapshot pg_snapshot,
 	primary key (user_id, deal_id)
 );
-create table next.deal_watch_delivery (
+create table if not exists next.deal_watch_delivery (
 	user_id uuid not null references next.app_user on delete cascade,
 	deal_id uuid not null references next.deal on delete cascade,
 	source_key text not null check (source_key ~ '\S'),
