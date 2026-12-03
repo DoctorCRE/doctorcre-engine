@@ -1,7 +1,7 @@
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
-import { introductionMails } from "../src/activity/introduction-judgment.ts";
-import type { DB } from "../src/next-database.d.ts";
+import { introductionMails } from "../engine/activity/introduction-judgment.ts";
+import type { DB } from "../engine/next-database.d.ts";
 
 export async function main() {
 	const connectionString = process.env.DATABASE_URL;

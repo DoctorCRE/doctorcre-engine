@@ -90,7 +90,7 @@ mkdir -p out && node --input-type=module -e '
 import { createHmac } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import pg from "pg";
-import { withPartnerAuth } from "./src/partner-auth.ts";
+import { withPartnerAuth } from "./engine/partner-auth.ts";
 const config = { connectionString: "postgres://postgres@127.0.0.1:5432/engine_verify",
 	appOrigin: "https://127.0.0.1:8787", secret: process.env.PARTNER_AUTH_SECRET };
 const partner = "00000000-0000-4000-8000-000000000001";
@@ -127,10 +127,10 @@ Read the pull request's diff and the issue it closes. Then:
 1. For a change to an HTTP door or pure code, run its test file first, by name:
 
    ```sh
-   node --test src/<changed>.test.ts
+   node --test engine/<changed>.test.ts
    ```
 
-   Door tests drive `src/worker.ts`'s default export with a made-up `env`, as `src/compare-door.test.ts` does. Prove database and copy criteria from the full `npm run check` capture in step 2. Never run a database test file alone; it needs the snapshots the full check sets up.
+   Door tests drive `engine/worker.ts`'s default export with a made-up `env`, as `engine/compare-door.test.ts` does. Prove database and copy criteria from the full `npm run check` capture in step 2. Never run a database test file alone; it needs the snapshots the full check sets up.
 2. Run the full check, which CI runs and nothing else:
 
    ```sh
@@ -157,7 +157,7 @@ Read the pull request's diff and the issue it closes. Then:
    ```sh
    node --input-type=module -e '
    import { readFileSync } from "node:fs";
-   import { partnerApp } from "./src/worker.ts";
+   import { partnerApp } from "./engine/worker.ts";
    const origin = "https://127.0.0.1:8787";
    const database = { connectionString: "postgres://postgres@127.0.0.1:5432/engine_verify" };
    const cookie = readFileSync("out/verify-session.txt", "utf8").trim().slice("Cookie: ".length);

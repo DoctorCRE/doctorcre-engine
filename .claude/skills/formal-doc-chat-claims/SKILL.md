@@ -28,7 +28,7 @@ Use the disposable PostgreSQL 18 server and synthetic `engine_verify` snapshot f
   (cd .claude/skills/formal-doc-chat-claims && "${JAVA:-java}" -Djava.io.tmpdir="$state" -XX:+UseParallelGC -jar "$jar" -workers 1 -metadir "$state/states" DocChatClaims.tla)
   TEST_COPY_SNAPSHOT=${TEST_COPY_SNAPSHOT:-engine_verify} node --test \
     --test-name-pattern='backup waits for an active Mac|first-request backup credit refusal|backup never resends a prompt|ready polling reclaims the same turn' \
-    src/doc.test.ts
+    engine/doc.test.ts
 )
 ```
 
@@ -38,11 +38,11 @@ A pass ends with TLC finding no error and all four product tests passing with a 
 
 | Model step | Code |
 | --- | --- |
-| `Claim` | `claimDocWork` and `claimDocTurn` in `src/doc-queue.ts` serialize claims by owner, recheck the chosen row, and commit the working lease. The Mac stores `prompt_released: false`; backup leaves it unset. |
+| `Claim` | `claimDocWork` and `claimDocTurn` in `engine/doc-queue.ts` serialize claims by owner, recheck the chosen row, and commit the working lease. The Mac stores `prompt_released: false`; backup leaves it unset. |
 | `ReleaseMacPrompt` | `startDocTurn` sets `prompt_released` in a guarded update. The `beforePrompt` callback in `scripts/doc-link.ts` requires a `204` before the runner sends. A lost response may consume the grant. |
-| `BackupFirstRequest`, `BackupContinuationRefused` | `dispatchDocBackup` commits the claim before `answerTurn` in `src/doc-backup.ts` calls `askDocBackup`. `exchange` in `src/doc-backup-client.ts` disables SDK retries and distinguishes a first-request credit refusal from one after tools. |
-| `FinishMac`, `FinishBackup` | `finishDocTurn` in `src/doc-queue.ts` locks the exact live claim and clears it with the result. Pre-start Mac blockers and first-request backup credit refusals requeue. A later credit refusal arrives as `failed` from `answerTurn`. |
-| `Clock`, `Expire` | The 15-second start margin and 60-second lease in `src/doc-queue.ts` give three clock states. An expired claim is cleared by `expireDocTurns`, which requeues only an explicitly unreleased Mac claim. A crash can leave the lease to expire with no completion. |
+| `BackupFirstRequest`, `BackupContinuationRefused` | `dispatchDocBackup` commits the claim before `answerTurn` in `engine/doc-backup.ts` calls `askDocBackup`. `exchange` in `engine/doc-backup-client.ts` disables SDK retries and distinguishes a first-request credit refusal from one after tools. |
+| `FinishMac`, `FinishBackup` | `finishDocTurn` in `engine/doc-queue.ts` locks the exact live claim and clears it with the result. Pre-start Mac blockers and first-request backup credit refusals requeue. A later credit refusal arrives as `failed` from `answerTurn`. |
+| `Clock`, `Expire` | The 15-second start margin and 60-second lease in `engine/doc-queue.ts` give three clock states. An expired claim is cleared by `expireDocTurns`, which requeues only an explicitly unreleased Mac claim. A crash can leave the lease to expire with no completion. |
 
 The model covers one partner, one turn, up to three sequential claim tokens, and up to one abstract backup continuation per claim. Tokens are fresh. It represents a missing, late, or stale completion by allowing the lease to expire or the request to make no state change. It counts a Mac grant even if the runner never receives it, and an uncertain initial backup call even if it never reached the model. It assumes an explicit first-request credit refusal means no model run and that the runners honor the grant and timeout. It excludes explicit partner Retry, mail judgment jobs, readiness and priority between turns, tool validation, and eventual completion. The `next.job` table supplies attribution slugs. The chat lease itself lives in `next.doc_turn`.
 
@@ -54,4 +54,4 @@ On scratch variants, changing `expireDocTurns` to requeue all expired claims all
 
 ## Keep it in step
 
-Code synced at `23241ee49d7cc4c961ddca217ca9ce4ded57797a`. Review changes since that commit to `src/doc-queue.ts`, `src/doc-backup.ts`, `src/doc-backup-client.ts`, `src/doc-link-routes.ts`, `scripts/doc-link.ts`, and `schema/next.sql`, plus any new turn writer. Update the mapped action when ownership, the lease, an external call, or an allowed retry changes. Move the sync commit after matching the model to the code, running the check, and confirming it still catches a scratch break. Use pstack `maintain-formal-verification-skill` when several unreviewed changes have accumulated.
+Code synced at `23241ee49d7cc4c961ddca217ca9ce4ded57797a`. Review changes since that commit to `engine/doc-queue.ts`, `engine/doc-backup.ts`, `engine/doc-backup-client.ts`, `engine/doc-link-routes.ts`, `scripts/doc-link.ts`, and `schema/next.sql`, plus any new turn writer. Include the pre-move paths when comparing with the sync commit. Update the mapped action when ownership, the lease, an external call, or an allowed retry changes. Move the sync commit after matching the model to the code, running the check, and confirming it still catches a scratch break. Use pstack `maintain-formal-verification-skill` when several unreviewed changes have accumulated.

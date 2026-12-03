@@ -51,7 +51,7 @@ Implement [D-list and DW-01, DW-02, DW-05](flows.md#deals-board-list-and-creatio
 ### Files
 
 - App. `js/pipeline.js`, `js/pipeline-model.js`, `css/pipeline.css`, `pipeline.html`, `test/deals-list.browser.ts`.
-- Engine, Foreman. `src/deals/next-board.ts`, `src/deals/next-board.test.ts`, `src/next-steps.ts`, `src/next-steps.test.ts`.
+- Engine, Foreman. `engine/deals/next-board.ts`, `engine/deals/next-board.test.ts`, `engine/next-steps.ts`, `engine/next-steps.test.ts`.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for List date forwarding and each switch-off refusal.
 
 ### Depends on
@@ -79,7 +79,7 @@ Implement [D-owner and DW-01, DW-02](flows.md#deals-board-list-and-creation).
 ### Files
 
 - App. `js/pipeline.js`, `src/ui/deal-suggestion-email.ts`, `test/deal-next-steps.browser.ts`.
-- Engine, Foreman. `src/deals/routes.ts`, `src/deals/routes.test.ts` only if the existing signed-in response has no eligible partner IDs.
+- Engine, Foreman. `engine/deals/routes.ts`, `engine/deals/routes.test.ts` only if the existing signed-in response has no eligible partner IDs.
 
 ### Depends on
 
@@ -106,7 +106,7 @@ Implement [D-tours and DW-01, DW-02](flows.md#tours-and-plan).
 ### Files
 
 - App. `js/pipeline.js`, `src/ui/deal-tour-plans.ts`, `test/deal-tours-browser.test.mjs`.
-- Engine, Foreman. `src/deals/tours.ts`, `src/deals/tours.test.ts`, `schema/next.sql`, `schema/add-tour-planning-time.sql`, `docs/new-database.md`. Website storage stays with its prerequisite design.
+- Engine, Foreman. `engine/deals/tours.ts`, `engine/deals/tours.test.ts`, `schema/next.sql`, `schema/add-tour-planning-time.sql`, `docs/new-database.md`. Website storage stays with its prerequisite design.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for any new published feed route under the existing tour gate.
 
 ### Depends on
@@ -160,7 +160,7 @@ Implement [T-leases and DW-01, DW-02, DW-05](flows.md#tours-and-plan).
 ### Files
 
 - App. `src/ui/deal-plan.tsx`, `js/deal-timeline.js`, `js/pipeline.js`, `src/ui/deal-prospects.tsx`, `src/ui/prospect-management.tsx`, `test/deal-timeline-browser.test.mjs`.
-- Engine, Foreman. `src/deals/client-leases.ts`, `src/deals/client-leases.test.ts`, `docs/new-database.md`.
+- Engine, Foreman. `engine/deals/client-leases.ts`, `engine/deals/client-leases.test.ts`, `docs/new-database.md`.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the signed-in Timeline lease read and the separate save switch.
 
 ### Depends on
@@ -187,7 +187,7 @@ Implement [T-more and DW-05, DW-07](flows.md#tours-and-plan).
 
 ### Files
 
-- Engine, Foreman. `src/deals/typical-lengths.ts`, `src/deals/typical-lengths.test.ts`, `src/deals/checklist.ts`, `src/deals/checklist.test.ts`, `src/deals/plan.ts`, `src/deals/plan.test.ts`, `docs/new-database.md`.
+- Engine, Foreman. `engine/deals/typical-lengths.ts`, `engine/deals/typical-lengths.test.ts`, `engine/deals/checklist.ts`, `engine/deals/checklist.test.ts`, `engine/deals/plan.ts`, `engine/deals/plan.test.ts`, `docs/new-database.md`.
 
 ### Depends on
 
@@ -215,7 +215,7 @@ Implement [T3-02 and DW-01, DW-04](flows.md#history-and-shared-record-controls).
 
 - App, Records. `src/ui/record-panel.ts`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `src/worker.js`, `test/worker-check.test.mjs`, `test/page-panels-line-up.browser.ts`.
 - App, Deals. `src/ui/deal-overview-side.ts` and `js/pipeline.js` mount the same summary contract.
-- Engine, Foreman. `src/who-did-what.ts`, `src/deals/routes.ts`, `src/worker.ts`, `schema/next.sql`, `schema/add-record-seen.sql`, `src/who-did-what.test.ts`, `docs/new-database.md`. Storage paths depend on Q08.
+- Engine, Foreman. `engine/who-did-what.ts`, `engine/deals/routes.ts`, `engine/worker.ts`, `schema/next.sql`, `schema/add-record-seen.sql`, `engine/who-did-what.test.ts`, `docs/new-database.md`. Storage paths depend on Q08.
 
 ### Depends on
 
@@ -243,7 +243,7 @@ Implement [T3-03 and DW-01, DW-02](flows.md#history-and-shared-record-controls).
 
 - App, Deals. `src/ui/deal-activity.ts`, `js/pipeline.js`, `test/deal-activity.browser.ts`.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for authenticated Restore and Undo forwarding under the Deals save switch.
-- Engine, Foreman. `src/deals/routes.ts`, `src/deals/next-change.ts`, `src/deals/next-change.test.ts`, `src/seen-change.ts`, `docs/new-database.md`.
+- Engine, Foreman. `engine/deals/routes.ts`, `engine/deals/next-change.ts`, `engine/deals/next-change.test.ts`, `engine/seen-change.ts`, `docs/new-database.md`.
 
 ### Depends on
 
@@ -270,7 +270,7 @@ Implement [T3-06 and DW-01, DW-03](flows.md#documents).
 ### Files
 
 - App. `src/ui/deal-documents.tsx`, `test/deal-documents-browser.test.mjs`.
-- Engine, Foreman. `src/deals/next-detail.ts`, `src/deals/next-detail.test.ts`, `docs/new-database.md`.
+- Engine, Foreman. `engine/deals/next-detail.ts`, `engine/deals/next-detail.test.ts`, `docs/new-database.md`.
 
 ### Depends on
 
@@ -297,7 +297,7 @@ Implement [T3-09 and DW-07](flows.md#tours-and-plan).
 ### Files
 
 - App. `js/pipeline.js`, `src/ui/deal-path.ts`, `src/ui/monday-review.tsx`, `test/deal-overview.browser.ts`.
-- Engine, Foreman. `src/deals/attention.ts`, `src/deals/attention.test.ts`, `src/deals/checklist.ts`, `src/deals/checklist.test.ts`, `src/deals/next-detail.ts`, `docs/new-database.md`.
+- Engine, Foreman. `engine/deals/attention.ts`, `engine/deals/attention.test.ts`, `engine/deals/checklist.ts`, `engine/deals/checklist.test.ts`, `engine/deals/next-detail.ts`, `docs/new-database.md`.
 
 ### Depends on
 
@@ -324,7 +324,7 @@ Implement [T3-13 and DW-01](flows.md#history-and-shared-record-controls).
 ### Files
 
 - App. `src/ui/record-links.ts`, `js/pipeline.js`, `js/workspace-business.js`, `test/record-links.test.ts`, `test/note-record-links.browser.ts`.
-- Engine, Foreman. `src/deals/routes.ts`, `src/deals/routes.test.ts` only if the first exact record read cannot supply the agreed facts.
+- Engine, Foreman. `engine/deals/routes.ts`, `engine/deals/routes.test.ts` only if the first exact record read cannot supply the agreed facts.
 
 ### Depends on
 
@@ -351,7 +351,7 @@ Implement [T3-14 and DW-03, DW-06](flows.md#documents).
 ### Files
 
 - App. `src/ui/deal-documents.tsx`, `src/ui/deal-offer-terms.tsx`, `test/deal-documents-browser.test.mjs`.
-- Engine, Foreman. `src/deals/routes.ts`, `src/deals/routes.test.ts` if Q18 needs a separate signed-in commission read.
+- Engine, Foreman. `engine/deals/routes.ts`, `engine/deals/routes.test.ts` if Q18 needs a separate signed-in commission read.
 
 ### Depends on
 
@@ -380,7 +380,7 @@ Implement [T3-15 and DW-01, DW-03, DW-06](flows.md#documents).
 - App, Documents. `src/ui/deal-document-text-viewer.tsx`, `src/ui/deal-documents.tsx`, `src/ui/doc-chat.tsx`, `test/deal-document-text-browser.browser.ts`, `test/doc-chat.browser.ts`.
 - App, Deals. `src/ui/deal-activity.ts` and `test/deal-activity.browser.ts` for the Activity citation.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the comment door and existing Doc proxy.
-- Engine, Foreman. `src/deals/document-comments.ts`, `src/deals/document-comments.test.ts`, `src/deals/routes.ts`, `schema/next.sql`, `schema/add-deal-document-comments.sql`, `src/doc.ts`, `src/doc-tools.ts`, `src/doc.test.ts`, `docs/new-database.md`. Save and schema paths depend on Q19.
+- Engine, Foreman. `engine/deals/document-comments.ts`, `engine/deals/document-comments.test.ts`, `engine/deals/routes.ts`, `schema/next.sql`, `schema/add-deal-document-comments.sql`, `engine/doc.ts`, `engine/doc-tools.ts`, `engine/doc.test.ts`, `docs/new-database.md`. Save and schema paths depend on Q19.
 
 ### Depends on
 
@@ -435,7 +435,7 @@ Implement [T3-27 and DW-06, DW-08](flows.md#workflow-dates-and-notifications).
 - App, Dates. `settings.html`, `src/ui/workflow-trigger-settings.tsx`, `test/workflow-triggers.browser.ts`.
 - App, Deals. `js/pipeline.js`, `test/deal-overview.browser.ts`.
 - App, Records. `js/leads-workspace-app.js`, `test/leads-first-screen.browser.ts`, `src/worker.js`, `test/worker-check.test.mjs`, `scripts/ui-bundle.mjs` for lead run, proxy and bundle.
-- Engine, Foreman. `src/deals/workflow-suggestions.ts`, `src/deals/next-change.ts`, `src/leads/email-intake.ts`, `src/doc-workflow-triggers.ts`, `src/doc-workflow-triggers.test.ts`, `src/worker.ts`, `schema/next.sql`, `schema/add-workflow-triggers.sql`, `docs/new-database.md`. Job and storage paths depend on Q20.
+- Engine, Foreman. `engine/deals/workflow-suggestions.ts`, `engine/deals/next-change.ts`, `engine/leads/email-intake.ts`, `engine/doc-workflow-triggers.ts`, `engine/doc-workflow-triggers.test.ts`, `engine/worker.ts`, `schema/next.sql`, `schema/add-workflow-triggers.sql`, `docs/new-database.md`. Job and storage paths depend on Q20.
 
 ### Depends on
 
@@ -462,7 +462,7 @@ Implement [T3-28 and DW-05, DW-06, DW-07, DW-08](flows.md#workflow-dates-and-not
 ### Files
 
 - App. `js/pipeline.js`, `src/ui/deal-goal.tsx`, `test/deal-overview.browser.ts`.
-- Engine, Foreman. `src/deals/goal.ts`, `src/deals/goal.test.ts`, `src/deals/routes.ts`, `src/doc-workflow-triggers.ts` if the approved event flow is reused, `schema/next.sql`, `schema/add-deal-goal.sql`, `docs/new-database.md`. Storage paths depend on Q21.
+- Engine, Foreman. `engine/deals/goal.ts`, `engine/deals/goal.test.ts`, `engine/deals/routes.ts`, `engine/doc-workflow-triggers.ts` if the approved event flow is reused, `schema/next.sql`, `schema/add-deal-goal.sql`, `docs/new-database.md`. Storage paths depend on Q21.
 
 ### Depends on
 
@@ -515,7 +515,7 @@ Implement [T3-34 and DW-01, DW-02](flows.md#deals-board-list-and-creation).
 ### Files
 
 - App. `js/pipeline.js`, `src/ui/deal-room-forms.tsx`, `test/deal-room-forms.test.mjs`, `test/deal-form-clarity-browser.test.mjs`.
-- Engine, Foreman. `src/deals/participants.ts`, `src/deals/routes.ts`, `src/deals/routes.test.ts` if no existing read can supply the team.
+- Engine, Foreman. `engine/deals/participants.ts`, `engine/deals/routes.ts`, `engine/deals/routes.test.ts` if no existing read can supply the team.
 
 ### Depends on
 
@@ -569,7 +569,7 @@ Implement [G02 and DW-05, DW-08](flows.md#workflow-dates-and-notifications).
 
 - App, Records. `src/worker.js`, `test/worker-check.test.mjs`, `scripts/ui-bundle.mjs` for any new settings route and entry.
 - App, Dates. `settings.html`, `src/ui/date-reminder-settings.tsx`, `src/ui/home/home.tsx` conditional on the current row adapter, `js/calendar.js`, `test/calendar-dated-days.browser.ts`, `test/home-reminders-title.browser.ts`, `test/date-reminder-settings.browser.ts`.
-- Engine, Foreman. `src/deals/calendar.ts`, `src/deals/calendar.test.ts`, `src/home-inbox.ts`, `src/home-inbox.test.ts`, `src/updates.ts`, `src/preferences.ts`, `src/deals/date-warnings.ts`, `src/deals/date-warnings.test.ts`, `src/worker.ts`, `wrangler.jsonc` if the approved scheduler requires it, `schema/next.sql`, `schema/add-contract-date-warnings.sql`, `docs/new-database.md`.
+- Engine, Foreman. `engine/deals/calendar.ts`, `engine/deals/calendar.test.ts`, `engine/home-inbox.ts`, `engine/home-inbox.test.ts`, `engine/updates.ts`, `engine/preferences.ts`, `engine/deals/date-warnings.ts`, `engine/deals/date-warnings.test.ts`, `engine/worker.ts`, `wrangler.jsonc` if the approved scheduler requires it, `schema/next.sql`, `schema/add-contract-date-warnings.sql`, `docs/new-database.md`.
 
 ### Depends on
 
@@ -653,7 +653,7 @@ On the paired app and engine heads, seed a next-schema deal with more authorized
 
 - App, Documents. `src/ui/deal-documents.tsx`, `src/ui/deal-document-upload.tsx`, `css/deal-documents.css`, `test/deal-documents-browser.test.mjs`, `test/deal-documents-loaded-search-browser.test.mjs`.
 - App, Deals. `js/pipeline.js` mounts the G10 viewer on the next-schema deal page and owns the signed-in walk with the coordinator.
-- Engine, Foreman. `src/attachments.ts`, `src/attachments.test.ts`, `src/deals/next-detail.ts`, `src/deals/next-detail-files-and-mail.test.ts`, `src/deals/routes.ts`, `src/deals/document-text.test.ts`, `docs/new-database.md` for the extraction contract. Byte changes depend on the approved preview formats.
+- Engine, Foreman. `engine/attachments.ts`, `engine/attachments.test.ts`, `engine/deals/next-detail.ts`, `engine/deals/next-detail-files-and-mail.test.ts`, `engine/deals/routes.ts`, `engine/deals/document-text.test.ts`, `docs/new-database.md` for the extraction contract. Byte changes depend on the approved preview formats.
 - App, Records. `src/worker.js` and `test/worker-check.test.mjs` for the extraction read through the proxy.
 
 ### Depends on
@@ -681,7 +681,7 @@ Implement [G15 and DW-05, DW-08](flows.md#workflow-dates-and-notifications).
 ### Files
 
 - App. `settings.html`, `src/ui/date-reminder-settings.tsx`, `test/date-reminder-settings.browser.ts`.
-- Engine, Foreman. `src/updates.ts`, `src/preferences.ts`, `src/morning-digest.ts`, `src/morning-digest.test.ts`, `src/worker.ts`, `wrangler.jsonc` if the approved scheduler requires it, `schema/next.sql`, `schema/add-morning-digest.sql`, `docs/new-database.md`.
+- Engine, Foreman. `engine/updates.ts`, `engine/preferences.ts`, `engine/morning-digest.ts`, `engine/morning-digest.test.ts`, `engine/worker.ts`, `wrangler.jsonc` if the approved scheduler requires it, `schema/next.sql`, `schema/add-morning-digest.sql`, `docs/new-database.md`.
 
 ### Depends on
 

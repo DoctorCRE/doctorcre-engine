@@ -32,7 +32,7 @@ jobs:
             app=false
             while IFS= read -r -d '' path; do
               case "$path" in
-                src/*|schema/*|scripts/*|docs/*) ;;
+                engine/*|schema/*|scripts/*|docs/*) ;;
                 *) app=true; break ;;
               esac
             done < "$paths"

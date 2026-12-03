@@ -497,7 +497,7 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 		const result = await production([
 			{ path: list, body: deploys(run(target, 2, "failure")) },
 			successfulDeploys(deploys(run(earlier, 1, "success"))),
-			comparedRange([middle, target], [{ filename: "src/worker.ts" }]),
+			comparedRange([middle, target], [{ filename: "engine/worker.ts" }]),
 			{ path: configPath(earlier), text: unchangedConfig },
 			{ path: configPath(target), text: unchangedConfig },
 			{ path: configPath(middle), text: stagingMigration },
@@ -739,7 +739,7 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 					status: "ahead",
 					ahead_by: 1,
 					commits: [{ sha: target }],
-					files: [{ filename: "src/worker.ts" }],
+					files: [{ filename: "engine/worker.ts" }],
 				},
 			},
 		]);
@@ -765,17 +765,17 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 		test(`a Foreman mutation restores the source on ${signal}`, async (t) => {
 			const cwd = await mkdtemp(join(tmpdir(), "engine-foreman-"));
 			t.after(() => rm(cwd, { recursive: true, force: true }));
-			await mkdir(join(cwd, "src"));
-			const file = join(cwd, "src/example.ts");
+			await mkdir(join(cwd, "engine"));
+			const file = join(cwd, "engine/example.ts");
 			const original = "export function answer() {\n\treturn 42;\n}\n";
 			await writeFile(file, original);
 			await writeFile(
-				join(cwd, "src/example.test.ts"),
+				join(cwd, "engine/example.test.ts"),
 				`
 			import { answer } from "./example.ts";
 			import { readFileSync, writeFileSync } from "node:fs";
 			if (answer() !== 42) {
-				writeFileSync("observed-mutation", readFileSync("src/example.ts"));
+				writeFileSync("observed-mutation", readFileSync("engine/example.ts"));
 				process.kill(process.ppid, ${JSON.stringify(signal)});
 			}
 		`,
@@ -806,7 +806,7 @@ describe("Foreman checks", { concurrency: 4 }, () => {
 					clearTimeout(timer);
 					resolve({ status, stdout, stderr });
 				});
-				child.stdin.end("src/example.ts:2\n");
+				child.stdin.end("engine/example.ts:2\n");
 			});
 			assert.match(
 				await readFile(join(cwd, "observed-mutation"), "utf8"),

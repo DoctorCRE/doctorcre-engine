@@ -92,7 +92,7 @@ The existing save door treats a missing write binding or an unclassified databas
 
 ## KD-4 · Write the draft once
 
-Reuse the create path in `src/knowledge/drafts.ts` as a transaction-scoped writer. Call it inside `answerNextSave` without making a second HTTP request or receipt. The new item follows the existing create route. A replacement creates a new item with explicit predecessor IDs. The proposal carries no existing item and expected version pair for editing that item's revision chain. The existing `/knowledge/:item/revisions` route still edits a draft version from Knowledge.
+Reuse the create path in `engine/knowledge/drafts.ts` as a transaction-scoped writer. Call it inside `answerNextSave` without making a second HTTP request or receipt. The new item follows the existing create route. A replacement creates a new item with explicit predecessor IDs. The proposal carries no existing item and expected version pair for editing that item's revision chain. The existing `/knowledge/:item/revisions` route still edits a draft version from Knowledge.
 
 | Record                     | Saved data                                                                                                                                                      |
 | -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |

@@ -5,7 +5,7 @@ import pg from "pg";
 import {
 	parseTemplateFiles,
 	TemplateFileError,
-} from "../src/email-templates/template.ts";
+} from "../engine/email-templates/template.ts";
 
 type Loaded = ReturnType<typeof parseTemplateFiles>;
 

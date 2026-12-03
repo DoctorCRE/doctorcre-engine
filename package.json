@@ -20,7 +20,7 @@
 		"lint": "biome ci",
 		"types": "wrangler types && tsc --noEmit",
 		"dead": "knip",
-		"test": "node --test \"src/**/*.test.ts\"",
+		"test": "node --test \"engine/**/*.test.ts\"",
 		"test:migration": "node scripts/database-check.ts --migration",
 		"test:compare": "node scripts/database-check.ts --compare",
 		"test:all": "node scripts/database-check.ts --all",
@@ -30,8 +30,8 @@
 		"fix": "biome check --write",
 		"schema:drift": "node scripts/schema-drift.ts",
 		"compare": "node scripts/compare-deals.ts",
-		"types:db": "kysely-codegen --dialect postgres --include-pattern \"public.*\" --date-parser string --type-mapping '{\"timestamp\":\"string\",\"timestamptz\":\"string\"}' --out-file src/database.d.ts",
-		"types:next": "kysely-codegen --dialect postgres --include-pattern \"next.*\" --default-schema next --date-parser string --type-mapping '{\"timestamp\":\"string\",\"timestamptz\":\"string\"}' --out-file src/next-database.d.ts"
+		"types:db": "kysely-codegen --dialect postgres --include-pattern \"public.*\" --date-parser string --type-mapping '{\"timestamp\":\"string\",\"timestamptz\":\"string\"}' --out-file engine/database.d.ts",
+		"types:next": "kysely-codegen --dialect postgres --include-pattern \"next.*\" --default-schema next --date-parser string --type-mapping '{\"timestamp\":\"string\",\"timestamptz\":\"string\"}' --out-file engine/next-database.d.ts"
 	},
 	"dependencies": {
 		"@anthropic-ai/sdk": "1.12.0",

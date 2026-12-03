@@ -1,6 +1,6 @@
 # DoctorCRE
 
-The partners’ App lives in `app/`. The Engine stays at the repository root, with its Worker in `src/`. Shared wire types live in `shared/`. It serves the partners' business records (deals, clients, leads, contacts, vendors, activity) to the app, to background jobs and to agents. It is replacing the old system in `DoctorCRE/carr-system` one piece at a time. Both run against the same database until the old one serves nothing.
+The partners’ App lives in `app/`. The Engine Worker lives in `engine/`. Shared wire types live in `shared/`. It serves the partners' business records (deals, clients, leads, contacts, vendors, activity) to the app, to background jobs and to agents. It is replacing the old system in `DoctorCRE/carr-system` one piece at a time. Both run against the same database until the old one serves nothing.
 
 Read `docs/system.md` first, and the matching file in `docs/screens/` for screen work. A brief or pull request never makes a design decision the docs do not already make; it reports it instead. A pull request that changes what a doc describes updates that doc in the same pull request.
 
@@ -68,7 +68,7 @@ Start from the Graphify code maps, built locally in code-only mode outside this 
 
 ## Code
 
-- TypeScript, strict. The Engine Worker is in `src/` and the App Worker is in `app/src/`. Each package has its own lockfile and TypeScript projects.
+- TypeScript, strict. The Engine Worker is in `engine/` and the App Worker is in `app/src/`. Each package has its own lockfile and TypeScript projects.
 - Write code a senior developer would be glad to inherit: lean, small functions, precise types, names from `docs/glossary.md`. Delete before adding.
 - Comment only what the code cannot say: a non-obvious reason, a rule kept from the old system, or a trap. One short line; never restate the code.
 - Every behavior change comes with a test that fails without it.

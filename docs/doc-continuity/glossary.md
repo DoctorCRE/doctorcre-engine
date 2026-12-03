@@ -3,7 +3,7 @@
 | Term                  | Meaning                                                                                                                                                                                      |
 | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | AppThread             | The canonical `next.doc_conversation`, its own `doc_turn` rows, and the visible prefix inherited on a branch. Its history lives in Postgres.                                                 |
-| Branch prefix         | The inherited turns before the exclusive edit anchor, resolved using `branchHistory` in `src/doc.ts`. A turn's UUID and position identify its place relative to a candidate cursor.          |
+| Branch prefix         | The inherited turns before the exclusive edit anchor, resolved using `branchHistory` in `engine/doc.ts`. A turn's UUID and position identify its place relative to a candidate cursor.       |
 | Claim                 | An owner-scoped, expiring lease to run one queued turn. The Mac uses its Doc Link credential and the current `Doc-Claim-Id` for claim tools.                                                 |
 | Current-claim source  | A citation key backed by a successful read in the active claim's `sources` map. Search-only cards and native memory are not citation keys.                                                   |
 | Delta                 | Authorized answered turn pairs strictly after the native cursor and before the current turn, sent in branch order.                                                                           |

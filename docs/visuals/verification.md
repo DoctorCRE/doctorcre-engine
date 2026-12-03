@@ -17,10 +17,12 @@ const git = (...args) => execFileSync("git", args, { encoding: "utf8" });
 const engine = git("rev-parse", "--verify", "--end-of-options", (process.env.VISUALS_ENGINE_BASE ?? auditPin) + "^{commit}").trim();
 const read = (path) => git("show", engine + ":" + path);
 const deps = pathToFileURL(resolve(process.env.VISUALS_DEPS ?? ".", "package.json")).href;
-const src = pathToFileURL(resolve("src") + "/").href;
+const sourceDir = git("ls-tree", "--name-only", engine, "--", "engine").trim() || "src";
+const src = pathToFileURL(resolve(sourceDir) + "/").href;
 
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier.startsWith(src)) return { url: specifier, shortCircuit: true };
     if (context.parentURL?.startsWith(src)) {
       if (specifier.startsWith(".")) return { url: new URL(specifier, context.parentURL).href, shortCircuit: true };
       return next(specifier, { ...context, parentURL: deps });
@@ -29,9 +31,9 @@ registerHooks({
   },
   load(url, context, next) {
     if (!url.startsWith(src)) return next(url, context);
-    const path = "src/" + url.slice(src.length);
-    let source = read(path);
-    if (path === "src/deals/plan-read.ts" && process.env.VISUALS_LOOKUP_DRIFT === "1") {
+    const path = url.slice(src.length);
+    let source = read(sourceDir + "/" + path);
+    if (path === "deals/plan-read.ts" && process.env.VISUALS_LOOKUP_DRIFT === "1") {
       const changed = source.replace("t.deal_kind = ${kind}", "t.deal_kind = 'lease'");
       assert.notEqual(changed, source, "the lookup drift control must change the candidate source");
       source = changed;
@@ -50,14 +52,14 @@ const db = new Kysely({ dialect: {
   createQueryCompiler: () => new PostgresQueryCompiler(),
 } });
 
-const detail = read("src/deals/next-detail.ts");
-const board = read("src/deals/next-board.ts");
+const detail = read(sourceDir + "/deals/next-detail.ts");
+const board = read(sourceDir + "/deals/next-board.ts");
 assert.match(detail, /typicalLengthsOf\(eb\.ref\("d\.kind"\)\)\.as\("typical_lengths"\)/);
 assert.match(detail, /= planForRead\([\s\S]*?lengths: typical_lengths/);
 assert.match(detail, /plan: \{[^]*?\.\.\.plan,/);
 assert.match(board, /\.\.\.planFactsOf\(db, eb\.ref\("board\.id"\), eb\.ref\("board\.kind"\)\),[^]*?\.as\("timeline_facts"\)/);
 assert.match(board, /boardTimeline\(\{\s*\.\.\.deal,\s*\.\.\.timeline_facts/);
-assert.match(read("src/deals/plan-read.ts"), /lengths: typicalLengthsOf\(kind\)/);
+assert.match(read(sourceDir + "/deals/plan-read.ts"), /lengths: typicalLengthsOf\(kind\)/);
 for (const column of ["d.kind", "board.kind"]) {
   const lookup = typicalLengthsOf(sql.ref(column)).compile(db).sql;
   const [table, field] = column.split(".");

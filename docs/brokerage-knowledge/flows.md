@@ -24,26 +24,26 @@ flowchart TD
 
 ## Drawn step index (`BK-1`–`BK-18`)
 
-| ID      | Issue   | Summary                                                                                                                                                  | Primary touchpoints                                                                                                                                                 |
-| ------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `BK-1`  | `#1818` | Five thin PostgreSQL brokerage ontology tables with checks, FKs, trigram indexes, stamps, RLS, and `change` exclusion                                    | `schema/next.sql`, `schema/add-brokerage-ontology.sql`                                                                                                              |
-| `BK-2`  | `#1818` | `knowledge_scope.(phase, concept)` and `knowledge_revision.(gate_on, search_vector)` extensions + partner Knowledge review/draft parity                  | `schema/next.sql`, `src/knowledge/review.ts`, `src/knowledge/drafts.ts`                                                                                             |
-| `BK-3`  | `#1818` | `live_knowledge_revision(uuid, date)`, `doc_knowledge_owner` `'reference'` lesson RLS, and shared-chat knowledge source visibility                       | `schema/next.sql`, `schema/add-doc-shared-chats.sql`                                                                                                                |
-| `BK-4`  | `#1818` | Deterministic SQL `deal_active_concepts(uuid)` deriving structural postures and data-driven synonym postures                                             | `schema/next.sql`                                                                                                                                                   |
-| `BK-5`  | `#1818` | Idempotent migration, `catalog.test.ts` rewind, `next-database.test.ts` grant audit, Kysely types, and DB drawings                                       | `schema/add-brokerage-ontology.sql`, `src/ontology/catalog.test.ts`, `src/next-database.test.ts`, `src/next-database.d.ts`, `docs/database/`                        |
-| `BK-6`  | `#1819` | Dual `4 + 4` read-slot pools (`reads`, `knowledge_reads`), `withDocTools` persistence fix, Mac allowlist, and prompt boundary `"4"`                      | `src/doc-tools.ts`, `src/doc-queue.ts`, `src/doc-tool-session.ts`, `scripts/doc-link-backends.ts`, `src/doc-prompt.ts`                                              |
-| `BK-7`  | `#1819` | Synonym- and posture-expanded `search_knowledge` returning at most 8 compact cards with 4-tier recency-wins precedence                                   | `src/doc-knowledge.ts`, `src/doc-tools.ts`                                                                                                                          |
-| `BK-8`  | `#1819` | `read_knowledge_items` (1–3 IDs), evidence registration, `dated_lender_snapshot` / `historical_lesson` labels, and `prepareDocShareTurn` knowledge links | `src/doc-knowledge.ts`, `src/doc-reads.ts`, `src/doc-tools.ts`                                                                                                      |
-| `BK-9`  | `#1820` | **Gate 1**: No skim-citing (`422 unread_knowledge_citation` when citing unread knowledge)                                                                | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`                                                                                                                    |
-| `BK-10` | `#1820` | **Gate 2**: Deal `brokerage_context` on `read(deal)` + action-scoped mandatory rules (`422 mandatory_rules_unread`)                                      | `src/doc-reads.ts`, `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`                                                                            |
-| `BK-11` | `#1820` | **Gate 3**: Concept-matched advisory compliance fence (`422 mandatory_advisory_rules_unread`) + 1-shot `DocAnswerRefusal` recovery loop                  | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `scripts/doc-link.ts`, `src/doc-backup.ts`                          |
-| `BK-12` | `#1820` | **Gate 6**: Dated lender snapshot and stale knowledge caveat check (`422 dated_snapshot_requires_caveat`) + structured `caveats` badge                   | `src/doc-knowledge-gates.ts`, `src/doc-tools.ts`                                                                                                                    |
-| `BK-13` | `#1821` | **Gate 4**: Mandatory QuickPart gate (`422 template_required` / `422 template_variant_undecided`) + universal `draft_from_template`                      | `src/email-templates/draft.ts`, `src/email-templates/template.ts`, `src/doc-tools.ts`, `src/doc-queue.ts`                                                           |
-| `BK-14` | `#1821` | **Gate 5**: Verbatim `[[FILL: ...]]` / `[[CHOOSE: ...]]` preservation + `409 unfilled_template_slots` fence on email and reply approval                  | `src/email-templates/template.ts`, `src/doc-email.ts`, `src/reply-drafts.ts`, `src/doc-record-save.ts`, `src/doc-confirmation.ts`                                   |
-| `BK-15` | `#1822` | Worker-native `.docx`/`.xlsx` template population (`422 formula_cell_protected`, `fullCalcOnLoad`, red `[[FILL]]`, clause injection) + R2 loader         | `src/doc-workbook.ts`, `src/doc-file-templates.ts`, `src/doc-skill-results.ts`, `src/doc-tools.ts`, `src/doc-confirmation.ts`, `scripts/load-document-templates.ts` |
-| `BK-16` | `#1823` | Idempotent offline ontology, scope, supersession, and `gate_on` import in `schema/copy-knowledge.sql`                                                    | `schema/copy-knowledge.sql`, `docs/knowledge/import.md`                                                                                                             |
-| `BK-17` | `#1823` | Partner-stamped, SHA-256 fingerprint-verified batch approval CLI and library (`scripts/approve-knowledge-batch.ts`)                                      | `scripts/approve-knowledge-batch.ts`                                                                                                                                |
-| `BK-18` | `#1824` | v2 reservation only: in-chat `propose_save(kind: "knowledge_draft")` card with **Save draft for review** and **Approve live now**                        | Deferred to `#1824` (not built in `#1817`)                                                                                                                          |
+| ID      | Issue   | Summary                                                                                                                                                  | Primary touchpoints                                                                                                                                                                |
+| ------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `BK-1`  | `#1818` | Five thin PostgreSQL brokerage ontology tables with checks, FKs, trigram indexes, stamps, RLS, and `change` exclusion                                    | `schema/next.sql`, `schema/add-brokerage-ontology.sql`                                                                                                                             |
+| `BK-2`  | `#1818` | `knowledge_scope.(phase, concept)` and `knowledge_revision.(gate_on, search_vector)` extensions + partner Knowledge review/draft parity                  | `schema/next.sql`, `engine/knowledge/review.ts`, `engine/knowledge/drafts.ts`                                                                                                      |
+| `BK-3`  | `#1818` | `live_knowledge_revision(uuid, date)`, `doc_knowledge_owner` `'reference'` lesson RLS, and shared-chat knowledge source visibility                       | `schema/next.sql`, `schema/add-doc-shared-chats.sql`                                                                                                                               |
+| `BK-4`  | `#1818` | Deterministic SQL `deal_active_concepts(uuid)` deriving structural postures and data-driven synonym postures                                             | `schema/next.sql`                                                                                                                                                                  |
+| `BK-5`  | `#1818` | Idempotent migration, `catalog.test.ts` rewind, `next-database.test.ts` grant audit, Kysely types, and DB drawings                                       | `schema/add-brokerage-ontology.sql`, `engine/ontology/catalog.test.ts`, `engine/next-database.test.ts`, `engine/next-database.d.ts`, `docs/database/`                              |
+| `BK-6`  | `#1819` | Dual `4 + 4` read-slot pools (`reads`, `knowledge_reads`), `withDocTools` persistence fix, Mac allowlist, and prompt boundary `"4"`                      | `engine/doc-tools.ts`, `engine/doc-queue.ts`, `engine/doc-tool-session.ts`, `scripts/doc-link-backends.ts`, `engine/doc-prompt.ts`                                                 |
+| `BK-7`  | `#1819` | Synonym- and posture-expanded `search_knowledge` returning at most 8 compact cards with 4-tier recency-wins precedence                                   | `engine/doc-knowledge.ts`, `engine/doc-tools.ts`                                                                                                                                   |
+| `BK-8`  | `#1819` | `read_knowledge_items` (1–3 IDs), evidence registration, `dated_lender_snapshot` / `historical_lesson` labels, and `prepareDocShareTurn` knowledge links | `engine/doc-knowledge.ts`, `engine/doc-reads.ts`, `engine/doc-tools.ts`                                                                                                            |
+| `BK-9`  | `#1820` | **Gate 1**: No skim-citing (`422 unread_knowledge_citation` when citing unread knowledge)                                                                | `engine/doc-knowledge-gates.ts`, `engine/doc-tools.ts`                                                                                                                             |
+| `BK-10` | `#1820` | **Gate 2**: Deal `brokerage_context` on `read(deal)` + action-scoped mandatory rules (`422 mandatory_rules_unread`)                                      | `engine/doc-reads.ts`, `engine/doc-knowledge-gates.ts`, `engine/doc-tools.ts`, `engine/doc-queue.ts`                                                                               |
+| `BK-11` | `#1820` | **Gate 3**: Concept-matched advisory compliance fence (`422 mandatory_advisory_rules_unread`) + 1-shot `DocAnswerRefusal` recovery loop                  | `engine/doc-knowledge-gates.ts`, `engine/doc-tools.ts`, `engine/doc-queue.ts`, `engine/doc-link-routes.ts`, `scripts/doc-link.ts`, `engine/doc-backup.ts`                          |
+| `BK-12` | `#1820` | **Gate 6**: Dated lender snapshot and stale knowledge caveat check (`422 dated_snapshot_requires_caveat`) + structured `caveats` badge                   | `engine/doc-knowledge-gates.ts`, `engine/doc-tools.ts`                                                                                                                             |
+| `BK-13` | `#1821` | **Gate 4**: Mandatory QuickPart gate (`422 template_required` / `422 template_variant_undecided`) + universal `draft_from_template`                      | `engine/email-templates/draft.ts`, `engine/email-templates/template.ts`, `engine/doc-tools.ts`, `engine/doc-queue.ts`                                                              |
+| `BK-14` | `#1821` | **Gate 5**: Verbatim `[[FILL: ...]]` / `[[CHOOSE: ...]]` preservation + `409 unfilled_template_slots` fence on email and reply approval                  | `engine/email-templates/template.ts`, `engine/doc-email.ts`, `engine/reply-drafts.ts`, `engine/doc-record-save.ts`, `engine/doc-confirmation.ts`                                   |
+| `BK-15` | `#1822` | Worker-native `.docx`/`.xlsx` template population (`422 formula_cell_protected`, `fullCalcOnLoad`, red `[[FILL]]`, clause injection) + R2 loader         | `engine/doc-workbook.ts`, `engine/doc-file-templates.ts`, `engine/doc-skill-results.ts`, `engine/doc-tools.ts`, `engine/doc-confirmation.ts`, `scripts/load-document-templates.ts` |
+| `BK-16` | `#1823` | Idempotent offline ontology, scope, supersession, and `gate_on` import in `schema/copy-knowledge.sql`                                                    | `schema/copy-knowledge.sql`, `docs/knowledge/import.md`                                                                                                                            |
+| `BK-17` | `#1823` | Partner-stamped, SHA-256 fingerprint-verified batch approval CLI and library (`scripts/approve-knowledge-batch.ts`)                                      | `scripts/approve-knowledge-batch.ts`                                                                                                                                               |
+| `BK-18` | `#1824` | v2 reservation only: in-chat `propose_save(kind: "knowledge_draft")` card with **Save draft for review** and **Approve live now**                        | Deferred to `#1824` (not built in `#1817`)                                                                                                                                         |
 
 ---
 
@@ -166,7 +166,7 @@ Create five tables in `next` (`schema/next.sql` and `schema/add-brokerage-ontolo
      - `knowledge_revision_gate_on_idx on knowledge_revision using gin (gate_on) where cardinality(gate_on) > 0`
    - Grant `insert (gate_on)` and `update (gate_on)` on `knowledge_revision` to `engine` (draft-only updates remain enforced by `guard_knowledge_revision()`).
 
-3. **Partner Knowledge review and draft parity (`src/knowledge/review.ts`, `src/knowledge/drafts.ts`)**
+3. **Partner Knowledge review and draft parity (`engine/knowledge/review.ts`, `engine/knowledge/drafts.ts`)**
    - `reviewRows` selects `r.gate_on`, `supersedes` (`uuid[]` ordered by `supersedes_item_id`), and `s.phase`, `s.concept` on `scopes`, and updates `stale_reasons` (`deal_scope_changed`) to check `s.phase` against the deal's current phase when `s.deal_id` is non-null.
    - `knowledgeDrafts` (`POST /knowledge/drafts` and `POST /knowledge/:item/revisions`) accepts optional `gate_on` on `revision`, optional `phase` and `concept` on `scopes`, and optional `supersedes_item_ids: uuid[]` (default `[]`), writing `knowledge_supersession` rows in `writeDraft`.
 
@@ -238,9 +238,9 @@ Create `deal_active_concepts(wanted_deal uuid) returns table (concept text, labe
 
 - `schema/add-brokerage-ontology.sql` applies idempotently (`if not exists` / `create or replace` / `drop ... if exists` guards) on top of existing databases and produces zero drift against `schema/next.sql` (`npm run schema:drift` and `npm run test:migration`).
 - Register all new functions in the `search_path` + `revoke execute ... from public` loop (`schema/next.sql:6975`).
-- `src/ontology/catalog.test.ts` rewinds all `BK-1`–`BK-4` objects cleanly before the historical catalog snapshot check.
-- `src/next-database.test.ts` registers `knowledge_concept`, `knowledge_concept_synonym`, `company_document_template`, `knowledge_concept_link`, and `knowledge_supersession` in its privilege and constraint assertions.
-- Regenerate `src/next-database.d.ts` and `docs/database/` (`npm run types:next` and `scripts/draw-database.ts`).
+- `engine/ontology/catalog.test.ts` rewinds all `BK-1`–`BK-4` objects cleanly before the historical catalog snapshot check.
+- `engine/next-database.test.ts` registers `knowledge_concept`, `knowledge_concept_synonym`, `company_document_template`, `knowledge_concept_link`, and `knowledge_supersession` in its privilege and constraint assertions.
+- Regenerate `engine/next-database.d.ts` and `docs/database/` (`npm run types:next` and `scripts/draw-database.ts`).
 
 ---
 
@@ -248,7 +248,7 @@ Create `deal_active_concepts(wanted_deal uuid) returns table (concept text, labe
 
 ### `BK-6` · Dual read-slot pools, `withDocTools` persistence, and Mac tool allowlist
 
-1. **`DocClaimState` (`src/doc-tools.ts`, `src/doc-queue.ts`)**
+1. **`DocClaimState` (`engine/doc-tools.ts`, `engine/doc-queue.ts`)**
    - Extend `DocClaimState`:
 
      ```ts
@@ -259,17 +259,17 @@ Create `deal_active_concepts(wanted_deal uuid) returns table (concept text, labe
        // ...existing fields preserved
      };
      ```
-   - `initialClaim` in `src/doc-queue.ts` initializes `{ reads: 0, knowledge_reads: 0, sources: {} }`. Any in-flight claim without `knowledge_reads` defaults `(state.knowledge_reads ?? 0)` to `0`.
+   - `initialClaim` in `engine/doc-queue.ts` initializes `{ reads: 0, knowledge_reads: 0, sources: {} }`. Any in-flight claim without `knowledge_reads` defaults `(state.knowledge_reads ?? 0)` to `0`.
    - Business-record tools (`find`, `find_vendors`, `read`, `mail_priorities`, `read_document_text`, `read_mail`) increment `state.reads` (`limit = 4`, or `9` on `compare_lois` `read_document_text`).
    - Knowledge and company-template tools (`search_knowledge`, `read_knowledge_items`, `read_playbook`, `read_guidance`, `draft_from_template`, `draft_from_file_template`) use a dedicated `readKnowledge(run, { optional })` helper that checks `(state.knowledge_reads ?? 0) >= 4` (throwing `"Doc knowledge read limit exceeded"`) and increments `state.knowledge_reads = (state.knowledge_reads ?? 0) + 1` without touching `state.reads`.
 
-2. **Critical persistence fix in `src/doc-tool-session.ts` (`withDocTools`)**
+2. **Critical persistence fix in `engine/doc-tool-session.ts` (`withDocTools`)**
    - Snapshot `const beforeHash = sortedHash(turn.state);` before `await run(...)`.
    - After `await run(...)`, persist `claim_state: turn.state` back to `doc_turn` whenever `sortedHash(turn.state) !== beforeHash` (covering `reads`, `knowledge_reads`, `sources`, `comparison`, `skill_artifact`, `template_drafts`, `knowledge_pages`, and `numeric_facts`). Without this check, an HTTP MCP call that only increments `knowledge_reads` and populates `sources` or `template_drafts` would never write `claim_state` back to `doc_turn`.
 
-3. **Mac Doc Link allowlist and prompt boundary (`scripts/doc-link-backends.ts`, `src/doc-prompt.ts`, `src/doc-link-routes.ts`)**
+3. **Mac Doc Link allowlist and prompt boundary (`scripts/doc-link-backends.ts`, `engine/doc-prompt.ts`, `engine/doc-link-routes.ts`)**
    - Add `"search_knowledge"`, `"read_knowledge_items"`, `"draft_from_template"`, `"draft_from_file_template"`, and `"stage_skill_result"` to `docTools` in `scripts/doc-link-backends.ts`.
-   - Bump `docLinkPromptBoundary` in `src/doc-prompt.ts` from `"3"` to `"4"`. Update `supportsIsolatedPrompt` in `src/doc-link-routes.ts` to accept `"2"`, `"3"`, or `docLinkPromptBoundary` so rolling restarts stay backwards-safe while gating new chat readiness on `"4"`.
+   - Bump `docLinkPromptBoundary` in `engine/doc-prompt.ts` from `"3"` to `"4"`. Update `supportsIsolatedPrompt` in `engine/doc-link-routes.ts` to accept `"2"`, `"3"`, or `docLinkPromptBoundary` so rolling restarts stay backwards-safe while gating new chat readiness on `"4"`.
 
 ### `BK-7` · Ranked `search_knowledge` tool (compact cards, 4-tier recency-wins)
 
@@ -365,7 +365,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
   - `knowledge:<item_id>:<version>` storing `{ ref: { kind: "knowledge", id: item_id }, label: title, href: "/api/engine/knowledge/" + item_id + "/" + version, version, evidence_label, snapshot_date }` (with `citation()` projecting `{ ref, label, href, version }` on saved `doc_turn.answer.sources` so wire shape stays clean while `claim_state.sources` retains `evidence_label` and `snapshot_date` for Gate 6).
   - Each accessible source as `knowledge_source:<source.id>` (recording `parent_knowledge_key: "knowledge:<item_id>:<version>"` on the in-memory `ClaimSource` so citing a `knowledge_source` also pins the owning `(item_id, version)` in `doc_knowledge_revision` and triggers Gate 6 when applicable!).
   - Numeric chart facts via `rememberGuidanceFacts`.
-- In `src/doc-reads.ts` (`prepareDocShareTurn`), preserve optional `version: z.number().int().positive().optional()` on `shareAnswer` source items and emit `href: ref.kind === "knowledge" && version ? \`/api/engine/knowledge/${ref.id}/${version}\` : kind ? recordLink[kind] + ref.id : ""`, while including `version`in`evidence`for`knowledge` refs.
+- In `engine/doc-reads.ts` (`prepareDocShareTurn`), preserve optional `version: z.number().int().positive().optional()` on `shareAnswer` source items and emit `href: ref.kind === "knowledge" && version ? \`/api/engine/knowledge/${ref.id}/${version}\` : kind ? recordLink[kind] + ref.id : ""`, while including `version`in`evidence`for`knowledge` refs.
 
 ---
 
@@ -393,7 +393,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 ### `BK-10` · Gate 2 — Deal `brokerage_context` and action-scoped mandatory rules
 
-1. **Compact `brokerage_context` on `read({ source: "deal:<id>" })` (`src/doc-reads.ts`)**
+1. **Compact `brokerage_context` on `read({ source: "deal:<id>" })` (`engine/doc-reads.ts`)**
    - Every deal read in `readDocRecord` (general chat, clause context, and deal skills) and `readCatchUpDeal` attaches `brokerage_context`:
 
      ```ts
@@ -434,9 +434,9 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 ### `BK-11` · Gate 3 — Advisory compliance fence and 1-shot `DocAnswerRefusal` recovery
 
 1. **Question + context availability**
-   - Select `t.question` alongside `t.context` in both `withDocTools` (`src/doc-tool-session.ts:37`) and `finishDocTurn` (`src/doc-queue.ts:879`), passing `question` into `registerDocTools` and `validateDocAnswerAsync` / `finishDocTurn`.
+   - Select `t.question` alongside `t.context` in both `withDocTools` (`engine/doc-tool-session.ts:37`) and `finishDocTurn` (`engine/doc-queue.ts:879`), passing `question` into `registerDocTools` and `validateDocAnswerAsync` / `finishDocTurn`.
 
-2. **Concept-matched advisory compliance evaluation (`src/doc-knowledge-gates.ts`)**
+2. **Concept-matched advisory compliance evaluation (`engine/doc-knowledge-gates.ts`)**
    - When `kind === "answer"` (skipping `clarification` and `refusal`):
      - First resolve `question_concepts` from `knowledge_concept_synonym` matches on `turn.question` (exact alias, word-boundary phrase match, or `length(alias) >= 5 and public.word_similarity(alias, lower(question)) >= 0.65`).
      - **Zero-false-positive rule (`D-BK-06`, `D-BK-12` / `DG-1`):** If `question_concepts` is empty, **Gate 3 passes immediately with 0 extra reads and 0 false positives** (plain factual lookups such as _"Who owns this deal and what phase is it in?"_ never fire Gate 3 even on deals carrying active postures; Gate 2 still always enforces deal postures on `propose_save` and `draft_from_file_template`).
@@ -445,12 +445,12 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
      - If any matched advisory rule is absent from `claim_state.sources`, throw `new DocAnswerRefusal("mandatory_advisory_rules_unread", { missing_rules })`.
 
 3. **Generalized 1-shot `DocAnswerRefusal` recovery loop**
-   - Define `export class DocAnswerRefusal extends Error` in `src/doc-tools.ts` with `readonly body: { status: 422; error: string; [key: string]: unknown }`.
-   - `validate_answer` (`src/doc-tools.ts`), `finishDocTurn` (`src/doc-queue.ts`), and `completeDocLink` (`src/doc-link-routes.ts`) handle `DocVisualRefusal | DocAnswerRefusal` identically: `validate_answer` returns `{ ...toolResult(error.body), isError: true }`; `finishDocTurn` rethrows it; `completeDocLink` responds HTTP `422` with `Response.json(error.body, { status: 422, headers: noStore })`.
-   - In `scripts/doc-link.ts` (`lines 132, 740, 783–807`) and `src/doc-backup.ts` (`lines 81, 125, 136–140`):
+   - Define `export class DocAnswerRefusal extends Error` in `engine/doc-tools.ts` with `readonly body: { status: 422; error: string; [key: string]: unknown }`.
+   - `validate_answer` (`engine/doc-tools.ts`), `finishDocTurn` (`engine/doc-queue.ts`), and `completeDocLink` (`engine/doc-link-routes.ts`) handle `DocVisualRefusal | DocAnswerRefusal` identically: `validate_answer` returns `{ ...toolResult(error.body), isError: true }`; `finishDocTurn` rethrows it; `completeDocLink` responds HTTP `422` with `Response.json(error.body, { status: 422, headers: noStore })`.
+   - In `scripts/doc-link.ts` (`lines 132, 740, 783–807`) and `engine/doc-backup.ts` (`lines 81, 125, 136–140`):
      - Generalize `visualRefusal` to `turnRefusal` accepting either `{ status: 422, fields: string[] }` or `{ status: 422, error: z.enum(["unread_knowledge_citation", "mandatory_rules_unread", "mandatory_advisory_rules_unread", "dated_snapshot_requires_caveat", "template_required", "template_variant_undecided"]) }.passthrough()`.
      - Allow **at most one** retry per turn (`let retriedRefusal = false`), sending `correction: { ...(fields ? { fields } : { error, ...details }), answer }` on the same live `claim_id` with remaining time budget so the model can call `read_knowledge_items` or `draft_from_template`, add required caveats, and call `validate_answer` again. If the retry also returns `422`, fail the turn cleanly (`kind: "failed"`).
-   - Update `docPrompt` in `src/doc-prompt.ts` with a lean paragraph instructing Doc to use `search_knowledge` -> `read_knowledge_items` from the 4-slot knowledge pool, read any `mandatory_rules` before proposing or answering, use `draft_from_template` / `draft_from_file_template` when required while keeping `[[FILL: ...]]` and `[[CHOOSE: ...]]` intact for missing partner facts, include snapshot dates and live-verification caveats on dated snapshots, and resolve any `422` `correction.error` in one pass.
+   - Update `docPrompt` in `engine/doc-prompt.ts` with a lean paragraph instructing Doc to use `search_knowledge` -> `read_knowledge_items` from the 4-slot knowledge pool, read any `mandatory_rules` before proposing or answering, use `draft_from_template` / `draft_from_file_template` when required while keeping `[[FILL: ...]]` and `[[CHOOSE: ...]]` intact for missing partner facts, include snapshot dates and live-verification caveats on dated snapshots, and resolve any `422` `correction.error` in one pass.
 
 ### `BK-12` · Gate 6 — Dated lender snapshot and stale knowledge caveat
 
@@ -478,7 +478,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 ### `BK-13` · Gate 4 — Mandatory QuickPart gate and universal `draft_from_template`
 
-1. **Universal `draft_from_template` registration (`src/doc-tools.ts`, `src/email-templates/draft.ts`, `src/email-templates/template.ts`)**
+1. **Universal `draft_from_template` registration (`engine/doc-tools.ts`, `engine/email-templates/draft.ts`, `engine/email-templates/template.ts`)**
    - Register `draft_from_template` on all non-`readOnly` turns (both `skill` sessions and general/vendor/reply chats), consuming 1 `knowledge_reads` slot.
    - Input schema (`z.strictObject`):
 
@@ -513,12 +513,12 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
      - Resolve `effectiveVendorId = vendor_party_id ?? vendor`. When `effectiveVendorId` is supplied, read the authorized vendor `party` (`party_role.role = 'vendor'` or `corporate_vendor`, plus primary/sole email or first eligible outreach contact email) and bind it into `DealFacts.parties` under role `"vendor"` (and its specific vendor category role when single and absent from `deal_party`), enabling `party.vendor.{name,first_name,email}` before `deal_party` assignment exists!
      - Use `email_id` to bind a reply template to an exact message already read with `read_mail`. A reply turn already bound to one email accepts only that message.
      - For a `requirement_email` targeting an earlier `new_deal` in a save plan, pass that deal line's `line_id` and the applicable `template_key`. Gate 4 compares the rendered target with the proposal's line ID and uses the earlier line's phase and deal kind to determine the required template.
-   - **Deterministic phase-collision resolution (`src/email-templates/draft.ts`):**
+   - **Deterministic phase-collision resolution (`engine/email-templates/draft.ts`):**
      - When `template_key` is omitted:
        1. If `event` is supplied, filter `t.event = event` (and `(t.phase is null or t.phase = deal.phase)` and `(t.deal_kind is null or t.deal_kind = deal.kind)`).
        2. If `event` is omitted on a deal with `deal.phase`, first select triggers with `t.phase = deal.phase and t.event is null` and `(t.deal_kind is null or t.deal_kind = deal.kind)`, preferring exact `t.deal_kind = deal.kind` over `t.deal_kind is null`. Thus `negotiation` picks `rfp_loi` (`event is null`) without colliding with `financials` (`event = 'landlord_asks_for_financials'`), `due_diligence` on `purchase` picks `due_diligence_timeline`, `closing` picks `closing_documents` (`event is null`) without colliding with `lease_execution` (`event = 'attorney_clears_lease'`), and `closed` picks `testimonial_request`.
        3. Only if zero `event is null` triggers match `deal.phase` does selection fall back to event-qualified triggers in `deal.phase` (returning `status: "choose_template"` when more than one matches, or `status: "no_template"` when zero match).
-   - **`resolved_choices` and `custom_blocks` overlay (`src/email-templates/template.ts`):**
+   - **`resolved_choices` and `custom_blocks` overlay (`engine/email-templates/template.ts`):**
      - During `fillTemplate`, number `choose` parts sequentially (`0, 1, ...`). A `resolved_choices` entry matching `(index)` (or unambiguous `field` + `chosen` in `part.options`) replaces that `choose` part with `chosen` **only** if `part.options.includes(chosen)` (rejecting invented text that is not one of the template's options with `422 invalid_template_choice`). Unresolved `choose` parts still emit `[[CHOOSE: a | b]]` and appear in `unfilled`.
      - Reject any `custom_blocks` value containing `[[` or `]]` if it does not parse cleanly via `parseAnnotated` (or disallow raw `[[` / `]]` in `custom_blocks` unless valid `[[FILL: ...]]` / `[[CHOOSE: ...]]`). Apply `custom_blocks` deterministically to `body`:
        - `after_opening`: inserted as its own `\n\n` paragraph immediately after the first `\n\n`-delimited paragraph of `body`.
@@ -536,13 +536,13 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
 
 ### `BK-14` · Gate 5 — Verbatim slot preservation and `409 unfilled_template_slots` mailbox fence
 
-- Export `findUnfilledTemplateSlots(input: { subject?: string; body?: string }): Array<{ field: "subject" | "body"; marker: string }>` from `src/email-templates/template.ts`:
+- Export `findUnfilledTemplateSlots(input: { subject?: string; body?: string }): Array<{ field: "subject" | "body"; marker: string }>` from `engine/email-templates/template.ts`:
   - Matches every complete `\[\[(?:FILL|CHOOSE):[^[\]]*\]\]` token **and** any unclosed/malformed `\[\[(?:FILL|CHOOSE):[^\n]{0,120}` token in `subject` then `body`, returning ordered `{ field, marker }` entries.
 - **Preservation on save and edit:**
   - `propose_save` (`new_email`, `new_email_revision`, `reply_draft`, `reply_revision`, `save_plan` `requirement_email`), `confirmDocSave`, `POST /api/engine/doc/email-drafts/:id/edit`, `POST /api/engine/reply-drafts/:id/edit`, and `applyDocEmailRevision` preserve `[[FILL: ...]]` and `[[CHOOSE: ...]]` markers verbatim.
 - **Hard `409` fence on mailbox approval/release:**
-  - In `src/doc-email.ts` (`changeDocEmail("approve")` on `POST /api/engine/doc/email-drafts/:id/approval`): after `exactVersion(draft, version)` and destination checks (keeping `#1816` `projectClauseEmailDraftComments` / `isClauseCommentsUnavailable` intact on both `edit` and `approve`!), check `const slots = findUnfilledTemplateSlots({ subject: content.subject, body: content.body })`. If `slots.length > 0`, call `fail(409, "unfilled_template_slots", { slots, version })` before updating `doc_email_draft` or inserting `reply_draft_release`.
-  - In `src/reply-drafts.ts` (`POST /api/engine/reply-drafts/:id/submission`): after `locked(tx, c, request.draft_id)` and version/status checks — and **before** both `approveRelease` (`delivery_contract === "managed"`) and the legacy non-managed `updateTable("reply_draft").set({ status: "approved", ... })` path — check `const slots = findUnfilledTemplateSlots({ subject: request.subject, body: request.body })`. If `slots.length > 0`, throw `new SaveRefusal(new Refusal(409, "unfilled_template_slots", { slots, version: draft.revision }))`.
+  - In `engine/doc-email.ts` (`changeDocEmail("approve")` on `POST /api/engine/doc/email-drafts/:id/approval`): after `exactVersion(draft, version)` and destination checks (keeping `#1816` `projectClauseEmailDraftComments` / `isClauseCommentsUnavailable` intact on both `edit` and `approve`!), check `const slots = findUnfilledTemplateSlots({ subject: content.subject, body: content.body })`. If `slots.length > 0`, call `fail(409, "unfilled_template_slots", { slots, version })` before updating `doc_email_draft` or inserting `reply_draft_release`.
+  - In `engine/reply-drafts.ts` (`POST /api/engine/reply-drafts/:id/submission`): after `locked(tx, c, request.draft_id)` and version/status checks — and **before** both `approveRelease` (`delivery_contract === "managed"`) and the legacy non-managed `updateTable("reply_draft").set({ status: "approved", ... })` path — check `const slots = findUnfilledTemplateSlots({ subject: request.subject, body: request.body })`. If `slots.length > 0`, throw `new SaveRefusal(new Refusal(409, "unfilled_template_slots", { slots, version: draft.revision }))`.
 
 ---
 
@@ -558,7 +558,7 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
   3. Uploads bytes idempotently to R2 at `company-templates/<sha256>` with matching MIME type (`application/vnd.openxmlformats-officedocument.wordprocessingml.document` or `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`).
   4. Upserts `next.company_document_template` inside an owner transaction (`engine.job = 'old_system'`).
 
-### Worker-native `draft_from_file_template` (`src/doc-file-templates.ts`, `src/doc-workbook.ts`, `src/doc-skill-results.ts`)
+### Worker-native `draft_from_file_template` (`engine/doc-file-templates.ts`, `engine/doc-workbook.ts`, `engine/doc-skill-results.ts`)
 
 - Register `draft_from_file_template` on non-`readOnly` turns when `turnId` and `skillBindings?.DEAL_DOCUMENTS` are present:
   - **Input (`z.strictObject`):**
@@ -583,14 +583,14 @@ Register `read_knowledge_items` on both general and skill turns in `registerDocT
     3. Consume 1 `knowledge_reads` slot.
     4. Load active `company_document_template` (`key = template_key and retired_on is null`), fetch `company-templates/<sha256>` from `DEAL_DOCUMENTS`, and verify exact `bytes` and `sha256`.
     5. Resolve deal auto-fill facts (`deal.name`, `deal.property_address`, `deal.partner_name`, `party.<role>.{name,first_name,email}`, `date.<kind>`) and merge explicit `values` + mandatory/requested `clause_library` text blocks (from `schema_spec.clauses` and live approved `company_rule`/`playbook` items linked via `knowledge_concept_link`).
-    6. **Excel (`.xlsx`) population (`src/doc-workbook.ts`):**
+    6. **Excel (`.xlsx`) population (`engine/doc-workbook.ts`):**
        - Reject DTDs and custom entities in every XML part, including VML drawings and parts identified by content type or XML markup.
        - Map `schema_spec.cells` (`field -> { sheet?, cell }`) and direct `Sheet!A1` / `A1` keys in `values`.
        - Parse target worksheets with `saxes`. If any targeted cell contains a formula element (`<f>`), abort immediately and return `{ ...toolResult({ status: 422, error: "formula_cell_protected", sheet, cell }), isError: true }`.
        - Write numeric values as `<c r="..." s="..."><v>...</v></c>` and text values as `<c r="..." s="..." t="inlineStr"><is><t xml:space="preserve">...</t></is></c>` (preserving cell style `s` attributes and all untouched cells/formulas).
        - Ensure `xl/workbook.xml` sets `<calcPr fullCalcOnLoad="1"/>` so Excel recalculates dependent formulas on open.
        - Repack the ZIP cleanly (valid local/central headers, CRC-32, `DecompressionStream`/`CompressionStream("deflate-raw")` or stored entries) and verify `await isCompleteWorkbook(outputBytes)` is `true`.
-    7. **Word (`.docx`) population (`src/doc-file-templates.ts`):**
+    7. **Word (`.docx`) population (`engine/doc-file-templates.ts`):**
        - Validate package structure via `isCompleteWordDocument` (`[Content_Types].xml`, `_rels/.rels`, `word/document.xml`, optional `word/header*.xml` and `word/footer*.xml`, no DTD/XXE, no external document part relationships, total expanded XML `<= 16 MiB`).
        - Coalesce adjacent `<w:r>` text runs that split `[[FILL: ...]]` or `[[CLAUSE: ...]]` markers across runs while preserving paragraph/run styling.
        - Replace resolved `[[FILL: <label>]]` / `[[FILL: <label> = <source>]]` placeholders with XML-escaped values (stripping red placeholder highlight/color on filled runs).

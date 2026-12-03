@@ -196,7 +196,7 @@ dd { margin: 0 0 8px; overflow-wrap: anywhere; }
   <section><h2>Dual Pools &amp; Persistence (<code>BK-6</code>)</h2>
     <ul class="steps">
       <li><strong>Independent 4 + 4 caps</strong><p><code>reads &lt;= 4</code> for business records; <code>knowledge_reads &lt;= 4</code> for knowledge &amp; template tools (defaults to <code>0</code> for existing turns).</p></li>
-      <li><strong><code>withDocTools</code> state persistence catch</strong><p><code>src/doc-tool-session.ts:96&ndash;100</code> previously persisted <code>claim_state</code> only when <code>reads</code>, <code>comparison</code>, or <code>skill_artifact</code> changed. Updated to compare full state hash so HTTP MCP knowledge reads never drop <code>sources</code>.</p></li>
+      <li><strong><code>withDocTools</code> state persistence catch</strong><p><code>engine/doc-tool-session.ts:96&ndash;100</code> previously persisted <code>claim_state</code> only when <code>reads</code>, <code>comparison</code>, or <code>skill_artifact</code> changed. Updated to compare full state hash so HTTP MCP knowledge reads never drop <code>sources</code>.</p></li>
       <li><strong>Mac Doc Link boundary <code>"4"</code></strong><p>Unlocks <code>search_knowledge</code>, <code>read_knowledge_items</code>, <code>draft_from_template</code>, <code>draft_from_file_template</code>, and <code>stage_skill_result</code> in <code>scripts/doc-link-backends.ts</code>.</p></li>
     </ul>
   </section>
@@ -234,7 +234,7 @@ dd { margin: 0 0 8px; overflow-wrap: anywhere; }
   </section>
   <section><h2>Generalized 1-Shot Recovery Loop</h2>
     <ul class="steps">
-      <li><strong><code>scripts/doc-link.ts</code> &amp; <code>src/doc-backup.ts</code></strong><p>Generalizes the existing 1-shot <code>422 DocVisualRefusal</code> correction prompt so <code>DocAnswerRefusal</code> triggers one clean recovery turn on the same <code>claim_id</code> instead of failing opaque.</p></li>
+      <li><strong><code>scripts/doc-link.ts</code> &amp; <code>engine/doc-backup.ts</code></strong><p>Generalizes the existing 1-shot <code>422 DocVisualRefusal</code> correction prompt so <code>DocAnswerRefusal</code> triggers one clean recovery turn on the same <code>claim_id</code> instead of failing opaque.</p></li>
     </ul>
   </section>
 </div>
@@ -328,7 +328,7 @@ dd { margin: 0 0 8px; overflow-wrap: anywhere; }
         <li><strong>Stage 0 (1/3) &middot; <code>Lane S</code> (<code>#1818</code>)</strong><p>Schema, ontology tables, SQL postures, share SQL fixes &rarr; produces <code>H_1818</code>.</p></li>
         <li><strong>Wave 1 (3/3) &middot; <code>Lane A</code> (<code>#1819</code>), <code>Lane B</code> (<code>#1821</code>), <code>Lane C</code> (<code>#1822</code>)</strong><p>Pairwise disjoint file ownership starting from <code>H_1818</code>.</p></li>
         <li><strong>Wave 2 (&le;3/3) &middot; <code>Lane A</code> (<code>#1820</code>), <code>Lane C</code> (<code>#1823</code>)</strong><p>Sequential continuation on each lane; zero new concurrent slots.</p></li>
-        <li><strong>Stage 3 &middot; <code>Integration</code> (<code>tw/1817-batch</code>)</strong><p>Merges all lanes, wires ~35 adapter lines in <code>src/doc-tools.ts</code> + <code>src/doc-confirmation.ts</code>, runs Gate 2 checked synthetic trace (<code>S1</code>&ndash;<code>S5</code>), 1 fresh cross-family Gate 3 review, 1 fix round, unaided rerun, and 1 PR.</p></li>
+        <li><strong>Stage 3 &middot; <code>Integration</code> (<code>tw/1817-batch</code>)</strong><p>Merges all lanes, wires ~35 adapter lines in <code>engine/doc-tools.ts</code> + <code>engine/doc-confirmation.ts</code>, runs Gate 2 checked synthetic trace (<code>S1</code>&ndash;<code>S5</code>), 1 fresh cross-family Gate 3 review, 1 fix round, unaided rerun, and 1 PR.</p></li>
       </ul>
     </section>
     <section><h2>Gate 1 Verification Proof</h2>

@@ -1,7 +1,7 @@
 {
 	"$schema": "node_modules/wrangler/config-schema.json",
 	"name": "doctorcre-engine",
-	"main": "src/worker-entry.ts",
+	"main": "engine/worker-entry.ts",
 	"compatibility_date": "2026-11-11",
 	"send_metrics": false,
 	"observability": {

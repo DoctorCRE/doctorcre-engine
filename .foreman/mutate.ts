@@ -47,7 +47,7 @@ function mutation(statement: string) {
 }
 
 const projects = [
-	{ cwd: ".", tests: ["src/**/*.test.ts"], source: ["src/**/*.ts"] },
+	{ cwd: ".", tests: ["engine/**/*.test.ts"], source: ["engine/**/*.ts"] },
 	{
 		cwd: "app",
 		tests: ["{test,src}/**/*.test.ts", "test/*-check.test.mjs"],
@@ -57,7 +57,7 @@ const projects = [
 
 function sourceFile(file: string) {
 	return (
-		/^(?:src|shared|app\/(?:js|src|scripts|tours|public-shell))\//u.test(
+		/^(?:engine|shared|app\/(?:js|src|scripts|tours|public-shell))\//u.test(
 			file,
 		) &&
 		!file

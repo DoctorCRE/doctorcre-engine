@@ -22,7 +22,7 @@ Every engine slice also updates the affected contract in `docs/new-database.md`,
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/doc-reads.ts`, `src/doc-link-routes.ts`, `src/doc-tools.ts`, `src/deals/next-detail.ts`, `src/leads/board.ts`, `src/leads/detail.ts`, `src/doc.test.ts`, `schema/add-doc-skill-sessions.sql`.
+- Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/doc-reads.ts`, `engine/doc-link-routes.ts`, `engine/doc-tools.ts`, `engine/deals/next-detail.ts`, `engine/leads/board.ts`, `engine/leads/detail.ts`, `engine/doc.test.ts`, `schema/add-doc-skill-sessions.sql`.
 - App `js/pipeline.js`, `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`, `test/deal-overview.browser.ts`.
 
 ### depends_on
@@ -53,7 +53,7 @@ Engine Foreman owns the signed-in approval, an intent for the exact new message 
 
 ### Files
 
-- Engine `src/doc-confirmation.ts`, `src/doc.ts`, `src/reply-drafts.ts`, `src/doc.test.ts`, `src/reply-drafts.test.ts`, `schema/add-doc-new-email.sql`.
+- Engine `engine/doc-confirmation.ts`, `engine/doc.ts`, `engine/reply-drafts.ts`, `engine/doc.test.ts`, `engine/reply-drafts.test.ts`, `schema/add-doc-new-email.sql`.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -86,7 +86,7 @@ The runner leaves events pending until the CARR push admission service is bound 
 
 ### Files
 
-- Engine `src/doc-queue.ts`, `src/doc-child-jobs.ts`, `src/doc-skill-push.ts`, `src/updates.ts`, and `src/home-inbox-reviews-updates.ts`.
+- Engine `engine/doc-queue.ts`, `engine/doc-child-jobs.ts`, `engine/doc-skill-push.ts`, `engine/updates.ts`, and `engine/home-inbox-reviews-updates.ts`.
 
 ### depends_on
 
@@ -118,7 +118,7 @@ Use the existing signed-in deal file upload and filing sequence. The engine draw
 
 ### Files
 
-- Engine `src/attachments.ts`, `src/attachments.test.ts`, `src/deals/routes.ts`, `src/leads/routes.ts`, `src/doc-tools.ts`, `src/doc-mcp.test.ts`.
+- Engine `engine/attachments.ts`, `engine/attachments.test.ts`, `engine/deals/routes.ts`, `engine/leads/routes.ts`, `engine/doc-tools.ts`, `engine/doc-mcp.test.ts`.
 - App `src/ui/doc-chat.tsx`, `src/ui/deal-document-upload.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -179,14 +179,14 @@ The Mac skill owner inventories the available installs and maintains skill conte
 - **Website.** The skill prepares a private preview and proposes the exact deal, site and asset bytes for approval. If Joe chooses preview only in Q07, return that preview in the skill chat as the result, with zero publisher or registration calls. An existing site keeps serving its last published version.
   1. If Q07 approves publication, Engine Foreman traces the installed caller, publisher and allowed target with the skill owner before wiring the handoff. The share Worker serves assets and checks access through [ClientWebsiteAccess](../new-database.md#open-a-client-website). The [current deployment](../system.md#the-switch-plan) uses a private share Worker version and asset deployment. CARR's `set-client-publication` edits an item in a deal projection. Use the actual asset publisher for this handoff.
   2. On signed-in confirmation, verify the exact deal and allowed site target. Ask the authorized publisher to deploy the approved assets with the confirmation key. For an update, the publisher verifies the candidate before switching the existing slug. A failed candidate leaves the prior version serving. The publisher returns a success receipt with the confirmation key, deal ID, site slug, canonical URL, deployed version ID and asset digest. A replay with the same key returns the original receipt for the same deployment. Foreman checks that the receipt matches the approval and uses the publisher's authorized read to verify the version served at the intended slug before any new registration. Save the verified receipt with the confirmation so registration can resume on retry.
-  3. Only after verification, invoke the existing registration operation in `src/deals/client-website.ts` under the signed-in partner’s authority. An update reuses its existing registration. Read back the exact deal and verify its portal URL against the receipt and its signed-in open path before reporting the published result. A failed or unverifiable first publish leaves a preview in the skill chat and no new deal link.
+  3. Only after verification, invoke the existing registration operation in `engine/deals/client-website.ts` under the signed-in partner’s authority. An update reuses its existing registration. Read back the exact deal and verify its portal URL against the receipt and its signed-in open path before reporting the published result. A failed or unverifiable first publish leaves a preview in the skill chat and no new deal link.
 
 - **LOI sheet.** After the partner confirms the exact deal, file bytes and metadata, the engine uses the same authorization and storage as signed-in `PUT /api/engine/files/{sha256}` and `POST /api/engine/deals/{id}/documents`. Upload bytes first, then file `sha256`, name, kind, optional superseded document ID and the retry key. Return and link the exact `document_id` from that save and verify it in Documents.
 - **Native writes.** The Mac applies [harness F6](../doc-harness/flows.md#f6-approve-an-action) before any native write. Preview the immediate content even for a long or non-text LOI sheet or website asset; a byte count and hash alone are insufficient. Bind the approved bytes to the resolved target, display the scope of any later grant, and recheck both before dispatch. Business filing and portal registration still go through signed-in confirmation.
 
 ### Files
 
-- Engine `src/doc-tools.ts`, `src/doc-reads.ts`, `src/doc-confirmation.ts`, `src/deals/client-website.ts`, `src/attachments.ts`, `scripts/doc-link.ts`, `src/doc-mcp.test.ts`, `src/doc.test.ts`, `src/attachments.test.ts` and `src/doc-link-mac.test.ts` for any new tool, confirmation adapter or F6 support these flows need.
+- Engine `engine/doc-tools.ts`, `engine/doc-reads.ts`, `engine/doc-confirmation.ts`, `engine/deals/client-website.ts`, `engine/attachments.ts`, `scripts/doc-link.ts`, `engine/doc-mcp.test.ts`, `engine/doc.test.ts`, `engine/attachments.test.ts` and `engine/doc-link-mac.test.ts` for any new tool, confirmation adapter or F6 support these flows need.
 
 - Partner-owned skills. Exact installed skill and test paths are an output of the Q07 inventory. Mac lane owns these paths once pinned.
 
@@ -214,7 +214,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-tools.ts`, `src/vendors/read.ts`, `src/vendors/read.test.ts`, `src/doc.test.ts`.
+- Engine `engine/doc.ts`, `engine/doc-tools.ts`, `engine/vendors/read.ts`, `engine/vendors/read.test.ts`, `engine/doc.test.ts`.
 - App `js/workspace-business.js`, `src/ui/vendor-relationship.ts`, `src/ui/doc-chat.tsx`, `test/vendor-relationship.test.ts`, `test/doc-chat.browser.ts`.
 - Partner-owned skills. Exact installed skill and test paths are an output of the Q07 inventory. Mac lane owns these paths once pinned.
 
@@ -245,7 +245,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/worker.ts`, `src/doc-link-routes.ts`, `src/doc-backup.ts`, `scripts/doc-link.ts`, `scripts/doc-link-backends.ts`, `src/doc.test.ts`, `src/doc-link.test.ts`, `src/doc-link-mac.test.ts`, `schema/add-doc-stop.sql`. Foreman extends the U5 queue publisher and its tests on the landed U5 head.
+- Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/worker.ts`, `engine/doc-link-routes.ts`, `engine/doc-backup.ts`, `scripts/doc-link.ts`, `scripts/doc-link-backends.ts`, `engine/doc.test.ts`, `engine/doc-link.test.ts`, `engine/doc-link-mac.test.ts`, `schema/add-doc-stop.sql`. Foreman extends the U5 queue publisher and its tests on the landed U5 head.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -272,7 +272,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-tools.ts`, `src/doc.test.ts`, `src/doc-mcp.test.ts`, `schema/add-doc-attachments.sql`.
+- Engine `engine/doc.ts`, `engine/doc-tools.ts`, `engine/doc.test.ts`, `engine/doc-mcp.test.ts`, `schema/add-doc-attachments.sql`.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -299,7 +299,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/worker-entry.ts`, `src/doc-standing-jobs.ts`, `src/doc-standing-jobs.test.ts`, `schema/add-doc-standing-jobs.sql`.
+- Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/worker-entry.ts`, `engine/doc-standing-jobs.ts`, `engine/doc-standing-jobs.test.ts`, `schema/add-doc-standing-jobs.sql`.
 - App `settings.html`, `src/ui/doc-chat.tsx`, `src/ui/home/inbox.tsx`, `test/doc-chat.browser.ts`, `test/home-sections-browser.test.mjs`.
 
 ### depends_on
@@ -326,7 +326,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-confirmation.ts`, `src/doc-record-save.ts`, `src/doc.test.ts`, `src/proposals.test.ts`, `schema/add-doc-save-plans.sql`.
+- Engine `engine/doc.ts`, `engine/doc-confirmation.ts`, `engine/doc-record-save.ts`, `engine/doc.test.ts`, `engine/proposals.test.ts`, `schema/add-doc-save-plans.sql`.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -353,7 +353,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/doc-link-routes.ts`, `src/leads/detail.ts`, `scripts/doc-link.ts`, `src/doc-link.test.ts`, `src/doc.test.ts`, `schema/add-doc-child-jobs.sql`.
+- Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/doc-link-routes.ts`, `engine/leads/detail.ts`, `scripts/doc-link.ts`, `engine/doc-link.test.ts`, `engine/doc.test.ts`, `schema/add-doc-child-jobs.sql`.
 - App `src/ui/doc-chat.tsx`, `js/leads-workspace-app.js`, `test/doc-chat.browser.ts`, `test/leads-workspace.test.mjs`.
 
 ### depends_on
@@ -381,7 +381,7 @@ The Mac skill owner inventories the available installs and maintains skill conte
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-reads.ts`, `src/doc-tools.ts`, `src/doc-prompt.ts`, `src/doc.test.ts`, `src/doc-mcp.test.ts`.
+- Engine `engine/doc.ts`, `engine/doc-reads.ts`, `engine/doc-tools.ts`, `engine/doc-prompt.ts`, `engine/doc.test.ts`, `engine/doc-mcp.test.ts`.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -414,7 +414,7 @@ Always ask sends a Doc filing judgment to Home for partner review. Both choices 
 
 ### Files
 
-- Engine `src/doc-preferences.ts`, `src/doc-preferences.test.ts`, `src/doc-confirmation.ts`, `src/worker.ts`, `schema/add-doc-action-preferences.sql`.
+- Engine `engine/doc-preferences.ts`, `engine/doc-preferences.test.ts`, `engine/doc-confirmation.ts`, `engine/worker.ts`, `schema/add-doc-action-preferences.sql`.
 - App `settings.html`, `src/ui/doc-preference-settings.tsx`, `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -441,7 +441,7 @@ Always ask sends a Doc filing judgment to Home for partner review. Both choices 
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-reads.ts`, `src/doc.test.ts`, `schema/add-doc-shared-chats.sql`.
+- Engine `engine/doc.ts`, `engine/doc-reads.ts`, `engine/doc.test.ts`, `schema/add-doc-shared-chats.sql`.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -468,7 +468,7 @@ Always ask sends a Doc filing judgment to Home for partner review. Both choices 
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-tools.ts`, `src/doc-reads.ts`, `src/doc-queue.ts`, `src/doc.test.ts`, `src/deals/next-detail.ts` for the exact-deal claim, evidence and tour save/read-back.
+- Engine `engine/doc.ts`, `engine/doc-tools.ts`, `engine/doc-reads.ts`, `engine/doc-queue.ts`, `engine/doc.test.ts`, `engine/deals/next-detail.ts` for the exact-deal claim, evidence and tour save/read-back.
 - App `src/ui/deal-overview-side.ts`, `test/deal-overview-side.test.ts`, `test/deal-overview.browser.ts`.
 - Mac lane owns the Catch me up skill and its fixture test. Pin the installed paths during skill inventory.
 
@@ -496,7 +496,7 @@ Always ask sends a Doc filing judgment to Home for partner review. Both choices 
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc.test.ts`.
+- Engine `engine/doc.ts`, `engine/doc.test.ts`.
 - App `src/ui/doc-chat.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on
@@ -523,7 +523,7 @@ Always ask sends a Doc filing judgment to Home for partner review. Both choices 
 
 ### Files
 
-- Engine `src/doc.ts`, `src/doc-queue.ts`, `src/doc-models.ts`, `src/doc.test.ts`, `src/doc-link-mac.test.ts`.
+- Engine `engine/doc.ts`, `engine/doc-queue.ts`, `engine/doc-models.ts`, `engine/doc.test.ts`, `engine/doc-link-mac.test.ts`.
 - App `src/ui/doc-chat.tsx`, `src/ui/doc-model-picker.tsx`, `test/doc-chat.browser.ts`.
 
 ### depends_on

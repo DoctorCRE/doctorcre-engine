@@ -1,12 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { askers, pause } from "../src/compare/ask.ts";
-import { report } from "../src/compare/report.ts";
-import { compareDeals, exitCode } from "../src/compare/run.ts";
+import { askers, pause } from "../engine/compare/ask.ts";
+import { report } from "../engine/compare/report.ts";
+import { compareDeals, exitCode } from "../engine/compare/run.ts";
 import {
 	KEYCHAIN_SERVICE,
 	readSettings,
 	SettingsError,
-} from "../src/compare/settings.ts";
+} from "../engine/compare/settings.ts";
 
 // The secret comes back on a pipe, never on a command line or the screen.
 function keychain(account: string) {

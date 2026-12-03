@@ -4,8 +4,8 @@ The App is in [app/](app/README.md). The Engine stays at the root. See [the syst
 
 Run `npm ci` and `npm --prefix app ci` first, then `npm run check` before every push. Run `npm run check:engine` for the Engine alone. GitHub reports one required `check` for the applicable Engine, App and browser lanes.
 
-The Engine check excludes the migration tests in `src/copy-*.test.ts` and the
-comparison tests in `src/compare/`. Run `npm run test:migration` after a copy change
+The Engine check excludes the migration tests in `engine/copy-*.test.ts` and the
+comparison tests in `engine/compare/`. Run `npm run test:migration` after a copy change
 and `npm run test:compare` after a comparison change. To run every test file, use
 `npm run test:all`.
 
@@ -65,7 +65,7 @@ A check opens roughly one connection per concurrent test file, plus sessions
 for tests that exercise concurrent writes. Its isolated test processes share
 a temporary Node compile cache, which the check removes after the tests finish.
 
-Each check restores `schema/business.sql` once, generates ignored `src/database.d.ts`
+Each check restores `schema/business.sql` once, generates ignored `engine/database.d.ts`
 with `kysely-codegen`, and runs one TypeScript checker before starting the tests.
 This limits how much memory each check needs when runners share a host.
 A test that needs its own database copies that restore, because one restore
@@ -131,20 +131,20 @@ prints its vendor ref and, when it has one, its contact ID. Exit codes are 0
 for a match, 1 for differences or unsettled requests and 2 for failure.
 
 For the new section, `nextTransaction(connectionString, "read" | "save", run)`
-passes a `Transaction<DB>` from `src/next-database.d.ts` to `run`. It pins
+passes a `Transaction<DB>` from `engine/next-database.d.ts` to `run`. It pins
 `search_path` and the time zone to UTC. Reads use `next_partner, next, pg_temp` and a repeatable-read,
 read-only snapshot under `engine_reader`. Saves use `next, pg_temp` and a read-committed transaction
 under `engine`, with the existing column grants. The supplied SQL-created login
 must belong to the selected role. The reader's has no other grants; the writer's,
 `engine_business_writer`, keeps its old-table grants until the switch revokes them
 (decision 100). No application route uses this entry point yet. `runNextSave` in
-`src/next-save.ts` runs a save stamped with its partner or job, replays a retried
+`engine/next-save.ts` runs a save stamped with its partner or job, replays a retried
 save's answer, and `changeDeal` refuses a crossed deal edit and answers `rebased`
 over an unseen change to another field.
 The health probe appends `next_section_readable` after its existing fields.
 
 Each check loads `schema/next.sql` in a copy of that restore and
-generates ignored `src/next-database.d.ts` from it with `npm run types:next`, so a
+generates ignored `engine/next-database.d.ts` from it with `npm run types:next`, so a
 column change in the schema reaches the code's types on the next check.
 The same template holds the copy attribution functions. Each copy fixture clones
 it into its own database with PostgreSQL JIT disabled for the small test data.

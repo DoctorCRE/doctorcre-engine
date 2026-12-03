@@ -20,7 +20,7 @@ Report the branch and head, implemented flow IDs, files changed, and proof resul
 
 ### Files
 
-- A `src/ui/home/sections.tsx`, `src/ui/home/inbox.tsx`, `src/ui/home/engine-review.ts`, `src/ui/home/review-card.tsx`, `src/ui/home/draft-edits.ts`, `src/ui/home/coming-up-tile.tsx`, `css/home-today.css`, `test/home-columns.browser.ts`, `test/home-inbox-advance.browser.ts`. E via Foreman if counts need the full dashboard read, `src/home-inbox-review.ts`, `src/home-inbox-review.test.ts`. Screen wording in E `docs/screens/home-inbox.md`.
+- A `src/ui/home/sections.tsx`, `src/ui/home/inbox.tsx`, `src/ui/home/engine-review.ts`, `src/ui/home/review-card.tsx`, `src/ui/home/draft-edits.ts`, `src/ui/home/coming-up-tile.tsx`, `css/home-today.css`, `test/home-columns.browser.ts`, `test/home-inbox-advance.browser.ts`. E via Foreman if counts need the full dashboard read, `engine/home-inbox-review.ts`, `engine/home-inbox-review.test.ts`. Screen wording in E `docs/screens/home-inbox.md`.
 
 ### depends_on
 
@@ -76,7 +76,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `src/deals/calendar.ts`, `src/deals/calendar.test.ts`, `docs/screens/calendar.md`. A `js/calendar.js`, `js/calendar-model.js`, `css/calendar.css`, `css/app-shell.css`, `src/ui/home/today-panel.ts`, `docs/features/calendar.md`, `test/calendar-day-view.browser.ts`, `test/calendar-dated-days.browser.ts`, `test/calendar-day-panel.browser.ts`.
+- E Foreman `engine/deals/calendar.ts`, `engine/deals/calendar.test.ts`, `docs/screens/calendar.md`. A `js/calendar.js`, `js/calendar-model.js`, `css/calendar.css`, `css/app-shell.css`, `src/ui/home/today-panel.ts`, `docs/features/calendar.md`, `test/calendar-day-view.browser.ts`, `test/calendar-dated-days.browser.ts`, `test/calendar-day-panel.browser.ts`.
 
 ### depends_on
 
@@ -104,7 +104,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `src/deals/attention.ts`, `src/deals/attention-alerts.ts`, `src/deals/attention-alerts.test.ts`, `src/doc-queue.ts`, `src/doc-backup.ts`, proposed `src/follow-up-openai.ts` and `src/follow-up-openai.test.ts`, `src/reply-drafts.ts`, `src/reply-drafts.test.ts`, `schema/next.sql`, proposed `schema/add-follow-up-draft-job.sql`. A `src/ui/home/sections.tsx` and `test/home-columns.browser.ts` if the existing reply projection needs a display change.
+- E Foreman `engine/deals/attention.ts`, `engine/deals/attention-alerts.ts`, `engine/deals/attention-alerts.test.ts`, `engine/doc-queue.ts`, `engine/doc-backup.ts`, proposed `engine/follow-up-openai.ts` and `engine/follow-up-openai.test.ts`, `engine/reply-drafts.ts`, `engine/reply-drafts.test.ts`, `schema/next.sql`, proposed `schema/add-follow-up-draft-job.sql`. A `src/ui/home/sections.tsx` and `test/home-columns.browser.ts` if the existing reply projection needs a display change.
 
 ### depends_on
 
@@ -134,7 +134,7 @@ Through the local attachment route, verify that the runner creates and saves the
 
 ### Files
 
-- E Foreman `src/reply-drafts.ts`, `src/reply-drafts.test.ts`, `src/attachments.ts`, `src/attachments.test.ts`, `src/home-inbox-review.ts`, `src/home-inbox-review.test.ts`, `schema/next.sql`, proposed `schema/add-reply-draft-schedule.sql`, `docs/new-database.md`. A `src/ui/home/engine-review.ts`, `src/ui/home/review-card.tsx`, `src/ui/doc-chat.tsx`, `test/home-inbox-advance.browser.ts`, `test/doc-chat.browser.ts`. The CARR owner supplies the separate save and Send steps for attachments, claim and recovery runner changes, and tests at the [delivery boundary](lanes.md#cross-batch-dependencies).
+- E Foreman `engine/reply-drafts.ts`, `engine/reply-drafts.test.ts`, `engine/attachments.ts`, `engine/attachments.test.ts`, `engine/home-inbox-review.ts`, `engine/home-inbox-review.test.ts`, `schema/next.sql`, proposed `schema/add-reply-draft-schedule.sql`, `docs/new-database.md`. A `src/ui/home/engine-review.ts`, `src/ui/home/review-card.tsx`, `src/ui/doc-chat.tsx`, `test/home-inbox-advance.browser.ts`, `test/doc-chat.browser.ts`. The CARR owner supplies the separate save and Send steps for attachments, claim and recovery runner changes, and tests at the [delivery boundary](lanes.md#cross-batch-dependencies).
 
 ### depends_on
 
@@ -200,7 +200,7 @@ Doc skills slice D-D3 proves a new-email card with one confirmed copy, one Pendi
 
 ### Files
 
-- The Home, mail and steps lane owns the shared recovery contract in T3-20. E Foreman `src/reply-drafts.ts`, `src/reply-drafts.test.ts`, `src/home-email-thread.ts`, `src/home-email-thread-read.test.ts`, `src/home-inbox-review.ts`, `src/home-inbox-review.test.ts`, `schema/next.sql`, proposed `schema/add-reply-draft-release.sql`, `docs/new-database.md`, `docs/screens/home-inbox.md`. A `src/ui/home/engine-review.ts`, `src/ui/home/inbox.tsx`, `src/ui/home/review-card.tsx`, `src/ui/doc-chat.tsx`, `test/home-inbox-advance.browser.ts`, `test/doc-chat.browser.ts`. The additive migration and fresh schema carry the review basis, frozen release, preparation lease, per-attempt fence and intake-stamped send outcome. Managed confirmation records the observed Sent item identity. The send time may be absent. Older approvals remain readable without assuming a reviewed basis or a Sent result. The CARR owner supplies the claim-capable immediate runner and crash, timeout, and legacy-drain proofs. The intake handoff supplies routine Sent observations and the proof of exact attempt matching. Reserve any additional reader, capture or screen paths with their owners before dispatch. T3-07 adds schedules and attachments on the completed engine and CARR heads. [Outlook delivery](flows.md#outlook-delivery)
+- The Home, mail and steps lane owns the shared recovery contract in T3-20. E Foreman `engine/reply-drafts.ts`, `engine/reply-drafts.test.ts`, `engine/home-email-thread.ts`, `engine/home-email-thread-read.test.ts`, `engine/home-inbox-review.ts`, `engine/home-inbox-review.test.ts`, `schema/next.sql`, proposed `schema/add-reply-draft-release.sql`, `docs/new-database.md`, `docs/screens/home-inbox.md`. A `src/ui/home/engine-review.ts`, `src/ui/home/inbox.tsx`, `src/ui/home/review-card.tsx`, `src/ui/doc-chat.tsx`, `test/home-inbox-advance.browser.ts`, `test/doc-chat.browser.ts`. The additive migration and fresh schema carry the review basis, frozen release, preparation lease, per-attempt fence and intake-stamped send outcome. Managed confirmation records the observed Sent item identity. The send time may be absent. Older approvals remain readable without assuming a reviewed basis or a Sent result. The CARR owner supplies the claim-capable immediate runner and crash, timeout, and legacy-drain proofs. The intake handoff supplies routine Sent observations and the proof of exact attempt matching. Reserve any additional reader, capture or screen paths with their owners before dispatch. T3-07 adds schedules and attachments on the completed engine and CARR heads. [Outlook delivery](flows.md#outlook-delivery)
 - T3-20 owns the existing Deal and Lead Activity reads and app mounts for these marks. Reserve their paths with the Deal page and Leads owners before dispatch. Put the mixed-conversation proof in `test/home-inbox-advance.browser.ts`. Extend `test/deal-activity.browser.ts` and `test/leads-workspace.test.mjs` for the filed-message marks and cover both engine projections.
 - T3-20 hands the shared outcome contract to the D-D3 owner for the new-email card, exact-copy filing and mixed-result proof in `test/doc-chat.browser.ts`. Sequence the shared Doc edits in that order before integration. [Doc skills slice D-D3](../doc-skills/slices.md#slice-d-d3--send-the-exact-approved-new-draft)
 
@@ -230,7 +230,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `src/home-inbox.ts`, `src/home-inbox.test.ts`, `src/home-marks.ts`, `src/home-marks.test.ts`, `src/next-steps.ts`, `src/next-steps.test.ts`, `docs/screens/home-inbox.md`. A `src/ui/home/dashboard-read.ts`, `src/ui/home/home.tsx`, `src/ui/home/inbox.tsx`, `test/home-columns.browser.ts`. Reserve a migration path if the ruling requires a separate stored hand-over.
+- E Foreman `engine/home-inbox.ts`, `engine/home-inbox.test.ts`, `engine/home-marks.ts`, `engine/home-marks.test.ts`, `engine/next-steps.ts`, `engine/next-steps.test.ts`, `docs/screens/home-inbox.md`. A `src/ui/home/dashboard-read.ts`, `src/ui/home/home.tsx`, `src/ui/home/inbox.tsx`, `test/home-columns.browser.ts`. Reserve a migration path if the ruling requires a separate stored hand-over.
 
 ### depends_on
 
@@ -258,7 +258,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- A `js/calendar.js`, `js/calendar-model.js`, `css/calendar.css`, proposed `test/calendar-step-actions.browser.ts`, `docs/features/calendar.md`. E Foreman for the eligible step version and Lead read, `src/deals/calendar.ts`, `src/deals/calendar.test.ts`, `docs/screens/calendar.md`.
+- A `js/calendar.js`, `js/calendar-model.js`, `css/calendar.css`, proposed `test/calendar-step-actions.browser.ts`, `docs/features/calendar.md`. E Foreman for the eligible step version and Lead read, `engine/deals/calendar.ts`, `engine/deals/calendar.test.ts`, `docs/screens/calendar.md`.
 
 ### depends_on
 
@@ -286,7 +286,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `src/activity/next-record.ts`, `src/activity/next-record.test.ts`, `src/next-steps.ts`, `src/next-steps.test.ts`, `src/home-inbox-reviews-updates.ts`, `src/home-inbox-reviews-updates.test.ts`, `src/home-marks.ts`, `src/home-inbox.ts`, `schema/next.sql`, proposed `schema/add-partner-asks.sql`, `docs/new-database.md`. A `js/pipeline.js`, `js/leads-workspace-app.js`, `js/workspace-business.js`, `src/ui/home/inbox.tsx`, `test/deal-activity.browser.ts`, `test/home-columns.browser.ts`, proposed `test/partner-asks.browser.ts`. G13 consumes the completed G04 notice projection and actions. G04 owns the shared eligibility and signed-in writes. G13 owns the Updates read, marks endpoint and app controls.
+- E Foreman `engine/activity/next-record.ts`, `engine/activity/next-record.test.ts`, `engine/next-steps.ts`, `engine/next-steps.test.ts`, `engine/home-inbox-reviews-updates.ts`, `engine/home-inbox-reviews-updates.test.ts`, `engine/home-marks.ts`, `engine/home-inbox.ts`, `schema/next.sql`, proposed `schema/add-partner-asks.sql`, `docs/new-database.md`. A `js/pipeline.js`, `js/leads-workspace-app.js`, `js/workspace-business.js`, `src/ui/home/inbox.tsx`, `test/deal-activity.browser.ts`, `test/home-columns.browser.ts`, proposed `test/partner-asks.browser.ts`. G13 consumes the completed G04 notice projection and actions. G04 owns the shared eligibility and signed-in writes. G13 owns the Updates read, marks endpoint and app controls.
 
 ### depends_on
 
@@ -314,7 +314,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `src/deals/calendar.ts`, `src/deals/calendar.test.ts`, `src/deals/routes.ts`, `src/deals/routes.test.ts`, `docs/screens/calendar.md`. A `calendar.html`, `js/calendar.js`, `js/calendar-model.js`, `css/calendar.css`, `docs/features/calendar.md`, proposed `test/calendar-list.browser.ts`.
+- E Foreman `engine/deals/calendar.ts`, `engine/deals/calendar.test.ts`, `engine/deals/routes.ts`, `engine/deals/routes.test.ts`, `docs/screens/calendar.md`. A `calendar.html`, `js/calendar.js`, `js/calendar-model.js`, `css/calendar.css`, `docs/features/calendar.md`, proposed `test/calendar-list.browser.ts`.
 
 ### depends_on
 
@@ -340,13 +340,13 @@ Use the [builder report format](#builder-report-format).
 | --------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | G07.1     | Check Every week, Every 2 weeks, Every month, Every quarter and Every year in Add step and Edit on deals and the lead, client and vendor editors. Exercise Door 18 completion by ID and subject and Door 21 acceptance for call, meeting and note proposals. Race two distinct requests for the same observed subject occurrence and race a proposal against a direct end. Check that the loser cannot finish the successor, an unversioned repeat request writes nothing, and same-key replay returns the first receipt. Exercise both job completion routes and the owner's Home Undo proof below. Check one successor and Activity line, rollback on conflict, and no successor on dismissal or cancellation. Test month-end and leap-day anchor recovery under the ruled cadence, direct and automatic Undo under the ruled policy with untouched, edited and already completed successors, and no Undo for proposal acceptance. Prove that automatic Undo still requires the owner and exact job completion change ID. | Run engine `npm run check` and app `node --test test/deal-next-steps.browser.ts test/home-columns.browser.ts`. |
 
-For automatic Undo, complete a repeating ordinary deal step as a job so the exact successor opens with a future due date. In `src/held-steps.test.ts`, read `automatic_resolutions` as the signed-in owner and use the returned completed step ID and change ID to undo. Confirm the original step reopens, the exact successor retires, and the completion leaves the next Home read. Check that the other partner cannot see or undo it and that an unrelated replacement, edited successor, or completed successor offers no Undo. In `test/home-columns.browser.ts`, load the owner's Home fresh from the same response contract, open the offered completion review, and click **Undo**. Assert the request carries the completed step ID and returned change ID. After refresh, the original due step is back and the Undo review is gone.
+For automatic Undo, complete a repeating ordinary deal step as a job so the exact successor opens with a future due date. In `engine/held-steps.test.ts`, read `automatic_resolutions` as the signed-in owner and use the returned completed step ID and change ID to undo. Confirm the original step reopens, the exact successor retires, and the completion leaves the next Home read. Check that the other partner cannot see or undo it and that an unrelated replacement, edited successor, or completed successor offers no Undo. In `test/home-columns.browser.ts`, load the owner's Home fresh from the same response contract, open the offered completion review, and click **Undo**. Assert the request carries the completed step ID and returned change ID. After refresh, the original due step is back and the Undo review is gone.
 
 G07 also proves the Your partner history read. Seed native and imported history with matching display names, jobs sponsored by the counterpart, imported automatic causes and more than a page of newer ineligible entries. Page through eligible entries with tied timestamps and verify none are dropped, duplicated or misattributed. Check the existing unfiltered read.
 
 ### Files
 
-- E Foreman `src/next-steps.ts`, `src/next-steps.test.ts`, `src/held-steps.ts`, `src/held-steps.test.ts`, `src/proposals.ts`, `src/proposals.test.ts`, `src/home-steps.ts`, `src/home-steps.test.ts`, `src/deals/next-detail.ts`, `src/who-did-what.ts`, `src/who-did-what.test.ts`, `schema/next.sql`, proposed `schema/add-next-step-repeat.sql`, `docs/new-database.md`. A `js/pipeline.js`, `js/leads-workspace-app.js`, `js/workspace-business.js`, `src/ui/home/sections.tsx`, `src/ui/home/home.tsx`, `src/ui/home/inbox.tsx`, `test/deal-next-steps.browser.ts`, `test/home-columns.browser.ts`, proposed `test/step-repeat.browser.ts`. Update E `docs/screens/home-inbox.md` with the automatic Undo eligibility. Update E `docs/screens/deals.md`, `docs/screens/leads.md`, `docs/screens/clients.md` and `docs/screens/vendors.md` with the editor changes.
+- E Foreman `engine/next-steps.ts`, `engine/next-steps.test.ts`, `engine/held-steps.ts`, `engine/held-steps.test.ts`, `engine/proposals.ts`, `engine/proposals.test.ts`, `engine/home-steps.ts`, `engine/home-steps.test.ts`, `engine/deals/next-detail.ts`, `engine/who-did-what.ts`, `engine/who-did-what.test.ts`, `schema/next.sql`, proposed `schema/add-next-step-repeat.sql`, `docs/new-database.md`. A `js/pipeline.js`, `js/leads-workspace-app.js`, `js/workspace-business.js`, `src/ui/home/sections.tsx`, `src/ui/home/home.tsx`, `src/ui/home/inbox.tsx`, `test/deal-next-steps.browser.ts`, `test/home-columns.browser.ts`, proposed `test/step-repeat.browser.ts`. Update E `docs/screens/home-inbox.md` with the automatic Undo eligibility. Update E `docs/screens/deals.md`, `docs/screens/leads.md`, `docs/screens/clients.md` and `docs/screens/vendors.md` with the editor changes.
 
 ### depends_on
 
@@ -374,7 +374,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `src/updates.ts`, `src/updates.test.ts`. A `notifications.html`, `js/notifications.js`, `js/notifications-model.js`, `css/notifications.css`, `test/updates-destinations.browser.ts`, `test/notifications-check.test.mjs`.
+- E Foreman `engine/updates.ts`, `engine/updates.test.ts`. A `notifications.html`, `js/notifications.js`, `js/notifications-model.js`, `css/notifications.css`, `test/updates-destinations.browser.ts`, `test/notifications-check.test.mjs`.
 
 ### depends_on
 
@@ -402,7 +402,7 @@ Use the [builder report format](#builder-report-format).
 
 ### Files
 
-- E Foreman `src/next-steps.ts`, `src/next-steps.test.ts`, `src/home-steps.ts`, `src/home-steps.test.ts`, `src/deals/next-detail.ts`, `schema/next.sql`, proposed `schema/add-step-item-progress.sql`, `docs/new-database.md`. A `src/ui/home/sections.tsx`, `js/pipeline.js`, `test/home-columns.browser.ts`, `test/deal-next-steps.browser.ts`. Reserve the exact existing checklist read paths at the G07 handoff.
+- E Foreman `engine/next-steps.ts`, `engine/next-steps.test.ts`, `engine/home-steps.ts`, `engine/home-steps.test.ts`, `engine/deals/next-detail.ts`, `schema/next.sql`, proposed `schema/add-step-item-progress.sql`, `docs/new-database.md`. A `src/ui/home/sections.tsx`, `js/pipeline.js`, `test/home-columns.browser.ts`, `test/deal-next-steps.browser.ts`. Reserve the exact existing checklist read paths at the G07 handoff.
 
 ### depends_on
 
