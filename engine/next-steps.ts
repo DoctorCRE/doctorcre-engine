@@ -246,6 +246,23 @@ export async function lockSubject(
 
 export const replacedNextStepReason = "Replaced by a new next step";
 
+async function checkReplacementVersion(
+	tx: Transaction<DB>,
+	seen: SeenStep | null,
+	currentId: string | undefined,
+) {
+	const current_version = currentId
+		? ((await latestChange(tx, "next_step", currentId)) ?? 0)
+		: null;
+	if (
+		seen?.next_step_id !== currentId ||
+		(seen && seen.change_id !== current_version)
+	)
+		throw new SaveRefusal(
+			new Refusal(409, "version_conflict", { current_version }),
+		);
+}
+
 export async function cancelCurrentStep(
 	tx: Transaction<DB>,
 	subject: CurrentSubject,
@@ -297,16 +314,7 @@ export async function cancelCurrentStep(
 			.where(openStep)
 			.forNoKeyUpdate()
 			.executeTakeFirst();
-		const current_version = current
-			? ((await latestChange(tx, "next_step", current.id)) ?? 0)
-			: null;
-		if (
-			seen?.next_step_id !== current?.id ||
-			(seen && seen.change_id !== current_version)
-		)
-			throw new SaveRefusal(
-				new Refusal(409, "version_conflict", { current_version }),
-			);
+		await checkReplacementVersion(tx, seen, current?.id);
 		if (!current) return;
 		cancel = cancel.where("id", "=", current.id);
 	}
@@ -328,10 +336,12 @@ async function openMeetingStep(
 		deal_id,
 		owner_party_id,
 		source_ref,
+		seen,
 	}: {
 		deal_id: string;
 		owner_party_id: string | null;
 		source_ref: string;
+		seen: SeenStep | null | undefined;
 	},
 ): Promise<StepCreateReceipt | undefined> {
 	await lockSubject(tx, { kind: "deal", id: deal_id });
@@ -345,12 +355,15 @@ async function openMeetingStep(
 		) as change_id
 		${openDealStep(deal_id, ownerId, sql.lit(false))}
 		and existing.source_ref = ${source_ref}
+		${seen === undefined ? sql`` : sql`for no key update of existing`}
 	`.execute(tx);
-	if (step)
-		return {
-			next_step_id: step.next_step_id,
-			change_id: step.change_id === null ? null : Number(step.change_id),
-		};
+	if (!step) return;
+	if (seen !== undefined)
+		await checkReplacementVersion(tx, seen, step.next_step_id);
+	return {
+		next_step_id: step.next_step_id,
+		change_id: step.change_id === null ? null : Number(step.change_id),
+	};
 }
 
 export async function createStep(
@@ -387,6 +400,7 @@ export async function createStep(
 			deal_id,
 			owner_party_id,
 			source_ref: meetingSource,
+			seen: seen_current_step,
 		});
 		if (existing) return existing;
 	}
