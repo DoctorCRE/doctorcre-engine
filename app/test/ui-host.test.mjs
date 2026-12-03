@@ -63,32 +63,26 @@ test('with ?ui=react a partner can use the stage workspace without losing the pa
   await page.locator('#invoiceSearch').waitFor({ state: 'visible' });
   assert.equal(bundleRequests.length, 1);
   assert.equal(await page.locator('#appLayout .workspace-group').count(), 2);
-  await page.getByRole('button', { name: 'Workspace sidebar', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('#appSidebar').hidden);
-  assert.equal(await page.locator('#appLayout .workspace-group').count(), 3);
+  assert.equal(await page.getByRole('button', { name: 'Workspace sidebar', exact: true }).count(), 0);
   assert.equal(await page.locator('#appLayout .invoice-workspace').count(), 1);
   await page.evaluate(() => {
-    window.workspacePageNodes = ['#appSidebar', '.app-layout-center', '#appToday', '.invoice-workspace']
+    window.workspacePageNodes = ['.app-layout-center', '#appToday', '.invoice-workspace']
       .map(selector => [selector, document.querySelector(selector)]);
   });
-
-  const divider = page.getByRole('separator', { name: 'Resize panels', exact: true }).first();
-  const sidebarWidth = () => page.locator('#appSidebar').evaluate(node => node.getBoundingClientRect().width);
-  const beforeResize = await sidebarWidth();
+  const divider = page.getByRole('separator', { name: 'Resize panels', exact: true });
+  const todayWidth = () => page.locator('#appToday').evaluate(node => node.getBoundingClientRect().width);
+  const beforeResize = await todayWidth();
   await page.locator('#invoiceSearch').fill('synthetic workspace draft');
   await divider.focus();
-  await page.keyboard.press('ArrowRight');
-  assert.ok(await sidebarWidth() > beforeResize + 20);
+  await page.keyboard.press('ArrowLeft');
+  assert.ok(await todayWidth() > beforeResize + 20);
   assert.equal(await page.locator('#invoiceSearch').inputValue(), 'synthetic workspace draft');
-  assert.equal(await page.evaluate(() => window.workspacePageNodes
-    .every(([selector, node]) => node === document.querySelector(selector))), true);
-
-  await page.getByRole('button', { name: 'Close workspace', exact: true }).click();
-  await page.waitForFunction(() => document.querySelector('#appSidebar').hidden);
+  await page.getByRole('button', { name: 'Today sidebar', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('#appToday').hidden);
+  assert.equal(await page.locator('#appLayout .workspace-group').count(), 1);
+  await page.getByRole('button', { name: 'Today sidebar', exact: true }).click();
+  await page.waitForFunction(() => !document.querySelector('#appToday').hidden);
   assert.equal(await page.locator('#appLayout .workspace-group').count(), 2);
-  await page.getByRole('button', { name: 'Workspace sidebar', exact: true }).click();
-  await page.waitForFunction(() => !document.querySelector('#appSidebar').hidden);
-  assert.equal(await page.locator('#appLayout .workspace-group').count(), 3);
   assert.equal(await page.evaluate(() => window.workspacePageNodes
     .every(([selector, node]) => node === document.querySelector(selector))), true);
   assert.ok(await page.locator('#invoiceSearch').isVisible());
@@ -100,7 +94,7 @@ test('with ?ui=react a partner can use the stage workspace without losing the pa
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.locator('#appLayout .workspace-shell').waitFor();
-  assert.equal(await page.locator('#appLayout .workspace-group').count(), 3);
+  assert.equal(await page.locator('#appLayout .workspace-group').count(), 2);
 });
 
 test('the React workspace flag does not load for an unrecognized fixture actor', async t => {

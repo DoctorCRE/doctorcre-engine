@@ -301,34 +301,6 @@ async function app(
         return key === "deal-cutover-date" ? "2026-11-20" : switchDayKeys.has(key) ? "on" : null;
       },
     },
-    ...(switchDay && {
-      ENGINE: {
-        async fetch(input: Request) {
-          const url = new URL(input.url);
-          const path = url.pathname;
-          assert.equal(input.headers.get("cookie"), "__Host-dealroom_session=directory-fixture");
-          if (signIn === "carr") {
-            const response = await dealDocumentsResponse(input, "fixture-carr");
-            if (response) return response;
-          }
-          if (path !== "/api/engine/clients" && path !== "/api/engine/vendors") {
-            assert.ok(env?.PARTNER_APP);
-            return env.PARTNER_APP.fetch(input);
-          }
-          url.pathname = path.replace("/api/engine", "/api/v1/business");
-          const payload = directoryFixture(url.href);
-          if (path === "/api/engine/vendors" && Array.isArray(payload.rows)) {
-            for (const row of payload.rows) {
-              const note = vendorContactNotes[Number(row.ref.split("-").at(-1)) - 1];
-              if (note === undefined) continue;
-              row.relationship.last_contacted_at = note === null ? null : "2026-10-01T01:30:00Z";
-              row.relationship.last_contact_note = note;
-            }
-          }
-          return Response.json(payload);
-        },
-      },
-    }),
     CARR: {
       fetch: async (input) => {
         const path = new URL(input.url).pathname;
@@ -610,7 +582,16 @@ async function app(
         if (/^\/api\/engine\/(clients|vendors)(?:\/|$)/.test(path)) {
           assert.equal(input.headers.get("cookie"), `${cookieName}=${token}`);
           url.pathname = path.replace("/api/engine", "/api/v1/business");
-          return Response.json(directoryFixture(url.href));
+          const payload = directoryFixture(url.href);
+          if (path === "/api/engine/vendors" && Array.isArray(payload.rows)) {
+            for (const row of payload.rows) {
+              const note = vendorContactNotes[Number(row.ref.split("-").at(-1)) - 1];
+              if (note === undefined) continue;
+              row.relationship.last_contacted_at = note === null ? null : "2026-10-01T01:30:00Z";
+              row.relationship.last_contact_note = note;
+            }
+          }
+          return Response.json(payload);
         }
         if (path === "/api/engine/leads" && url.searchParams.get("workspace") === "leads") {
           assert.equal(
@@ -649,26 +630,28 @@ async function app(
   };
   assets ??= appAssetSnapshot();
   const site = new Map(await assets);
-  if (legacyDayAssets) {
-    for (const [path, body] of Object.entries(legacyTourDay)) {
-      const asset = site.get(path);
-      assert.ok(asset);
-      site.set(path, { ...asset, body: Buffer.from(body) });
-    }
-  }
   const routes = new Map();
   if (legacyDayAssets) {
-    const dayPath = "/tours/day.html";
-    const day = site.get(dayPath);
-    assert.ok(day);
-    routes.set(dayPath, day);
+    const switcher = "/js/ui-switcher-history.generated.js";
+    const switcherAsset = site.get(switcher);
+    assert.ok(switcherAsset);
+    site.delete(switcher);
+    routes.set(switcher, switcherAsset);
+    for (const [path, body] of Object.entries(legacyTourDay)) {
+      site.delete(path);
+      routes.set(path, {
+        body: Buffer.from(body),
+        contentType: path.endsWith(".html") ? "text/html" : "text/javascript",
+      });
+    }
   }
-  if (keepLegacyDayWorker || legacyDayAssets) {
+  if (keepLegacyDayWorker) {
     const workerPath = "/tours/day-sw.js";
-    const worker = site.get(workerPath);
-    assert.ok(worker);
     site.delete(workerPath);
-    routes.set(workerPath, { ...worker, body: Buffer.from(legacyTourDay[workerPath]) });
+    routes.set(workerPath, {
+      body: Buffer.from(legacyTourDay[workerPath]),
+      contentType: "text/javascript",
+    });
   }
   const server = await startWorkerFixture({ assets: site, env, port, routes });
   t.after(() => server.close());
@@ -744,7 +727,7 @@ for (const lookup of ["stalled", "unknown", "on"]) {
       assets: await assets,
       env: {
         APP_ENV: "production",
-        PARTNER_SIGN_IN: "carr",
+        WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
         ENGINE_ROUTING: {
           async get(key: string) {
             if (key !== "home-from-engine" && key !== "frame-from-engine") return productionRouting.get(key);
@@ -752,18 +735,13 @@ for (const lookup of ["stalled", "unknown", "on"]) {
             return lookup === "stalled" ? held.promise : lookup === "unknown" ? "ON" : "on";
           },
         },
-        CARR: {
-          async fetch(request: Request) {
-            const path = new URL(request.url).pathname;
-            if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
-            if (path === "/mcp") return Response.json({ error: "legacy_read" }, { status: 503 });
-            return new Response(null, { status: request.headers.get("sec-fetch-mode") === "navigate" ? 200 : 404 });
-          },
-        },
-        ENGINE: {
+        PARTNER_APP: {
           async fetch(request: Request) {
             const url = new URL(request.url);
+            if (url.pathname === "/auth/session")
+              return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" });
             if (url.pathname === "/api/engine/deals") return Response.json(dealBoard);
+            if (url.pathname === "/api/engine/calendar/meetings") return Response.json({ meetings: [] });
             if (url.pathname === "/api/engine/home/today")
               return Response.json({
                 ok: true,
@@ -3125,36 +3103,23 @@ test("the recorder opens every filed deal from the Deals board", async (t) => {
   assert.deepEqual(reads.sort(), [callOutcomesPath, secondPath].sort());
 });
 
-test("the recorder waits for engine filing with either Deals save setting", async (t) => {
-  for (const callSavesOn of [false, true]) {
-    await t.test(callSavesOn ? "engine saves on" : "engine saves off", async (t) => {
-      let statusReads = 0;
-      const { server, context } = await app(t, { callReview: () => callOutcomes("pending") });
-      const page = await context.newPage();
-      if (callSavesOn)
-        await page.route("**/deals?*", async (route) => {
-          const response = await route.fetch();
-          await route.fulfill({
-            response,
-            body: (await response.text()).replace("<html ", "<html data-deals-saves-from-engine "),
-          });
-        });
-      await page.clock.install();
-      await routeRecorder(page, () => ({
-        status: { state: "ready_review" },
-        report: ++statusReads > 1 ? { engine_call: recorderReceipt } : { report: { summary: recorderSummary } },
-      }));
-      await page.goto(server.origin + dealPage);
-      await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
-      assert.equal(await page.locator("html[data-deals-saves-from-engine]").count(), Number(callSavesOn));
-      const firstStatus = page.waitForResponse((response) => response.url().includes("/api/engine-capture/status?"));
-      const dialog = await openRecorder(page);
-      await firstStatus;
-      await page.clock.runFor(61_000);
-      await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 6_000 });
-      assert.ok(statusReads > 1);
-    });
-  }
+test("the recorder waits for engine filing", async (t) => {
+  let statusReads = 0;
+  const { server, context } = await app(t, { callReview: () => callOutcomes("pending") });
+  const page = await context.newPage();
+  await page.clock.install();
+  await routeRecorder(page, () => ({
+    status: { state: "ready_review" },
+    report: ++statusReads > 1 ? { engine_call: recorderReceipt } : { report: { summary: recorderSummary } },
+  }));
+  await page.goto(server.origin + dealPage);
+  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  const firstStatus = page.waitForResponse((response) => response.url().includes("/api/engine-capture/status?"));
+  const dialog = await openRecorder(page);
+  await firstStatus;
+  await page.clock.runFor(61_000);
+  await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 6_000 });
+  assert.ok(statusReads > 1);
 });
 
 test("an uncertain call decision keeps its key after leaving and reopening the deal", async (t) => {
@@ -3388,142 +3353,51 @@ test("an old deal bookmark opens the overview with the engine tour planner off",
   assert.equal(new URL(page.url()).searchParams.has("tab"), false);
 });
 
-for (const openDay of [true, false]) {
-  test(
-    openDay
-      ? "an in-flight CARR day refresh keeps the recording before the storage event"
-      : "a first bookmark visit escapes the installed CARR day cache",
-    async (t) => {
-      const carr = await app(t, { legacyDayAssets: true });
-      const day = await carr.context.newPage();
-      if (openDay) {
-        await day.addInitScript(() => {
-          window.addEventListener(
-            "storage",
-            (event) => {
-              if (event.key !== "doctorcre-tour-sign-in-epoch-v1") return;
-              event.stopImmediatePropagation();
-              document.documentElement.dataset.cutoverSignalHeld = "true";
-            },
-            true,
-          );
-        });
-      }
-      const path = `/tours/day.html?tour=${tour}&mode=live`;
-      await day.goto(carr.server.origin + (openDay ? path : "/tours/property-panel.css"));
-      if (openDay) await day.getByText("Tour unavailable", { exact: true }).waitFor();
-      await day.evaluate(
-        async ({ tourId, openDay, engineBinding }) => {
-          const scope = "a".repeat(64);
-          localStorage.setItem("doctorcre-session-binding-v1", openDay ? "0".repeat(64) : engineBinding);
-          sessionStorage.setItem(
-            "doctorcre-tour-day-session-v1",
-            JSON.stringify({
-              scope,
-              userRef: "joe",
-              tourId,
-              epoch: "initial",
-            }),
-          );
-          if (openDay) {
-            sessionStorage.setItem(
-              "doctorcre-tour-pending-v1",
-              JSON.stringify({ sessionBinding: `sha256:${scope}`, composer: { rows: [] } }),
-            );
-            const request = indexedDB.open("doctorcre-tour-day-drafts-v1", 1);
-            await new Promise<void>((resolve, reject) => {
-              request.onerror = () => reject(request.error);
-              request.onsuccess = () => {
-                const db = request.result;
-                const tx = db.transaction("notes", "readwrite");
-                tx.objectStore("notes").put({ scope, id: "recording", tour_id: tourId, audio: new Blob(["audio"]) });
-                tx.oncomplete = () => {
-                  db.close();
-                  resolve();
-                };
-              };
-            });
-          } else {
-            const worker = await navigator.serviceWorker.register("/tours/day-sw.js");
-            await navigator.serviceWorker.ready;
-            if (!worker.active) throw new Error("Offline day worker did not install");
-          }
-        },
-        {
-          tourId: tour,
-          openDay,
-          engineBinding: createHash("sha256")
-            .update(JSON.stringify(["joe", "fixture-first"]))
-            .digest("hex"),
-        },
+test("a first bookmark visit escapes the installed CARR day cache", async (t) => {
+  const carr = await app(t, { legacyDayAssets: true });
+  const day = await carr.context.newPage();
+  await day.goto(carr.server.origin + "/tours/property-panel.css");
+  const binding = createHash("sha256")
+    .update(JSON.stringify(["joe", "fixture-first"]))
+    .digest("hex");
+  await day.evaluate(
+    async ({ tourId, binding }) => {
+      localStorage.setItem("doctorcre-session-binding-v1", binding);
+      sessionStorage.setItem(
+        "doctorcre-tour-day-session-v1",
+        JSON.stringify({ scope: "a".repeat(64), userRef: "joe", tourId, epoch: "initial" }),
       );
-      if (!openDay) {
-        await day.waitForFunction(() => navigator.serviceWorker.controller);
-        const cachedSession = await day.evaluate(async () => {
-          const cached = await caches.match("/js/private-session.js");
-          return await cached?.text();
-        });
-        assert.equal(cachedSession, legacyTourDay["/js/private-session.js"]);
-      }
-      const oldRead = Promise.withResolvers<void>();
-      const releaseRead = Promise.withResolvers<void>();
-      if (openDay) {
-        const partner = await carr.context.newPage();
-        await partner.goto(carr.server.origin + "/tours/property-panel.css");
-        await day.route("**/auth/session", async (route) => {
-          oldRead.resolve();
-          await releaseRead.promise;
-          await route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "legacy-cached-sign-in" } });
-        });
-        await day.locator("#day-refresh").click();
-        await oldRead.promise;
-        await partner.evaluate(() => localStorage.setItem("doctorcre-tour-sign-in-epoch-v1", "fixture-new-epoch"));
-        await day.locator('html[data-cutover-signal-held="true"]').waitFor({ state: "attached", timeout: 1500 });
-        releaseRead.resolve();
-        await day.waitForURL("**/public-shell/session-ended.html", { timeout: 5000 });
-        const saved = await day.evaluate(async () => {
-          const binding = sessionStorage.getItem("doctorcre-tour-day-session-v1");
-          const draft = sessionStorage.getItem("doctorcre-tour-pending-v1");
-          const notes = await new Promise<number>((resolve, reject) => {
-            const request = indexedDB.open("doctorcre-tour-day-drafts-v1", 1);
-            request.onerror = () => reject(request.error);
-            request.onsuccess = () => {
-              const db = request.result;
-              const read = db.transaction("notes").objectStore("notes").count();
-              read.onsuccess = () => {
-                db.close();
-                resolve(read.result);
-              };
-            };
-          });
-          return { binding, draft, notes };
-        });
-        assert.equal(saved.notes, 1);
-        assert.ok(saved.binding);
-        assert.ok(saved.draft);
-      } else {
-        const port = Number(new URL(carr.server.origin).port);
-        await carr.server.close();
-        const engine = await app(t, { port, tourPlans: true, keepLegacyDayWorker: true });
-        assert.equal(engine.server.origin, carr.server.origin);
-        await day.request.get(engine.server.origin + "/auth/callback/google?fixture=first", { maxRedirects: 0 });
-        const navigation = day.waitForResponse((response) => new URL(response.url()).pathname === "/tours/day.html");
-        await day.evaluate((path) => {
-          location.href = path;
-        }, `${path}&deal=${dealId}`);
-        assert.equal((await navigation).fromServiceWorker(), true);
-        await day.waitForURL(
-          (url) =>
-            url.pathname === "/deals" &&
-            url.searchParams.get("deal") === dealId &&
-            url.searchParams.get("tab") === "tours",
-          { timeout: 5000 },
-        );
-        assert.ok(engine.server.requests.some(({ path }) => path === "/js/ui-switcher-history.generated.js"));
-        assert.ok(!engine.server.requests.some(({ path }) => path.startsWith("/api/tours/")));
-        assert.equal(engine.carrChecks(), 0);
-        assert.ok(await day.evaluate(() => sessionStorage.getItem("doctorcre-tour-day-session-v1")));
-      }
+      const worker = await navigator.serviceWorker.register("/tours/day-sw.js");
+      await navigator.serviceWorker.ready;
+      if (!worker.active) throw new Error("Offline day worker did not install");
     },
+    { tourId: tour, binding },
   );
-}
+  await day.waitForFunction(() => navigator.serviceWorker.controller);
+  const cachedSession = await day.evaluate(async () => {
+    const cached = await caches.match("/js/private-session.js");
+    return await cached?.text();
+  });
+  assert.equal(cachedSession, legacyTourDay["/js/private-session.js"]);
+
+  const port = Number(new URL(carr.server.origin).port);
+  await carr.server.close();
+  const engine = await app(t, { port, tourPlans: true, keepLegacyDayWorker: true });
+  assert.equal(engine.server.origin, carr.server.origin);
+  await day.request.get(engine.server.origin + "/auth/callback/google?fixture=first", { maxRedirects: 0 });
+  const navigation = day.waitForResponse((response) => new URL(response.url()).pathname === "/tours/day.html");
+  const path = `/tours/day.html?tour=${tour}&mode=live&deal=${dealId}`;
+  await day.evaluate((path) => {
+    location.href = path;
+  }, path);
+  assert.equal((await navigation).fromServiceWorker(), true);
+  await day.waitForURL(
+    (url) =>
+      url.pathname === "/deals" && url.searchParams.get("deal") === dealId && url.searchParams.get("tab") === "tours",
+    { timeout: 5000 },
+  );
+  assert.ok(engine.server.requests.some(({ path }) => path === "/js/ui-switcher-history.generated.js"));
+  assert.ok(!engine.server.requests.some(({ path }) => path.startsWith("/api/tours/")));
+  assert.equal(engine.carrChecks(), 0);
+  assert.ok(await day.evaluate(() => sessionStorage.getItem("doctorcre-tour-day-session-v1")));
+});

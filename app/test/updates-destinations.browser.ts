@@ -247,8 +247,8 @@ for (const width of viewports)
     for (const entry of ["More", "old bookmark"]) {
       test(`Closing anniversaries heading and title agree from ${entry} at ${width}px in ${theme} mode`, async (t) => {
         const { page } = await open(t, width, theme);
-        await page.route("**/api/v1/intelligence/client-anniversary-read?**", (route) =>
-          route.fulfill({ json: anniversaryRecording.ready.output }),
+        await page.route("**/api/engine/closing-anniversaries", (route) =>
+          route.fulfill({ json: anniversaryRecording.ready.output.rows }),
         );
         if (entry === "More") {
           await page.goto(server.origin);
@@ -643,28 +643,19 @@ test("Mark read by keyboard keeps focus on its row, or the next row when it leav
   assert.equal(await focused(), `${second.source_id} row-toggle`, "focus stays on the same row");
 });
 
-test("an old-feed change stays open when a refresh brings a newer one", async (t) => {
-  const event = (id: string, field: string) => ({
-    id,
-    field,
-    verb: "patch-deal-field",
-    actor: "joe",
-    subject_type: "deal",
-    subject_id: deal,
-    recorded_at: `2026-11-20T1${id}:00:00Z`,
-  });
-  let events = [event("1", "phase")];
-  const { page } = await open(t, 1280, "dark", {}, false);
-  await page.route("**/pipeline/changes**", (route) => {
-    const from = Number(new URL(route.request().url()).searchParams.get("cursor") ?? 0);
-    return route.fulfill({ json: { events: events.slice(from), cursor: `${events.length}` } });
+test("an activity change stays open when a refresh brings a newer one", async (t) => {
+  const first = change("Joe", "changed the phase");
+  const second = { ...change("Joe", "added a note"), changed_at: "2026-11-20T16:00:00Z" };
+  let changes = [first];
+  const { page } = await open(t, 1280, "dark", {
+    "GET /api/engine/updates/changes": () => ({ json: { changes, next_before: null } }),
   });
   await page.goto(updatesPath);
-  const older = page.getByRole("button", { name: "Phase", exact: true });
+  const older = page.getByRole("button", { name: "changed the phase", exact: true });
   await older.click({ timeout: 2500 });
-  events = [...events, event("2", "note")];
+  changes = [second, first];
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  const newer = page.getByRole("button", { name: "Note added", exact: true });
+  const newer = page.getByRole("button", { name: "added a note", exact: true });
   await newer.waitFor();
   assert.deepEqual(
     [await older.getAttribute("aria-expanded"), await newer.getAttribute("aria-expanded")],
@@ -1190,18 +1181,6 @@ test("a rejected activity cursor can be reloaded from the first page", async (t)
     sent.filter(({ key }) => key.endsWith("/changes")).map(({ search }) => search),
     ["", `?before=${encodeURIComponent(before)}`, ""],
   );
-});
-
-test("switch off keeps the old feed, settings and activity reads", async (t) => {
-  const { page, sent, verbs } = await open(t, 390, "dark", {}, false);
-  await page.goto(updatesPath);
-  await page.getByRole("heading", { name: "No updates yet", exact: true }).waitFor();
-  await page.goto(settingsPath);
-  await page.locator("#prefSummary").getByText("No quiet hours set · device push off", { exact: true }).waitFor();
-  assert.ok(verbs.includes("notification-feed"));
-  assert.ok(verbs.includes("read-notification-preferences"));
-  assert.ok(verbs.includes("/pipeline/changes"));
-  assert.ok(sent.every(({ key }) => key === "GET /api/engine/home/today"));
 });
 
 test("a conflict keeps the settings draft and notice visible when the refresh fails", async (t) => {

@@ -46,8 +46,8 @@ async function routeWorker(page: Page, env: Parameters<typeof worker.fetch>[1]) 
 test("partners see and manage prospects from Deals", async (t) => {
   const actor = "joe";
   const session = { actor: { slug: actor }, csrf_token: "synthetic-csrf" };
-  const CARR = { fetch: async () => Response.json(session) };
-  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { CARR } });
+  const PARTNER_APP = { fetch: async () => Response.json(session) };
+  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
   t.after(() => server.close());
   await mkdir("out/test-artifacts/name-matches", { recursive: true });
   const browser = await chromium.launch();
@@ -137,23 +137,10 @@ test("partners see and manage prospects from Deals", async (t) => {
         ENGINE_ROUTING: {
           get: async (key: string) => (enabled && (key === "deals-from-engine" || savesEnabled) ? "on" : null),
         },
-        CARR: {
-          fetch: async (request: Request) => {
-            if (new URL(request.url).pathname !== "/mcp") return Response.json(session);
-            const { id, params } = await request.json();
-            assert.notEqual(params.name, "new-deal", "a conversion must never reach the legacy writer");
-            return Response.json({
-              jsonrpc: "2.0",
-              id,
-              result: {
-                content: [{ type: "text", text: JSON.stringify(params.name === "deal-room-board" ? board : {}) }],
-              },
-            });
-          },
-        },
-        ENGINE: {
+        PARTNER_APP: {
           fetch: async (request: Request) => {
             const path = new URL(request.url).pathname;
+            if (path === "/auth/session") return Response.json(session);
             if (request.method === "POST") {
               const body = await request.json();
               assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
@@ -772,11 +759,6 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(conversionAttempts, 0, "phase must be chosen");
       await phaseField.selectOption("Research");
 
-      savesEnabled = false;
-      await save.click();
-      await form.getByText("Reload Deals before adding a deal.").waitFor();
-      assert.equal(conversionAttempts, 0);
-      savesEnabled = true;
       if (width === 390) {
         await clientField.fill("Example Outside");
         await form.getByRole("button", { name: "Example Outside Practice · Person" }).click();
@@ -823,8 +805,8 @@ test("partners see and manage prospects from Deals", async (t) => {
 
 test("an open prospect shows a partner's new note without disturbing the draft or focus", async (t) => {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
-  const CARR = { fetch: async () => Response.json(session) };
-  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { CARR } });
+  const PARTNER_APP = { fetch: async () => Response.json(session) };
+  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -867,11 +849,11 @@ test("an open prospect shows a partner's new note without disturbing the draft o
       const env = {
         GIT_SHA: "0".repeat(40),
         APP_ENV: "fixture",
-        CARR,
         ENGINE_ROUTING: { get: async () => "on" },
-        ENGINE: {
+        PARTNER_APP: {
           fetch: async (request: Request) => {
             const route = new URL(request.url).pathname;
+            if (route === "/auth/session") return Response.json(session);
             if (route === path) {
               const etag = `"${notes.length}"`;
               const condition = request.headers.get("if-none-match");
@@ -938,8 +920,8 @@ test("an open prospect shows a partner's new note without disturbing the draft o
 
 test("an automatic check-in on a prospect says who to check in with", async (t) => {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
-  const CARR = { fetch: async () => Response.json(session) };
-  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { CARR } });
+  const PARTNER_APP = { fetch: async () => Response.json(session) };
+  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
   t.after(() => server.close());
   await mkdir("out/test-artifacts/prospect-check-in", { recursive: true });
   const browser = await chromium.launch();
@@ -973,11 +955,11 @@ test("an automatic check-in on a prospect says who to check in with", async (t) 
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
-    CARR,
     ENGINE_ROUTING: { get: async () => "on" },
-    ENGINE: {
+    PARTNER_APP: {
       fetch: async (request: Request) => {
         const route = new URL(request.url).pathname;
+        if (route === "/auth/session") return Response.json(session);
         if (route === `/api/engine/prospects/${party}`)
           return Response.json({ ...prospect, notes: [], completed_follow_up: completed });
         if (route === "/api/engine/prospects") return Response.json({ prospects: [prospect], count: 1 });
@@ -1012,8 +994,8 @@ test("an automatic check-in on a prospect says who to check in with", async (t) 
 
 test("a follow-up with a blank display title shows its stored wording on the lane card", async (t) => {
   const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
-  const CARR = { fetch: async () => Response.json(session) };
-  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { CARR } });
+  const PARTNER_APP = { fetch: async () => Response.json(session) };
+  const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env: { PARTNER_APP } });
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -1038,9 +1020,8 @@ test("a follow-up with a blank display title shows its stored wording on the lan
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
-    CARR,
     ENGINE_ROUTING: { get: async () => "on" },
-    ENGINE: {
+    PARTNER_APP: {
       fetch: async (request: Request) =>
         new URL(request.url).pathname === "/api/engine/prospects"
           ? Response.json({ prospects: [prospect], count: 1 })

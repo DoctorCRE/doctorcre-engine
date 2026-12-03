@@ -12,45 +12,40 @@ async function fixture(onRead = () => {}, onWrite = () => {}) {
     assets,
     env: {
       APP_ENV: "fixture",
-      CARR: {
+      PARTNER_APP: {
         fetch: async (request) => {
-          if (new URL(request.url).pathname !== "/mcp")
+          const { pathname, searchParams } = new URL(request.url);
+          if (pathname === "/auth/session")
             return Response.json({ actor: { slug: "example-partner" }, csrf_token: "synthetic-test-token" });
-          const body = await request.json();
-          const { name, arguments: args } = body.params;
-          let value: unknown;
-          if (name === "lead-board") {
+          if (pathname === "/api/engine/leads") {
             onRead();
-            value = {
+            const id = searchParams.get("lead_id");
+            return Response.json({
               ...recording,
-              ...(args.lead_id ? { detail: { ...structuredClone(recording.detail), id: args.lead_id } } : {}),
-            };
-          } else if (name === "list-practice-origination") {
-            value = {
+              ...(id ? { detail: { ...structuredClone(recording.detail), id } } : {}),
+            });
+          }
+          if (pathname === "/api/engine/reasons-to-reach-out") {
+            return Response.json({
               ok: true,
               contract: "practice-origination.v1",
               cards: [],
               coverage: [],
               next_cursor: null,
               outreach_started: false,
-            };
-          } else if (name === "quiet-follow-ups") {
-            value = {
+            });
+          }
+          if (pathname === "/api/engine/quiet-follow-ups") {
+            return Response.json({
               schema_version: "quiet-follow-ups.v1",
               cadence: { lead_days: 45, vendor_days: 90 },
               proposals: [],
               sent: false,
               tasks_created: false,
-            };
-          } else {
-            onWrite();
-            value = { error: "unexpected_fixture_rpc" };
+            });
           }
-          return Response.json({
-            jsonrpc: "2.0",
-            id: body.id,
-            result: { content: [{ type: "text", text: JSON.stringify(value) }] },
-          });
+          if (request.method !== "GET") onWrite();
+          return Response.json({ error: "not_found" }, { status: 404 });
         },
       },
     },

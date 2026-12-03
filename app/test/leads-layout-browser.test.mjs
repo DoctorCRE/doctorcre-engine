@@ -57,7 +57,7 @@ for (const width of [1440, 390]) for (const theme of ['dark', 'light']) {
     await page.goto('http://localhost/leads');
     await page.locator('.lead-card').first().waitFor();
     await page.evaluate(theme => document.documentElement.dataset.theme = theme, theme);
-    await page.locator('#appSidebarToggle').waitFor();
+    await page.getByRole('combobox', { name: 'Board stage', exact: true }).waitFor();
     assert.equal(await page.locator('select:visible').filter({ has: page.locator('option[value="qualified"]') }).count(), 1, 'one visible stage selector serves the board');
     if (width === 390) {
       await page.mouse.move(195, 600);

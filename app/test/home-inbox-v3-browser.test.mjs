@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import axe from 'axe-core';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
+import { homeReminder } from './fixtures/home-reminder.ts';
 import { chromium } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 let outDir;
@@ -44,15 +45,14 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
   const id = '00000000-0000-0000-0000-000000000001';
-  const step = { item_id: `next_action:${id}`, source_type: 'next_action', source_id: id, source_version: '7',
-    source_state: 'needs_attention', title: 'Send sample terms', activity_at: '2026-11-03T12:00:00Z', hold_until: null,
-    due_on: '2026-11-16', days_late: 3, unseen: false, disposition: 'settled', snoozed_until: null, explicit_unsettle: false,
-    section: 'settled', base_version: '7:1:settled', context_label: 'Example Dental', open_url: null, kind_label: 'Task',
-    merged_source_ids: [id], action_id: id, action_version: 7, deal_id: '00000000-0000-0000-0000-000000000010', auto_settled: false,
-    completed_at: null, waiting_version: 0, waiting_on: null };
-  const feedback = { ...step, item_id: 'notification:00000000-0000-0000-0000-000000000002', source_type: 'notification',
-    kind: 'tour_feedback', kind_label: 'Update', title: 'Example Dental commented on a tour', due_on: null, days_late: null, disposition: 'inbox',
-    section: 'inbox', deal_id: null, action_id: null, action_version: null, base_version: '1:0:inbox' };
+  const step = { ...homeReminder, item_id: `next_action:${id}`, card_id: `next_action:${id}`,
+    source_id: id, action_id: id, source_version: '7', action_version: 7, merged_source_ids: [id],
+    title: 'Send sample terms', due_on: '2026-11-16', days_late: 3, late_label: '3 days late', base_version: '7:0:inbox' };
+  const feedbackId = '00000000-0000-4000-8000-000000000002';
+  const feedback = { ...step, item_id: `notification:${feedbackId}`, card_id: `notification:${feedbackId}`,
+    source_id: feedbackId, merged_source_ids: [feedbackId], source_type: 'notification', kind: 'tour_feedback',
+    kind_label: 'Tour feedback', title: 'Example Dental commented on a tour', due_on: null, days_late: null, late_label: null,
+    deal_id: null, action_id: null, action_version: null, base_version: '1:0:inbox', open_url: null, primary_action: 'Open' };
   await page.addInitScript(() => {
     const url = new URL(location.href);
     if (!url.searchParams.has('card')) return;
@@ -63,51 +63,43 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
     ok: true, schema_version: 'home-today.v1', viewer: 'joe', today: '2026-11-19',
     meetings: { state: 'empty', items: [] },
   } }));
-  let capabilities = false, stepOpen = true, feedbackOpen = true;
+  let stepOpen = true;
   const attendeeSteps = [];
   const writes = [];
   await page.route('**/mcp', route => {
     const { name, arguments: args } = route.request().postDataJSON().params;
     let payload = { items: [] };
-    if (name === 'read-home-inbox-v5') payload = { ok: true, schema_version: 'home-inbox.v5', engine_marks: true,
-      home_mark_drop: capabilities, home_proposal_drop: capabilities, auto_settle_enabled: true, working_collapsed: true,
-      truncated: false, limit: 1000, items: [...(stepOpen ? [step] : []), ...(feedbackOpen ? [feedback] : []), ...attendeeSteps] };
+    if (name === 'read-home-inbox-v5') payload = {
+      ok: true, schema_version: 'home-inbox.v5', engine_marks: true,
+      working_collapsed: true, truncated: false, limit: 1000,
+      items: [...(stepOpen ? [step] : []), feedback, ...attendeeSteps],
+    };
     if (name === 'end-engine-home-step') {
       writes.push({ name, args });
       stepOpen = false;
       payload = { next_step_id: id, status: 'cancelled', change_id: 8 };
     }
-    if (name === 'save-engine-home-mark') {
-      writes.push({ name, args });
-      feedbackOpen = args.action === 'undo_done';
-      feedback.base_version = feedbackOpen ? '2:0:inbox' : '2:0:done';
-      payload = { ok: true, item_id: feedback.item_id, base_version: feedback.base_version, previous: { disposition: null, snoozed_until: null } };
-    }
     return route.fulfill({ json: { result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
+  });
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => {
+    const reminders = [...(stepOpen ? [step] : []), ...attendeeSteps];
+    return route.fulfill({ json: { ok: true, schema_version: 'home-inbox.v6', home_mark_drop: true,
+      reminders: { count: reminders.length, items: reminders }, inbox: { count: 1, items: [feedback] },
+      waiting: { count: 0, items: [] },
+    } });
   });
   await page.clock.install({ time: new Date('2026-11-19T16:00:00Z') });
   await page.goto(`${server.origin}/?mode=live`);
-  const late = page.getByRole('region', { name: 'Reminders', exact: true });
+  const late = page.getByRole('region', { name: 'Your Moves', exact: true });
   const lateStep = late.locator('[data-inbox-row]').filter({ hasText: step.title });
   await lateStep.getByText('3 days late', { exact: false }).waitFor();
   assert.equal(await page.getByRole('region', { name: 'Hidden from inbox', exact: true }).count(), 0);
   assert.equal(await lateStep.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
-  assert.equal(await page.getByRole('checkbox').count(), 0);
+  assert.equal(await lateStep.getByRole('checkbox', { name: 'Mark done', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('checkbox', { name: /^Select / }).count(), 0);
   const tour = page.locator('[data-inbox-row]').filter({ hasText: feedback.title });
   assert.equal(await tour.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
   assert.equal(await tour.getByRole('button', { name: 'Done', exact: true }).count(), 0);
-  capabilities = true;
-  await page.clock.fastForward(60_000);
-  await tour.locator('h3 a').click();
-  await tour.getByRole('button', { name: 'Done', exact: true }).waitFor();
-  assert.equal(await tour.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
-  await tour.getByRole('button', { name: 'Done', exact: true }).click();
-  await tour.waitFor({ state: 'detached' });
-  await page.getByRole('button', { name: 'Undo', exact: true }).click();
-  await tour.waitFor();
-  assert.deepEqual(writes.map(({ args }) => args.action), ['done', 'undo_done']);
-  assert.equal(writes[1].args.base_version, '2:0:done');
-
   await lateStep.hover();
   await lateStep.getByRole('button', { name: 'Drop', exact: true }).click();
   const reason = page.getByRole('dialog', { name: 'Drop with a reason' });
@@ -115,29 +107,32 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   await page.keyboard.press('Escape');
   await reason.waitFor({ state: 'detached' });
   assert.equal(await lateStep.getByRole('button', { name: 'Drop', exact: true }).evaluate(button => button === document.activeElement), true);
-  assert.equal(writes.length, 2);
+  assert.deepEqual(writes, []);
   await lateStep.hover();
   await lateStep.getByRole('button', { name: 'Drop', exact: true }).click();
   await reason.getByLabel('Reason for dropping').fill('  Work moved to a different site.  ');
   await page.screenshot({ path: `test-artifacts/inbox-v3/engine-drop-${width}.png` });
+  const saved = page.waitForResponse(response => new URL(response.url()).pathname === '/mcp' &&
+    response.request().postDataJSON()?.params?.name === 'end-engine-home-step', { timeout: 7000 });
   await reason.getByRole('button', { name: 'Drop', exact: true }).click();
+  await saved;
   await lateStep.waitFor({ state: 'detached' });
-  assert.equal(writes[2].args.resolution, 'cancelled');
-  assert.equal(writes[2].args.reason, 'Work moved to a different site.');
+  assert.equal(writes[0].args.resolution, 'cancelled');
+  assert.equal(writes[0].args.reason, 'Work moved to a different site.');
   assert.equal(await page.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
 
   const names = ['Dana Example', 'Lee Example', 'Morgan Example', 'Taylor Example'];
   attendeeSteps.push(...names.map((name, index) => {
     const id = `00000000-0000-4000-8000-00000000001${index}`;
-    return { ...step, item_id: `next_action:${id}`, source_id: id, action_id: id, merged_source_ids: [id],
+    return { ...step, item_id: `next_action:${id}`, card_id: `next_action:${id}`, source_id: id, action_id: id, merged_source_ids: [id],
       title: 'Review the site plan', context_label: name, section: 'inbox', disposition: 'inbox',
-      deal_id: null, days_late: null, open_url: `/relationships?node=party:${id}` };
+      deal_id: null, due_on: null, days_late: null, late_label: null, open_url: `/relationships?node=party:${id}` };
   }));
   await page.clock.fastForward(60_000);
   for (const name of names) {
     const card = late.locator('[data-inbox-row]').filter({ hasText: name });
     await card.getByRole('link', { name: 'Review the site plan', exact: true }).waitFor();
-    await card.getByText(name, { exact: true }).waitFor();
+    await card.getByText(name, { exact: false }).waitFor();
   }
   assert.equal(await late.getByRole('region', { name: 'Late', exact: true }).count(), 0);
 });

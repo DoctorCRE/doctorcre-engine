@@ -1,21 +1,38 @@
-import { reproTest } from './support.mjs';
-import { expect } from 'e2e';
+import { expect } from "e2e";
+import { reproTest } from "./support.mjs";
 
 const test = reproTest();
-for (const viewport of [{ width: 1440, height: 960 }, { width: 390, height: 844 }]) test(`QA-009 returning from a non-first conversation prompts thread selection at ${viewport.width}px`, { tags: ['regression'], requires: ['browser'], retries: 0 }, async ({ app, browser, screen }) => {
-  await browser.setViewport(viewport);
-  await app.open('/doc-chats');
-  const controls = ['renameInput', 'renameSave', 'pinToggle', 'archiveToggle'];
-  for (const id of controls) await expect(browser.locator(`#${id}`)).toBeDisabled();
-  const row = browser.locator('#conversationList button[data-open]').nth(1);
-  await expect(row).toBeVisible();
-  await row.tap();
-  await expect(browser.locator('#turnsState')).toBeHidden();
-  for (const id of controls) await expect(browser.locator(`#${id}`)).toBeEnabled();
-  await browser.back();
-  await expect(browser).toHaveURL('/doc-chats');
-  await expect(browser.locator('#turnsStateTitle')).toHaveText(/select|choose|open/i);
-  for (const id of controls) await expect(browser.locator(`#${id}`)).toBeDisabled();
-  await browser.locator('#conversationList button[data-open]').first().tap();
-  for (const id of controls) await expect(browser.locator(`#${id}`)).toBeEnabled();
-});
+const first = "Sample lease chat";
+const second = "Sample timing chat";
+
+for (const viewport of [
+  { width: 1440, height: 960 },
+  { width: 390, height: 844 },
+]) {
+  test(`QA-009 returning from a non-first Doc chat leaves no chat selected at ${viewport.width}px`, {
+    tags: ["regression"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser, screen }) => {
+    await browser.setViewport(viewport);
+    const selected = browser.locator('#docChats a[aria-current="page"]');
+    const openChats = async () => {
+      if (viewport.width === 390) await screen.getByRole("button", "Recent chats").tap();
+    };
+    await app.open("/doc-chats?mode=live");
+    await expect(selected).toHaveCount(0);
+    await openChats();
+    await browser.locator('#docChats a[href$="chat=11111111-1111-4111-8111-111111111111"]').tap();
+    await expect(browser).toHaveURL("/doc-chats?mode=live&chat=11111111-1111-4111-8111-111111111111");
+    await openChats();
+    await expect(selected).toContainText(second);
+    if (viewport.width === 390) await screen.getByRole("button", "Close chats").tap();
+    await browser.back();
+    await expect(browser).toHaveURL("/doc-chats?mode=live");
+    await expect(selected).toHaveCount(0);
+    await openChats();
+    await browser.locator('#docChats a[href$="chat=11111111-1111-4111-8111-111111111110"]').tap();
+    await openChats();
+    await expect(selected).toContainText(first);
+  });
+}

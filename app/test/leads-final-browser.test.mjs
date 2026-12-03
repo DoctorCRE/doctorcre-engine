@@ -28,7 +28,16 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
     basis: 'last_contact', anchor_on: '2026-08-01', due_on: '2026-09-15', days_overdue: 16, owner: 'example-partner',
   }] });
   const writes = [];
-  await routeLeads(page, { getBoard: () => board, getQuiet, onWrite: value => writes.push(value) });
+  await routeLeads(page, {
+    getBoard: () => board, getQuiet,
+    onWrite: value => writes.push(value),
+    saveLead(leadId) {
+      const claimed = board.leads.find(row => row.id === leadId);
+      assert.ok(claimed);
+      claimed.owner = 'example-partner';
+      return Response.json({ ok: true, lead_id: leadId });
+    },
+  });
   await page.goto('http://localhost/leads');
   await page.locator('.lead-card').first().waitFor();
   const claim = page.locator('#leadBoard').getByRole('button', { name: 'Claim', exact: true }).first();
@@ -59,14 +68,15 @@ test('Claim is offered on unclaimed leads across active stages', async t => {
   assert.equal(await page.locator('#leadCount').innerText(), '1 lead');
   assert.equal(await page.locator('#leadBoard [data-claim]').count(), 0);
   await page.locator('#stageFilter').selectOption('');
-  await claim.focus();
-  await page.keyboard.press('Space');
+  const drawer = page.locator('#leadDetail');
+  assert.equal(await drawer.evaluate(node => node.open), false, 'the lead card starts closed');
+  await claim.press('Space');
   await settles(async () => assert.equal(await page.locator('#moveAnnouncement').innerText(), 'Lead claimed'));
   assert.equal(writes.length, 1);
   assert.equal(writes[0].name, 'claim-lead');
   assert.equal(writes[0].arguments.lead, 'L-1');
-  assert.equal(Object.hasOwn(writes[0].arguments, 'lead_id'), false);
-  assert.equal(await page.locator('#leadDetail').evaluate(node => node.open), false);
+  assert.equal(writes[0].arguments.lead_id, id(1));
+  await drawer.waitFor({ state: 'hidden', timeout: 5000 });
 });
 
 test('A mixed board keeps unversioned leads readable and only the versioned lead can save', async t => {
@@ -232,7 +242,7 @@ for (const failure of ['network', 401, 403]) test(`Slice A initial Leads identit
  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
  const writes = []; let failing = true;
  await routeLeads(page, { onWrite: value => writes.push(value) });
- await page.route('**/api/system-work/session', route => {
+ await page.route('**/auth/session', route => {
   if (!failing) return route.fallback();
   return failure === 'network' ? route.abort('internetdisconnected') : route.fulfill({ status: failure, json: {} });
  });

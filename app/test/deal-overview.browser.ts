@@ -86,14 +86,13 @@ async function openDeal(
     rejectNote?: () => Promise<Response | undefined>;
     [fact: string]: unknown;
   } = {},
-  { engineSignIn = false, theme }: { engineSignIn?: boolean; theme?: "light" | "dark" } = {},
+  { theme }: { theme?: "light" | "dark" } = {},
   tourFixture?: { actor(): string; respond(request: Request): Promise<Response | undefined> },
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
-      ...(engineSignIn && { PARTNER_SIGN_IN: "engine", PARTNER_APP: { fetch: partnerFetch } }),
-      CARR: { fetch: async () => Response.json(session) },
+      PARTNER_APP: { fetch: partnerFetch },
       ENGINE_ROUTING: { get: async () => "on" },
     },
   });
@@ -169,7 +168,6 @@ async function openDeal(
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
-    ...(engineSignIn && { PARTNER_SIGN_IN: "engine", PARTNER_APP: { fetch: partnerFetch } }),
     ENGINE_ROUTING: { get: async () => "on" },
     PARTNER_APP: {
       async fetch(request: Request) {
@@ -206,12 +204,28 @@ async function openDeal(
         if (request.method === "POST" && path === "/api/engine/activities") {
           const body = await request.json();
           writes.push([path, body.summary]);
-          noteTargets.push(body.about);
+          noteTargets.push(body.target);
           const refusal = await rejectNote?.();
           if (refusal) return refusal;
           const id = `00000000-0000-4000-8000-0000000ee${String(notes.length).padStart(3, "0")}`;
-          notes.push({ id, kind: "note", text: body.summary, actor: "joe", created_at: body.happened_at });
+          notes.push({ id, kind: "note", text: body.summary, actor: "joe", created_at: "2026-11-25T17:00:00Z" });
           return Response.json({ activity_id: id }, { status: 201 });
+        }
+        if (path === `/api/engine/records/deal/${dealId}/visits`) {
+          return Response.json({
+            record_kind: "deal",
+            record_id: dealId,
+            baseline: false,
+            last_seen_change_id: "1",
+            last_seen_at: "2026-11-25T17:00:00Z",
+            baseline_established_at: "2026-11-25T17:00:00Z",
+            snapshot_change_id: "1",
+            snapshot_receipt: "synthetic-visit",
+            unseen_count: 0,
+            has_more: false,
+            changed_fields: [],
+            changes: [],
+          });
         }
         if (path === `/api/engine/deals/${dealId}`) return Response.json(deal());
         if (rejectNote && path === `/api/engine/deals/${otherDealId}`) return Response.json(otherDeal());
@@ -258,35 +272,20 @@ async function openDeal(
   return { page, writes, noteTargets, origin: server.origin };
 }
 
-for (const [width, engineSignIn] of [
-  [390, false],
-  [1440, false],
-  [390, true],
-  [1440, true],
-] as const) {
-  test(`a failed note save restores only its original deal draft at ${width} with ${engineSignIn ? "shared" : "legacy"} notes`, async (t) => {
+for (const width of [390, 1440]) {
+  test(`a failed note save restores only its original deal draft at ${width}`, async (t) => {
     let refuseSave = true;
     const requestStarted = Promise.withResolvers<void>();
     const finishSave = Promise.withResolvers<void>();
     t.after(() => finishSave.resolve());
-    const { page, writes } = await openDeal(
-      t,
-      width,
-      820,
-      [],
-      [],
-      {
-        async rejectNote() {
-          if (!refuseSave) return;
-          requestStarted.resolve();
-          await finishSave.promise;
-          return engineSignIn
-            ? Response.json({ error: "unavailable" }, { status: 503 })
-            : Response.json({ error: "invalid_field_value" }, { status: 422 });
-        },
+    const { page, writes } = await openDeal(t, width, 820, [], [], {
+      async rejectNote() {
+        if (!refuseSave) return;
+        requestStarted.resolve();
+        await finishSave.promise;
+        return Response.json({ error: "unavailable" }, { status: 503 });
       },
-      { engineSignIn },
-    );
+    });
     const note = page.getByRole("textbox", { name: "Deal note", exact: true });
     await note.fill("Unsent cedar note");
     await note.press("Enter");
@@ -295,26 +294,19 @@ for (const [width, engineSignIn] of [
     await page.getByRole("button", { name: "Example Maple Practice", exact: true }).click();
     await page.getByRole("heading", { name: "Example Maple Practice", exact: true }).waitFor();
     await note.fill("New maple draft");
-    if (engineSignIn) {
-      const refused = page.waitForResponse(
-        (response) => new URL(response.url()).pathname === "/api/engine/activities" && response.status() === 503,
-      );
-      finishSave.resolve();
-      await refused;
-    } else {
-      finishSave.resolve();
-      await page.locator(`[data-op="activity-note:${dealId}"][data-state="refused"]`).waitFor({ state: "attached" });
-    }
+    const refused = page.waitForResponse(
+      (response) => new URL(response.url()).pathname === "/api/engine/activities" && response.status() === 503,
+    );
+    finishSave.resolve();
+    await refused;
     assert.deepEqual(writes, [["/api/engine/activities", "Unsent cedar note"]]);
     assert.equal(await note.inputValue(), "New maple draft");
     await page.locator("#panelClose").click();
     await page.getByRole("button", { name: "Example Cedar Dental Relocation", exact: true }).click();
     await expect(note).toHaveValue("Unsent cedar note");
-    if (engineSignIn) {
-      await expect(note.locator("xpath=ancestor::form").getByRole("status")).toHaveText(
-        "Note couldn’t be confirmed. Retry to check the save.",
-      );
-    }
+    await expect(note.locator("xpath=ancestor::form").getByRole("status")).toHaveText(
+      "Note couldn’t be confirmed. Retry to check the save.",
+    );
 
     await t.test("Activity resubmits the restored note as edited in Overview", async () => {
       const revised = "Revised cedar note";
@@ -323,11 +315,9 @@ for (const [width, engineSignIn] of [
       await page.getByRole("tab", { name: "Activity" }).click();
       const activityNote = page.getByRole("textbox", { name: "Note", exact: true });
       const displayed = await activityNote.inputValue();
-      const saved = page.waitForResponse((response) =>
-        engineSignIn
-          ? new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST"
-          : new URL(response.url()).pathname === "/mcp" &&
-            response.request().postData()?.includes('"add-deal-note"') === true,
+      const saved = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST",
       );
       await page.getByRole("button", { name: "Add note", exact: true }).click();
       await saved;
@@ -336,17 +326,15 @@ for (const [width, engineSignIn] of [
       await page.getByRole("button", { name: new RegExp(revised) }).waitFor();
       assert.equal(await activityNote.inputValue(), "");
     });
-    if (engineSignIn) {
-      await page.locator("#panelClose").click();
-      await page.getByRole("button", { name: "Example Maple Practice", exact: true }).click();
-      await expect(note).toHaveValue("New maple draft");
-      await page.evaluate(`import("/js/pipeline.js").then(async ({ state }) => {
-        const read = state.client.getBoard;
-        state.client.getBoard = async (...args) => ({ ...(await read(...args)), actor: "dell" });
-        await state.boardSync.refreshBoard({ reason: "synthetic-account-change" });
-      })`);
-      await expect(note).toHaveValue("");
-    }
+    await page.locator("#panelClose").click();
+    await page.getByRole("button", { name: "Example Maple Practice", exact: true }).click();
+    await expect(note).toHaveValue("New maple draft");
+    await page.evaluate(`import("/js/pipeline.js").then(async ({ state }) => {
+      const read = state.client.getBoard;
+      state.client.getBoard = async (...args) => ({ ...(await read(...args)), actor: "dell" });
+      await state.boardSync.refreshBoard({ reason: "synthetic-account-change" });
+    })`);
+    await expect(note).toHaveValue("");
   });
 }
 
@@ -357,7 +345,7 @@ const box = async (locator: Locator) => {
 };
 
 test("Next steps opens Ask Doc for this deal's follow-up", async (t) => {
-  const { page, writes } = await openDeal(t, 1280, 720, [], fourDates(), {}, { engineSignIn: true });
+  const { page, writes } = await openDeal(t, 1280, 720, [], fourDates(), {});
   const action = page.getByRole("region", { name: "Next steps" }).getByRole("link", { name: "Ask Doc for an update" });
   await action.waitFor({ timeout: 5000 });
   const url = new URL((await action.getAttribute("href")) ?? "", page.url());
@@ -399,7 +387,7 @@ for (const [width, height, theme, askStop] of [
       [],
       fourDates(),
       {},
-      { engineSignIn: true },
+      {},
       {
         actor: () => actor,
         async respond(request) {
@@ -1547,7 +1535,7 @@ test("narrow Overview uses only one scrollbar", async (t) => {
 });
 
 test("on a phone Overview is one column in the design's order with 16px text", async (t) => {
-  const { page } = await openDeal(t, 390, 844, [], fourDates(), sideFacts, { engineSignIn: true });
+  const { page } = await openDeal(t, 390, 844, [], fourDates(), sideFacts);
   const order = await page
     .locator(
       '.deal-overview-grid :is(#deal-next-steps-heading, #overviewNote, #deal-latest-heading, [aria-label="Ask Doc about this deal"] > h2, #deal-invoice-heading, #deal-people-heading)',
@@ -1618,7 +1606,7 @@ for (const [width, height] of [
       await note.fill("Copied from the example file");
       await note.press("Enter");
       await page.getByText("Copied from the example file", { exact: true }).locator("visible=true").waitFor();
-      assert.deepEqual(noteTargets, [[{ deal_id: dealId }]]);
+      assert.deepEqual(noteTargets, [{ kind: "deal", id: dealId }]);
     });
   }
 }
@@ -1660,7 +1648,7 @@ async function openDealWithDocSkills(
     [],
     [],
     { client_portal_url: clientPortalUrl },
-    { engineSignIn: true },
+    {},
     {
       actor: () => "joe",
       async respond(request) {
@@ -1884,7 +1872,7 @@ test("Overview Communication enforces partner-scoped summaries, deduplication, e
     [],
     [],
     {},
-    { engineSignIn: true },
+    {},
     {
       actor: () => actor,
       async respond(request): Promise<Response | undefined> {

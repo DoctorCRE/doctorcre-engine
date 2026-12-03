@@ -4,6 +4,8 @@ import { test, expect } from '@playwright/test';
 import { ownedServer as startFixtureServer } from '../../test/fixture-probe.ts';
 import { temporaryDirectory } from '../../scripts/temp-directory.mjs';
 import { buildArtifact } from '../../scripts/artifact.mjs';
+import { homeReminder, homeReminderDashboard } from '../../test/fixtures/home-reminder.ts';
+import worker from '../../src/worker.js';
 
 let server, outDir;
 test.beforeAll(async () => { outDir = await temporaryDirectory('doctorcre-inbox-'); await buildArtifact({ root: process.cwd(), outDir }); server = await startFixtureServer({ env: { DOCTORCRE_FIXTURE_ROOT: join(outDir, 'site') } }); });
@@ -11,13 +13,27 @@ test.afterAll(async () => { await server?.stop(); if (outDir) await rm(outDir, {
 
 test('Sectioned Home opens a card in the full inbox', async ({ page }) => {
   await page.clock.setFixedTime(new Date('2026-11-05T18:00:00Z'));
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => route.fulfill({ json: homeReminderDashboard }));
+  await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/mcp', async route => {
+    const request = route.request();
+    const response = await worker.fetch(new Request(request.url(), { method: 'POST', body: request.postData() }), {
+      PARTNER_APP: { fetch: async input => new URL(input.url).pathname === '/api/engine/home/inbox'
+        ? Response.json({ ok: true, schema_version: 'home-inbox.v5', truncated: false, limit: 1000,
+          working_collapsed: true, items: [homeReminder] })
+        : new Response(null, { status: 404 }) },
+    });
+    await route.fulfill({ status: response.status, body: await response.text(), contentType: 'application/json' });
+  });
   await page.goto(`${server.url}/`);
-  const card = page.getByRole('region', { name: 'Reminders', exact: true }).locator('[data-inbox-row] h3 a').first();
+  const card = page.getByRole('region', { name: 'Your Moves', exact: true }).getByRole('link', { name: homeReminder.title });
   await expect(card).toBeVisible();
-  const href = await card.getAttribute('href');
-  await page.goto(new URL(href, server.url).href);
+  const destination = new URL(await card.getAttribute('href'), server.url);
+  destination.searchParams.set('mode', 'live');
+  await page.goto(destination.href);
   await expect(page).toHaveURL(/\/inbox\/card\//);
   await expect(page.getByRole('heading', { name: 'Inbox', level: 1 })).toBeVisible();
+  await expect(page.locator('[data-current="true"]')).toContainText(homeReminder.title);
   await expect(page.locator('#dealAttention')).toHaveCount(0);
   await expect(page.locator('#homeMeetingReviews, #homeCallTasks')).toHaveCount(0);
 });

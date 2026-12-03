@@ -3,6 +3,7 @@ import test from "node:test";
 import type { Page } from "@playwright/test";
 import { chromium } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
+import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
 
 async function openHome(
   t: test.TestContext,
@@ -21,18 +22,19 @@ async function openHome(
       response.text().catch(() => ""),
     );
   });
+  await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+    route.fulfill({ json: homeReminderDashboard }),
+  );
   await prepare(page);
   await page.goto(server.origin);
   return { page, responses };
 }
 
 // On a phone every byte before the inbox paints delays it, so Home leaves out code its first screen never shows.
-test("Home's first screen downloads no Today panel, deal item or lease watch code", async (t) => {
+test("Home's first screen downloads no deal item editor or lease watch code", async (t) => {
   const { page, responses } = await openHome(t);
   await page.locator("#homeRoot[data-home-ready] [data-inbox-row]").first().waitFor();
-  await page.waitForLoadState("networkidle");
-  for (const path of ["/js/deal-review-model.js", "/js/calendar-model.js", "/css/deal-items.css"])
-    assert.equal(responses.has(path), false, path);
+  assert.equal(responses.has("/css/deal-items.css"), false);
   const bodies = await Promise.all(responses.values());
   assert.equal(
     bodies.some((body) => body.includes("Confirmed watch policy")),

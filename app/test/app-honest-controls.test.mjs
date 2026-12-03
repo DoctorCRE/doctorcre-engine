@@ -237,7 +237,7 @@ test('honest controls fit 320px, 390px and iPad in both motion settings with 44p
       await page.locator('#callModeDialog[open]').waitFor();
       await page.locator('#callModeStarts').waitFor({ state: 'visible' });
       for (const selector of ['#callModeClose', '[data-call-mode-start]', '#callModeConsentRow', '#callModeStandalone']) {
-        for (const locator of await page.locator(selector).all()) {
+        for (const locator of await page.locator(selector).filter({ visible: true }).all()) {
           const box = await touchTargetBox(locator);
           const style = await locator.evaluate(el => { const s=getComputedStyle(el); return {minWidth:s.minWidth,minHeight:s.minHeight,transform:s.transform}; });
           assert.ok(box.width >= 44 && box.height >= 44, `${width}: ${selector} touch target ${JSON.stringify({box,style})}`);

@@ -118,7 +118,7 @@ export async function prove({
         return route.continue();
       return route.abort();
     });
-    await active.goto(`${origin}/leads`, { timeout: remaining() });
+    await active.goto(`${origin}/leads${fixture ? "?mode=live" : ""}`, { timeout: remaining() });
     await active.locator("[data-open]").first().waitFor({ timeout: remaining() });
     const independent = await active.evaluate(async () => {
       const { createLeadBoardClient } = await import(String("/js/leads-client.js"));

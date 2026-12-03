@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { expect, type Locator, type Page, test } from "@playwright/test";
 import { ownedServer } from "../../test/fixture-probe.ts";
+import { homeReminderDashboard } from "../../test/fixtures/home-reminder.ts";
 
 let server: Awaited<ReturnType<typeof ownedServer>>;
 test.beforeAll(async () => {
@@ -154,16 +155,19 @@ for (const width of [360, 390, 500]) {
 
     test("Home row actions and bottom navigation work on phones", async ({ page }) => {
       await page.clock.setFixedTime(new Date("2026-11-05T18:00:00Z"));
+      await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+        route.fulfill({ json: homeReminderDashboard }),
+      );
       await page.goto(server.url);
-      const cards = page.getByRole("region", { name: "Reminders", exact: true });
-      const done = cards.getByRole("button", { name: "Mark done", exact: true }).first();
+      const cards = page.getByRole("region", { name: "Your Moves", exact: true });
+      const done = cards.getByRole("checkbox", { name: "Mark done", exact: true });
       await expect(done).toBeEnabled();
       const target = await done.boundingBox();
       assert.ok(target);
       expect(target.width).toBeGreaterThanOrEqual(44);
       expect(target.height).toBeGreaterThanOrEqual(44);
-      await expect(cards.getByRole("checkbox")).toHaveCount(0);
-      await expect(cards.getByRole("button", { name: "Snooze", exact: true }).first()).toBeVisible();
+      await expect(done).toHaveCount(1);
+      await expect(cards.getByRole("button", { name: "Snooze", exact: true })).toBeVisible();
       const navLabels = page.locator("#appShell .app-shell-navigation .app-shell-nav-label:visible");
       const sizes = await navLabels.evaluateAll((nodes) =>
         nodes.map((node) => parseFloat(getComputedStyle(node).fontSize)),

@@ -1,19 +1,19 @@
 import assert from "node:assert/strict";
-import type { Frame, Page } from "playwright";
+import type { Page } from "playwright";
 import { inspectPhoneAccessibility } from "./phone-accessibility.ts";
 
 export async function walkV2Accessibility(page: Page, origin: string, capture: (name: string) => Promise<void>) {
   const results: ({ name: string } & Awaited<ReturnType<typeof inspectPhoneAccessibility>>)[] = [];
-  const inspect = async (name: string, frame?: Frame) => {
+  const inspect = async (name: string) => {
     await page.evaluate(() => document.fonts.ready);
-    const result = { name, ...(await inspectPhoneAccessibility(page, frame)) };
+    const result = { name, ...(await inspectPhoneAccessibility(page)) };
     if (page.viewportSize()?.width === 390) {
       const failures = (row: Awaited<ReturnType<typeof inspectPhoneAccessibility>>) => ({
         small: [...row.small].sort((a, b) => a.selector.localeCompare(b.selector)),
         covered: [...row.covered].sort((a, b) => a.selector.localeCompare(b.selector)),
       });
-      const repeated = await inspectPhoneAccessibility(page, frame);
-      const reversed = await inspectPhoneAccessibility(page, frame, true);
+      const repeated = await inspectPhoneAccessibility(page);
+      const reversed = await inspectPhoneAccessibility(page, page.mainFrame(), true);
       assert.deepEqual(failures(repeated), failures(result), `${name}: repeat inspection preserves results`);
       assert.deepEqual(failures(reversed), failures(result), `${name}: reverse inspection preserves results`);
     }
@@ -23,7 +23,7 @@ export async function walkV2Accessibility(page: Page, origin: string, capture: (
   for (const [name, path, ready] of [
     ["Home", "/", ".inbox-row"],
     ["Deals board", "/deals", ".kanban-card .card-open:visible"],
-    ["Tours library", "/tours", ".tour-button"],
+    ["Tours bookmark", "/tours", "#oldToursMoved"],
     ["Vendors Research", "/vendors?all=true", "#recordList > li:not(.list-head)"],
     ["Relationships", "/relationships", "#networkRefresh"],
     ["Leads", "/leads", ".lead-card"],
@@ -58,27 +58,14 @@ export async function walkV2Accessibility(page: Page, origin: string, capture: (
       await page.locator("#detailUpdateForm").waitFor({ state: "visible" });
       await inspect("Deal");
     }
-    if (name === "Tours library") {
-      const href = await page.locator(".tour-button").first().getAttribute("href");
-      let frame = page.mainFrame();
-      if (href?.startsWith("/deals?")) {
-        await page.goto(new URL(href, origin).href);
-        const editor = page.locator('iframe[title="Tour shortlist and route"]');
-        await editor.waitFor({ state: "visible" });
-        const element = await editor.elementHandle();
-        const embedded = await element?.contentFrame();
-        if (!embedded) throw Error("Tour editor frame unavailable");
-        frame = embedded;
-      } else {
-        await page.goto(new URL("/tours/route-editor.html", origin).href);
-        await page.locator(".tour-button").first().click();
-      }
-      await frame.locator("#tour-panel").waitFor({ state: "visible", timeout: 10000 });
-      const sheet = frame.locator("#internal-cheat-sheet");
-      if (!(await sheet.evaluate((node) => node instanceof HTMLDetailsElement && node.open)))
-        await sheet.locator(":scope > summary").click();
-      await frame.locator("#cheat-content").waitFor({ state: "visible" });
-      await inspect("Tour and cheat sheet", frame);
+    if (name === "Tours bookmark") {
+      await page.goto(new URL("/deals", origin).href);
+      await page.locator(".kanban-card .card-open:visible").first().click();
+      await page.getByRole("tab", { name: "Tours", exact: true }).click();
+      const planner = page.getByRole("tabpanel", { name: "Tours", exact: true });
+      await planner.getByRole("button", { name: "Plan tour", exact: true }).click();
+      await planner.getByLabel("Tour date").waitFor();
+      await inspect("Tour planner");
     }
   }
   return results;

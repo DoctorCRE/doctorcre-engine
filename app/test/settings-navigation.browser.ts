@@ -313,7 +313,7 @@ test("Engine Settings shows Sign-ins alongside the opening-page preference", asy
   }
 });
 
-test("Legacy Settings keeps the account Sign out and makes no device-list request", async (t) => {
+test("Settings signs out from the account menu", async (t) => {
   const server = await (await createQaServer()).start();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -324,12 +324,12 @@ test("Legacy Settings keeps the account Sign out and makes no device-list reques
     const { pathname } = new URL(request.url());
     if (pathname.startsWith("/auth/sessions")) deviceRequests.push(pathname);
   });
-  await signIn(page, server.origin, "settings-legacy-signout");
+  await signIn(page, server.origin, "settings-account-signout");
   await page.goto(`${server.origin}/settings?mode=live`);
   await page.getByRole("button", { name: "Joe: account and settings" }).click();
-  assert.equal(await page.getByRole("heading", { name: "Sign-ins", exact: true }).count(), 0);
+  await page.getByRole("heading", { name: "Sign-ins", exact: true }).waitFor();
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   await page.waitForURL(`${server.origin}/public-shell/session-ended.html`);
   assert.equal((await page.request.get(`${server.origin}/auth/session`)).status(), 401);
-  assert.deepEqual(deviceRequests, []);
+  assert.deepEqual(deviceRequests, ["/auth/sessions"]);
 });

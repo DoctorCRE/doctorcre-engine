@@ -259,7 +259,9 @@ test("the client website tab opens the client's site unlocked and copies the cli
 test("a deal with no client website says so in one line", async (t) => {
   const { page } = await openPortal(t, { url: null });
   const panel = page.getByRole("tabpanel", { name: "Client website" });
-  assert.equal((await panel.textContent())?.trim(), "No client website yet.");
+  await panel.getByText("No client website yet.", { exact: true }).waitFor();
+  assert.equal(await panel.getByRole("button", { name: "Build client website" }).count(), 1);
+  assert.equal(await panel.getByRole("button", { name: "Open as client" }).count(), 0);
 });
 
 for (const [width, height] of [

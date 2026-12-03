@@ -1,6 +1,6 @@
 import nodeTest, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { rm, mkdir } from 'node:fs/promises';
+import { rm, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import axe from 'axe-core';
 import { buildArtifact } from '../scripts/artifact.mjs';
@@ -21,6 +21,10 @@ async function setup(t, { width = 1440, theme = 'light', kind = 'reply_draft', r
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 } });
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme, walkthroughSeen: { joe: true } })), theme);
+  if (surface === '/') {
+    const markup = await readFile(join(outDir, 'site', 'workspace.html'));
+    await page.route(url => url.pathname === '/', route => route.fulfill({ contentType: 'text/html', body: markup }));
+  }
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
   const row = { waiting_version: 0, waiting_on: null, item_id: 'one', source_type: kind === 'action' ? 'next_action' : kind === 'reply_draft' ? 'email_proposal' : 'fact_review', source_id: kind === 'fact_review' ? JSON.stringify([id, 'term_months']) : id, source_version: 'v1', source_state: 'needs_attention', title: 'Synthetic review', activity_at: '2026-11-03T12:00:00Z', hold_until: null, unseen: false, disposition: 'inbox', snoozed_until: null, explicit_unsettle: false, section: 'inbox', base_version: 'opaque:1', context_label: null, due_on: null, open_url: null, kind_label: kind === 'action' ? 'Task' : kind === 'reply_draft' ? 'Reply draft' : 'Fact review', merged_source_ids: [], action_id: kind === 'action' ? id : null, action_version: kind === 'action' ? 1 : null, deal_id: null, auto_settled: false, completed_at: null };
   if (waitingPerson) Object.assign(row, { waiting_version: 1, waiting_on: { identity: { kind: 'party', id, available: true, display_name: 'Demo reviewer' }, reason: 'Review the lease terms', evidence: ['call:synthetic'], version: 1 } });

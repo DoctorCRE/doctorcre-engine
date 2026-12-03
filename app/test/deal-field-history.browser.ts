@@ -518,9 +518,8 @@ async function openHistoryPage(
       ["/js/ui-deal-field-history.generated.js", { body: bundleBytes, contentType: "text/javascript; charset=utf-8" }],
     ]),
     env: {
-      CARR: { fetch: async () => Response.json({ actor: { slug: "joe" }, csrf_token: CSRF_TOKEN }) },
       ENGINE_ROUTING: { get: async () => "on" },
-      ENGINE: { fetch: createEngineHandler(state) },
+      PARTNER_APP: { fetch: createEngineHandler(state) },
     },
   });
   t.after(() => server.close());

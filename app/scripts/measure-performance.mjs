@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { join } from 'node:path';
-import { profile, screens, tasks, runTaskScenario, applyPhoneProfile } from './performance-scenarios.mjs';
+import { profile, screens, tasks, runTaskScenario, applyPhoneProfile, seedPerformanceScreen } from './performance-scenarios.mjs';
 import { ownedServer as startFixtureServer } from '../test/fixture-probe.ts';
 import { directoryFixture } from '../test/fixtures/vendor-directory.synthetic.mjs';
 
@@ -79,6 +79,7 @@ export async function measurePerformance({ root = fileURLToPath(new URL('../', i
           // Reuse the directory journey's populated fixture; no CARR endpoint is used.
           if (screen.id === 'vendors') await page.route('**/api/v1/business/**', route =>
             route.fulfill({ json: directoryFixture(route.request().url()) }));
+          await seedPerformanceScreen(page, screen.id);
           await page.clock.setFixedTime(fixtureTime);
           await applyPhoneProfile(context, page);
           const responses = collectScriptResponses(page);
@@ -141,15 +142,15 @@ export async function measurePerformance({ root = fileURLToPath(new URL('../', i
         const samples = [];
         for (let index = 0; index < profile.samples; index++) {
           const context = await browser.newContext({ viewport: profile.viewport, deviceScaleFactor: profile.deviceScaleFactor,
-            isMobile: true, hasTouch: true, serviceWorkers: task.id === 'task-tour-offline' ? 'allow' : 'block' });
+            isMobile: true, hasTouch: true, serviceWorkers: 'block' });
           const trace = `${task.id}-${index + 1}.zip`;
           await context.tracing.start({ screenshots: true, snapshots: true });
           try {
             const page = await context.newPage();
             page.setDefaultTimeout(30000);
             await page.clock.setFixedTime(fixtureTime);
-            const cdp = await applyPhoneProfile(context, page);
-            samples.push({ ...await runTaskScenario({ page, context, origin: url, task, cdp }), trace });
+            await applyPhoneProfile(context, page);
+            samples.push({ ...await runTaskScenario({ page, context, origin: url, task }), trace });
           } finally {
             await context.tracing.stop({ path: join(output, trace) });
             await context.close();
@@ -168,7 +169,7 @@ export async function measurePerformance({ root = fileURLToPath(new URL('../', i
           usefulMs: 'Navigation start through verified useful task outcome, including scripted actions. Offline measures the same-tab reload after online preparation.',
           requestCount: 'API, session, MCP and change-feed requests plus in-memory fixture public client calls through the useful outcome. Includes offline preparation. Maximum across cold samples.',
           criticalBytes: 'Successful same-origin decoded response body bytes through the useful outcome, including offline shell preparation. Not compressed wire bytes. Maximum across cold samples.',
-          policy: 'Task scenarios block non-loopback resources and use synthetic adapters only. Each sample uses a cold context. Service workers are enabled only for saved-tour offline.',
+          policy: 'Task scenarios block non-loopback resources and use synthetic adapters only. Each sample uses a cold context.',
           scenarios: Object.fromEntries(tasks.map(task => [task.id, task.conditions])),
         },
         measuredAt: new Date().toISOString(), sourceCommit, prHeadCommit: process.env.PERFORMANCE_PR_HEAD_SHA || sourceCommit,

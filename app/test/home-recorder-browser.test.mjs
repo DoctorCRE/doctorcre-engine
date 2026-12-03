@@ -31,7 +31,7 @@ for (const deployment of ['fixture', 'deployed-origin']) {
       assert.equal((await page.request.post(`${origin}/api/test/seed`, { data: { namespace: `recorder-home-${recorder}`, viewer: 'joe', reset: true } })).status(), 200);
       await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true, dell: true } })));
       const errors = [], requests = [];
-      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      page.on('console', message => { if (message.type() === 'error') errors.push(`${message.location().url}: ${message.text()}`); });
       page.on('pageerror', error => errors.push(error.message));
       await page.route(/fonts\.(googleapis|gstatic)\.com/, route => route.fulfill({ status: 200, body: '' }));
       if (deployment === 'deployed-origin') await page.route('https://app.doctorcre.com/**', async route => {

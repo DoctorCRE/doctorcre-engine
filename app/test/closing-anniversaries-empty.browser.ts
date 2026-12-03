@@ -8,7 +8,11 @@ import { chromium } from "./browser-harness.mjs";
 const server = await startWorkerFixture({
   routes: await appAssetSnapshot(),
   demo: true,
-  env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response(null) } },
+  env: {
+    APP_ENV: "fixture",
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+    PARTNER_APP: { fetch: async () => new Response(null) },
+  },
 });
 test.after(() => server.close());
 
@@ -24,12 +28,6 @@ async function openLeases(
   await page.route("**/auth/session", (route) =>
     route.fulfill({ json: { actor: { slug: "joe" }, csrf_token: "synthetic" } }),
   );
-  // Engine sign-in is on, so the page reads the engine's list.
-  await page.route("**/leases", async (route) => {
-    const response = await route.fetch();
-    const body = (await response.text()).replace("<html", '<html data-partner-sign-in="engine"');
-    await route.fulfill({ response, body });
-  });
   await page.route("**/api/engine/closing-anniversaries", answer);
   await page.route("**/api/engine/closing-anniversaries/next", next);
   await page.goto(`${server.origin}/leases`);

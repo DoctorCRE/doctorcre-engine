@@ -67,6 +67,11 @@ test('Lead opening and actions are separate accessible keyboard controls', async
   await page.locator('#detailStage').waitFor();
   await page.locator('#closeDetail').click();
   await settles(async () => assert.equal(await opener.evaluate(node => node === document.activeElement), true, 'closing details restores the opening control'));
+  const row = page.locator('.lead-card').first();
+  if (await row.locator('[data-reach-out]').count()) {
+    await page.keyboard.press('Tab');
+    assert.equal(await row.locator('[data-reach-out]').evaluate(node => node === document.activeElement), true);
+  }
   await page.keyboard.press('Tab');
   assert.equal(await page.locator('.lead-card').first().getByRole('button', { name: 'Claim', exact: true }).evaluate(node => node === document.activeElement), true);
   await page.keyboard.press('Space');
@@ -245,7 +250,7 @@ for (const width of [768, 1280, 1440]) test(`Leads loading uses board and map sk
     await route.fallback();
   });
   await page.goto('http://localhost/leads');
-  await page.locator('#appSidebarToggle').waitFor();
+  await page.locator('#leadBoard .lead-skeleton').first().waitFor();
   await capture(page, `${width}-loading`);
   assert.equal(await page.locator('#leadCount').innerText(), 'Loading leads…');
   assert.ok(await page.locator('#leadBoard .lead-skeleton').count() >= 6, 'loading reserves stage and card shapes');

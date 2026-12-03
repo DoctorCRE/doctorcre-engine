@@ -48,7 +48,7 @@ const WORKSPACE_GATES = new Set([
   '/notifications', '/conversations',
 ]);
 const PARTNER_HEADERS = ['accept', 'content-type', 'content-length', 'origin',
-  'sec-fetch-site', 'x-carr-csrf', 'x-correlation-id', 'x-requested-with', 'user-agent'];
+  'sec-fetch-site', 'if-none-match', 'x-carr-csrf', 'x-correlation-id', 'x-requested-with', 'user-agent'];
 const PARTNER_SESSION_COOKIE = '__Host-doctorcre_session';
 const PARTNER_OAUTH_STATE_COOKIE = '__Host-doctorcre_oauth_state';
 const CARR_SIGN_IN_COOKIES = ['__Host-dealroom_session', '__Host-dealroom_oauth'];

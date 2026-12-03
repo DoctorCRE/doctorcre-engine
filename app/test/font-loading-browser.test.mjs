@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
+import { homeReminderDashboard } from './fixtures/home-reminder.ts';
 import { routeLeads } from './leads-browser-fixture.mjs';
 
 test('Slice A every optional Google font stylesheet is a nonblocking preload', async () => {
@@ -25,6 +26,7 @@ for (const path of ['/', '/leads', '/deals']) for (const fonts of ['held', 'avai
     const server = await fixtureServer(); t.after(() => server.close());
     const origin = path === '/leads' ? 'http://localhost' : server.origin;
     if (path === '/leads') await routeLeads(page);
+    if (path === '/') await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => route.fulfill({ json: homeReminderDashboard }));
     let fontRequests = 0, fontCompleted = false;
     await page.route('https://fonts.googleapis.com/**', route => {
       fontRequests++;
@@ -52,6 +54,7 @@ test('Home applies available font CSS before the application modules finish down
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
   const server = await fixtureServer(); t.after(() => server.close());
+  await page.route('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6', route => route.fulfill({ json: homeReminderDashboard }));
   let release;
   const modules = new Promise(resolve => { release = resolve; });
   await page.route(/\/js\/(?:app-shell|ui-inbox\.generated)\.js$/, async route => {
@@ -69,5 +72,5 @@ test('Home applies available font CSS before the application modules finish down
     assert.equal(await page.locator('#homeRoot[data-home-ready]').count(), 0);
   } finally { release(); }
   await page.locator('.home-slice [data-inbox-row] h3 a').first().waitFor();
-  assert.equal(await page.getByRole('heading', { name: 'Home', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('region', { name: 'Your Moves', exact: true }).count(), 1);
 });

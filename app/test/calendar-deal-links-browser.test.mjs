@@ -41,6 +41,9 @@ test('Calendar opens each owning deal and Back restores the selected period and 
       await page.route('**/*', async route => {
         const url = new URL(route.request().url());
         if (url.hostname !== 'doctorcre-app-staging.joe-bookout-carr-us.workers.dev') return route.abort();
+        // The calendar still shows undated historical rows if the dated projection is unavailable.
+        if (url.pathname === '/api/engine/calendar/critical-dates')
+          return route.fulfill({ status: 404, json: { error: 'not_found' } });
         const request = url.pathname === '/mcp' ? route.request().postDataJSON() : null;
         const originalDeal = request?.params.arguments?.deal;
         if (originalDeal === undatedId || originalDeal === '') request.params.arguments.deal = 'qa-deal-3';

@@ -73,14 +73,12 @@ async function openCard(
     scheme = "dark",
     saves,
     introductions,
-    dealSaves = true,
   }: {
     width?: number;
     height?: number;
     scheme?: string;
     saves?: Answer;
     introductions?: Answer;
-    dealSaves?: boolean;
   } = {},
 ) {
   const server = await startFixtureServer();
@@ -124,7 +122,7 @@ async function openCard(
         const response = await route.fetch();
         const html = (await response.text()).replace(
           "<html ",
-          `<html data-clients-vendors-from-engine ${dealSaves ? "data-deals-saves-from-engine " : ""}`,
+          `<html data-clients-vendors-from-engine data-deals-saves-from-engine `,
         );
         return route.fulfill({ response, body: html });
       },
@@ -556,15 +554,6 @@ for (const [width, height, scheme] of [
     await page.screenshot({ path: `${shots}/add-vendor-${width}-${scheme}.png` });
   });
 
-test("with deal saves off the vendor boxes are labels and open no menu", async (t) => {
-  const { page, deal } = await openParties(t, partyEngine(), { dealSaves: false });
-  await deal.locator(".deal-diagram-box", { hasText: "Example Pelican Bank" }).waitFor();
-  assert.equal(await deal.getByRole("button", { name: "+ Add vendor" }).count(), 0, "no Add vendor");
-  assert.equal(await deal.getByRole("button", { name: /^Example Pelican Bank/ }).count(), 0);
-  await deal.locator(".deal-diagram-box", { hasText: "Example Pelican Bank" }).click();
-  assert.equal(await page.locator(".deal-vendor-menu").count(), 0);
-});
-
 test("Open takes the partner to the vendor's card", async (t) => {
   const { page, panel } = await openParties(t);
   await panel
@@ -589,8 +578,8 @@ test("a refused save reads plainly and keeps the menu open", async (t) => {
   assert.equal(await deal.locator(".client-deal-undo").count(), 0, "no Undo for a removal that did not land");
   await page.screenshot({ path: `${shots}/menu-refused-1440-dark.png` });
   await page.locator("#recordClose").click();
-  await panel.getByRole("heading", { name: "Deals", exact: true }).waitFor({ state: "hidden" });
-  await page.locator(`a[data-record-id="${recordId}"]`).click();
+  await panel.waitFor({ state: "hidden" });
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
   await box("Example Pelican Bank").click();
   await alert.getByText("That vendor isn't on this deal anymore.").waitFor();
 });
@@ -612,12 +601,6 @@ test("Enter and Space open a vendor's menu, and Esc closes it and returns focus 
     assert.equal(await pelican.evaluate((node) => node === document.activeElement), true, "focus returns to the box");
     assert.equal(await page.locator("#recordPanel").isVisible(), true, "Esc closes the menu, not the card");
   }
-});
-
-test("without party saves a vendor box is a label", async (t) => {
-  const { panel } = await openCard(t, answer(deals));
-  await panel.locator(".client-deal").first().waitFor();
-  assert.equal(await panel.locator(".deal-diagram [role='button']").count(), 0);
 });
 
 for (const [width, height, scheme] of [
@@ -891,8 +874,8 @@ test("a vendor link stays locked when its client card remounts during Set", asyn
   await menu.getByRole("button", { name: "Set", exact: true }).click();
   await started.promise;
   await page.locator("#recordClose").click();
-  await panel.getByRole("heading", { name: "Deals", exact: true }).waitFor({ state: "hidden" });
-  await page.locator(`a[data-record-id="${recordId}"]`).click();
+  await panel.waitFor({ state: "hidden" });
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
   await vendor.click();
   assert.equal(await menu.getByRole("button", { name: "Set", exact: true }).count(), 0);
   commit.resolve();
@@ -1031,7 +1014,8 @@ test("Check again for an unconfirmed Undo survives closing and reopening the cli
   await check.waitFor();
   await page.locator("#recordClose").click();
   await article.waitFor({ state: "detached" });
-  await page.locator(`a[data-record-id="${recordId}"]`).click();
+  await page.locator("#recordPanel").waitFor({ state: "hidden" });
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
   await article.waitFor();
   await check.waitFor({ timeout: 3000 });
   await check.click();
@@ -1059,7 +1043,8 @@ test("a checked Undo never becomes available after a later removal elsewhere", a
   const changed = engine.list.find((row) => row.name === "Example first office");
   assert.ok(changed);
   changed.vendors = changed.vendors.filter((row) => row.party_id !== titleVendor);
-  await page.locator(`a[data-record-id="${recordId}"]`).click();
+  await page.locator("#recordPanel").waitFor({ state: "hidden" });
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
   await article.waitFor();
   assert.equal(await vendor.count(), 0);
   assert.equal(await notice.getByRole("button", { name: "Undo", exact: true }).count(), 0);
@@ -1080,7 +1065,8 @@ test("a persisted Add refusal describes the source on the latest read", async (t
   const source = engine.list[0]?.introductions.find((row) => row.vendor_id === "v9");
   assert.ok(source);
   source.introduced_by = "joe";
-  await page.locator(`a[data-record-id="${recordId}"]`).click();
+  await page.locator("#recordPanel").waitFor({ state: "hidden" });
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
   await panel.getByRole("button", { name: /^Example Harbor Bank/ }).click();
   const menu = page.getByRole("dialog", { name: /Example Harbor Bank on/ });
   await menu.getByText(/Introduced .* by Joe/).waitFor();
@@ -1119,7 +1105,8 @@ test("a fresh read clears the Set conflict once the other source is removed", as
   await article.waitFor({ state: "detached" });
   deal.introductions = [];
   held.release();
-  await page.locator(`a[data-record-id="${recordId}"]`).click();
+  await page.locator("#recordPanel").waitFor({ state: "hidden" });
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
   await vendor.click();
   await menu.getByText("Brought in by: not recorded", { exact: true }).waitFor();
   await menu.getByRole("button", { name: "Set", exact: true }).waitFor();
@@ -1146,7 +1133,8 @@ test("a refused Not recorded Add is visible on the reopened deal without reopeni
   );
   release.resolve();
   await refused;
-  await page.locator(`a[data-record-id="${recordId}"]`).click();
+  await page.locator("#recordPanel").waitFor({ state: "hidden" });
+  await page.locator(`.record-row[data-record-id="${recordId}"] .row-name`).click();
   await deal.waitFor();
   const notice = deal.getByRole("alert").filter({ hasText: /The database turned this down/ });
   await notice.waitFor({ timeout: 3000 });

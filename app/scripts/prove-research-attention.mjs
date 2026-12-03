@@ -46,7 +46,7 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       } else if (req.method() !== 'GET') return route.abort();
       return route.continue();
     });
-    await page.goto(new URL('/leads', base).href, { timeout: remaining() }).catch(() => { throw unavailable('Natural lead page unavailable'); });
+    await page.goto(new URL(base.protocol === 'http:' ? '/leads?mode=live' : '/leads', base).href, { timeout: remaining() }).catch(() => { throw unavailable('Natural lead page unavailable'); });
     const detail = await page.evaluate(async () => {
       const { createLeadBoardClient } = await import('/js/leads-client.js');
       const client = createLeadBoardClient();

@@ -9,7 +9,12 @@ import { temporaryDirectory } from "../scripts/temp-directory.mjs";
 import { walkV2Accessibility } from "../scripts/v2-accessibility-walk.ts";
 import { chromium } from "./browser-harness.mjs";
 import { controlFloor } from "./control-floor.ts";
-import { detail, tourId } from "./fixtures/tour-day.synthetic.mjs";
+import { homeReminderDashboard } from "./fixtures/home-reminder.ts";
+
+const properties = [
+  { id: "11111111-1111-4111-8111-111111111111", name: "Example Square", address: "1 Sample Road" },
+  { id: "22222222-2222-4222-8222-222222222222", name: "Example Plaza", address: "2 Sample Road" },
+];
 
 test("V2 phone targets have zero undersized or covered controls in both themes", { timeout: 600_000 }, async (t) => {
   const root = await temporaryDirectory("v2-phone-a11y-", t);
@@ -53,41 +58,31 @@ test("V2 phone targets have zero undersized or covered controls in both themes",
           },
         });
       });
-      await page.route("**/api/tours/**", (route) => {
-        const path = new URL(route.request().url()).pathname;
-        if (path === "/api/tours/library")
-          return route.fulfill({
-            json: {
-              data: { tours: [{ id: tourId, name: detail.name, status: "draft" }] },
-              csrf_token: "synthetic-session",
-            },
+      await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+        route.fulfill({ json: homeReminderDashboard }),
+      );
+      await page.route(
+        (url) => url.origin === server.origin && url.pathname === "/deals",
+        async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({
+            response,
+            body: (await response.text()).replace("<html ", "<html data-deal-tours-from-engine "),
           });
-        if (path === "/api/tours/detail")
-          return route.fulfill({
-            json: {
-              data: {
-                ...detail,
-                stops: detail.routes[0].stops.map((stop) => ({ ...stop, locked_appointment: false })),
-                routes: [
-                  {
-                    ...detail.routes[0],
-                    stops: detail.routes[0].stops.map((stop) => ({ ...stop, locked_appointment: false })),
-                  },
-                ],
-                route_version_id: detail.routes[0].id,
-                route_version_state: "accepted",
-                accepted_route_version: 1,
-              },
-              csrf_token: "synthetic-session",
-            },
-          });
-        return route.fallback();
-      });
+        },
+      );
+      await page.route("**/api/engine/deals/*/tours", (route) =>
+        route.fulfill({ json: { tours: [], past_tours: [] } }),
+      );
+      await page.route("**/api/engine/properties/search?**", (route) => route.fulfill({ json: { properties } }));
       const rows = await walkV2Accessibility(page, server.origin, async (name) => {
         await page.screenshot({ path: `${shots}/${name}-${width}-${theme}.png`, fullPage: true });
         await writeFile(`${shots}/${name}-${width}-${theme}.aria.txt`, await page.locator("body").ariaSnapshot());
         if (name === "Home") {
-          const done = page.locator(".inbox-row button.home-done").first();
+          const done = page
+            .locator("label.home-done")
+            .filter({ has: page.getByRole("checkbox", { name: "Mark done", exact: true }) })
+            .first();
           const circle = await done.evaluate((node) => parseFloat(getComputedStyle(node, "::before").width));
           assert.ok(circle <= 22, "The Mark done circle stays compact");
           const target = await done.boundingBox();
@@ -95,21 +90,6 @@ test("V2 phone targets have zero undersized or covered controls in both themes",
             target && target.width >= controlFloor(width) && target.height >= controlFloor(width),
             "The circle's button owns the larger activation area",
           );
-        }
-        if (width === 390 && name === "Tours library") {
-          const layout = await page.locator('label[for="tour-filter"]').evaluate((label) => {
-            const text = document.createRange();
-            text.selectNodeContents(label.firstChild || label);
-            const input = label.querySelector("input");
-            if (!input) throw Error("Tour filter input is missing");
-            return {
-              text: text.getBoundingClientRect().toJSON(),
-              input: input.getBoundingClientRect().toJSON(),
-              lineHeight: parseFloat(getComputedStyle(label).lineHeight),
-            };
-          });
-          assert.ok(layout.text.bottom <= layout.input.top, "Find a tour sits above its input");
-          assert.ok(layout.text.height <= layout.lineHeight + 1, "Find a tour stays on one line");
         }
         if (name === "Vendors Research") {
           assert.equal(
@@ -123,51 +103,45 @@ test("V2 phone targets have zero undersized or covered controls in both themes",
           assert.equal(box?.width, 1, "Search label keeps its original sr-only width");
           assert.equal(box?.height, 1, "Search label keeps its original sr-only height");
         }
-        if (name === "Tour and cheat sheet") {
-          const editing = page.locator("#route-editing");
-          if (!(await editing.evaluate((node) => node instanceof HTMLDetailsElement && node.open)))
-            await editing.locator(":scope > summary").click();
-          const first = page.locator("#route-stops .composer-stop").first();
-          const property = await first.getAttribute("data-property-id");
-          await first.getByRole("button", { name: "Down", exact: true }).focus();
+        if (name === "Tour planner") {
+          const planner = page.getByRole("tabpanel", { name: "Tours", exact: true });
+          for (const { name } of properties) {
+            await planner.getByLabel("Property name or address").fill(name);
+            await planner.getByRole("button", { name: "Search properties" }).click();
+            await planner.getByRole("button", { name: new RegExp(name) }).click();
+          }
+          const stops = planner.getByRole("list", { name: "Tour stops", exact: true });
+          const first = stops.getByRole("listitem").first();
+          await first.getByRole("button", { name: "Move down", exact: true }).focus();
           await page.keyboard.press("Enter");
-          assert.equal(
-            await page.locator("#route-stops .composer-stop").last().getAttribute("data-property-id"),
-            property,
-            "Keyboard reorder moves the first property down",
-          );
+          assert.match((await stops.getByRole("listitem").last().textContent()) ?? "", /Example Square/);
+
+          if (width === 390) {
+            const audit = await inspectPhoneAccessibility(page);
+            assert.deepEqual(audit.small, [], "Tour stop controls are full-sized");
+            assert.deepEqual(audit.covered, [], "Tour stop controls are unobstructed");
+          }
           if (width === 390 && theme === "light") {
-            await t.test("Phone audit catches a 20 px Navigate tour link above the viewport", async () => {
-              const link = page.locator("#tour-day-link");
-              const originalStyle = await link.getAttribute("style");
+            await t.test("Phone audit catches a 20 px Save tour button", async () => {
+              const save = planner.getByRole("button", { name: "Save tour", exact: true });
+              const style = await save.getAttribute("style");
               try {
-                await link.evaluate((node) => {
+                await save.evaluate((node) => {
                   node.style.setProperty("height", "20px", "important");
                   node.style.setProperty("min-height", "20px", "important");
                   node.style.setProperty("padding", "0", "important");
-                  window.scrollTo(0, document.documentElement.scrollHeight);
                 });
-                const box = await link.evaluate((node) => node.getBoundingClientRect().toJSON());
-                assert.equal(box.height, 20);
-                assert.ok(box.bottom < 0, "Navigate tour is rendered above the current viewport");
+                assert.equal(await save.evaluate((node) => node.getBoundingClientRect().height), 20);
                 const audit = await inspectPhoneAccessibility(page);
-                assert.ok(
-                  audit.small.some((target) => target.id === "tour-day-link" && target.height === 20),
-                  "The audit reports the undersized Navigate tour link regardless of scroll position",
-                );
+                assert.ok(audit.small.some((target) => target.text === "Save tour" && target.height === 20));
               } finally {
-                await link.evaluate((node, style) => {
-                  if (style === null) node.removeAttribute("style");
-                  else node.setAttribute("style", style);
-                }, originalStyle);
+                await save.evaluate((node, before) => {
+                  if (before === null) node.removeAttribute("style");
+                  else node.setAttribute("style", before);
+                }, style);
               }
             });
           }
-          const dragHandles = await page.locator("#route-stops [draggable=true]").count();
-          await writeFile(
-            `${shots}/reorder-${width}-${theme}.json`,
-            JSON.stringify({ keyboardReorder: "passed", dragHandles }),
-          );
         }
       });
       results.push(...rows.map((row) => ({ ...row, width, theme })));

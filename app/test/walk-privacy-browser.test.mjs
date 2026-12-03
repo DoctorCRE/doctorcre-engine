@@ -20,9 +20,9 @@ test('no-fixture POST admission refuses every registry write and unknown read-li
   refused.unshift('read-client-portal');
   refused.push('read-invented', 'get-invented', 'list-invented', 'preview-invented', 'search-invented', 'human-actors', 'search-parties');
   const receipts = [];
-  const server = await startWorkerFixture({ routes:new Map([['/',{body:'synthetic sink',contentType:'text/html'}]]), env:{CARR:{fetch:async request => {
-    if (request.method !== 'GET') receipts.push(request.method);
-    return new Response('synthetic sink');
+  const server = await startWorkerFixture({ routes:new Map([['/',{body:'synthetic sink',contentType:'text/html'}]]), env:{PARTNER_APP:{fetch:async request => {
+    receipts.push([request.method, new URL(request.url).pathname]);
+    return Response.json({ items: [] });
   }}} });
   t.after(() => server.close());
   const directory = temporaryDirectory('doctorcre-walk-read-guard-', t);
@@ -55,7 +55,7 @@ test('allowlist contains only recorded registry reads', async ({page}) => {
     throw error;
   });
   assert.equal(JSON.parse(stdout).stats.expected, 2);
-  assert.deepEqual(receipts, ['POST']);
+  assert.deepEqual(receipts, [['GET', '/api/engine/home/inbox']]);
 });
 
 test('walk privacy covers consecutive spec files and secondary pages', async t => {
@@ -99,9 +99,9 @@ test('redacts private failures', async () => { throw new Error('SYNTHETIC_PRIVAT
 
 test('walk mutation admission requires canonical TEST deal and exact record IDs', async t => {
   let writes = 0;
-  const server = await startWorkerFixture({ env:{CARR:{fetch:async request => {
+  const server = await startWorkerFixture({ env:{PARTNER_APP:{fetch:async request => {
     if (request.method !== 'GET') writes++;
-    return new Response('synthetic mutation sink');
+    return Response.json({ items: [] });
   }}} });
   t.after(() => server.close());
   const directory = temporaryDirectory('doctorcre-walk-admission-', t);
@@ -176,7 +176,8 @@ test('batch undo stays bound to its admitted batch', async ({page,context}) => {
   const report = JSON.parse(stdout);
   assert.equal(report.stats.expected, 3);
   assert.equal(report.stats.skipped, 2);
-  assert.equal(writes, 5);
+  assert.equal(writes, 0);
+  assert.equal(server.requests.filter(({ method, path }) => method === 'POST' && path === '/mcp').length, 5);
   const skips = report.suites.flatMap(suite => suite.specs).filter(spec => spec.tests[0].results[0].status === 'skipped');
   for (const spec of skips) assert.match(JSON.stringify(spec.tests[0].annotations), /needs designated test record/);
 });
@@ -222,10 +223,9 @@ test.beforeEach(async ({ page }) => {
 test('every mutating walk skips without a TEST fixture and sends zero writes', async t => {
   const methods = [];
   const empty = { ok: true, schema_version: 'home-inbox.v5', truncated: false, limit: 1000, working_collapsed: true, auto_settle_enabled: true, items: [] };
-  const server = await startWorkerFixture({routes:new Map([['/',{contentType:'text/html',body:'<h1>Home</h1><div id="homeRoot"></div><script>fetch("/mcp", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({method:"tools/call",params:{name:"read-home-inbox-v5",arguments:{}}})}).then(r=>r.json()).then(()=>{document.getElementById("homeRoot").dataset.homeReady="true"})</script>'}]]),env:{CARR:{fetch:async request => {
-    const body = await request.text();
-    methods.push({method:request.method,path:new URL(request.url).pathname,name:body ? JSON.parse(body)?.params?.name : null});
-    return Response.json({result:{content:[{type:'text',text:JSON.stringify(empty)}]}});
+  const server = await startWorkerFixture({routes:new Map([['/',{contentType:'text/html',body:'<h1>Home</h1><div id="homeRoot"></div><script>fetch("/mcp", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({method:"tools/call",params:{name:"read-home-inbox-v5",arguments:{}}})}).then(r=>r.json()).then(()=>{document.getElementById("homeRoot").dataset.homeReady="true"})</script>'}]]),env:{PARTNER_APP:{fetch:async request => {
+    methods.push({method:request.method,path:new URL(request.url).pathname});
+    return Response.json(empty);
   }}} });
   t.after(() => server.close());
   const directory = temporaryDirectory('doctorcre-walk-absent-', t);
@@ -245,8 +245,8 @@ test.afterEach(async ({context}) => { expect(await inboxItems(context)).toEqual(
   assert.equal(report.stats.unexpected, 0);
   for (const suite of report.suites) for (const spec of suite.specs) assert.match(JSON.stringify(spec.tests[0].annotations), /needs designated test record: Home card named TEST WALK/);
   assert.ok(methods.length >= 7);
-  assert.equal(methods.filter(request => request.method === 'POST').length, 7);
-  assert.ok(methods.every(request => request.method === 'GET' || request.method === 'POST' && request.path === '/mcp' && request.name === 'read-home-inbox-v5'));
+  assert.equal(methods.filter(request => request.path === '/api/engine/home/inbox').length, 7);
+  assert.ok(methods.every(request => request.method === 'GET'));
 });
 
 test('deal and tour discovery waits for asynchronously rendered records', async t => {

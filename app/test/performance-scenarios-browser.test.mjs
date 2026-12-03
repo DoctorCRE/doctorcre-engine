@@ -60,7 +60,7 @@ test('the phone Deals performance scenario opens the tapped deal', async t => {
 
 test('phone task guard exercises useful outcomes against the built fixture', async t => {
   const scenarios = await import('../scripts/performance-scenarios.mjs');
-  const expected = ['task-leads', 'task-deal-link', 'task-deal-draft', 'task-tour-library', 'task-tour-offline'];
+  const expected = ['task-leads', 'task-deal-link', 'task-deal-draft', 'task-tour-library'];
   assert.deepEqual(scenarios.tasks?.map(task => task.id), expected);
   const outDir = await temporaryDirectory('doctorcre-task-artifact-');
   t.after(() => rm(outDir, { recursive: true, force: true }));
@@ -71,17 +71,11 @@ test('phone task guard exercises useful outcomes against the built fixture', asy
   t.after(() => browser.close());
   for (const task of scenarios.tasks) await t.test(task.id, async () => {
     const context = await browser.newContext({ viewport: profile.viewport, isMobile: true, hasTouch: true,
-      serviceWorkers: task.id === 'task-tour-offline' ? 'allow' : 'block' });
+      serviceWorkers: 'block' });
     try {
       const page = await context.newPage();
-      const cdp = ['task-tour-offline', 'task-leads'].includes(task.id) ? await scenarios.applyPhoneProfile(context, page) : undefined;
-      const result = await scenarios.runTaskScenario({ page, context, origin: server.url, task, cdp }).catch(async error => {
-        if (task.id === 'task-tour-offline') t.diagnostic(JSON.stringify(await page.evaluate(() => ({
-          online: navigator.onLine, status: document.querySelector('#day-status')?.textContent,
-          stops: document.querySelectorAll('.day-stop').length,
-        }))));
-        throw error;
-      });
+      if (task.id === 'task-leads') await scenarios.applyPhoneProfile(context, page);
+      const result = await scenarios.runTaskScenario({ page, context, origin: server.url, task });
       assert.ok(result.lcpMs > 0, 'retain LCP alongside useful task readiness');
       assert.ok(result.usefulMs > 0);
       assert.ok(Number.isInteger(result.requestCount) && result.requestCount > 0);
@@ -93,7 +87,6 @@ test('phone task guard exercises useful outcomes against the built fixture', asy
         assert.ok(result.criticalBytes <= budget.screens[task.id].criticalBytes.limit,
           `Lead task loaded ${result.criticalBytes} bytes, budget ${budget.screens[task.id].criticalBytes.limit}`);
       }
-      if (task.id === 'task-tour-offline') assert.ok(result.resources.some(resource => resource.serviceWorker && resource.bytes > 0), 'include worker-owned shell preparation bytes');
       assert.deepEqual(result.errors, []);
     } finally { await context.close(); }
   });
@@ -101,38 +94,8 @@ test('phone task guard exercises useful outcomes against the built fixture', asy
 
 
 test('Home timing covers root Home', () => { assert.equal(screens.find(screen => screen.id === 'home').route, '/'); });
-test('Tours guidance keeps its phone width while the shared shell loads', async t => {
-  const outDir = await temporaryDirectory('doctorcre-tour-paint-');
-  t.after(() => rm(outDir, { recursive: true, force: true }));
-  await buildArtifact({ root: fileURLToPath(new URL('../', import.meta.url)), outDir });
-  const server = await startFixtureServer({ env: { DOCTORCRE_FIXTURE_ROOT: join(outDir, 'site') } });
-  t.after(() => server.stop());
-  const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
-  t.after(() => browser.close());
-  for (const width of [390, 820]) await t.test(`${width}px touch viewport`, async () => {
-    const context = await browser.newContext({ viewport: { width, height: 844 }, isMobile: true, hasTouch: true });
-    try {
-      const page = await context.newPage();
-      await page.route('**/*', route => new URL(route.request().url()).origin === server.url ? route.continue() : route.abort());
-      let release;
-      const shell = new Promise(resolve => { release = resolve; });
-      await page.route('**/js/app-shell.js', async route => { await shell; await route.continue(); });
-      await page.goto(server.url + '/tours', { waitUntil: 'commit' });
-      const guidance = page.locator('.tour-library-page > p');
-      await guidance.waitFor({ state: 'visible' });
-      const before = await guidance.boundingBox();
-      release();
-      await page.locator('#appSidebarToggle').waitFor({ state: 'visible' });
-      const after = await guidance.boundingBox();
-      assert.equal(after.width, before.width, 'Shell mounting must not grow the guidance into a later LCP candidate');
-      assert.equal(after.height, before.height, 'Guidance must retain its line wrapping');
-    } finally { await context.close(); }
-  });
-});
-
-
 test('Home performance card opening survives calendar, month and Chicago DST boundaries', async t => {
-  const { applyPhoneProfile } = await import('../scripts/performance-scenarios.mjs');
+  const { applyPhoneProfile, seedPerformanceScreen } = await import('../scripts/performance-scenarios.mjs');
   const outDir = await temporaryDirectory('doctorcre-home-clock-');
   t.after(() => rm(outDir, { recursive: true, force: true }));
   await buildArtifact({ root: fileURLToPath(new URL('../', import.meta.url)), outDir });
@@ -147,9 +110,10 @@ test('Home performance card opening survives calendar, month and Chicago DST bou
       const context = await browser.newContext({ viewport: profile.viewport, isMobile: true, hasTouch: true, serviceWorkers: 'block' });
       try {
         const page = await context.newPage();
+        await seedPerformanceScreen(page, home.id);
         await page.clock.setFixedTime(new Date(now));
         await applyPhoneProfile(context, page);
-        await page.goto(server.url + home.route, { waitUntil: 'networkidle' });
+        await page.goto(server.url + home.route, { waitUntil: 'domcontentloaded' });
         assert.equal(await page.evaluate(() => new Date().toISOString()), new Date(now).toISOString());
         await page.locator(home.ready).first().waitFor();
         await page.locator(home.tap).first().tap();

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFile, mkdir} from 'node:fs/promises';
+import {readFile} from 'node:fs/promises';
 import {chromium, waitForAsync} from './browser-harness.mjs';
 import worker from "../src/worker.js";
 import {openEngineClientWebsite, renderClientPortalLink} from '../js/client-portal-link.js';
@@ -40,7 +40,7 @@ test("the deal opens a grant only at its configured share origin", async (t) => 
   const bindings = {
     CLIENT_WEBSITE_ORIGIN: staging,
     ENGINE_ROUTING: new Map([["deals-from-engine", "on"]]),
-    ENGINE: {
+    PARTNER_APP: {
       fetch: async () => Response.json({ url: grantUrl }, {
         headers: { "x-doctorcre-client-website-origin": production },
       }),
@@ -70,7 +70,7 @@ test("the app refuses to request a grant without a configured share origin", asy
     const response = await worker.fetch(new Request(endpoint, { method: "POST" }), {
       CLIENT_WEBSITE_ORIGIN: origin,
       ENGINE_ROUTING: new Map([["deals-from-engine", "on"]]),
-      ENGINE: { fetch: forward },
+      PARTNER_APP: { fetch: forward },
     });
     assert.equal(response.status, 503);
     assert.deepEqual(await response.json(), { error: "client_website_origin_unconfigured" });
@@ -121,85 +121,12 @@ test('a deal without a link shows none on its page',async t=>{
  assert.equal(await page.locator('#recordPanel .client-portal-link').count(),0);
 });
 
-test('a partner registers the portal from the deal panel, a taken name is refused, and the password is never shown again',async t=>{
- const {page,errors}=await open(t);
- await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');await state.client.registerClientPortal({deal:'d20',slug:'taken',password:'other',idempotency_key:'seed-taken'});});
- await page.locator('.kanban-card[data-id="d14"] .card-open').click();
- const submit=async(slug,password)=>{
-  await page.locator('#detailClientPortalForm').waitFor({state:'attached'});
-  if(!await page.locator('#clientPortalSlug').isVisible())await page.locator('.client-portal-register summary').click();
-  await page.locator('#clientPortalSlug').fill(slug);
-  assert.equal(await page.locator('#clientPortalPassword').getAttribute('type'),'password');
-  await page.locator('#clientPortalPassword').fill(password);
-  await page.getByRole('button',{name:'Register website'}).click();
- };
- const link=page.locator('#recordPanel .client-portal-link');
- await submit('taken','simple-pw');
- await page.waitForFunction(()=>document.getElementById('detailClientPortalStatus')?.textContent.includes('That website name is already taken'));
- assert.doesNotMatch(await page.locator('#detailClientPortalStatus').innerText(), /portal/i);
- assert.match(await page.locator('#receiptDock').innerText(), /Client website/);
- assert.doesNotMatch(await page.locator('#receiptDock').innerText(), /portal/i);
- assert.equal(await link.count(),0);
- await submit('demo-practice','simple-pw');
- await link.waitFor();
- assert.equal(await link.getAttribute('href'),PORTAL);
- assert.equal(await page.locator('#detailClientPortalForm').count(),0,'a registered deal offers no second registration');
- assert.equal(await page.locator('#clientPortalPassword').count(),0);
- assert.equal(await page.locator('input').evaluateAll(inputs=>inputs.some(input=>input.value==='simple-pw')),false);
- assert.equal((await page.locator('#recordPanel').innerText()).includes('simple-pw'),false);
- assert.deepEqual(errors,[]);
-});
-
 test('a closed deal shows its portal link without board controls',async t=>{
  const {page}=await open(t,1280,{portal:PORTAL,closed:true});
  const link=page.locator('#recordPanel .client-portal-link');
  await link.waitFor({timeout:3000});
  assert.equal(await link.getAttribute('href'),PORTAL);
  assert.equal(await page.locator('#detailClientPortalForm').count(),0);
-});
-
-test('a different password refusal explains the existing website password',async t=>{
- const {page}=await open(t);
- await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');state.client.registerClientPortal=async()=>{const error=new Error('fixture refusal');error.payload={error:'portal_password_differs'};throw error;};});
- await page.locator('.kanban-card[data-id="d14"] .card-open').click();
- await page.locator('.client-portal-register summary').click();
- await page.getByLabel('Website name').fill('demo-practice');
- await page.locator('#clientPortalPassword').fill('different-password');
- await page.getByRole('button',{name:'Register website'}).click();
- await page.waitForFunction(()=>document.getElementById('detailClientPortalStatus')?.textContent.includes('That password does not match the existing website password.'),null,{timeout:1500});
-});
-
-test('an unanswered registration can be checked with its original request',async t=>{
- const {page}=await open(t);
- await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');const send=state.client.registerClientPortal.bind(state.client);let first=true;state.client.registerClientPortal=async request=>{if(first){first=false;throw new Error('offline');}return send(request);};});
- await page.locator('.kanban-card[data-id="d14"] .card-open').click();
- await page.locator('.client-portal-register summary').click();
- await page.getByLabel('Website name').fill('demo-practice');
- await page.locator('#clientPortalPassword').fill('simple-pw');
- await page.getByRole('button',{name:'Register website'}).click();
- await page.keyboard.press('Escape');
- await page.getByRole('button',{name:'Check outcome'}).click({timeout:2000});
- const detail = page.locator('#recordPanel');
- if (!(await detail.isVisible())) await page.locator('.kanban-card[data-id="d14"] .card-open').click();
- await detail.locator('.client-portal-link').waitFor({timeout:2000});
-});
-
-test('the command dock keeps no portal password once a registration settles',async t=>{
- const {page}=await open(t);
- const retained=()=>page.evaluate(async()=>{const {dockEntries}=await import('/js/pipeline.js');return JSON.stringify([...dockEntries().values()].map(entry=>entry.request||null)).includes('secret-pw-1');});
- await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');await state.client.registerClientPortal({deal:'d20',slug:'taken',password:'other',idempotency_key:'seed-taken'});});
- await page.locator('.kanban-card[data-id="d14"] .card-open').click();
- await page.locator('.client-portal-register summary').click();
- await page.getByLabel('Website name').fill('taken');
- await page.locator('#clientPortalPassword').fill('secret-pw-1');
- await page.getByRole('button',{name:'Register website'}).click();
- await page.waitForFunction(()=>/already taken/.test(document.getElementById('detailClientPortalStatus')?.textContent||''));
- assert.equal(await retained(),false,'a refused registration leaves no password in the dock');
- await page.getByLabel('Website name').fill('demo-practice');
- await page.locator('#clientPortalPassword').fill('secret-pw-1');
- await page.getByRole('button',{name:'Register website'}).click();
- await page.locator('#recordPanel .client-portal-link').waitFor();
- assert.equal(await retained(),false,'a confirmed registration leaves no password in the dock');
 });
 
 for (const width of [390, 1280]) {
@@ -220,17 +147,7 @@ for (const width of [390, 1280]) {
     if (portal) await snapshot.getByText('Client website link is invalid.', {exact:true}).waitFor();
     else assert.equal(await snapshot.getByText('No client website linked.', {exact:true}).count(), 0);
    }
-   const setup = page.locator('#recordPanel [data-detail-read="client-portal"]');
-   assert.equal(await setup.locator('#detailClientPortalForm').count(), portal ? 0 : 1);
-   if (!portal) {
-    await setup.getByText('Set up client website', {exact:true}).click();
-    assert.equal(await setup.getByLabel('Website name', {exact:true}).count(), 1);
-    assert.equal(await setup.getByRole('button', {name:'Register website', exact:true}).count(), 1);
-    assert.doesNotMatch(await setup.innerText(), /portal/i);
-    await mkdir('out/test-artifacts/client-website', {recursive:true});
-    await setup.screenshot({path:`out/test-artifacts/client-website/setup-${width}.png`});
-   }
-   assert.equal(await page.locator('#recordPanel [data-detail-read="client-portal"]').count(), 1);
+   assert.equal(await page.locator('#detailClientPortalForm').count(), 0);
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth <= document.documentElement.clientWidth), true);
    assert.deepEqual(errors, []);
   });

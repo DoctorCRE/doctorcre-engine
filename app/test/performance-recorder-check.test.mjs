@@ -87,7 +87,7 @@ test('interrupted Home navigation publishes its screen and closes owned resource
     import { measurePerformance } from ${JSON.stringify(new URL('../scripts/measure-performance.mjs', import.meta.url).href)};
     const closed = [];
     const page = Object.assign(new EventEmitter(), {
-      clock: { setFixedTime: async () => {} }, setDefaultTimeout() {}, addInitScript: async () => {},
+      clock: { setFixedTime: async () => {} }, setDefaultTimeout() {}, addInitScript: async () => {}, route: async () => {},
       goto: async () => { throw Error('navigation interrupted'); },
     });
     const context = { newPage: async () => page, newCDPSession: async () => ({ send: async () => {} }),

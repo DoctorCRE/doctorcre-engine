@@ -71,6 +71,7 @@ test("body text and controls take their size from the pointer on every screen", 
               .map(({ node, box }) => ({
                 name: `${node.tagName.toLowerCase()}#${node.id}.${node.className}`,
                 height: Math.round(box.height),
+                wideTarget: node.matches(".home-kpi-tile, .home-tile-foot"),
               })),
           }),
           { interactive, notControls },
@@ -78,7 +79,7 @@ test("body text and controls take their size from the pointer on every screen", 
         assert.equal(sizes.body, body, "body text");
         assert.ok(sizes.controls.length > 0, "the screen shows controls");
         assert.deepEqual(
-          sizes.controls.filter((control) => !fits(control.height)),
+          sizes.controls.filter(({ height, wideTarget }) => (wideTarget ? height < (touch ? 44 : 28) : !fits(height))),
           [],
           `every control is the token height at ${width}`,
         );

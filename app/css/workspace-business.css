@@ -155,6 +155,7 @@ body.record-open { overflow: hidden; }
 .record-panel-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .record-section h4 { margin: 0 0 var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
 .record-section ul:not([class]) { margin: 0; padding-inline-start: var(--space-4); font-size: var(--font-size-2); line-height: var(--line-height-body); }
+.record-panel-body .activity-note .btn { min-height: var(--touch); }
 .record-panel-body :is(.note-summary, .entry-detail, .client-deals) { font-size: var(--font-size-2); }
 .record-panel-body :is([data-retry='activity'], .client-deals-retry) { min-height: 28px; padding: 0 var(--space-2); border: 0; background: transparent; color: var(--fg); font: inherit; text-decoration: underline; cursor: pointer; }
 .record-panel-body .client-deals { gap: var(--space-2); }
@@ -792,6 +793,7 @@ html[data-vendor-territory-tiles] .business-shell:has(.vendor-territories:not([h
 .party-step-fields { display: grid; min-width: 0; gap: var(--space-2); padding: 0; margin: var(--space-2) 0; border: 0; }
 .party-step-fields > label { display: grid; gap: var(--space-1); }
 [data-party-step] summary { min-height: var(--touch); line-height: var(--touch); cursor: pointer; }
+[data-party-step] [data-step-reload] { min-height: var(--touch); }
 [data-step-summary] { overflow-wrap: anywhere; }
 [data-step-summary] small { color: var(--fg-muted); }
 .party-step-fields :is(input, textarea, select) { min-width: 0; min-height: var(--touch); padding: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; }

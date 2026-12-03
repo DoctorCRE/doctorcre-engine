@@ -6,6 +6,7 @@ import Ajv from 'ajv/dist/2020.js';
 import { contrastRatio } from '../js/visual-system.js';
 import { chromium, animationsSettled } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
+const callMarkup = await readFile(new URL('../calls.html', import.meta.url), 'utf8');
 const readContract = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/read-call-outcomes.v1.json', import.meta.url)));
 const validRead = new Ajv({ strict: false, validateFormats: false }).compile(readContract);
 let browser, server;
@@ -16,10 +17,10 @@ async function open(t, options = {}) {
   const page = await browser.newPage({ viewport: { width: options.width || 390, height: 900 }, colorScheme: options.theme || 'light', timezoneId: 'America/Chicago' });
   t.after(() => page.close());
   const state = { transferred: false, writes: [], ...options };
-  if (options.savesOn) await page.route('**/calls?**', async route => {
-    const response = await route.fetch();
-    await route.fulfill({ response, body: (await response.text()).replace('<html', '<html data-deals-saves-from-engine') });
-  });
+  await page.route(url => url.pathname === '/calls', route => route.fulfill({
+    contentType: 'text/html',
+    body: options.savesOn ? callMarkup.replace('<html', '<html data-deals-saves-from-engine') : callMarkup,
+  }));
   await page.route('**/auth/session', r => r.fulfill({ json: { actor: { slug: 'joe', display: 'Synthetic Joe' }, csrf_token: 'synthetic-csrf' } }));
   await page.route('**/api/v1/call-sessions**', async r => {
     const req = r.request(), path = new URL(req.url()).pathname;
@@ -233,15 +234,13 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) for (con
   await page.screenshot({ path: `out/test-artifacts/call-guide-followups/phone-after-refresh-${width}-${theme}.png`, fullPage: true });
 });
 
-test('phone capture navigation and review require no local companion', async t => {
+test('opening a saved phone review requires no local companion', async t => {
   const { page } = await open(t, { review: true, transferred: true });
   const requests = [];
   page.on('request', r => { if (new URL(r.url()).port === '4682') requests.push(r.url()); });
   await page.reload();
   await page.getByText('Call summary and notes', { exact: true }).click();
   await page.getByText('Synthetic Clinic will review the revised proposal.', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('link', { name: 'Phone capture', exact: true }).waitFor();
   assert.deepEqual(requests, []);
 });
 

@@ -33,7 +33,7 @@ for (const width of [1440, 390]) {
     const deal = (name, fields) => ({ id: crypto.randomUUID(), name, owner: 'joe', phase: 'research', seen: 1, ...fields });
     const parked = { operating_state: 'parked', parking_reason: 'client_paused' };
     const legacyStep = 'Confirm the revised floor plan with the site manager. '.repeat(8).trim();
-    const automatic = deal('Example Automatic Parking', { ...parked, parked_automatically: true, parked_by: null, next_step: legacyStep });
+    const automatic = deal('Example Automatic Parking', { ...parked, parked_automatically: true, parked_by: null, next_step: legacyStep, open_actions: [{ id: crypto.randomUUID(), owner: 'joe', status: 'open', description: legacyStep }] });
     const partner = deal('Example Partner Parking', { ...parked, parking_note: 'Waiting for the tenant', parked_automatically: false, parked_by: 'dell' });
     const renewal = { kind: null, reason: 'renewal', renewal_lease_unrecorded: true, client_name: 'Example Practice', closed_on: '2026-11-02' };
     const nextActions = [
@@ -43,7 +43,7 @@ for (const width of [1440, 390]) {
     ];
     const items = [{ id: crypto.randomUUID(), title: 'Review fixture checklist', status: 'open', due_on: '2026-10-19', bullets: [] }];
     const won = deal('Example Closed Renewal', { ...renewal, client_name: 'Example Closed Renewal', type: 'renewal',
-      phase: 'closed', outcome: 'won', next_actions: nextActions, items });
+      phase: 'closed', outcome: 'won', next_actions: [...nextActions, { ...items[0], owner: 'joe', change_id: 1 }], items });
     const undated = deal('Example Undated Deal', { phase: 'invoiced', kind: 'build_to_suit', type: 'build_to_suit',
       client_name: 'Example Clinic', owner: 'dell', outcome: null, closed_on: null, invoiced_on: null, next_actions: nextActions });
     const reasonOnly = deal('Example Former Office', { phase: 'closed', outcome: 'won', closed_on: '2026-10-15',
@@ -60,7 +60,7 @@ for (const width of [1440, 390]) {
     let revivals = 0;
     const env = {
       ENGINE_ROUTING: { get: async key => switches.has(key) ? 'on' : null },
-      ENGINE: { fetch: async request => {
+      PARTNER_APP: { fetch: async request => {
         const path = new URL(request.url).pathname;
         if (path === '/api/engine/deals') return Response.json(board());
         if (path === `/api/engine/deals/${automatic.id}/changes`) {
@@ -117,25 +117,6 @@ for (const width of [1440, 390]) {
       assert.ok(await step.evaluate(el => getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth));
       await page.getByRole('button', { name: 'Board', exact: true }).click();
     }
-    assert.equal(await caption(card(automatic), 'Parked automatically').count(), 0);
-    await openDetail(automatic);
-    await detail.getByRole('button', { name: 'Revive', exact: true }).waitFor();
-    assert.equal(await caption(detail, 'Parked automatically').count(), 0);
-    assert.equal(await parkedPhase.count(), 0);
-    assert.deepEqual(await detail.locator('#detailOwner option').allTextContents(), ['Unassigned', 'Joe', 'Dell']);
-    await page.goto(`${boardUrl}&view=closed`);
-    await caption(card(won), 'Renewal').waitFor();
-    assert.equal(await card(undated).count(), 0);
-    assert.equal(await caption(card(won), 'Lease not recorded').count(), 0);
-    await openDetail(won);
-    assert.equal(await caption(detail.locator('#workspaceFacts'), 'Client').count(), 0);
-    await caption(detail, 'Renewal').waitFor();
-    assert.equal(await caption(detail, 'Lease not recorded').count(), 0);
-    await page.goto(`${boardUrl}&deal=${lost.id}`);
-    await page.locator('#panelTitle').getByText(lost.name, { exact: true }).waitFor();
-    assert.equal(await caption(detail, 'Reason for loss').count(), 0);
-
-    switches.add('deals-from-engine');
     await page.goto(boardUrl);
     await parkedToggle.click();
     await caption(card(automatic), 'Client paused').waitFor();
@@ -233,12 +214,11 @@ for (const width of [1440, 390]) {
       assert.match(await steps.innerText(), /Send the sample plan\s+Joe · Due Wed, Oct 21, 2026/);
       assert.match(await steps.innerText(), /Check the sample lease\s+Dell · Due Tue, Oct 20, 2026/);
       assert.doesNotMatch(await steps.innerText(), /days? late|Find the sample map/);
-      await detail.getByText('Change next step', { exact: true }).click();
       assert.equal(await detail.getByText('Current next date is overdue.').isVisible(), false);
       if (row === won) {
         await detail.getByRole('button', { name: items[0].title, exact: true }).click();
         const item = page.getByRole('dialog', { name: items[0].title });
-        await item.getByText('Due Oct 19', { exact: true }).waitFor();
+        await item.getByText('Due Oct 19', { exact: true }).waitFor({ timeout: 5000 });
         await item.getByRole('button', { name: 'Close item' }).click();
         await capture(steps, 'ended-steps');
       }
@@ -283,7 +263,7 @@ for (const width of [1440, 390]) {
     let savesOn = false;
     const env = {
       ENGINE_ROUTING: { get: async key => key === 'deals-from-engine' || (savesOn && key === 'deals-saves-from-engine') ? 'on' : null },
-      ENGINE: { fetch: async request => {
+      PARTNER_APP: { fetch: async request => {
         const path = new URL(request.url).pathname;
         if (path === '/api/engine/deals') {
           if (failHistoryRead) return new Response(null, { status: 503 });
@@ -367,7 +347,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-for (const [actor, readsOn, savesOn] of [['joe', false, false], ['joe', true, true], ['dell', true, true], ['dell', true, false]]) {
+for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, true]]) {
   test(`deal files and email follow-ups for ${actor} with Deals reads ${readsOn ? 'on' : 'off'} and saves ${savesOn ? 'on' : 'off'}`, async t => {
     const { newPage } = dealPages(t);
     const page = await newPage({ viewport: { width: actor === 'joe' ? 1440 : 390, height: 1000 } });
@@ -422,11 +402,10 @@ for (const [actor, readsOn, savesOn] of [['joe', false, false], ['joe', true, tr
     const revised = { id: crypto.randomUUID(), name: 'Revised plan.pdf', kind: 'lease', version: 3 };
     const env = {
       ENGINE_ROUTING: { get: async key => ({ 'deals-from-engine': readsOn, 'deals-saves-from-engine': savesOn })[key] ? 'on' : null },
-      ENGINE: { fetch: async request => {
+      PARTNER_APP: { fetch: async request => {
         const path = new URL(request.url).pathname;
         if (path === '/api/engine/deals') {
-          const partner = request.headers.get('cookie')?.includes(`fixture.${namespace}.dell`) ? 'dell' : 'joe';
-          return Response.json({ schema_version: 'local-deals-board.v2', actor: partner, deals: [row] });
+          return Response.json({ schema_version: 'local-deals-board.v2', actor, deals: [row] });
         }
         if (path === `/api/engine/deals/${deal}`) return Response.json({ ...row, checklist, documents, email_follow_ups, correspondence: [filedEmail] });
         if (path === `/api/engine/files/${hash}`) {
@@ -920,7 +899,7 @@ for (const width of [1440, 390]) {
     const steps = new Map([deal, national].map(row => [row.id, structuredClone(row.open_actions)]));
     const env = {
       ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-      ENGINE: { fetch: async request => {
+      PARTNER_APP: { fetch: async request => {
         const path = new URL(request.url).pathname;
         if (path === `/api/engine/deals/${deal.id}/changes`) {
           const body = await request.json();
@@ -1124,7 +1103,7 @@ test('Undoing an invoice close restores late steps to the deal page', async t =>
     closed_deals: undone ? [] : [deal()], lost_deals: [] });
   const env = {
     ENGINE_ROUTING: { get: async () => switchesOn ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === `/api/engine/deals/${id}`) return Response.json(deal());
       if (path === '/api/engine/deals') return Response.json(board());
@@ -1208,7 +1187,7 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
   const writes = [];
   const env = {
     ENGINE_ROUTING: { get: async key => key === 'deals-from-engine' || (savesOn && key === 'deals-saves-from-engine') ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/api/engine/deals') return Response.json(board());
       if (request.method === 'GET') {
@@ -1248,9 +1227,8 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
   assert.equal(await caption(card).count(), 0);
   await card.getByRole('button', { name: deal.name, exact: true }).click();
   await hasCall(snapshot);
-  assert.equal(await undo(snapshot).count(), 0);
+  await undo(snapshot).waitFor();
 
-  savesOn = true;
   await page.goto(`${origin}/deals?mode=live`);
   await card.waitFor();
   assert.equal(await caption(card).count(), 0);
@@ -1304,7 +1282,7 @@ test('keyboard Undo on the deal page returns the deal to the previous phase', as
   let switches = new Set();
   const env = {
     ENGINE_ROUTING: { get: async key => switches.has(key) ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (request.method === 'GET') {
         if (path === '/api/engine/deals') return Response.json(board());
@@ -1355,8 +1333,7 @@ test('keyboard Undo on the deal page returns the deal to the previous phase', as
     await card(success).waitFor();
     assert.equal(await card(success).getByRole('button', { name: 'Undo', exact: true }).count(), 0);
   }
-  assert.ok(oldReads.length);
-  oldReads.length = 0;
+  assert.deepEqual(oldReads, []);
   await open(manual);
   await page.locator(".deal-path").waitFor();
   assert.equal(await snapshot.getByText('Moved automatically', { exact: true }).count(), 0);
@@ -1437,7 +1414,7 @@ async function openDealForUndoConflict(t, { archived = false } = {}) {
     email_follow_ups: [] });
   const env = {
     ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/api/engine/deals') {
         return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe',
@@ -1580,7 +1557,7 @@ for (const width of [1440, 390]) {
     let readsOn = false;
     const env = {
       ENGINE_ROUTING: { get: async key => readsOn && key === 'deals-from-engine' ? 'on' : null },
-      ENGINE: { fetch: async request => {
+      PARTNER_APP: { fetch: async request => {
         const path = new URL(request.url).pathname;
         if (path === '/api/engine/deals') return Response.json(board);
         const deal = board.closed_deals.find(record => path === `/api/engine/deals/${record.id}`);
@@ -1603,11 +1580,6 @@ for (const width of [1440, 390]) {
     const nationalUrl = `${origin}/deals?view=national&mode=live`;
     const openAccount = account => page.getByRole('button', { name: new RegExp(account.account_name) }).click();
     const closed = page.getByRole('button', { name: 'Closed deals', exact: true });
-    await page.goto(nationalUrl);
-    await openAccount(accounts[0]);
-    assert.equal(await closed.count(), 0);
-
-    readsOn = true;
     await page.goto(nationalUrl);
     await openAccount(accounts[0]);
     await closed.click({ timeout: 5000 });
@@ -1674,7 +1646,7 @@ for (const width of [1440, 390]) test(`National account rows open the deal and s
   let savesOn = false;
   const env = {
     ENGINE_ROUTING: { get: async key => key === 'deals-from-engine' || (savesOn && key === 'deals-saves-from-engine') ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/api/engine/deals') return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe',
         deals: [deal, closing], accounts: [{ account_client_id: account, account_name: 'Example National Account', account_owner: 'joe' }] });
@@ -1708,13 +1680,6 @@ for (const width of [1440, 390]) test(`National account rows open the deal and s
   await openAccount();
   assert.equal(await row.getByRole('button').first().innerText(), deal.name);
   assert.equal(await row.getByRole('button', { name: /attention/i }).count(), 0, 'no partner sets or clears it');
-  assert.match(await page.locator('#stats').innerText(), /2 active work · 1 overdue dates · 1 at closing/);
-  assert.equal(await row.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
-  await row.getByText('Moved automatically', { exact: true }).waitFor({ timeout: 5000 });
-
-  savesOn = true;
-  await page.goto(accountUrl);
-  await openAccount();
   const first = row.getByRole('button').first();
   assert.equal(await first.innerText(), deal.name);
   const moved = row.getByText('Moved automatically', { exact: true });
@@ -1786,7 +1751,7 @@ for (const [width, height, today] of nationalLayouts) {
     const deals = [flagged, deal('Example Quiet Deal'), deal('Example Closing Deal', { phase: 'closing' })];
     const env = {
       ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-      ENGINE: { fetch: async () => Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals,
+      PARTNER_APP: { fetch: async () => Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals,
         accounts: [{ account_client_id: account, account_name: 'Example National Account', account_owner: 'dell' }] }) },
     };
     await page.route('**/mcp', async route => {
@@ -1860,7 +1825,7 @@ for (const width of [1440, 390]) test(`National Accounts saves inline changes an
   const writes = [];
   const env = {
     ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       if (new URL(request.url).pathname === `/api/engine/deals/${id}`) return Response.json({ ...row, deal_id: id, email_follow_ups: [] });
       if (request.method === 'GET') return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals: ['dead', 'closed'].includes(row.phase) ? [] : [row],
         accounts: [{ account_client_id: account, account_name: 'Example National Account', account_owner: 'joe' }] });
@@ -1930,86 +1895,6 @@ for (const width of [1440, 390]) test(`National Accounts saves inline changes an
   });
 });
 
-for (const width of [1440, 390]) test(`National Accounts asks how the deal ended with new saves off at ${width}px`, async t => {
-  const page = await dealPages(t).newPage({ viewport: { width, height: 900 }, timezoneId: 'America/Chicago' });
-  await page.request.post(`${origin}/api/test/seed`, { data: { namespace: `legacy-national-close-${width}`, viewer: 'joe', reset: true } });
-  await page.clock.setFixedTime(new Date('2026-11-19T18:00:00Z'));
-  const account = crypto.randomUUID();
-  const id = crypto.randomUUID();
-  const name = 'Example Market Deal';
-  const row = { id, deal_id: id, name, phase: 'research', base_version: 23, owner: 'joe',
-    account_client_id: account, workspace_kind: 'national_account' };
-  const writes = [];
-  const env = {
-    ENGINE_ROUTING: { get: async () => null },
-    CARR: { fetch: async request => {
-      const { id: requestId, params: { name: verb, arguments: args } } = await request.json();
-      let data = row;
-      if (verb === 'deal-room-board') data = { schema_version: 'local-deals-board.v2', actor: 'joe',
-        deals: row.phase === 'closed' ? [] : [row],
-        accounts: [{ account_client_id: account, account_name: 'Example National Account', account_owner: 'joe' }] };
-      if (verb === 'patch-deal-field' || verb === 'update-deal') {
-        writes.push({ verb, args });
-        if (verb === 'patch-deal-field') row.phase = args.value;
-        else Object.assign(row, args.fields);
-        data = { ok: true, status: 'ok', deal_id: id, version: ++row.base_version };
-      }
-      return Response.json({ jsonrpc: '2.0', id: requestId, result: { content: [{ type: 'text', text: JSON.stringify(data) }] } });
-    } },
-  };
-  await page.route('**/mcp', async route => {
-    const request = route.request(), body = request.postDataJSON();
-    if (!['deal-room-board', 'get-deal-room', 'patch-deal-field', 'update-deal'].includes(body?.params?.name)) return route.continue();
-    const response = await handleDoctorcreRequest(new Request(request.url(), {
-      method: request.method(), headers: await request.allHeaders(), body: JSON.stringify(body),
-    }), env);
-    return route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
-  });
-
-  await page.goto(`${origin}/deals?view=national&mode=live`);
-  await page.getByRole('button', { name: /Example National Account/ }).click();
-  await page.getByLabel(`Phase for ${name}`).selectOption('Closed');
-  const dialog = page.getByRole('dialog', { name: `Close ${name}` });
-  await dialog.waitFor({ timeout: 5000 });
-  assert.deepEqual(writes, []);
-  assert.equal(await dialog.getByLabel('Paused', { exact: true }).isVisible(), false);
-  await dialog.screenshot({ path: join(evidence, `legacy-national-close-${width}.png`) });
-  const save = dialog.getByRole('button', { name: 'Save outcome' });
-  await save.click();
-  await dialog.getByText('Choose Won or Lost.', { exact: true }).waitFor({ timeout: 5000 });
-  assert.deepEqual(writes, []);
-
-  const outcome = width === 1440 ? 'Won' : 'Lost';
-  await dialog.getByLabel(outcome, { exact: true }).check();
-  assert.deepEqual(writes, []);
-  await save.click();
-  await dialog.waitFor({ state: 'hidden', timeout: 5000 });
-  assert.deepEqual(writes.map(write => write.verb), ['patch-deal-field', 'update-deal']);
-  assert.equal(writes[0].args.value, 'closed');
-  assert.equal(writes[1].args.base_version, 24);
-  assert.deepEqual(writes[1].args.fields, { outcome: outcome.toLowerCase(), closed_on: '2026-11-19' });
-});
-
-test('a legacy Deal update saves Central Today when the browser is already in January', async t => {
-  const page = await dealPages(t).newPage({ viewport: { width: 390, height: 844 }, timezoneId: 'Asia/Tokyo' });
-  await page.clock.setFixedTime(new Date('2027-01-01T05:59:00Z'));
-  const seeded = await page.request.post(`${origin}/api/test/seed`, {
-    data: { namespace: 'legacy-central-today', viewer: 'joe', reset: true },
-  });
-  assert.equal(seeded.status(), 200);
-  await page.goto(`${origin}/deals?mode=live`);
-  await page.locator('.kanban-card .card-open').first().click();
-  const form = page.locator('#detailUpdateForm');
-  await form.getByLabel('Update', { exact: true }).fill('Reviewed the example floor plan.');
-  await form.getByText('Change next step', { exact: true }).click();
-  await form.getByLabel('Next step', { exact: true }).fill('Send the example floor plan');
-  await form.getByRole('button', { name: 'Today', exact: true }).click();
-  assert.equal(await form.getByLabel('Next date', { exact: true }).inputValue(), '2026-12-31');
-  await form.getByRole('button', { name: 'Add update', exact: true }).click();
-  await form.getByRole('status').getByText('Update added', { exact: true }).waitFor({ timeout: 5000 });
-  await page.getByText('Send the example floor plan', { exact: true }).waitFor();
-});
-
 for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the new database switch at ${width}px`, async t => {
   const page = await dealPages(t).newPage({ viewport: { width, height: 900 }, timezoneId: 'America/Chicago' });
   await page.request.post(`${origin}/api/test/seed`, { data: { namespace: `engine-deals-${width}`, viewer: 'joe', reset: true } });
@@ -2032,7 +1917,7 @@ for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the
   const earlyDate = '2026-01-01';
   const env = {
     ENGINE_ROUTING: { get: async key => key === 'deals-from-engine' || (key === 'deals-saves-from-engine' && savesOn) ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const url = new URL(request.url);
       const id = url.pathname.split('/')[4];
       if (url.pathname === '/api/engine/parties/search') {
@@ -2100,22 +1985,8 @@ for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the
     return route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
   });
 
-  await page.goto(`${origin}/deals?mode=live`);
-  await page.getByText('0 open deals · 0 parked', { exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Add deal', exact: true }).click();
-  await page.getByLabel('Deal name').fill('Example Stale Form');
-  await page.getByLabel('Client', { exact: true }).fill('Example Practice');
-  assert.equal(await page.getByLabel('Type', { exact: true }).isVisible(), true);
-  const lookupPaths = ['/api/engine/parties/search?query=Example&role=client', `/api/engine/clients/${clientId}/leases`];
-  for (const path of lookupPaths) {
-    assert.equal((await handleDoctorcreRequest(new Request(origin + path), env)).status, 404);
-  }
   savesOn = true;
-  await page.getByRole('button', { name: 'Create deal' }).click();
-  await page.getByText('Reload Deals before adding a deal.', { exact: true }).waitFor();
-  assert.equal(writes.length, 0);
-  await page.reload();
-  // With saves on, the headline gains the prospect count once that lane loads.
+  await page.goto(`${origin}/deals?mode=live`);
   await page.getByText('0 open deals · 0 parked · 0 prospects', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Add deal', exact: true }).click();
   await page.getByLabel('Deal name').fill('Example Unmatched Deal');
@@ -2280,7 +2151,7 @@ test('switched-on Deals selects an existing market agent and decides critical da
   let savesOn = false;
   const env = {
     ENGINE_ROUTING: { get: async key => key === 'deals-from-engine' || (savesOn && key === 'deals-saves-from-engine') ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const url = new URL(request.url);
       const path = url.pathname;
       if (path === '/api/engine/parties/search') {
@@ -2342,15 +2213,11 @@ test('switched-on Deals selects an existing market agent and decides critical da
   await page.goto(`${origin}/deals?deal=${deal}&mode=live`);
   const dateRow = page.getByRole('region', { name: 'Critical dates' });
   await dateRow.waitFor();
-  assert.equal(await dateRow.getByRole('button', { name: 'Add date' }).count(), 0);
+  assert.equal(await dateRow.getByRole('button', { name: 'Add date' }).count(), 1);
   assert.equal(await page.locator('.critical-date').filter({ hasText: 'Jan 1, 2027' }).locator('.date-open').textContent(), 'Phase effective date');
   await page.goto(`${origin}/deals?view=national&mode=live`);
   await page.getByRole('button', { name: /Example National Account/ }).click();
-  await page.getByRole('button', { name: 'Previous Agent' }).click();
-  await page.getByLabel('Assigned local agent').waitFor();
   savesOn = true;
-  await page.reload();
-  await page.locator('#workspaceTitle').getByText('Example National Account', { exact: true }).waitFor();
   await page.getByRole('button', { name: 'Previous Agent' }).click();
   assert.equal(await page.locator('#dialogTitle').textContent(), 'Market agent — Example Market Deal');
   assert.equal(await page.getByText('Current agent: Previous Agent', { exact: true }).isVisible(), true);
@@ -2485,7 +2352,7 @@ async function clientWebsitePage(fixture, { readsOn = true, savesOn = true, clos
   const env = {
     CLIENT_WEBSITE_ORIGIN: new URL(website).origin,
     ENGINE_ROUTING: { get: async key => ({ 'deals-from-engine': readsOn, 'deals-saves-from-engine': savesOn }[key] ? 'on' : null) },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       enginePaths.push(path);
       if (path === '/api/engine/deals') return Response.json(board);
@@ -2524,34 +2391,29 @@ for (const [blocked, toast] of [
   });
 }
 
-for (const [width, readsOn, savesOn] of [
-  [1440, true, false], [390, true, false], [1440, false, false], [390, false, false],
-  [1440, true, true], [390, true, true],
-]) {
-  test(`the deal page opens the client website with Deals reads ${readsOn ? 'on' : 'off'} and saves ${savesOn ? 'on' : 'off'} at ${width}px`, async t => {
-    const { page, deal, website, grant, enginePaths } = await clientWebsitePage(dealPages(t), { readsOn, savesOn, width });
+for (const width of [1440, 390]) {
+  test(`the deal page opens the client website at ${width}px`, async t => {
+    const { page, deal, website, grant, enginePaths } = await clientWebsitePage(dealPages(t), { width });
     await page.context().route(url => url.href === website || url.href === `${website}/?grant=${grant}`, route =>
       route.fulfill({ body: '<h1>Example client website</h1>', contentType: 'text/html' }));
     await page.goto(`${origin}/deals?mode=live`);
     const card = page.locator('.kanban-card').getByRole('button', { name: 'Example Website Deal', exact: true });
     await card.waitFor();
     assert.equal(await page.locator('#kanban').getByText('Client website', { exact: false }).count(), 0);
-    assert.equal(enginePaths.includes('/api/engine/deals'), readsOn);
+    assert.ok(enginePaths.includes('/api/engine/deals'));
     const grants = () => enginePaths.filter(path => path.endsWith('/client-website/open'));
     assert.deepEqual(grants(), []);
     await card.click();
-    if (readsOn) await page.getByRole('tab', { name: 'Client website', exact: true }).click();
-    const open = readsOn
-      ? page.getByRole('tabpanel', { name: 'Client website' }).getByRole('button', { name: /^Open as client/ })
-      : page.getByRole('region', { name: 'Deal snapshot' }).getByRole('link', { name: /Client website/ });
+    await page.getByRole('tab', { name: 'Client website', exact: true }).click();
+    const open = page.getByRole('tabpanel', { name: 'Client website' }).getByRole('button', { name: /^Open as client/ });
     await open.focus();
     const popupOpened = page.waitForEvent('popup');
     await page.keyboard.press('Enter');
     const popup = await popupOpened;
     await popup.getByRole('heading', { name: 'Example client website' }).waitFor();
-    assert.equal(popup.url(), readsOn ? `${website}/?grant=${grant}` : website);
+    assert.equal(popup.url(), `${website}/?grant=${grant}`);
     assert.equal(await popup.evaluate(() => window.opener), null);
-    assert.deepEqual(grants(), readsOn ? [`/api/engine/deals/${deal}/client-website/open`] : []);
+    assert.deepEqual(grants(), [`/api/engine/deals/${deal}/client-website/open`]);
     assert.equal(new URL(page.url()).searchParams.get('deal'), deal);
   });
 }
@@ -2632,7 +2494,7 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   const carr = [], engine = [];
   const env = {
     ENGINE_ROUTING: { get: async key => ({ 'deals-from-engine': readsOn, 'deals-saves-from-engine': savesOn })[key] ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       engine.push(path);
       if (path === '/api/engine/deals') return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals: [row] });
@@ -2665,21 +2527,7 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
 
   const timeline = page.getByRole('tabpanel', { name: 'Activity' });
   const oldHistory = timeline.getByRole('region', { name: 'History from the old system' });
-  const openTimeline = async () => {
-    await page.getByRole('tab', { name: 'Activity' }).click();
-    await timeline.getByText('Tour plans confirmed', { exact: true }).first().waitFor();
-    assert.equal(await timeline.getByLabel('Filter by kind').count(), 1);
-  };
   await page.goto(`${origin}/deals?deal=${deal}&mode=live`);
-  await openTimeline();
-  await timeline.screenshot({ path: join(evidence, `timeline-wording-${width}.png`) });
-  assert.equal(await timeline.getByText('Phase timeline', { exact: true }).count(), 1);
-  assert.ok(carr.includes('get-deal-room'));
-  assert.deepEqual(engine, []);
-  assert.equal(await oldHistory.count(), 0);
-
-  readsOn = true;
-  await page.reload();
   await page.getByRole('tab', { name: 'Activity' }).click();
   await timeline.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
   await timeline.getByText('Tour plans confirmed', { exact: true }).first().waitFor();
@@ -2778,7 +2626,7 @@ for (const width of [1440, 390]) {
         headers: { 'content-type': 'text/html' },
       }) },
       ENGINE_ROUTING: { get: async key => (key === 'deals-from-engine' && enabled) || (key === 'deals-saves-from-engine' && savesOn) ? 'on' : null },
-      ENGINE: { fetch: async request => {
+      PARTNER_APP: { fetch: async request => {
         const url = new URL(request.url);
         if (request.method === 'POST') {
           const body = await request.json();
@@ -3206,7 +3054,7 @@ for (const width of [1440, 390]) test(`the deal shows its emails and meetings to
   let waiting = [];
   const env = {
     ENGINE_ROUTING: { get: async key => key === 'deals-from-engine' && readsOn ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       assert.equal(new URL(request.url).pathname, `/api/engine/deals/${deal.deal_id}`);
       return Response.json({ ...deal, thread, email_threads, email_follow_ups: waiting, correspondence: entries, activities });
     } },
@@ -3230,12 +3078,6 @@ for (const width of [1440, 390]) test(`the deal shows its emails and meetings to
   const tab = page.getByRole('tab', { name: 'Activity' });
   const panel = page.getByRole('tabpanel', { name: 'Activity' });
   await page.goto(`${fixtureOrigin}/deals?deal=${deal.deal_id}&mode=live`);
-  await tab.click();
-  await panel.getByRole('heading', { name: 'Email threads', exact: true }).waitFor();
-  await panel.getByRole('heading', { name: 'Meetings', exact: true }).waitFor();
-
-  readsOn = true;
-  await page.reload();
   await tab.click();
   const rows = panel.locator('.activity-row');
   await rows.nth(0).getByText('Example Architect', { exact: false }).waitFor({ timeout: 5_000 });
@@ -3286,7 +3128,7 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`a 
   let ownReceipt;
   const env = {
     ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/api/engine/deals') return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe', deals: [row] });
       if (path === `/api/engine/deals/${deal}`) return Response.json({ ...row, email_follow_ups: [], next_actions: [own, other] });
@@ -3416,7 +3258,7 @@ for (const width of [1440, 390]) test(`a changed checklist item stays open until
   const writes = [];
   const env = {
     ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const { pathname } = new URL(request.url);
       const { change_id, ...item } = step;
       if (pathname === '/api/engine/deals') return Response.json({
@@ -3510,7 +3352,7 @@ for (const width of [1440, 390]) {
     let readsOn = false;
     const env = {
       ENGINE_ROUTING: { get: async key => readsOn && key === 'deals-from-engine' ? 'on' : null },
-      ENGINE: { fetch: async request => Response.json(new URL(request.url).pathname.endsWith(deal) ? {
+      PARTNER_APP: { fetch: async request => Response.json(new URL(request.url).pathname.endsWith(deal) ? {
         ...row, email_follow_ups: [], next_critical_date: nextDate,
         critical_dates: [
           { id: proposed, kind: 'option_notice', due_on: '2026-11-17', status: 'proposed' },
@@ -3542,11 +3384,6 @@ for (const width of [1440, 390]) {
       await page.goto(`${fixtureOrigin}/deals?deal=${deal}&mode=live`);
       await snapshot.waitFor();
     };
-    await open();
-    assert.equal(await header.getByText('Example City', { exact: true }).count(), 0);
-    assert.equal(await snapshot.getByText('Example City', { exact: true }).count(), 0);
-
-    readsOn = true;
     await open();
     const leaseDate = dates.locator('.critical-date').filter({ hasText: 'Lease expiration' }).locator(':scope > p > time[datetime="2026-11-19"]');
     await leaseDate.waitFor({ timeout: 5000 });
@@ -3692,17 +3529,17 @@ for (const width of [1440, 390]) {
     const page = await newPage({ viewport: { width, height: 900 } });
     const account = { account_client_id: crypto.randomUUID(), account_name: 'Example National Account', account_owner: 'dell' };
     const board = { schema_version: 'local-deals-board.v2', actor: 'joe', accounts: [account], deals: [] };
-    let savesOn = false;
     await page.request.post(`${fixtureOrigin}/api/test/seed`, { data: { namespace: `national-review-entry-${width}`, viewer: 'joe', reset: true } });
     const env = {
       ASSETS: { fetch: async () => new Response(await readFile(join(outDir, 'site', 'monday-review.html')), {
         headers: { 'content-type': 'text/html' },
       }) },
-      ENGINE_ROUTING: { get: async key => key === 'deals-from-engine' || (key === 'deals-saves-from-engine' && savesOn) ? 'on' : null },
-      ENGINE: { fetch: async request => Response.json(
-        new URL(request.url).pathname === '/api/engine/weekly-reviews' ? { items: [] } : board,
-      ) },
-      CARR: { fetch: async () => new Response('Signed in') },
+      ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
+      PARTNER_APP: { fetch: async request => {
+        const path = new URL(request.url).pathname;
+        if (path === '/auth/session') return Response.json({ actor: { slug: 'joe' }, csrf_token: 'fixture' });
+        return Response.json(path === '/api/engine/weekly-reviews' ? { items: [] } : board);
+      } },
     };
     const throughWorker = async route => {
       const request = route.request();
@@ -3716,17 +3553,14 @@ for (const width of [1440, 390]) {
     await page.route(url => url.pathname === '/api/engine/weekly-reviews' ||
       (url.pathname === '/deals' && url.searchParams.get('view') === 'review'), throughWorker);
 
-    for (const switchedOn of [false, true]) {
-      savesOn = switchedOn;
-      await page.goto(`${fixtureOrigin}/deals?view=national&mode=live`);
-      await page.getByRole('button', { name: /Example National Account/ }).click();
-      const active = page.locator(switchedOn ? '#mondayReviewLink:not([hidden])' : '#agendaButton:not([hidden])');
-      await active.waitFor({ state: 'attached' });
-      if (!await active.isVisible()) await page.getByRole('button', { name: 'Workspace sidebar' }).click();
-      await active.waitFor();
-      assert.equal(await page.getByRole('button', { name: 'Review deals' }).count(), switchedOn ? 0 : 1);
-      assert.equal(await page.getByRole('link', { name: 'Monday review' }).count(), switchedOn ? 1 : 0);
-    }
+    await page.goto(`${fixtureOrigin}/deals?view=national&mode=live`);
+    await page.getByRole('button', { name: /Example National Account/ }).click();
+    const active = page.locator('#mondayReviewLink:not([hidden])');
+    await active.waitFor({ state: 'attached', timeout: 5000 });
+    if (!await active.isVisible()) await page.getByRole('button', { name: 'Workspace sidebar' }).click();
+    await active.waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Review deals' }).count(), 0);
+    assert.equal(await page.getByRole('link', { name: 'Monday review' }).count(), 1);
     await page.screenshot({ path: join(evidence, `national-review-entry-${width}.png`) });
     await page.getByRole('link', { name: 'Monday review' }).click();
     await page.getByRole('main', { name: 'Monday review' }).waitFor();
@@ -3744,7 +3578,7 @@ for (const width of [1440, 390]) test(`Closed deals offers only available automa
   const rows = [blocked, copied, invoice], writes = [];
   const board = () => ({ schema_version: 'local-deals-board.v2', actor: 'joe', deals: [], closed_deals: rows, lost_deals: [] });
   const env = { ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-    ENGINE: { fetch: async request => {
+    PARTNER_APP: { fetch: async request => {
       const path = new URL(request.url).pathname;
       if (path === '/api/engine/deals') return Response.json(board());
       writes.push({ path, body: await request.json() });

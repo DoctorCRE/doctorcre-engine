@@ -27,7 +27,4 @@ stateDiagram-v2
 %% Selection displays that property's retained version, never its initial version.
 %% Equal, invalid and older responses take the read-failure edge and leave retained snapshots unchanged.
 %% never: Selection restores a snapshot older than the freshest accepted snapshot for that property.
-%% Freshness transition coverage in test/tour-coordinate-review.browser.ts:
-%% Matching strictly newer response, selection after refresh, older response -> Unavailable,
-%% Unavailable selection, and failed-read selection: both "coordinate refresh ... survives property selection and older reads" tests.
-%% Refused selection: "coordinate review selects exact property, compares, refuses authority and retires at four viewports".
+%% The standalone route editor was retired in CARR Wave 3.

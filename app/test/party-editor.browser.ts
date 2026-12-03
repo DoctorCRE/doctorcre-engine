@@ -709,17 +709,6 @@ test("An edit after an unanswered save clears Not confirmed yet and saves the ne
   assert.notEqual(party?.body?.idempotency_key, unanswered?.body?.idempotency_key);
 });
 
-test("Without the Clients and Vendors switch there is no New client, and the record says Practice type", async (t) => {
-  const { page } = await setup(t, `/clients?record=${firstClient}`, () => ({ status: 404, json: {} }), {
-    engineSwitch: false,
-  });
-  const panel = page.locator("#recordPanel");
-  await panel.getByText("Practice type").first().waitFor();
-  await page.waitForLoadState("networkidle");
-  assert.equal(await panel.getByText("Vertical", { exact: true }).count(), 0);
-  assert.equal(await page.locator(".party-new").count(), 0);
-});
-
 test("Link to someone on a record opened by its old id links the party the record names", async (t) => {
   const party = "00000000-0000-4000-8000-000000000555";
   const { page, sent } = await setup(

@@ -4,7 +4,7 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 const privateId = '0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c01';
-test('conversation answers sort, filter, chart, preserve refresh and dispose at phone widths',async t=>{
+test('archived answer tables sort, filter, chart, preserve refresh and dispose at phone widths',async t=>{
  const server=await fixtureServer();t.after(()=>server.close());
  const browser=await chromium.launch();t.after(()=>browser.close());
  await mkdir('out/test-artifacts/interactive-answers',{recursive:true});
@@ -21,7 +21,7 @@ test('conversation answers sort, filter, chart, preserve refresh and dispose at 
    await r.fulfill({contentType:'text/javascript',body:src});
   });
   try {
-   await page.goto(`${server.origin}/doc-chats?id=${privateId}`);
+   await page.goto(`${server.origin}/conversations.html?id=${privateId}`);
    if(!await page.locator('.answer-table').count()) await page.locator(`[data-open="${privateId}"]`).click();
    await page.locator('.answer-table').waitFor();
    assert.equal(await page.locator('.answer-table tbody tr').count(),3);
@@ -114,7 +114,8 @@ test('long chart labels stay readable within a 390px page on focus and hover',as
  for(const kind of ['bar','line']) for(const longCaption of [false,true]) await t.test(`${kind} long ${longCaption?'caption':'value'}`,async()=>{
   const page=await browser.newPage({viewport:{width:390,height:1000}});
   try {
-   await page.goto(server.origin+'/doc-chats');
+   await page.goto(server.origin+'/conversations.html');
+   await page.locator('#turnList').waitFor({state:'attached'});
    const label='x'.repeat(2000),columnLabel=longCaption?'y'.repeat(200):'Rent';
    await page.evaluate(async({kind,label,columnLabel})=>{
     const api=await import('/js/ui-answers.generated.js');

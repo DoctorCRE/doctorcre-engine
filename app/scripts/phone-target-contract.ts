@@ -11,8 +11,8 @@ export const phoneStates = [
   "Home",
   "Deals board",
   "Deal",
-  "Tours library",
-  "Tour and cheat sheet",
+  "Tours bookmark",
+  "Tour planner",
   "Vendors Research",
   "Relationships",
   "Leads",
@@ -24,7 +24,7 @@ export function assertPhoneTargets(rows: Observation[]) {
     assert.deepEqual(
       phone.map((row) => row.name).sort(),
       [...phoneStates].sort(),
-      `All nine phone states inspected once in ${theme}`,
+      `Every phone state inspected once in ${theme}`,
     );
     for (const row of phone) {
       assert.deepEqual(row.small, [], `${row.name} ${theme}: every activation area is at least 44 by 44`);
