@@ -1,7 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import {
   validNetwork,
@@ -13,19 +11,10 @@ import {
 } from "../js/relationship-network-model.js";
 import { escapeText } from "../js/change-receipts.mjs";
 import { createLiveClient } from "../js/live-client.js";
-import { carrInterface } from "./carr-contract.mjs";
 
 test("relationship rendering uses the shared HTML escaping rule", () => {
   assert.equal(escapeHtml, escapeText);
   assert.equal(escapeHtml(`<a title="O'Brien">&`), '&lt;a title=&quot;O&#39;Brien&quot;&gt;&amp;');
-});
-test("relationship contract pins canonical bytes and the versioned selector", async () => {
-  const contract = carrInterface;
-  const bytes = await readFile(new URL('../contracts/relationship-network.v1.json', import.meta.url));
-  const digest = createHash('sha256').update(bytes).digest('hex');
-  assert.equal(contract.relationship_network.sha256, digest);
-  assert.equal(contract.relationship_network.schema, 'carr-relationship-network.v1');
-  assert.equal(contract.relationship_network.request_selector, 'contract=relationship-network.v1');
 });
 test("network validates identities, aggregates and introduction reasons", () => {
   const value = relationshipNetworkFixture();

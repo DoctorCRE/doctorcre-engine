@@ -25,7 +25,6 @@ import {
   phaseRows, readChartsView, rowTotal, selectionLabel, touchCoverage, validBoardPayload,
   waitingSummary, writeChartsView,
 } from "../js/charts-model.js";
-import { carrInterface } from "./carr-contract.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (file) => readFile(`${ROOT}${file}`, "utf8");
@@ -33,7 +32,6 @@ const read = (file) => readFile(`${ROOT}${file}`, "utf8");
 const pageJs = await read("js/charts.js");
 const modelJs = await read("js/charts-model.js");
 const css = await read("css/business-workspace.css");
-const contract = carrInterface;
 const routes = (await import("../js/routes.js")).routeContract;
 
 /** The synthetic fixture, generated from contract-shaped examples. */
@@ -391,9 +389,7 @@ test("B06-11 the synthetic contract example validates, and a payload missing a k
 
 /* ----------------------------------------------------------------------- B06-12 */
 
-test("B06-12 repository invariants: deal-room-board stays pinned, no route moves, and the tab is a query on an admitted path", () => {
-  assert.ok(contract.mcp_operations.includes("deal-room-board"), "the Charts tab's one read stays pinned");
-  assert.equal(contract.mcp_read_contracts["deal-room-board"].producer.source_commit, contract.producer.source_commit);
+test("B06-12 Charts is a tab on the existing Home route", () => {
 
 
   // No route is added. `/business` already resolves, and the gate does not

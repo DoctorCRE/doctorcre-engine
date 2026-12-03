@@ -1,20 +1,13 @@
 import { hasCrossRepositoryImport, repositoryFiles } from './repository-boundaries.mjs';
 import assert from "node:assert/strict";
-import { access, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readCarrInterface } from "./carr-interface.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const ROOT_PATH = fileURLToPath(ROOT);
 const read = (path) => readFile(new URL(path, ROOT), "utf8");
 const json = async (path) => JSON.parse(await read(path));
-
-await assert.rejects(
-  access(new URL("contracts/carr-interface.v1.json", ROOT)),
-  { code: "ENOENT" },
-  "contracts/carr-interface.v1.json is retired; add entries to contracts/carr-interface.v1/ and read through scripts/carr-interface.mjs",
-);
 
 const fixture = await json("data/board-seed.json");
 assert.equal(fixture.fixture?.synthetic, true, "the local board fixture must be explicitly synthetic");
@@ -22,10 +15,6 @@ assert.equal(fixture.fixture?.schema, "doctorcre-demo-board.v1");
 assert.ok(fixture.deals.length >= 8, "the fixture must exercise a useful board");
 assert.ok(fixture.deals.every((deal) => /^Demo /.test(deal.name)), "fixture deal names must be visibly fictional");
 
-const contract = await readCarrInterface(ROOT);
-assert.equal(contract.schema, "doctorcre-carr-interface.v1");
-assert.match(contract.producer.source_commit, /^[0-9a-f]{40}$/);
-assert.equal(contract.transport.database_access, "forbidden");
 const textExtensions = new Set([".js", ".mjs", ".ts", ".tsx", ".json", ".html", ".css", ".md", ".yml", ".yaml"]);
 const forbidden = [
   [/BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY/, "private key"],
@@ -87,4 +76,4 @@ for (const path of sourceFiles) {
 }
 assert.ok(tellFiles > 100, "the V2 tells rule must reach the whole first-party tree");
 
-console.log(`repository check passed: ${fixture.deals.length} synthetic deals, ${contract.mcp_operations.length} pinned MCP operations, V2 tells absent from ${tellFiles} first-party files`);
+console.log(`repository check passed: ${fixture.deals.length} synthetic deals, V2 tells absent from ${tellFiles} first-party files`);

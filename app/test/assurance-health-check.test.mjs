@@ -2,30 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import { assuranceHealthRequest, ASSURANCE_CONTRACT, assuranceHealthState, evidenceAge, loadAssuranceHealth } from '../js/assurance-health-model.js';
+import { assuranceHealthRequest, assuranceHealthState, evidenceAge, loadAssuranceHealth } from '../js/assurance-health-model.js';
 import { createLiveClient } from '../js/live-client.js';
 
-const inputSchema = { type: 'object', additionalProperties: false, properties: { scope: {
-  type: 'object', additionalProperties: false, properties: {
-    workflow_key: { type: 'string', minLength: 1, maxLength: 255 },
-    workflow_version: { type: 'integer', minimum: 1 },
-    work_request_id: { type: 'string', pattern: '^WR-[0-9]{1,12}$' },
-  }, required: ['workflow_key', 'workflow_version'],
-} }, required: ['scope'] };
 import { scope, NOW, projection, missingProjection } from './fixtures/assurance-health.mjs';
-import { carrInterface } from "./carr-contract.mjs";
-
-test('read-assurance-health pins the exact producer request and response contract', async () => {
-  const contract = carrInterface;
-  const read = contract.mcp_read_contracts['read-assurance-health'];
-  assert.equal(read.write, false);
-  assert.deepEqual(read.inputSchema, inputSchema);
-  assert.deepEqual(read.response, ASSURANCE_CONTRACT);
-  assert.match(read.producer.source_commit, /^[a-f0-9]{40}$/);
-  assert.equal(read.producer.module, 'mcp-server/src/assurance-health-store.v5.js');
-  assert.ok(contract.mcp_operations.includes('read-assurance-health'));
-  assert.ok(!contract.mcp_operations.includes('record-assurance-health-evidence'));
-});
 
 test('the live client sends only exact read keys, validates before fetching, and preserves scope', async () => {
   const calls = [];

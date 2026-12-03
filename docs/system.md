@@ -24,9 +24,9 @@ Which old program reads and writes what, with file and line: `docs/new-database.
 
 ## Working in this repository
 
-Install the Engine with `npm ci` and the App with `npm --prefix app ci`. The Engine uses root `engine/`, `schema/`, `scripts/` and `wrangler.jsonc`. App commands run in `app/` with its own package, configuration and lockfile. Engine response types and runtime schemas in `shared/` compile in both packages. The App artifact rebuilds its browser bundles from committed App and shared source. CARR contracts are composed from `app/contracts/carr-interface.v1/`.
+Install the Engine with `npm ci` and the App with `npm --prefix app ci`. The Engine uses root `engine/`, `schema/`, `scripts/` and `wrangler.jsonc`. App commands run in `app/` with its own package, configuration and lockfile. Engine response types and runtime schemas in `shared/` compile in both packages. The App artifact rebuilds its browser bundles from committed App and shared source.
 
-Run `npm run check` with disposable PostgreSQL to check the Engine and run the quick App suite. Pull requests, merge groups and pushes to main report the same required `check`. The Engine lane runs on every change. Changes that can reach the App also run its committed artifact verification, browser shards, fixture journeys, regressions and pinned CARR compatibility journeys. The local Foreman check writes `out/junit.xml` and `app/out/junit.xml`.
+Run `npm run check` with disposable PostgreSQL to check the Engine and run the quick App suite. Pull requests, merge groups and pushes to main report the same required `check`. The Engine lane runs on every change. Changes that can reach the App also run its committed artifact verification, browser shards, fixture journeys, regressions, native call-review journeys and performance measurements. The local Foreman check writes `out/junit.xml` and `app/out/junit.xml`.
 
 App source came from a history-free export of `DoctorCRE/doctorcre-app`, pinned in [the import source file](../app/IMPORT-SOURCE.md). The public tree contains synthetic fixtures.
 
@@ -70,7 +70,7 @@ Mail freshness includes the original time of a copied Outlook filing when the fi
 
 ## App rollout settings
 
-The Engine serves partner reads from the next schema. The App routes supported reads and saves to PartnerApp without transport switches. Tours and prospective work keep their existing rollout settings in App KV. The app release response keeps its CARR contract identity while the deployed uptime monitor uses that field. Pinned producer checks still use the CARR checkout in CI.
+The Engine serves partner reads from the next schema. The App routes supported reads and saves to PartnerApp without transport switches. Tours and prospective work keep their existing rollout settings in App KV. `/app-release` identifies the App source commit, Worker version and route contract.
 
 The former phone capture and client portal bookmarks show their moved pages. Per-deal watch settings are retired. The Engine evaluates all-deal watches and schedules phone delivery through the live channel after committed changes.
 

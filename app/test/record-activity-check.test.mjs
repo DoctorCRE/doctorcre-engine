@@ -13,7 +13,6 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 
 import { ACTIVITY_LIMIT, activityCopy, activityRequest, activityState } from "../js/record-activity-model.js";
-import { carrInterface } from "./carr-contract.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, ROOT), "utf8");
@@ -81,9 +80,7 @@ test("every state has plain copy, and the unverifiable ones say why nothing is s
   assert.match(activityCopy({ state: "mismatch" }), /different record/i);
 });
 
-test("the Vendors and Clients panel reads activity through the pinned verb and never guesses", async () => {
-  const carr = carrInterface;
-  assert.ok(carr.mcp_operations.includes("find-and-catch-up"));
+test("the Vendors and Clients panel uses the activity adapter and validates exact records", async () => {
   const js = await read("js/workspace-business.js");
   assert.match(js, /findAndCatchUp\(/);
   assert.match(js, /activityState\(/);

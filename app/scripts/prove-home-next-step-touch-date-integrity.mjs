@@ -11,23 +11,20 @@ import { createFixtureClient } from '../js/fixture-client.js';
 import { createLiveClient } from '../js/live-client.js';
 
 export async function syntheticBoard(overrides = {}) {
-  const contract = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/mcp_read_contracts/read-home-agenda.json', import.meta.url)));
   const seed = await readFile(new URL('../data/board-seed.json', import.meta.url));
   const fixture = await createFixtureClient({ seedUrl: `data:application/json;base64,${seed.toString('base64')}` });
   const snapshot = await fixture.getHomeAgenda();
   const deals = snapshot.deals.slice(0, 4).map((deal, i) => ({
-    ...Object.fromEntries(contract.response.deal_keys.map(key => [key, deal[key] ?? null])),
+    ...deal,
     id: `synthetic/${i}?`, name: `Synthetic deal ${i}`, owner: i === 2 ? 'dell' : i === 3 ? null : 'joe',
     phase: 'Negotiation', last_touch: ['2026-02-31', '2028-02-29', null, '2026-03-01'][i],
     short_name: `Synthetic ${i}`, item_schema_version: 'deal-items.v1', items: [], needs_next_action: true,
     ...(i === 0 ? overrides : {}),
   }));
-  const payload = { schema_version: contract.response.schema_version, actor: 'joe', deals, missing_next_action: [
+  const payload = { schema_version: snapshot.schema_version, actor: 'joe', deals, missing_next_action: [
     { owner: 'joe', deal_ids: deals.slice(0, 2).map(d => d.id) },
     { owner: 'dell', deal_ids: [deals[2].id] }, { owner: null, deal_ids: [deals[3].id] },
   ] };
-  assert.deepEqual(Object.keys(payload).sort(), [...contract.response.keys].sort());
-  for (const deal of deals) assert.deepEqual(Object.keys(deal).sort(), [...contract.response.deal_keys].sort());
   const client = createLiveClient({ fetchImpl: async (_url, request) => {
     const rpc = JSON.parse(request.body);
     assert.equal(rpc.params.name, 'read-home-agenda');

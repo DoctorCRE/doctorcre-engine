@@ -14,7 +14,6 @@ function renderDealChecklist(checklist) {
   return html;
 }
 import { createLiveClient } from '../js/live-client.js';
-import { carrInterface } from "./carr-contract.mjs";
 
 const checklist = {
   schema_version: 'deal-checklist.v1', template_state: 'current',
@@ -91,16 +90,6 @@ test('unsupported contracts and changed doctrine retain their explicit review me
     assert.match(renderDealChecklist(value), /Checklist unavailable|Checklist needs a doctrine review/);
     assert.doesNotMatch(renderDealChecklist(value), /data-checklist-item/);
   }
-});
-
-test('the checklist contract pins the runtime revision that owns derivation', async () => {
-  const contract = carrInterface.mcp_read_contracts['get-deal-room'].checklist;
-  assert.equal(contract.schema_version, 'deal-checklist.v1');
-  assert.equal(contract.producer.repository, 'jbookout/carr-system');
-  assert.match(contract.producer.source_commit, /^[0-9a-f]{40}$/);
-  assert.equal(contract.producer.source_commit, carrInterface.producer.source_commit);
-  assert.ok(contract.statuses.includes('received'));
-  assert.match(contract.receipt_basis, /satisfied=false/);
 });
 
 for (const [name, patch] of Object.entries({

@@ -2,14 +2,14 @@
 
 The DoctorCRE App serves the partners’ screens. See the [system docs](../docs/system.md) for record ownership and the Engine connection. Run the commands below from `app/`.
 
-The application reads and changes real business data through authenticated
-CARR and engine interfaces. It never connects to the database directly.
+The application reads and changes real business data through the authenticated
+Engine interface. It never connects to the database directly.
 `data/board-seed.json` is a visibly fictional fixture for local development and
 tests; it cannot become production state.
 
 The product remains a no-framework static application. Its small edge Worker
 serves the immutable static build and uses private Cloudflare service bindings
-for the reviewed CARR and engine routes.
+for Engine routes.
 
 Use Node.js 26.12.1 for local development and the e2e runner.
 
@@ -32,16 +32,9 @@ material outside the public repository. Missing or malformed input fails the che
 
 ### End-to-end journeys
 
-The `live` Playwright project runs the app against the CARR checkout pinned by
-`contracts/carr-interface.v1/producer.json`, on disposable PostgreSQL. Install that
-checkout's locked Node and Python dependencies, then install its existing Node
-package into the app with `node scripts/live-producer.mjs`.
-Run `npm run build` and `npx playwright test --project=live` with
-`CARR_PRODUCER_CHECKOUT` naming that checkout. The harness refuses a different
-revision, tracked source edits, or a package resolving outside the declared
-checkout. CI prepares the same package directly from the pinned checkout; this
-is a test dependency and adds no product runtime dependency.
-
+The `live` Playwright project runs native call-review journeys through the App
+Worker with a local PartnerApp fixture. After `npm run build`, run
+`node_modules/.bin/playwright test --project=live`.
 
 The [e2e](https://www.npmjs.com/package/e2e) runner starts the fixture server
 (`npm run serve`) and runs `tests/journeys` on a desktop and a phone viewport.
@@ -192,18 +185,6 @@ or moving the hostname stays outside these scripts and outside `wrangler.jsonc`.
 file-and-contract manifest, a SHA-256 sidecar, and the exact `dist/site` static
 deployment directory. The unified check verifies the archive and deployment directory against the committed App inputs. Consumers pin the exact source commit and archive digest.
 
-The pinned consumer contract is `contracts/carr-interface.v1/`, one file per
-entry so that two branches adding verbs never edit the same lines.
-`scripts/carr-interface.mjs` composes it into one object. A feature adds
-`mcp_operations/<encoded-verb>.json` (a JSON string), `http_surfaces/<encoded-path>.json`
-(`{"value":"/api/v1/example","order":28}`), and its own `<section>.json`.
-List filenames use `entryFileName`, a reversible lowercase UTF-8 hex encoding of
-the full verb or surface key. The composer rejects duplicate entry files. The
-contract digest recursively sorts object keys while retaining array order.
-Surface order preserves the original contract
-array; append with the next order number. Equal orders from parallel additions
-sort by value. CI rejects the retired single file. Tests read the
-contract through `test/carr-contract.mjs` and assert only the entries they own.
 The live and fixture adapters satisfy the same `DealRoomClient` interface in `js/client.js`.
 
 The repository is publicly visible. No open-source license has been selected;

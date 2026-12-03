@@ -1,9 +1,7 @@
 /**
  * One board cell, one intended change, one idempotency key.
  *
- * The record layer's contract is explicit about what a key means: "generate a
- * UUID per intended action; retries reuse the SAME key (the pinned CARR
- * interface contract in `contracts/carr-interface.v1`).
+ * Generate one UUID per intended action and reuse it for retries.
  * A second call under the same key returns the STORED answer instead of writing
  * again, and a call whose arguments differ under a key that was already spent is
  * refused as `key_reuse`. Undo already honours that (change-receipts.mjs); the

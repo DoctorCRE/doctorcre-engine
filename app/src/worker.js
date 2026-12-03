@@ -1,5 +1,3 @@
-import carrSchema from "../contracts/carr-interface.v1/schema.json" with { type: "json" };
-import carrVersion from "../contracts/carr-interface.v1/version.json" with { type: "json" };
 import { routeContract, routeKey, actionLinkRoute, isRetiredPage, isLegacyDirectoryRef } from "../js/routes.js";
 import { appShellMarkup } from '../js/navigation.js';
 import { isEngineDealDetail } from '../js/local-deals-model.js';
@@ -979,7 +977,6 @@ function release(env) {
     provider_version_id: provider.id || null,
     provider_version_tag: provider.tag || null,
     provider_version_created_at: provider.timestamp || null,
-    carr_contract: { schema: carrSchema, version: carrVersion },
     route_contract: { schema: routeContract.schema, version: routeContract.version },
   });
 }

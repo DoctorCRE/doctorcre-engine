@@ -6,7 +6,6 @@ import { offlineTourShell } from "./offline-tour-shell.mjs";
 import tarStream from "tar-stream";
 import { Readable } from "node:stream";
 import { isSharedSource, isUiAsset, SHARED_SOURCE, UI_SOURCE, uiAssets } from "./ui-bundle.mjs";
-import { CARR_INTERFACE, carrInterfaceText, composeCarrInterface } from "./carr-interface.mjs";
 import { transform } from "esbuild";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -21,14 +20,10 @@ const BUILDER_INPUTS = [
   "scripts/artifact.mjs",
   "scripts/ui-bundle.mjs",
   "scripts/offline-tour-shell.mjs",
-  "scripts/carr-interface.mjs",
   "scripts/asset-budget.ts",
   "package-lock.json",
 ];
-const CONTRACT_INPUTS = {
-  carr_interface: CARR_INTERFACE,
-  route_contract: "js/routes.js",
-};
+const ROUTE_CONTRACT = "js/routes.js";
 const SHA = /^[0-9a-f]{64}$/;
 
 const digest = (value) => createHash("sha256").update(value).digest("hex");
@@ -76,16 +71,6 @@ async function parseTar(archive) {
   return entries;
 }
 
-// A contract input is one file or one directory of entry files.
-async function contractPaths(root) {
-  const paths = [];
-  for (const path of Object.values(CONTRACT_INPUTS)) {
-    paths.push(...((await lstat(join(root, path))).isDirectory() ? await walk(root, path) : [path]));
-  }
-  return paths.sort();
-}
-const isContractPath = (path) => Object.values(CONTRACT_INPUTS).some(input => path === input || path.startsWith(`${input}/`));
-
 async function inputPaths(root, uiPaths) {
   const pages = (await readdir(root)).filter(path => path.endsWith(".html"));
   const paths = [...ROOT_FILES, ...pages, GENERATED_PATH, ...uiPaths];
@@ -105,7 +90,7 @@ async function generatedShell(readSource) {
 // Module scripts run in document order, so Leads' read also waits on the shell's graph.
 const PRELOADED_ENTRIES = { "workspace.html": ["js/ui-inbox.generated.js"], "leads.html": ["js/app-shell.js", "js/leads-workspace-app.js"] };
 
-async function assembleArtifact(commit, paths, sourceContracts, readSource) {
+async function assembleArtifact(commit, paths, readSource) {
   if (!/^[0-9a-f]{40}$/.test(commit)) throw new Error("source commit must be a full Git SHA");
   const payload = [];
   const files = new Map();
@@ -145,38 +130,25 @@ async function assembleArtifact(commit, paths, sourceContracts, readSource) {
     payload.push({ path, bytes: content.length, sha256: digest(content) });
   }
 
-  const contract = async (path) => {
-    if (path.endsWith(".js")) {
-      const content = await readSource(path);
-      const ast = parseSync(content.toString('utf8'), { configFile: false, babelrc: false, sourceType: 'module' });
-      const declaration = ast.program.body.flatMap(node => node.type === 'ExportNamedDeclaration'
-        ? node.declaration?.declarations || [] : []).find(node => node.id.name === 'routeContract');
-      if (declaration?.init?.type !== 'ObjectExpression' || declaration.init.properties.some(node => node.type === 'SpreadElement' || node.computed)) throw new Error('routeContract must be declared as an object');
-      const parsed = {};
-      for (const key of ['schema', 'version']) {
-        const fields = declaration.init.properties.filter(node => node.type === 'ObjectProperty' && (node.key.name || node.key.value) === key);
-        if (fields.length !== 1) throw new Error(`routeContract.${key} must occur once`);
-        const [field] = fields;
-        if (field?.value.type !== 'StringLiteral') throw new Error(`routeContract.${key} must be a literal string`);
-        parsed[key] = field.value.value;
-      }
-      return { path, schema: parsed.schema, version: parsed.version, sha256: digest(content) };
-    }
-    const entries = [];
-    for (const file of sourceContracts.filter(file => file.startsWith(`${path}/`))) {
-      entries.push([file.slice(path.length + 1), (await readSource(file)).toString("utf8")]);
-    }
-    const parsed = composeCarrInterface(entries);
-    return { path, schema: parsed.schema, version: parsed.version, sha256: digest(carrInterfaceText(parsed)) };
-  };
-  const contracts = {};
-  for (const [key, path] of Object.entries(CONTRACT_INPUTS)) contracts[key] = await contract(path);
+  const content = await readSource(ROUTE_CONTRACT);
+  const ast = parseSync(content.toString('utf8'), { configFile: false, babelrc: false, sourceType: 'module' });
+  const declaration = ast.program.body.flatMap(node => node.type === 'ExportNamedDeclaration'
+    ? node.declaration?.declarations || [] : []).find(node => node.id.name === 'routeContract');
+  if (declaration?.init?.type !== 'ObjectExpression' || declaration.init.properties.some(node => node.type === 'SpreadElement' || node.computed)) throw new Error('routeContract must be declared as an object');
+  const parsed = {};
+  for (const key of ['schema', 'version']) {
+    const fields = declaration.init.properties.filter(node => node.type === 'ObjectProperty' && (node.key.name || node.key.value) === key);
+    if (fields.length !== 1) throw new Error(`routeContract.${key} must occur once`);
+    const [field] = fields;
+    if (field?.value.type !== 'StringLiteral') throw new Error(`routeContract.${key} must be a literal string`);
+    parsed[key] = field.value.value;
+  }
   const manifest = {
     schema: "doctorcre-static-artifact.v1",
     repository: APP_REPOSITORY,
     source_commit: commit,
     entrypoint: "workspace.html",
-    ...contracts,
+    route_contract: { path: ROUTE_CONTRACT, schema: parsed.schema, version: parsed.version, sha256: digest(content) },
     files: payload,
   };
   assetBudget(payload.length);
@@ -200,7 +172,7 @@ export async function buildArtifact({ root, outDir, commit = sourceCommit(root) 
     if (!(await lstat(sourcePath)).isFile()) throw new Error(`artifact input is not a file: ${path}`);
     return readFile(sourcePath);
   };
-  const { archive, archiveSha256, manifest, manifestContent, files } = await assembleArtifact(commit, paths, await contractPaths(root), readSource);
+  const { archive, archiveSha256, manifest, manifestContent, files } = await assembleArtifact(commit, paths, readSource);
   const siteDir = join(outDir, "site");
   await rm(siteDir, { recursive: true, force: true });
   await mkdir(siteDir, { recursive: true });
@@ -238,16 +210,14 @@ export async function verifyArtifact(archive, expectedSha256 = null) {
 }
 
 async function artifactSourcePaths(root) {
-  const [paths, sourceContracts, uiPaths, sharedPaths] = await Promise.all([
+  const [paths, uiPaths, sharedPaths] = await Promise.all([
     inputPaths(root, []),
-    contractPaths(root),
     walk(root, UI_SOURCE),
     walk(root, SHARED_SOURCE),
   ]);
   return {
     paths,
-    sourceContracts,
-    sourcePaths: [...new Set([...paths, ...sourceContracts, ...uiPaths, ...sharedPaths.filter(isSharedSource)])].filter(path => !isGenerated(path)).sort(),
+    sourcePaths: [...new Set([...paths, ...uiPaths, ...sharedPaths.filter(isSharedSource)])].filter(path => !isGenerated(path)).sort(),
   };
 }
 
@@ -303,10 +273,10 @@ async function verifyCommittedSource(root, archive, result = null) {
   result ||= await verifyArtifact(archive);
   const commit = sourceCommit(root);
   if (result.manifest.source_commit !== commit) throw new Error("artifact source commit mismatch");
-  const { paths, sourceContracts, sourcePaths } = await artifactSourcePaths(root);
+  const { paths, sourcePaths } = await artifactSourcePaths(root);
   const committedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", commit, "--", ".", SHARED_SOURCE],
     { cwd: root, encoding: "utf8" }).split("\0").filter(path => path && !isGenerated(path) && (
-      ROOT_FILES.includes(path) || isContractPath(path) || isSharedSource(path) || path.startsWith(UI_SOURCE + "/") || ROOT_DIRECTORIES.some(directory => path.startsWith(directory + "/"))
+      ROOT_FILES.includes(path) || isSharedSource(path) || path.startsWith(UI_SOURCE + "/") || ROOT_DIRECTORIES.some(directory => path.startsWith(directory + "/"))
       || (!path.includes("/") && path.endsWith(".html"))
     )).sort();
   if (JSON.stringify(sourcePaths) !== JSON.stringify(committedPaths)) throw new Error("artifact source input set mismatch");
@@ -327,7 +297,7 @@ async function verifyCommittedSource(root, archive, result = null) {
   }
   paths.sort();
   source.set(GENERATED_PATH, await generatedShell(async path => source.get(path)));
-  const expected = await assembleArtifact(commit, paths, sourceContracts, async (path) => source.get(path));
+  const expected = await assembleArtifact(commit, paths, async (path) => source.get(path));
   if (!archive.equals(expected.archive)) throw new Error("artifact does not match committed source");
   return expected;
 }

@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { carrContractIdentity } from "./carr-contract.mjs";
 import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
 
 Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
@@ -109,7 +108,6 @@ test("release identity is explicit", async () => {
     service: "doctorcre-app", environment: "staging", source_commit: "1".repeat(40),
     provider_version_id: "version-one", provider_version_tag: "staging-one",
     provider_version_created_at: "2026-09-14T00:00:00Z",
-    carr_contract: carrContractIdentity,
     route_contract: { schema: routeContract.schema, version: routeContract.version },
   });
 });

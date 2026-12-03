@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { parseExactCard } from "../src/ui/exact-action-card.ts";
@@ -24,19 +23,5 @@ test("reply lifecycle cards retain exact identity and suppress unavailable opera
     assert.equal(parseExactCard(value, `${ref}A`), null);
     assert.equal(parseExactCard({ ...value, card: { ...card, id: `${id.slice(0, -1)}f` } }, ref), null);
     assert.equal(parseExactCard({ ...value, card: { ...card, actions: [{ action: "approve" }] } }, ref), null);
-  }
-});
-
-test("exact review contracts retain the pinned producer bytes", async () => {
-  for (const [name, digest] of [
-    ["review-call-outcome.v1.json", "3035b88b8ad143541825ee0caf0e68c907137a19e46dd53e4b5457c61bc12cbe"],
-    ["action-link-resolve.v2.json", "93e494323da2f9cc6d6184d6acd4bd475efd6681d17fdd1bb32ac64ed4f807bb"],
-  ]) {
-    assert.equal(
-      createHash("sha256")
-        .update(await readFile(`contracts/carr-interface.v1/${name}`))
-        .digest("hex"),
-      digest,
-    );
   }
 });

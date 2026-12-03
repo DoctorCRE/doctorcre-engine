@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {chromium} from 'playwright';
 import {practiceOriginationFixture} from '../data/fixtures/practice-origination.mjs';
@@ -8,19 +7,6 @@ import {CHROMIUM_SAFETY_ARGS} from './chromium-safety-args.mjs';
 
 export async function exerciseSourceFilter(page, moduleUrl) {
   const fixture = practiceOriginationFixture();
-  const {response:contract}=JSON.parse(readFileSync(new URL('../contracts/carr-interface.v1/mcp_read_contracts/list-practice-origination.json',import.meta.url)));
-  for(const key of contract.required_keys) assert.ok(Object.hasOwn(fixture,key),key);
-  for(const row of fixture.cards) {
-    for(const key of contract.card_keys) assert.ok(Object.hasOwn(row,key),key);
-    assert.ok(contract.kinds.includes(row.kind));
-    assert.ok(contract.routes.includes(row.route));
-    assert.ok(contract.date_basis.includes(row.date_basis));
-  }
-  for(const row of fixture.coverage) {
-    for(const key of contract.coverage_keys) assert.ok(Object.hasOwn(row,key),key);
-    assert.ok(contract.coverage_statuses.includes(row.status));
-  }
-  assert.equal(fixture.contract, contract.contract);
   assert.equal(fixture.outreach_started, false);
   assert.deepEqual([...new Set(fixture.cards.map(row => row.source))].sort(), ['nppes', 'pecos']);
   await page.evaluate(async ({moduleUrl, fixture}) => {
