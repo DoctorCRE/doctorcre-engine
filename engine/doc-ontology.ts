@@ -156,7 +156,7 @@ export function knowledgePath(
 	key: "deal_follow_up_playbook" | "deal_follow_up_guidance",
 	deal: string | undefined,
 	topic: string | undefined,
-	items: { item_id: string; version: number }[],
+	items: { item_id: string; version: number; sources: { id: string }[] }[],
 ) {
 	const member = publication?.paths.find((member) => member.key === key);
 	if (!member || !deal || topic !== "deal_follow_up" || !items.length)
@@ -165,7 +165,10 @@ export function knowledgePath(
 		kind: "path",
 		path: key,
 		start: deal,
-		targets: items.map(({ item_id: id, version }) => ({ id, version })),
+		targets: items.flatMap(({ item_id: id, version, sources }) => [
+			{ id, version },
+			...sources.map(({ id }) => ({ id })),
+		]),
 	});
 }
 
@@ -354,6 +357,12 @@ async function canReadPath(
 			.executeTakeFirst();
 		return !row;
 	}
+	if (
+		(path === "deal_follow_up_playbook" ||
+			path === "deal_follow_up_guidance") &&
+		targets.every(({ version }) => version !== undefined)
+	)
+		return false;
 	const lookup = (id: string, version: number | undefined) => {
 		switch (path) {
 			case "deal_owner":
@@ -373,10 +382,16 @@ async function canReadPath(
 				return sql`select from deal_property d join property p on p.id = d.property_id
 					where d.deal_id = ${start} and p.id = ${id}`;
 			case "deal_follow_up_playbook":
-			case "deal_follow_up_guidance":
+			case "deal_follow_up_guidance": {
+				const sourceAccessible = sql`knowledge_source_accessible(s.activity_id, s.document_id)
+					and (s.deal_id is null or exists (select from deal d where d.id = s.deal_id))`;
+				// RLS can hide a revoked source, so look up each recorded source ID directly.
+				if (version === undefined)
+					return sql`select from knowledge_source s where s.id = ${id}
+						and ${sourceAccessible}`;
 				return sql`select from knowledge_revision r join knowledge_item i on i.id = r.item_id
 					cross join (${dealKnowledgeTraits(sql.val(start))}) traits
-					where (r.item_id, r.version) = (${id}, ${version ?? null}) and r.status in ('approved', 'reference')
+					where (r.item_id, r.version) = (${id}, ${version}) and r.status in ('approved', 'reference')
 					and exists (select from knowledge_revision_topic t where (t.item_id, t.version) = (r.item_id, r.version)
 						and t.topic = 'deal_follow_up')
 					and (not exists (select from knowledge_scope s where (s.item_id, s.version) = (r.item_id, r.version))
@@ -386,8 +401,8 @@ async function canReadPath(
 								select from deal_active_concepts(traits.deal_id) active where active.concept = s.concept))))
 					and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version))
 					and not exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version)
-						and (not knowledge_source_accessible(s.activity_id, s.document_id)
-							or (s.deal_id is not null and not exists (select from deal d where d.id = s.deal_id))))`;
+						and not (${sourceAccessible}))`;
+			}
 		}
 	};
 	return (

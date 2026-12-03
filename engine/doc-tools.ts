@@ -609,15 +609,20 @@ function supportedMetricPoint(
 	if (block.unit !== "deals") return false;
 	const caption = label.toLowerCase();
 	const title = block.title.toLowerCase();
-	const parked = /\bparked\b/.test(title) || caption.endsWith(" parked");
+	const parkedTitle = /\bparked\b/.test(title);
+	const parkedOnlyTitle = parkedTitle && !/\bopen\b/.test(title);
+	const line = block.chart === "line";
 	return readings.some((reading) => {
 		const scope = metricScopeLabel(reading.scope).toLowerCase();
-		const matchesLabel =
-			block.chart === "line"
-				? title.includes(scope) &&
-					(caption === reading.business_day ||
-						caption === reading.business_day.slice(0, 7))
-				: caption === scope || caption === `${scope} parked`;
+		const parkedLabel = caption === `${scope} parked`;
+		const matchesLabel = line
+			? title.includes(scope) &&
+				(caption === reading.business_day ||
+					caption === reading.business_day.slice(0, 7))
+			: caption === scope || caption === `${scope} open` || parkedLabel;
+		const parked = line
+			? parkedTitle
+			: parkedLabel || (caption === scope && parkedOnlyTitle);
 		return (
 			matchesLabel &&
 			text.toLowerCase().includes(metricStatement(reading)) &&
@@ -1243,9 +1248,14 @@ export async function validateDocAnswerAsync(
 							? "deal_client"
 							: "deal_listing_agents") &&
 					start_label?.toLowerCase() === deal.trim().toLowerCase() &&
-					targets.some(
-						({ label }) => label?.toLowerCase() === target.trim().toLowerCase(),
-					),
+					(targets.length === 0
+						? /^(?:unknown|not listed|unrecorded|unassigned|blank|none)$/i.test(
+								target.trim(),
+							)
+						: targets.some(
+								({ label }) =>
+									label?.toLowerCase() === target.trim().toLowerCase(),
+							)),
 			);
 		const forward =
 			/(?:^|[.!?]\s+|\n)([^.!?\n]+?) (?:is|was) (?:the |a )?(recorded client|client|listing agent) (?:on|for|of) ([^.!?\n]+)/gi;

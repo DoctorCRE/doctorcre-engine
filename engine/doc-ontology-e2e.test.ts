@@ -561,6 +561,62 @@ test("one mapped read keeps ordinary deal facts and each asserted role matches i
 	assert.equal((await finish(ordinary)).status, 204);
 });
 
+test("an empty listing agent path supports clarification without inventing a role holder", async () => {
+	await installDocPublication();
+	const dealName = "Example tour site without agent";
+	const { ref: deal } = await sharedDeal(dealName);
+	const clientId = await exampleClient("Example tour client");
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into deal_party (deal_id, party_id, role) select $1, $2, 'client' from stamp`,
+		[deal.id, clientId],
+	);
+	const credential = await issue(owner);
+	await client()("/turns", 202, {
+		question: "Who is the listing agent?",
+		idempotency_key: randomUUID(),
+	});
+	const { claim_id } = await claim(credential);
+	const source = `deal:${deal.id}`;
+	await call(credential, claim_id, "find", { kind: "deal", query: deal.id });
+	const selected = z
+		.object({
+			listing_agents: z.array(z.unknown()),
+			path_evidence: z.array(definitionIdentity),
+		})
+		.parse(
+			await call(credential, claim_id, "read", {
+				source,
+				paths: ["deal_listing_agents"],
+			}),
+		);
+	assert.deepEqual(selected.listing_agents, []);
+	const clarification = (holder: string) => ({
+		kind: "clarification",
+		text: `The listing agent for ${dealName} is ${holder}. Who should I contact?`,
+		sources: [source, ...selected.path_evidence],
+		proposal: null,
+	});
+	const finish = (holder: string) =>
+		complete(credential, {
+			claim_id,
+			kind: "answered",
+			answer: clarification(holder),
+		});
+	const invented = await finish("Example broker");
+	assert.equal(invented.status, 422, await invented.text());
+	for (const absent of [
+		"not listed",
+		"unrecorded",
+		"unassigned",
+		"blank",
+		"none",
+	])
+		await call(credential, claim_id, "validate_answer", clarification(absent));
+	const unknown = await finish("unknown");
+	assert.equal(unknown.status, 204, await unknown.text());
+});
+
 test("metric text and chart points keep both Local Deals scopes under a single pin", async () => {
 	await installDocPublication();
 	const { ref: deal } = await sharedDeal("Example scoped deal");
@@ -586,6 +642,7 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 		);
 	const first = await read("dell", "all");
 	const second = await read("joe", "no-next-step");
+	assert.deepEqual([first.count, first.parked_count], [1, 0]);
 	assert.notEqual(first.count, second.count);
 	assert.deepEqual(first.definition_pin, second.definition_pin);
 	const firstScope = "Local Deals (owner dell, shortcut all)";
@@ -599,13 +656,18 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 		visuals: [
 			{
 				kind: "chart",
-				title: "Open deals by selected scope",
+				title: "Open and parked deals",
 				chart: "bar",
 				unit: "deals",
 				points: [
 					{
 						label: firstScope,
 						value: first.count,
+						sources: [first.definition_pin],
+					},
+					{
+						label: `${firstScope} parked`,
+						value: first.parked_count,
 						sources: [first.definition_pin],
 					},
 					{
@@ -632,17 +694,31 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 	const misplaced = structuredClone(candidate);
 	const point = misplaced.visuals[0]?.points[0];
 	assert.ok(point);
-	point.value = second.count;
-	assert.match(
-		JSON.stringify(
-			await opinionTool(credential, claim_id, "validate_answer", misplaced),
-		),
-		/visuals.0.points.0.value/,
+	point.value = first.parked_count;
+	const validated = await opinionTool(
+		credential,
+		claim_id,
+		"validate_answer",
+		candidate,
 	);
+	const wrongChart = await complete(credential, {
+		claim_id,
+		kind: "answered",
+		answer: misplaced,
+	});
+	assert.deepEqual(
+		[Boolean(validated.isError), wrongChart.status],
+		[false, 422],
+		JSON.stringify(validated),
+	);
+	const explicit = structuredClone(candidate);
+	const openBar = explicit.visuals[0]?.points[0];
+	assert.ok(openBar);
+	openBar.label = `${firstScope} open`;
 	const canonical = z
 		.object({ visuals: z.array(z.unknown()) })
 		.loose()
-		.parse(await call(credential, claim_id, "validate_answer", candidate));
+		.parse(await call(credential, claim_id, "validate_answer", explicit));
 	const result = await complete(credential, {
 		claim_id,
 		kind: "answered",
@@ -651,10 +727,11 @@ test("metric text and chart points keep both Local Deals scopes under a single p
 	assert.equal(result.status, 204, await result.text());
 });
 
-test("email-backed guidance validates and opens its exact ontology pin as a reader while accessible", async () => {
+test("email-backed guidance fails closed when one supporting email is revoked", async () => {
 	await installDocPublication();
 	const { ref: deal } = await sharedDeal("Example guidance deal");
 	const email = await replyEmail();
+	const retainedEmail = await replyEmail();
 	const guidance = randomUUID();
 	await db.query(`
 		begin;
@@ -663,7 +740,8 @@ test("email-backed guidance validates and opens its exact ontology pin as a read
 		insert into knowledge_revision (item_id, version, title, notes)
 		values ('${guidance}', 1, 'Example tour guidance', 'Offer a second tour window.');
 		insert into knowledge_revision_topic (item_id, version, topic) values ('${guidance}', 1, 'deal_follow_up');
-		insert into knowledge_source (item_id, version, activity_id) values ('${guidance}', 1, '${email}');
+		insert into knowledge_source (item_id, version, activity_id) values
+			('${guidance}', 1, '${email}'), ('${guidance}', 1, '${retainedEmail}');
 		update knowledge_revision set status = 'proposed' where item_id = '${guidance}';
 		update knowledge_revision set status = 'approved', effective_on = knowledge_business_day(),
 			last_checked_on = knowledge_business_day(), approved_by_user_id = '${owner}', approved_at = now()
@@ -736,8 +814,8 @@ test("email-backed guidance validates and opens its exact ontology pin as a read
 		"validate_answer",
 		denied.answer,
 	);
-	assert.ok(result.isError, JSON.stringify(result));
-	assert.equal((await docClientRequest()(endpoint)).status, 404);
+	const historyStatus = (await docClientRequest()(endpoint)).status;
+	assert.deepEqual([Boolean(result.isError), historyStatus], [true, 404]);
 	await db.query("begin; set local role engine_reader");
 	try {
 		await assert.rejects(db.query("select id from next.activity limit 1"), {
