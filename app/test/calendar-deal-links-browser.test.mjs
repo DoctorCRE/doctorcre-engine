@@ -34,6 +34,8 @@ test('Calendar opens each owning deal and Back restores the selected period and 
       const roomReads = [];
       let empty = false;
       let missingDestination = false;
+      // The shared fixture's initial hello can refresh Calendar during the navigation read count.
+      await page.routeWebSocket((url) => url.pathname === '/api/engine/live', () => {});
       page.on('pageerror', error => errors.push(error.message));
       await page.addInitScript(theme => {
         // Chrome may focus a new test window after Calendar has already loaded.

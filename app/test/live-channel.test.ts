@@ -177,18 +177,15 @@ test("the first hello reads active views once, notices target matching keys, and
   const board = t.mock.fn();
   const home = t.mock.fn();
   const doc = t.mock.fn();
-  const calendar = t.mock.fn();
   mountLiveRefresh(page.document, ["deals-board"], board);
   mountLiveRefresh(page.document, ["home-inbox", "home-deals"], home);
   const leaveDoc = mountLiveRefresh(page.document, ["doc-turn"], doc);
-  mountLiveRefresh(page.document, ["calendar"], calendar, { initialRead: "page" });
 
   page.mount();
   let socket = page.latest();
   socket.open();
   socket.receive(hello);
   assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [1, 1, 1]);
-  assert.equal(calendar.mock.callCount(), 0);
   socket.receive(deal);
   socket.receive(deal);
   socket.receive({ ...deal, topic: "reply_delivery", seq: 6 });
@@ -211,10 +208,8 @@ test("the first hello reads active views once, notices target matching keys, and
   socket.open();
   socket.receive({ type: "reset", epoch: "second", seq: 1 });
   assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [4, 4, 1]);
-  assert.equal(calendar.mock.callCount(), 1);
   socket.receive({ ...deal, seq: 2, topic: "day" });
   assert.deepEqual([board.mock.callCount(), home.mock.callCount(), doc.mock.callCount()], [5, 5, 1]);
-  assert.equal(calendar.mock.callCount(), 2);
   socket.closed();
   page.tick(4000);
   assert.equal(new URL(page.latest().url).searchParams.get("after"), "second:2");

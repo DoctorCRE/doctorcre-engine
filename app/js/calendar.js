@@ -1010,8 +1010,7 @@ async function boot() {
 }
 
 const { refresh: refreshCalendar } = mountLiveRefresh({
-  document, keys: ["calendar"], refresh: () => client && load(),
-  subscribe: (root, keys, read) => subscribeLive(root, keys, read, { initialRead: "page" }),
+  document, subscribe: subscribeLive, keys: ["calendar"], refresh: () => client && load(),
 });
 
 boot();
