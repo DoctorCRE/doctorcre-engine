@@ -7,13 +7,18 @@ import { appShellMarkup, navigationItems } from "../js/navigation.js";
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 
 
-test("workspace surfaces share navigation while the client portal mounts its dedicated reader", async () => {
+test("workspace surfaces share navigation and standalone pages use dedicated readers", async () => {
   const routes = (await import("../js/routes.js")).routeContract;
   for (const [route, file] of Object.entries(routes.routes)) {
     const html = await readFile(`${ROOT}/${file}`, "utf8");
     if (route === "/client-portal") {
       assert.match(html, /id="portalForm"/);
       assert.doesNotMatch(html, /appShell|app-shell|aria-label="Primary navigation"/);
+      continue;
+    }
+    if (route === "/deal-workflow") {
+      assert.match(html, /id="dealPlaybook"/);
+      assert.doesNotMatch(html, /id="appShell"/);
       continue;
     }
     assert.match(html, /id="appShell"/, `${route}: shared shell mount`);

@@ -425,6 +425,16 @@ if (typeof document !== "undefined") {
         if (!privateSession()?.revoked) mountKnowledge(knowledgeHost, client, businessDay());
       }).catch(() => { knowledgeHost.textContent = 'Knowledge is unavailable.'; });
   }
+  const playbookHost = document.getElementById('dealPlaybook');
+  if (playbookHost) {
+    void Promise.all([import('./ui-deal-playbook.generated.js'), import('./live-client.js')])
+      .then(([{ mountDealPlaybook }, { createLiveClient }]) => {
+        if (privateSession()?.revoked) return;
+        const deal = new URLSearchParams(location.search).get('deal');
+        const dispose = mountDealPlaybook(playbookHost, createLiveClient(), deal, dealsSaveToEngine());
+        window.addEventListener('doctorcre-session-invalidated', dispose, { once: true });
+      }).catch(() => { playbookHost.textContent = 'Workflow unavailable. Reload to try again.'; });
+  }
   const actionHost = document.getElementById('actionLink');
   if (actionHost && location.pathname.startsWith('/a/')) {
     const { mountActionLink } = await import("./ui-action.generated.js");

@@ -508,6 +508,14 @@ export function createLiveClient(opts = {}) {
       return knowledgeWrite(path, args,
         data => typeof data?.item_id === 'string' && (!item || data.item_id === item) && Number.isInteger(data.version));
     },
+    async getDealPlaybook(deal) {
+      return engineRead(deal ? `/api/engine/deals/${encodeURIComponent(deal)}/workflow-playbook`
+        : '/api/engine/knowledge/workflow-playbook');
+    },
+    async movePlaybookDeal(deal, args) {
+      return knowledgeWrite(`/api/engine/deals/${encodeURIComponent(deal)}/changes`, args,
+        data => data?.deal_id === deal && typeof data.phase_changed_at === 'string');
+    },
     async saveWorkflowTodo(deal, todo, action, args = {}) {
       return knowledgeWrite(`/api/engine/deals/${encodeURIComponent(deal)}/workflow/todos/${encodeURIComponent(todo)}/${action}`, args,
         data => data?.deal_id === deal && data.todo_key === todo);

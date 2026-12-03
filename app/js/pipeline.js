@@ -1433,6 +1433,33 @@ async function runUndo(eventId) {
 }
 
 
+function showWorkflowAdvisories(intent, host, stillOpen) {
+  if (!host) return;
+  host.hidden = true;
+  host.replaceChildren();
+  if (!state.nextDealSaves || !state.client.getDealPlaybook) return;
+  const target = COLUMNS.findIndex(({ slug }) => slug === intent.to);
+  const current = COLUMNS.findIndex(({ slug }) => slug === intent.from);
+  if (target <= current) return;
+  void state.client.getDealPlaybook(intent.deal).then(({ deal, gates }) => {
+    if (!stillOpen()) return;
+    const warnings = deal?.advisories.filter(({ target_phase }) =>
+      COLUMNS.some(({ slug }, index) => slug === target_phase && index <= target));
+    if (!warnings?.length) return;
+    const list = document.createElement('ul');
+    for (const { gate_key, missing } of warnings) {
+      const item = document.createElement('li');
+      const label = gates.find(gate => gate.key === gate_key && gate.kind === deal.kind)?.label;
+      item.textContent = [label, ...missing.map(proof => proof.label)].filter(Boolean).join(' · ');
+      list.append(item);
+    }
+    const caption = document.createElement('p');
+    caption.textContent = 'Advisory only. You can still move this deal.';
+    host.replaceChildren(caption, list);
+    host.hidden = false;
+  }).catch(() => {});
+}
+
 function openCompletion(intent) {
   state.intent = intent;
   const dialog = $('completionDialog');
@@ -1444,7 +1471,7 @@ function openCompletion(intent) {
   $('completionTitle').textContent = wonOrLost ? `Close ${intent.name}` : moveTitle(intent);
   $('completionContext').textContent = wonOrLost ? 'Phase change' : intent.name;
   $('completionPaused').hidden = Boolean(wonOrLost);
-  $('completionMoveDetails').hidden = Boolean(wonOrLost);
+  $('completionMoveDetails').hidden = Boolean(wonOrLost && !closingInEngine);
   $('completionLostReason').value = '';
   const closed = $('completionClosedNote');
   if (closed) {
@@ -1465,6 +1492,7 @@ function openCompletion(intent) {
   const confirm = $('completionConfirm');
   if (confirm) confirm.textContent = wonOrLost ? 'Save outcome' : `Move to ${intent.to_label}`;
   $('completionReason').value = '';
+  showWorkflowAdvisories(intent, $('completionAdvisories'), () => dialog.open && state.intent === intent);
   const errors = $('completionErrors');
   if (errors) { errors.hidden = true; errors.textContent = ''; }
   if (typeof dialog.showModal === 'function' && !dialog.open) dialog.showModal();
@@ -1483,7 +1511,9 @@ function todayIso() {
 function renderOutcomeState() {
   const field = $('completionWonValueField');
   if (field) field.hidden = chosenOutcome() !== 'won';
-  $('completionLostReasonField').hidden = !Number.isSafeInteger(state.intent?.seen) || chosenOutcome() !== 'lost';
+  const lost = chosenOutcome() === 'lost';
+  $('completionLostReasonField').hidden = !Number.isSafeInteger(state.intent?.seen) || !lost;
+  if (state.intent?.to === CLOSED_SLUG && Number.isSafeInteger(state.intent.seen)) $('completionMoveDetails').hidden = lost;
 }
 
 function closeCompletion({ cancelled }) {
@@ -2094,7 +2124,11 @@ function askPathMove(button) {
   button.setAttribute('aria-expanded', 'true');
   const path = button.closest('.deal-path-section');
   path.insertAdjacentHTML('beforeend', pathQuestionHtml(phase, businessDay()));
-  path.querySelector('.deal-path-ask input')?.focus();
+  const ask = path.querySelector('.deal-path-ask');
+  ask.querySelector('input')?.focus();
+  const detail = state.panelDetail;
+  const intent = detail && moveIntent(detail.deal, phase.slug);
+  if (intent) showWorkflowAdvisories(intent, ask.querySelector('[data-path-advisories]'), () => ask.isConnected && state.panelDeal === intent.deal);
 }
 async function movePathPhase(ask) {
   const detail = state.panelDetail;
@@ -2799,7 +2833,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     <div data-detail-read="add-critical-date" data-available="${canAddCriticalDate}">${canAddCriticalDate ? criticalDateFormHtml() : ''}</div>
     <div class="deal-freshness"><time id="detailUpdated" title="Last updated"></time><button class="btn icon-btn" type="button" data-refresh-detail aria-label="Refresh deal" title="Refresh">↻</button></div><p id="detailReadStatus" role="status"></p>
     ${fromEngine ? `<p id="detailStepStatus" role="status"></p><div class="deal-parked-line" data-detail-read="parked" data-slv-field="operating_state">${parked ? `${parkingSummary}${controlsAvailable ? `<button type="button" class="btn" data-revive="${esc(d.id)}">Revive</button>` : ''}` : ''}</div>` : ''}
-    <div data-detail-read="path" data-slv-field="phase">${dealPathHtml({ phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) })}</div>${fromEngine ? `<div class="deal-overview-grid"><div class="deal-overview-primary">${engineMode ? '<div id="dealSinceLastVisit"></div>' : ''}${stepsHtml(`${snapshotHtml}${ownStep ? '' : dealUpdateFormHtml(false)}`)}
+    <div data-detail-read="path" data-slv-field="phase">${dealPathHtml({ phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) })}${fromEngine ? `<a class="btn btn-quiet" href="/deal-workflow?deal=${encodeURIComponent(d.id)}">Deal workflow playbook</a>` : ''}</div>${fromEngine ? `<div class="deal-overview-grid"><div class="deal-overview-primary">${engineMode ? '<div id="dealSinceLastVisit"></div>' : ''}${stepsHtml(`${snapshotHtml}${ownStep ? '' : dealUpdateFormHtml(false)}`)}
       <div data-detail-read="overview-note" data-can-note="${Boolean(state.selfActor)}">${renderOverviewNoteForm({ note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor), ports: activityPorts })}</div></div>
       <div class="deal-overview-side">
         <div data-detail-read="latest">${renderLatestActivity(detail, { planTours, ports: activityPorts })}</div>

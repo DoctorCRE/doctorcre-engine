@@ -131,6 +131,8 @@ The deal page's checklist and progress use the new schema with `DEALS_READ_SCHEM
 
 The knowledge store keeps sourced workflow drafts, typed observations and lender terms, and reviewed closing geography in `next`. The checklist and suggestion job use their current definitions until the knowledge read cutover. [Knowledge store](knowledge/README.md)
 
+The Deal workflow playbook reads shared, approved workflow revisions through `GET /api/engine/knowledge/workflow-playbook`. `GET /api/engine/deals/{id}/workflow-playbook` adds deal progress and advisory checks. Existing to-do and phase save routes record partner choices. Apply the playbook migration before deploying the readers. Approved brokerage content comes from a private seed. [Deal workflow playbook](screens/knowledge.md#deal-workflow-playbook), [playbook migration](../schema/add-deal-workflow-playbook.sql)
+
 ## Who owns which records
 
 - Until the switch, the old system owns every old table. The engine saves deal fields, notes, next steps, overdue holds and closings into them, and changes no schema there (decision 1).

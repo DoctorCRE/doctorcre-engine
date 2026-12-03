@@ -302,6 +302,12 @@ Coming later: when the client last opened the site, once the engine records it. 
 - [ ] Below 1280px Plan is a list in date order. Each item shows its phase, name, owner when assigned, and dates. Items without dates appear last. Tapping an item opens it in the list with the same actions. The page scrolls normally. At 1280px and wider Plan shows the chart and Milestones column.
 - [ ] A phase click opens the same question as a sheet from the bottom. An Activity row opens full screen with Back. Tours shows the tour first, with its stops and **Generate tour packet**, then the properties.
 
+### Deal workflow playbook
+
+Open **Deal workflow playbook** beside **Deal path** to see the Knowledge board with this deal's current phase and progress. A step shows **Evidence recorded**, **Partner checked**, **Skipped**, or **Open**. Partners can mark a partner-checked step complete, skip a step with a reason, or reopen a skipped or partner-checked step. **After close · Client / Leases ending** holds client follow-up guidance.
+
+Phase moves show any open advisories they cross and ask for an optional reason. The partner can save the move with an advisory still open. The move and its reason use the existing deal change door.
+
 ## Wiring
 
 What draws each deal page part from the engine. App files are in `DoctorCRE/doctorcre-app`; `js/pipeline.js` lays out the page and `js/live-client.js` reads the deal.

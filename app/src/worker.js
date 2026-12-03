@@ -743,7 +743,7 @@ function nextDealSave(verb, args) {
       const from = args.phase_from;
       if (from !== null && !isString(from)) return null;
       if (outcome === 'won') return changes({
-        phase: { from, to: 'closed', on: closed_on },
+        phase: { from, to: 'closed', on: closed_on, ...(isString(args.change_reason) && { reason: args.change_reason }) },
         ...(won_value != null && { fields: { closed_value: won_value } }),
       });
       if (outcome === 'lost') return changes({ phase: { from, to: 'dead', on: closed_on, reason: lost_reason } });

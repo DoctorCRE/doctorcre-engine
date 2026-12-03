@@ -200,9 +200,10 @@ function closingPlan(intent, form) {
       return { steps: [], errors: ['Enter a positive closed value or leave it blank.'] };
     }
   }
+  const reason = outcome === 'won' && text(form.changeReason);
   return { errors: [], steps: [{
     verb: 'update-deal',
-    args: { deal: intent.deal, seen_change_id: intent.seen, phase_from: intent.from, fields },
+    args: { deal: intent.deal, seen_change_id: intent.seen, phase_from: intent.from, fields, ...(reason && { change_reason: reason }) },
     summary: `Close ${intent.name}`,
   }] };
 }

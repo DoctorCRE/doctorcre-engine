@@ -7,6 +7,7 @@ export const routeEntries = [
   ["/calls","calls.html","/business"],
   ["/client-portal","client-portal.html","/business"],
   ["/clients","business.html","/clients"],
+  ["/deal-workflow","deal-workflow.html","/business"],
   ["/deals","pipeline.html","/deals"],
   ["/doc-chats","conversations.html","/conversations"],
   ["/doc/conversations/:conversation_id/turns/:msg_id","conversations.html","/conversations"],
@@ -27,7 +28,7 @@ export const routeEntries = [
 ];
 export const routeContract = {
   schema: "doctorcre-app-routes.v1",
-  version: "1.29.0",
+  version: "1.30.0",
   routes: Object.fromEntries(routeEntries.map(([path, asset]) => [path, asset])),
   redirects: {
   "/workspace": "/",

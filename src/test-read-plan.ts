@@ -35,6 +35,10 @@ export async function readWithPlans<T>(
 ) {
 	const statements: Statement[] = [];
 	const pool = new pg.Pool({ connectionString: readerUrl });
+	const disconnected: Promise<void>[] = [];
+	pool.on("connect", (client) => {
+		disconnected.push(new Promise((resolve) => client.once("end", resolve)));
+	});
 	const db = new Kysely<DB>({
 		dialect: new PostgresDialect({ pool }),
 		log: (event) => {
@@ -74,5 +78,7 @@ export async function readWithPlans<T>(
 			});
 	} finally {
 		await db.destroy();
+		// Pool shutdown can resolve before the socket closes and the fixture drops its database.
+		await Promise.all(disconnected);
 	}
 }

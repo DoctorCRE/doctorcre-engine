@@ -148,7 +148,7 @@
 | [next.knowledge_concept_synonym](next.knowledge_concept_synonym.md)                         | 6       |         | BASE TABLE |
 | [next.knowledge_import_reconciliation](next.knowledge_import_reconciliation.md)             | 3       |         | BASE TABLE |
 | [next.knowledge_item](next.knowledge_item.md)                                               | 8       |         | BASE TABLE |
-| [next.knowledge_revision](next.knowledge_revision.md)                                       | 28      |         | BASE TABLE |
+| [next.knowledge_revision](next.knowledge_revision.md)                                       | 29      |         | BASE TABLE |
 | [next.knowledge_revision_topic](next.knowledge_revision_topic.md)                           | 7       |         | BASE TABLE |
 | [next.knowledge_scope](next.knowledge_scope.md)                                             | 19      |         | BASE TABLE |
 | [next.knowledge_source](next.knowledge_source.md)                                           | 12      |         | BASE TABLE |
@@ -211,7 +211,7 @@
 | [next.playbook_override](next.playbook_override.md)                                         | 15      |         | BASE TABLE |
 | [next.playbook_snapshot](next.playbook_snapshot.md)                                         | 8       |         | BASE TABLE |
 | [next.playbook_snapshot_revision](next.playbook_snapshot_revision.md)                       | 3       |         | BASE TABLE |
-| [next.playbook_step](next.playbook_step.md)                                                 | 12      |         | BASE TABLE |
+| [next.playbook_step](next.playbook_step.md)                                                 | 17      |         | BASE TABLE |
 | [next.post](next.post.md)                                                                   | 15      |         | BASE TABLE |
 | [next.post_media](next.post_media.md)                                                       | 10      |         | BASE TABLE |
 | [next.post_review](next.post_review.md)                                                     | 7       |         | BASE TABLE |
@@ -537,6 +537,7 @@
 | next.guard_knowledge_revision                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_knowledge_scope                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_knowledge_supersession                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.guard_playbook_gates                        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_playbook_override                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_property_town                         | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.guard_todo                                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -684,6 +685,8 @@
 | next.valid_doc_working_state                     | bool                | snapshot jsonb                                                                                                                                                                                                              | FUNCTION |
 | next.valid_evidence_locators                     | bool                | locators text[]                                                                                                                                                                                                             | FUNCTION |
 | next.valid_knowledge_amounts                     | bool                | metric text, quantity numeric, upper_quantity numeric, base_quantity numeric                                                                                                                                                | FUNCTION |
+| next.valid_playbook_gates                        | bool                | gates jsonb                                                                                                                                                                                                                 | FUNCTION |
+| next.valid_playbook_proofs                       | bool                | proofs jsonb                                                                                                                                                                                                                | FUNCTION |
 | next.valid_sweep_times                           | bool                | times time without time zone[]                                                                                                                                                                                              | FUNCTION |
 | next.valid_warning_offsets                       | bool                | offsets smallint[]                                                                                                                                                                                                          | FUNCTION |
 | next.validate_workflow_placements                | void                | wanted uuid, wanted_version integer                                                                                                                                                                                         | FUNCTION |
