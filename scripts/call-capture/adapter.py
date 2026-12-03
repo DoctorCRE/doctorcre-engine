@@ -164,8 +164,11 @@ class Capture:
         status = read(self.directory / "post-call.json", {"state": "awaiting_context"})
         outcome = "stored" if state.get("receipt") else "about_nothing" if state.get("about_nothing") else None
         result = {"status": {"state": "filed" if outcome else status["state"]}}
-        if (state.get("claimed") or state.get("receipt")) and not state.get("about_nothing"):
-            result["source_session_id"] = state["source"]
+        if not state.get("about_nothing"):
+            if state.get("claimed") or state.get("receipt"):
+                result["source_session_id"] = state["source"]
+            elif state.get("scope", {}).get("deal_ids"):
+                result["claim_pending"] = True
         if outcome:
             result["outcome"] = outcome
         return result

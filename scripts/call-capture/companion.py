@@ -12,6 +12,7 @@ from adapter import Capture, CaptureError, ReviewDenied, create_outlook_draft, e
 
 MODE_HEADER = "X-DoctorCRE-Call-Mode"
 GRANT_HEADER = "X-DoctorCRE-Capture-Grant"
+RECORDER_HEADER = "X-CARR-Call-Mode"
 ORIGINS = {
     "https://app.doctorcre.com",
     "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev",
@@ -36,19 +37,24 @@ class Companion:
     def claim(self, capture, index):
         metadata_path = capture.directory / "call-context.json"
         with capture.locked() as state:
-            metadata = read(metadata_path, {})
-            recorded = metadata.get("call_context") or index
+            source = state["source"]
             scope = state.get("scope")
             if scope is None:
+                metadata = read(metadata_path, {})
+                recorded = metadata.get("call_context") or index
+                if "deals" not in recorded:
+                    raise CaptureError("Recorded deal context is unavailable.")
                 scope = {"started_at": metadata["started_at"],
                          "deal_ids": sorted({str(UUID(deal["id"])) for deal in recorded["deals"]})}
                 metadata["call_context"] = recorded
                 replace_private(metadata_path, metadata)
                 state["scope"] = scope
                 replace_private(capture.state_path, state)
+        response = {"ok": True, "session": capture.directory.name}
         if scope["deal_ids"]:
             capture.claim(scope["started_at"], scope["deal_ids"])
-        return {"ok": True, "session": capture.directory.name}
+            response["source_session_id"] = source
+        return response
 
     def publish(self, capture, report):
         state = read(capture.state_path, {})
@@ -102,7 +108,8 @@ def listen(companion, port=4682):
                 self.send_header("Vary", "Origin")
             if status == 204:
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-                self.send_header("Access-Control-Allow-Headers", f"Content-Type, {MODE_HEADER}, {GRANT_HEADER}")
+                self.send_header("Access-Control-Allow-Headers",
+                                 f"Content-Type, {MODE_HEADER}, {GRANT_HEADER}, {RECORDER_HEADER}")
                 self.end_headers()
                 return
             self.send_header("Content-Type", "application/json")
@@ -121,7 +128,7 @@ def listen(companion, port=4682):
             if not control and self.headers.get(MODE_HEADER) != "1":
                 self.reply(403, {"error": "Call companion header required."})
                 return
-            if control and self.command == "POST" and self.headers.get("X-CARR-Call-Mode") != "deal-room-v1":
+            if control and self.command == "POST" and self.headers.get(RECORDER_HEADER) != "deal-room-v1":
                 self.reply(403, {"error": "Recorder header required."})
                 return
             try:
@@ -152,7 +159,7 @@ def local_recorder(port):
 
     def request(method, path, body, origin):
         payload = json.dumps(body).encode() if method == "POST" else None
-        headers = {"Origin": origin, "X-CARR-Call-Mode": "deal-room-v1", "Content-Type": "application/json"}
+        headers = {"Origin": origin, RECORDER_HEADER: "deal-room-v1", "Content-Type": "application/json"}
         with opener.open(Request(f"http://127.0.0.1:{port}{path}", data=payload, headers=headers), timeout=10) as response:
             return json.load(response)
     return request

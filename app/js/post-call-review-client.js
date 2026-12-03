@@ -75,8 +75,10 @@ export function createPostCallClient(options = {}) {
 
     async getNativeStatus(session, current = () => true) {
       const status = await nativeFetch(`status?session=${encodeURIComponent(session)}`);
-      const source = status.source_session_id;
-      if (!source || !['ready_review', 'filed'].includes(status.status?.state)) return status;
+      if (!current() || !['ready_review', 'filed'].includes(status.status?.state)) return status;
+      const claim = status.claim_pending === true ? await nativeFetch('context', { session }) : status;
+      const source = claim.source_session_id;
+      if (!source || !current()) return status;
       const grant = await companionGrant(source).catch(error => {
         if (error.status !== 404) throw error;
         return null;

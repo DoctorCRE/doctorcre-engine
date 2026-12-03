@@ -2890,7 +2890,13 @@ const recorderReceipt = {
   local_session: "demo-local-session",
 };
 
-async function routeRecorder(page: Page, status: () => object, authorize = () => true) {
+async function routeRecorder(
+  page: Page,
+  status: () => object,
+  authorize = () => true,
+  retryClaim?: (body: unknown) => void,
+) {
+  let claimPending = Boolean(retryClaim);
   await page.route(new RegExp(`/api/engine/call-captures/${recorderSource}(?:/companion-access)?$`), async (route) => {
     if (!authorize()) return route.fulfill({ status: 404, json: { error: "not_found" } });
     const url = new URL(route.request().url());
@@ -2915,7 +2921,18 @@ async function routeRecorder(page: Page, status: () => object, authorize = () =>
         json: { state: "filed", session: "demo-local-session", mode: "weekly_deal_call" },
       });
     if (url.pathname === "/api/engine-capture/status")
-      return route.fulfill({ headers, json: { status: { state: "ready_review" }, source_session_id: recorderSource } });
+      return route.fulfill({
+        headers,
+        json: {
+          status: { state: "ready_review" },
+          ...(claimPending ? { claim_pending: true } : { source_session_id: recorderSource }),
+        },
+      });
+    if (url.pathname === "/api/engine-capture/context" && retryClaim) {
+      retryClaim(request.postDataJSON());
+      claimPending = false;
+      return route.fulfill({ headers, json: { ok: true, source_session_id: recorderSource } });
+    }
     assert.equal(url.pathname, "/api/engine-capture/sync");
     assert.equal(request.headers()["x-doctorcre-capture-grant"], recorderGrant);
     return route.fulfill({ headers, json: status() });
@@ -3055,6 +3072,23 @@ test("the Call Mode report opens review for its captured activity on the selecte
   const dialog = await openRecorder(page);
   await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 5_000 });
   assert.equal(await dialog.getByText("Nov 10", { exact: true }).count(), 0);
+});
+
+test("the recorder resumes filing when the first claim failed", async (t) => {
+  const { server, context } = await app(t, { callReview: () => callOutcomes("pending") });
+  const page = await context.newPage();
+  const retries: unknown[] = [];
+  await routeRecorder(
+    page,
+    () => ({ status: "filed", report: { engine_call: recorderReceipt } }),
+    () => true,
+    (body) => retries.push(body),
+  );
+  await page.goto(server.origin + dealPage);
+  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  const dialog = await openRecorder(page);
+  await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 5_000 });
+  assert.deepEqual(retries, [{ session: "demo-local-session" }]);
 });
 
 test("the recorder hides the summary when the signed-in partner cannot see the activity", async (t) => {

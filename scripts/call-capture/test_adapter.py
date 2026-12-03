@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 from hashlib import sha256
 from hmac import new as sign
 import json
@@ -12,6 +13,18 @@ from uuid import UUID, uuid4
 
 from adapter import Capture, CaptureError, ReviewDenied, draft_hash, read, replace_private
 from companion import Companion, GRANT_HEADER, MODE_HEADER, listen
+
+
+@contextmanager
+def running_companion(companion):
+    with listen(companion, port=0) as server:
+        worker = Thread(target=server.serve_forever)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}"
+        finally:
+            server.shutdown()
+            worker.join()
 
 
 class CaptureTest(unittest.TestCase):
@@ -166,3 +179,57 @@ class CaptureTest(unittest.TestCase):
             finally:
                 server.shutdown()
                 worker.join()
+
+    def test_start_and_stop_accept_the_apps_preflight_and_forward_controls(self):
+        calls = []
+
+        def recorder(method, path, body, origin):
+            calls.append((method, path, body, origin))
+            return {"state": "recording" if path.endswith("start") else "transcribing"}
+
+        origin = "https://app.doctorcre.com"
+        with running_companion(Companion(self.session.parent, self.jobs, None, recorder)) as url:
+            for action, body in (("start", {"mode": "other_call", "consent_confirmed": True}), ("stop", {})):
+                path = f"/api/{action}"
+                headers = {"Origin": origin, "Access-Control-Request-Method": "POST",
+                           "Access-Control-Request-Headers": "content-type,x-carr-call-mode"}
+                with urlopen(Request(url + path, method="OPTIONS", headers=headers), timeout=5) as response:
+                    self.assertEqual(response.status, 204)
+                    self.assertEqual(response.headers["Access-Control-Allow-Origin"], origin)
+                    self.assertIn("post", response.headers["Access-Control-Allow-Methods"].lower())
+                    allowed = {item.strip().lower() for item in response.headers["Access-Control-Allow-Headers"].split(",")}
+                    self.assertTrue({"x-carr-call-mode", "content-type"}.issubset(allowed))
+                with urlopen(Request(url + path, data=json.dumps(body).encode(),
+                                     headers={"Origin": origin, "Content-Type": "application/json",
+                                              "X-CARR-Call-Mode": "deal-room-v1"}), timeout=5) as response:
+                    self.assertEqual(response.status, 200)
+                self.assertEqual(calls[-1], ("POST", path, body, origin))
+        self.assertEqual(len(calls), 2)
+
+    def test_ready_recording_retries_a_failed_claim_with_its_saved_scope(self):
+        attempts = []
+
+        def jobs(path, claim, body=None):
+            if path.endswith(self.session.name):
+                attempts.append((path, claim, body))
+                if len(attempts) == 1:
+                    raise CaptureError("Engine temporarily unavailable.")
+            return self.jobs(path, claim, body)
+
+        replace_private(self.session / "call-context.json", {"started_at": "2026-01-07T15:00:00Z"})
+        companion = Companion(self.session.parent, jobs, None)
+        context = {"session": self.session.name, "deals": [{"id": self.deal}]}
+        with self.assertRaisesRegex(CaptureError, "temporarily unavailable"):
+            companion.handle("POST", "/api/engine-capture/context", context, None, None)
+        replace_private(self.session / "post-call.json", {"state": "ready_review"})
+        replace_private(self.session / "post-call-report.json", self.report)
+        status_path = f"/api/engine-capture/status?session={self.session.name}"
+        self.assertEqual(companion.handle("GET", status_path, {}, None, None),
+                         {"status": {"state": "ready_review"}, "claim_pending": True})
+        body = {"session": self.session.name}
+        retry = companion.handle("POST", "/api/engine-capture/context", body, None, None)
+        self.assertEqual(retry, {"ok": True, "session": self.session.name, "source_session_id": self.session.name})
+        self.assertEqual(attempts, [attempts[0], attempts[0]])
+        self.assertEqual(attempts[1][2], {"started_at": "2026-01-07T15:00:00Z", "deal_ids": [self.deal]})
+        filed = companion.handle("POST", "/api/engine-capture/sync", body, self.grant(), None)
+        self.assertEqual(filed["outcome"], "stored")
