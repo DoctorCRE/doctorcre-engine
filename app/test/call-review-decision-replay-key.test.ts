@@ -375,3 +375,40 @@ for (const resolver of ["resolve-post-call-candidate", "resolve-candidate"])
     assert.equal(s.writes.length, 2);
     assert.deepEqual(s.writes[1], s.writes[0]);
   });
+
+test("the App starts Outlook only after the partner’s exact native approval", async () => {
+  const requests: [string, unknown][] = [];
+  const source = "00000000-0000-4000-8000-000000000123";
+  const session = "2026.01.07-1500";
+  const hash = "a".repeat(64);
+  let refuse = true;
+  type Fetch = (path: string, init: RequestInit) => Promise<Response>;
+  const createPostCallClient: (options: { fetchImpl: Fetch; engineFetch: Fetch }) => {
+    approveAndCreateDraft(source: string, session: string, effect: string, hash: string): Promise<{ status: string }>;
+  } = (await import("../js/" + "post-call-review-client.js")).createPostCallClient;
+  const client = createPostCallClient({
+    fetchImpl: async (url: string, init: RequestInit) => {
+      requests.push([new URL(url).pathname, JSON.parse(String(init.body))]);
+      return Response.json({ status: "created" });
+    },
+    engineFetch: async (path: string, init: RequestInit) => {
+      requests.push([path, JSON.parse(String(init.body))]);
+      return Response.json(refuse ? { error: "key_reuse" } : { status: "approved", effect_key: "draft-1" }, {
+        status: refuse ? 409 : 200,
+      });
+    },
+  });
+  await assert.rejects(client.approveAndCreateDraft(source, session, "draft-1", hash));
+  assert.equal(requests.length, 1);
+  refuse = false;
+  assert.equal((await client.approveAndCreateDraft(source, session, "draft-1", hash)).status, "created");
+  const approval = [
+    `/api/engine/call-captures/${source}/drafts/draft-1/decision`,
+    { decision: "approve", content_hash: hash },
+  ];
+  assert.deepEqual(requests, [
+    approval,
+    approval,
+    ["/api/post-call/drafts/draft-1/create", { session, approved_content_hash: hash }],
+  ]);
+});

@@ -759,9 +759,11 @@ test("the context index is shaped to the companion's exact contract and never in
     { party_id: "p1", ref: "P-0001", name: "Landlord", email: null, role: "listing_side" },
     { party_id: "p1", ref: "P-0001", name: "Landlord", email: null, role: "vendor" },
     { party_id: "p2", ref: null, name: "Half", email: "", role: "vendor" },
+    { party_id: "00000000-0000-4000-8000-000000000001", name: "Example Native Vendor", role: "vendor" },
   ] }]);
   assert.deepEqual(shaped, [{ id: "d1", name: "One", owner: "", operating_state: "active", participants: [
     { party_id: "p1", ref: "P-0001", name: "Landlord", email: "", role: "listing_side, vendor" },
+    { party_id: "00000000-0000-4000-8000-000000000001", ref: "00000000-0000-4000-8000-000000000001", name: "Example Native Vendor", email: "", role: "vendor" },
   ] }]);
   await assert.rejects(readCallContextIndex({ getCallContext: async () => ({ deals: [] }) }, agendaOf(1)), /no active agenda work/);
   await assert.rejects(readCallContextIndex({}, agendaOf(1)), /not available/);

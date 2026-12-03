@@ -221,6 +221,7 @@ The deal read returns `proposal_ball_holders` for the exact proposals the signed
 - [ ] Park deal is a quiet line at the bottom right. It asks the reason (client paused, prospect never active, or other) and takes an optional note. A parked deal shows one line at the top of Overview with the reason, the note when present, the date and **Revive**, which returns the deal to its phase. If the old automation parked it, the line says "Parked automatically."
 - [ ] A lost deal shows the reason for loss and the close date in words. A copied loss with no recorded reason says "Not recorded before this system." With no close date it says "Close date not recorded". A copied renewal with an unrecorded source lease keeps its Renewal label and says the lease wasn't recorded.
 - [ ] The deal page's call recorder works as it does today (owner, 2026-11-18).
+- [ ] With the native Mac companion installed, post-call review shows the filed call and suggestions for its deals. An automatic change can be undone while it is current. Approve and create Outlook draft saves the selected draft in Outlook. A partner reviews and sends it there. [Native deal call capture](../new-database.md#native-deal-call-capture)
 
 The redesign removed Mark needs attention, deal watch settings (every deal is watched), Client and vendor context, the phase dropdown, Set up client website, the Email follow-ups heading and the Compare terms tab.
 

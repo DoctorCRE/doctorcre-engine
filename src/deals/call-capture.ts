@@ -1,0 +1,607 @@
+import { type Context, Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import { recordActivity } from "../activity/next-record.ts";
+import { Refusal, refuse } from "../answer.ts";
+import { isCalendarDate } from "../calendar-date.ts";
+import { failureKind } from "../failure.ts";
+import { nextTransaction } from "../next-connection.ts";
+import type { DB } from "../next-database.d.ts";
+import type { NextSaveEnv } from "../next-door.ts";
+import { ACTING_USER, stampNextSave } from "../next-save.ts";
+import { storeProposal } from "../proposals.ts";
+import { isInstant, isStoredText, isUuid } from "../request-shape.ts";
+import { SaveRefusal, sortedHash } from "../save.ts";
+import { readCallContext } from "./call-context.ts";
+import { applyCapturedStep, undoCapturedStep } from "./call-effects.ts";
+import { applyCapturedPhase, undoAutomaticPhaseMove } from "./next-change.ts";
+
+const uuid = z
+	.string()
+	.refine(isUuid)
+	.transform((id) => id.toLowerCase());
+const dealIds = z.array(uuid).min(1).max(50).refine(unique);
+const hash = z.string().regex(/^[a-f0-9]{64}$/);
+const effectKey = z.string().regex(/^[a-zA-Z0-9_:-]{1,100}$/);
+const text = (max: number) => z.string().max(max).refine(isStoredText);
+const day = z.string().refine(isCalendarDate);
+const claimInput = z.strictObject({
+	started_at: z.string().refine(isInstant),
+	deal_ids: dealIds,
+});
+const effect = { effect_key: effectKey, deal_id: uuid };
+const evidence = {
+	...effect,
+	evidence: text(500),
+	automatic: z.literal(true).optional(),
+};
+const candidate = z.discriminatedUnion("kind", [
+	z.strictObject({
+		...evidence,
+		kind: z.literal("log_call"),
+		what: text(4000),
+	}),
+	z.strictObject({
+		...evidence,
+		kind: z.literal("next_step"),
+		what: text(2000),
+		owner: text(80).optional(),
+		due_on: day.optional(),
+	}),
+	z.strictObject({
+		...evidence,
+		kind: z.literal("phase_move"),
+		to: text(80),
+		on: day.optional(),
+		reason: text(500).optional(),
+	}),
+	z.strictObject({
+		...effect,
+		kind: z.literal("email_draft"),
+		recipient_party_id: uuid,
+		content_hash: hash,
+	}),
+]);
+const uploadInput = z.strictObject({
+	transfer_hash: hash,
+	candidates: z
+		.array(candidate)
+		.max(200)
+		.refine((items) => unique(items.map(({ effect_key }) => effect_key))),
+});
+const reportInput = z.strictObject({
+	transfer_hash: hash,
+	deal_ids: dealIds,
+	summary: text(12000).nullable(),
+});
+const draftDecision = z.strictObject({
+	content_hash: hash,
+	decision: z.enum(["approve", "dismiss"]),
+});
+
+type Capture = {
+	started_at: string;
+	scope_hash: string;
+	transfer_hash: string | null;
+	candidates_hash: string | null;
+	report_hash: string | null;
+	activity_id: string | null;
+	filed_deal_ids: string[] | null;
+};
+type Candidate = z.infer<typeof candidate>;
+type Door = Context<NextSaveEnv>;
+type CallProposal = Exclude<Candidate, { kind: "email_draft" }>;
+type Applied =
+	| { kind: "log_call"; activity_id: string }
+	| ({ kind: "phase_move"; to: string } & NonNullable<
+			Awaited<ReturnType<typeof applyCapturedPhase>>
+	  >)
+	| ({ kind: "next_step"; what: string } & NonNullable<
+			Awaited<ReturnType<typeof applyCapturedStep>>
+	  >);
+
+function unique(values: string[]) {
+	return new Set(values).size === values.length;
+}
+
+const stop = (status: 403 | 404 | 409 | 422, code: Refusal["error"]): never => {
+	throw new SaveRefusal(new Refusal(status, code));
+};
+
+async function captureAnswer<T>(
+	c: Door,
+	mode: "save" | "job",
+	run: (
+		tx: Transaction<DB>,
+		source: string,
+	) => Promise<{ body: T; status?: 200 | 201 }>,
+) {
+	const source = c.req.param("source");
+	if (!isUuid(source)) return refuse(c, new Refusal(404, "not_found"));
+	const writer = c.env.DATABASE_WRITER;
+	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
+	try {
+		const result = await nextTransaction(
+			writer.connectionString,
+			mode,
+			async (tx) => {
+				await stampNextSave(tx, c.get("stamp"));
+				return run(tx, source.toLowerCase());
+			},
+		);
+		return c.json(result.body, result.status ?? 200, {
+			"Cache-Control": "no-store",
+		});
+	} catch (error) {
+		if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+		console.warn("call capture failed:", failureKind(error));
+		return refuse(c, new Refusal(503, "database_unavailable"));
+	}
+}
+
+async function saveCapture<T, R>(
+	c: Door,
+	schema: z.ZodType<T>,
+	run: (
+		tx: Transaction<DB>,
+		source: string,
+		body: T,
+	) => Promise<{ body: R; status?: 200 | 201 }>,
+) {
+	const input = schema.safeParse(await c.req.json().catch(() => undefined));
+	if (!input.success)
+		return refuse(
+			c,
+			new Refusal(400, "invalid_field_value", {
+				fields: [
+					...new Set(input.error.issues.map((issue) => issue.path.join("."))),
+				],
+			}),
+		);
+	return captureAnswer(c, "save", (tx, source) => run(tx, source, input.data));
+}
+
+const claimHash = (c: Door) =>
+	sortedHash({ claim: c.req.header("Capture-Claim")?.toLowerCase() ?? "" });
+
+async function ownedCapture(
+	tx: Transaction<DB>,
+	source: string,
+	claim: string,
+	lock = false,
+) {
+	const {
+		rows: [capture],
+	} = await sql<Capture>`
+		select started_at::text, scope_hash, transfer_hash, candidates_hash, report_hash, activity_id, filed_deal_ids
+		from call_capture_session
+		where source_session_id = ${source} and owner_user_id = ${ACTING_USER} and claim_hash = ${claim}
+		${lock ? sql`for update` : sql``}
+	`.execute(tx);
+	return capture ?? stop(404, "not_found");
+}
+
+async function claimCapture(
+	tx: Transaction<DB>,
+	source: string,
+	claim: string,
+	input: z.infer<typeof claimInput>,
+) {
+	const scopeHash = sortedHash({
+		...input,
+		deal_ids: [...input.deal_ids].sort(),
+	});
+	const {
+		rows: [created],
+	} = await sql<{ source_session_id: string }>`
+		insert into call_capture_session (source_session_id, owner_user_id, claim_hash, scope_hash, started_at)
+		select ${source}, id, ${claim}, ${scopeHash}, ${input.started_at}
+		from app_user where id = ${ACTING_USER} and is_account_partner
+		on conflict do nothing returning source_session_id
+	`.execute(tx);
+	if (!created) {
+		const existing = await ownedCapture(tx, source, claim);
+		if (existing.scope_hash !== scopeHash) stop(409, "key_reuse");
+		return { body: { source_session_id: source } };
+	}
+	const roster = await readCallContext(tx, ACTING_USER, input.deal_ids);
+	if (roster instanceof Refusal) throw new SaveRefusal(roster);
+	if (roster.unavailable_deal_ids.length) stop(422, "invalid_field_value");
+	const recipients = roster.deals.flatMap((deal) =>
+		deal.participants
+			.filter((party) => party.email !== null)
+			.map((party) => ({
+				deal_id: deal.id,
+				party_id: party.party_id,
+				email: party.email,
+			})),
+	);
+	await sql`insert into call_capture_deal (source_session_id, deal_id)
+		select ${source}, unnest(${input.deal_ids}::uuid[])`.execute(tx);
+	await sql`insert into call_capture_recipient (source_session_id, deal_id, party_id, email)
+		select ${source}, deal_id, party_id, email
+		from jsonb_to_recordset(${JSON.stringify(recipients)}::jsonb) as party(deal_id uuid, party_id uuid, email text)
+		on conflict do nothing`.execute(tx);
+	return { body: { source_session_id: source }, status: 201 as const };
+}
+
+async function uploadCandidates(
+	tx: Transaction<DB>,
+	source: string,
+	claim: string,
+	input: z.infer<typeof uploadInput>,
+) {
+	const capture = await ownedCapture(tx, source, claim, true);
+	const candidatesHash = sortedHash(input);
+	const body = {
+		source_session_id: source,
+		candidate_count: input.candidates.length,
+	};
+	if (capture.transfer_hash !== null) {
+		if (
+			capture.transfer_hash !== input.transfer_hash ||
+			capture.candidates_hash !== candidatesHash
+		)
+			stop(409, "key_reuse");
+		return { body };
+	}
+	const payload = JSON.stringify(input.candidates);
+	const {
+		rows: [invalid],
+	} = await sql<{ effect_key: string }>`
+		select item.effect_key
+		from jsonb_to_recordset(${payload}::jsonb) item(effect_key text, deal_id uuid, recipient_party_id uuid, owner text, "to" text)
+		left join call_capture_deal d on d.source_session_id = ${source} and d.deal_id = item.deal_id
+		left join call_capture_recipient r on r.source_session_id = d.source_session_id
+			and r.deal_id = d.deal_id and r.party_id = item.recipient_party_id
+		left join app_user u on u.slug = item.owner and u.is_account_partner
+		left join phase p on p.slug = item."to"
+		where d.deal_id is null or (item.recipient_party_id is not null and r.party_id is null)
+			or (item.owner is not null and u.id is null) or (item."to" is not null and p.slug is null)
+		limit 1`.execute(tx);
+	if (invalid) stop(422, "invalid_field_value");
+	await sql`insert into call_capture_effect (source_session_id, effect_key, deal_id, kind, payload, recipient_party_id, content_hash)
+		select ${source}, item->>'effect_key', (item->>'deal_id')::uuid, item->>'kind',
+			item - array['effect_key', 'deal_id', 'kind', 'recipient_party_id', 'content_hash'],
+			(item->>'recipient_party_id')::uuid, item->>'content_hash'
+		from jsonb_array_elements(${payload}::jsonb) item`.execute(tx);
+	await sql`update call_capture_session set transfer_hash = ${input.transfer_hash}, candidates_hash = ${candidatesHash}
+		where source_session_id = ${source}`.execute(tx);
+	return { body, status: 201 as const };
+}
+
+async function reportReceipt(
+	tx: Transaction<DB>,
+	source: string,
+	activityId: string,
+	deals: string[],
+) {
+	const { rows: effects } = await sql<{
+		effect_key: string;
+		deal_id: string;
+		kind: Candidate["kind"];
+		proposal_id: string | null;
+		applied: Applied | null;
+		refusal: string | null;
+	}>`
+		select effect_key, deal_id, kind, proposal_id, applied, refusal from call_capture_effect
+		where source_session_id = ${source} order by effect_key
+	`.execute(tx);
+	return {
+		source_session_id: source,
+		activity_id: activityId,
+		about: deals.map((deal_id) => ({ deal_id })),
+		effects,
+	};
+}
+
+async function fileReport(
+	tx: Transaction<DB>,
+	source: string,
+	claim: string,
+	input: z.infer<typeof reportInput>,
+) {
+	const capture = await ownedCapture(tx, source, claim, true);
+	if (!capture.transfer_hash || capture.transfer_hash !== input.transfer_hash)
+		stop(409, "key_reuse");
+	const deals = [...input.deal_ids].sort();
+	const reportHash = sortedHash({ ...input, deal_ids: deals });
+	if (capture.activity_id) {
+		if (capture.report_hash !== reportHash) stop(409, "key_reuse");
+		return {
+			body: await reportReceipt(tx, source, capture.activity_id, deals),
+		};
+	}
+	const {
+		rows: [scope],
+	} = await sql<{ scoped: boolean }>`select
+		(select count(*) from call_capture_deal where source_session_id = ${source}
+			and deal_id = any(${deals}::uuid[])) = ${deals.length}
+		and not exists (select from call_capture_effect
+			where source_session_id = ${source} and not (deal_id = any(${deals}::uuid[]))) as scoped`.execute(
+		tx,
+	);
+	if (!scope?.scoped) stop(422, "invalid_field_value");
+	const { activity_id } = await recordActivity(tx, {
+		idempotency_key: source,
+		kind: "call",
+		happened_at: capture.started_at,
+		summary: input.summary,
+		about: deals.map((deal_id) => ({ deal_id })),
+		email: null,
+		from_party_id: null,
+		reached: null,
+	});
+	const { rows } = await sql<{ item: CallProposal }>`
+		select payload || jsonb_build_object('effect_key', effect_key, 'deal_id', deal_id, 'kind', kind) as item
+		from call_capture_effect where source_session_id = ${source} and kind <> 'email_draft'
+		order by deal_id, effect_key`.execute(tx);
+	for (const { item } of rows) {
+		const applied = await applyCandidate(
+			tx,
+			item,
+			activity_id,
+			capture.started_at,
+		);
+		const result = applied
+			? null
+			: await proposeCandidate(tx, item, activity_id);
+		await sql`update call_capture_effect set proposal_id = ${result?.proposal_id ?? null},
+			applied = ${applied ? JSON.stringify(applied) : null}::jsonb, refusal = ${result?.refusal ?? null}
+			where source_session_id = ${source} and effect_key = ${item.effect_key}`.execute(
+			tx,
+		);
+	}
+	await sql`update call_capture_session set report_hash = ${reportHash}, activity_id = ${activity_id},
+		filed_deal_ids = ${deals}::uuid[] where source_session_id = ${source}`.execute(
+		tx,
+	);
+	return {
+		body: await reportReceipt(tx, source, activity_id, deals),
+		status: 201 as const,
+	};
+}
+
+async function applyCandidate(
+	tx: Transaction<DB>,
+	proposal: CallProposal,
+	activity_id: string,
+	started_at: string,
+): Promise<Applied | undefined> {
+	if (!proposal.automatic) return;
+	const { deal_id } = proposal;
+	const context = { deal_id, activity_id, started_at };
+	switch (proposal.kind) {
+		case "phase_move": {
+			const phase = await applyCapturedPhase(tx, {
+				...context,
+				to: proposal.to,
+				on: proposal.on ?? null,
+			});
+			return phase && { ...phase, kind: proposal.kind, to: proposal.to };
+		}
+		case "next_step": {
+			if (proposal.owner) return;
+			const step = await applyCapturedStep(tx, {
+				...context,
+				what: proposal.what,
+				evidence: proposal.evidence,
+				due_on: proposal.due_on,
+			});
+			return step && { ...step, kind: proposal.kind, what: proposal.what };
+		}
+		case "log_call": {
+			const note = await recordActivity(tx, {
+				idempotency_key: activity_id,
+				kind: "note",
+				happened_at: started_at,
+				summary: proposal.what,
+				about: [{ deal_id }],
+				email: null,
+				from_party_id: null,
+				reached: null,
+			});
+			return { kind: proposal.kind, activity_id: note.activity_id };
+		}
+	}
+}
+
+async function proposeCandidate(
+	tx: Transaction<DB>,
+	proposal: CallProposal,
+	activity_id: string,
+) {
+	try {
+		const { proposal_id } = await storeProposal(tx, {
+			deal_id: proposal.deal_id,
+			kind: proposal.kind,
+			evidence: proposal.evidence,
+			activity_id,
+			...("what" in proposal && { what: proposal.what }),
+			...("owner" in proposal && proposal.owner && { owner: proposal.owner }),
+			...("due_on" in proposal &&
+				proposal.due_on && { due_on: proposal.due_on }),
+			...("to" in proposal && { to: proposal.to }),
+			...("on" in proposal && proposal.on && { on: proposal.on }),
+			...("reason" in proposal &&
+				proposal.reason && { reason: proposal.reason }),
+		});
+		return { proposal_id };
+	} catch (error) {
+		if (
+			error instanceof SaveRefusal &&
+			error.refusal.error === "phase_not_eligible"
+		)
+			return { refusal: error.refusal.error };
+		throw error;
+	}
+}
+
+async function undoEffect(tx: Transaction<DB>, source: string, effect: string) {
+	const {
+		rows: [item],
+	} = await sql<{ deal_id: string; applied: Applied; undone: boolean }>`
+		select deal_id, applied, undone_at is not null as undone from call_capture_effect e
+		join call_capture_session s using (source_session_id)
+		where e.source_session_id = ${source} and e.effect_key = ${effect}
+			and s.owner_user_id = knowledge_partner() and s.activity_id is not null
+			and e.applied is not null and e.kind in ('phase_move', 'next_step')
+		for update of e`.execute(tx);
+	if (!item) return stop(404, "not_found");
+	if (!item.undone) {
+		if (item.applied.kind === "phase_move")
+			await undoAutomaticPhaseMove(tx, {
+				...item.applied,
+				deal_id: item.deal_id,
+				idempotency_key: source,
+			});
+		else if (item.applied.kind === "next_step")
+			await undoCapturedStep(tx, item.deal_id, item.applied);
+		await sql`update call_capture_effect set undone_at = now()
+			where source_session_id = ${source} and effect_key = ${effect}`.execute(
+			tx,
+		);
+	}
+	return { body: { effect_key: effect, status: "undone" } };
+}
+
+async function filedDraft(
+	tx: Transaction<DB>,
+	source: string,
+	effect: string,
+	lock = false,
+) {
+	const {
+		rows: [draft],
+	} = await sql<{
+		status: "pending" | "approved" | "dismissed";
+		content_hash: string;
+		deal_id: string;
+		recipient_party_id: string;
+		recipient_email: string;
+	}>`select coalesce(e.draft_decision, 'pending') as status, e.content_hash, e.deal_id,
+		e.recipient_party_id, r.email as recipient_email
+		from call_capture_effect e
+		join call_capture_session s using (source_session_id)
+		join call_capture_recipient r on r.source_session_id = e.source_session_id
+			and r.deal_id = e.deal_id and r.party_id = e.recipient_party_id
+		where e.source_session_id = ${source} and e.effect_key = ${effect}
+			and s.owner_user_id = ${ACTING_USER} and s.activity_id is not null and e.kind = 'email_draft'
+		${lock ? sql`for update of e` : sql``}`.execute(tx);
+	return draft ?? stop(404, "not_found");
+}
+
+const captureBodyLimit = bodyLimit({
+	maxSize: 256 * 1024,
+	onError: (c) => c.body(null, 413, { "Cache-Control": "no-store" }),
+});
+
+export const callCaptureJobs = new Hono<NextSaveEnv>()
+	.use("/call-captures/:source/*", async (c, next) => {
+		const stamp = c.get("stamp");
+		if (stamp.job !== "call_capture" || !stamp.for_user)
+			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		if (!isUuid(c.req.header("Capture-Claim")))
+			return refuse(c, new Refusal(404, "not_found"));
+		await next();
+	})
+	.post("/call-captures/:source", captureBodyLimit, (c) =>
+		saveCapture(c, claimInput, (tx, source, input) =>
+			claimCapture(tx, source, claimHash(c), input),
+		),
+	)
+	.get("/call-captures/:source", (c) =>
+		captureAnswer(c, "job", async (tx, source) => {
+			const capture = await ownedCapture(tx, source, claimHash(c));
+			const body =
+				capture.activity_id && capture.filed_deal_ids
+					? {
+							status: "filed",
+							undone_effects: (
+								await sql<{ effect_key: string }>`
+								select effect_key from call_capture_effect
+								where source_session_id = ${source} and undone_at is not null
+								order by effect_key`.execute(tx)
+							).rows.map(({ effect_key }) => effect_key),
+							...(await reportReceipt(
+								tx,
+								source,
+								capture.activity_id,
+								capture.filed_deal_ids,
+							)),
+						}
+					: {
+							source_session_id: source,
+							status: capture.transfer_hash ? "uploaded" : "claimed",
+						};
+			return { body };
+		}),
+	)
+	.post("/call-captures/:source/candidates", captureBodyLimit, (c) =>
+		saveCapture(c, uploadInput, (tx, source, input) =>
+			uploadCandidates(tx, source, claimHash(c), input),
+		),
+	)
+	.post("/call-captures/:source/report", captureBodyLimit, (c) =>
+		saveCapture(c, reportInput, (tx, source, input) =>
+			fileReport(tx, source, claimHash(c), input),
+		),
+	)
+	.get("/call-captures/:source/drafts/:effect", (c) =>
+		captureAnswer(c, "job", async (tx, source) => {
+			await ownedCapture(tx, source, claimHash(c));
+			return { body: await filedDraft(tx, source, c.req.param("effect")) };
+		}),
+	);
+
+export const callCaptureReview = new Hono<NextSaveEnv>()
+	.get("/call-captures/:source", (c) =>
+		captureAnswer(c, "job", async (tx, source) => {
+			const {
+				rows: [capture],
+			} = await sql<{ activity_id: string }>`
+				select activity_id from call_capture_session
+				where source_session_id = ${source} and owner_user_id = knowledge_partner()
+					and activity_id is not null`.execute(tx);
+			if (!capture) return stop(404, "not_found");
+			const { rows: effects } = await sql<{
+				effect_key: string;
+				deal_id: string;
+				applied: Applied | null;
+				undone: boolean;
+				content_hash: string | null;
+			}>`select effect_key, deal_id, applied - 'prior' as applied,
+				undone_at is not null as undone, content_hash
+				from call_capture_effect where source_session_id = ${source}
+					and (kind = 'email_draft' or (applied is not null and kind in ('phase_move', 'next_step')))
+				order by effect_key`.execute(tx);
+			return { body: { ...capture, effects } };
+		}),
+	)
+	.post("/call-captures/:source/effects/:effect/undo", (c) =>
+		captureAnswer(c, "save", (tx, source) =>
+			undoEffect(tx, source, c.req.param("effect")),
+		),
+	)
+	.post(
+		"/call-captures/:source/drafts/:effect/decision",
+		captureBodyLimit,
+		(c) =>
+			saveCapture(c, draftDecision, async (tx, source, input) => {
+				const effect = c.req.param("effect");
+				const draft = await filedDraft(tx, source, effect, true);
+				const status = input.decision === "approve" ? "approved" : "dismissed";
+				if (
+					draft.content_hash !== input.content_hash ||
+					(draft.status !== "pending" && draft.status !== status)
+				)
+					stop(409, "key_reuse");
+				if (draft.status === "pending")
+					await sql`update call_capture_effect set draft_decision = ${status}
+					where source_session_id = ${source} and effect_key = ${effect}`.execute(
+						tx,
+					);
+				return { body: { effect_key: effect, status } };
+			}),
+	);

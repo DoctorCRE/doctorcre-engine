@@ -1689,6 +1689,26 @@ Each `participants` entry is `{ party_id, ref, name, email, role }` from a curre
 
 `GET /jobs/call-context` gives Studio the same response and deal ID validation. Use the existing Jobs Access token, `Engine-Job: call_capture` for the registered job, and `Engine-For-User` with a provisioned partner's slug. Pass the exact deal UUIDs as repeated `deal_id` fields. Omitting the IDs returns `400 invalid_field_value`. Use `party_id` to identify a participant and `ref` for display.
 
+### Native deal call capture
+
+Apply [the call capture session migration](../schema/add-call-capture-sessions.sql) before enabling the native Mac adapter. It adds private in-flight state. Filed calls and their suggestions still use `activity`, `activity_about`, and `proposal`.
+
+Studio uses the same Jobs Access and partner headers as the context read. Each capture path also takes `Capture-Claim`, a random UUID generated and kept on the recorder's Mac. The capture UUID in the path identifies the source recording.
+
+| Path under `/jobs/call-captures/{source_session_id}` | Request and result                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /`                                             | Claim the recording with `started_at` and the distinct `deal_ids` from its context. This snapshots the current external recipients and primary addresses for exactly those deals.                                                                                                                                                               |
+| `POST /candidates`                                   | Stage one batch with a SHA-256 `transfer_hash` and `candidates`. Each candidate names its `effect_key`, `kind`, and `deal_id`. The kinds are `log_call`, `next_step`, `phase_move`, and `email_draft`. A draft takes its `recipient_party_id` and `content_hash`. The recipient must have an address on the recorded roster of that exact deal. |
+| `POST /report`                                       | File the matching `transfer_hash`, the deal IDs discussed, and a plain-text `summary` or null. Every staged effect must belong to a filed deal. The call, linked deals, and effects commit together. The response identifies the activity, its linked deals, and the effect receipts.                                                           |
+| `GET /`                                              | Read claim, upload, or filing status. A filed call returns its receipt and the keys of undone effects.                                                                                                                                                                                                                                          |
+| `GET /drafts/{effect_key}`                           | Read the exact recipient and the recorded decision on a filed draft.                                                                                                                                                                                                                                                                            |
+
+The first successful write returns 201. Replaying its same input and claim returns 200. A different claim or recorder gets 404. Changing a successful upload or filing returns 409. A rejected batch writes no effects. A report failure rolls back the call and other effects so the recorder can replay it. The source UUID and effect key identify one effect throughout.
+
+The filed receipt lists the exact deal for each suggestion. Plainly stated automatic phase moves check the phase as of the call, the live phase, and its effective date. An automatic next step checks the current call follow-up before replacing it. A change that cannot apply automatically can become a suggestion. The recorder uses the existing proposal decisions for suggestions and `POST /api/engine/call-captures/{source_session_id}/effects/{effect_key}/undo` for an applied move or step. A more recent save that affects the change can refuse Undo.
+
+The recorder's signed-in App reads `GET /api/engine/call-captures/{source_session_id}` after filing and approves or dismisses a draft via `POST .../drafts/{effect_key}/decision` with `decision` and `content_hash`. Draft text stays on the Mac. The loopback companion checks the approval for the exact deal, party, address, and content, then asks the local Outlook draft creator to save it. Sending stays a separate action in Outlook.
+
 ### Deal call outcomes
 
 `GET /api/engine/deals/{deal_id}/call-outcomes` requires a PartnerApp session. It takes the deal UUID in the path. An unknown or malformed deal ID returns `404 not_found`.

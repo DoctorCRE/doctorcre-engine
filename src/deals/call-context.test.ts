@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { z } from "zod";
 import { readSchema } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
@@ -11,6 +12,9 @@ const callCapture = { job: "call_capture", for_user: "joe" };
 
 before(async () => {
 	await setup();
+	const captureMigration = await readSchema("add-call-capture-sessions.sql");
+	await db.query(captureMigration);
+	await db.query(captureMigration);
 	await db.query(`
 		insert into public.actor (id, slug, kind, display_name) values
 			('${id(1)}', 'joe', 'human', 'Example First Partner'),
@@ -56,6 +60,8 @@ before(async () => {
 		update deal set parking_reason = 'client_paused' where id = '${id(12)}';
 		insert into deal_phase_change (deal_id, phase, happened_at)
 			values ('${id(13)}', 'closed', '2025-01-03');
+		insert into party_email (party_id, address, label, is_primary)
+			values ('${id(4)}', 'broker@example.test', 'work', true) on conflict do nothing;
 		insert into deal_party (deal_id, party_id, role) values
 			('${id(11)}', '${id(8)}', 'listing_agent'), ('${id(11)}', '${id(8)}', 'market_agent');
 		commit;
@@ -209,4 +215,343 @@ test("Studio call context requires the call capture job and a provisioned partne
 		assert.equal(response.status, status);
 		assert.partialDeepStrictEqual(await response.json(), { error });
 	}
+});
+
+const reportHash = "1".repeat(64);
+const contentHash = "2".repeat(64);
+const startedAt = "2026-01-07T15:00:00Z";
+const draft = (
+	effect_key: string,
+	deal_id: string,
+	recipient_party_id: string,
+) => ({
+	effect_key,
+	deal_id,
+	recipient_party_id,
+	kind: "email_draft",
+	content_hash: contentHash,
+});
+
+function nativeCall(source: string, claim = id(900), started_at = startedAt) {
+	const path = `call-captures/${source}`;
+	const call = async (
+		suffix = "",
+		body?: object,
+		caller: Caller = callCapture,
+		token = claim,
+	) => {
+		const response = await request(caller, `${path}${suffix}`, {
+			method: body ? "POST" : "GET",
+			headers: { "Capture-Claim": token },
+			...(body && { body: JSON.stringify(body) }),
+		});
+		return {
+			status: response.status,
+			body: z.record(z.string(), z.unknown()).parse(await response.json()),
+		};
+	};
+	return {
+		call,
+		claim: () => call("", { started_at, deal_ids: [id(10), id(11)] }),
+		upload: (items: object[]) =>
+			call("/candidates", { transfer_hash: reportHash, candidates: items }),
+		file: (extra: object = {}) =>
+			call("/report", {
+				transfer_hash: reportHash,
+				deal_ids: [id(10), id(11)],
+				summary: "Example two-deal call.",
+				...extra,
+			}),
+	};
+}
+
+test("native capture refuses another claim and validates every recipient against its exact deal", async () => {
+	const session = nativeCall(id(901));
+	assert.equal((await session.claim()).status, 201);
+	assert.equal((await session.claim()).status, 200);
+	assert.equal(
+		(await session.call("", undefined, { ...callCapture, for_user: "dell" }))
+			.status,
+		404,
+	);
+	assert.equal(
+		(await session.call("", undefined, callCapture, id(999))).status,
+		404,
+	);
+	assert.equal(
+		(
+			await session.call("", undefined, {
+				job: "mail_capture",
+				for_user: "joe",
+			})
+		).status,
+		403,
+	);
+	assert.equal(
+		(await session.call("", undefined, { job: "call_capture" })).status,
+		403,
+	);
+	for (const party of [id(999), id(8), "P-101"]) {
+		const outcome = await session.upload([draft("bad", id(10), party)]);
+		assert.equal(outcome.status, party.startsWith("P-") ? 400 : 422);
+	}
+	assert.equal((await session.file()).status, 409);
+	assert.equal(
+		(
+			await session.upload([
+				draft("old", id(10), id(4)),
+				draft("native", id(11), id(8)),
+			])
+		).status,
+		201,
+	);
+	assert.equal(
+		(await session.file({ summary: "Example mixed recipients." })).status,
+		201,
+	);
+});
+
+test("concurrent upload and filing retries save one call and one proposal per effect", async () => {
+	const session = nativeCall(id(902));
+	assert.equal((await session.claim()).status, 201);
+	const candidates = [
+		{
+			kind: "next_step",
+			effect_key: "step",
+			deal_id: id(10),
+			evidence: "Send the plans.",
+			what: "Send the plans",
+		},
+		{
+			kind: "log_call",
+			effect_key: "note",
+			deal_id: id(11),
+			evidence: "Timing is firm.",
+			what: "Timing is firm.",
+		},
+	];
+	const uploads = await Promise.all([
+		session.upload(candidates),
+		session.upload(candidates),
+	]);
+	assert.deepEqual(uploads.map((result) => result.status).sort(), [200, 201]);
+	assert.equal(
+		(
+			await session.upload([
+				candidates[0] ?? {},
+				{ ...candidates[1], what: "Changed" },
+			])
+		).status,
+		409,
+	);
+	assert.equal((await session.file({ deal_ids: [id(10)] })).status, 422);
+	assert.equal(
+		(await session.file({ transfer_hash: contentHash })).status,
+		409,
+	);
+
+	await db.query(
+		"alter table proposal add constraint example_filing_failure check (what is distinct from 'Timing is firm.')",
+	);
+	try {
+		assert.equal((await session.file()).status, 503);
+		assert.equal(
+			(
+				await db.query(
+					"select from activity where summary = 'Example two-deal call.'",
+				)
+			).rowCount,
+			0,
+		);
+	} finally {
+		await db.query(
+			"alter table proposal drop constraint example_filing_failure",
+		);
+	}
+
+	const filings = await Promise.all([session.file(), session.file()]);
+	assert.deepEqual(filings.map((result) => result.status).sort(), [200, 201]);
+	const report = z
+		.object({ activity_id: z.uuid(), about: z.unknown() })
+		.loose()
+		.parse(filings[0]?.body);
+	assert.deepEqual(filings[1]?.body, report);
+	assert.deepEqual(report.about, [{ deal_id: id(10) }, { deal_id: id(11) }]);
+	assert.equal((await session.file({ summary: "Different data" })).status, 409);
+
+	const rows = await db.query(
+		"select id, deal_id, what from proposal where activity_id = $1 order by deal_id",
+		[report.activity_id],
+	);
+	assert.deepEqual(
+		rows.rows.map(({ deal_id, what }) => ({ deal_id, what })),
+		[
+			{ deal_id: id(10), what: "Send the plans" },
+			{ deal_id: id(11), what: "Timing is firm." },
+		],
+	);
+	const activity = await db.query(
+		"select id from activity where kind = 'call' and summary = 'Example two-deal call.' and id = $1",
+		[report.activity_id],
+	);
+	assert.equal(activity.rowCount, 1);
+	for (const [index, decision] of ["accept", "dismiss"].entries()) {
+		const proposal = rows.rows[index];
+		const response = await request(
+			{ user: "joe" },
+			`proposals/${proposal.id}/decision`,
+			{
+				method: "POST",
+				body: JSON.stringify({ idempotency_key: id(930 + index), decision }),
+			},
+		);
+		assert.equal(response.status, 200);
+		assert.equal(
+			z.object({ status: z.string() }).parse(await response.json()).status,
+			decision === "accept" ? "accepted" : "dismissed",
+		);
+	}
+});
+
+test("only the recorder can approve exact draft content after filing", async () => {
+	const source = id(903);
+	const session = nativeCall(source);
+	await session.claim();
+	await session.upload([
+		draft("example-draft", id(11), id(8)),
+		draft("skip-draft", id(11), id(8)),
+	]);
+	const effect = "/drafts/example-draft";
+	const decide = (user: string, hash: string, decision = "approve") =>
+		request({ user }, `call-captures/${source}${effect}/decision`, {
+			method: "POST",
+			body: JSON.stringify({ content_hash: hash, decision }),
+		});
+	assert.equal((await decide("joe", contentHash)).status, 404);
+	await session.file();
+	assert.equal((await session.call(effect)).body.status, "pending");
+	assert.equal((await decide("dell", contentHash)).status, 404);
+	assert.equal((await decide("joe", reportHash)).status, 409);
+	assert.equal((await session.call(effect)).body.status, "pending");
+	assert.equal((await decide("joe", contentHash)).status, 200);
+	assert.equal((await decide("joe", contentHash, "dismiss")).status, 409);
+	const skipped = await request(
+		{ user: "joe" },
+		`call-captures/${source}/drafts/skip-draft/decision`,
+		{
+			method: "POST",
+			body: JSON.stringify({ content_hash: contentHash, decision: "dismiss" }),
+		},
+	);
+	assert.equal(skipped.status, 200);
+	assert.equal(
+		(await session.call("/drafts/skip-draft")).body.status,
+		"dismissed",
+	);
+	assert.deepEqual((await session.call(effect)).body, {
+		status: "approved",
+		content_hash: contentHash,
+		deal_id: id(11),
+		recipient_party_id: id(8),
+		recipient_email: "new-broker@example.test",
+	});
+});
+
+test("plain phase and next-step changes go on the call and can be undone once", async () => {
+	const source = id(904);
+	const automaticDeal = id(11);
+	const priorStep = id(912);
+	await db.query(`begin;
+		select set_config('engine.job', 'old_system', true);
+		insert into phase (slug, label) values ('research', 'Research'), ('negotiation', 'Negotiation') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${automaticDeal}', '2025-01-01', 'research');
+		insert into activity (id, kind, happened_at) values ('${id(911)}', 'call', '2025-01-01');
+		insert into activity_about (activity_id, deal_id) values ('${id(911)}', '${automaticDeal}');
+		insert into next_step (id, deal_id, owner_party_id, what, call_activity_id, call_evidence_quote)
+			values ('${priorStep}', '${automaticDeal}', '${id(1)}', 'Prior follow-up', '${id(911)}', 'Prior follow-up');
+		commit;`);
+	const {
+		rows: [clock],
+	} = await db.query<{ now: Date }>("select clock_timestamp() as now");
+	assert.ok(clock);
+	const session = nativeCall(source, id(910), clock.now.toISOString());
+	assert.equal((await session.claim()).status, 201);
+	assert.equal(
+		(
+			await session.upload([
+				{
+					effect_key: "move",
+					kind: "phase_move",
+					deal_id: automaticDeal,
+					evidence: "Move to negotiation.",
+					to: "negotiation",
+					automatic: true,
+				},
+				{
+					effect_key: "step",
+					kind: "next_step",
+					deal_id: automaticDeal,
+					evidence: "Call the office.",
+					what: "Call the office",
+					automatic: true,
+				},
+			])
+		).status,
+		201,
+	);
+	const filed = await session.file({
+		deal_ids: [automaticDeal],
+		summary: "Example automatic changes.",
+	});
+	assert.equal(filed.status, 201, JSON.stringify(filed.body));
+	const review = z
+		.array(
+			z.object({
+				effect_key: z.string(),
+				applied: z.object({ kind: z.string() }),
+			}),
+		)
+		.parse(filed.body.effects);
+	assert.deepEqual(
+		review.map(({ effect_key, applied }) => [effect_key, applied.kind]),
+		[
+			["move", "phase_move"],
+			["step", "next_step"],
+		],
+	);
+	const undo = (effect: string, user: string) =>
+		request({ user }, `call-captures/${source}/effects/${effect}/undo`, {
+			method: "POST",
+			body: "{}",
+		});
+	assert.equal((await undo("move", "dell")).status, 404);
+	for (const effect of ["move", "step"]) {
+		assert.equal((await undo(effect, "joe")).status, 200);
+		assert.equal((await undo(effect, "joe")).status, 200);
+	}
+	assert.deepEqual((await session.call()).body.undone_effects, [
+		"move",
+		"step",
+	]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select phase from deal_phase_change where deal_id = $1 order by happened_at",
+				[automaticDeal],
+			)
+		).rows,
+		[{ phase: "research" }, { phase: "negotiation" }, { phase: "research" }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select what, status from next_step where deal_id = $1 order by what",
+				[automaticDeal],
+			)
+		).rows,
+		[
+			{ what: "Call the office", status: "cancelled" },
+			{ what: "Prior follow-up", status: "open" },
+		],
+	);
 });

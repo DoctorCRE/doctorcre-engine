@@ -9,8 +9,15 @@ import { doorTest } from "../test-door.ts";
 import { partnerApp } from "../worker.ts";
 import { callOutcomeQuery } from "./call-outcomes.ts";
 
-const { db, readerUrl, writerUrl, connectionString, setup, cleanup } =
-	doorTest();
+const {
+	db,
+	readerUrl,
+	writerUrl,
+	connectionString,
+	setup,
+	cleanup,
+	request: jobRequest,
+} = doorTest();
 const appOrigin = "https://app.example.test";
 const secret = randomBytes(32).toString("hex");
 const id = (n: number) =>
@@ -53,6 +60,7 @@ const proof = new Map<string, { cookie: string; csrfToken: string }>();
 before(async () => {
 	await setup();
 	await db.query(await readSchema("partner-auth.sql"));
+	await db.query(await readSchema("add-call-capture-sessions.sql"));
 	await db.query(`
 		begin;
 		select set_config('engine.job', 'old_system', true);
@@ -599,5 +607,79 @@ test("the latest 50 calls bound proposal aggregation", async (t) => {
 	assert.equal(
 		aggregates.reduce((total, match) => total + Number(match[1]), 0),
 		50,
+	);
+});
+
+test("native capture review and draft approval work with only a PartnerApp session", async () => {
+	const source = randomUUID();
+	const capture = `call-captures/${source}`;
+	const sender = { job: "call_capture", for_user: "joe" };
+	const claim = randomUUID();
+	const postCapture = (suffix: string, body: object) =>
+		jobRequest(sender, capture + suffix, {
+			method: "POST",
+			headers: { "Capture-Claim": claim },
+			body: JSON.stringify(body),
+		});
+	const recipient = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		insert into party (id, kind, name) values ('${recipient}', 'person', 'Example Recipient');
+		insert into party_email (party_id, address, label, is_primary)
+			values ('${recipient}', 'recipient@example.test', 'work', true);
+		insert into role (slug, label) values ('listing_agent', 'Listing agent') on conflict do nothing;
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${recipient}', 'listing_agent');
+		commit;`);
+	assert.equal(
+		(
+			await postCapture("", {
+				started_at: "2026-01-17T18:00:00Z",
+				deal_ids: [deal],
+			})
+		).status,
+		201,
+	);
+	const transfer_hash = "a".repeat(64);
+	const content_hash = "b".repeat(64);
+	assert.equal(
+		(
+			await postCapture("/candidates", {
+				transfer_hash,
+				candidates: [
+					{
+						kind: "email_draft",
+						effect_key: "draft",
+						deal_id: deal,
+						recipient_party_id: recipient,
+						content_hash,
+					},
+				],
+			})
+		).status,
+		201,
+	);
+	assert.equal((await request(capture, "joe")).status, 404);
+	assert.equal(
+		(
+			await postCapture("/report", {
+				transfer_hash,
+				deal_ids: [deal],
+				summary: "Example native call.",
+			})
+		).status,
+		201,
+	);
+	assert.equal((await request(capture, null)).status, 401);
+	assert.equal((await request(capture, "dell")).status, 404);
+	assert.equal((await request(capture, "joe")).status, 200);
+	const decision = `${capture}/drafts/draft/decision`;
+	assert.equal(
+		(await request(decision, "dell", { decision: "approve", content_hash }))
+			.status,
+		404,
+	);
+	assert.equal(
+		(await request(decision, "joe", { decision: "approve", content_hash }))
+			.status,
+		200,
 	);
 });

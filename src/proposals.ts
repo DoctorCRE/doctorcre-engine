@@ -205,6 +205,74 @@ async function statedTarget(
 	return target?.slug ?? fail(422, "phase_not_eligible");
 }
 
+export async function storeProposal(
+	tx: Transaction<DB>,
+	r: Omit<Fitted<typeof shape>, "idempotency_key">,
+) {
+	const activity = await tx
+		.selectFrom("activity")
+		.select("kind")
+		.where("id", "=", r.activity_id)
+		.executeTakeFirst();
+	if (!activity) return fail(404, "not_found", { activity_id: r.activity_id });
+	const stated = r.to !== undefined;
+	if (
+		(stated &&
+			(r.kind !== "phase_move" ||
+				!["call", "meeting"].includes(activity.kind))) ||
+		(r.on && !stated)
+	)
+		return fail(400, "invalid_field_value", { fields: ["to", "on"] });
+	if (r.owner !== undefined && r.kind !== "next_step")
+		return fail(400, "invalid_field_value", { fields: ["owner"] });
+	const owner = await resolveStepOwner(tx, r);
+	let from: string | null = null,
+		to: string | null = null;
+	if (r.kind === "phase_move" && r.deal_id) {
+		const d = await dealNow(tx, r.deal_id);
+		from = d.phase;
+		to =
+			r.to === undefined
+				? phaseMove(from, d.kind, r.evidence)
+				: await statedTarget(tx, { ...r, to: r.to }, d);
+		if (!to) return fail(422, "phase_not_eligible");
+	}
+	const toStage = r.kind === "new_lead" ? "new" : (r.to_stage ?? null);
+	const { rows } = await sql<{
+		id: string;
+		status: string;
+		ball_user_id: string | null;
+		created_at: string;
+	}>`
+   insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, party_id, property_id,
+    what, owner_party_id, due_on, from_phase, to_phase, phase_stated, phase_on, how_found, from_stage, to_stage, strength, reason, next_step_id)
+   values (${r.kind}, ${r.activity_id}::uuid, ${activity.kind}, ${r.evidence}, current_setting('engine.job'),
+    ${r.deal_id ?? null}::uuid, ${r.party_id ?? null}::uuid, ${r.property_id ?? null}::uuid,
+    ${r.what ?? null}, ${owner ?? null}::uuid, ${r.due_on ?? null}::date, ${from}, ${to}, ${stated}, ${r.on ?? null}::date,
+    ${r.how_found ?? null}, ${r.from_stage ?? null}, ${toStage}, ${r.strength ?? null}, ${r.reason ?? null}, ${r.next_step_id ?? null}::uuid)
+   on conflict do nothing returning id, status, ball_user_id, created_at`.execute(
+		tx,
+	);
+	if (rows[0]) {
+		await assignProposalRelease(tx, rows[0]);
+		return { proposal_id: rows[0].id, status: rows[0].status };
+	}
+	const prior = await tx
+		.selectFrom("proposal")
+		.select(["id", "status"])
+		.where("activity_id", "=", r.activity_id)
+		.where("kind", "=", r.kind)
+		.where(sql<boolean>`deal_id is not distinct from ${r.deal_id ?? null}::uuid and party_id is not distinct from ${r.party_id ?? null}::uuid
+    and property_id is not distinct from ${r.property_id ?? null}::uuid and from_phase is not distinct from ${from} and to_phase is not distinct from ${to}
+    and phase_stated = ${stated} and phase_on is not distinct from ${r.on ?? null}::date
+    and next_step_id is not distinct from ${r.next_step_id ?? null}::uuid
+    and what is not distinct from ${r.what ?? null} and owner_party_id is not distinct from ${owner ?? null}::uuid
+    and due_on is not distinct from ${r.due_on ?? null}::date and how_found is not distinct from ${r.how_found ?? null}
+    and from_stage is not distinct from ${r.from_stage ?? null} and to_stage is not distinct from ${toStage}`)
+		.executeTakeFirstOrThrow();
+	return { proposal_id: prior.id, status: prior.status, existing: true };
+}
+
 export const proposalJobs = new Hono<NextSaveEnv>()
 	.post("/proposals/email-lead", async (c) => {
 		const stamp = c.get("stamp");
@@ -293,71 +361,7 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 			"proposal-store",
 			(b) =>
 				fit(b, shape, ["idempotency_key", "kind", "activity_id", "evidence"]),
-			async (tx, r) => {
-				const activity = await tx
-					.selectFrom("activity")
-					.select("kind")
-					.where("id", "=", r.activity_id)
-					.executeTakeFirst();
-				if (!activity)
-					return fail(404, "not_found", { activity_id: r.activity_id });
-				const stated = r.to !== undefined;
-				if (
-					(stated &&
-						(r.kind !== "phase_move" ||
-							!["call", "meeting"].includes(activity.kind))) ||
-					(r.on && !stated)
-				)
-					return fail(400, "invalid_field_value", { fields: ["to", "on"] });
-				if (r.owner !== undefined && r.kind !== "next_step")
-					return fail(400, "invalid_field_value", { fields: ["owner"] });
-				const owner = await resolveStepOwner(tx, r);
-				let from: string | null = null,
-					to: string | null = null;
-				if (r.kind === "phase_move" && r.deal_id) {
-					const d = await dealNow(tx, r.deal_id);
-					from = d.phase;
-					to =
-						r.to === undefined
-							? phaseMove(from, d.kind, r.evidence)
-							: await statedTarget(tx, { ...r, to: r.to }, d);
-					if (!to) return fail(422, "phase_not_eligible");
-				}
-				const toStage = r.kind === "new_lead" ? "new" : (r.to_stage ?? null);
-				const { rows } = await sql<{
-					id: string;
-					status: string;
-					ball_user_id: string | null;
-					created_at: string;
-				}>`
-   insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, party_id, property_id,
-    what, owner_party_id, due_on, from_phase, to_phase, phase_stated, phase_on, how_found, from_stage, to_stage, strength, reason, next_step_id)
-   values (${r.kind}, ${r.activity_id}::uuid, ${activity.kind}, ${r.evidence}, current_setting('engine.job'),
-    ${r.deal_id ?? null}::uuid, ${r.party_id ?? null}::uuid, ${r.property_id ?? null}::uuid,
-    ${r.what ?? null}, ${owner ?? null}::uuid, ${r.due_on ?? null}::date, ${from}, ${to}, ${stated}, ${r.on ?? null}::date,
-    ${r.how_found ?? null}, ${r.from_stage ?? null}, ${toStage}, ${r.strength ?? null}, ${r.reason ?? null}, ${r.next_step_id ?? null}::uuid)
-   on conflict do nothing returning id, status, ball_user_id, created_at`.execute(
-					tx,
-				);
-				if (rows[0]) {
-					await assignProposalRelease(tx, rows[0]);
-					return { proposal_id: rows[0].id, status: rows[0].status };
-				}
-				const prior = await tx
-					.selectFrom("proposal")
-					.select(["id", "status"])
-					.where("activity_id", "=", r.activity_id)
-					.where("kind", "=", r.kind)
-					.where(sql<boolean>`deal_id is not distinct from ${r.deal_id ?? null}::uuid and party_id is not distinct from ${r.party_id ?? null}::uuid
-    and property_id is not distinct from ${r.property_id ?? null}::uuid and from_phase is not distinct from ${from} and to_phase is not distinct from ${to}
-    and phase_stated = ${stated} and phase_on is not distinct from ${r.on ?? null}::date
-    and next_step_id is not distinct from ${r.next_step_id ?? null}::uuid
-    and what is not distinct from ${r.what ?? null} and owner_party_id is not distinct from ${owner ?? null}::uuid
-    and due_on is not distinct from ${r.due_on ?? null}::date and how_found is not distinct from ${r.how_found ?? null}
-    and from_stage is not distinct from ${r.from_stage ?? null} and to_stage is not distinct from ${toStage}`)
-					.executeTakeFirstOrThrow();
-				return { proposal_id: prior.id, status: prior.status, existing: true };
-			},
+			storeProposal,
 			(result) => (result.existing ? 200 : 201),
 		);
 	})
