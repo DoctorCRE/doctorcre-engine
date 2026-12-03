@@ -10,13 +10,13 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, URL } from "node:url";
 import { z } from "zod";
-import { docLinkManagedCodexReason } from "../shared/doc.ts";
 import {
 	type DocChoice,
 	type DocModel,
 	docEffort,
 	docModel,
 } from "../engine/doc-models.ts";
+import { docLinkManagedCodexReason } from "../shared/doc.ts";
 
 export type LinkOutcome = (
 	| {

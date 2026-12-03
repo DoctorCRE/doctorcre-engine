@@ -6,7 +6,6 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
-import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
 	childClaim,
 	childJobPrompt,
@@ -25,6 +24,7 @@ import {
 } from "../engine/doc-models.ts";
 import { docLinkPromptBoundary, macDocPrompt } from "../engine/doc-prompt.ts";
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
+import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
 	backends,
 	type CheckFailure,
