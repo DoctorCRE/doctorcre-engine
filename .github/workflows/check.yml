@@ -183,7 +183,6 @@ jobs:
         if: matrix.lane == 'journeys'
         env:
           E2E_TELEMETRY_DISABLED: "1"
-          TYPESAFE_API_KEY: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && secrets.TYPESAFE_API_KEY || '' }}
         run: |
           node_modules/.bin/playwright test --project=fixtures
           node_modules/.bin/e2e run

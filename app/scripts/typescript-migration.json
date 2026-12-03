@@ -602,7 +602,6 @@
   ],
   "legacyTypeScript": {
     "docs/portal-model/view.ts": "e806c5db6c1b1ad681e516d3dd93217736b2763d9f0723d0813972d7b141e642",
-    "e2e.config.ts": "5a1d533f8ebc012730833a1168a196a59b31111fde1f61f7354addba0d655a8d",
     "e2e.production.config.ts": "c33184ecfef5144e254b19b2864dae39906c69eef2b403a33452674683218e7b",
     "e2e.regressions.config.ts": "845da6b2c86b35686e889911074802bb83e55af1c9c07fadafb406f328155cd3",
     "js/email-action-receipt.d.mts": "f5f6a4968e4b9339d5a8981cc28a874e9ffa5745e885005f42ad2df1bfcc30cc",
