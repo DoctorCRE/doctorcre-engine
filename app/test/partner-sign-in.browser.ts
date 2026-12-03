@@ -2639,8 +2639,12 @@ test("a delayed session change notification leaves the new engine workspace open
   const { server, context } = await app(t);
   const stale = await context.newPage();
   const fresh = await context.newPage();
-  const avatar = '#selfAvatar[aria-label*="account and settings"]';
   const target = server.origin + deepLink;
+  const newPartner = fresh.getByRole("button", { name: "Dell: account and settings" });
+  // A Leads identity refresh could see the new cookie first and publish the epoch from the stale tab.
+  await stale.route(target, (route) =>
+    route.fulfill({ contentType: "text/html", body: "<main>Original session</main>" }),
+  );
   await stale.addInitScript(() => {
     const delayEpoch = (event: StorageEvent) => {
       if (event.key !== "doctorcre-tour-sign-in-epoch-v1") return;
@@ -2653,18 +2657,25 @@ test("a delayed session change notification leaves the new engine workspace open
     window.addEventListener("storage", delayEpoch, true);
   });
 
+  await context.request.get(server.origin + "/auth/callback/google?fixture=first", { maxRedirects: 0 });
   await stale.goto(target);
-  await stale.locator(avatar).waitFor();
+  const originalPartner = await stale.evaluate(async () => {
+    const sessionModule: string = "/js/private-session.js";
+    const { privateSession } = await import(sessionModule);
+    return (await privateSession().verify()).actor.slug;
+  });
+  assert.equal(originalPartner, "joe");
   await fresh.goto(server.origin + "/auth/callback/google?fixture=second&return_to=" + encodeURIComponent(deepLink));
-  await fresh.locator(avatar).waitFor();
+  await newPartner.waitFor();
   await stale.locator('html[data-session-change-delayed="true"]').waitFor({ state: "attached" });
+  assert.equal(await stale.getByText("Original session", { exact: true }).isVisible(), true);
   await fresh.evaluate(() => localStorage.setItem("doctorcre:fixture-new-draft", "New synthetic draft"));
 
   await stale.evaluate(() => window.dispatchEvent(new Event("release-session-change")));
   await stale.waitForURL("**/public-shell/session-ended.html");
   assert.equal((await context.request.get(server.origin + "/auth/session")).status(), 200);
   assert.equal(fresh.url(), target);
-  assert.equal(await fresh.locator(avatar).isVisible(), true);
+  assert.equal(await newPartner.isVisible(), true);
   assert.equal(await fresh.evaluate(() => localStorage.getItem("doctorcre:fixture-new-draft")), "New synthetic draft");
 });
 
