@@ -1,216 +1,347 @@
 name: deploy
+run-name: deploy ${{ github.event.workflow_run.head_sha }}
 on:
-  push:
+  workflow_run:
+    workflows: [check]
+    types: [completed]
     branches: [main]
 permissions: {}
 concurrency:
   group: deploy
   queue: max
+  cancel-in-progress: false
 defaults:
   run:
     shell: bash
 jobs:
-  deploy:
+  candidate:
+    name: Select checked source
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.repository.full_name == github.repository
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      source: ${{ steps.select.outputs.source_commit }}
+      disposition: ${{ steps.select.outputs.disposition }}
+      engine_production: ${{ steps.baseline.outputs.production }}
+      engine_staging: ${{ steps.baseline.outputs.staging }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find last healthy Engine deploys
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/deploy-baseline.py >> "$GITHUB_OUTPUT"
+      - name: Validate completed check and select source
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENGINE_PRODUCTION_BASELINE: ${{ steps.baseline.outputs.production }}
+          ENGINE_STAGING_BASELINE: ${{ steps.baseline.outputs.staging }}
+        run: python3 app/scripts/production-candidate.py --engine-source "$ENGINE_PRODUCTION_BASELINE" --engine-staging-source "$ENGINE_STAGING_BASELINE"
+      - name: Superseded without deploying
+        if: steps.select.outputs.disposition == 'skipped-superseded'
+        run: echo 'Superseded. No production environment or Worker changes.' >> "$GITHUB_STEP_SUMMARY"
+
+  deploy:
+    name: Publish Workers
+    needs: candidate
+    if: >-
+      needs.candidate.outputs.disposition == 'eligible' ||
+      needs.candidate.outputs.disposition == 'needs-legacy-authorization'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     environment: production
     permissions:
       actions: read
       contents: read
       issues: write
+    env:
+      SOURCE_SHA: ${{ needs.candidate.outputs.source }}
+      ENGINE_PRODUCTION_BASELINE: ${{ needs.candidate.outputs.engine_production }}
+      ENGINE_STAGING_BASELINE: ${{ needs.candidate.outputs.engine_staging }}
+      APP_STAGING_ORIGIN: https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev
+      APP_PRODUCTION_ORIGIN: https://app.doctorcre.com
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
+          ref: ${{ needs.candidate.outputs.source }}
           fetch-depth: 0
+          persist-credentials: false
+      - name: Authorize the checked source and live App predecessor
+        id: predecessor
+        env: &candidate_env
+          GH_TOKEN: ${{ github.token }}
+          APP_LEGACY_SOURCE_SHA: ${{ vars.APP_LEGACY_SOURCE_SHA }}
+          APP_LEGACY_VERSION_ID: ${{ vars.APP_LEGACY_VERSION_ID }}
+        run: python3 app/scripts/production-candidate.py --authorize --engine-source "$ENGINE_PRODUCTION_BASELINE" --engine-staging-source "$ENGINE_STAGING_BASELINE"
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: .node-version
+          node-version: 26.12.1
           cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            app/package-lock.json
       - run: npm ci
+      - run: npm ci
+        working-directory: app
+      - uses: ./.github/actions/setup-browsers
+        with:
+          working-directory: app
+          browsers: chromium
+      - name: Check staging Access inputs
+        env:
+          E2E_STAGING_ACCESS_CLIENT_ID: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_ID }}
+          E2E_STAGING_ACCESS_CLIENT_SECRET: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_SECRET }}
+        run: |
+          echo "::add-mask::$APP_STAGING_ORIGIN"
+          test -n "$E2E_STAGING_ACCESS_CLIENT_ID" && test -n "$E2E_STAGING_ACCESS_CLIENT_SECRET"
+      - name: Capture prior App staging version
+        id: app_staging_before
+        working-directory: app
+        env: &provider_env
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          node scripts/live-app-version.mts capture staging
+          live=$(sed -n 's/^source=//p' "$GITHUB_OUTPUT")
+          if git cat-file -e "$live^{commit}" 2>/dev/null; then
+            git merge-base --is-ancestor "$live" "$SOURCE_SHA"
+          fi
+      - name: Capture and cross-check prior App production version
+        id: app_production_before
+        working-directory: app
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APP_EXPECTED_SOURCE: ${{ steps.predecessor.outputs.live_source }}
+          APP_EXPECTED_VERSION: ${{ steps.predecessor.outputs.live_version }}
+        run: |
+          node scripts/live-app-version.mts capture production
+          grep -Fxq "source=$APP_EXPECTED_SOURCE" "$GITHUB_OUTPUT"
+          grep -Fxq "version=$APP_EXPECTED_VERSION" "$GITHUB_OUTPUT"
+      - name: Capture prior Engine versions
+        id: engine_before
+        env: *provider_env
+        run: |
+          bash scripts/deploy-engine.sh staging capture "$ENGINE_STAGING_BASELINE"
+          bash scripts/deploy-engine.sh production capture "$ENGINE_PRODUCTION_BASELINE"
+      - name: Record prior Worker versions
+        env:
+          ENGINE_STAGING: ${{ steps.engine_before.outputs.staging }}
+          ENGINE_PRODUCTION: ${{ steps.engine_before.outputs.production }}
+          APP_STAGING: ${{ steps.app_staging_before.outputs.version }}
+          APP_STAGING_SHA: ${{ steps.app_staging_before.outputs.source }}
+          APP_PRODUCTION: ${{ steps.app_production_before.outputs.version }}
+          APP_PRODUCTION_SHA: ${{ steps.app_production_before.outputs.source }}
+        run: |
+          {
+            echo '### Worker versions before promotion'
+            echo "- Engine staging $ENGINE_STAGING"
+            echo "- App staging $APP_STAGING ($APP_STAGING_SHA)"
+            echo "- Engine production $ENGINE_PRODUCTION"
+            echo "- App production $APP_PRODUCTION ($APP_PRODUCTION_SHA)"
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: Compare Durable Object migrations
         id: settings
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          before=$(gh api --paginate --slurp \
-            "repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?branch=main&event=push&status=success&per_page=100" |
-            jq -r '[.[].workflow_runs[]] | max_by(.run_started_at) | .head_sha // empty')
-          if [[ "$before" =~ ^[a-f0-9]{40}$ ]] &&
-             (git cat-file -e "$before^{commit}" || git fetch --no-tags origin "$before") &&
-             git show "$before:wrangler.jsonc" > "$RUNNER_TEMP/before.jsonc"; then
-            echo "Comparing migrations with successful deploy $before"
-          else
-            echo "No available successful deploy config. Deploying directly."
-            echo "migration=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          node --input-type=module - "$RUNNER_TEMP/before.jsonc" wrangler.jsonc <<'NODE' >> "$GITHUB_OUTPUT"
-          import { isDeepStrictEqual } from "node:util";
-          import { experimental_readRawConfig } from "wrangler";
-
-          const [before, after] = process.argv.slice(2).map((config) =>
-            experimental_readRawConfig({ config }).rawConfig
-          );
-          const stagingMigrations = (config) => config.env?.staging?.migrations ?? config.migrations ?? [];
-          const migration =
-            !isDeepStrictEqual(before.migrations ?? [], after.migrations ?? []) ||
-            !isDeepStrictEqual(stagingMigrations(before), stagingMigrations(after));
-          console.log(`migration=${migration}`);
+          git show "$ENGINE_PRODUCTION_BASELINE:wrangler.jsonc" > "$RUNNER_TEMP/before-production.jsonc"
+          git show "$ENGINE_STAGING_BASELINE:wrangler.jsonc" > "$RUNNER_TEMP/before-staging.jsonc"
+          node --input-type=module - "$RUNNER_TEMP/before-production.jsonc" "$RUNNER_TEMP/before-staging.jsonc" wrangler.jsonc <<'NODE' >> "$GITHUB_OUTPUT"
+          import { isDeepStrictEqual } from 'node:util';
+          import { experimental_readRawConfig } from 'wrangler';
+          const [beforeProduction, beforeStaging, after] = process.argv.slice(2).map(config => experimental_readRawConfig({ config }).rawConfig);
+          const root = config => config.migrations ?? [];
+          const staging = config => config.env?.staging?.migrations ?? root(config);
+          console.log(`production=${!isDeepStrictEqual(root(beforeProduction), root(after))}`);
+          console.log(`staging=${!isDeepStrictEqual(staging(beforeStaging), staging(after))}`);
           NODE
-      - name: Deploy Durable Object migrations
-        if: steps.settings.outputs.migration == 'true'
-        timeout-minutes: 20
-        env: &deploy_env
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+
+      - name: Deploy Engine staging migrations
+        id: engine_staging_migration
+        if: steps.settings.outputs.staging == 'true'
+        env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          MIGRATION: ${{ steps.settings.outputs.migration }}
-        run: &deploy_script |
-          log() { echo "$1" | tee -a "$RUNNER_TEMP/deploy.log"; }
-          hide() { sed -E 's#[a-z0-9.-]+\.workers\.dev#<hidden>.workers.dev#g'; }
-          live_version() {
-            npx wrangler deployments status "$@" --json > "$RUNNER_TEMP/status.out" 2> "$RUNNER_TEMP/status.err" &&
-              jq -er '.versions | max_by(.percentage) | .version_id' "$RUNNER_TEMP/status.out"
-          }
-          healthy() {
-            for _ in $(seq "$3"); do
-              [ "$(curl -sS --max-time 10 "$1/health" | jq -r 'select(.ok == true) | .version' 2>/dev/null)" = "$2" ] && return 0
-              sleep 5
-            done
-            return 1
-          }
-          roll_back() {
-            log "$name: $1; rolling back to $before"
-            if ! npx wrangler rollback "$before" "${cfg[@]}" --yes --message "$1 for $GITHUB_SHA"; then
-              log "ROLLBACK FAILED, $version is still live on $name"
-              return 1
-            fi
-            log "$name: rolled back to $before"
-            return 1
-          }
-          promote() {
-            for attempt in 1 2 3 4 5 6; do
-              npx wrangler versions deploy "$version@100" "${cfg[@]}" --yes --message "$GITHUB_SHA" 2>&1 |
-                tee "$RUNNER_TEMP/promote.out" && return 0
-              grep -q 'code: 100146' "$RUNNER_TEMP/promote.out" || return 1
-              [ "$attempt" -lt 6 ] || return 1
-              log "$name: Cloudflare cannot see $version yet; trying again in 10s"
-              sleep 10
-            done
-          }
-          deploy_without_crons() {
-            if [ -z "${deploy_config:-}" ]; then
-              # Keep relative paths and leave crons alone until the live check passes.
-              deploy_config=$(mktemp "$PWD/.deploy.XXXXXX.jsonc")
-              trap 'rm -- "$deploy_config"' EXIT
-              node --input-type=module <<'NODE' > "$deploy_config"
-          import { experimental_readRawConfig } from "wrangler";
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BEFORE: ${{ steps.engine_before.outputs.staging }}
+        run: bash scripts/deploy-engine.sh staging true "$BEFORE"
+      - name: Deploy Engine staging
+        id: engine_staging
+        if: steps.settings.outputs.staging == 'false'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BEFORE: ${{ steps.engine_before.outputs.staging }}
+        run: bash scripts/deploy-engine.sh staging false "$BEFORE"
+      - name: Engine staging verified
+        env:
+          VERSION: ${{ steps.engine_staging.outputs.version || steps.engine_staging_migration.outputs.version }}
+        run: |
+          test -n "$VERSION"
+          echo "Engine staging verified at $SOURCE_SHA ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
 
-          const { rawConfig } = experimental_readRawConfig({ config: "wrangler.jsonc" });
-          delete rawConfig.triggers?.crons;
-          delete rawConfig.env?.staging?.triggers?.crons;
-          console.log(JSON.stringify(rawConfig));
-          NODE
-            fi
-            npx wrangler deploy "$@" --config "$deploy_config" 2>&1 | hide
-          }
-          ship() {
-            local name=$2 out="$RUNNER_TEMP/$2.jsonl" before version="" preview live host tries=12
-            local cfg=(--env "$1" --name "$2")
-            if ! before=$(live_version "${cfg[@]}"); then
-              hide < "$RUNNER_TEMP/status.err"
-              if ! grep -Eqs '\[code: (10007|10090)\]|has no deployments' "$RUNNER_TEMP/status.out" "$RUNNER_TEMP/status.err"; then
-                log "$name: could not read the live version, so nothing was deployed"
-                return 1
-              fi
-              log "$name: no live version yet, so a plain deploy creates the Worker first"
-              deploy_without_crons "${cfg[@]}"
-              before=$(live_version "${cfg[@]}")
-              tries=60
-            fi
-            log "$name: uploading $GITHUB_SHA"
-            WRANGLER_OUTPUT_FILE_PATH=$out npx wrangler versions upload "${cfg[@]}" \
-              --tag "${GITHUB_SHA::7}" --message "$GITHUB_SHA" 2>&1 | hide
-            version=$(jq -er 'select(.type == "version-upload") | .version_id' "$out")
-            if ! preview=$(jq -er 'select(.type == "version-upload") | .preview_url | strings | select(length > 0)' "$out"); then
-              log "$name: Wrangler returned no preview URL. Deploying directly."
-              direct_deploy "$1" "$name" "$before" "$tries"
-              return
-            fi
-            live="https://${preview#"https://${version::8}-"}"
-            host=${live#"https://$name."}
-            echo "::add-mask::${host%.workers.dev}"
-            log "$name: uploaded $version without traffic; live is $before"
-            if ! healthy "$preview" "$version" "$tries"; then
-              log "$name: preview check failed; live traffic never moved"
-              return 1
-            fi
-            promote || roll_back "promotion failed"
-            log "$name: promoted $version"
-            healthy "$live" "$version" "$tries" || roll_back "live check failed"
-            log "$name: live check passed"
-          }
-          direct_deploy() {
-            local name=$2 out="$RUNNER_TEMP/$2-deploy.jsonl" before=${3:-} tries=${4:-60} version host
-            local cfg=(--env "$1" --name "$name")
-            if [ "$MIGRATION" = true ]; then
-              log "$name: direct deploy (migration)"
-            fi
-            WRANGLER_OUTPUT_FILE_PATH=$out deploy_without_crons "${cfg[@]}"
-            version=$(jq -er 'select(.type == "deploy") | .version_id' "$out")
-            host=$(jq -er --arg name "$name" '
-              select(.type == "deploy") | .targets[] | sub("^https://"; "") |
-              select(startswith($name + ".") and endswith(".workers.dev"))
-            ' "$out")
-            echo "::add-mask::$host"
-            if ! healthy "https://$host" "$version" "$tries"; then
-              if [ -n "$before" ]; then
-                roll_back "live check failed"
-              else
-                log "$name: live check failed for $version after migration"
-              fi
-              return 1
-            fi
-            log "$name: live check passed for $version"
-          }
-          deploy_triggers() {
-            log "$2: deploying configured triggers"
-            npx wrangler triggers deploy --env "$1" --name "$2" 2>&1 | hide
-          }
-          deploy_worker=ship
-          if [ "$MIGRATION" = true ]; then
-            deploy_worker=direct_deploy
-          fi
-          "$deploy_worker" staging doctorcre-engine-staging
-          deploy_triggers staging doctorcre-engine-staging
-          "$deploy_worker" "" doctorcre-engine
-          deploy_triggers "" doctorcre-engine
-      - name: Deploy to staging, then production
-        if: steps.settings.outputs.migration == 'false'
-        timeout-minutes: 20
-        env: *deploy_env
-        run: *deploy_script
+      - name: Build and verify App artifact
+        working-directory: app
+        env:
+          DOCTORCRE_SOURCE_COMMIT: ${{ needs.candidate.outputs.source }}
+        run: |
+          npm run build
+          npm run artifact:verify
+      - name: Deploy App staging
+        timeout-minutes: 7
+        id: app_staging
+        working-directory: app
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APP_EXPECTED_VERSION: ${{ steps.app_staging_before.outputs.version }}
+        run: node scripts/release-staging.mjs --source-sha "$SOURCE_SHA"
+      - name: Verify App staging
+        timeout-minutes: 4
+        working-directory: app
+        env:
+          E2E_STAGING_ACCESS_CLIENT_ID: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_ID }}
+          E2E_STAGING_ACCESS_CLIENT_SECRET: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_SECRET }}
+          VERSION: ${{ steps.app_staging.outputs.provider_version_id }}
+        run: |
+          node scripts/verify-app-release.mjs "$APP_STAGING_ORIGIN/app-release" "$SOURCE_SHA" staging "$VERSION" --pages
+          echo "App staging verified at $SOURCE_SHA ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Restore prior App staging version
+        id: restore_staging
+        if: failure() && steps.app_staging.outputs.attempted_version_id != ''
+        working-directory: app
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BEFORE: ${{ steps.app_staging_before.outputs.version }}
+          ATTEMPTED: ${{ steps.app_staging.outputs.attempted_version_id }}
+        run: node scripts/live-app-version.mts restore staging "$BEFORE" "$ATTEMPTED"
+      - name: Verify restored App staging release
+        if: failure() && steps.restore_staging.conclusion == 'success'
+        working-directory: app
+        env:
+          E2E_STAGING_ACCESS_CLIENT_ID: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_ID }}
+          E2E_STAGING_ACCESS_CLIENT_SECRET: ${{ secrets.E2E_STAGING_ACCESS_CLIENT_SECRET }}
+          BEFORE: ${{ steps.app_staging_before.outputs.version }}
+          BEFORE_SOURCE: ${{ steps.app_staging_before.outputs.source }}
+        run: node scripts/verify-app-release.mjs "$APP_STAGING_ORIGIN/app-release" "$BEFORE_SOURCE" staging "$BEFORE"
+
+      - name: Deploy Engine production migrations
+        id: engine_production_migration
+        if: steps.settings.outputs.production == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BEFORE: ${{ steps.engine_before.outputs.production }}
+        run: bash scripts/deploy-engine.sh production true "$BEFORE"
+      - name: Deploy Engine production
+        id: engine_production
+        if: steps.settings.outputs.production == 'false'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BEFORE: ${{ steps.engine_before.outputs.production }}
+        run: bash scripts/deploy-engine.sh production false "$BEFORE"
+      - name: Engine production verified
+        env:
+          VERSION: ${{ steps.engine_production.outputs.version || steps.engine_production_migration.outputs.version }}
+        run: |
+          test -n "$VERSION"
+          echo "Engine production verified at $SOURCE_SHA ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Revalidate checked source before App production
+        id: revalidate
+        env: *candidate_env
+        run: python3 app/scripts/production-candidate.py --authorize --engine-source "$ENGINE_PRODUCTION_BASELINE" --engine-staging-source "$ENGINE_STAGING_BASELINE"
+      - name: Deploy App production
+        timeout-minutes: 7
+        id: app_production
+        working-directory: app
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          APP_EXPECTED_SOURCE: ${{ steps.app_production_before.outputs.source }}
+          APP_EXPECTED_VERSION: ${{ steps.app_production_before.outputs.version }}
+          APP_LEGACY_SOURCE_SHA: ${{ vars.APP_LEGACY_SOURCE_SHA }}
+          APP_LEGACY_VERSION_ID: ${{ vars.APP_LEGACY_VERSION_ID }}
+          PUBLIC_SOURCE: ${{ steps.revalidate.outputs.live_source }}
+          PUBLIC_VERSION: ${{ steps.revalidate.outputs.live_version }}
+        run: |
+          test "$PUBLIC_SOURCE" = "$APP_EXPECTED_SOURCE"
+          test "$PUBLIC_VERSION" = "$APP_EXPECTED_VERSION"
+          node scripts/release-production.mjs
+      - name: Verify App production
+        timeout-minutes: 4
+        working-directory: app
+        env:
+          VERSION: ${{ steps.app_production.outputs.provider_version_id }}
+        run: |
+          node scripts/verify-app-release.mjs "$APP_PRODUCTION_ORIGIN/app-release" "$SOURCE_SHA" production "$VERSION" --pages
+          echo "App production verified at $SOURCE_SHA ($VERSION)" >> "$GITHUB_STEP_SUMMARY"
+      - name: Run production Chromium smoke
+        timeout-minutes: 5
+        working-directory: app
+        env:
+          DOCTORCRE_SMOKE_URL: ${{ env.APP_PRODUCTION_ORIGIN }}
+          E2E_TELEMETRY_DISABLED: "1"
+        run: node node_modules/e2e/dist/cli/bin.js run --config e2e.production.config.ts --target chromium --output .e2e/production-smoke
+      - name: App production was already live
+        if: steps.app_production.outputs.disposition == 'already-live'
+        run: echo 'App production had already published this source.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Both Workers verified ${{ steps.engine_production.outputs.version || steps.engine_production_migration.outputs.version }} ${{ steps.app_production.outputs.provider_version_id }}
+        env:
+          ENGINE_VERSION: ${{ steps.engine_production.outputs.version || steps.engine_production_migration.outputs.version }}
+          APP_VERSION: ${{ steps.app_production.outputs.provider_version_id }}
+        run: |
+          test -n "$ENGINE_VERSION"
+          test -n "$APP_VERSION"
+          echo "Both production Workers verified at $SOURCE_SHA" >> "$GITHUB_STEP_SUMMARY"
+      - name: Restore prior App production version
+        id: restore_production
+        if: failure() && steps.app_production.outputs.attempted_version_id != ''
+        working-directory: app
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          BEFORE: ${{ steps.app_production_before.outputs.version }}
+          ATTEMPTED: ${{ steps.app_production.outputs.attempted_version_id }}
+        run: node scripts/live-app-version.mts restore production "$BEFORE" "$ATTEMPTED"
+      - name: Verify restored App production release
+        if: failure() && steps.restore_production.conclusion == 'success'
+        working-directory: app
+        env:
+          BEFORE: ${{ steps.app_production_before.outputs.version }}
+          BEFORE_SOURCE: ${{ steps.app_production_before.outputs.source }}
+        run: node scripts/verify-app-release.mjs "$APP_PRODUCTION_ORIGIN/app-release" "$BEFORE_SOURCE" production "$BEFORE"
       - name: Open an issue
         if: failure()
         env:
           GH_TOKEN: ${{ github.token }}
+          STAGING_RESTORE: ${{ steps.restore_staging.conclusion }}
+          PRODUCTION_RESTORE: ${{ steps.restore_production.conclusion }}
         run: |
-          title="A deploy failed"
-          if grep -qs '^ROLLBACK FAILED' "$RUNNER_TEMP/deploy.log"; then
-            title="ROLLBACK FAILED: a bad deploy is still live"
+          title='A deploy failed'
+          if grep -qs '^ROLLBACK FAILED' "$RUNNER_TEMP/deploy.log" ||
+             [ "$STAGING_RESTORE" = failure ] || [ "$PRODUCTION_RESTORE" = failure ]; then
+            title='Deploy rollback needs attention'
           fi
           {
-            grep -s '^ROLLBACK FAILED' "$RUNNER_TEMP/deploy.log" && echo
-            echo "The deploy of $GITHUB_SHA failed."
+            echo "The combined deploy of $SOURCE_SHA failed."
             echo
-            echo '```'
-            cat "$RUNNER_TEMP/deploy.log" 2>/dev/null || echo "It stopped before any Worker changed."
-            echo '```'
-            echo
+            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
             if grep -qs 'direct deploy (migration)' "$RUNNER_TEMP/deploy.log"; then
-              echo "Recovery is forward only. Do not revert. Turn the live channel setting off and fix forward."
-              echo
+              echo 'Durable Object migration recovery is forward only. Turn the live channel setting off and fix forward.'
             fi
-            echo "Run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > "$RUNNER_TEMP/issue.md"
           gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file "$RUNNER_TEMP/issue.md"

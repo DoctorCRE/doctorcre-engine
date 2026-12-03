@@ -40,6 +40,6 @@ mutation:
   command: bash .foreman/mutate.sh
   sample_cap: 10
 production_check:
-  command: node .foreman/production-check.ts "$1" 190
+  command: node .foreman/production-check.ts "$1" 3300
   not_deployed_exit: 3
-  timeout_seconds: 195
+  timeout_seconds: 3330

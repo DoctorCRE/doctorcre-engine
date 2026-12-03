@@ -31,8 +31,13 @@ export function providerRelease() {
     throw new Error('publication requires checkout-local locked Wrangler; run npm ci');
   }
   if (!process.env.CLOUDFLARE_API_TOKEN) throw new Error('publication requires CLOUDFLARE_API_TOKEN');
-  const env = { ...credentialFreeEnv(), CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
-    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID, NO_COLOR: '1' };
+  if (!process.env.CLOUDFLARE_ACCOUNT_ID) throw new Error('publication requires CLOUDFLARE_ACCOUNT_ID');
+  const env = {
+    ...credentialFreeEnv(),
+    CLOUDFLARE_API_TOKEN: process.env.CLOUDFLARE_API_TOKEN,
+    CLOUDFLARE_ACCOUNT_ID: process.env.CLOUDFLARE_ACCOUNT_ID,
+    NO_COLOR: '1',
+  };
   return (args, { capture = false, allowFailure = false } = {}) => {
     const result = spawnSync(process.execPath, [entry, ...args], {
       cwd, env, encoding: 'utf8', stdio: capture ? 'pipe' : 'inherit',

@@ -17,7 +17,7 @@ try {
     error: result.error ? 'command could not start' : undefined }));
 } catch (error) {
   const known = ['publication requires checkout-local locked Wrangler; run npm ci',
-    'publication requires CLOUDFLARE_API_TOKEN', 'Cloudflare returned no unique Worker Version ID'];
+    'publication requires CLOUDFLARE_API_TOKEN', 'publication requires CLOUDFLARE_ACCOUNT_ID', 'Cloudflare returned no unique Worker Version ID'];
   process.stdout.write(JSON.stringify({ status: 1,
     error: known.includes(error.message) ? error.message : 'command could not start' }));
 }

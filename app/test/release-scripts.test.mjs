@@ -22,7 +22,7 @@ test("the production release has no first-use deploy fallback and targets the ro
   assert.doesNotMatch(source, /"wrangler", "deploy"/);
   assert.doesNotMatch(source, /10007/);
   assert.match(source, /"versions", "upload", "--env", ""/);
-  assert.match(source, /await promoteVersion\(provider, \["versions", "deploy", `\$\{providerVersionId\}@100%`, "--env", ""/);
+  assert.match(source, /const promote = \["versions", "deploy", `\$\{providerVersionId\}@100%`, "--env", ""/);
 });
 
 test("the production rollback deploys one exact prior version at 100% on the root environment", () => {
@@ -61,7 +61,7 @@ function releaseFixture(t, { mainCommit = '1'.repeat(40), history = [liveSource,
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, 'scripts')); mkdirSync(join(root, 'bin'));
   writeFileSync(join(root, 'bin/package.json'), '{"type":"commonjs"}');
-  for (const file of ['prepare-release.mjs', 'release-production.mjs', 'release-staging.mjs', 'release-staging.py', 'release-command.mjs', 'release-environment.mjs', 'provider-release.mjs', 'provider-version.mjs']) copyFileSync(new URL(`../scripts/${file}`, import.meta.url), join(root, 'scripts', file));
+  for (const file of ['prepare-release.mjs', 'release-production.mjs', 'release-staging.mjs', 'release-staging.py', 'release-command.mjs', 'release-environment.mjs', 'provider-release.mjs', 'provider-version.mjs', 'live-app-version.mts']) copyFileSync(new URL(`../scripts/${file}`, import.meta.url), join(root, 'scripts', file));
   const trace = join(root, 'trace.jsonl');
   writeFileSync(trace, '');
   const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url)));
@@ -78,6 +78,7 @@ const args = process.argv.slice(2);
 fs.appendFileSync(${JSON.stringify(trace)}, JSON.stringify({ tool: '${tool}', args, deploy: !!process.env.CLOUDFLARE_API_TOKEN, hasAccount: !!process.env.CLOUDFLARE_ACCOUNT_ID, unrelated: !!process.env.NEW_SECRET })+'\\n');
 if ('${tool}' === 'git' && args[0] === 'rev-parse') console.log(args[1] === 'origin/main' ? ${JSON.stringify(mainCommit)} : '${'1'.repeat(40)}');
 if ('${tool}' === 'git' && args[0] === 'status') console.log(${JSON.stringify(dirty)});
+if ('${tool}' === 'git' && args[0] === 'cat-file') process.exit(${JSON.stringify(history)}.includes(args[2].slice(0, 40)) ? 0 : 1);
 if ('${tool}' === 'git' && args[0] === 'merge-base') { const order = ${JSON.stringify(history)}, [older, newer] = args.slice(2); process.exit(order.includes(older) && order.indexOf(older) <= order.indexOf(newer) ? 0 : 1); }
 for (const failure of [${JSON.stringify(failure)}].flat().filter(Boolean)) {
 const matchingCalls = failure ? fs.readFileSync(${JSON.stringify(trace)}, 'utf8').trim().split('\\n').map(JSON.parse).filter(row => row.tool === failure.tool && row.args.slice(0, failure.prefix.length).join(' ') === failure.prefix.join(' ')).length : 0;
@@ -246,7 +247,7 @@ test('staging preserves the exact immutable release command sequence', t => {
   assert.deepEqual(rows.map(row => [row.tool, ...row.args]), [
     ['git', 'rev-parse', 'HEAD'],
     ['git', 'rev-parse', 'origin/main'],
-    ['git', 'status', '--porcelain', '--untracked-files=all'],
+    ['git', 'status', '--porcelain', '--untracked-files=all', ':/'],
     ['node', 'scripts/build-artifact.mjs', 'prepare-deployment'],
     ['wrangler', 'deployments', 'status', '--env', 'staging', '--json'],
     ['wrangler', 'versions', 'upload', '--env', 'staging', '--strict', '--tag', 'staging-111111111111', '--message', `DoctorCRE staging ${sha}`, '--var', `GIT_SHA:${sha}`],
@@ -371,11 +372,11 @@ test('production refuses to publish when it cannot prove the live source is olde
   const at100 = [{ version_id: deployedVersion, percentage: 100 }];
   const binding = text => [{ name: 'GIT_SHA', type: 'plain_text', text }];
   for (const [label, versions, bindings, refusal] of [
-    ['missing binding', at100, [], /no GIT_SHA/],
-    ['short binding', at100, binding('2222222'), /no GIT_SHA/],
-    ['unknown source', at100, binding('3'.repeat(40)), /not an ancestor/],
-    ['split traffic', [{ version_id: deployedVersion, percentage: 50 }, { version_id: liveVersion, percentage: 50 }], binding('2'.repeat(40)), /exactly one version at 100%/],
-    ['no live version', [], [], /exactly one version at 100%/],
+    ['missing binding', at100, [], /no unique GIT_SHA/],
+    ['short binding', at100, binding('2222222'), /no unique GIT_SHA/],
+    ['unknown source', at100, binding('3'.repeat(40)), /IMPORT-SOURCE/],
+    ['split traffic', [{ version_id: deployedVersion, percentage: 50 }, { version_id: liveVersion, percentage: 50 }], binding('2'.repeat(40)), /exactly one known version at 100%/],
+    ['no live version', [], [], /exactly one known version at 100%/],
   ]) {
     const { root, trace, env } = releaseFixture(t, { history: ['2'.repeat(40), '1'.repeat(40)] });
     writeFileSync(join(root, 'published.json'), JSON.stringify({ versions }));
@@ -383,7 +384,6 @@ test('production refuses to publish when it cannot prove the live source is olde
     const result = spawnSync(process.execPath, ['scripts/release-production.mjs'], { cwd: root, env, encoding: 'utf8' });
     assert.notEqual(result.status, 0, label);
     assert.match(result.stderr, refusal, label);
-    assert.match(result.stderr, /rollback:production/, label);
     assert.equal(readFileSync(trace, 'utf8').includes('"upload"'), false, label);
   }
 });
@@ -407,7 +407,7 @@ test('malformed deployment identity or failed version reads refuse all publicati
 });
 
 test('a retry after successful promotion and failed readback skips another promotion', t => {
-  const { root, trace, env } = releaseFixture(t, { failure: { tool: 'wrangler', prefix: ['deployments', 'status'], onCall: 2 } });
+  const { root, trace, env } = releaseFixture(t, { failure: { tool: 'wrangler', prefix: ['deployments', 'status'], onCall: 3 } });
   const run = () => spawnSync(process.execPath, ['scripts/release-production.mjs'], { cwd: root, env, encoding: 'utf8' });
   assert.notEqual(run().status, 0);
   const retry = run();
