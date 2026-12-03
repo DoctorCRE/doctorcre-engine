@@ -27,7 +27,11 @@ const placement = (overrides: Partial<PlaybookPlacement> = {}): PlaybookPlacemen
   notes: null,
   ...overrides,
 });
-const keyHandoff = placement();
+const keyHandoff = placement({ phase: "pending" });
+const checklistNext = placement({
+  phase: "pending", position: 2, label: "Example site brief", owner_role: "partner",
+  subtasks: [], coaching: [], resources: [],
+});
 const invoice = placement({ phase: "pending", label: "Example invoice", owner_role: "accounting" });
 
 export function examplePlaybook(
@@ -41,6 +45,7 @@ export function examplePlaybook(
     phases,
     steps: [
       { todo_key: "example_keys", completion_mode: "partner_checked", placements: [keyHandoff] },
+      { todo_key: "example_site_brief", completion_mode: "partner_checked", placements: [checklistNext] },
       { todo_key: "example_invoice", completion_mode: "evidence", placements: [invoice] },
       {
         todo_key: "example_inspection",
@@ -74,7 +79,15 @@ export function examplePlaybook(
           owner: "joe",
           phase,
           workflow: { id: exampleWorkflowId, version: 3 },
+          next_todo_key: phase === "pending" ? (status === "open" ? "example_keys" : "example_site_brief") : null,
           progress: {
+            example_site_brief: {
+              placement: checklistNext,
+              status: "open",
+              finished_on: null,
+              evidence: null,
+              skip_reason: null,
+            },
             example_keys: {
               placement: keyHandoff,
               status,

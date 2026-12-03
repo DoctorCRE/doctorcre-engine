@@ -245,7 +245,7 @@ before(async () => {
 			next.knowledge_topic, next.knowledge_revision_topic, next.knowledge_supersession,
 			next.knowledge_concept_synonym, next.knowledge_concept, next.practice_stage, next.workflow,
 			next.todo, next.playbook_step, next.knowledge_scope cascade;
-		drop function next.valid_playbook_gates(jsonb), next.valid_playbook_proofs(jsonb), next.guard_playbook_gates();
+		drop function next.valid_playbook_gates(jsonb), next.valid_playbook_proofs(jsonb), next.valid_playbook_resources(jsonb), next.guard_playbook_gates();
 		revoke execute on function next.valid_evidence_locators(text[]) from engine;
 		revoke execute on function next.workflow_baseline() from engine_reader;
 		alter table next.client_vertical drop constraint client_vertical_listed_type;

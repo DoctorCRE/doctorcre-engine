@@ -1,6 +1,5 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import { z } from "zod";
 import {
 	type DealPlaybook,
@@ -18,14 +17,11 @@ import {
 } from "../../shared/deal-playbook.ts";
 import { answerNextRead, Refusal, refuse } from "../answer.ts";
 import { type AttachmentEnv, documentDisposition } from "../attachments.ts";
-import {
-	checklistOf,
-	checklistType,
-	type WorkflowPlan,
-} from "../deals/checklist.ts";
+import { activeOpenDeal } from "../deals/attention.ts";
+import { nextChecklistStep } from "../deals/checklist.ts";
 import { selectDealState } from "../deals/next-board.ts";
-import { commissionsOf, currentLeaseOf } from "../deals/plan-read.ts";
-import { ENDED_PHASES } from "../deals/shared.ts";
+import { planChecklist, planFactsOf } from "../deals/plan-read.ts";
+import { boardClosedOn, ENDED_PHASES } from "../deals/shared.ts";
 import { docFileBytes } from "../doc-file-binding.ts";
 import { templateMime } from "../doc-file-templates.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -75,14 +71,15 @@ function warnings(gates: PlaybookGate[], progress: PlaybookDeal["progress"]) {
 }
 
 function baselinePlacement(step: Baseline): PlacementRow {
+	const afterClose = step.todo_key === "check_in_90_day";
 	return {
 		todo_key: step.todo_key,
 		label: step.label,
-		phase: step.phase,
+		phase: afterClose ? "closed" : step.phase,
 		position: step.placement,
 		completion_mode: step.completion_mode,
 		owner_role: "partner",
-		track: "main",
+		track: afterClose ? "after_close" : "main",
 		subtasks: [],
 		coaching: [],
 		resources: [],
@@ -93,8 +90,7 @@ function baselinePlacement(step: Baseline): PlacementRow {
 
 function selectPlacements(
 	db: Transaction<DB>,
-	deal: string | null,
-	land = false,
+	live?: { keys: string[]; land: boolean },
 ) {
 	return db
 		.selectFrom("playbook_step as s")
@@ -123,15 +119,14 @@ function selectPlacements(
 		.select(sql<boolean>`s.track = 'conditional'`.as("conditional"))
 		.where("t.completion_mode", "in", ["evidence", "partner_checked"])
 		.where((eb) =>
-			deal
+			live
 				? eb.or([
-						sql<boolean>`exists (select from workflow_steps_for_deal(${deal}::uuid) live
-					where (live.workflow_id, live.version, live.todo_key) = (s.workflow_id, s.version, s.todo_key))`,
+						...(live.keys.length ? [eb("s.todo_key", "in", live.keys)] : []),
 						eb.and([
 							eb(
 								"s.track",
 								"in",
-								land ? ["after_close", "conditional"] : ["after_close"],
+								live.land ? ["after_close", "conditional"] : ["after_close"],
 							),
 							eb("s.common", "=", true),
 						]),
@@ -142,22 +137,24 @@ function selectPlacements(
 
 async function dealFacts(db: Transaction<DB>, id: string) {
 	return selectDealState(db)
-		.select((eb) => [
-			"d.name",
-			"d.renews_lease_id",
-			"p.phase as phase_from",
-			sql<string>`knowledge_business_day()::text`.as("today"),
-			sql<number>`(select coalesce(max(ch.id), 0)::float8 from change ch
-				where ch.table_name = 'deal' and ch.record = jsonb_build_object('id', d.id))`.as(
-				"seen",
-			),
-			sql<boolean>`d.parking_reason is not null`.as("parked"),
-			jsonObjectFrom(currentLeaseOf(db, eb.ref("d.id"))).as("lease"),
-			jsonArrayFrom(commissionsOf(db, eb.ref("d.id"))).as("commissions"),
-			sql<string | null>`(select id from workflow_for_deal(d.id))`.as(
-				"workflow_id",
-			),
-		])
+		.select((eb) => {
+			const plan = planFactsOf(db, eb.ref("d.id"), eb.ref("d.kind"));
+			return [
+				"d.name",
+				"p.phase as phase_from",
+				plan.today.as("today"),
+				plan.workflow.as("workflow"),
+				plan.lease.as("lease"),
+				plan.commissions.as("commissions"),
+				plan.critical_dates.as("critical_dates"),
+				sql<number>`(select coalesce(max(ch.id), 0)::float8 from change ch
+					where ch.table_name = 'deal' and ch.record = jsonb_build_object('id', d.id))`.as(
+					"seen",
+				),
+				sql<string | null>`(${boardClosedOn})::text`.as("closed_on"),
+				activeOpenDeal.as("can_move"),
+			];
+		})
 		.where("d.id", "=", id)
 		.executeTakeFirst();
 }
@@ -188,16 +185,19 @@ async function readPlaybook(
 		order by ${branch}
 	`.execute(db)
 	).rows;
-	const selected = revisions.find(({ id }) => id === facts?.workflow_id);
+	const selected = revisions.find(({ id }) => id === facts?.workflow?.id);
 	const approved = revisions.filter(
 		(revision): revision is Revision & { version: number } =>
 			revision.version !== null,
 	);
-	const baseline = revisions.some((revision) => revision.baseline)
-		? (await sql<Baseline>`select * from workflow_baseline()`.execute(db)).rows
-		: [];
+	const baseline =
+		facts?.workflow?.state === "approval_pending" ||
+		revisions.some((revision) => revision.baseline)
+			? (await sql<Baseline>`select * from workflow_baseline()`.execute(db))
+					.rows
+			: [];
 	const placements = approved.length
-		? await selectPlacements(db, null)
+		? await selectPlacements(db)
 				.where((eb) =>
 					eb.or(
 						approved.map(({ id, version }) =>
@@ -207,7 +207,7 @@ async function readPlaybook(
 				)
 				.execute()
 		: [];
-	const gates = approved.length
+	let gates = approved.length
 		? (
 				await sql<PlaybookGate>`
 		select g.key, ${branch} as kind, g.target_phase, g.label, g.all_of, g.any_of
@@ -283,6 +283,7 @@ async function readPlaybook(
 	}
 
 	for (const revision of revisions) {
+		if (revision === selected && facts?.workflow?.state !== "current") continue;
 		for (const row of placements.filter((p) => p.workflow_id === revision.id))
 			add(row, revision.kind);
 		if (!revision.baseline) continue;
@@ -297,69 +298,26 @@ async function readPlaybook(
 
 	let deal: PlaybookDeal | null = null;
 	if (facts) {
-		const live = selected?.version
-			? await selectPlacements(db, facts.id, facts.kind === "land")
-					.where("s.workflow_id", "=", selected.id)
-					.where("s.version", "=", selected.version)
+		const workflow =
+			facts.workflow?.state === "current" ? facts.workflow : null;
+		const live = workflow
+			? await selectPlacements(db, {
+					keys: workflow.steps.map(({ todo_key }) => todo_key),
+					land: facts.kind === "land",
+				})
+					.where("s.workflow_id", "=", workflow.id)
+					.where("s.version", "=", workflow.version)
 					.execute()
-			: baseline
-					.filter(
-						(step) =>
-							selected?.baseline &&
-							(step.templates.includes(selected.kind) ||
-								(!step.templates.length && facts.kind === "land")),
-					)
-					.map(baselinePlacement);
-		const progress = await db
-			.selectFrom("deal_todo_progress")
-			.select([
-				"todo_key",
-				"skip_reason",
-				sql<
-					string | null
-				>`(completed_at at time zone 'America/Chicago')::date::text`.as(
-					"finished_on",
-				),
-			])
-			.where("deal_id", "=", facts.id)
-			.execute();
-		const saved = new Map(progress.map((p) => [p.todo_key, p]));
-		const workflow: WorkflowPlan | null = selected
-			? {
-					id: selected.id,
-					selector:
-						selected.kind === "renewal" || selected.kind === "fallback"
-							? selected.kind
-							: "standard",
-					deal_kind:
-						selected.kind === "renewal"
-							? "lease"
-							: selected.kind === "fallback"
-								? "other"
-								: selected.kind,
-					state: "current",
-					version: selected.version ?? 0,
-					steps: live
-						.filter(({ track }) => track !== "after_close")
-						.map((step) => ({
-							...step,
-							skipped: Boolean(saved.get(step.todo_key)?.skip_reason),
-							skip_reason: saved.get(step.todo_key)?.skip_reason ?? null,
-							finished_on: saved.get(step.todo_key)?.finished_on ?? null,
-							settled: false,
-						})),
-				}
-			: null;
-		const checklist = checklistOf({
-			deal: { ...facts, type: checklistType(facts) },
-			lease: facts.lease,
-			commissions: facts.commissions,
-			criticalDates: [],
-			requests: [],
-			today: facts.today,
-			templateCurrent: true,
-			workflow,
-		});
+			: facts.workflow?.state === "approval_pending" && selected
+				? baseline
+						.filter(
+							(step) =>
+								step.templates.includes(selected.kind) ||
+								(!step.templates.length && facts.kind === "land"),
+						)
+						.map(baselinePlacement)
+				: [];
+		const checklist = planChecklist(facts);
 		const items = new Map(
 			checklist.phases.flatMap(({ items }) =>
 				items.map((item) => [item.id, item] as const),
@@ -391,15 +349,32 @@ async function readPlaybook(
 			}),
 		);
 		const phase =
-			facts.outcome === "won" || ENDED_PHASES.includes(facts.phase ?? "")
+			facts.closed_on ||
+			facts.outcome === "won" ||
+			ENDED_PHASES.includes(facts.phase ?? "")
 				? "closed"
 				: (playbookPhases.find(({ id }) => id === facts.phase)?.id ??
 					(facts.phase === null ? "pending" : null));
-		const active =
-			!facts.outcome &&
-			!facts.parked &&
-			!facts.invoiced_on &&
-			!ENDED_PHASES.includes(facts.phase ?? "");
+		const next = facts.can_move
+			? nextChecklistStep(checklist.phases, phase)
+			: null;
+		const nextPlacement = next ? statuses[next.todo]?.placement : undefined;
+		const liveGates = !workflow
+			? []
+			: selected?.version === workflow.version
+				? gates.filter((gate) => gate.kind === kind)
+				: ((
+						await db
+							.selectFrom("knowledge_revision")
+							.select(
+								sql<Omit<PlaybookGate, "kind">[]>`playbook_gates`.as("gates"),
+							)
+							.where("item_id", "=", workflow.id)
+							.where("version", "=", workflow.version)
+							.executeTakeFirst()
+					)?.gates.map((gate) => ({ ...gate, kind })) ?? []);
+		if (!workflow || selected?.version !== workflow.version)
+			gates = [...gates.filter((gate) => gate.kind !== kind), ...liveGates];
 		deal = {
 			id: facts.id,
 			name: facts.name,
@@ -407,11 +382,13 @@ async function readPlaybook(
 			kind,
 			deal_kind: facts.kind,
 			phase,
-			workflow: selected?.version
-				? { id: selected.id, version: selected.version }
-				: null,
+			workflow: workflow && { id: workflow.id, version: workflow.version },
+			next_todo_key:
+				next && nextPlacement && nextPlacement.track !== "after_close"
+					? next.todo
+					: null,
 			progress: statuses,
-			move: active
+			move: facts.can_move
 				? {
 						from: facts.phase_from,
 						seen_change_id: facts.seen,
@@ -419,11 +396,10 @@ async function readPlaybook(
 					}
 				: null,
 			advisories: warnings(
-				gates.filter(
+				liveGates.filter(
 					(gate) =>
-						gate.kind === kind &&
 						(phaseIndex.get(gate.target_phase) ?? 0) >
-							(phaseIndex.get(phase ?? "") ?? -1),
+						(phaseIndex.get(phase ?? "") ?? -1),
 				),
 				statuses,
 			),

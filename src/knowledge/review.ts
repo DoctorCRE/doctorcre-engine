@@ -2,6 +2,11 @@ import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
 import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type {
+	PlaybookGate,
+	PlaybookResource,
+	PlaybookRole,
+} from "../../shared/deal-playbook.ts";
+import type {
 	KnowledgeList,
 	KnowledgeRevisionDetail,
 } from "../../shared/knowledge.ts";
@@ -64,7 +69,11 @@ function reviewFilters(params: URLSearchParams) {
 	return params;
 }
 
-function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
+function reviewRows(
+	db: Transaction<DB>,
+	filter?: URLSearchParams,
+	exact = false,
+) {
 	const value = (field: Filter) => filter?.get(field) ?? null;
 	return db
 		.selectFrom("knowledge_revision as r")
@@ -90,6 +99,13 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 			"r.vendor_party_id",
 			"r.loan_program",
 			"r.gate_on",
+			...(exact
+				? [
+						sql<Omit<PlaybookGate, "kind">[]>`r.playbook_gates`.as(
+							"playbook_gates",
+						),
+					]
+				: []),
 			"approver.slug as approved_by",
 			"r.approved_at",
 			"editor.slug as changed_by",
@@ -157,6 +173,17 @@ function reviewRows(db: Transaction<DB>, filter?: URLSearchParams) {
 						"step.label",
 						"step.common",
 						"step.notes",
+						...(exact
+							? [
+									sql<PlaybookRole>`step.owner_role`.as("owner_role"),
+									sql<
+										"main" | "alongside" | "after_close" | "conditional"
+									>`step.track`.as("track"),
+									sql<string[]>`step.subtasks`.as("subtasks"),
+									sql<string[]>`step.coaching`.as("coaching"),
+									sql<PlaybookResource[]>`step.resources`.as("resources"),
+								]
+							: []),
 					])
 					.whereRef("step.workflow_id", "=", "r.item_id")
 					.whereRef("step.version", "=", "r.version")
@@ -377,7 +404,7 @@ export const knowledgeReview = new Hono<DatabaseEnv & NextSaveEnv>()
 		const invalid = checkFields(new URL(c.req.url).searchParams, []);
 		if (invalid) return refuse(c, invalid);
 		return answerNextRead(c, "read-knowledge", async (db) => {
-			const revision = await reviewRows(db)
+			const revision = await reviewRows(db, undefined, true)
 				.select(
 					sql<number>`(select max(latest.version) from knowledge_revision latest
 					where latest.item_id = r.item_id)`.as("latest_version"),

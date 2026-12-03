@@ -30,9 +30,9 @@ export type PlaybookStatus =
 	| "skipped";
 export type PlaybookResource = {
 	title: string;
-	guidance?: string;
-	href?: string;
-	template_key?: string;
+	guidance?: string | undefined;
+	href?: string | undefined;
+	template_key?: string | undefined;
 };
 export type PlaybookPlacement = {
 	kind: PlaybookKind;
@@ -75,6 +75,7 @@ export type PlaybookDeal = {
 	deal_kind: string | null;
 	phase: PlaybookPhase | null;
 	workflow: { id: string; version: number } | null;
+	next_todo_key: string | null;
 	progress: Record<string, PlaybookProgress>;
 	move: { from: string | null; seen_change_id: number; today: string } | null;
 	advisories: {

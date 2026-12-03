@@ -1,6 +1,25 @@
 begin;
 set local search_path = next, public;
 
+create function valid_playbook_resources(resources jsonb) returns boolean
+language sql immutable
+begin atomic
+	select case when jsonb_typeof(resources) = 'array' then not exists (
+		select from jsonb_array_elements(resources) as resource
+		where jsonb_typeof(resource) <> 'object'
+			or jsonb_typeof(resource -> 'title') is distinct from 'string'
+			or resource ->> 'title' !~ '\S'
+			or (resource ? 'guidance' and jsonb_typeof(resource -> 'guidance') <> 'string')
+			or (resource ? 'template_key' and (jsonb_typeof(resource -> 'template_key') <> 'string'
+				or resource ->> 'template_key' !~ '^[a-z][a-z0-9_]*$'))
+			or (resource ? 'href' and (jsonb_typeof(resource -> 'href') <> 'string'
+				or resource ->> 'href' !~ '^https://[^[:space:]]+$'))
+	) else false end;
+end;
+
+revoke all on function valid_playbook_resources(jsonb) from public;
+grant execute on function valid_playbook_resources(jsonb) to engine;
+
 alter table playbook_step
 	add column owner_role text not null default 'partner'
 		check (owner_role in ('partner', 'client', 'counsel', 'vendor', 'lender', 'accounting')),
@@ -11,13 +30,7 @@ alter table playbook_step
 	add column coaching text[] not null default '{}'
 		check (cardinality(coaching) = 0 or coalesce(array_ndims(coaching), 0) = 1 and valid_evidence_locators(coaching)),
 	add column resources jsonb not null default '[]'
-		check (jsonb_typeof(resources) = 'array' and not jsonb_path_exists(resources, 'strict $[*] ? (
-			@.type() != "object" || !exists(@.title) || @.title.type() != "string"
-			|| !(@.title like_regex "[^[:space:]]")
-			|| (exists(@.guidance) && @.guidance.type() != "string")
-			|| (exists(@.template_key) && !(@.template_key like_regex "^[a-z][a-z0-9_]*$"))
-			|| (exists(@.href) && !(@.href like_regex "^https://[^[:space:]]+$"))
-		)'));
+		check (valid_playbook_resources(resources));
 
 grant insert (owner_role, track, subtasks, coaching, resources) on playbook_step to engine;
 grant update (owner_role, track, subtasks, coaching, resources) on playbook_step to engine;
@@ -26,11 +39,18 @@ grant execute on function workflow_baseline(), workflow_for_deal(uuid) to engine
 
 create function valid_playbook_proofs(proofs jsonb) returns boolean
 language sql immutable
-return jsonb_typeof(proofs) = 'array' and not jsonb_path_exists(proofs, 'strict $[*] ? (
-	@.type() != "object" || !exists(@.label) || @.label.type() != "string"
-	|| !(@.label like_regex "[^[:space:]]") || !exists(@.todo_keys)
-	|| @.todo_keys.type() != "array" || exists(@.todo_keys[*] ? (!(@ like_regex "^[a-z][a-z0-9_]*$") || @.type() != "string"))
-)');
+begin atomic
+	select case when jsonb_typeof(proofs) = 'array' then not exists (
+		select from jsonb_array_elements(proofs) as proof
+		where jsonb_typeof(proof) <> 'object'
+			or jsonb_typeof(proof -> 'label') is distinct from 'string'
+			or proof ->> 'label' !~ '\S'
+			or case when jsonb_typeof(proof -> 'todo_keys') = 'array' then exists (
+				select from jsonb_array_elements(proof -> 'todo_keys') as key
+				where jsonb_typeof(key) <> 'string' or key #>> '{}' !~ '^[a-z][a-z0-9_]*$'
+			) else true end
+	) else false end;
+end;
 
 revoke all on function valid_playbook_proofs(jsonb) from public;
 grant execute on function valid_playbook_proofs(jsonb) to engine;
@@ -43,8 +63,9 @@ begin atomic
 			select from jsonb_array_elements(gates) gate
 			where jsonb_typeof(gate) <> 'object'
 				or coalesce(gate ->> 'key', '') !~ '^[a-z][a-z0-9_]*$'
-				or jsonb_typeof(gate -> 'key') <> 'string'
-				or coalesce(gate ->> 'label', '') !~ '\S' or jsonb_typeof(gate -> 'label') <> 'string'
+				or jsonb_typeof(gate -> 'key') is distinct from 'string'
+				or coalesce(gate ->> 'label', '') !~ '\S' or jsonb_typeof(gate -> 'label') is distinct from 'string'
+				or jsonb_typeof(gate -> 'target_phase') is distinct from 'string'
 				or coalesce(gate ->> 'target_phase', '') not in
 					('research', 'site_selection', 'negotiation', 'legal', 'due_diligence', 'closing', 'closed')
 				or valid_playbook_proofs(gate -> 'all_of') is distinct from true

@@ -1435,17 +1435,45 @@ async function runUndo(eventId) {
 
 function showWorkflowAdvisories(intent, host, stillOpen) {
   if (!host) return;
+  const confirm = host.closest('form')?.querySelector('button[type="submit"]');
   host.hidden = true;
   host.replaceChildren();
+  confirm?.removeAttribute('aria-disabled');
   if (!state.nextDealSaves || !state.client.getDealPlaybook) return;
   const target = COLUMNS.findIndex(({ slug }) => slug === intent.to);
   const current = COLUMNS.findIndex(({ slug }) => slug === intent.from);
   if (target <= current) return;
+  const status = document.createElement('p');
+  status.setAttribute('role', 'status');
+  status.textContent = 'Checking workflow advisories…';
+  const proceed = document.createElement('button');
+  proceed.type = 'button';
+  proceed.className = 'btn';
+  proceed.dataset.continueWithoutAdvisories = '';
+  proceed.textContent = 'Continue without advisories';
+  const clearChoice = () => {
+    confirm?.removeAttribute('aria-disabled');
+    if (document.activeElement === proceed) confirm?.focus();
+  };
+  proceed.addEventListener('click', () => {
+    clearChoice();
+    proceed.remove();
+    status.textContent = 'You can confirm the move without an advisory check.';
+  });
+  confirm?.setAttribute('aria-disabled', 'true');
+  host.replaceChildren(status, proceed);
+  host.hidden = false;
   void state.client.getDealPlaybook(intent.deal).then(({ deal, gates }) => {
-    if (!stillOpen()) return;
-    const warnings = deal?.advisories.filter(({ target_phase }) =>
+    if (!stillOpen() || !status.isConnected) return;
+    if (!deal) throw new Error('Deal workflow is unavailable');
+    const warnings = deal.advisories.filter(({ target_phase }) =>
       COLUMNS.some(({ slug }, index) => slug === target_phase && index <= target));
-    if (!warnings?.length) return;
+    if (!warnings.length) {
+      clearChoice();
+      host.hidden = true;
+      host.replaceChildren();
+      return;
+    }
     const list = document.createElement('ul');
     for (const { gate_key, missing } of warnings) {
       const item = document.createElement('li');
@@ -1453,11 +1481,19 @@ function showWorkflowAdvisories(intent, host, stillOpen) {
       item.textContent = [label, ...missing.map(proof => proof.label)].filter(Boolean).join(' · ');
       list.append(item);
     }
-    const caption = document.createElement('p');
-    caption.textContent = 'Advisory only. You can still move this deal.';
-    host.replaceChildren(caption, list);
-    host.hidden = false;
-  }).catch(() => {});
+    clearChoice();
+    status.textContent = 'Advisory only. You can still move this deal.';
+    host.replaceChildren(status, list);
+  }).catch(() => {
+    if (stillOpen() && status.isConnected && proceed.isConnected)
+      status.textContent = 'Workflow advisories are unavailable.';
+  });
+}
+
+function advisoryChoicePending(host) {
+  const proceed = host?.querySelector('[data-continue-without-advisories]');
+  proceed?.focus();
+  return Boolean(proceed);
 }
 
 function openCompletion(intent) {
@@ -2134,7 +2170,7 @@ async function movePathPhase(ask) {
   const detail = state.panelDetail;
   const intent = detail && moveIntent(detail.deal, ask.dataset.pathMove);
   const submit = ask.querySelector('button[type="submit"]');
-  if (!intent || submit.disabled) return;
+  if (!intent || submit.disabled || advisoryChoicePending(ask.querySelector('[data-path-advisories]'))) return;
   const field = name => ask.elements[name]?.value;
   submit.disabled = true;
   try {
@@ -4235,7 +4271,7 @@ function wire() {
     event.preventDefault();
     const intent = state.intent;
     const confirm = $('completionConfirm');
-    if (!intent || confirm.disabled) return;
+    if (!intent || confirm.disabled || advisoryChoicePending($('completionAdvisories'))) return;
     confirm.disabled = true;
     try {
       const outcome = await runMove(intent, {

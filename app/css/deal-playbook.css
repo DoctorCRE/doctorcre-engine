@@ -120,6 +120,7 @@ body { overflow: hidden; padding-bottom: 0; }
   padding: var(--space-1) var(--space-2);
   margin-block-end: var(--space-1);
 }
+.playbook-step[aria-current=step] { box-shadow: inset 2px 0 var(--fg-quiet); background: var(--surface-2); }
 .playbook-step[aria-pressed=true] { box-shadow: inset 2px 0 var(--hairline-strong); background: var(--surface-3); }
 .playbook-step-copy { display: grid; min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
 .playbook-step-copy > span {

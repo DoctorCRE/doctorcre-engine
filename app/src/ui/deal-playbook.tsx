@@ -5,7 +5,6 @@ import type {
   PlaybookDeal,
   PlaybookPhase,
   PlaybookProof,
-  PlaybookResource,
   PlaybookRole,
 } from "../../../shared/deal-playbook.ts";
 import {
@@ -18,6 +17,7 @@ import {
   roleLabels,
   statusLabels,
 } from "./deal-playbook-model.ts";
+import { PlaybookResourceItem } from "./playbook-resource.tsx";
 
 type TodoAction = "complete" | "reopen" | "skip";
 type Ports = {
@@ -35,10 +35,12 @@ const symbols = { open: "○", evidence: "✓", partner_checked: "✓", skipped:
 function StepButton({
   entry,
   selected,
+  current = false,
   onClick,
 }: {
   entry: BoardStep;
   selected: boolean;
+  current?: boolean;
   onClick: (source: HTMLButtonElement) => void;
 }) {
   return (
@@ -46,6 +48,7 @@ function StepButton({
       type="button"
       className="playbook-step"
       aria-pressed={selected}
+      aria-current={current ? "step" : undefined}
       onClick={(event) => onClick(event.currentTarget)}
     >
       {entry.status && (
@@ -55,33 +58,9 @@ function StepButton({
       )}
       <span className="playbook-step-copy">
         <span>{entry.placement.label}</span>
-        {entry.status && <small>{statusLabels[entry.status]}</small>}
+        {entry.status && <small>{current && "Next step · "}{statusLabels[entry.status]}</small>}
       </span>
     </button>
-  );
-}
-
-function Resource({ resource }: { resource: PlaybookResource }) {
-  const href = resource.template_key
-    ? `/api/engine/knowledge/workflow-playbook/templates/${encodeURIComponent(resource.template_key)}`
-    : resource.href && URL.parse(resource.href)?.protocol === "https:"
-      ? resource.href
-      : null;
-  const link = href && <a href={href}>{resource.template_key ? "Download template" : "Open resource"}</a>;
-  return (
-    <li>
-      {resource.guidance ? (
-        <details>
-          <summary>{resource.title}</summary>
-          <p>{resource.guidance}</p>
-          {link}
-        </details>
-      ) : href ? (
-        <a href={href}>{resource.title}</a>
-      ) : (
-        resource.title
-      )}
-    </li>
   );
 }
 
@@ -183,7 +162,7 @@ function TodoDetails({
           <h3>Templates and tools</h3>
           <ul>
             {placement.resources.map((resource) => (
-              <Resource key={JSON.stringify(resource)} resource={resource} />
+              <PlaybookResourceItem key={JSON.stringify(resource)} resource={resource} />
             ))}
           </ul>
         </section>
@@ -356,7 +335,7 @@ function Playbook({ dealId, ports, canMove }: { dealId: string | null; ports: Po
   useEffect(() => {
     const container = board.current;
     if (!graph?.deal?.phase) return;
-    const current = container?.querySelector<HTMLElement>("[aria-current=step]");
+    const current = container?.querySelector<HTMLElement>(".playbook-lane[aria-current=step]");
     if (container && current)
       container.scrollLeft +=
         current.getBoundingClientRect().left -
@@ -593,6 +572,7 @@ function Playbook({ dealId, ports, canMove }: { dealId: string | null; ports: Po
                         key={item.step.todo_key}
                         entry={item}
                         selected={entry?.step.todo_key === item.step.todo_key}
+                        current={item.status === "open" && deal?.next_todo_key === item.step.todo_key}
                         onClick={(source) => choose({ kind: "step", key: item.step.todo_key }, source)}
                       />
                     ));

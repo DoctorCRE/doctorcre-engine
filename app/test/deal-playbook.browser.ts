@@ -3,6 +3,7 @@ import test, { type TestContext } from "node:test";
 import type { PlaybookStatus } from "../../shared/deal-playbook.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { hasClaudeWriteProof } from "../src/own-claude.ts";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.mjs";
 import { examplePlaybook, exampleWorkflowId, workflowDealId } from "./fixtures/deal-playbook.synthetic.ts";
@@ -34,16 +35,19 @@ async function openApp(t: TestContext, mobile: boolean) {
   const env = {
     APP_ENV: "fixture",
     GIT_SHA: "0".repeat(40),
-    CARR: { fetch: async () => Response.json(session) },
+    PARTNER_SIGN_IN: "engine" as const,
     ENGINE_ROUTING: { get: async () => "on" },
-    ENGINE: {
+    PARTNER_APP: {
       fetch: async (request: Request) => {
         const { pathname } = new URL(request.url);
+        if (pathname === "/auth/session") return Response.json(session);
         if (pathname === playbookPath) return Response.json(examplePlaybook());
         if (pathname === `${dealPath}/workflow-playbook`) return Response.json(examplePlaybook(true, status, phase));
         const action = writesPattern.exec(pathname)?.[1];
         if (request.method === "POST" && (action || pathname === `${dealPath}/changes`)) {
-          assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
+          const headers = new Headers([...request.headers].filter(([name, value]) =>
+            name === "origin" || name === "sec-fetch-site" || value === session.csrf_token));
+          assert.equal(hasClaudeWriteProof(new Request(request.url, { headers }), new URL(request.url)), true);
           const { idempotency_key, ...body } = await request.json();
           assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
           writes.push({ path: pathname, body });
@@ -144,15 +148,20 @@ test("Deal path opens the live board and saves a skip, reopen, completion, and w
   const board = page.getByRole("region", { name: "Workflow phases" });
   await board.getByRole("region", { name: "Prospective Client" }).getByText("Current phase").waitFor();
   await board.getByRole("button", { name: /Example invoice.*Evidence recorded/ }).waitFor();
-  await board.getByRole("button", { name: /Count the example keys.*Open/ }).click();
+  const highlighted = board.locator('button[aria-current="step"]');
+  await highlighted.filter({ hasText: "Count the example keys" }).waitFor();
+  assert.match(await highlighted.innerText(), /Next step/);
+  await highlighted.click();
   const inspector = page.getByRole("complementary", { name: "Count the example keys" });
   await inspector.getByRole("button", { name: "Skip", exact: true }).click();
   await inspector.getByLabel("Reason for skipping").fill("Example pickup moved");
   await inspector.getByRole("button", { name: "Save skip" }).click();
   await inspector.getByText("Example pickup moved").waitFor();
+  await highlighted.filter({ hasText: "Example site brief" }).waitFor();
   await inspector.getByRole("button", { name: "Reopen" }).click();
   await inspector.getByRole("button", { name: "Mark complete" }).click();
   await board.getByRole("button", { name: /Count the example keys.*Partner checked/ }).waitFor();
+  await highlighted.filter({ hasText: "Example site brief" }).waitFor();
   await inspector.getByRole("button", { name: "Reopen" }).click();
   await board.getByRole("button", { name: /Count the example keys.*Open/ }).waitFor();
   assert.deepEqual(

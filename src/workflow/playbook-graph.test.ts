@@ -3,7 +3,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import type { DealPlaybook } from "../../shared/deal-playbook.ts";
+import type { KnowledgeRevisionDetail } from "../../shared/knowledge.ts";
 import { nextPartnerRead } from "../next-connection.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request, readerUrl } = doorTest();
@@ -15,6 +17,8 @@ const purchase = randomUUID();
 const land = randomUUID();
 const phaseMove = randomUUID();
 const clientScoped = randomUUID();
+const importedClosed = randomUUID();
+const cutoverDeal = randomUUID();
 const templatePath = "/api/engine/knowledge/workflow-playbook";
 const dealPath = (deal: string) =>
 	`/api/engine/deals/${deal}/workflow-playbook`;
@@ -22,6 +26,32 @@ const exampleTemplate = new TextEncoder().encode("Example workbook bytes");
 const exampleHash = createHash("sha256").update(exampleTemplate).digest("hex");
 const partner = { user: "joe" };
 let leaseWorkflow: string;
+let baselineTemplate: DealPlaybook;
+let pendingOverlay: DealPlaybook;
+let pendingDetail: Awaited<ReturnType<typeof readDetail>>;
+
+async function readDetail(deal: string) {
+	const response = await request(
+		partner,
+		`/api/engine/deals/${deal}`,
+		{ method: "GET" },
+		{ DEALS_READ_SCHEMA: "next" },
+	);
+	assert.equal(
+		response.status,
+		200,
+		JSON.stringify(await response.clone().json()),
+	);
+	return response.json() as Promise<{
+		closed_on: string | null;
+		phase: string | null;
+		outcome: string | null;
+		invoiced_on: string | null;
+		checklist: {
+			workflow: { id: string; version: number | null; state: string };
+		};
+	}>;
+}
 
 before(async () => {
 	await setup();
@@ -41,9 +71,14 @@ before(async () => {
 			('${purchase}', 'Example orchard purchase', 'purchase', '${joe}'),
 			('${land}', 'Example woodland purchase', 'land', '${joe}'),
 			('${phaseMove}', 'Example pottery lease', 'lease', '${joe}'),
-			('${clientScoped}', 'Example recording studio lease', 'lease', '${joe}');
+			('${clientScoped}', 'Example recording studio lease', 'lease', '${joe}'),
+			('${importedClosed}', 'Example archived studio lease', 'lease', '${joe}'),
+			('${cutoverDeal}', 'Example telescope lease', 'lease', '${joe}');
 		insert into deal_phase_change (deal_id, phase, happened_at)
 			select id, 'pending', now() - interval '1 day' from deal;
+		insert into imported_deal_board (deal_id, phase, phase_at, closed_on)
+			select deal_id, phase, happened_at, '2026-01-03'::date from deal_phase_change
+			where deal_id = '${importedClosed}';
 		insert into todo (key, completion_mode) values ('example_key_handoff', 'partner_checked'),
 			('example_client_call', 'partner_checked'), ('example_deal_note', 'partner_checked');
 		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share)
@@ -57,11 +92,14 @@ before(async () => {
 		set engine.job = '';
 		set engine.user_id = '${joe}';
 	`);
-	leaseWorkflow = (
-		await db.query<{ id: string }>(
-			"select id from workflow where (deal_kind, selector) = ('lease', 'standard')",
-		)
-	).rows[0]!.id;
+	baselineTemplate = await read(templatePath);
+	const {
+		rows: [standardLease],
+	} = await db.query<{ id: string }>(
+		"select id from workflow where (deal_kind, selector) = ('lease', 'standard')",
+	);
+	assert.ok(standardLease);
+	leaseWorkflow = standardLease.id;
 	await db.query(`
 		insert into playbook_step (workflow_id, version, todo_key, phase, position, label, common, notes, owner_role, track, subtasks, coaching, resources)
 		values
@@ -92,6 +130,9 @@ before(async () => {
 			owner_role, track, subtasks, coaching, resources
 		from playbook_step where (workflow_id, version, todo_key) = ('${leaseWorkflow}', 1, 'example_key_handoff');
 	`);
+	pendingDetail = await readDetail(cutoverDeal);
+	pendingOverlay = await read(dealPath(cutoverDeal));
+	await db.query(await readSchema("enforce-workflow-proposal-key.sql"));
 });
 
 after(cleanup);
@@ -117,6 +158,107 @@ async function save(path: string, args: object) {
 		JSON.stringify(await response.clone().json()),
 	);
 }
+
+test("baseline check-in is an after-close follow-up with its original completion mode", () => {
+	const step = baselineTemplate.steps.find(
+		({ todo_key }) => todo_key === "check_in_90_day",
+	);
+	assert.ok(step?.placements.length);
+	assert.equal(step.completion_mode, "partner_checked");
+	for (const { phase, track } of step.placements)
+		assert.deepEqual(
+			{ phase, track },
+			{ phase: "closed", track: "after_close" },
+		);
+});
+
+test("the Deal path and overlay use the same revision before and after workflow cutover", async () => {
+	assert.equal(pendingDetail.checklist.workflow.state, "approval_pending");
+	assert.equal(pendingDetail.checklist.workflow.version, null);
+	assert.equal(pendingOverlay.deal?.workflow, null);
+	assert.equal(pendingOverlay.deal?.progress.example_key_handoff, undefined);
+	assert.equal(
+		pendingOverlay.steps.some(
+			({ todo_key }) => todo_key === "example_key_handoff",
+		),
+		false,
+	);
+	assert.ok(pendingOverlay.deal?.progress.representation);
+	assert.deepEqual(pendingOverlay.deal?.advisories, []);
+	const detail = await readDetail(cutoverDeal);
+	const { deal } = await read(dealPath(cutoverDeal));
+	assert.equal(detail.checklist.workflow.state, "current");
+	assert.deepEqual(deal?.workflow, {
+		id: detail.checklist.workflow.id,
+		version: detail.checklist.workflow.version,
+	});
+	assert.equal(deal?.progress.example_key_handoff?.status, "open");
+	assert.equal(deal?.next_todo_key, "example_key_handoff");
+	assert.equal(deal?.advisories.length, 1);
+});
+
+test("an imported closed deal with an open-looking phase cannot be moved", async () => {
+	const detail = await readDetail(importedClosed);
+	assert.equal(detail.phase, "pending");
+	assert.equal(detail.closed_on, "2026-01-03");
+	assert.equal(detail.outcome, null);
+	assert.equal(detail.invoiced_on, null);
+	const { deal } = await read(dealPath(importedClosed));
+	assert.equal(deal?.phase, "closed");
+	assert.equal(deal?.move, null);
+	assert.equal(deal?.next_todo_key, null);
+});
+
+test("workflow drafts reject malformed proof and resource JSON on write", async () => {
+	const proof = { label: "Example proof", todo_keys: ["example_key_handoff"] };
+	const gate = {
+		key: "example_review",
+		label: "Example gate",
+		target_phase: "research",
+		any_of: [],
+	};
+	for (const badProof of [
+		{ label: "Missing keys" },
+		{ todo_keys: [] },
+		{ label: null, todo_keys: [] },
+		{ label: 1, todo_keys: [] },
+		{ label: "Wrong keys", todo_keys: "example_key_handoff" },
+		{ label: "Wrong key item", todo_keys: [18] },
+		null,
+	]) {
+		await assert.rejects(
+			db.query(
+				"update knowledge_revision set playbook_gates = $1::jsonb where (item_id, version) = ($2, 2)",
+				[
+					JSON.stringify([{ ...gate, all_of: [proof, badProof] }]),
+					leaseWorkflow,
+				],
+			),
+			{ code: "23514", constraint: "knowledge_revision_playbook_gates_check" },
+		);
+	}
+	for (const badResource of [
+		{},
+		{ title: null },
+		{ title: ["Example"] },
+		{ title: " " },
+		null,
+		{ title: "Example link", href: ["https://example.test"] },
+		{ title: "Example key", template_key: true },
+		{ title: "Example guidance", guidance: {} },
+	]) {
+		await assert.rejects(
+			db.query(
+				"update playbook_step set resources = $1::jsonb where (workflow_id, version) = ($2, 2)",
+				[
+					JSON.stringify([{ title: "Example valid resource" }, badResource]),
+					leaseWorkflow,
+				],
+			),
+			{ code: "23514", constraint: "playbook_step_resources_check" },
+		);
+	}
+});
 
 test("the template shows approved placements and the unchanged baseline by deal kind", async () => {
 	const graph = await read(templatePath);
@@ -306,6 +448,32 @@ test("editing a workflow draft carries the playbook details forward", async () =
 		subtasks: ["Count the keys"],
 		gate: "example_draft_gate",
 	});
+	const exact = `/api/engine/knowledge/${leaseWorkflow}/3`;
+	await save(`${exact}/decision`, { decision: "submit" });
+	const review = await request(partner, exact, { method: "GET" });
+	assert.equal(review.status, 200);
+	const { revision } = (await review.json()) as KnowledgeRevisionDetail;
+	assert.equal(revision.status, "proposed");
+	assert.deepEqual(revision.playbook_gates, [
+		{
+			key: "example_draft_gate",
+			target_phase: "research",
+			label: "Draft example gate",
+			all_of: [{ label: "Needs review", todo_keys: [] }],
+			any_of: [],
+		},
+	]);
+	assert.partialDeepStrictEqual(revision.steps, [
+		{
+			todo_key: "example_key_handoff",
+			label: "Example changed step",
+			owner_role: "client",
+			track: "alongside",
+			subtasks: ["Count the keys"],
+			coaching: ["Label the spare"],
+			resources: [{ title: "Key log", guidance: "Use one line per key" }],
+		},
+	]);
 	assert.deepEqual(
 		(await read(templatePath)).gates.map(({ key }) => key),
 		["example_keys"],

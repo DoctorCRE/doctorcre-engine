@@ -1,3 +1,9 @@
+import type {
+	PlaybookGate,
+	PlaybookResource,
+	PlaybookRole,
+} from "./deal-playbook.ts";
+
 export type KnowledgeRevisionKey = { item_id: string; version: number };
 
 export type KnowledgeSource = {
@@ -43,6 +49,7 @@ type KnowledgeRevision = KnowledgeRevisionKey &
 		topics: { topic: string }[];
 		sources: KnowledgeSource[];
 		scopes: (Record<string, string | null | undefined> & { id: string })[];
+		playbook_gates?: Omit<PlaybookGate, "kind">[] | undefined;
 		steps?:
 			| {
 					todo_key: string;
@@ -51,6 +58,16 @@ type KnowledgeRevision = KnowledgeRevisionKey &
 					label: string;
 					common: boolean;
 					notes?: string | null | undefined;
+					owner_role?: PlaybookRole | undefined;
+					track?:
+						| "main"
+						| "alongside"
+						| "after_close"
+						| "conditional"
+						| undefined;
+					subtasks?: string[] | undefined;
+					coaching?: string[] | undefined;
+					resources?: PlaybookResource[] | undefined;
 			  }[]
 			| undefined;
 	};
