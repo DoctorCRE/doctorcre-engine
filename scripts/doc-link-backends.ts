@@ -24,6 +24,7 @@ export type LinkOutcome = (
 			answer: Record<string, unknown>;
 			nativeSessionId?: string;
 	  }
+	| { kind: "invalid_output"; nativeSessionId?: string }
 	| { kind: "failed" | "signed_out" }
 	| { kind: "startup_failed"; reason?: string; parentUnusable?: true }
 	| { kind: "plan_limited"; resetsAt: number | undefined }
@@ -132,6 +133,14 @@ export function readJson(text: string): unknown {
 }
 
 const fields = z.record(z.string(), z.unknown());
+
+function readAnswer(text: string) {
+	const trimmed = text.trim();
+	const fence =
+		/^(`{3,}|~{3,})(?:json)?[ \t]*\r?\n([\s\S]*)\r?\n[ \t]*\1$/i.exec(trimmed);
+	return fields.safeParse(readJson(fence?.[2] ?? trimmed)).data;
+}
+
 type CliResult = { stdout: string; stderr: string } & (
 	| { ok: true }
 	| { ok: false; failure: ProcessFailure }
@@ -567,24 +576,31 @@ function claudeOutcome(
 		completed.is_error === false &&
 		typeof completed.result === "string"
 	) {
-		const answer = fields.safeParse(readJson(completed.result)).data;
+		const answer = readAnswer(completed.result);
+		const persistent = session && session.mode !== "ephemeral";
+		const validSessionId =
+			persistent &&
+			sessionId &&
+			(session.mode !== "fresh" || sessionId === freshId) &&
+			(session.mode !== "resume" || sessionId === session.id) &&
+			(session.mode !== "fork" || sessionId !== session.id)
+				? sessionId
+				: undefined;
 		if (answer) {
-			const persistent = session && session.mode !== "ephemeral";
-			if (
-				persistent &&
-				(!sessionId ||
-					(session.mode === "fresh" && sessionId !== freshId) ||
-					(session.mode === "resume" && sessionId !== session.id) ||
-					(session.mode === "fork" && sessionId === session.id))
-			)
-				return { kind: "failed" };
+			if (persistent && !validSessionId) return { kind: "failed" };
 			return {
 				kind: "answered",
 				answer,
-				...(persistent && sessionId && { nativeSessionId: sessionId }),
+				...(validSessionId && { nativeSessionId: validSessionId }),
 				...(readinessIssue && { readinessIssue }),
 			};
 		}
+		if (chat && !blocker && completed.result.trim())
+			return {
+				kind: "invalid_output",
+				...(validSessionId && { nativeSessionId: validSessionId }),
+				...(readinessIssue && { readinessIssue }),
+			};
 	}
 	if (blocker) return blocker;
 	if (completed?.api_error_status === 401) return { kind: "signed_out" };
@@ -973,7 +989,7 @@ export function codexReset(message: string, nowMs = Date.now()) {
 	return milliseconds / 1_000;
 }
 
-function codexOutcome(result: CliResult): LinkOutcome {
+function codexOutcome(result: CliResult, chat: boolean): LinkOutcome {
 	const { ok, stdout, stderr } = result;
 	let started = false;
 	let completed = false;
@@ -994,13 +1010,12 @@ function codexOutcome(result: CliResult): LinkOutcome {
 			break;
 		}
 	}
-	const answer =
-		completed && ok && finalMessage !== undefined
-			? fields.safeParse(readJson(finalMessage)).data
-			: undefined;
+	const text = completed && ok ? finalMessage : undefined;
+	const answer = text === undefined ? undefined : readAnswer(text);
 	if (answer) return { kind: "answered", answer };
 	if (/required MCP servers failed to initialize/i.test(stderr))
 		return { kind: "startup_failed", reason: docMcpIssue };
+	if (chat && text?.trim()) return { kind: "invalid_output" };
 	return {
 		kind: !ok && !started ? "startup_failed" : "failed",
 		...(!ok && { processFailure: result.failure }),
@@ -1101,6 +1116,7 @@ async function runCodex(binary: string, timeout: number, task: ModelTask) {
 			...(task.signal && { signal: task.signal }),
 			...(task.onProgress && { onLine: codexProgress(task.onProgress) }),
 		}),
+		Boolean(task.chat),
 	);
 	if (task.beforePrompt && outcome.kind === "startup_failed")
 		return {
@@ -1270,17 +1286,19 @@ async function runCodexChat(
 					if (event.method === "turn/completed") {
 						const turn = fields.safeParse(notice.turn).data;
 						if (turn?.id !== turnId) return;
+						const sessionFields = !ephemeral && { nativeSessionId: threadId };
 						const answer =
 							turn.status === "completed" && text !== undefined
-								? fields.safeParse(readJson(text)).data
+								? readAnswer(text)
 								: undefined;
-						outcome = answer
-							? {
-									kind: "answered",
-									answer,
-									...(!ephemeral && { nativeSessionId: threadId }),
-								}
-							: codexTurnFailure(fields.safeParse(turn.error).data?.message);
+						if (answer)
+							outcome = { kind: "answered", answer, ...sessionFields };
+						else if (turn.status === "completed" && text?.trim())
+							outcome = { kind: "invalid_output", ...sessionFields };
+						else
+							outcome = codexTurnFailure(
+								fields.safeParse(turn.error).data?.message,
+							);
 						finish();
 						return;
 					}
