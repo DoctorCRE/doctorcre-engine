@@ -1,0 +1,74 @@
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import unittest
+from uuid import uuid4
+
+import backup
+
+
+@unittest.skipUnless(os.environ.get("NIGHTLY_TEST_PGPORT"), "requires disposable PostgreSQL")
+class BackupTests(unittest.TestCase):
+    def test_encrypted_round_trip_checks_schema_rows_and_rejects_truncation(self):
+        for command in ("age", "age-keygen", "pg_dump", "pg_restore", "psql"):
+            self.assertIsNotNone(shutil.which(command), command)
+        port = os.environ["NIGHTLY_TEST_PGPORT"]
+        source = f"nightly_source_{uuid4().hex}"
+
+        def sql(database, command):
+            return subprocess.run(
+                ["psql", "-XqAt", "-v", "ON_ERROR_STOP=1", "-h", "127.0.0.1",
+                 "-p", port, "-U", "postgres", "-d", database, "-c", command],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+
+        sql("postgres", f'CREATE DATABASE "{source}"')
+        self.addCleanup(sql, "postgres", f'DROP DATABASE "{source}"')
+        sql(source, """
+            CREATE SCHEMA fixture;
+            CREATE TABLE fixture.record (id integer PRIMARY KEY, note text NOT NULL);
+            INSERT INTO fixture.record VALUES (1, 'synthetic example'), (2, 'fixture row');
+        """)
+        with tempfile.TemporaryDirectory(dir=os.environ.get("NIGHTLY_TEST_TMP")) as tmp:
+            root = Path(tmp)
+            identity = root / "identity"
+            subprocess.run(["age-keygen", "-o", identity], capture_output=True, check=True)
+            recipient = subprocess.check_output(["age-keygen", "-y", identity], text=True).strip()
+            artifact = root / "fixture.dump.age"
+            backup.create(artifact, recipient, ["fixture"], {
+                "PGHOST": "127.0.0.1", "PGPORT": port, "PGUSER": "postgres", "PGDATABASE": source,
+            })
+            ciphertext = artifact.read_bytes()
+            self.assertTrue(ciphertext.startswith(b"age-encryption.org/v1"))
+            self.assertNotIn(b"synthetic example", ciphertext)
+            self.assertEqual(artifact.stat().st_mode & 0o777, 0o600)
+            verify = root / "verify.sql"
+            verify.write_text("""
+                SELECT (SELECT array_agg(note ORDER BY id) FROM fixture.record)
+                       = ARRAY['synthetic example', 'fixture row']
+                       AND EXISTS (SELECT FROM pg_constraint
+                                   WHERE conrelid = 'fixture.record'::regclass AND contype = 'p');
+            """)
+            self.assertTrue(backup.verify(artifact, identity, int(port), "postgres", verify))
+            with self.assertRaises(backup.BackupError):
+                backup.create(artifact, recipient, ["fixture"], {})
+            self.assertEqual(artifact.read_bytes(), ciphertext)
+            missing = root / "missing.dump.age"
+            with self.assertRaises(backup.BackupError):
+                backup.create(missing, recipient, ["no_such_schema"], {
+                    "PGHOST": "127.0.0.1", "PGPORT": port, "PGUSER": "postgres", "PGDATABASE": source,
+                })
+            self.assertFalse(missing.exists())
+            verify.write_text("SELECT false;")
+            self.assertFalse(backup.verify(artifact, identity, int(port), "postgres", verify))
+            artifact.write_bytes(ciphertext[:-10])
+            with self.assertRaises(backup.BackupError):
+                backup.verify(artifact, identity, int(port), "postgres", verify)
+            self.assertEqual(sql("postgres",
+                                 "SELECT count(*) FROM pg_database WHERE datname LIKE 'nightly_restore_%'"), "0")
+
+
+if __name__ == "__main__":
+    unittest.main()

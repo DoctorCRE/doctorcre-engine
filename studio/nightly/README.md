@@ -1,0 +1,185 @@
+# Studio nightly jobs
+
+One Studio LaunchAgent runs the retained Engine work at 02:05 Central. A second
+agent checks at :00 and :30. The nightly entry point needs Python 3.11 or later,
+the system curl, and the Studio's jobs Access service token. Backup and restore
+also use PostgreSQL client tools and age. The directory can run on its own.
+
+| Work                  | Engine door                                                        | Actor                                                              |
+| --------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| Checklist reminders   | POST `/jobs/deals/checklist-reminders`                             | `nightly_checklist`                                                |
+| Checklist suggestions | POST `/jobs/deals/workflow-suggestions`                            | `workflow_suggestions`                                             |
+| Deal attention        | POST `/jobs/deals/attention-alerts`                                | `attention_alerts`                                                 |
+| Cadence               | GET `/jobs/cadence`, POST `/jobs/next-steps`                       | `cadence`, with the existing step or subject owner on the new step |
+| Invoice closing       | GET `/jobs/invoice-emails`, POST `/jobs/invoice-emails/{id}/apply` | `lead_stage`, for the owner named by the Engine on apply           |
+
+The Engine handles invoice capture through the mailbox intake actor. This job
+applies only the Engine's eligible targets. Evidence with no target stays
+pending. A database refusal leaves the evidence in the Engine and a marker in
+`invoice-refusals/`. Reconcile those records through the normal invoice review.
+Remove a marker after fixing its cause and approving a retry.
+
+## Private configuration
+
+Set the configuration file mode to `0600`. Use absolute paths and separate
+settings, state, and incident destinations for staging and production. The
+following values are examples. Set `start_on` to the first authorized Central
+nightly date. The watchdog checks the filesystem containing `state_dir`. Set
+`disk_path` if the monitored backup volume is different.
+
+```json
+{
+	"engine": {
+		"origin": "https://engine.example.invalid",
+		"access_id": "fixture-id",
+		"access_secret": "fixture-secret"
+	},
+	"report": {
+		"url": "https://incidents.example.invalid/studio-nightly",
+		"token": "fixture-token"
+	},
+	"state_dir": "/absolute/private/studio-nightly-state",
+	"start_on": "2026-06-20",
+	"cadence": {
+		"lookback_days": 365,
+		"legacy_spawn_keys": [],
+		"rules": [
+			{
+				"id": "fixture-rule",
+				"lane": "client_touch",
+				"subject_type": "client",
+				"trigger": "on_complete",
+				"interval_days": 30,
+				"action_template": "Follow up with {subject}",
+				"status_filter": ["engaged"]
+			}
+		]
+	}
+}
+```
+
+The operator exports the active rules, lookback and prior `cadence-spawn`
+event keys read-only at the rehearsal snapshot, then refreshes them after the
+last old run. Preserve rule IDs. Supported dated rules use the `lease_event`
+lane for leads. The example rule is synthetic. Review unsupported active rows
+with the coordinator before switching. Copy existing invoice refusal markers
+by invoice UUID into the new private `invoice-refusals/` directory. Reconcile
+captured invoices, refused targets, and existing deal/payment closes before
+transferring the writer.
+
+The incident receiver accepts HTTPS POST with a JSON body containing `id`,
+`kind` and the applicable date, exit code, free percentage, or incident to
+resolve. It returns 2xx after durable acceptance and deduplicates on
+`Idempotency-Key`. A configured token uses Bearer authentication. Have the
+operator verify this contract with the retained incident destination. Retries
+use the same key even when the receiver stored the event but its response was
+lost.
+
+Each job logs only aggregate counts and safe errors. HTTP calls have a
+15-second cap, and the scheduler gives the dispatcher 25 minutes. The local
+SQLite file records started and completed dates and spools incidents across
+restarts. The watchdog retries pending deliveries, checks the latest due slot
+after 30 minutes of grace, and reports disk pressure below 10% available.
+Launchd can coalesce runs after a sleeping Mac wakes. After a missed or failed
+slot, check the actual jobs and run the following with the affected Central
+date once the cause is fixed. Jobs use the Engine's current records on recovery.
+
+```sh
+python3 -B studio/nightly/schedule.py retry "$NIGHTLY_CONFIG" --date YYYY-MM-DD
+```
+
+## Studio cutover
+
+1. Put this directory at a stable absolute path. Keep logs and state on a
+   private local volume outside the checkout. In the two plist templates,
+   substitute the absolute Python executable, runtime directory, configuration
+   file, log directory, and executable search path for the bracketed values.
+   XML-escape the substitutions, precreate the log directory, and validate the
+   finished files with `plutil -lint`. Run both agents under the same Studio
+   account in a Central-time macOS session. [Apple launchd property-list reference](https://github.com/apple-oss-distributions/launchd/blob/main/man/launchd.plist.5)
+2. In rehearsal, verify each Engine job identity and its migrations. Compare
+   Engine effects and actors against the old run for the same synthetic data
+   or approved copy. Verify that a second run creates no duplicates.
+   Exercise a failed child and receiver outage, then restore the receiver and
+   verify one incident and its recovery. Rehearse the encrypted restore below.
+3. On the target host, inventory `com.carr.nightly-record-layer`,
+   `com.carr.job-watchdog`, the old lead-stage and invoice writers, and any
+   other schedules that invoke the retained routes.
+   Record their labels, launch commands, last relevant receipts and state
+   paths. Transfer each writer once. Withdraw the moved steps from a mixed
+   old job before enabling their replacements. Keep the old guarded steps
+   that still have active consumers until their owners approve a destination.
+   Confirm the old steps are idle and that their state stops advancing.
+4. Bootstrap the rendered `com.doctorcre.studio-nightly` and
+   `com.doctorcre.studio-watchdog` plists with
+   `launchctl bootstrap "gui/$(id -u)" /absolute/path/to/rendered.plist`.
+   Use `launchctl print "gui/$(id -u)/<label>"` to confirm the commands and paths.
+   Observe an authorized 02:05 run and watchdog tick. Compare counts, written
+   actors and invoice close results, and verify the old launch commands and
+   state paths stay idle throughout that cycle. Record both revisions and the
+   observed results in the cutover evidence. If transfer must stop, first
+   boot out the new writer. Reconcile any completed writes and retain both
+   sets of receipts before the coordinator decides whether to restore the old
+   schedule.
+
+**Needs owner call** for any change or sunset to active availability matching,
+exports, lead-stage advancement, calendar archive or corpus publication.
+Invoice capture and Engine invoice closing have separate owners from lead-stage
+advancement. For any retained old stage job, bring its exact selector, allowed
+transitions, evidence and pending work to the coordinator before proposing a
+replacement. Inventory the remaining mixed-chain steps before disabling their
+old label.
+
+## Encrypted backup and restore
+
+Use a dedicated read-only backup identity with the approved schema privileges
+and a PostgreSQL client at least as new as the server. Set libpq connection
+settings using a private service file and password file. Set
+`BACKUP_AGE_RECIPIENT` to the recovery public key. Keep the recovery identity
+with the restore operator. Pass the complete, approved schema selection.
+`pg_dump` archives those schemas and streams directly into age. A completed
+ciphertext is published at a new path only after both commands succeed.
+[PostgreSQL pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html) ·
+[age manual](https://github.com/FiloSottile/age/blob/main/doc/age.1.ronn)
+
+```sh
+python3 -B studio/nightly/backup.py create "$ARTIFACT" --schema "$BACKUP_SCHEMA"
+python3 -B studio/nightly/backup.py verify "$ARTIFACT" --identity "$RESTORE_IDENTITY" \
+  --port "$DISPOSABLE_PGPORT" --user "$DISPOSABLE_PGUSER" --assertions "$RESTORE_ASSERTIONS"
+```
+
+Verify an approved artifact on an isolated, throwaway local PostgreSQL server.
+Use a private writable artifact directory on a protected volume for the
+temporary decrypted archive. The restore creates and drops a fresh database on
+the supplied loopback port. The assertion file must return one PostgreSQL
+boolean `true` after checking the expected schema objects and row integrity.
+The harness restores without original owners and grants. Validate recovery
+roles, extensions and any other out-of-archive dependencies separately when
+rehearsing the deployment. [PostgreSQL pg_restore](https://www.postgresql.org/docs/18/app-pgrestore.html)
+
+### Cloud backup exit
+
+Before retiring the old system, transfer the old `.github/workflows/backup-nightly.yml`
+coverage to the approved retained backup path with a replacement read-only
+identity. Preserve off-host coverage and retention. If existing coverage makes
+the cloud path redundant, obtain the approved sunset and record its retained
+equivalent. Take an encrypted artifact from the retained path, restore it into
+a disposable database, and record its timestamp, checksum, schema and row
+checks. Capture the old workflow's last run URL and state, including whether it
+ever produced an artifact. Through the protected workflow change, disable or
+remove both the old schedule and the credentialed manual path. Remove the old
+workflow credential and revoke its backup access after checking for other
+authorized users of that identity. Verify both trigger paths are idle or
+unable to use the retired credential. Record the replacement receipt or the
+approved disabled state before Wave 4.
+
+## Local tests
+
+```sh
+PYTHONPATH=studio/nightly python3 -B -m unittest discover -s studio/nightly/tests -v
+```
+
+Set `NIGHTLY_TEST_PGPORT` to the port of a throwaway loopback PostgreSQL server
+with a local `postgres` login to include the age restore round trip. The test
+generates its own disposable identity and fixture, checks a schema constraint
+and row values, and rejects a truncated encrypted artifact.
