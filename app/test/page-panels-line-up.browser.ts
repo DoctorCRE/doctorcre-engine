@@ -237,7 +237,7 @@ test("desktop workspace mounts on drawn pages without generic Today, and legacy 
     assets: await appAssetSnapshot(),
     env: {
       ENGINE_ROUTING: { get: async () => null },
-      CARR: { fetch: async () => Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" }) },
+      PARTNER_APP: { fetch: async () => Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" }) },
     },
   });
   t.after(() => server.close());

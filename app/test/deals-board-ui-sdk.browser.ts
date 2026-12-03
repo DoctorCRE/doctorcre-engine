@@ -78,25 +78,13 @@ async function openBoard(page: Page, theme: "light" | "dark", { timelineEnabled 
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     ENGINE_ROUTING: { get: async () => (timelineEnabled ? "on" : "off") },
-    CARR: {
-      fetch: async (request: Request) => {
-        if (new URL(request.url).pathname === "/mcp") {
-          const payload: unknown = await request.json();
-          const id = typeof payload === "object" && payload !== null && "id" in payload ? payload.id : 1;
-          return Response.json({
-            jsonrpc: "2.0",
-            id,
-            result: { content: [{ type: "text", text: JSON.stringify(boardPayload) }] },
-          });
-        }
-        return Response.json(session);
+    PARTNER_APP: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
+        if (path.endsWith("/prospects")) return Response.json({ count: 0, prospects: [] });
+        return Response.json(boardPayload);
       },
-    },
-    ENGINE: {
-      fetch: async (request: Request) =>
-        new URL(request.url).pathname.endsWith("/prospects")
-          ? Response.json({ count: 0, prospects: [] })
-          : Response.json(boardPayload),
     },
   };
   const server = await startWorkerFixture({ assets: await appAssetSnapshot(), env });

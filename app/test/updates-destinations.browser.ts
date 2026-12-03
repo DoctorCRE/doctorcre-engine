@@ -76,7 +76,11 @@ const assets = await appAssetSnapshot();
 const server = await startWorkerFixture({
   routes: assets,
   demo: true,
-  env: { APP_ENV: "fixture", CARR: { fetch: async () => new Response(null) } },
+  env: {
+    APP_ENV: "fixture",
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+    PARTNER_APP: { fetch: async () => new Response(null) },
+  },
 });
 test.after(() => server.close());
 
