@@ -36,13 +36,12 @@ test('recordings use pinned registered producer and exact production parser',asy
   const parse = vm.runInNewContext(parser.code);
   const producer = await transform('const tools={'+pinned[0]+'}; tools["ideal-client-profile"].handler;',{loader:'ts'});
   const handler = vm.runInNewContext(producer.code,{marketFilters:{}});
-  const contract = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/mcp_read_contracts/ideal-client-profile.json',import.meta.url)));
   const recordingBytes = await readFile(new URL('recordings.json',fixture));
   assert.equal(sha(recordingBytes),provenance.recordings_sha256);
   const data = JSON.parse(recordingBytes);
   for (const payload of Object.values(data)) {
-    assert.equal(payload.schema_version,contract.schema_version); assert.equal(payload.coverage,contract.coverage);
-    assert.ok(payload.profiles.length <= contract.limit);
+    assert.equal(payload.schema_version,'ideal-client-profile.v1'); assert.equal(payload.coverage,'recorded_closed_won_only');
+    assert.ok(payload.profiles.length <= 1000);
     parse(payload);
     const rows = payload.profiles.map(({hypothesis,...row})=>row);
     const observed = await handler({query:async()=>({rows})},null,{});

@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
-import { readFile } from 'node:fs/promises';
 const compiled = await build({entryPoints:['src/ui/answer-block-model.ts'],bundle:true,write:false,format:'esm',platform:'node'});
 const {parseAnswerBlocks, tableRows} = await import(`data:text/javascript;base64,${Buffer.from(compiled.outputFiles[0].contents).toString('base64')}`);
 const source = {record_id:'11111111-1111-4111-8111-111111111111'};
@@ -26,7 +25,7 @@ test('bounded maximum payload and invalid dates',()=>{
  assert.equal(parseAnswerBlocks([{...table,columns:[{key:'date',label:'Date',type:'date'}],rows:[{date:{value:'2026-02-30'}}]}]).kind,'invalid');
  assert.equal(parseAnswerBlocks([{...table,rows:[{name:{value:'x'.repeat(2001)},rent:{value:0,source}}]}]).kind,'invalid');
 });
-test('eight blocks, boolean/date cells, versioned facts and payload byte ceiling',async()=>{
+test('eight blocks, boolean/date cells, versioned facts and payload byte ceiling',()=>{
  assert.equal(parseAnswerBlocks(Array.from({length:8},(_,i)=>({...table,id:`table${i}`}))).kind,'valid');
  const typed={type:'table.v1',id:'typed',columns:[{key:'day',label:'Day',type:'date'},{key:'flag',label:'Flag',type:'boolean'},{key:'rate',label:'Rate',type:'number'}],rows:[{day:{value:'2026-11-03'},flag:{value:false},rate:{value:0,source:{fact_id:source.record_id,version:2}}}]};
  assert.equal(parseAnswerBlocks([typed]).kind,'valid');
@@ -34,6 +33,4 @@ test('eight blocks, boolean/date cells, versioned facts and payload byte ceiling
  assert.equal(parseAnswerBlocks([{...typed,rows:[{...typed.rows[0],rate:{value:0,source:{fact_id:source.record_id,version:0}}}]}]).kind,'invalid');
  const large={...table,rows:Array.from({length:200},()=>({name:{value:'a'.repeat(2000)},rent:{value:1,source}}))};
  assert.equal(parseAnswerBlocks([large]).kind,'invalid');
- const schema=JSON.parse(await readFile('contracts/carr-interface.v1/answer_blocks.json','utf8'));
- assert.equal(schema.maxItems,8);
 });

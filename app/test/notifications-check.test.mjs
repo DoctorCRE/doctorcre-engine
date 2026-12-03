@@ -23,14 +23,12 @@ import {
 } from "../js/notifications-model.js";
 import { classifyCommandOutcome } from "../js/command-feedback.mjs";
 import { createFixtureClient } from "../js/fixture-client.js";
-import { carrInterface } from "./carr-contract.mjs";
 
 const root = new URL("..", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 const html = await read("notifications.html");
 
 const routes = (await import("../js/routes.js")).routeContract;
-const contract = carrInterface;
 
 const fixture = async (options = {}) => {
   const seed = await read("data/board-seed.json");
@@ -315,11 +313,8 @@ test("clause 9: each of the eight UX20 states renders its own evidence", async (
 
 /* ----------------------------------------------------------------- clause 10 */
 
-test("clause 10: the route and the four verbs are in the contracts", () => {
+test("the notifications model and App agree on routes", () => {
   assert.equal(routes.routes["/updates"], "notifications.html");
-  for (const verb of ["notification-feed", "acknowledge-notification", "read-notification-preferences", "set-notification-preference"]) {
-    assert.ok(contract.mcp_operations.includes(verb), `${verb} is not pinned`);
-  }
   // The model's route list is served to a browser with no build step, so it is
   // a COPY of the contract. This is what stops the copy drifting from it.
   assert.deepEqual([...APP_ROUTE_PATHS], Object.keys(routes.routes), "the model's route list has drifted from the contract");
@@ -650,15 +645,8 @@ test("B12-8 both validators accept the synthetic contract examples, field for fi
 
 /* ------------------------------------------------------------- behaviour 9 */
 
-test("B12-9 the current contract still pins both preference verbs", async () => {
-  for (const verb of ["read-notification-preferences", "set-notification-preference"]) {
-    assert.ok(contract.mcp_operations.includes(verb), `${verb} is not pinned`);
-  }
-
+test("notification preferences keep one operation key", async () => {
   assert.equal(routes.routes["/updates"], "notifications.html");
-
-  // The repository check pins both verbs, and the shared client interface
-  // carries both methods — so a client that implements one of them fails.
 
   // One operation key for the whole form: two saves are the same operation.
   assert.equal(PREFERENCE_OPERATION_KEY, "notifications:preference");

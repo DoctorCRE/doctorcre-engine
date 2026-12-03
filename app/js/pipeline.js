@@ -3120,7 +3120,9 @@ async function readPanel(id) {
   const seq = ++panelReadSequence;
   try {
     const detail = await readDealDetail(state.client, id);
-    if (state.panelDeal !== id || seq !== panelReadSequence || panelRead?.again) return false;
+    if (state.panelDeal !== id || seq !== panelReadSequence) return false;
+    // Let the opening snapshot paint while its queued refresh is pending.
+    if (state.panelDetail && panelRead?.again) return false;
     const wasEngineDetail = isEngineDealDetail(state.panelDetail);
     const savesChanged = state.panelDetail?.next_deal_saves !== detail.next_deal_saves;
     state.panelDetail = detail;

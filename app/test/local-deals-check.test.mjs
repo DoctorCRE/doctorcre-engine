@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { localDeals } from '../js/deal-review-model.js';
 import { autoHtml, automaticPhaseReceipt, renderEndedDealList, renderPhaseReceipt } from '../js/deal-items.js';
 import { urgencyOrder, automaticMove, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
-import { carrInterface } from "./carr-contract.mjs";
 
 const base={id:'demo-1',name:'Demo One',phase:'Research',owner:'joe',next_step:'Confirm tour',last_touch:'2026-10-01',last_review_at:'2026-10-01T16:00:00Z'};
 const now=Date.parse('2026-10-01T17:00:00Z');
@@ -30,14 +29,6 @@ test('notes summarize but retain original entry, including hostile text as data'
  assert.equal(PHASE_TRIGGERS.closing,'Due-diligence deadline passed');
 });
 
-
-test('W4 read binds the runtime producer revision and versioned phase/parking fields', async () => {
- const {readFile} = await import('node:fs/promises');
- const contract = carrInterface.mcp_read_contracts['deal-room-board'];
- assert.equal(contract.producer.source_commit,carrInterface.producer.source_commit);
- assert.equal(contract.response.schema_version,'local-deals-board.v2');
- for(const key of ['operating_state','parking_note','phase_change','invoiced_on','phase_started_on','vendors','short_name','items','client_portal_url','prospect_engagement_status','client_version']) assert.ok(contract.response.deal_keys.includes(key));
-});
 
 test('open local deals omit closed phases, terminal outcomes and invoices, including parked closures', () => {
  const rows=[base,{...base,id:'closed',phase:'Closed'},{...base,id:'closed-slug',phase:'closed',operating_state:'parked'},{...base,id:'won',outcome:'won'},{...base,id:'paused',outcome:'paused'},{...base,id:'invoiced',invoiced_on:'2026-10-01'}];

@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { cloneCommittedApp } from './committed-app-fixture.ts';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { copyFile, mkdir, readFile, rename, rm, writeFile, symlink } from "node:fs/promises";
+import { copyFile, mkdir, readFile, rm, writeFile, symlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
@@ -31,6 +32,9 @@ test("the static artifact rebuild is byte-for-byte reproducible", async (t) => {
   const b = await buildArtifact({ root: ROOT, outDir: second, commit: COMMIT });
   assert.equal(a.archiveSha256, b.archiveSha256);
   assert.deepEqual(a.archive, b.archive);
+  assert.deepEqual(Object.keys(a.manifest).sort(), [
+    "entrypoint", "files", "repository", "route_contract", "schema", "source_commit",
+  ]);
   assert.equal(a.manifest.files.some((file) => file.path === "js/board-focus.mjs"), true);
   assert.equal(a.manifest.files.some((file) => file.path.startsWith("test/")), false);
   assert.equal(a.manifest.files.some((file) => file.path === "data/board-seed.json"), true);
@@ -74,6 +78,10 @@ test("every contracted page is present in the deployment and archive", async (t)
   const outDir = await temporaryDirectory("doctorcre-route-artifact-", t);
   const built = await buildArtifact({ root: ROOT, outDir, commit: COMMIT });
   const verified = await verifyArtifact(built.archive, built.archiveSha256);
+  assert.deepEqual(verified.manifest.route_contract, {
+    path: "js/routes.js", schema: routes.schema, version: routes.version,
+    sha256: createHash("sha256").update(await readFile(join(ROOT, "js/routes.js"))).digest("hex"),
+  });
   for (const path of new Set(Object.values(routes.routes))) {
     assert.ok(verified.manifest.files.some(file => file.path === path), `missing deployed route: ${path}`);
     const source = await readFile(join(ROOT, path));
@@ -87,8 +95,8 @@ async function committedFixture(t) {
   const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
   await symlink(join(ROOT, 'node_modules'), join(root, 'node_modules'), 'dir');
   // Exercise the code under test, including edits not yet committed by the maker.
-  for (const path of ["scripts/artifact.mjs", "scripts/carr-interface.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json"]) { await mkdir(dirname(join(root, path)), { recursive: true }); await copyFile(join(ROOT, path), join(root, path)); }
-  git(["add", "scripts/artifact.mjs", "scripts/carr-interface.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json"]);
+  for (const path of ["scripts/artifact.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json"]) { await mkdir(dirname(join(root, path)), { recursive: true }); await copyFile(join(ROOT, path), join(root, path)); }
+  git(["add", "scripts/artifact.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json"]);
   git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--allow-empty", "-m", "Synthetic verifier fixture"]);
   const commit = git(["rev-parse", "HEAD"]);
   const outDir = join(root, "dist");
@@ -108,32 +116,6 @@ test("a retired UI bundle left by a previous build stays out of the verified art
   await buildArtifact({ root, outDir, commit });
   await runCli(root, ["verify"]);
   await assert.rejects(readFile(join(outDir, "site", retiredBundle)), { code: "ENOENT" });
-});
-
-test("one contract path declaration drives both assembly and committed-source verification", async (t) => {
-  const root = cloneCommittedApp(ROOT, temporaryDirectory("doctorcre-contract-membership-", t));
-  const git = (args) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: "pipe" }).trim();
-  await symlink(join(ROOT, 'node_modules'), join(root, 'node_modules'), 'dir');
-  for (const path of ["scripts/artifact.mjs", "scripts/carr-interface.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json"]) { await mkdir(dirname(join(root, path)), { recursive: true }); await copyFile(join(ROOT, path), join(root, path)); }
-  const contracts = [
-    ["carr_interface", "contracts/carr-interface.v1", "contracts/synthetic-interface.v1"],
-  ];
-  let source = await readFile(join(root, "scripts/carr-interface.mjs"), "utf8");
-  for (const [, oldPath, newPath] of contracts) {
-    await rename(join(root, oldPath), join(root, newPath));
-    // A contract-set change must require editing only its single declaration.
-    source = source.replace(`"${oldPath}"`, `"${newPath}"`);
-  }
-  await writeFile(join(root, "scripts/carr-interface.mjs"), source);
-  git(["add", "scripts/artifact.mjs", "scripts/carr-interface.mjs", "scripts/build-artifact.mjs", "scripts/ui-bundle.mjs", "src/ui/index.tsx", "src/ui/node-host.tsx", "js/navigation.js", "js/app-shell.js", "js/routes.js", "package.json", "package-lock.json", ...contracts.flatMap(([, oldPath, newPath]) => [oldPath, newPath])]);
-  git(["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "-m", "Synthetic relocated contracts"]);
-  for (const command of ["build", "verify"]) {
-    execFileSync(process.execPath, ["scripts/build-artifact.mjs", command], {
-      cwd: root, env: { ...process.env, DOCTORCRE_SOURCE_COMMIT: "" }, stdio: "pipe",
-    });
-  }
-  const manifest = JSON.parse(await readFile(join(root, "dist", "doctorcre-app.manifest.json")));
-  for (const [key, , path] of contracts) assert.equal(manifest[key].path, path);
 });
 
 test("publication stops when source bytes change after the build", async (t) => {
@@ -167,9 +149,9 @@ test("a valid-looking source SHA cannot substitute for HEAD", async (t) => {
   await assert.rejects(runCli(root, ["verify"]), /source commit mismatch/);
 });
 
-test("changed contract source bytes are rejected even when payload bytes are unchanged", async (t) => {
+test("changed route contract source is refused after the build", async (t) => {
   const { root } = await committedFixture(t);
-  const path = join(root, "contracts/carr-interface.v1/version.json");
+  const path = join(root, "js/routes.js");
   await writeFile(path, `${await readFile(path, "utf8")}\n`);
   await assert.rejects(runCli(root, ["verify"]), /source input mismatch/);
 });
@@ -260,7 +242,7 @@ test('Home remains in the artifact while retired Work pages are gone', async (t)
   assert.equal(routeContract.redirects['/business'], '/');
   for (const path of ['/doc-chats/work', '/tasks', '/work']) assert.ok(isRetiredPage(path), path);
   const paths = built.manifest.files.map(file => file.path);
-  for (const path of ['review-workflows.html', 'js/workspace-command-center.js', 'business-workspace.html', 'js/business-workspace.js', 'js/business-workspace-model.js', 'tasks.html', 'js/task-records.js', 'js/task-records-model.js', 'js/local-drafts.mjs']) {
+  for (const path of ['review-workflows.html', 'js/workspace-command-center.js', 'js/workspace-command-center-model.js', 'business-workspace.html', 'js/business-workspace.js', 'js/business-workspace-model.js', 'tasks.html', 'js/task-records.js', 'js/task-records-model.js', 'js/local-drafts.mjs']) {
     assert.equal(paths.includes(path), false, `${path} is retired`);
   }
   for (const path of ['workspace.html', 'review-workflows-moved.html', 'js/visual-system.js', 'js/command-feedback.mjs', 'css/business-workspace.css']) {

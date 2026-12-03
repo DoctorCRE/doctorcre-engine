@@ -29,14 +29,12 @@ import {
 import { APP_ROUTE_PATHS } from "../js/notifications-model.js";
 import { classifyCommandOutcome, settleCommand } from "../js/command-feedback.mjs";
 import { createFixtureClient } from "../js/fixture-client.js";
-import { carrInterface } from "./carr-contract.mjs";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 
 const root = new URL("..", import.meta.url);
 const read = (file) => readFile(new URL(file, root), "utf8");
 
 const routes = (await import("../js/routes.js")).routeContract;
-const contract = carrInterface;
 
 const fixture = async (options = {}) => {
   const seed = await read("data/board-seed.json");
@@ -382,14 +380,8 @@ test("clause 9: paging is honest, a late read is ignored, and the route round-tr
 
 /* ----------------------------------------------------------------- clause 10 */
 
-test("clause 10: the route and the five verbs are in the contracts", () => {
+test("the conversation model and App agree on routes", () => {
   assert.equal(routes.routes["/doc-chats"], "conversations.html");
-  for (const verb of ["read-doc-conversation", "list-doc-conversations", "create-doc-conversation", "rename-doc-conversation", "share-doc-conversation"]) {
-    assert.ok(contract.mcp_operations.includes(verb), `${verb} is not pinned`);
-  }
-  // The turn verb is authorityOnly and the app holds no authority binding, so
-  // pinning it would be a false contract.
-  assert.equal(contract.mcp_operations.includes("add-doc-conversation-turn"), false);
   assert.deepEqual([...APP_ROUTE_PATHS], Object.keys(routes.routes), "the model's route list has drifted from the contract");
 });
 

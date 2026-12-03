@@ -19,6 +19,4 @@ The visible transitions are in [the statechart](../verification/interactive-answ
 
 Throughput checkpoint: contract and chart first; parser and UI have one owner because turn lifecycle couples them; no fan-out or shared mutable writes; one reader PR is the smallest verifiable unit. The quick-switcher PR holds bundle registration, so this branch is built and pushed while its PR waits.
 
-The pinned schema is copied byte-for-byte from DoctorCRE/carr-system at da7e942d8517bca780bb5591b946d289ae11c0c3, the existing producer pin, which includes PR 2804 (3eee0e7c6eaf89d15dcf3e0db56a314b62176b19). This avoids regressing newer contract entries to an older producer revision. The interface directory is composed by scripts/carr-interface.mjs.
-
 The source pattern supplied by the planning report is pingdotgg/t3code apps/web/src/components/chat/HtmlRenderFrame.tsx at 86b7dc6bfa12123abef683811c852ec320537690. The desired stable inline result is implemented with sourced blocks, not arbitrary HTML. That upstream implementation was not fetched by this builder.

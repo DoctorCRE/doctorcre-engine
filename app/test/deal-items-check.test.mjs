@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { renderDealAlert, renderDealItemDetail, renderDealSummary, renderDealItems, stepText } from '../js/deal-items.js';
-import { carrInterface } from "./carr-contract.mjs";
 
 const deal = { id: 'synthetic-deal', short_name: "Dr. Demo's Sample Deal", next_step: 'A legacy paragraph that must not appear.',
   items: [
@@ -47,11 +47,9 @@ test('the item sheet keeps the overdue date visible as a due chip', () => {
 });
 
 
-test('the instruction input accepts only the length supported by the record verb', async () => {
-  const { readFile } = await import('node:fs/promises');
-  const contract = carrInterface;
+test('the instruction input caps the text at 240 characters', () => {
   const doc = new JSDOM(renderDealItemDetail(deal.items[0])).window.document;
-  assert.equal(doc.querySelector('textarea').maxLength, contract.mcp_write_contracts['instruct-deal-item'].inputSchema.properties.text.maxLength);
+  assert.equal(doc.querySelector('textarea').maxLength, 240);
 });
 
 test('an empty structured item list states the gap without restoring legacy prose', () => {
@@ -70,7 +68,6 @@ test('an overdue alert states how many days it is overdue', () => {
 test('board summaries use the real fixture and live adapters for detail-only actions and recorded steps', async () => {
   const { createFixtureClient } = await import('../js/fixture-client.js');
   const { createLiveClient } = await import('../js/live-client.js');
-  const { readFile } = await import('node:fs/promises');
   const seed = JSON.parse(await readFile(new URL('../data/board-seed.json', import.meta.url), 'utf8'));
   Object.assign(seed.deals[0], { next_step: '', next_date: null, email_actions: [
     { id: 'later', status: 'open', owner: 'joe', description: 'Call the lender', due_on: '2026-10-30' },
@@ -111,7 +108,6 @@ test('board summaries use the real fixture and live adapters for detail-only act
 
 test('field audit writes preserve the recorded Last step', async () => {
   const { createFixtureClient } = await import('../js/fixture-client.js');
-  const { readFile } = await import('node:fs/promises');
   const seed = JSON.parse(await readFile(new URL('../data/board-seed.json', import.meta.url), 'utf8'));
   seed.history = { d14: [{ id: 'recorded-note', actor: 'joe', summary: 'Met the client', recorded_at: '2026-10-22T10:00:00Z' }] };
   const fixture = await createFixtureClient({ seedUrl: `data:application/json;base64,${Buffer.from(JSON.stringify(seed)).toString('base64')}`, docContext: false });

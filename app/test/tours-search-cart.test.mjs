@@ -3,25 +3,15 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { openDom } from "./jsdom-harness.mjs";
-import { carrInterface } from "./carr-contract.mjs";
 
 const script = await buildToursAppScript();
 const html = await readFile(new URL("../tours/route-editor.html", import.meta.url), "utf8");
-const contract = carrInterface;
 const tourId = "11111111-1111-4111-8111-111111111111";
 const propertyId = "22222222-2222-4222-8222-222222222222";
 const versionId = "33333333-3333-4333-8333-333333333333";
 const property = { property_id: propertyId, name: "Medical Plaza", address: "101 Example Way", county: "Escambia", state: "FL",
   availability: "unknown", source_label: "CARR reviewed property register", rights_status: "unknown", coordinate_precision: "unknown",
   fact_as_of: "2026-09-01T00:00:00Z", entrance_verified: true, caveat: "Reviewed register entry." };
-
-test("Tour search and cart are bound to the merged CARR producer revision", () => {
-
-  for (const operation of ["search-tour-properties", "read-tour-selection-cart", "append-tour-selection-cart-version"])
-    assert.ok(contract.mcp_operations.includes(operation), `${operation} is missing from the interface`);
-  for (const path of ["/api/tours/properties/search", "/api/tours/selection-cart"])
-    assert.ok(contract.http_surfaces.includes(path), `${path} is missing from the interface`);
-});
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 async function settle() { for (let i = 0; i < 8; i += 1) await tick(); }

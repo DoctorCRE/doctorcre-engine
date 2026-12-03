@@ -2,13 +2,10 @@ import test, { before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, mkdir } from 'node:fs/promises';
-import Ajv from 'ajv/dist/2020.js';
 import { contrastRatio } from '../js/visual-system.js';
 import { chromium, animationsSettled } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 const callMarkup = await readFile(new URL('../calls.html', import.meta.url), 'utf8');
-const readContract = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/read-call-outcomes.v1.json', import.meta.url)));
-const validRead = new Ajv({ strict: false, validateFormats: false }).compile(readContract);
 let browser, server;
 const id = '10000000-0000-0000-0000-000000000001';
 before(async () => { server = await fixtureServer(); browser = await chromium.launch(); });
@@ -41,7 +38,6 @@ async function open(t, options = {}) {
     if (name === 'undo-call-change') { state.undone = true; state.writes.push({ name, args }); payload = { ok: true }; }
     if (name === 'read-call-outcomes') {
       payload = { schema_version: 'call-outcomes.v1', send: false, ...payload };
-      assert.equal(validRead(payload), true, JSON.stringify(validRead.errors));
     }
     return r.fulfill({ json: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
   });
@@ -185,7 +181,6 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) for (con
     let payload = name === 'read-call-outcomes' ? { calls: reviewed ? [] : [{ session_id: id, recorder: 'joe', started_at: '2026-10-30T15:00:00Z', source_version: '0123456789abcdef0123456789abcdef', call_date: '2026-10-30', applied: [], open_cards: pending ? [{ candidate_id: 'action-1', resolver: 'resolve-post-call-candidate', kind: 'action', deal_id: null, deal_name: 'Synthetic Clinic', payload: { action: 'Send revised proposal', assignee: 'joe', due_on: '2026-10-05' }, evidence_quote: 'Send it next week.' }] : [] }] } : { ok: true };
     if (name === 'read-call-outcomes') {
       payload = { schema_version: 'call-outcomes.v1', send: false, ...payload };
-      assert.equal(validRead(payload), true, JSON.stringify(validRead.errors));
     }
     return r.fulfill({ json: { jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
   });

@@ -9,15 +9,14 @@ import { CHROMIUM_SAFETY_ARGS } from './chromium-safety-args.mjs';
 
 export async function recordings() {
   const data = JSON.parse(await readFile(new URL('../test/fixtures/historical-win-readable-labels/recordings.json', import.meta.url)));
-  const contract = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/mcp_read_contracts/ideal-client-profile.json', import.meta.url)));
   for (const payload of Object.values(data)) {
-    assert.equal(payload.schema_version, contract.schema_version);
-    assert.equal(payload.coverage, contract.coverage);
+    assert.equal(payload.schema_version, 'ideal-client-profile.v1');
+    assert.equal(payload.coverage, 'recorded_closed_won_only');
     assert.ok(Array.isArray(payload.profiles));
     for (const row of payload.profiles) {
       assert.ok(row.clients > 0 && row.clients <= row.won_deals);
       assert.equal(row.evidence.length, row.won_deals);
-      assert.equal(row.hypothesis, contract.profiles.hypothesis);
+      assert.equal(row.hypothesis, 'Historical fit, not a prediction or qualification rule.');
     }
   }
   return data;

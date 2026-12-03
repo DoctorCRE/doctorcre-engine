@@ -1,21 +1,26 @@
 import { launchProofBrowser, proofFetch, readAppRelease } from './app-release-reader.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { CHROMIUM_SAFETY_ARGS } from './chromium-safety-args.mjs';
 
 export async function responseFixture() {
-  const contract = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/mcp_read_contracts/ideal-client-profile.json', import.meta.url)));
-  assert.equal(contract.write, false);
-  assert.equal(contract.schema_version, 'ideal-client-profile.v1');
-  assert.equal(contract.coverage, 'recorded_closed_won_only');
-  assert.deepEqual(contract.profiles.evidence, { deal_id: 'UUID', closed_on: 'date' });
-  assert.equal(contract.profiles.won_deals, 'integer');
-  assert.equal(contract.profiles.clients, 'distinct client integer');
-  return { schema_version: contract.schema_version, coverage: contract.coverage, profiles: [{ vertical: 'Synthetic dental', deal_type: 'lease', city: 'Synthetic city', state: 'TX', won_deals: 1, clients: 1, hypothesis: contract.profiles.hypothesis, evidence: [{ deal_id: '00000000-0000-4000-8000-000000000001', closed_on: '2024-02-29' }] }] };
+  return {
+    schema_version: 'ideal-client-profile.v1',
+    coverage: 'recorded_closed_won_only',
+    profiles: [{
+      vertical: 'Synthetic dental',
+      deal_type: 'lease',
+      city: 'Synthetic city',
+      state: 'TX',
+      won_deals: 1,
+      clients: 1,
+      hypothesis: 'Historical fit, not a prediction or qualification rule.',
+      evidence: [{ deal_id: '00000000-0000-4000-8000-000000000001', closed_on: '2024-02-29' }],
+    }],
+  };
 }
 
 export async function retirementAssertions(page, moduleURL) {

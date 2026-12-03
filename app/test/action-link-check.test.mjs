@@ -86,11 +86,7 @@ const replyReceipt = () => ({ok:true,proposal_id:reply.card.id,version:2,status:
 const cloneReply = () => structuredClone(reply);
 const click = root => root.querySelector('button').click();
 
-test('recorded reply fixture satisfies producer v2 contract and opens exact review without writing',async()=>{
- const {default:Ajv}=await import('ajv/dist/2020.js');
- const schema=JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/action-link-resolve.v2.json',import.meta.url)));
- const validate=new Ajv({formats:{'date-time':true,uuid:/^[0-9a-f-]{36}$/i,email:/^[^\s@]+@[^\s@]+\.[^\s@]+$/}}).compile(schema);
- assert.equal(validate(reply),true,JSON.stringify(validate.errors));
+test('the reply fixture opens its exact review without writing',async()=>{
  const calls=[]; const {root,mounted}=replySetup(async(name,args)=>{calls.push({name,args});return answer(reply);});
  try {await until(()=>assert.match(root.textContent,/Review reply draft/));
  assert.equal(calls.length,1);assert.deepEqual(calls[0],{name:'resolve-action-link-v2',args:{ref:reply.ref}});

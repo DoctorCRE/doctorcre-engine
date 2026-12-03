@@ -2,12 +2,9 @@ import { buildToursAppScript } from "./tours-app-loader.ts";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { execFileSync } from "node:child_process";
 import { webcrypto, createHash } from "node:crypto";
 import { openDom } from "./jsdom-harness.mjs";
 import { animationsSettled, chromium, settles } from "./browser-harness.mjs";
-import { carrInterface } from "./carr-contract.mjs";
-import { committedTourWebModule } from "./tour-producer.mjs";
 import { controlFloor } from "./control-floor.ts";
 
 const script = await buildToursAppScript();
@@ -43,11 +40,9 @@ for (const failure of ["503", "timeout", "malformed"]) test(`automatic itinerary
   assert.equal(reads, 2); assert.match(doc.querySelector("#status").textContent, /Tour ready/);
   dom.window.close();
 });
-test("composer contracts pin the exact server PR revision and each authenticated assembly route", async () => {
+test("composer sends the contracted fields for each authenticated assembly route", async () => {
   const contract = JSON.parse(await readFile(new URL("../contracts/tour-composer.v1.json", import.meta.url), "utf8"));
   assert.equal(contract.schema, "doctorcre-tour-composer.v1");
-  assert.equal(contract.producer.source_commit, "ff7251b5dab04e5a73c614d712bf0d16fd3d7a33");
-  assert.equal(contract.producer.pull_request, "https://github.com/jbookout/carr-system/pull/1453");
   assert.deepEqual(Object.keys(contract.writes), ["/api/tours/create", "/api/tours/route-draft", "/api/tours/route-stop", "/api/tours/route-stop-transition", "/api/tours/route-accept"]);
   const store = domain(), { dom, doc } = await open(store); await create(doc); await addCart(doc); await saveAndAccept(doc);
   fill(doc, `#route-stops [data-property-id="${propB}"] [data-field="route_label"]`, "B2"); doc.querySelector("#save-composer").click(); await settle();
@@ -1231,91 +1226,6 @@ for (const missing of [undefined, "invalid"]) test(`Dot Tour: missing or invalid
   assert.match(doc.querySelector("#composer-state").textContent, /digest unavailable/);
   doc.querySelector("#accept-route").click(); await settle();
   assert.equal(store.calls.filter(call => call.path === "/api/tours/route-accept").length, 0);
-});
-
-
-test("Dot Tour: the composer contract binds review to an exact CARR digest producer", async () => {
-  const contract = JSON.parse(await readFile(new URL("../contracts/tour-composer.v1.json", import.meta.url), "utf8"));
-  assert.equal(contract.version, "1.1.0");
-  assert.equal(contract.reviewed_route.schema, "doctorcre-tour-reviewed-route-digest.v1");
-  assert.equal(contract.reviewed_route.response_digest, "routes[0].acceptance_digest");
-  assert.equal(contract.reviewed_route.acceptance_field, "acceptance_digest");
-  assert.equal(contract.reviewed_route.changed_draft_status, 409);
-  assert.equal(contract.reviewed_route.producer.source_commit, "ff7251b5dab04e5a73c614d712bf0d16fd3d7a33");
-  assert.equal(contract.reviewed_route.producer.migration, "migrations/0759_tour_reviewed_route_digest.sql");
-});
-
-test("the digest-bearing detail read and release prerequisite bind the composer producer", async () => {
-  const contract = JSON.parse(await readFile(new URL("../contracts/tour-composer.v1.json", import.meta.url), "utf8"));
-  assert.deepEqual(contract.reviewed_route.producer.source_commit, contract.producer.source_commit);
-  assert.deepEqual(contract.reads["/api/tours/detail"], {
-    method: "GET", query_fields: ["tour_id"], envelope: "data",
-    routes_order: "route_version descending",
-    route_fields: ["id", "route_version", "accepted", "stops", "acceptance_digest"],
-    acceptance_digest_pattern: "^sha256:[0-9a-f]{64}$",
-    legacy_response_digest: "route_acceptance_digest",
-  });
-  assert.deepEqual(contract.release_prerequisite, {
-    producer_source_commit: contract.producer.source_commit,
-    migration: contract.reviewed_route.producer.migration,
-    order: ["apply producer migration", "deploy producer", "deploy consumer"],
-    older_producer_behavior: "withhold review and acceptance",
-  });
-});
-
-// Opt-in verification follows the existing committed-producer check convention.
-// It reads git blobs only. SQL execution and production deployment stay in CARR.
-test("the committed digest producer detail reaches composer acceptance unchanged", {
-  skip: !process.env.CARR_PRODUCER_CHECKOUT && "Set CARR_PRODUCER_CHECKOUT to verify the pinned detail producer",
-}, async () => {
-  const contract = JSON.parse(await readFile(new URL("../contracts/tour-composer.v1.json", import.meta.url), "utf8"));
-  const advertised = carrInterface.producer;
-  const committed = path => execFileSync("git", ["-C", process.env.CARR_PRODUCER_CHECKOUT, "show", `${advertised.source_commit}:${path}`], { encoding: "utf8" });
-  const migration = committed(contract.reviewed_route.producer.migration);
-  assert.match(migration, /create or replace function ops\.read_tour_internal_detail\b/);
-  assert.match(migration, /'acceptance_digest',ops\.tour_route_review_digest\(v\.organization_tenant_id,v\.id\)/);
-  assert.match(migration, /p_acceptance_digest is distinct from ops\.tour_route_review_digest\(p_tenant,p_route_version_id\)/);
-  assert.match(migration, /order by v\.route_version desc/);
-  const runtime = committed("mcp-server/src/tour-runtime.js");
-  // Load the committed public pure projection, without importing database or
-  // renderer adapters. The function body is unmodified and never reimplemented.
-  const start = runtime.indexOf("export function projectTourDetail(");
-  const end = runtime.indexOf("\nasync function invoke(", start);
-  assert.ok(start >= 0 && end > start);
-  const { projectTourDetail } = await import(`data:text/javascript;base64,${Buffer.from(runtime.slice(start, end)).toString("base64")}`);
-  const { createTourInternalWebHandler } = await committedTourWebModule(committed);
-  const store = domain(), normalFetch = store.fetch;
-  const actor = { id: "synthetic-partner" }, session = { csrfToken: "synthetic-csrf" };
-  const handler = createTourInternalWebHandler({ readTourFn: async ({ input }) => {
-    const tour = store.tours.get(input.tour_id);
-    if (!tour) return { ok: false, status: 404 };
-    const routes = structuredClone(tour.routes);
-    for (const route of routes) route.acceptance_digest = fixtureReviewDigest(route);
-    return { ok: true, data: projectTourDetail({ id: tour.id, deal_id: tour.deal_id, tour_name: tour.name, tour_status: "draft", routes }) };
-  } });
-  let displayedDigest;
-  store.fetch = async (path, options) => {
-    if (!path.startsWith("/api/tours/detail")) return normalFetch(path, options);
-    const result = await handler.fetch(new Request(`https://app.doctorcre.com${path}`), { APP_HOST: "app.doctorcre.com" }, {}, actor, session);
-    const payload = await result.clone().json();
-    if (payload.data) {
-      assert.equal(payload.data.deal_id, fixtureDeal);
-      displayedDigest = payload.data.routes[0].acceptance_digest;
-      assert.equal(payload.data.route_acceptance_digest, displayedDigest);
-    }
-    return result;
-  };
-  const { dom, doc } = await open(store);
-  await create(doc); await addCart(doc);
-  doc.querySelector("#save-composer").click(); await settle();
-  const reviewedDigest = displayedDigest;
-  assert.match(reviewedDigest, /^sha256:[0-9a-f]{64}$/);
-  assert.equal(doc.querySelector("#route-reviewed").disabled, false);
-  doc.querySelector("#route-reviewed").click();
-  assert.equal(doc.querySelector("#accept-route").disabled, false);
-  doc.querySelector("#accept-route").click(); await settle();
-  assert.equal(store.calls.find(call => call.path === "/api/tours/route-accept").body.acceptance_digest, reviewedDigest);
-  assert.equal([...store.tours.values()][0].routes[0].accepted, true);
 });
 
 

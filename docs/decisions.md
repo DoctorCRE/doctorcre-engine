@@ -6,7 +6,7 @@
 
 3. **GitHub is the engineering dashboard (2026-11-11).** Issues, pull requests and a Projects board track all work. Work is not tracked in the database.
 
-4. **One required check (updated 2026-12-02).** Pull requests, merge groups and pushes to main report `check`. Every run checks the Engine. Changes that can affect the App also run its artifact, browser and CARR compatibility checks. Local `npm run check` runs the Engine and quick App suites. Trusted CI uses the private name corpus for App input scans.
+4. **One required check (updated 2026-12-03).** Pull requests, merge groups and pushes to main report `check`. Every run checks the Engine. Changes that can affect the App also run its artifact verification and native browser checks. Local `npm run check` runs the Engine and quick App suites. Trusted CI uses the private name corpus for App input scans.
 
 5. **Stack (2026-11-11).** TypeScript on one Cloudflare Worker with Hono for routing. Node's built-in test runner, so tests need no framework. Biome for lint and format, knip to fail the check on unused code, `tsc` for types.
 

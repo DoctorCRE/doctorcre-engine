@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test from "node:test";
-import type { Locator } from "playwright";
+import type { Locator, WebSocketRoute } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
@@ -1057,135 +1057,63 @@ test("deep-linking an Activity note focuses its pane title even when the board r
   const updatedText = "Called the example clinic again";
   const deal = { ...none(), thread: [note] };
   let detailCalls = 0;
-  let releaseSecondDetail = () => {};
-  const secondDetailGate = new Promise<void>((resolve) => {
-    releaseSecondDetail = resolve;
-  });
-  let secondDetailStarted = () => {};
-  const secondDetailPending = new Promise<void>((resolve) => {
-    secondDetailStarted = resolve;
+  let boardCalls = 0;
+  const firstDetailStarted = Promise.withResolvers<void>();
+  const firstDetailGate = Promise.withResolvers<void>();
+  const secondDetailStarted = Promise.withResolvers<void>();
+  const secondDetailGate = Promise.withResolvers<void>();
+  t.after(() => {
+    firstDetailGate.resolve();
+    secondDetailGate.resolve();
   });
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
-  });
-  t.after(() => server.close());
-  const env = {
-    GIT_SHA: "0".repeat(40),
-    APP_ENV: "fixture",
-    ENGINE_ROUTING: { get: async () => "on" },
-    PARTNER_APP: {
-      async fetch(request: Request) {
-        const path = new URL(request.url).pathname;
-        if (path === "/auth/session") return Response.json(session);
-        if (path === `/api/engine/deals/${dealId}`) {
-          detailCalls++;
-          if (detailCalls === 2) {
-            secondDetailStarted();
-            await secondDetailGate;
-            return Response.json({ ...deal, thread: [{ ...note, text: updatedText }] });
+    env: {
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const path = new URL(request.url).pathname;
+          if (path === "/auth/session") return Response.json(session);
+          if (path === `/api/engine/deals/${dealId}`) {
+            detailCalls++;
+            if (detailCalls === 1) {
+              firstDetailStarted.resolve();
+              await firstDetailGate.promise;
+            } else if (detailCalls === 2) {
+              secondDetailStarted.resolve();
+              await secondDetailGate.promise;
+              return Response.json({ ...deal, thread: [{ ...note, text: updatedText }] });
+            }
+            return Response.json(deal);
           }
-          return Response.json(deal);
-        }
-        if (path === "/api/engine/deals") {
-          return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [deal] });
-        }
-        return Response.json({ error: "not_found" }, { status: 404 });
+          if (path === "/api/engine/deals") {
+            // The live hello queues the refresh while the opening detail is still in flight.
+            if (++boardCalls === 2) firstDetailGate.resolve();
+            return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [deal] });
+          }
+          return Response.json({ error: "not_found" }, { status: 404 });
+        },
       },
     },
-  };
+  });
+  t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const context = await browser.newContext({ viewport: { width: 1440, height: 772 }, colorScheme: "light" });
-  t.after(() => context.close());
-  t.after(() => releaseSecondDetail());
-  const page = await context.newPage();
+  const page = await browser.newPage({ viewport: { width: 1440, height: 772 }, colorScheme: "light" });
   await page.clock.setFixedTime(new Date(now));
-  // Land the initial board snapshot in the microtask between paintPanel() and panelRead settlement.
-  await page.addInitScript(() => {
-    const originalJson = Response.prototype.json;
-    let boardValue: unknown;
-    let detailValue: unknown;
-    let resolveBoard: (value: unknown) => void = () => {};
-    let resolveDetail: (value: unknown) => void = () => {};
-    const boardPromise = new Promise<unknown>((resolve) => {
-      resolveBoard = resolve;
-    });
-    const detailPromise = new Promise<unknown>((resolve) => {
-      resolveDetail = resolve;
-    });
-    let seenBoard = false;
-    let seenDetail = false;
-    const schedule = (fn: (value: unknown) => void, value: unknown, ticks: number) => {
-      if (ticks <= 0) fn(value);
-      else queueMicrotask(() => schedule(fn, value, ticks - 1));
-    };
-    const releaseIfReady = () => {
-      if (!boardValue || !detailValue) return;
-      const channel = new MessageChannel();
-      channel.port1.onmessage = () => {
-        schedule(resolveBoard, boardValue, 0);
-        schedule(resolveDetail, detailValue, 5);
-      };
-      channel.port2.postMessage(null);
-    };
-    const mcpText = (value: unknown): string | null => {
-      if (typeof value !== "object" || value === null || !("result" in value)) return null;
-      const result = value.result;
-      if (typeof result !== "object" || result === null || !("content" in result) || !Array.isArray(result.content))
-        return null;
-      const first: unknown = result.content[0];
-      return typeof first === "object" && first !== null && "text" in first && typeof first.text === "string"
-        ? first.text
-        : null;
-    };
-    Response.prototype.json = function () {
-      return originalJson.call(this).then((value: unknown) => {
-        const text = mcpText(value);
-        if (text !== null) {
-          if (!seenBoard && text.includes("local-deals-board.v2")) {
-            seenBoard = true;
-            boardValue = value;
-            releaseIfReady();
-            return boardPromise;
-          }
-          if (!seenDetail && text.includes("Example Empty Deal") && !text.includes("local-deals-board.v2")) {
-            seenDetail = true;
-            detailValue = value;
-            releaseIfReady();
-            return detailPromise;
-          }
-        }
-        return value;
-      });
-    };
-  });
-  await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
-    const request = route.request();
-    const body = request.postData();
-    const reply = await worker.fetch(
-      new Request(request.url(), {
-        method: request.method(),
-        headers: await request.allHeaders(),
-        ...(body === null ? {} : { body }),
-      }),
-      env,
-    );
-    await route.fulfill({
-      status: reply.status,
-      headers: Object.fromEntries(reply.headers),
-      body: Buffer.from(await reply.arrayBuffer()),
-    });
-  });
+  const liveSocket = Promise.withResolvers<WebSocketRoute>();
+  await page.routeWebSocket("**/api/engine/live", liveSocket.resolve);
 
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&activity=${noteId}`);
+  await firstDetailStarted.promise;
+  const socket = await liveSocket.promise;
+  socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+  await secondDetailStarted.promise;
   const exact = page.getByRole("tabpanel", { name: "Activity" });
   const title = exact.locator("#activityPaneTitle:focus");
   await title.waitFor();
-  await secondDetailPending;
   assert.equal(await title.textContent(), note.text);
 
-  releaseSecondDetail();
+  secondDetailGate.resolve();
   await title.and(exact.getByRole("heading", { name: updatedText, exact: true })).waitFor();
   assert.equal(detailCalls, 2);
 });

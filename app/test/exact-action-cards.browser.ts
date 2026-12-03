@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
-import { Ajv } from "ajv";
 import { chromium } from "playwright";
 import { CHROMIUM_SAFETY_ARGS } from "../scripts/chromium-safety-args.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
@@ -13,10 +12,6 @@ const reply: { ref: string; card: { id: string } } = JSON.parse(
 );
 const target = { ref: reply.ref, id: reply.card.id };
 const foreignRef = `al1_${Buffer.from(`rd:${reply.card.id}:dell:1`).toString("base64url")}`;
-const cardContract = new Ajv({ strict: false, validateFormats: false }).compile(
-  JSON.parse(await readFile("contracts/carr-interface.v1/action-link-resolve.v2.json", "utf8")),
-);
-assert.ok(cardContract(reply), JSON.stringify(cardContract.errors));
 const assets = await appAssetSnapshot();
 async function fixture() {
   const routes = new Map(assets);

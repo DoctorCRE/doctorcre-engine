@@ -1,13 +1,12 @@
 # DoctorCRE static application
 
-DoctorCRE is the human application for CARR. This repository owns the browser
-product; CARR owns authoritative business records, domain behavior,
-authentication, control, and assurance.
+The DoctorCRE App serves the partners’ screens. The Engine owns business
+records and partner authentication through its PartnerApp entrypoint.
 
-## Current transition state
+## Current state
 
-- The app communicates with CARR through the pinned contract in
-  `contracts/carr-interface.v1/`; it never connects to CARR's database.
+- The App Worker handles same-origin requests and calls the Engine. The App
+  never connects to the database directly.
 - `data/board-seed.json` contains 11 explicitly synthetic records for local
   development and automated tests. It is not a production data source.
 
@@ -52,16 +51,16 @@ fixture. Reviewed DoctorCRE production hosts boot the live adapter.
 | `src/ui/doc-chat.tsx` | Ask Doc conversations and turns, opened from the shared top bar |
 | `src/ui/` | Strict TypeScript React islands (decision d23358f1, V2-WORKSPACE). `scripts/ui-bundle.mjs` compiles narrow browser entries with shared React chunks into the artifact. Each caller imports its own island: `/invoices?ui=react` enables the zoomable workspace on a desktop fixture boot. The rest of the app stays static HTML and JavaScript modules |
 | `js/client.js` | Small client interface selected by the app |
-| `js/live-client.js` | Authenticated same-origin CARR adapter |
+| `js/live-client.js` | Authenticated same-origin App adapter |
 | `js/fixture-client.js` | In-memory synthetic adapter |
-| `contracts/` | Pinned CARR consumer boundary and runtime contracts |
+| `contracts/` | App route and feature contracts |
 | `data/board-seed.json` | Synthetic local/test fixture only |
 | `tours/` | DoctorCRE tour presentation |
 
 ## Boundary invariants
 
-- Real deal data is read and changed through authenticated CARR interfaces.
+- Real deal data is read and changed through authenticated Engine routes.
 - The browser never receives database credentials or chooses its own authority.
-- Retries preserve idempotency keys and reconcile uncertain writes with CARR.
+- Retries preserve idempotency keys and reconcile uncertain writes through the App client.
 - No CARR server implementation is imported into this repository.
 - No software-factory component is a runtime dependency.

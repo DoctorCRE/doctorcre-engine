@@ -1,5 +1,4 @@
-// App boundary for assurance-health.v1. Mirrored contract is checked against the pinned interface.
-export const ASSURANCE_CONTRACT = {
+const ASSURANCE_CONTRACT = {
   "schema_version": "assurance-health.v1",
   "required_keys": [
     "schema_version",

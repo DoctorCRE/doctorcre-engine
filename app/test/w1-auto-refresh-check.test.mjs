@@ -121,7 +121,7 @@ test('HTTP client read has a deadline',async()=>{
  let signal;const options={readTimeoutMs:10,fetchImpl:async(_path,init)=>{signal=init.signal;return new Promise(()=>{});}};
  const client=createLiveClient(options);
  let timer;const guard=new Promise((_,reject)=>timer=setTimeout(()=>reject(Error('read did not settle')),100));
- try{await assert.rejects(Promise.race([client.commandCenter(),guard]),/timed out/i);assert.equal(signal?.aborted,true);}finally{clearTimeout(timer);}
+ try{await assert.rejects(Promise.race([client.updatesCount(),guard]),/timed out/i);assert.equal(signal?.aborted,true);}finally{clearTimeout(timer);}
 });
 test('update timestamps use a human clock and missing clocks never look current', () => {
   assert.match(updatedLabel('2026-10-01T15:00:00Z'), /^Updated \d{1,2}:\d{2} (AM|PM)$/);

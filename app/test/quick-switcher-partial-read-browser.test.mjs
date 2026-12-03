@@ -3,19 +3,17 @@ import assert from 'node:assert/strict';
 import { mkdirSync } from 'node:fs';
 import { chromium, settles } from './browser-harness.mjs';
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { readFileSync } from 'node:fs';
 import { relationshipNetworkFixture } from '../js/relationship-network-fixture.js';
 import { createLiveClient } from '../js/live-client.js';
+import { DEAL_BOARD_VERSION } from '../../shared/deals.ts';
 import { validNetwork } from '../js/relationship-network-model.js';
-const boardContract = JSON.parse(readFileSync(new URL('../contracts/carr-interface.v1/mcp_read_contracts/deal-room-board.json', import.meta.url)));
 const transportBoard = {
-  schema_version: boardContract.response.schema_version,
+  schema_version: DEAL_BOARD_VERSION,
   actor: 'joe',
   deals: [{ id: 'switcher-deal', name: 'Transport Deal', phase: 'research', type: 'relocation',
     open_actions: [{ id: 'switcher-task', item_id: 'next_action:33333333-3333-4333-8333-333333333333', owner: 'joe', description: 'Transport Task', due_on: null }] }],
   closed_deals: [], lost_deals: [],
 };
-assert.deepEqual(Object.keys(transportBoard.deals[0].open_actions[0]).sort(), [...boardContract.response.open_actions.item_keys].sort());
 const transportNetwork = relationshipNetworkFixture();
 assert.equal(validNetwork(transportNetwork), true);
 const contact = transportNetwork.nodes.find(node => node.kind === 'client');
@@ -155,7 +153,7 @@ test('shell fixtures match pinned contracts through the production adapter', asy
     ? { result: { content: [{ type: 'text', text: JSON.stringify(transportBoard) }] } }
     : transportNetwork)) });
   const admittedBoard = await client.getBoard();
-  assert.equal(admittedBoard.schema_version, boardContract.response.schema_version);
+  assert.equal(admittedBoard.schema_version, DEAL_BOARD_VERSION);
   assert.equal(admittedBoard.deals[0].id, transportBoard.deals[0].id);
   assert.equal(admittedBoard.deals[0].name, transportBoard.deals[0].name);
   assert.deepEqual(admittedBoard.deals[0].open_actions, transportBoard.deals[0].open_actions);

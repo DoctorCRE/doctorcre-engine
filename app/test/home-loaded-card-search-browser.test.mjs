@@ -61,8 +61,6 @@ for (const destination of ['00000000-0000-4000-8000-000000000002', '00000000-000
   const { directoryFixture } = await import('./fixtures/vendor-directory.synthetic.mjs');
   const { page, fixture, update } = await setup(t);
   const card = { ...fixture.snapshot.items[0], item_id: 'notification:watch', source_id: '00000000-0000-4000-8000-000000000009', source_type: 'notification', kind_label: 'Update', title: 'Demo watched lease changed', source_state: 'needs_attention', disposition: 'inbox', section: 'inbox', open_url: `/clients?record=${destination}`, action_id: null, action_version: null, review_reference: null, due_on: null, deal_id: null };
-  const contract = JSON.parse(await (await import('node:fs/promises')).readFile('contracts/carr-interface.v1/home_inbox_contract.json', 'utf8'));
-  assert.equal(fixture.snapshot.schema_version, contract.schema_version);
   const snapshot = fixture.parseSnapshot({ ...fixture.snapshot, items: [card] });
   update(snapshot);
   const reads = [];

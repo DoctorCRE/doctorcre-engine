@@ -8,19 +8,16 @@ import { launchProofBrowser, proofFetch, readAppRelease } from './app-release-re
 
 const insufficient = message => Object.assign(Error(message), { exitCode: 78 });
 export async function recordings() {
-  const contract = JSON.parse(await readFile(new URL('../contracts/carr-interface.v1/mcp_read_contracts/ideal-client-profile.json', import.meta.url)));
   const recorded = JSON.parse(await readFile(new URL('../test/fixtures/historical-fit-deal-type-filter/recordings.json', import.meta.url)));
-  assert.equal(contract.write, false);
-  assert.equal(contract.profiles.deal_type, 'string|null');
   for (const payload of Object.values(recorded)) {
-    assert.equal(payload.schema_version, contract.schema_version);
-    assert.equal(payload.coverage, contract.coverage);
-    assert.ok(payload.profiles.length <= contract.limit);
+    assert.equal(payload.schema_version, 'ideal-client-profile.v1');
+    assert.equal(payload.coverage, 'recorded_closed_won_only');
+    assert.ok(payload.profiles.length <= 1000);
     for (const row of payload.profiles) {
       assert.ok(row.deal_type === null || typeof row.deal_type === 'string');
       assert.ok(row.clients > 0 && row.clients <= row.won_deals);
       assert.equal(row.evidence.length, row.won_deals);
-      assert.equal(row.hypothesis, contract.profiles.hypothesis);
+      assert.equal(row.hypothesis, 'Historical fit, not a prediction or qualification rule.');
     }
   }
   return recorded;

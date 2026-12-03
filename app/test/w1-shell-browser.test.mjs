@@ -5,7 +5,6 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium, settles, waitForAsync } from './browser-harness.mjs';
-import { createFixtureClient } from '../js/fixture-client.js';
 import { controlFloor } from "./control-floor.ts";
 const root = new URL('../', import.meta.url);
 const contract = (await import("../js/routes.js")).routeContract;
@@ -26,7 +25,6 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
     if (!localStorage.getItem('doctorcre.visual-preferences')) localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true, dell: true } }));
   });
   if (simulatedClock) await page.clock.install({ time: new Date('2026-10-01T15:00:00Z') });
-  const fixture = await createFixtureClient({ selfActor: actor, seedUrl: `data:application/json;base64,${Buffer.from(await readFile(new URL('data/board-seed.json', root))).toString('base64')}` });
   const errors = [], consoleErrors = [], calls = [];
   let signedOut = false;
   page.on('pageerror', error => errors.push(error.message));
@@ -47,7 +45,6 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
       return route.fulfill({ status: 302, headers: { location: '/' } });
     }
     if (url.pathname === '/auth/login') return route.fulfill({ status: 302, headers: { location: '/' } });
-    if (url.pathname === '/api/v1/command-center') return route.fulfill({ contentType: 'application/json', body: JSON.stringify(await fixture.commandCenter()) });
     if (url.pathname.startsWith('/api/') || ['/mcp', '/app-release'].includes(url.pathname)) return route.fulfill({ contentType: 'application/json', body: '{}' });
     if (url.pathname === '/public-shell/session-ended.html') return route.fulfill({contentType:'text/html',body:await readFile(new URL('public-shell/session-ended.html',root),'utf8')});
     if (minimal && !/\.(?:m?js|css|json)$/.test(url.pathname)) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html data-theme="dark"><head><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><h1 id="viewerWorkspace">Workspace</h1><script type="module" src="/js/app-shell.js"></script></body></html>' });

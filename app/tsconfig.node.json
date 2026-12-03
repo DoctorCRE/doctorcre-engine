@@ -8,7 +8,6 @@
       "DOM.Iterable"
     ],
     "paths": {
-      "mcp-server/test/helpers/local-carr.mjs": ["./tests/live/producer-contract.d.mts"],
       "/js/ui-phone-push.generated.js": [
         "./src/ui/phone-push.tsx"
       ],

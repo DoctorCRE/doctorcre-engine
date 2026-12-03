@@ -1,3 +1,4 @@
+import { DEAL_BOARD_VERSION } from '../../shared/deals.ts';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -7,18 +8,14 @@ import { launchProofBrowser, readAppRelease } from './app-release-reader.mjs';
 import { CHROMIUM_SAFETY_ARGS } from './chromium-safety-args.mjs';
 
 export function contractFixture() {
-  const boardContract = JSON.parse(readFileSync(new URL('../contracts/carr-interface.v1/mcp_read_contracts/deal-room-board.json', import.meta.url)));
   const networkContract = JSON.parse(readFileSync(new URL('../contracts/relationship-network.v1.json', import.meta.url)));
-  const board = { schema_version: 'local-deals-board.v2', deals: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Fixture Deal', open_actions: [{ id: '33333333-3333-4333-8333-333333333333', item_id: 'next_action:33333333-3333-4333-8333-333333333333', owner: 'joe', description: 'Fixture Task', due_on: null }] }], closed_deals: [], lost_deals: [] };
+  const board = { schema_version: DEAL_BOARD_VERSION, deals: [{ id: '11111111-1111-4111-8111-111111111111', name: 'Fixture Deal', open_actions: [{ id: '33333333-3333-4333-8333-333333333333', item_id: 'next_action:33333333-3333-4333-8333-333333333333', owner: 'joe', description: 'Fixture Task', due_on: null }] }], closed_deals: [], lost_deals: [] };
   const network = { schema: 'carr-relationship-network.v1', observed_at: '2026-01-01T00:00:00Z', valid_until: '2026-01-01T00:02:00Z', nodes: [{ id: 'party:22222222-2222-4222-8222-222222222222', record_id: '22222222-2222-4222-8222-222222222222', name: 'Fixture Contact', kind: 'contact', contact_state: 'active' }], edges: [], referrals: [], suggestions: [] };
-  assert.equal(board.schema_version, boardContract.response.schema_version);
   assert.equal(network.schema, networkContract.schema);
   for (const deal of board.deals) {
     assert.match(deal.id, /^[a-f0-9-]{36}$/);
     assert.equal(typeof deal.name, 'string');
-    assert.ok(boardContract.response.deal_keys.includes('open_actions'));
     for (const action of deal.open_actions) {
-      assert.deepEqual(Object.keys(action).sort(), [...boardContract.response.open_actions.item_keys].sort());
       assert.equal(typeof action.id, 'string');
       assert.equal(typeof action.description, 'string');
     }

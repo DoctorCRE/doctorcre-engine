@@ -172,9 +172,6 @@
     ],
     "/test/workspace-shell.js": [
       "src/ui/workspace-shell.tsx"
-    ],
-    "mcp-server/test/helpers/local-carr.mjs": [
-      "tests/live/producer-contract.d.mts"
     ]
   }
 }
