@@ -1,6 +1,7 @@
 import type { UpdatesCount } from "../../../../shared/updates.ts";
 import type { DocLinkRequest } from "../doc-link";
 import { createDraftEdits, type ReviewDraftStore } from "./draft-edits.ts";
+import type { StepOwnerRead } from "./engine-review.ts";
 import { fixtureInboxRpc } from "./fixture.tsx";
 import { inboxRefusal, markHomeReady, mountInbox } from "./home.tsx";
 import { createInboxClient } from "./inbox.tsx";
@@ -43,6 +44,7 @@ export async function bootInbox(host: HTMLElement) {
   try {
     const { resolveDealroomBoot } = await sibling("./boot-mode.js");
     let rpc: Rpc = fixtureInboxRpc();
+    let stepOwners: StepOwnerRead | undefined;
     let reviewDraftStore: ReviewDraftStore | undefined;
     let docLinkRequest: DocLinkRequest | undefined;
     let badgeClient:
@@ -65,6 +67,15 @@ export async function bootInbox(host: HTMLElement) {
       isSessionRevoked = () => Boolean(session.revoked);
       const slug: unknown = verified?.actor?.slug;
       actor = slug === "joe" || slug === "dell" ? slug : null;
+      stepOwners = {
+        actor,
+        async read(signal) {
+          const response = await session.fetch("/api/engine/deals/step-owners", {
+            signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(10_000)]) : AbortSignal.timeout(10_000),
+          });
+          return response.ok ? response.json() : null;
+        },
+      };
       reviewDraftStore = session;
       if (session.engineSignIn) docLinkRequest = session.fetch;
       const request = createMcpRequests();
@@ -118,7 +129,7 @@ export async function bootInbox(host: HTMLElement) {
         .catch(() => {});
     }
     const drafts = createDraftEdits(reviewDraftStore);
-    mountInbox(host, createInboxClient(rpc, drafts.clearFilingReasons), docLinkRequest, drafts, actor);
+    mountInbox(host, createInboxClient(rpc, drafts.clearFilingReasons, stepOwners), docLinkRequest, drafts, actor);
   } catch {
     host.replaceChildren();
     const notice = document.createElement("p");

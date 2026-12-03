@@ -464,6 +464,11 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
           reads.push(path);
           return Response.json(conversation);
         }
+        if (path === "/api/engine/deals/step-owners")
+          return Response.json([
+            { owner_party_id: "00000000-0000-4000-8000-00000000d173", slug: "joe", label: "Joe" },
+            { owner_party_id: "00000000-0000-4000-8000-00000000d174", slug: "dell", label: "Dell" },
+          ]);
         if (path === `/api/engine/deals/${dealId}`) return Response.json(opened());
         if (path === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [opened()] });
@@ -533,6 +538,10 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       for (const [index, edge] of edges.slice(1).entries())
         assert.ok(edge.left >= (edges[index]?.right ?? 0), `suggestion buttons do not overlap at ${width}`);
       await suggestion.getByRole("button", { name: "Edit" }).click();
+      const owner = suggestion.getByRole("combobox", { name: "Owner", exact: true });
+      await owner.waitFor({ timeout: 5000 });
+      await suggestion.getByText("Owner", { exact: true }).click();
+      assert.equal(await owner.and(page.locator(":focus")).count(), 1);
       await suggestion.getByLabel("Next step").press("Escape");
       assert.equal(await suggestion.getByLabel("Next step").isVisible(), false, "Escape cancels the edit");
       assert.equal(await activity.locator(".activity-pane").count(), 1, "Escape in the edit keeps the email open");

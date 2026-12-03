@@ -24,6 +24,7 @@ import {
 } from "../engine/doc-models.ts";
 import { docLinkPromptBoundary, macDocPrompt } from "../engine/doc-prompt.ts";
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
+import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
 	backends,
 	type CheckFailure,
@@ -1067,6 +1068,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const providers = drivers.map((driver) => driver.report());
 		const headers = new Headers({
 			"Content-Type": "application/json",
+			"Doc-Link-Protocol": String(docLinkProtocolVersion),
 			"Doc-Link-Backend": mailDriver.name,
 			"Doc-Link-Work-Readiness": JSON.stringify({
 				chat: mail.readiness,

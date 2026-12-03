@@ -11,6 +11,61 @@ const vendorId = "00000000-0000-4000-8000-000000000001";
 // The old read lists the person under their party id, not the vendor row's id.
 const partyId = "00000000-0000-4000-8000-000000000301";
 
+test("an old vendor link opens the drawer with its approved client needs", async (t) => {
+  const server = await startFixtureServer();
+  t.after(() => server.stop());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const description = "A first-floor suite near transit <with parking>";
+  await page.route("**/api/v1/business/**", (route) => {
+    const url = new URL(route.request().url());
+    const linked = url.pathname === "/api/v1/business/vendors/V-DEMO-1";
+    if (linked) url.pathname = `/api/v1/business/vendors/${vendorId}`;
+    const payload = directoryFixture(url.href);
+    if (payload.record) {
+      Object.assign(payload.record, {
+        client_needs: linked
+          ? [
+              {
+                client_name: "Demo Practice 01",
+                deal_name: "Example First Office",
+                description,
+                applicability: "For the first location",
+                source_ref: "Example approval memo",
+                source_revision: "v2",
+              },
+            ]
+          : [],
+      });
+    }
+    return route.fulfill({ json: payload });
+  });
+  const read = page.waitForRequest(
+    (request) => new URL(request.url()).pathname === "/api/v1/business/vendors/V-DEMO-1",
+  );
+  await page.goto(`${server.url}/vendors?id=V-DEMO-1`);
+  assert.equal(new URL((await read).url()).searchParams.get("contract"), "vendor-directory.v3");
+  const panel = page.locator("#recordPanel");
+  const needs = panel.getByRole("region", { name: "Approved client needs" });
+  await needs.getByText(description, { exact: true }).waitFor();
+  assert.equal(new URL(page.url()).search, `?record=${vendorId}`);
+  for (const text of [
+    "Demo Practice 01",
+    "Example First Office",
+    "For the first location",
+    "Example approval memo",
+    "v2",
+  ]) {
+    assert.equal(await needs.getByText(text, { exact: true }).isVisible(), true);
+  }
+
+  const anotherVendor = "00000000-0000-4000-8000-000000000002";
+  await page.goto(`${server.url}/vendors?record=${anotherVendor}`);
+  await panel.getByRole("heading", { name: "Demo Partner 02", exact: true }).waitFor();
+  assert.equal(await needs.count(), 0);
+});
+
 // A person vendor, as production sends one: listed under their own contacts, no deal history yet.
 function personVendor(
   url: string,

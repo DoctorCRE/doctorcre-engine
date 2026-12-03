@@ -302,7 +302,23 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 				{ error: "invalid_catalog" },
 				{ status: 400, headers: noStore },
 			);
+		const protocolHeader = c.req.header("Doc-Link-Protocol");
+		const protocol =
+			protocolHeader && /^[1-9][0-9]{0,9}$/.test(protocolHeader)
+				? z.int32().safeParse(Number(protocolHeader)).data
+				: undefined;
+		if (protocolHeader !== undefined && protocol === undefined)
+			return Response.json(
+				{ error: "invalid_protocol_version" },
+				{ status: 400, headers: noStore },
+			);
 		const updateRequired = !supportsCatalogClaims(boundary);
+		// A setup verification poll must leave the last full report intact.
+		const installed =
+			protocol ??
+			(report || readiness || backend || updateRequired
+				? Number(boundary && /^[1-5]$/.test(boundary) ? boundary : 0)
+				: undefined);
 		const savedChoice = report && (await readSavedDocChoices(tx, owner));
 		const choice = savedChoice ?? defaultDocChoices;
 		const runWith =
@@ -321,7 +337,14 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 			: updateRequired
 				? { chat: "signed_out", mail: readiness?.mail ?? null }
 				: readiness;
-		await recordDocPoll(tx, owner, available, backend, updateRequired);
+		await recordDocPoll(
+			tx,
+			owner,
+			available,
+			backend,
+			updateRequired,
+			installed,
+		);
 		const asked = new Set(
 			c.req
 				.header("Doc-Link-Work")

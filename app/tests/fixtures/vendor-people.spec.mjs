@@ -34,7 +34,7 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`Ve
   await expect(contacts.getByText('Phone not recorded', { exact: true })).toHaveCount(0);
   await expect(contacts.getByText('Synthetic office evidence', { exact: false })).toBeVisible();
   await expect(page.locator('#recordPanel')).not.toContainText(/Service coverage|Ready to meet|Enrichment queued/);
-  expect(reads.find(url => /vendors\/[^/]+$/.test(url.pathname)).searchParams.get('contract')).toBe('vendor-directory.v2');
+  expect(reads.find(url => /vendors\/[^/]+$/.test(url.pathname)).searchParams.get('contract')).toBe('vendor-directory.v3');
   expect(reads.find(url => url.pathname.endsWith('/vendors')).searchParams.get('contract')).toBe('vendor-directory.v1');
   await page.screenshot({ path: testInfo.outputPath(`vendor-contacts-${width}-${theme}.png`) });
   await page.keyboard.press('Escape');

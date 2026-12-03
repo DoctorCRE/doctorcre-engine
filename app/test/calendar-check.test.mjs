@@ -568,7 +568,30 @@ test("a proposed critical date stays active", () => {
   assert.equal(entries[0].settled, false);
 });
 
-test("the per-deal fallback reads open and proposed dates but not done dates", async () => {
+test("the Calendar feed keeps proposed and confirmed dates and omits completed dates", async () => {
+  const date = {
+    deal_id: exampleDeal.id, deal_name: exampleDeal.name, owner: "joe", kind: "Lease expiration", due_on: "2026-11-01",
+  };
+  const result = await readCalendar({
+    getCalendarItems: async () => ({
+      critical_dates: [
+        { ...date, id: "proposed-date", status: "proposed", done: false },
+        { ...date, id: "confirmed-date", status: "confirmed", done: false },
+        { ...date, id: "completed-date", done: true },
+      ],
+    }),
+  });
+  assert.equal(result.status, "ready");
+  assert.deepEqual(
+    result.entries.map(({ key, status, settled }) => [key, status, settled]),
+    [
+      ["proposed-date", "proposed", false],
+      ["confirmed-date", "confirmed", false],
+    ],
+  );
+});
+
+test("the per-deal fallback reads open and proposed dates and omits resolved dates", async () => {
   const result = await readCalendar({
     async getBoard() {
       return { deals: [exampleDeal] };
@@ -579,6 +602,8 @@ test("the per-deal fallback reads open and proposed dates but not done dates", a
           { id: "open-date", kind: "loi_expiry", due_on: "2026-10-02", status: "open" },
           { id: "proposed-date", kind: "lease_expiration", due_on: "2026-11-02", status: "proposed" },
           { id: "done-date", kind: "earnout", due_on: "2026-12-02", status: "done" },
+          { id: "dropped-date", kind: "earnout", due_on: "2026-12-02", status: "dropped" },
+          { id: "passed-date", kind: "earnout", due_on: "2026-12-02", status: "passed" },
         ],
       };
     },

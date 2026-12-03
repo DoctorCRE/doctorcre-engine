@@ -18,6 +18,7 @@ import {
   proposalIds,
   type ReplyEvidence,
   readDealFilingReason,
+  type StepOwnerRead,
   type Suggestion,
   saveEngineReview,
 } from "./engine-review.ts";
@@ -958,7 +959,10 @@ export type InboxClient = {
 export function createInboxClient(
   rpc: (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>,
   clearFilingReasons?: (proposalId: string) => void,
+  stepOwners?: StepOwnerRead,
 ): InboxClient {
+  const loadProposalReview = (item: ReviewItem, signal?: AbortSignal) =>
+    loadEngineReview(rpc, item, signal, stepOwners);
   async function saveMark(args: ReturnType<typeof markArgs>): Promise<MarkUndo> {
     const value = await rpc("save-engine-home-mark", args);
     if (object(value) && typeof value.error === "string") throw Object.assign(Error(value.error), { payload: value });
@@ -1179,7 +1183,7 @@ export function createInboxClient(
             throw Object.assign(Error("This review is finished."), { payload: { error: "home_review_not_found" } });
           return current.item;
         },
-        load: (item, signal) => loadEngineReview(rpc, item, signal),
+        load: loadProposalReview,
         async run(item, request) {
           if (navigator.onLine === false) throw Error("Offline. Nothing was sent.");
           const outcome = await saveEngineReview(rpc, item, request, clearFilingReasons);
@@ -1208,7 +1212,7 @@ export function createInboxClient(
         return current;
       },
       async load(item, signal) {
-        if (hasEngineReview(item)) return loadEngineReview(rpc, item, signal);
+        if (hasEngineReview(item)) return loadProposalReview(item, signal);
         if (!item.review_reference) throw Error("This card has no inline review.");
         const value = await rpc(
           "read-home-review",

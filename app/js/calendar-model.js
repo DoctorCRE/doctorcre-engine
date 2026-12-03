@@ -339,16 +339,17 @@ export async function readCalendar(client, { concurrency = READ_CONCURRENCY, onP
   if (client.getCalendarItems) {
     try {
       const { critical_dates, next_steps } = await client.getCalendarItems();
-      const entries = critical_dates.map(row => {
+      const entries = critical_dates.flatMap(row => {
         const day = toDay(row.due_on);
         if (!day || !row.id || !row.deal_id || typeof row.deal_name !== "string" ||
             typeof row.kind !== "string" || typeof row.done !== "boolean" ||
             (row.status !== undefined && row.status !== "confirmed" && row.status !== "proposed"))
           throw new Error("Calendar date unreadable");
-        return {
+        if (row.done) return [];
+        return [{
           key: row.id, deal_id: row.deal_id, records: [dealRecord(row.deal_id, row.deal_name)], day,
-          label: row.kind, owner: row.owner, type: "date", status: row.status ?? "confirmed", settled: row.done,
-        };
+          label: row.kind, owner: row.owner, type: "date", status: row.status ?? "confirmed", settled: false,
+        }];
       });
       entries.push(...(next_steps || []).map(row => {
         if (!isCalendarDay(row.due_on) || !isText(row.id) ||
