@@ -143,11 +143,8 @@ def run(root: Path, day: date, command, report: dict, *, retry=False):
                     enqueue(db, event, "job_failed", run_date=slot, exit_code=code)
                 else:
                     outstanding = db.execute(
-                        """SELECT id FROM spool WHERE kind IN ('job_failed', 'missed_run')
-                           AND NOT EXISTS (SELECT 1 FROM spool resolution
-                                           WHERE resolution.id = 'recovered-' || spool.id)
-                           AND substr(id, -10) <= ?
-                           ORDER BY rowid""", (slot,)
+                        "SELECT id FROM spool WHERE id IN (?, ?) ORDER BY rowid",
+                        (f"job-failed-{slot}", f"missed-run-{slot}"),
                     ).fetchall()
                     for (issue,) in outstanding:
                         enqueue(db, f"recovered-{issue}", "recovered", run_date=slot, resolves=issue)
@@ -161,27 +158,36 @@ def run(root: Path, day: date, command, report: dict, *, retry=False):
 
 def scan(root: Path, report: dict, now: datetime, start_on: date, disk_path: Path | None = None):
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
-    total, _, free = shutil.disk_usage(disk_path or root)
+    try:
+        disk = shutil.disk_usage(disk_path or root)
+    except OSError:
+        disk = None
     now = now.astimezone(CENTRAL)
     day = now.date()
     due = datetime.combine(day, DUE, CENTRAL)
     if now.timestamp() - due.timestamp() < GRACE.total_seconds():
         day -= timedelta(days=1)
     slot = day.isoformat()
+    disk_receipt = {"disk_error": "unavailable"}
     with ledger(root) as db:
-        latest = db.execute(
-            "SELECT id, kind FROM spool WHERE kind IN ('disk_low', 'disk_recovered') ORDER BY rowid DESC LIMIT 1"
-        ).fetchone()
-        if free * 10 < total and (latest is None or latest[1] == "disk_recovered"):
-            enqueue(db, f"disk-low-{uuid4()}", "disk_low", free_percent=round(free * 100 / total, 1))
-        elif free * 10 >= total and latest and latest[1] == "disk_low":
-            enqueue(db, f"recovered-{latest[0]}", "disk_recovered", resolves=latest[0])
+        if disk is not None:
+            total, _, free = disk
+            free_percent = round(free * 100 / total, 1)
+            disk_receipt = {"free_percent": free_percent}
+            latest = db.execute(
+                "SELECT id, kind FROM spool WHERE kind IN ('disk_low', 'disk_recovered') ORDER BY rowid DESC LIMIT 1"
+            ).fetchone()
+            if free * 10 < total and (latest is None or latest[1] == "disk_recovered"):
+                enqueue(db, f"disk-low-{uuid4()}", "disk_low", free_percent=free_percent)
+            elif free * 10 >= total and latest and latest[1] == "disk_low":
+                enqueue(db, f"recovered-{latest[0]}", "disk_recovered", resolves=latest[0])
         started = db.execute("SELECT started, exit_code FROM run WHERE day = ?", (slot,)).fetchone()
         overdue = started and started[1] is None and now.timestamp() - started[0] > RUN_LIMIT + 60
         if day >= start_on and (started is None or overdue):
             enqueue(db, f"missed-run-{slot}", "missed_run", run_date=slot)
     flush(root, report)
-    emit(status="scanned", checked_date=slot, free_percent=round(free * 100 / total, 1))
+    emit(status="scanned", checked_date=slot, **disk_receipt)
+    return int(disk is None)
 
 
 def main():
@@ -201,9 +207,8 @@ def main():
         now = datetime.now(CENTRAL)
         start_on = date.fromisoformat(config["start_on"])
         if args.mode == "watchdog":
-            scan(root, report, now, start_on,
-                 Path(config["disk_path"]) if "disk_path" in config else None)
-            return 0
+            disk_path = Path(config["disk_path"]) if "disk_path" in config else None
+            return scan(root, report, now, start_on, disk_path)
         day = args.date or now.date()
         if day > now.date():
             raise ValueError("future run date")

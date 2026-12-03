@@ -1,3 +1,5 @@
+from contextlib import redirect_stdout
+from io import StringIO
 import json
 import os
 from datetime import date, datetime
@@ -277,6 +279,37 @@ class ScheduleTests(unittest.TestCase):
             schedule.scan(self.root, config, after, DAY)
         self.assertEqual([event["kind"] for event in self.events],
                          ["disk_low", "missed_run", "recovered", "disk_recovered"])
+
+    def test_missing_disk_path_still_reports_missed_slot_and_flushes_pending_alert(self):
+        config = {"url": "https://alerts.example.invalid/receipt"}
+        previous = date(2026, 6, 19)
+        due = datetime(2026, 6, 20, 3, 0, tzinfo=ZoneInfo("America/Chicago"))
+        output = StringIO()
+        with patch.object(transport, "request", side_effect=self.send):
+            self.assertEqual(schedule.run(self.root, previous, ["sh", "-c", "exit 17"], config), 17)
+            self.online = True
+            with redirect_stdout(output):
+                result = schedule.scan(self.root, config, due, previous, self.root / "missing-volume")
+        self.assertEqual([event["kind"] for event in self.events],
+                         ["job_failed", "job_failed", "missed_run"])
+        self.assertEqual(self.events[0], self.events[1])
+        self.assertEqual(self.events[2]["run_date"], DAY.isoformat())
+        self.assertEqual(json.loads(output.getvalue())["disk_error"], "unavailable")
+        self.assertEqual(result, 1)
+
+    def test_later_success_leaves_a_miss_open_until_the_actual_slot_succeeds(self):
+        self.online = True
+        config = {"url": "https://alerts.example.invalid/receipt"}
+        due = datetime(2026, 6, 20, 3, 0, tzinfo=ZoneInfo("America/Chicago"))
+        with patch.object(transport, "request", side_effect=self.send), \
+                patch.object(shutil, "disk_usage", return_value=(100, 80, 20)):
+            schedule.scan(self.root, config, due, DAY)
+            schedule.run(self.root, date(2026, 6, 21), ["sh", "-c", "exit 0"], config)
+            self.assertEqual([event["kind"] for event in self.events], ["missed_run"])
+            schedule.run(self.root, DAY, ["sh", "-c", "exit 0"], config, retry=True)
+        self.assertEqual([event["kind"] for event in self.events], ["missed_run", "recovered"])
+        self.assertEqual(self.events[1]["resolves"], self.events[0]["id"])
+        self.assertEqual(self.events[1]["run_date"], DAY.isoformat())
 
     def test_failed_child_without_a_normal_exit_keeps_signal_status(self):
         self.online = True

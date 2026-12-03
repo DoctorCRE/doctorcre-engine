@@ -30,7 +30,7 @@ def create(artifact: Path, recipient: str, schemas: list[str], database_env: dic
     with tempfile.TemporaryDirectory(dir=artifact.parent, prefix=".backup-") as temporary:
         with (Path(temporary) / "encrypted").open("xb") as encrypted:
             os.fchmod(encrypted.fileno(), 0o600)
-            dump_command = ["pg_dump", "--format=custom", "--no-password"]
+            dump_command = ["pg_dump", "--format=custom", "--no-password", "--strict-names"]
             dump_command.extend(f"--schema={name}" for name in schemas)
             env = {**without_pg(), **database_env, "PGCONNECT_TIMEOUT": "10"}
             try:

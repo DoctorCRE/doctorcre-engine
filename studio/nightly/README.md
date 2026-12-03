@@ -80,9 +80,12 @@ Each job logs only aggregate counts and safe errors. HTTP calls have a
 SQLite file records started and completed dates and spools incidents across
 restarts. The watchdog retries pending deliveries, checks the latest due slot
 after 30 minutes of grace, and reports disk pressure below 10% available.
+If the disk path is unavailable, the watchdog still checks the schedule and
+flushes alerts, logs `disk_error: unavailable`, and exits nonzero.
 Launchd can coalesce runs after a sleeping Mac wakes. After a missed or failed
 slot, check the actual jobs and run the following with the affected Central
-date once the cause is fixed. Jobs use the Engine's current records on recovery.
+date once the cause is fixed. A successful run for that date resolves its
+incidents. Jobs use the Engine's current records on recovery.
 
 ```sh
 python3 -B studio/nightly/schedule.py retry "$NIGHTLY_CONFIG" --date YYYY-MM-DD
@@ -137,8 +140,9 @@ and a PostgreSQL client at least as new as the server. Set libpq connection
 settings using a private service file and password file. Set
 `BACKUP_AGE_RECIPIENT` to the recovery public key. Keep the recovery identity
 with the restore operator. Pass the complete, approved schema selection.
-`pg_dump` archives those schemas and streams directly into age. A completed
-ciphertext is published at a new path only after both commands succeed.
+`pg_dump` requires every schema selection to match and streams directly into
+age. A completed ciphertext is published at a new path only after both
+commands succeed.
 [PostgreSQL pg_dump](https://www.postgresql.org/docs/18/app-pgdump.html) ·
 [age manual](https://github.com/FiloSottile/age/blob/main/doc/age.1.ronn)
 
