@@ -4814,6 +4814,7 @@ create table doc_link (
 		and (readiness_by_kind ->> 'mail') in ('ready', 'signed_out', 'plan_limited') is not false
 	),
 	backend text constraint doc_link_backend check (backend in ('claude', 'codex')),
+	protocol_version integer constraint doc_link_protocol_version check (protocol_version >= 0),
 	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
 );
 
@@ -4829,7 +4830,7 @@ create policy doc_link_credential on doc_link for select to engine using (
 );
 revoke all on doc_link from public, engine_reader;
 grant select, insert, delete on doc_link to engine;
-grant update (credential_hash, issued_at, last_seen_at, readiness, readiness_by_kind, backend) on doc_link to engine;
+grant update (credential_hash, issued_at, last_seen_at, readiness, readiness_by_kind, backend, protocol_version) on doc_link to engine;
 
 create table doc_model_choice (
 	owner_user_id uuid primary key,

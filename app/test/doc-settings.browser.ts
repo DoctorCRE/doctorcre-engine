@@ -45,6 +45,75 @@ async function settingsFixture(
   return page;
 }
 
+test("Settings displays Doc link version, providers, and synced folder status", async (t) => {
+  const folder = {
+    link_id: "00000000-0000-4000-8000-000000000104",
+    canonical_root: "/fixture/Example Synced Folder",
+    status: "ready",
+  };
+  const claude = { provider: "claude", readiness: "ready", models: [] };
+  const codex = { provider: "codex", readiness: "signed_out", models: [] };
+  const health = {
+    status: "ready",
+    backend: "claude",
+    protocol: { installed: 6, expected: 6 },
+    local_folder: folder,
+    choice: { first: { provider: "claude", model: null, effort: null }, second: null },
+    providers: [claude, codex],
+  };
+  let payload: object = health;
+  const page = await settingsFixture(t, 390, async (request) =>
+    new URL(request.url).pathname === "/api/engine/doc/link"
+      ? Response.json(payload)
+      : Response.json({}, { status: 404 }),
+  );
+  const section = page.getByRole("region", { name: "Doc link" });
+  const refresh = section.getByRole("button", { name: "Refresh Doc status" });
+  await expect(section.getByText("Doc is ready on your Mac.")).toBeVisible();
+  await expect(section.getByText(/6 installed \(current\) · Engine expects 6/)).toBeVisible();
+  await expect(section.getByText("Claude Code · Ready")).toBeVisible();
+  await expect(section.getByText("Codex · Sign in on your Mac")).toBeVisible();
+  await expect(section.getByText(folder.canonical_root)).toBeVisible();
+  await expect(section.getByText("Ready", { exact: true })).toBeVisible();
+
+  payload = { ...health, local_folder: null };
+  await refresh.click();
+  await expect(section.getByText(/No synced folder configured/)).toBeVisible();
+
+  payload = { ...health, protocol: { installed: 5, expected: 6 }, providers: [claude], local_folder: null };
+  await refresh.click();
+  const warning = section.getByRole("alert");
+  await expect(warning).toContainText("Doc link update needed.");
+  await expect(warning).toContainText("bash scripts/install-doc-link.sh --refresh");
+  await expect(warning.getByRole("link")).toHaveAttribute("href", /#refresh-doc-link$/);
+  await expect(section.getByText(/5 installed · Engine expects 6/)).toBeVisible();
+  await expect(section.getByText("Codex · Not configured")).toBeVisible();
+  await expect(section.getByText(/No synced folder reported/)).toBeVisible();
+
+  const raw = "raw fixture CLI output";
+  const credential = "made-up fixture credential";
+  payload = {
+    ...health,
+    status: "unavailable",
+    reason: raw,
+    credential,
+    local_folder: { ...folder, status: "folder_not_writable" },
+  };
+  await refresh.click();
+  await expect(section.getByText("Doc cannot start chat on your Mac right now.")).toBeVisible();
+  await expect(section.getByText("Doc cannot write to this folder.")).toBeVisible();
+  await expect(section).not.toContainText(raw);
+  await expect(section).not.toContainText(credential);
+
+  payload = { status: "mac_off", backend: "claude" };
+  await refresh.click();
+  await expect(section.getByText("Doc answers when your Mac is on.")).toBeVisible();
+  await expect(section.getByText(/Installed version unreported/)).toBeVisible();
+  await expect(section.getByText("Claude Code · Status unreported")).toBeVisible();
+  await expect(section.getByText(/No synced folder reported/)).toBeVisible();
+  await expect(warning).toHaveCount(0);
+});
+
 test("Standing jobs saves, pauses and runs the exact schedule and chat at desktop and phone widths", async (t) => {
   for (const width of [1440, 390]) {
     await t.test(`${width}px`, async (t) => {

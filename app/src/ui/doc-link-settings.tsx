@@ -4,7 +4,14 @@ import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import type { DocLinkCredential } from "../../../shared/doc.ts";
 
-import { type DocLink, type DocLinkRequest, docLinkMessage, readDocLinkStatus, requestDocLink } from "./doc-link";
+import {
+  type DocLink,
+  type DocLinkRequest,
+  docLinkMessage,
+  providerNames,
+  readDocLinkStatus,
+  requestDocLink,
+} from "./doc-link";
 import { DocActionPreferenceSettings, DocPreferenceSettings } from "./doc-preference-settings";
 import { DocStandingJobSettings } from "./doc-standing-job-settings";
 
@@ -15,6 +22,70 @@ function isDocLinkCredential(data: unknown): data is DocLinkCredential {
     "credential" in data &&
     typeof data.credential === "string" &&
     /^[A-Za-z0-9_-]{43}$/.test(data.credential)
+  );
+}
+
+const setupGuide = "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/doc-harness/setup.md";
+const providerReadiness = { ready: "Ready", signed_out: "Sign in on your Mac", plan_limited: "Plan paused" };
+const folderReadiness = {
+  ready: "Ready",
+  root_changed: "Folder changed. Choose it again in setup.",
+  folder_not_writable: "Doc cannot write to this folder.",
+};
+
+function DocLinkHealth({ link }: { link: DocLink }) {
+  const { protocol, picker, localFolder } = link;
+  const installed = protocol?.installed;
+  const updateNeeded =
+    (protocol && installed != null && installed < protocol.expected) || link.reason === "Update Doc on this Mac";
+  const offline = link.status === "mac_off";
+  return (
+    <div className="doc-link-health">
+      <p>
+        Doc link version ·{" "}
+        {installed
+          ? `${installed} installed${installed === protocol?.expected ? " (current)" : ""}`
+          : "Installed version unreported"}
+        {protocol && ` · Engine expects ${protocol.expected}`}
+      </p>
+      {updateNeeded && (
+        <p className="pref-message" role="alert">
+          <strong>Doc link update needed.</strong> On the linked Mac, run{" "}
+          <code>bash scripts/install-doc-link.sh --refresh</code> from the{" "}
+          <a href={`${setupGuide}#refresh-doc-link`}>current Engine checkout</a>.
+        </p>
+      )}
+      <ul aria-label={offline ? "Last reported provider status" : "Provider status"}>
+        {(["claude", "codex"] as const).map((provider) => {
+          const report = picker?.providers.find((entry) => entry.provider === provider);
+          const readiness = report
+            ? report.readiness
+              ? providerReadiness[report.readiness]
+              : "Unavailable"
+            : picker?.providers.length
+              ? "Not configured"
+              : "Status unreported";
+          return (
+            <li key={provider}>
+              {providerNames[provider]} · {readiness}
+              {offline && report ? " (last reported)" : ""}
+            </li>
+          );
+        })}
+      </ul>
+      <h3>Local synced folder</h3>
+      {localFolder ? (
+        <>
+          <p>{localFolder.canonical_root}</p>
+          <p>{offline ? "Your linked Mac is offline." : folderReadiness[localFolder.status]}</p>
+        </>
+      ) : (
+        <p>
+          {protocol && installed === protocol.expected ? "No synced folder configured." : "No synced folder reported."}{" "}
+          <a href={setupGuide}>Open Doc link setup</a> to choose a folder on your Mac.
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -107,11 +178,12 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
       </div>
       <p role="status">
         {status
-          ? (status.reason ?? docLinkMessage(status.status, status.backend, status.resetsAt))
+          ? docLinkMessage(status.status, status.backend, status.resetsAt)
           : busy
             ? "Checking Doc status…"
             : "Couldn't load Doc status."}
       </p>
+      {status && status.status !== "not_set_up" && !code && <DocLinkHealth link={status} />}
       {notice && <p role="status">{notice}</p>}
       {code ? (
         <>

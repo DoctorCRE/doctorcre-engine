@@ -7,6 +7,7 @@ import { type TestContext, test } from "node:test";
 import { z } from "zod";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
+import { docLinkProtocolVersion } from "../shared/doc.ts";
 import { dispatchDocBackup } from "./doc-backup.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import type { DocProviderReport } from "./doc-models.ts";
@@ -49,7 +50,7 @@ async function runSubtest(
 
 async function exerciseDocLink(
 	t: TestContext,
-	scenario: "journey" | "polling" | "judgment" | "stop" | "live",
+	scenario: "journey" | "polling" | "judgment" | "stop" | "live" | "health",
 ) {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	const reader = `doc_read_${randomUUID().replaceAll("-", "")}`;
@@ -170,6 +171,7 @@ async function exerciseDocLink(
 				"choice",
 				"connected",
 				"issued_at",
+				...(status.issued_at ? ["protocol"] : []),
 				"provider",
 				"providers",
 				"readiness_code",
@@ -218,15 +220,113 @@ async function exerciseDocLink(
 		const readinessMigration = await readSchema(
 			"add-doc-link-readiness-by-kind.sql",
 		);
+		const protocolMigration = await readSchema(
+			"add-doc-link-protocol-version.sql",
+		);
 		const restoreProviderLink = () =>
 			db.query(`alter table next.doc_link_provider
 			add foreign key (owner_user_id) references next.doc_link on delete cascade`);
-		if (scenario === "live") {
+		if (scenario === "live" || scenario === "health") {
 			await db.query(await readSchema("add-doc-link.sql"));
 			await db.query(await readSchema("add-doc-link-readiness.sql"));
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
+			await db.query(protocolMigration);
 			await restoreProviderLink();
+
+			if (scenario === "health") {
+				const credential = await issue(first);
+				const expected = docLinkProtocolVersion;
+				assert.partialDeepStrictEqual(await presence(first), {
+					status: "mac_off",
+					protocol: { installed: null, expected },
+				});
+				const claude = {
+					provider: "claude",
+					readiness: "ready",
+					resets_at: null,
+					models: [],
+				} as const;
+				const report = (providers: unknown[], version?: string) =>
+					request(`${engineOrigin}${linkPath}/claim`, {
+						method: "POST",
+						headers: {
+							Authorization: `Bearer ${credential}`,
+							"Doc-Link-Prompt-Boundary": docLinkPromptBoundary,
+							"Doc-Link-Backend": "claude",
+							...(version !== undefined && { "Doc-Link-Protocol": version }),
+						},
+						body: JSON.stringify({ providers }),
+					});
+				assert.equal((await report([claude])).status, 204);
+				assert.partialDeepStrictEqual(await presence(first), {
+					status: "ready",
+					protocol: { installed: 5, expected },
+				});
+				assert.equal(
+					(
+						await report(
+							[claude, { ...claude, provider: "codex" }],
+							String(expected),
+						)
+					).status,
+					204,
+				);
+				assert.partialDeepStrictEqual(await presence(first), {
+					status: "ready",
+					protocol: { installed: expected, expected },
+					providers: [
+						{ provider: "claude", readiness: "ready" },
+						{ provider: "codex", readiness: "ready" },
+					],
+				});
+				assert.equal((await poll(credential)).status, 204);
+				assert.partialDeepStrictEqual(await presence(first), {
+					protocol: { installed: expected, expected },
+				});
+
+				const raw = `raw example CLI output with ${credential}`;
+				const rejected = await report([claude], raw);
+				assert.equal(rejected.status, 400);
+				assert.deepEqual(await rejected.json(), {
+					error: "invalid_protocol_version",
+				});
+				assert.equal(
+					(
+						await report(
+							[{ ...claude, readiness: null, unavailable_reason: raw }],
+							String(expected),
+						)
+					).status,
+					204,
+				);
+				const blocked = await presence(first);
+				assert.partialDeepStrictEqual(blocked, {
+					status: "unavailable",
+					protocol: { installed: expected, expected },
+					providers: [{ provider: "claude", readiness: null }],
+				});
+				assert.ok(!("local_folder" in blocked));
+				assert.ok(!JSON.stringify(blocked).includes(credential));
+				assert.ok(!JSON.stringify(blocked).includes("raw example CLI output"));
+				assert.ok(!("protocol" in (await presence(second))));
+
+				await db.query(
+					"update next.doc_link set last_seen_at = statement_timestamp() - interval '31 seconds' where owner_user_id = $1",
+					[appUserId],
+				);
+				assert.partialDeepStrictEqual(await presence(first), {
+					status: "mac_off",
+					protocol: { installed: expected, expected },
+				});
+				await issue(first);
+				assert.partialDeepStrictEqual(await presence(first), {
+					status: "mac_off",
+					protocol: { installed: null, expected },
+					providers: [],
+				});
+				return;
+			}
 
 			const channel = channelTest(t);
 			const upgrades: Request[] = [];
@@ -379,6 +479,7 @@ async function exerciseDocLink(
 			await db.query(await readSchema("add-doc-link-readiness.sql"));
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
+			await db.query(protocolMigration);
 			await restoreProviderLink();
 			const credential = await issue(first);
 			const foreign = await issue(second);
@@ -489,6 +590,7 @@ async function exerciseDocLink(
 				await db.query(await readSchema("add-doc-link-readiness.sql"));
 				await db.query(await readSchema("add-doc-link-backend.sql"));
 				await db.query(readinessMigration);
+				await db.query(protocolMigration);
 				await restoreProviderLink();
 				const credential = randomBytes(32).toString("base64url");
 				const hash = createHash("sha256").update(credential).digest("hex");
@@ -526,6 +628,7 @@ async function exerciseDocLink(
 			await db.query(await readSchema("add-doc-link-backend.sql"));
 			await db.query(readinessMigration);
 			await db.query(readinessMigration);
+			await db.query(protocolMigration);
 			await restoreProviderLink();
 
 			assert.equal((await send({})).status, 401);
@@ -1019,6 +1122,7 @@ async function exerciseDocLink(
 					readiness_code: code,
 					backend,
 					provider: backend,
+					protocol: { installed: 5, expected: docLinkProtocolVersion },
 				});
 			}
 			await db.query(
@@ -1033,6 +1137,7 @@ async function exerciseDocLink(
 				readiness_code: "doc_mac_off",
 				backend: "claude",
 				provider: "claude",
+				protocol: { installed: 5, expected: docLinkProtocolVersion },
 			});
 			assert.equal(
 				(await poll(credential, { "Doc-Link-Readiness": "ready" })).status,
@@ -1042,6 +1147,7 @@ async function exerciseDocLink(
 				...status,
 				backend: "claude",
 				provider: "claude",
+				protocol: { installed: 5, expected: docLinkProtocolVersion },
 			});
 
 			await t.test(
@@ -2148,6 +2254,7 @@ for (const scenario of [
 	"judgment",
 	"stop",
 	"live",
+	"health",
 ] as const) {
 	test(`Doc link ${scenario}`, (t) => exerciseDocLink(t, scenario));
 }

@@ -6,6 +6,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { docLinkProtocolVersion } from "../shared/doc.ts";
 import {
 	childClaim,
 	childJobPrompt,
@@ -1067,6 +1068,7 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 		const providers = drivers.map((driver) => driver.report());
 		const headers = new Headers({
 			"Content-Type": "application/json",
+			"Doc-Link-Protocol": String(docLinkProtocolVersion),
 			"Doc-Link-Backend": mailDriver.name,
 			"Doc-Link-Work-Readiness": JSON.stringify({
 				chat: mail.readiness,

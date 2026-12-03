@@ -293,7 +293,7 @@ async function verifiesCredential(config: Parameters<typeof postDocLink>[0]) {
 	return true;
 }
 
-async function readSetup(plutil: string, engine: string) {
+async function readSetup(plutil: string, engine?: string) {
 	const library = join(homedir(), "Library");
 	const support = join(library, "Application Support", "DoctorCRE Doc");
 	const agents = join(library, "LaunchAgents");
@@ -308,7 +308,8 @@ async function readSetup(plutil: string, engine: string) {
 	]);
 	const config = stored?.config;
 	const previousCredential =
-		config && new URL(config.engine).origin === new URL(engine).origin
+		config &&
+		(!engine || new URL(config.engine).origin === new URL(engine).origin)
 			? { config, accepted: await verifiesCredential(config) }
 			: undefined;
 	const plistHome =
@@ -332,7 +333,8 @@ async function readSetup(plutil: string, engine: string) {
 			: undefined;
 	const configHome =
 		config && "backends" in config ? config.codex_home : undefined;
-	const customHome = process.env.CODEX_HOME || agentHome || configHome;
+	const customHome =
+		(engine && process.env.CODEX_HOME) || agentHome || configHome;
 	return {
 		support,
 		agents,
@@ -454,22 +456,81 @@ async function discoverBackend(
 	}
 }
 
+async function setupConfig(
+	setup: Setup,
+	engine: string,
+	snapshot: Awaited<ReturnType<typeof readSetup>>,
+) {
+	const { codexDirectory } = snapshot;
+	const registrations = snapshot.config
+		? configuredBackends(snapshot.config)
+		: [];
+	const recorded = (name: RegisteredBackend["backend"]) =>
+		registrations.find(({ backend }) => backend === name)?.binary;
+
+	const selected =
+		setup.kind === "codex"
+			? await prepareCodex(setup.binary, codexDirectory)
+			: await prepareClaude(recorded("claude"));
+	const other =
+		setup.kind === "codex"
+			? await discoverBackend(
+					"claude",
+					[await findClaude(), recorded("claude")],
+					codexDirectory,
+				)
+			: await discoverBackend(
+					"codex",
+					[findOnPath("codex"), recorded("codex")],
+					codexDirectory,
+				);
+	const registered = other ? [selected, other] : [selected];
+
+	checkLaunchDomain(snapshot.domain);
+	const previous = snapshot.previousCredential;
+	const cached = previous?.accepted ? previous.config.credential : undefined;
+	const config = docLinkConfigSchema.safeParse({
+		engine,
+		default_backend: selected.backend,
+		backends: registered,
+		...(codexDirectory && { codex_home: codexDirectory }),
+		credential: cached ?? (await readCredential()),
+	});
+	if (!config.success)
+		throw new SetupError(
+			"Copy a Doc link credential from the app and run setup again.",
+		);
+	if (!cached && !(await verifiesCredential(config.data)))
+		throw new SetupError(
+			"The Doc link code was refused. Make a new one in the app and run this again.",
+		);
+	return `${JSON.stringify(config.data)}\n`;
+}
+
+function checkLaunchDomain(domain: string) {
+	if (launchctl("print", domain) !== 0)
+		throw new SetupError(
+			"Open Terminal under your macOS login and run setup again.",
+		);
+}
+
 async function configureLink(
 	args: readonly string[],
 	plutil: string,
 	wait: Wait,
 ) {
+	const refresh = args.length === 1 && args[0] === "--refresh";
+	const setup = refresh ? undefined : parseSetup(args);
+	const engine = setup && docLinkEngineSchema.safeParse(setup.origin);
+	if (engine && !engine.success)
+		throw new SetupError(
+			"Use the HTTPS engine origin supplied with your Doc setup command.",
+		);
 	await using _lock = await takeSetupLock();
 	let snapshot: Awaited<ReturnType<typeof readSetup>> | undefined;
 	let changed = false;
 	try {
-		const setup = parseSetup(args);
-		const engine = docLinkEngineSchema.safeParse(setup.origin);
-		if (!engine.success)
-			throw new SetupError(
-				"Use the HTTPS engine origin supplied with your Doc setup command.",
-			);
-		snapshot = await readSetup(plutil, engine.data);
+		snapshot = await readSetup(plutil, engine?.data);
 		const {
 			codexDirectory,
 			domain,
@@ -478,53 +539,15 @@ async function configureLink(
 			agentPath,
 			support,
 			agents,
+			previousCredential,
 		} = snapshot;
-		const registrations = snapshot.config
-			? configuredBackends(snapshot.config)
-			: [];
-		const recorded = (name: RegisteredBackend["backend"]) =>
-			registrations.find(({ backend }) => backend === name)?.binary;
-
-		const selected =
-			setup.kind === "codex"
-				? await prepareCodex(setup.binary, codexDirectory)
-				: await prepareClaude(recorded("claude"));
-		const other =
-			setup.kind === "codex"
-				? await discoverBackend(
-						"claude",
-						[await findClaude(), recorded("claude")],
-						codexDirectory,
-					)
-				: await discoverBackend(
-						"codex",
-						[findOnPath("codex"), recorded("codex")],
-						codexDirectory,
-					);
-		const registered = other ? [selected, other] : [selected];
-
-		if (launchctl("print", domain) !== 0)
+		if (refresh && !previousCredential?.accepted)
 			throw new SetupError(
-				"Open Terminal under your macOS login and run setup again.",
+				"Doc link could not refresh its saved link. Run Doc link setup with a valid link code.",
 			);
-
-		const previous = snapshot.previousCredential;
-		const cached = previous?.accepted ? previous.config.credential : undefined;
-		const config = docLinkConfigSchema.safeParse({
-			engine: engine.data,
-			default_backend: selected.backend,
-			backends: registered,
-			...(codexDirectory && { codex_home: codexDirectory }),
-			credential: cached ?? (await readCredential()),
-		});
-		if (!config.success)
-			throw new SetupError(
-				"Copy a Doc link credential from the app and run setup again.",
-			);
-		if (!cached && !(await verifiesCredential(config.data)))
-			throw new SetupError(
-				"The Doc link code was refused. Make a new one in the app and run this again.",
-			);
+		if (refresh) checkLaunchDomain(domain);
+		const config =
+			setup && engine && (await setupConfig(setup, engine.data, snapshot));
 
 		await mkdir(support, { recursive: true, mode: 0o700 });
 		const info = await lstat(support);
@@ -548,7 +571,7 @@ async function configureLink(
 			);
 		changed = true;
 		await replaceFile(agentPath, plist);
-		await replaceFile(configPath, `${JSON.stringify(config.data)}\n`);
+		if (config) await replaceFile(configPath, config);
 		if (
 			launchctl("enable", service) !== 0 ||
 			launchctl("bootstrap", domain, agentPath) !== 0
@@ -557,7 +580,8 @@ async function configureLink(
 				"Could not start Doc link. Check that your macOS login allows background items and run setup again.",
 			);
 	} catch (error) {
-		if (snapshot) await restoreSetup(snapshot, changed, wait);
+		if (snapshot && (!refresh || changed))
+			await restoreSetup(snapshot, changed, wait);
 		throw error;
 	}
 }

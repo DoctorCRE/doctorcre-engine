@@ -116,6 +116,10 @@ export type DocActionPreference =
 
 export type DocLinkCredential = { credential: string };
 
+// Versions through 5 were reported as the prompt boundary.
+export const docLinkProtocolVersion = 6;
+export type DocLinkProtocol = { installed: number | null; expected: number };
+
 export type DocLinkStatus =
 	| "not_set_up"
 	| "mac_off"
@@ -157,6 +161,7 @@ export type DocLinkPresence = DocPicker & {
 	backend: DocProvider | null;
 	provider: DocProvider | null;
 	resets_at: string | null;
+	protocol?: DocLinkProtocol;
 };
 
 type StandingJobDestination =
