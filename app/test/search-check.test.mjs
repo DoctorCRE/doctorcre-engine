@@ -13,6 +13,7 @@ import { fileURLToPath } from "node:url";
 
 import { createFixtureClient } from "../js/fixture-client.js";
 import { PREFERENCES_KEY } from "../js/shell.js";
+import worker from "../src/worker.js";
 import {
   AUTHORIZATION_SENTENCE, NOT_SEARCHED_SENTENCE, SAVED_VIEWS_KEY, SAVED_VIEW_SENTENCE,
   SCOPE_CHIP_SENTENCE, SEARCH_STATE_COPY, SEARCH_STATES, applyScope,
@@ -462,10 +463,13 @@ test('Search deal display filters UUID-shaped references and trims readable refe
   assert.deepEqual(shown, references.map(([, label]) => [label, label]));
 });
 
-test('unversioned Search links direct and linked deals by their IDs', () => {
+test('versioned relationship Search links direct and linked deals by their IDs', () => {
   const deal = { name: 'Demo Dental Lease', phase: null, owner: null, client_ref: 'C-013',
     invoiced_on: null, closed_on: null, lane: null, outcome: null };
-  const payload = { ...emptyPayload,
+  const legacy = { ...emptyPayload, deals: [deal], deals_via_link: [deal] };
+  assert.ok(validSearchPayload(legacy));
+  assert.equal(validSearchPayload({ ...legacy, deals: [{ ...deal, id: 'demo-deal-1', ref: 'D-010' }] }), false);
+  const payload = { ...emptyPayload, schema_version: 'search-relations.v1',
     deals: [{ ...deal, id: 'demo-deal-1', ref: 'D-010' }],
     deals_via_link: [{ ...deal, id: 'demo-deal-2', ref: null }],
   };
@@ -474,9 +478,26 @@ test('unversioned Search links direct and linked deals by their IDs', () => {
     ['/deals?deal=demo-deal-1', 'D-010'],
     ['/deals?deal=demo-deal-2', undefined],
   ]);
-  assert.ok(validSearchPayload({ ...payload, deals: [{ ...deal, id: 'demo-deal-1' }] }));
-  assert.equal(validSearchPayload({ ...payload, deals: [{ ...deal, id: 10 }] }), false);
-  assert.equal(validSearchPayload({ ...payload, deals_via_link: [{ ...deal, ref: 10 }] }), false);
+  assert.equal(validSearchPayload({ ...payload, deals: [deal] }), false);
+  assert.equal(validSearchPayload({ ...payload, deals: [{ ...deal, id: 10, ref: null }] }), false);
+  assert.equal(validSearchPayload({ ...payload, deals_via_link: [{ ...deal, id: 'demo-deal-2', ref: 10 }] }), false);
+});
+
+test('the App Worker forwards the versioned Search query to PartnerApp', async () => {
+  const url = 'https://app.doctorcre.com/api/engine/find?query=Demo+Clinic%26Unit&contract=search-relations.v1';
+  const response = await worker.fetch(new Request(url), {
+    APP_ENV: 'production',
+    PARTNER_SIGN_IN: 'engine',
+    PARTNER_APP: {
+      async fetch(request) {
+        assert.equal(request.method, 'GET');
+        assert.equal(request.url, url);
+        return Response.json({ ...emptyPayload, schema_version: 'search-relations.v1' });
+      },
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).schema_version, 'search-relations.v1');
 });
 
 test('a deal listed under Deals is not listed again under its client', () => {

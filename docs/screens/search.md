@@ -15,9 +15,12 @@
 | Entry          | Read                                                  | What it supplies                                                                                                                        |
 | -------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
 | Search page    | `GET /find` with `x-doctorcre-search: search.v1`      | Matching people, companies, deals, linked deals, and deal files.                                                                        |
+| Search with Connections or Lead and client links in scope | `GET /find?contract=search-relations.v1` | The relationship result groups and deal rows that open by ID. |
 | Quick switcher | `GET /relationships?contract=relationship-network.v1` | Party IDs and destinations. The new schema includes the party's `city` and most recently started current `company_name`, when recorded. |
 | Quick switcher | Deals board and Home inbox                            | Task destinations. Both reads exclude cancelled steps.                                                                                  |
 
 Deal matches and linked deals in `search.v1` include `ref` when the deal has a readable non-UUID copied reference. The response omits `ref` otherwise. Links open the deal by `id`.
+
+On the new database, `search-relations.v1` returns the original Find groups with `schema_version: "search-relations.v1"`. Direct and linked deal rows include the deal's `id` and a readable copied `ref`, or `null` when there is no readable reference. Requests without a contract or version header keep the original Find response shape.
 
 On the new database, the signed-in Search read returns up to 15 filed deal documents in `files`. It matches part or all of the stored filename, ignoring case. Each result gives the filename and document ID as `name` and `id`, plus `deal_id` and `deal_name` for the deal page. Both partners can find files on either partner's deals.

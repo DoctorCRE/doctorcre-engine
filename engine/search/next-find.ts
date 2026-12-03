@@ -119,25 +119,10 @@ export const matchingDealFiles = (db: Transaction<DB>, pattern: string) =>
 		.orderBy("doc.id")
 		.limit(15);
 
-const searchDeals = (db: Transaction<DB>) =>
+const searchDeals = (db: Transaction<DB>, withDealLinks: boolean) =>
 	db
 		.selectFrom(selectNextDeals(db).as("deals"))
-		.leftJoin(
-			db
-				.selectFrom("outside_id")
-				.select(({ fn }) => ["deal_id", fn.min("value").as("ref")])
-				.where("deal_id", "is not", null)
-				.where(
-					sql<boolean>`value !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'`,
-				)
-				.groupBy("deal_id")
-				.as("deal_refs"),
-			"deal_refs.deal_id",
-			"deals.id",
-		)
 		.select([
-			"deals.id",
-			"deal_refs.ref",
 			"name",
 			"phase",
 			"owner",
@@ -148,7 +133,24 @@ const searchDeals = (db: Transaction<DB>) =>
 			sql<string>`case workspace_kind when 'national_account' then 'national' else 'territory' end`.as(
 				"lane",
 			),
-		]);
+		])
+		.$if(withDealLinks, (query) =>
+			query
+				.leftJoin(
+					db
+						.selectFrom("outside_id")
+						.select(({ fn }) => ["deal_id", fn.min("value").as("ref")])
+						.where("deal_id", "is not", null)
+						.where(
+							sql<boolean>`value !~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'`,
+						)
+						.groupBy("deal_id")
+						.as("deal_refs"),
+					"deal_refs.deal_id",
+					"deals.id",
+				)
+				.select(["deals.id", "deal_refs.ref"]),
+		);
 
 const connectionEndpoint = (id: Expression<string>) =>
 	sql`select p.name, coalesce(copied.ref, p.id::text) as ref
@@ -193,7 +195,11 @@ const leadClientLinks = (db: Transaction<DB>, ids: string[]) =>
 		join party client on client.id = pairs.client_id
 		order by link_basis desc, lead_ref, client_ref limit 20`.execute(db);
 
-export async function readNextFind(db: Transaction<DB>, query: string) {
+export async function readNextFind(
+	db: Transaction<DB>,
+	query: string,
+	withDealLinks = false,
+) {
 	const { rows: contacts } = await findContacts(db, query);
 	const names = [
 		...new Set(contacts.filter((p) => p.kind === "party").map((p) => p.name)),
@@ -215,7 +221,8 @@ export async function readNextFind(db: Transaction<DB>, query: string) {
 		};
 	});
 	const ids = [...new Set(contacts.map((p) => p.id))];
-	const deals = searchDeals(db)
+	const dealRows = searchDeals(db, withDealLinks);
+	const deals = dealRows
 		.where("deals.id", "in", matchingDeals(db, query).select("d.id"))
 		.orderBy("name")
 		.orderBy("deals.id")
@@ -240,7 +247,7 @@ export async function readNextFind(db: Transaction<DB>, query: string) {
 		deals_via_link:
 			ids.length === 0
 				? []
-				: await searchDeals(db)
+				: await dealRows
 						.where((eb) =>
 							eb.or([
 								sql<boolean>`client_id = any(${clients}::uuid[])`,

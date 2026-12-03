@@ -127,7 +127,7 @@ test('Global Search shows openable records with one count in both themes', async
     connections: [{ from_name: parties[0].name, to_name: parties[2].name, from_ref: 'C-DEMO-2', to_ref: 'demo-therapy', kind: 'knows', note: null }],
     note: 'Synthetic search results.',
   };
-  const legacyLinked = { ...legacy,
+  const legacyLinked = { ...legacy, schema_version: 'search-relations.v1',
     deals_via_link: [{ ...deal, invoiced_on: null, closed_on: null, lane: null, outcome: null }],
   };
   for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
@@ -151,8 +151,7 @@ test('Global Search shows openable records with one count in both themes', async
         if (params.name === 'find') {
           const query = params.arguments.query;
           assert.equal(route.request().headers()['x-doctorcre-search'], query.startsWith('Legacy ') ? undefined : 'search.v1');
-          if (query === 'Legacy connections') payload = legacy;
-          else if (query === 'Legacy linked') payload = legacyLinked;
+          if (query.startsWith('Legacy ')) payload = legacy;
           else payload = { schema_version: 'search.v1', parties, deals: query === 'Versioned linked' ? [] : [deal] };
         }
         if (params.name === 'lead-board') {
@@ -160,6 +159,13 @@ test('Global Search shows openable records with one count in both themes', async
         }
         if (params.name === 'quiet-follow-ups') payload = emptyQuietFollowUps();
         return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(payload) }] } } });
+      });
+      await page.route('**/api/engine/find?*', route => {
+        const params = new URL(route.request().url()).searchParams;
+        assert.equal(route.request().method(), 'GET');
+        assert.equal(params.get('contract'), 'search-relations.v1');
+        return route.fulfill({ json: params.get('query') === 'Legacy linked'
+          ? legacyLinked : { ...legacy, schema_version: 'search-relations.v1' } });
       });
       await page.route('**/{auth/session,api/system-work/session}', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
       await page.route('**/api/v1/business/{clients,vendors}**', route => route.fulfill({ json: directoryFixture(route.request().url()) }));
@@ -217,6 +223,7 @@ test('Global Search shows openable records with one count in both themes', async
         await results.getByRole('link', { name: parties[2].name, exact: true }).waitFor();
         assert.equal(await results.getByRole('heading', { name: deal.name, exact: true }).count(), 0);
         await page.locator('[data-view="Legacy linked deals"]').click();
+        await results.getByRole('link', { name: parties[2].name, exact: true }).waitFor();
         await dealRow.getByRole('link', { name: deal.name, exact: true }).waitFor();
         assert.equal(await dealRow.locator('.search-meta').textContent(), 'Deal · D-010 · Site Selection · Joe');
         await dealRow.getByRole('link', { name: deal.name, exact: true }).click();
