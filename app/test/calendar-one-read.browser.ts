@@ -3,7 +3,7 @@ import { mkdir, rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { expect as baseExpect } from "@playwright/test";
+import { expect as baseExpect, type WebSocketRoute } from "@playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
@@ -33,6 +33,13 @@ test("Calendar reads once and shows dates and next steps in the visible period",
       await t.test(`${width} ${theme}`, async (t) => {
         const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
         const reads: string[] = [];
+        const live = Promise.withResolvers<WebSocketRoute>();
+        await page.routeWebSocket("**/api/engine/live", (socket) => {
+          socket.onMessage((message) => {
+            if (message === "ping") socket.send("pong");
+          });
+          live.resolve(socket);
+        });
         await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
         await page.addInitScript((theme) => {
           localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme }));
@@ -44,6 +51,10 @@ test("Calendar reads once and shows dates and next steps in the visible period",
           if (url.origin !== app) return route.abort();
           if (url.pathname === calendarRead) {
             reads.push(url.pathname);
+            if (reads.length === 1) {
+              const socket = await live.promise;
+              socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+            }
             return route.fulfill({
               json: {
                 schema_version: "calendar-critical-dates.v1",

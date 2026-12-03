@@ -347,11 +347,13 @@ test("A meeting's name fills its block, and a resize refits it", async (t) => {
   await page.goto(`${app}/calendar?view=day&d=2026-10-22`);
   await expect(page.locator("#calAsOf")).toContainText("Updated");
 
-  const nine = await box(page, '.cal-hours [data-hour="9"]');
-  const quick = await box(page, '.cal-blocks li:has([title*="Quick call"])');
+  const { hour, quick } = await page.evaluate(() => ({
+    hour: document.querySelector('.cal-hours [data-hour="9"]')?.getBoundingClientRect().height,
+    quick: document.querySelector('.cal-blocks li:has([title*="Quick call"])')?.getBoundingClientRect().height,
+  }));
   assert.ok(
-    Math.abs(quick.height - nine.height / 2) <= 1,
-    `a 15-minute meeting takes half an hour so its name fits: ${quick.height}`,
+    hour && quick && Math.abs(quick - hour / 2) <= 1,
+    `a 15-minute meeting takes half an hour so its name fits: ${quick}px in a ${hour}px hour`,
   );
 
   const fit = () =>

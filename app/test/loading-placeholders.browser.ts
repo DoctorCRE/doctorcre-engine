@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { after, before, test } from "node:test";
-import type { Page, Route } from "@playwright/test";
+import type { Page, Route, WebSocketRoute } from "@playwright/test";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -640,14 +640,27 @@ test("Engine Home holds a grey tile where Today's meetings will appear while the
 });
 
 test("A failed first board read leaves the board empty, not grey", async (t) => {
-  const { page } = await open(t, "/deals?mode=live", { viewport: { width: 1440, height: 900 } }, (route, name) =>
-    name === "deal-room-board"
-      ? route.fulfill({ status: 500, json: { error: "synthetic" } })
-      : reply(route, { ok: true, items: [], deals: [] }),
+  const live = Promise.withResolvers<WebSocketRoute>();
+  let reads = 0;
+  const { page } = await open(
+    t,
+    "/deals?mode=live",
+    { viewport: { width: 1440, height: 900 } },
+    async (route, name) => {
+      if (name !== "deal-room-board") return reply(route, { ok: true, items: [], deals: [] });
+      if (++reads === 1) {
+        const socket = await live.promise;
+        socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+      }
+      return route.fulfill({ status: 500, json: { error: "synthetic" } });
+    },
+    "light",
+    async (page) => page.routeWebSocket("**/api/engine/live", live.resolve),
   );
   await page.getByText(/The board could not be read/).waitFor();
   assert.equal(await page.locator(".board-placeholder").count(), 0);
   assert.equal(await page.locator("#kanban").getAttribute("aria-busy"), "false");
+  assert.equal(reads, 1);
 });
 
 async function heldBoard(t: { after: (fn: () => unknown) => void }, path: string, width: number) {

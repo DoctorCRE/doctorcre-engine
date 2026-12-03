@@ -55,7 +55,12 @@ type Topic = keyof typeof topics;
 type QueryKey = (typeof topics)[Exclude<Topic, "day">][number];
 type Cursor = { epoch: string; seq: number };
 type Reader = (notice?: LiveNoticeFrame) => void | Promise<void>;
-type View = { keys: readonly QueryKey[]; read: Reader; onResume?: () => void | Promise<void> };
+type View = {
+  keys: readonly QueryKey[];
+  read: Reader;
+  initialRead: "page" | "channel";
+  onResume?: () => void | Promise<void>;
+};
 
 const tabs = new WeakMap<Document, { views: Set<View>; mounted: boolean }>();
 
@@ -71,9 +76,9 @@ export function mountLiveRefresh(
   root: Document,
   keys: readonly QueryKey[],
   read: Reader,
-  { onResume }: Pick<View, "onResume"> = {},
+  { initialRead = "channel", onResume }: Partial<Pick<View, "initialRead" | "onResume">> = {},
 ) {
-  const view: View = { keys, read, ...(onResume && { onResume }) };
+  const view: View = { keys, read, initialRead, ...(onResume && { onResume }) };
   const { views } = tabFor(root);
   views.add(view);
   return () => {
@@ -247,10 +252,12 @@ export function mountLiveChannel(root: Document, topbar: HTMLElement) {
         // eslint-disable-next-line no-restricted-syntax -- One heartbeat starts after the server handshake, cleared on close.
         socketTimer = win.setTimeout(beat, PING_MS);
       }
-      const refresh = !cursor || frame.type === "reset";
+      const firstConnection = !cursor;
       cursor = { epoch: frame.epoch, seq: frame.seq };
-      if (refresh) reread(tab.views);
-      else notify([...tab.views].flatMap(({ onResume }) => (onResume ? [onResume] : [])));
+      if (frame.type === "reset") reread(tab.views);
+      else if (firstConnection) {
+        notify([...tab.views].filter(({ initialRead }) => initialRead === "channel").map(({ read }) => read));
+      } else notify([...tab.views].flatMap(({ onResume }) => (onResume ? [onResume] : [])));
     };
 
     socket.onclose = () => {

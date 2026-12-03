@@ -4738,7 +4738,7 @@ async function boot() {
       void state.boardSync.requestRefresh('live-notice');
       // Step and date notices carry child IDs, including records the open deal has yet to read.
       if (notice?.topic !== 'deal' || notice.id === state.panelDeal) void refreshPanel({ changed: true });
-    });
+    }, { initialRead: 'page' });
     window.addEventListener('doctorcre-session-invalidated', unsubscribe, { once: true });
     window.addEventListener('pagehide', event => { if (!event.persisted) unsubscribe(); });
   }
