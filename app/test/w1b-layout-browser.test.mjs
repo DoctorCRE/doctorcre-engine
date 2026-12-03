@@ -187,8 +187,8 @@ test('R1 Lead detail clears immediately while resume revalidation is delayed',as
  const {page,goto}=await open(t);await goto('/leads');await page.locator('.lead-open').first().click();
  await page.locator('#detailStage').waitFor();
  let release;const pending=new Promise(resolve=>release=resolve);t.after(()=>release());
- const requested=page.waitForRequest(r=>r.url().endsWith('/api/system-work/session'));
- await page.route('**/api/system-work/session',async route=>{await pending;await route.fulfill({json:{actor:{slug:'dell'}}});});
+ const requested=page.waitForRequest(r=>r.url().endsWith('/auth/session'));
+ await page.route('**/auth/session',async route=>{await pending;await route.fulfill({json:{actor:{slug:'dell'}}});});
  await returnToTab(page);
  await page.waitForFunction(()=>document.querySelectorAll('.lead-card').length===0);
  assert.equal(await page.locator('#leadDetail').evaluate(n=>n.open),false);assert.equal(await page.locator('#detailBody').textContent(),'');await requested;release();

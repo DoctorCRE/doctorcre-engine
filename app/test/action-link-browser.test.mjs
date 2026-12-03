@@ -47,6 +47,7 @@ test('a saved reply link reads the current draft at phone and desktop widths and
     try {
       page.setDefaultTimeout(5000);
       await page.route(url => url.origin !== server.origin, route => route.abort());
+      await page.routeWebSocket('**/api/engine/live*', () => {});
       await page.goto(`${server.origin}/a/${oldReply.ref}?mode=live`);
       assert.equal(new URL(page.url()).pathname, `/inbox/card/${item}`);
       await page.getByRole('heading', { name: card.title }).waitFor();

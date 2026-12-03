@@ -82,9 +82,20 @@ const meetings = {
   },
 };
 
-type Reply = () => Response | object;
+type CalendarReply = Response | Record<string, unknown>;
+type Reply = () => CalendarReply | Promise<CalendarReply>;
 
 async function routeApp(page: Page, origin: string, ranges: string[], answer: Reply, datesAnswer: Reply = () => dates) {
+  await page.addInitScript(() => {
+    // Tests dispatch window focus when it belongs to the scenario.
+    window.addEventListener(
+      "focus",
+      (event) => {
+        if (event.isTrusted && event.target === window) event.stopImmediatePropagation();
+      },
+      true,
+    );
+  });
   await page.route("**/*", async (route) => {
     const request = route.request();
     const url = new URL(request.url());
@@ -92,7 +103,7 @@ async function routeApp(page: Page, origin: string, ranges: string[], answer: Re
     const read = url.pathname === datesRead ? datesAnswer : url.pathname === meetingsRead ? answer : null;
     if (read) {
       if (read === answer) ranges.push(url.search);
-      const reply = read();
+      const reply = await read();
       return reply instanceof Response
         ? route.fulfill({ status: reply.status, body: await reply.text() })
         : route.fulfill({ json: reply });
@@ -127,8 +138,11 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           localStorage.setItem("doctorcre:today", "closed");
         }, theme);
         const ranges: string[] = [];
-        let answer: () => Response | object = () => meetings;
-        await routeApp(page, server.origin, ranges, () => answer());
+        let answer: Reply = () => meetings;
+        await routeApp(page, server.origin, ranges, async () => {
+          if (ranges.length === 1) await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+          return answer();
+        });
         try {
           await page.request.post(`${server.origin}/api/test/seed`, {
             data: { namespace: `calendar-meetings-${width}-${theme}`, reset: true },
@@ -136,7 +150,13 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           await page.goto(`${app}/calendar?view=month&d=2026-10-01&day=2026-10-20`);
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
           await expect(page.locator("#calCount")).toHaveText("1 critical date · 3 meetings · 1 tour");
-          assert.deepEqual(ranges, ["?from=2026-09-27&to=2026-10-31"]);
+          const october = "?from=2026-09-27&to=2026-10-31";
+          assert.deepEqual(ranges, [october]);
+          await Promise.all([
+            page.waitForResponse((reply) => new URL(reply.url()).pathname === meetingsRead),
+            page.evaluate(() => window.dispatchEvent(new Event("focus"))),
+          ]);
+          assert.deepEqual(ranges, [october, october]);
           await expect(page.locator("main")).not.toContainText("two weeks");
           await expect(page.locator("body")).not.toContainText(/\b(CST|CDT)\b/);
           // A partner's Outlook sync state is for whoever runs the system, never a partner screen.

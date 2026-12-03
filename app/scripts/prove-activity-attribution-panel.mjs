@@ -1,10 +1,11 @@
+import assert from 'node:assert/strict';
 import { chromium as proofChromium } from './proof-browser.mjs';
 import { chromium } from 'playwright';
 import { CHROMIUM_SAFETY_ARGS } from './chromium-safety-args.mjs';
 import { readAppRelease, proofFetch, launchProofBrowser } from './app-release-reader.mjs';
 import { requireContainingRelease } from './containing-release.ts';
 import { pathToFileURL } from 'node:url';
-import { parseArgs } from 'node:util';
+import { isDeepStrictEqual, parseArgs } from 'node:util';
 const defaultEngine = {
   launch: options => proofChromium.launch({ ...options, args: [...CHROMIUM_SAFETY_ARGS, ...(options.args || [])] }),
   connectOverCDP: (endpoint, options) => chromium.connectOverCDP(endpoint, options),
@@ -23,38 +24,40 @@ export async function observeNatural(page, origin) {
   const button=page.locator('[data-attribution-id]').first();
   if (!await button.count()) throw unavailable('No canonical natural activity available');
   const activityId=await button.getAttribute('data-attribution-id');
-  const response=await page.evaluate(async activityId=>{
-    const {createActivityAttributionRead}=await import('/js/deal-timeline.js');
-    const {parseActivityDealAttribution}=await import('/js/ui-activity-attribution.generated.js');
-    return parseActivityDealAttribution(await createActivityAttributionRead()(activityId),activityId);
-  },activityId);
-  await button.click();
-  const panel=page.locator('[aria-label="Activity deal attribution"]');
-  await panel.locator('h4').waitFor();
-  const expectedHeadings={direct:'Direct deal attribution',source_linked:'Source-linked deal needs review',ambiguous:'Ambiguous deals need review',unresolved:'Deal attribution unresolved',unknown:'Activity attribution unknown',unavailable:'Activity attribution unavailable'};
-  if(await panel.locator('h4').textContent()!==expectedHeadings[response.attribution])throw Error('Rendered attribution disagrees with registered read');
-  const paragraphs=await panel.locator(':scope > p').allTextContents();
-  const expectedParagraphs=[`${response.credited_activity_count} credited activities`,...(response.candidates.length?['Review candidates. These links receive no activity credit.']:[]),`Coverage ${response.coverage}.`];
-  if(JSON.stringify(paragraphs)!==JSON.stringify(expectedParagraphs))throw Error('Rendered credit, review label or coverage disagrees');
-  const links=await panel.locator('a').evaluateAll(nodes=>nodes.map(n=>({label:n.textContent,href:n.getAttribute('href')})));
-  const deals=response.direct?[response.direct]:response.candidates;
-  if(JSON.stringify(links)!==JSON.stringify(deals.map(d=>({label:d.label,href:'/deals?deal='+d.deal_id}))))throw Error('Rendered recorded deal links disagree');
-  await panel.getByText('Version evidence',{exact:true}).click();
-  const evidence=await panel.locator('details').evaluate(node=>({
-    summary:node.querySelector('summary')?.textContent,
-    activity:Array.from(node.querySelectorAll(':scope > p'),n=>n.textContent),
-    deals:Array.from(node.querySelectorAll(':scope > div'),row=>({
-      label:row.querySelector('p')?.textContent,
-      evidence:Array.from(row.querySelectorAll('li'),n=>n.textContent),
-    })),
-  }));
-  const expectedEvidence={
-    summary:'Version evidence',
-    activity:[response.activity?`Activity ${response.activity.id}, version ${response.activity.version}. Source ${response.activity.source_ref}. Source version ${response.activity.source_version ?? 'not recorded'}.`:'No activity version available.'],
-    deals:deals.map(deal=>({label:`${deal.label}, deal version ${deal.deal_version}.`,evidence:deal.evidence.map(item=>`Activity ${item.activity_id}, version ${item.activity_version}.`)})),
+  const endpoint = new URL(`/api/engine/activities/${encodeURIComponent(activityId)}/deal-attribution`, origin).href;
+  const [response] = await Promise.all([
+    page.waitForResponse(reply => reply.url() === endpoint && reply.request().method() === 'GET'),
+    button.click(),
+  ]);
+  const unknown = response.status() === 404;
+  assert.ok(response.ok() || unknown, 'Engine attribution read succeeded or found no deal');
+  const evidence = unknown ? { kind: 'unknown' } : await response.json().catch(() => {
+    throw Error('Unreadable Engine attribution evidence');
+  });
+  const outcomes = {
+    credited: { attribution: 'direct', heading: 'Direct deal attribution', credit: 1, deals: [evidence.deal] },
+    ambiguous: { attribution: 'ambiguous', heading: 'Ambiguous deals need review', credit: 0, deals: evidence.candidates },
+    unknown: { attribution: 'unknown', heading: 'Activity attribution unknown', credit: 0, deals: [] },
   };
-  if(JSON.stringify(evidence)!==JSON.stringify(expectedEvidence))throw Error('Rendered version evidence disagrees');
-  return {activity_id:activityId,state:response.state,attribution:response.attribution,credited_activity_count:response.credited_activity_count,assertions:['state','credit','coverage','recorded links','version evidence']};
+  assert.ok(unknown || evidence?.kind === 'credited' || evidence?.kind === 'ambiguous', 'Engine returned an attribution outcome');
+  const { attribution, heading, credit, deals } = outcomes[evidence.kind];
+  const panel = page.locator('[aria-label="Activity deal attribution"]');
+  await panel.locator('h4').waitFor();
+  assert.ok(await panel.locator('h4').textContent() === heading, 'Rendered attribution agrees with Engine evidence');
+  const paragraphs = [`${credit} credited activities`];
+  if (attribution === 'ambiguous') paragraphs.push('Review candidates. These links receive no activity credit.');
+  assert.ok(isDeepStrictEqual(await panel.locator(':scope > p').allTextContents(), paragraphs), 'Rendered credit and review guidance');
+  const links = await panel.locator('a').evaluateAll(nodes => nodes.map(node => ({
+    label: node.textContent, href: node.getAttribute('href'),
+  })));
+  const expectedLinks = deals.map(deal => ({
+    label: deal.name || 'Name not available', href: `/deals?deal=${encodeURIComponent(deal.id)}`,
+  }));
+  assert.ok(isDeepStrictEqual(links, expectedLinks), 'Rendered links match Engine deals');
+  return {
+    activity_id: activityId, state: evidence.kind, attribution, credited_activity_count: credit,
+    assertions: ['state', 'credit', 'review guidance', 'recorded links'],
+  };
 }
 export async function prove({origin,expectedCommit,cdpUrl,timeoutMs=30000,engine=defaultEngine,readRelease,contains=requireContainingRelease,observe=observeNatural}={}) {
   const receipt={status:'insufficient_evidence',exitCode:78};

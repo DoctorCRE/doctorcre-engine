@@ -76,30 +76,30 @@ test('actual late browser acquisition closes after deadline without leaving its 
  }finally{await acquired.close();}
 });
 test('real CLI fixture passes, detects incorrect credit and preserves the supplied browser',async t=>{
- const {readFile}=await import('node:fs/promises');
  const {fileURLToPath}=await import('node:url');
  const {execFile}=await import('node:child_process');
  const {chromium}=await import('../scripts/proof-browser.mjs');
  const root=fileURLToPath(new URL('../',import.meta.url));
  const commit=await new Promise((yes,no)=>execFile('git',['rev-parse','HEAD'],{cwd:root},(error,out)=>error?no(error):yes(out.trim())));
- const recording=JSON.parse(await readFile(new URL('./fixtures/activity-attribution-panel/recordings.json',import.meta.url)));
+ const activityId='11111111-1111-4111-8111-111111111111';
+ const deal={id:'22222222-2222-4222-8222-222222222222',name:'Synthetic <Practice> & Lease'};
+ const credited={kind:'credited',deal};
+ const ambiguous={kind:'ambiguous',candidates:[deal,{id:'33333333-3333-4333-8333-333333333333',name:'Demo Renewal'}]};
  let server;
- const start=async(mutation,response=recording.cases[0].response)=>{
+ const start=async(mutation,response=credited)=>{
   await server?.close();
   server=await startWorkerFixture({assets,routes:new Map([['/deals',{contentType:'text/html',body:`<!doctype html><div class="kanban-card" hidden><button class="card-open">Open synthetic deal</button></div><main hidden><form id="detailUpdateForm">Synthetic detail</form><div id="updates"></div></main><script type="module">
     import {renderDealUpdates,mountActivityAttribution} from '/js/deal-timeline.js';
     setTimeout(()=>document.querySelector('.kanban-card').hidden=false,100);
-    const id=${JSON.stringify(recording.activity_id)};
+    const id=${JSON.stringify(activityId)};
     updates.innerHTML=renderDealUpdates({entries:[{id,kind:'note',summary:'Synthetic fixture activity',when:'2026-11-01T12:00:00Z'}],activities:[{id}]});
-    mountActivityAttribution(updates);
+    mountActivityAttribution(updates,{engineSignIn:true});
     document.querySelector('.card-open').onclick=()=>document.querySelector('main').hidden=false;
-    new MutationObserver(()=>{for(const p of updates.querySelectorAll('p,li,h4,a,summary'))if(p.textContent===${JSON.stringify(mutation?.[0])})p.textContent=${JSON.stringify(mutation?.[1])};}).observe(updates,{subtree:true,childList:true,characterData:true});
-   </script>`}]]),env:{APP_ENV:'production',GIT_SHA:commit,CARR:{fetch:async request=>{
-   if(new URL(request.url).pathname==='/mcp'){
-    const body=await request.json();
-    return Response.json({jsonrpc:'2.0',id:body.id,result:{content:[{type:'text',text:JSON.stringify(response)}]}});
-   }
-   return new Response('signed in');
+    new MutationObserver(()=>{for(const p of updates.querySelectorAll('p,h4,a'))if(p.textContent===${JSON.stringify(mutation?.[0])})p.textContent=${JSON.stringify(mutation?.[1])};}).observe(updates,{subtree:true,childList:true,characterData:true});
+   </script>`}]]),env:{APP_ENV:'production',GIT_SHA:commit,PARTNER_APP:{fetch:async request=>{
+   assert.equal(request.method,'GET');
+   assert.equal(new URL(request.url).pathname,`/api/engine/activities/${activityId}/deal-attribution`);
+   return response ? Response.json(response) : Response.json({error:'not_found'},{status:404});
   }}}});
  };
  t.after(()=>server?.close());
@@ -113,20 +113,18 @@ test('real CLI fixture passes, detects incorrect credit and preserves the suppli
  for(const mutation of [
   ['1 credited activities','0 credited activities'],
   ['1 credited activities','11 credited activities'],
-  ['Coverage complete.','Coverage incomplete.'],
   ['Direct deal attribution','Wrong direct deal attribution'],
   ['Synthetic <Practice> & Lease','Synthetic <Practice> & Lease wrong'],
-  ['Synthetic <Practice> & Lease, deal version 4.','Synthetic <Practice> & Lease, deal version 14.'],
-  [`Activity ${recording.activity_id}, version 3.`,`Activity ${recording.activity_id}, version 13.`],
-  [`Activity ${recording.activity_id}, version 3. Source activity:${recording.activity_id}. Source version synthetic-v2.`,`Activity ${recording.activity_id}, version 13. Source activity:${recording.activity_id}. Source version synthetic-v2.`],
  ]){
   await start(mutation);const failing=await run();assert.equal(failing.code,1,JSON.stringify({mutation,...failing}));assert.equal(failing.receipt.status,'failed');assert.equal(browser.isConnected(),true);assert.equal(existing.isClosed(),false);
  }
 
- for(const {name,response} of recording.cases){
-  await start(undefined,response);const result=await run();assert.equal(result.code,0,JSON.stringify({name,...result}));
+ for(const [attribution,response] of [['ambiguous',ambiguous],['unknown',null]]){
+  await start(undefined,response);const result=await run();assert.equal(result.code,0,JSON.stringify({attribution,...result}));
+  assert.equal(result.receipt.natural.attribution,attribution);
+  assert.equal(result.receipt.natural.credited_activity_count,0);
  }
- await start(['Review candidates. These links receive no activity credit.','Review candidates. These links receive no activity credit. Wrong.'],recording.cases.find(row=>row.name==='source_linked').response);
+ await start(['Review candidates. These links receive no activity credit.','Review candidates. These links receive no activity credit. Wrong.'],ambiguous);
  const wrongReview=await run();assert.equal(wrongReview.code,1,JSON.stringify(wrongReview));
  assert.equal(browser.contexts().flatMap(c=>c.pages()).length,1);
 });

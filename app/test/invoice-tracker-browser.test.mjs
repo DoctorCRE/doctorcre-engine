@@ -6,7 +6,7 @@ import { chromium } from './browser-harness.mjs';
 import { createInvoiceFixture, invoiceTrackerFixture } from '../js/invoice-tracker-fixture.js';
 import worker from '../src/worker.js';
 const root = new URL('../', import.meta.url), today = '2026-10-02';
-async function open(t, { width = 1440, theme = 'dark', reducedMotion = 'no-preference', query = '', receipt = 'ok', engine, carr } = {}) {
+async function open(t, { width = 1440, theme = 'dark', reducedMotion = 'no-preference', query = '', receipt = 'ok', engine } = {}) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 960 }, timezoneId: 'UTC', reducedMotion });
   await page.addInitScript(theme => localStorage.setItem('dealroom-theme', theme), theme);
@@ -30,13 +30,11 @@ async function open(t, { width = 1440, theme = 'dark', reducedMotion = 'no-prefe
     if (['/api/system-work/session','/auth/session'].includes(url.pathname)) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ csrf_token:csrf, actor: { slug: 'joe', display_name: 'Demo Partner' } }) });
     if (url.pathname === '/mcp') {
       const req = route.request().postDataJSON().params; let response = {};
-      if ((engine || carr) && ['read-invoice-tracker', 'record-commission-receipt'].includes(req.name)) {
+      if (engine && ['read-invoice-tracker', 'record-commission-receipt'].includes(req.name)) {
         const answer = await worker.fetch(new Request(url, {
           method: 'POST', headers: await route.request().allHeaders(), body: route.request().postData(),
         }), {
-          ENGINE_ROUTING: { get: async key => key === 'invoices-from-engine' ? (engine ? 'on' : 'off') : null },
-          ENGINE: { fetch: engine || (() => assert.fail('The invoice request unexpectedly reached the engine')) },
-          CARR: { fetch: carr || (() => assert.fail('The invoice request fell back to CARR')) },
+          PARTNER_APP: { fetch: engine },
         });
         return route.fulfill({ status: answer.status, headers: Object.fromEntries(answer.headers), body: await answer.text() });
       }
@@ -557,7 +555,7 @@ for (const paid of [true, false]) test(paid
   }
 });
 
-test('with the engine switch off only a read started after the save can clear Retry', async t => {
+test('only a read started after an uncertain save can clear Retry', async t => {
   const data = invoiceTrackerFixture(today);
   const invoice = data.entries.find(row => row.name === 'Demo Cedar Expansion');
   const other = data.entries.find(row => row.name === 'Demo Bay Relocation');
@@ -566,13 +564,14 @@ test('with the engine switch off only a read started after the save can clear Re
   const freshRead = Promise.withResolvers();
   let holdRead = false;
   let saved;
-  const { page } = await open(t, { carr: async request => {
-    const { id, params } = await request.json();
+  const { page } = await open(t, { engine: async request => {
+    if (request.method === 'POST') {
+      const { commission_id, base_version, received_on } = await request.json();
+      saved = { id: commission_id, base_version: base_version + 1, received_on };
+      return new Response(null, { status: 502 });
+    }
     let answer = structuredClone(data);
-    if (params.name === 'record-commission-receipt') {
-      const { commission_id, base_version, received_on } = params.arguments;
-      answer = saved = { ok: true, id: commission_id, base_version: base_version + 1, received_on };
-    } else if (holdRead) {
+    if (holdRead) {
       holdRead = false;
       readStarted.resolve();
       await releaseRead.promise;
@@ -583,7 +582,7 @@ test('with the engine switch off only a read started after the save can clear Re
     } else if (saved) {
       answer = await freshRead.promise;
     }
-    return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(answer) }] } });
+    return Response.json(answer);
   } });
   await page.locator(`[data-invoice="${invoice.commission_id}"]`).click();
   const refresh = () => page.evaluate(() => document.getElementById('refreshInvoices').click());

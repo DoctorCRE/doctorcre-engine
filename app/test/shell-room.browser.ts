@@ -45,7 +45,7 @@ test("The shell gives every desktop page the full window without a page scroll o
     });
 });
 
-test("The workspace sidebar starts closed and its toggle opens it", async (t) => {
+test("Clients uses the Engine shell without a workspace sidebar", async (t) => {
   const server = await (await createQaServer()).start();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -58,9 +58,8 @@ test("The workspace sidebar starts closed and its toggle opens it", async (t) =>
   const layout = page.locator("#appLayout");
   await layout.waitFor({ state: "attached" });
   assert.equal(await layout.getAttribute("data-sidebar"), "closed");
-  await page.getByRole("button", { name: "Workspace sidebar" }).click();
-  assert.equal(await layout.getAttribute("data-sidebar"), "open");
-  assert.ok(await page.locator("#appSidebar").isVisible());
+  assert.equal(await page.getByRole("button", { name: "Workspace sidebar" }).count(), 0);
+  assert.equal(await page.locator("#appSidebar").isVisible(), false);
 });
 
 test("Former Page tools controls sit in the toolbar row", async (t) => {

@@ -1,4 +1,4 @@
-import { guardProofReads } from './proof-verb-registry.mjs';
+import { guardProofReads } from './proof-read-guard.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -79,7 +79,6 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       page = await browser.newPage();
       await page.route('**/*', async route => {
         const url = new URL(route.request().url());
-        if (url.pathname === '/mcp') return route.continue();
         if (url.origin !== origin || route.request().method() !== 'GET') return route.abort();
         if (url.pathname === '/__window_proof') return route.fulfill({ contentType:'text/html',body:'<!doctype html><title>Window proof</title>' });
         if (!/^\/js\/[\w.-]+\.m?js$/.test(url.pathname)) return route.abort();
@@ -87,7 +86,6 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       });
       guard = await guardProofReads(page, origin);
       await page.goto(`${origin}/__window_proof`);
-      await guard.load(remaining());
       payload = JSON.parse(await readFile(new URL('../test/fixtures/historical-close-window/recordings.json',import.meta.url))).full;
       await page.evaluate(async ({ payload }) => {
         const { mountIdealClientProfile } = await import('/js/ui-ideal-client-profile.generated.js');
@@ -117,7 +115,7 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       } };
       browser = await launchProofBrowser(borrowed,{timeout:remaining()},{signal:controller.signal});
       page = await browser.newPage();
-      guard = await guardProofReads(page, origin);
+      guard = await guardProofReads(page, origin, ['deal-room-board', 'ideal-client-profile']);
       page.on('request', request => {
         if (new URL(request.url()).origin !== origin) return;
         try { if (request.postDataJSON()?.params?.name === 'ideal-client-profile') reads++; } catch {}
@@ -135,7 +133,6 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
         payload.catch(() => {});
       });
       try { await page.goto(`${origin}/?view=charts`, { waitUntil: "domcontentloaded" }); } catch { throw insufficient('Signed-in page navigation unavailable'); }
-      await guard.load(remaining());
       assert.notEqual(new URL(page.url()).pathname, '/leads', 'Historical client fit belongs on charts');
       const host = page.getByRole('region',{name:'Historical client fit',exact:true});
       if (!await host.count()) throw insufficient('Signed-in Historical client fit unavailable');
@@ -154,12 +151,12 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
     if (!fixture) assert.equal(reads,beforeReads,'local edits cause no request');
     if (after.source_commit !== release.source_commit) throw insufficient('Release changed during proof');
     guard.assertSafe();
-    return {writes: guard.writes, status:fixture?'fixture_pass':'passed',release,observation,requests};
+    return {writes: 0, status:fixture?'fixture_pass':'passed',release,observation,requests};
   } catch (error) {
     guard?.assertSafe();
     if (controller.signal.aborted || error.name === 'TimeoutError') throw insufficient('Proof deadline exceeded');
     throw error;
-  } finally { guard?.dispose(); clearTimeout(timer); await browser?.close(); guard?.assertSafe(); }
+  } finally { clearTimeout(timer); await browser?.close(); guard?.assertSafe(); }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

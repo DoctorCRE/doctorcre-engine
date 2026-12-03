@@ -688,11 +688,7 @@ test("Updates lists the partner's engine updates with the unread count", async (
   await page.addInitScript(() => {
     if (location.pathname === "/updates") history.replaceState(null, "", "/updates?mode=live");
   });
-  await page.goto(server.origin);
-  await page.getByRole("button", { name: "More", exact: true }).click();
-  sent.length = 0;
-  verbs.length = 0;
-  await page.getByRole("link", { name: "Updates", exact: true }).click();
+  await page.goto(updatesPath);
   await page.getByRole("heading", { name: unread.title }).waitFor({ timeout: 2500 });
   assert.equal(await page.locator("#unreadLine").textContent(), "1 unread");
   assert.equal(await page.getByText(unread.why, { exact: true }).count(), 1);

@@ -1,4 +1,4 @@
-import { guardProofReads } from './proof-verb-registry.mjs';
+import { guardProofReads } from './proof-read-guard.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -43,8 +43,7 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       const url = new URL(request.url());
       if (url.origin === base.origin && (url.pathname === '/mcp' || url.pathname === '/api/v1/business/relationships')) calls++;
     });
-    await page.goto(new URL('/relationships', base).href, { timeout: remaining(), waitUntil: 'domcontentloaded' }).catch(() => { throw unavailable('Natural relationship page unavailable'); });
-    await guard.load(remaining());
+    await page.goto(new URL('/relationships?mode=live', base).href, { timeout: remaining(), waitUntil: 'domcontentloaded' }).catch(() => { throw unavailable('Natural relationship page unavailable'); });
     const snapshot = await page.evaluate(async () => {
       const { createLiveClient } = await import('/js/live-client.js');
       const { validNetwork } = await import('/js/relationship-network-model.js');
@@ -72,13 +71,13 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
     assert.equal(calls, beforeCalls, 'local filters perform no business reads');
     guard.assertSafe();
     const after = await release(); assert.equal(after.source_commit, before.source_commit, 'stable release'); guard.assertSafe();
-    return { status: 'passed', writes: guard.writes, before, after, kind, count: expected.nodes.length };
+    return { status: 'passed', writes: 0, before, after, kind, count: expected.nodes.length };
   };
   try {
     return await Promise.race([work(), new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(unavailable('Total proof deadline exceeded')); }, timeoutMs); })]);
   } catch (error) { guard?.assertSafe(); if (controller.signal.aborted) throw unavailable('Total proof deadline exceeded'); throw error; }
   finally {
-    clearTimeout(timer); controller.abort(); guard?.dispose();
+    clearTimeout(timer); controller.abort();
     const acquiredPage = page || await pendingPage?.catch(() => undefined);
     await acquiredPage?.close().catch(() => {});
     const acquiredConnection = connection || await pendingConnection?.catch(() => undefined);

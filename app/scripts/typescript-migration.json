@@ -148,7 +148,6 @@
     "scripts/privacy/generate-synthetic-fixtures.mjs",
     "scripts/proof-browser.mjs",
     "scripts/proof-transport-check.mjs",
-    "scripts/proof-verb-registry.mjs",
     "scripts/prove-action-link-schedule-strict-instant.mjs",
     "scripts/prove-activity-attribution-panel.mjs",
     "scripts/prove-agenda-disabled-record-controls.mjs",

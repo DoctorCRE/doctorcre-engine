@@ -8,7 +8,7 @@ import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-re
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
 
-type ProofPage = Pick<Page, "getByText" | "getByRole" | "evaluate"> & {
+type ProofPage = Pick<Page, "getByRole" | "evaluate"> & {
   route(pattern: string, handler: (route: Route) => Promise<void>): Promise<unknown>;
   goto(url: string): Promise<unknown>;
   waitForFunction(predicate: () => unknown): Promise<unknown>;
@@ -164,11 +164,9 @@ export async function prove({ origin, commit, ref, proposalId, foreignRef, timeo
           !object(rpc) ||
           rpc.method !== "tools/call" ||
           !object(rpc.params) ||
-          !["resolve-action-link", "resolve-action-link-v2"].includes(String(rpc.params.name)) ||
-          !object(rpc.params.arguments) ||
-          ![ref, foreignRef].includes(String(rpc.params.arguments.ref))
+          !["read-engine-home-card", "read-engine-home-draft"].includes(String(rpc.params.name))
         ) {
-          violation = "Only the two reference reads are authorized";
+          violation = "Only the linked review reads are authorized";
           return route.abort();
         }
       }
@@ -176,60 +174,57 @@ export async function prove({ origin, commit, ref, proposalId, foreignRef, timeo
     });
     stage = "open authorized reference";
     await page.goto(`${origin}/a/${ref}?mode=live`);
-    await page.waitForFunction(() => !document.querySelector("#actionLink")?.textContent?.includes("Opening draft"));
-    if (!(await page.locator("[data-proposal-id]").count()))
+    await page.waitForFunction(() =>
+      Boolean(
+        document.querySelector(".home-inline-review form") ||
+          document.querySelector("main")?.textContent?.includes("This review is unavailable."),
+      ),
+    );
+    if (!(await page.locator(".home-inline-review form").count()))
       throw insufficient("Authorized reply review unavailable or session not signed in");
     assert.equal(
-      await page.locator("[data-proposal-id]").getAttribute("data-proposal-id"),
-      proposalId,
+      await page.evaluate(() => decodeURIComponent(location.pathname)),
+      `/inbox/card/reply_draft:${proposalId}`,
       "exact displayed proposal identity",
     );
-    stage = "independent resolve";
-    const independent: unknown = await page.evaluate(async (ref: string) => {
-      const { createMcpRequests } = await import(String("/js/mcp-requests.mjs"));
-      const { parseDraft } = await import(String("/js/ui-action.generated.js"));
-      const response = await createMcpRequests()(
-        "resolve-action-link",
-        { ref },
-        { signal: new AbortController().signal, timeoutMs: 10000 },
-      );
-      return response.kind === "payload" && !response.isError ? parseDraft(response.payload, ref) : null;
-    }, ref);
-    if (!independent) throw insufficient("Independent contract-checked read unavailable");
+    stage = "independent read";
+    const independent: unknown = await page.evaluate(async (id: string) => {
+      const { sessionFetch } = await import(String("/js/private-session.js"));
+      const response = await sessionFetch(`/api/engine/reply-drafts/${encodeURIComponent(id)}`, {});
+      return response.ok ? response.json() : null;
+    }, proposalId);
+    if (!independent) throw insufficient("Independent Engine draft read unavailable");
     assert.ok(
       object(independent) &&
+        independent.draft_id === proposalId &&
         typeof independent.subject === "string" &&
         typeof independent.body === "string" &&
-        Array.isArray(independent.to) &&
-        independent.to.every((value) => typeof value === "string") &&
-        Array.isArray(independent.cc) &&
-        independent.cc.every((value) => typeof value === "string"),
+        (typeof independent.to === "string" || independent.to === null) &&
+        (typeof independent.cc === "string" || independent.cc === null),
+      "Engine returned the exact draft with its message and recipients",
     );
-    assert.equal(independent.kind, "reply_draft");
-    assert.equal(independent.id, proposalId);
-    assert.equal(await page.locator("[data-draft-subject]").textContent(), independent.subject || "Reply draft");
-    assert.equal(await page.locator(".action-link-message").textContent(), independent.body);
-    assert.equal(await page.locator("[data-draft-to]").textContent(), `To: ${independent.to.join(", ")}`);
-    assert.equal(await page.locator("[data-draft-cc]").textContent(), `CC: ${independent.cc.join(", ")}`);
+    const paragraphs = await page.evaluate(() =>
+      Array.from(document.querySelectorAll(".home-inline-review form p"), (row) => row.textContent),
+    );
+    for (const text of [
+      independent.subject,
+      independent.body,
+      `To: ${independent.to || "Unavailable"}`,
+      `CC: ${independent.cc || "Unavailable"}`,
+    ]) {
+      assert.ok(paragraphs.includes(text), "Displayed draft matches Engine evidence");
+    }
     stage = "foreign refusal";
     await page.goto(`${origin}/a/${foreignRef}?mode=live`);
-    await page.waitForFunction(() => {
-      const host = document.querySelector("#actionLink");
-      return host && !host.textContent?.includes("Opening draft");
-    });
-    if (await page.getByText("Sign in to open this draft", { exact: true }).count())
+    if (await page.getByRole("heading", { name: "Sign in", exact: true }).count())
       throw insufficient("Partner session expired");
+    assert.equal(await page.locator(".home-inline-review").count(), 0, "foreign reference exposes no private review");
     assert.equal(
-      await page.locator("[data-proposal-id], .action-link-message").count(),
-      0,
-      "foreign reference exposes no private review",
-    );
-    assert.equal(
-      await page.locator('#actionLink [role="status"]').textContent(),
-      "This draft is unavailable for your account.",
+      await page.getByRole("heading", { name: "This link is no longer available", exact: true }).count(),
+      1,
       "exact foreign refusal",
     );
-    assert.equal(await page.getByRole("button", { name: "Submit reply for sending", exact: true }).count(), 0);
+    assert.equal(await page.getByRole("button", { name: "Send reply", exact: true }).count(), 0);
     assert.equal(violation, undefined);
     assert.deepEqual(await readAppRelease(origin, get), release, "stable containing release");
     return {

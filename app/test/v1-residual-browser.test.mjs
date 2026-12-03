@@ -140,18 +140,17 @@ for (const viewport of viewports) test(`V1 audit 15/21/25b: Updates uses human l
   assert.deepEqual(errors, []);
 });
 
-for (const viewport of viewports) test(`QA-009 Doc Chats conversation controls are disabled until a conversation is open at ${viewport.width}px`, async t => {
+for (const viewport of viewports) test(`QA-009 Doc Chats offers sharing only for an open conversation at ${viewport.width}px`, async t => {
   const { page, errors } = await open(t, { viewport });
-  await page.goto(origin + '/doc-chats', { waitUntil: 'domcontentloaded' });
-  const controls = ['#renameInput', '#renameSave', '#pinToggle', '#archiveToggle'];
-  const rows = page.locator('#conversationList button[data-open]');
-  await settles(async () => assert.ok(await rows.count() >= 2));
-  for (const id of controls) assert.equal(await page.locator(id).isDisabled(), true, id);
-  await rows.nth(1).click();
-  await settles(async () => { for (const id of controls) assert.equal(await page.locator(id).isEnabled(), true, id); });
+  await page.goto(origin + '/doc-chats?mode=live', { waitUntil: 'domcontentloaded' });
+  const share = page.getByRole('button', { name: 'Share read-only copy', exact: true });
+  assert.equal(await share.count(), 0);
+  if (viewport.width === 390) await page.getByRole('button', { name: 'Recent chats' }).click();
+  await page.getByRole('link', { name: /Sample timing chat/ }).click();
+  await share.waitFor();
+  assert.equal(await share.isEnabled(), true);
   await page.goBack();
-  await settles(async () => { for (const id of controls) assert.equal(await page.locator(id).isDisabled(), true, id); });
-  assert.match(await page.locator('#turnsStateTitle').textContent(), /select|choose|open/i);
+  await settles(async () => assert.equal(await share.count(), 0));
   assert.deepEqual(errors, []);
 });
 

@@ -1,4 +1,4 @@
-import { guardProofReads } from './proof-verb-registry.mjs';
+import { guardProofReads } from './proof-read-guard.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -38,13 +38,12 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
     pendingPage = Promise.resolve().then(() => context.newPage()).catch(() => { throw unavailable('Existing signed-in page unavailable'); }); page = await pendingPage; controller.signal.throwIfAborted();
     page.setDefaultTimeout(remaining());
     let calls = 0;
-    guard = await guardProofReads(page, base.origin);
+    guard = await guardProofReads(page, base.origin, ['lead-board', 'quiet-follow-ups']);
     page.on('request', request => {
       const url = new URL(request.url());
       if (url.origin === base.origin && (url.pathname === '/mcp' || url.pathname === '/api/v1/business/relationships')) calls++;
     });
     await page.goto(new URL('/leads', base).href, { timeout: remaining(), waitUntil: 'domcontentloaded' }).catch(() => { throw unavailable('Natural lead page unavailable'); });
-    await guard.load(remaining());
     const detail = await page.evaluate(async () => {
       const { createLeadBoardClient } = await import('/js/leads-client.js');
       const client = createLeadBoardClient();
@@ -74,13 +73,13 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
     assert.equal(calls, beforeCalls, 'selection performs no RPC');
     guard.assertSafe();
     const after = await release(); assert.equal(after.source_commit, before.source_commit, 'stable release'); guard.assertSafe();
-    return { status: 'passed', writes: guard.writes, before, after, subject: detail.id, kind, count: detail.research.evidence.length };
+    return { status: 'passed', writes: 0, before, after, subject: detail.id, kind, count: detail.research.evidence.length };
   };
   try {
     return await Promise.race([work(), new Promise((_, reject) => { timer = setTimeout(() => { controller.abort(); reject(unavailable('Total proof deadline exceeded')); }, timeoutMs); })]);
   } catch (error) { guard?.assertSafe(); if (controller.signal.aborted) throw unavailable('Total proof deadline exceeded'); throw error; }
   finally {
-    clearTimeout(timer); controller.abort(); guard?.dispose();
+    clearTimeout(timer); controller.abort();
     const acquiredPage = page || await pendingPage?.catch(() => undefined);
     await acquiredPage?.close().catch(() => {});
     const acquiredConnection = connection || await pendingConnection?.catch(() => undefined);

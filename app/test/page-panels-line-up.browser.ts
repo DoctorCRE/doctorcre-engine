@@ -227,34 +227,12 @@ for (const [width, height] of [
   });
 }
 
-test("desktop workspace mounts on drawn pages without generic Today, and legacy Recent changes opens its Deal dialog", async (t) => {
+test("desktop Deals mounts without generic Today or the retired Recent changes control", async (t) => {
   const { page } = await open(t, "/deals?ui=react", 1440, { "doctorcre:today:/deals": "open" }, { height: 900 });
   await page.locator("#appLayout.is-react-workspace").waitFor({ timeout: 5000 });
   assert.equal(await page.locator("#appTodayToggle").count(), 0);
   assert.equal(await page.locator("#appToday").isVisible(), false);
-
-  const server = await startWorkerFixture({
-    assets: await appAssetSnapshot(),
-    env: {
-      ENGINE_ROUTING: { get: async () => null },
-      PARTNER_APP: { fetch: async () => Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic" }) },
-    },
-  });
-  t.after(() => server.close());
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const legacyPage = await browser.newPage({ viewport: { width: 1280, height: 640 } });
-  await legacyPage.addInitScript(() => localStorage.setItem("doctorcre:today:/deals", "open"));
-  await legacyPage.goto(`${server.origin}/deals?mode=fixture`);
-  await legacyPage.locator("#receiptsOpen").waitFor();
-  assert.equal(await legacyPage.locator("#appTodayToggle").count(), 0);
-  assert.equal(await legacyPage.locator("#appToday").isVisible(), false);
-  await legacyPage.locator("#receiptsOpen").click();
-  const dialog = legacyPage.getByRole("dialog", { name: "Recent changes", exact: true });
-  await dialog.waitFor();
-  assert.equal(await legacyPage.locator("#appToday").isVisible(), false, "Recent changes never reopens Today");
-  await dialog.getByRole("button", { name: "Close", exact: true }).click();
-  assert.equal(await dialog.isVisible(), false);
+  assert.equal(await page.getByRole("button", { name: "Recent changes" }).count(), 0);
 });
 
 for (const width of [1280, 1440]) {

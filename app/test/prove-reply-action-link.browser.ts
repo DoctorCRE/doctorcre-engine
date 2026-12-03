@@ -11,6 +11,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { prove, signedInReplyEngine } from "../scripts/prove-reply-action-link.ts";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
+import { homeReminder } from "./fixtures/home-reminder.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 
 const exec = promisify(execFile);
@@ -33,53 +34,61 @@ const replyRef = reply.ref,
 const commit = "1".repeat(40),
   foreignRef = "al1_foreign";
 const assets = await appAssetSnapshot();
-async function fixture() {
-  const routes = new Map<string, { body: string | Uint8Array; contentType: string }>(assets);
+async function fixture({ draftDrift = false } = {}) {
+  const routes = new Map<string, { body: string | Uint8Array; contentType: string }>();
   routes.set("/app-release", {
     contentType: "application/json",
     body: JSON.stringify({ service: "doctorcre-app", environment: "production", source_commit: commit }),
   });
   let writes = 0;
+  let draftReads = 0;
   const server = await startWorkerFixture({
+    assets,
     routes,
     env: {
-      CARR: {
+      APP_ENV: "production",
+      GIT_SHA: commit,
+      PARTNER_APP: {
         async fetch(request: Request) {
-          const url = new URL(request.url);
-          if (url.pathname === "/auth/session")
-            return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-csrf" });
-          if (url.pathname === "/mcp") {
-            const rpc: unknown = await request.json();
-            assert.ok(
-              typeof rpc === "object" &&
-                rpc !== null &&
-                "id" in rpc &&
-                "params" in rpc &&
-                typeof rpc.params === "object" &&
-                rpc.params !== null &&
-                "name" in rpc.params &&
-                "arguments" in rpc.params &&
-                typeof rpc.params.arguments === "object" &&
-                rpc.params.arguments !== null &&
-                "ref" in rpc.params.arguments,
-            );
-            if (!["resolve-action-link", "resolve-action-link-v2"].includes(String(rpc.params.name))) writes++;
+          if (request.method !== "GET") writes++;
+          const path = decodeURIComponent(new URL(request.url).pathname);
+          if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "synthetic-csrf" });
+          const item = `reply_draft:${proposalId}`;
+          const cardPath = `/api/engine/home/cards/${item}`;
+          if (path === `/api/engine/action-links/${replyRef}`)
+            return Response.json({ kind: "reply_draft", path: cardPath });
+          if (path === cardPath)
             return Response.json({
-              jsonrpc: "2.0",
-              id: rpc.id,
-              result: {
-                content: [
-                  {
-                    type: "text",
-                    text: JSON.stringify(
-                      rpc.params.arguments.ref === replyRef ? reply : { error: "action_link_not_found" },
-                    ),
-                  },
-                ],
-              },
+              ...homeReminder,
+              card_id: `conversation:${proposalId}`,
+              item_id: item,
+              source_id: proposalId,
+              source_type: "email_proposal",
+              source_version: "1",
+              title: "Review the synthetic reply",
+              reply_draft_id: proposalId,
+              reply_draft_status: "pending",
+              suggestions: [],
+              action_id: null,
+              action_version: null,
+              deal_id: null,
+              open_url: null,
+              merged_source_ids: [proposalId],
+              kind_label: "Reply draft",
+              primary_action: "Review draft",
             });
-          }
-          return new Response(null);
+          if (path === `/api/engine/reply-drafts/${proposalId}`)
+            return Response.json({
+              draft_id: proposalId,
+              version: 1,
+              status: "pending",
+              subject: "Synthetic subject",
+              body: draftDrift && ++draftReads > 1 ? "Synthetic reply.\nRegards." : "Synthetic reply.\n\nRegards.",
+              to: "sender@example.test",
+              cc: null,
+              attachments: [],
+            });
+          return Response.json({ error: "not_found" }, { status: 404 });
         },
       },
     },
@@ -114,6 +123,16 @@ test("reply proof uses real page exact values foreign refusal and no write", asy
   } finally {
     await server.close();
   }
+});
+
+test("reply proof rejects a difference in the saved message's line breaks", async (t) => {
+  const server = await fixture({ draftDrift: true });
+  t.after(() => server.close());
+  await assert.rejects(
+    prove({ origin: server.origin, commit, ref: replyRef, proposalId, foreignRef, engine: chromium }),
+    /Displayed draft matches Engine evidence/,
+  );
+  assert.equal(server.writes(), 0);
 });
 
 test("reply proof release containment covers equal descendant older unrelated and unknown without history dependencies", async () => {

@@ -36,6 +36,10 @@ test('Calendar opens each owning deal and Back restores the selected period and 
       let missingDestination = false;
       page.on('pageerror', error => errors.push(error.message));
       await page.addInitScript(theme => {
+        // Chrome may focus a new test window after Calendar has already loaded.
+        window.addEventListener('focus', event => {
+          if (event.isTrusted && event.target === window) event.stopImmediatePropagation();
+        }, true);
         localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme }));
       }, theme);
       await page.route('**/*', async route => {
