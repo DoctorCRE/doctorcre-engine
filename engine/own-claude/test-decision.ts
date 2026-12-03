@@ -783,8 +783,10 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 			await seeded(`update next_step set due_on = '2024-12-31',
 			hold_until = '2099-01-01' where id = '${ordinaryId}'`);
 
-		const change_id = ordinaryId
-			? await version("next_step", ordinaryId)
+		const change_id = ordinary_step
+			? ended || name === "accept held step"
+				? await version("next_step", ordinary_step.next_step_id)
+				: ordinary_step.base_version
 			: null;
 		const seen =
 			ordinaryId && change_id !== null
@@ -1234,34 +1236,45 @@ export async function decisions(t: TestContext, upgraded: boolean) {
 		id: string,
 		p: Awaited<ReturnType<typeof propose>>,
 	) {
-		const { rows: steps } = await db.query<{
-			id: string;
-			what: string;
-			status: string;
-			completion_outcome: string | null;
-			owner_party_id: string | null;
-			item_title: string | null;
+		const {
+			rows: [snapshot],
+		} = await db.query<{
+			steps: Array<{
+				id: string;
+				what: string;
+				status: string;
+				completion_outcome: string | null;
+				owner_party_id: string | null;
+				item_title: string | null;
+			}>;
+			audit: Array<{
+				id: number;
+				record: { id: string };
+				new_value: unknown;
+				changed_by_user_id: string | null;
+			}>;
+			receipts: Record<string, unknown>[];
+			proposal: { status: string; confirmed_by: string | null } | null;
 		}>(
-			`select id, what, status, completion_outcome, owner_party_id, item_title
-			from next_step where deal_id = $1 order by id`,
-			[id],
+			`select
+				(select coalesce(jsonb_agg(to_jsonb(s) order by s.id), '[]') from (
+					select id, what, status, completion_outcome, owner_party_id, item_title
+					from next_step where deal_id = $1
+				) s) as steps,
+				(select coalesce(jsonb_agg(to_jsonb(c) order by c.id), '[]') from (
+					select c.id::int, c.record, c.new_value, c.changed_by_user_id
+					from change c join next_step s on c.record = jsonb_build_object('id', s.id)
+					where c.table_name = 'next_step' and s.deal_id = $1
+				) c) as audit,
+				(select coalesce(jsonb_agg(to_jsonb(r)), '[]') from save_receipt r
+					where r.idempotency_key = $2) as receipts,
+				(select jsonb_build_object('status', p.status, 'confirmed_by', r.knowledge_user_id)
+					from claude_proposal p left join save_receipt r on r.idempotency_key = p.save_key
+					where p.id = $3) as proposal`,
+			[id, p.save_key, p.proposal_id],
 		);
-		const { rows: audit } = await db.query<{
-			id: number;
-			record: { id: string };
-			new_value: unknown;
-			changed_by_user_id: string | null;
-		}>(
-			`select c.id::int, c.record, c.new_value, c.changed_by_user_id
-			from change c join next_step s on c.record = jsonb_build_object('id', s.id)
-			where c.table_name = 'next_step' and s.deal_id = $1 order by c.id`,
-			[id],
-		);
-		const { rows: receipts } = await db.query(
-			"select * from save_receipt where idempotency_key = $1",
-			[p.save_key],
-		);
-		return { steps, audit, receipts, proposal: await state(p) };
+		assert.ok(snapshot);
+		return snapshot;
 	}
 
 	async function repairedCopy() {

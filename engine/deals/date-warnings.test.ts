@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { type TestContext, test } from "node:test";
+import { after, before, type TestContext, test } from "node:test";
 import { nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
-import { readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { readNextCalendarDates } from "./calendar.ts";
 import {
@@ -19,18 +19,18 @@ const joeCaller = { user: "partner_a" };
 const dellCaller = { user: "partner_b" };
 const warningJob = { job: "contract_date_warnings" };
 
-async function warningFixture(t: TestContext) {
-	const door = doorTest();
-	await door.setup();
-	await useFixturePartners(door.db);
-	t.after(door.cleanup);
-	const partnerA = randomUUID();
-	const partnerB = randomUUID();
-	const deal = randomUUID();
-	const dealTwo = randomUUID();
-	const parkedDeal = randomUUID();
-	const closedDeal = randomUUID();
-	await door.db.query(`begin;
+const template = copyTest();
+const partnerA = randomUUID();
+const partnerB = randomUUID();
+const deal = randomUUID();
+const dealTwo = randomUUID();
+const parkedDeal = randomUUID();
+const closedDeal = randomUUID();
+
+before(async () => {
+	await template.setup();
+	await useFixturePartners(template.db);
+	await template.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
@@ -55,6 +55,14 @@ async function warningFixture(t: TestContext) {
 			('${closedDeal}', '2026-01-01T12:00:00Z', 'negotiation'),
 			('${closedDeal}', '2026-01-02T12:00:00Z', 'closed');
 		commit;`);
+	await template.db.end();
+});
+after(template.cleanup);
+
+async function warningFixture(t: TestContext) {
+	const door = doorTest({ template: template.database });
+	await door.setup();
+	t.after(door.cleanup);
 
 	const addConfirmedDate = async (
 		dealId: string,
