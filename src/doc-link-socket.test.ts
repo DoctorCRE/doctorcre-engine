@@ -71,6 +71,7 @@ function start(
 		credential,
 		claude: "/synthetic/claude",
 	},
+	notify?: (notification: { message: string }) => Promise<void>,
 ) {
 	t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 0 });
 	let signIn: "ready" | "signed_out" | undefined = "ready";
@@ -113,7 +114,8 @@ function start(
 		},
 		live: {
 			signal: stop.signal,
-			async notify(notification: object) {
+			async notify(notification: { message: string }) {
+				await notify?.(notification);
 				notifications.push(notification);
 			},
 			connect(url: string, headers: Record<string, string>) {
@@ -703,3 +705,113 @@ test("a failed partner ping read reconnects from the last handled notice", async
 	]);
 	assert.equal(attempts, 2);
 });
+
+test("a rejected notifier keeps the Doc socket open and lets the next banner through", async (t) => {
+	const warning = t.mock.method(console, "warn", () => {});
+	const nextId = "22222222-2222-4222-8222-222222222222";
+	const link = start(
+		t,
+		(request) => {
+			if (!request.url.includes("/partner-pings/")) return empty();
+			return Response.json({
+				kind: "assignment",
+				author: "Joe",
+				message: request.url.endsWith(turnId)
+					? "Example failed banner"
+					: "Example next banner",
+				subtitle: "",
+			});
+		},
+		undefined,
+		async ({ message }) => {
+			if (message === "Example failed banner") throw new Error(message);
+		},
+	);
+	const [socket] = link.sockets;
+	assert.ok(socket);
+	socket.open();
+	await setImmediate();
+	const ping = {
+		type: "notice",
+		topic: "partner_ping",
+		id: turnId,
+		version: null,
+		seq: 1,
+	};
+	socket.receive(ping);
+	socket.receive({ ...ping, seq: 2 });
+	socket.receive({ ...ping, id: nextId, seq: 3 });
+	socket.receive({ ...docWork, seq: 4 });
+	await setImmediate();
+	assert.equal(socket.closes, 0);
+	assert.equal(link.claims.length, 2);
+	assert.equal(link.pings.length, 2);
+	assert.partialDeepStrictEqual(link.notifications, [
+		{ message: "Example next banner" },
+	]);
+	assert.equal(warning.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(warning.mock.calls[0]?.arguments),
+		/Example failed banner/,
+	);
+
+	socket.close();
+	await link.advance(1_000);
+	assert.equal(
+		new URL(link.upgrades[1]?.url ?? engine).searchParams.get("after"),
+		"test:4",
+	);
+});
+
+for (const { status, reconnects } of [
+	{ status: 403, reconnects: false },
+	{ status: 503, reconnects: true },
+]) {
+	test(`a persistent partner ping read failure (${status}) leaves later banners deliverable`, async (t) => {
+		const warning = t.mock.method(console, "warn", () => {});
+		const nextId = "22222222-2222-4222-8222-222222222222";
+		const link = start(t, (request) => {
+			if (request.url.endsWith(turnId)) return new Response(null, { status });
+			if (!request.url.endsWith(nextId)) return empty();
+			return Response.json({
+				kind: "note",
+				author: "Joe",
+				message: "Example next banner",
+				subtitle: "",
+			});
+		});
+		const [socket] = link.sockets;
+		assert.ok(socket);
+		socket.open();
+		await setImmediate();
+		const ping = {
+			type: "notice",
+			topic: "partner_ping",
+			id: turnId,
+			version: null,
+			seq: 1,
+		};
+		socket.receive(ping);
+		await setImmediate();
+		assert.equal(socket.closes, Number(reconnects));
+		let current = socket;
+		if (reconnects) {
+			await link.advance(1_000);
+			const replacement = link.sockets[1];
+			assert.ok(replacement);
+			current = replacement;
+			current.open(null);
+			current.receive(ping);
+			current.receive({ type: "hello", epoch: "test", seq: 1 });
+		}
+		current.receive({ ...ping, seq: 2 });
+		current.receive({ ...ping, id: nextId, seq: 3 });
+		await setImmediate();
+		assert.equal(current.closes, 0);
+		assert.equal(link.pings.length, 2 + Number(reconnects));
+		assert.partialDeepStrictEqual(link.notifications, [
+			{ message: "Example next banner" },
+		]);
+		assert.equal(warning.mock.callCount(), 1);
+	});
+}

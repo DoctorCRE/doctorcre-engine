@@ -718,7 +718,7 @@ async function readPartnerPing(
 	id: string,
 	fetch: LinkRuntime["fetch"],
 	signal: AbortSignal,
-): Promise<MacNotification | undefined> {
+): Promise<MacNotification | "gone" | "retry" | "invalid"> {
 	const response = await fetch(
 		new URL(`/api/engine/doc/link/partner-pings/${id}`, config.engine),
 		{
@@ -726,12 +726,21 @@ async function readPartnerPing(
 			redirect: "error",
 			signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
 		},
-	);
-	if (response.status === 404 || response.status === 401) return;
-	if (!response.ok) throw new Error("Partner notification unavailable");
-	const { kind, author, message, subtitle } = partnerPingDetails.parse(
-		await response.json(),
-	);
+	).catch(() => undefined);
+	if (
+		!response ||
+		response.status >= 500 ||
+		response.status === 408 ||
+		response.status === 429
+	)
+		return "retry";
+	if (response.status === 404 || response.status === 401) return "gone";
+	if (!response.ok) return "invalid";
+	const body = await response.text().catch(() => undefined);
+	if (body === undefined) return "retry";
+	const details = partnerPingDetails.safeParse(readJson(body)).data;
+	if (!details) return "invalid";
+	const { kind, author, message, subtitle } = details;
 	const fyi = kind === "assignment" || /^fyi\b/i.test(message.trimStart());
 	return {
 		title: `${fyi ? "ℹ️" : "❓"} ${pingLabels[kind]} from ${author} — ${fyi ? "FYI" : "needs your answer"}`,
@@ -787,7 +796,15 @@ function liveDocLink(
 	let wake = Promise.withResolvers<void>();
 	let cursor: { epoch: string; seq: number } | undefined;
 	let handling = Promise.resolve();
-	const notified = new Set<string>();
+	const pingHistory = new Map<string, "retry" | "handled">();
+
+	function rememberPing(id: string, outcome: "retry" | "handled") {
+		pingHistory.set(id, outcome);
+		if (pingHistory.size > MAX_REPLAY_NOTICES) {
+			const oldest = pingHistory.keys().next();
+			if (!oldest.done) pingHistory.delete(oldest.value);
+		}
+	}
 
 	function request(next: "refresh" | "drain") {
 		if (pending !== "drain") pending = next;
@@ -884,33 +901,40 @@ function liveDocLink(
 			const checkpoint = cursorFrame.safeParse(message).data;
 			const notice = noticeSequence.safeParse(message).data;
 			if (!checkpoint && !notice) return;
-			handling = handling
-				.then(async () => {
+			handling = handling.then(async () => {
+				if (socket !== current) return;
+				if (checkpoint) {
+					cursor = checkpoint;
+					return;
+				}
+				if (!notice || !cursor || notice.seq <= cursor.seq) return;
+				const ping = partnerPingFrame.safeParse(message).data;
+				if (ping && notify && pingHistory.get(ping.id) !== "handled") {
+					const details = await readPartnerPing(
+						config,
+						ping.id,
+						work.fetch,
+						signal,
+					);
 					if (socket !== current) return;
-					if (checkpoint) {
-						cursor = checkpoint;
+					if (details === "retry" && !pingHistory.has(ping.id)) {
+						rememberPing(ping.id, "retry");
+						closed();
 						return;
 					}
-					if (!notice || !cursor || notice.seq <= cursor.seq) return;
-					const ping = partnerPingFrame.safeParse(message).data;
-					if (ping && notify && !notified.has(ping.id)) {
-						const details = await readPartnerPing(
-							config,
-							ping.id,
-							work.fetch,
-							signal,
-						);
-						if (socket !== current) return;
-						if (details) await notify(details);
-						notified.add(ping.id);
-						if (notified.size > MAX_REPLAY_NOTICES) {
-							const oldest = notified.values().next();
-							if (!oldest.done) notified.delete(oldest.value);
+					if (typeof details === "object") {
+						try {
+							await notify(details);
+						} catch {
+							console.warn("Partner ping display failed", ping.id);
 						}
+					} else if (details !== "gone") {
+						console.warn("Partner ping details unavailable", ping.id);
 					}
-					cursor.seq = notice.seq;
-				})
-				.catch(closed);
+					rememberPing(ping.id, "handled");
+				}
+				cursor.seq = notice.seq;
+			});
 		});
 	}
 
