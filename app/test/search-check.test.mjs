@@ -462,6 +462,23 @@ test('Search deal display filters UUID-shaped references and trims readable refe
   assert.deepEqual(shown, references.map(([, label]) => [label, label]));
 });
 
+test('unversioned Search links direct and linked deals by their IDs', () => {
+  const deal = { name: 'Demo Dental Lease', phase: null, owner: null, client_ref: 'C-013',
+    invoiced_on: null, closed_on: null, lane: null, outcome: null };
+  const payload = { ...emptyPayload,
+    deals: [{ ...deal, id: 'demo-deal-1', ref: 'D-010' }],
+    deals_via_link: [{ ...deal, id: 'demo-deal-2', ref: null }],
+  };
+  assert.ok(validSearchPayload(payload));
+  assert.deepEqual(displaySearchGroups(payload).map(({ rows: [row] }) => [row.link, row.ref]), [
+    ['/deals?deal=demo-deal-1', 'D-010'],
+    ['/deals?deal=demo-deal-2', undefined],
+  ]);
+  assert.ok(validSearchPayload({ ...payload, deals: [{ ...deal, id: 'demo-deal-1' }] }));
+  assert.equal(validSearchPayload({ ...payload, deals: [{ ...deal, id: 10 }] }), false);
+  assert.equal(validSearchPayload({ ...payload, deals_via_link: [{ ...deal, ref: 10 }] }), false);
+});
+
 test('a deal listed under Deals is not listed again under its client', () => {
   assert.deepEqual(shownNames(displaySearchGroups(dentalSearch)), ['Demo Dental', otherDeal.name, listedDeal.name]);
 });

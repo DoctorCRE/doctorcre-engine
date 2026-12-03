@@ -123,10 +123,12 @@ test('Global Search shows openable records with one count in both themes', async
     record(5, 'Demo Partner 05', ['vendor'], 'company'),
   ];
   const legacy = {
-    parties: [], deals: [], organizations: [], lead_client_links: [],
+    parties: [], deals: [], organizations: [], lead_client_links: [], deals_via_link: [],
     connections: [{ from_name: parties[0].name, to_name: parties[2].name, from_ref: 'C-DEMO-2', to_ref: 'demo-therapy', kind: 'knows', note: null }],
-    deals_via_link: [{ name: deal.name, phase: deal.phase, owner: deal.owner, client_ref: null, invoiced_on: null, closed_on: null, lane: null, outcome: null }],
     note: 'Synthetic search results.',
+  };
+  const legacyLinked = { ...legacy,
+    deals_via_link: [{ ...deal, invoiced_on: null, closed_on: null, lane: null, outcome: null }],
   };
   for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await t.test(`${width} ${theme}`, async t => {
@@ -137,7 +139,7 @@ test('Global Search shows openable records with one count in both themes', async
         localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme }));
         localStorage.setItem(key, JSON.stringify([
           { name: 'Linked deals', query: 'Versioned linked', kinds: ['deals_via_link'] },
-          { name: 'Legacy linked deals', query: 'Legacy linked', kinds: ['deals_via_link'] },
+          { name: 'Legacy linked deals', query: 'Legacy linked', kinds: ['deals_via_link', 'connections'] },
           { name: 'Connections', query: 'Legacy connections', kinds: ['connections'] },
         ]));
       }, { theme, key: scopedViewsKey });
@@ -148,9 +150,10 @@ test('Global Search shows openable records with one count in both themes', async
         let payload = {};
         if (params.name === 'find') {
           const query = params.arguments.query;
-          assert.equal(route.request().headers()['x-doctorcre-search'], query === 'Legacy connections' ? undefined : 'search.v1');
-          payload = query.startsWith('Legacy ') ? legacy
-            : { schema_version: 'search.v1', parties, deals: query === 'Versioned linked' ? [] : [deal] };
+          assert.equal(route.request().headers()['x-doctorcre-search'], query.startsWith('Legacy ') ? undefined : 'search.v1');
+          if (query === 'Legacy connections') payload = legacy;
+          else if (query === 'Legacy linked') payload = legacyLinked;
+          else payload = { schema_version: 'search.v1', parties, deals: query === 'Versioned linked' ? [] : [deal] };
         }
         if (params.name === 'lead-board') {
           payload = { ...workspace(), ...(params.arguments.lead_id === lead.id && { detail: detail(lead) }) };
@@ -210,11 +213,15 @@ test('Global Search shows openable records with one count in both themes', async
         savedAddress.searchParams.set('mode', 'live');
         await page.goto(savedAddress.href);
         await linkedDeal.waitFor();
-        await page.locator('[data-view="Legacy linked deals"]').click();
-        await results.getByRole('heading', { name: deal.name, exact: true }).waitFor();
         await page.locator('[data-view="Connections"]').click();
         await results.getByRole('link', { name: parties[2].name, exact: true }).waitFor();
         assert.equal(await results.getByRole('heading', { name: deal.name, exact: true }).count(), 0);
+        await page.locator('[data-view="Legacy linked deals"]').click();
+        await dealRow.getByRole('link', { name: deal.name, exact: true }).waitFor();
+        assert.equal(await dealRow.locator('.search-meta').textContent(), 'Deal · D-010 · Site Selection · Joe');
+        await dealRow.getByRole('link', { name: deal.name, exact: true }).click();
+        await page.waitForURL(`${server.origin}/deals?deal=${deal.id}`);
+        await page.locator('#panelTitle').and(page.getByRole('heading', { name: deal.name, exact: true })).waitFor();
       });
     });
   }

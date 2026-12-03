@@ -506,6 +506,15 @@ test("Search finds a contact with a missing middle word and sorts by relevance",
 	});
 });
 
+test("Unversioned Search returns the deal ID and its own readable reference", async () => {
+	assert.partialDeepStrictEqual(await search("Parcel Lease"), {
+		deals: [{ id: referencedDeal, ref: "D-104", client_ref: clinic }],
+	});
+	assert.partialDeepStrictEqual(await search(oldDeal), {
+		deals: [{ id: copied, ref: null, client_ref: clinic }],
+	});
+});
+
 test("Search finds deals filed under another client through the prospect's contact link", async () => {
 	const result = await search("Orchard Lead");
 	assert.ok(
@@ -518,7 +527,9 @@ test("Search finds deals filed under another client through the prospect's conta
 	assert.deepStrictEqual(result.deals, []);
 	assert.equal(result.deals_via_link.length, 1);
 	assert.partialDeepStrictEqual(result, {
-		deals_via_link: [{ name: "Orchard Clinic Lease", client_ref: clinic }],
+		deals_via_link: [
+			{ id: deal, name: "Orchard Clinic Lease", ref: null, client_ref: clinic },
+		],
 	});
 });
 

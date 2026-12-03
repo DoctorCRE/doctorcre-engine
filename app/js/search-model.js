@@ -124,10 +124,12 @@ function validSearchOrganization(row) {
 }
 
 function validSearchDeal(row) {
-  if (!exactKeys(row, DEAL_KEYS)) return false;
+  const { id, ref, ...deal } = row ?? {};
+  if (!exactKeys(deal, DEAL_KEYS)) return false;
   if (!nonEmptyString(row.name)) return false;
   // owner is lead_owner and was observed null; client_ref is nullable too.
-  return nullableString(row.phase) && nullableString(row.owner) && nullableString(row.client_ref)
+  return (id === undefined || nonEmptyString(id)) && (ref === undefined || nullableString(ref))
+    && nullableString(row.phase) && nullableString(row.owner) && nullableString(row.client_ref)
     && (row.invoiced_on === null || isCalendarDay(row.invoiced_on))
     && (row.closed_on === null || isCalendarDay(row.closed_on))
     && nullableString(row.lane) && nullableString(row.outcome);
@@ -267,18 +269,21 @@ function organizationRow(row) {
 }
 
 function dealRow(row) {
+  const ref = displayDealRef(row.ref);
+  const link = row.id ? recordLink("deals", "deal", row.id) : null;
   return Object.freeze({
     kind: "deal",
+    id: row.id,
     name: row.name,
+    ref,
     facts: Object.freeze([
       row.phase === null ? null : { label: "Phase", value: row.phase },
       { label: "Owner", value: row.owner === null ? "no owner recorded" : partnerName(row.owner) },
-      row.client_ref === null ? null : { label: "Client", value: row.client_ref },
     ].filter(Boolean)),
-    refs: refChips([row.client_ref]),
+    refs: refChips([ref]),
     retired: false,
-    link: null,
-    note: NO_PAGE_SENTENCE,
+    link,
+    note: link ? null : NO_PAGE_SENTENCE,
   });
 }
 
@@ -315,8 +320,8 @@ export function groupSearchResults(payload) {
       rows = matching.map((row) => partyRow(row));
     } else if (group.source === "organizations") {
       rows = payload.organizations.map((row) => organizationRow(row));
-    } else if (group.source === "deals") {
-      rows = payload.deals.map((row) => dealRow(row));
+    } else if (group.source === "deals" || group.source === "deals_via_link") {
+      rows = payload[group.source].map(dealRow);
     } else {
       rows = payload[group.source].map((row) => passthroughRow(row, group.id));
     }
