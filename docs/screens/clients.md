@@ -2,6 +2,8 @@
 
 The owner approved this design on 2026-11-25. Check each line on a signed-in app against the practice copy, at 1280x640 and 1440x900 on a computer and at 390px on a phone, with made-up data, with Color assist on and off.
 
+- [ ] If the Clients page code fails to load or start, the page replaces "Loading…" with "This page couldn’t load." **Reload** tries the same page again.
+
 ## Opening tiles
 
 - [ ] Clients opens on tiles. The top bar has the title, the client count, **Find a client**, the **All**, **Joe** and **Dell** chips, and **New client**.

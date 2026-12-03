@@ -45,6 +45,10 @@ export function dealToursFromEngine(root = document) {
   return root.documentElement?.hasAttribute('data-deal-tours-from-engine') === true;
 }
 
+export function markPageEntryLoaded() {
+  document.querySelector('script[data-page-entry]')?.removeAttribute('data-page-entry');
+}
+
 export function updatesFromEngine(root = document) {
   return root.documentElement?.hasAttribute('data-updates-from-engine') || dealsSaveToEngine(root);
 }
