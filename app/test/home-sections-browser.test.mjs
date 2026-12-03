@@ -3592,6 +3592,7 @@ test('Home keeps the open meeting outcome and its focus when earlier meetings ar
   const choice = review.getByRole('combobox', { name: 'Deal', exact: true });
   await choice.selectOption(meetingDeal.id);
   await choice.focus();
+  const focusedPicker = await choice.elementHandle();
   const earlier = Array.from({ length: 3 }, (_, index) => ({
     key: `000000000000000${index}`, title: `Earlier sample meeting ${index + 1}`,
     start: '2026-11-03T12:00:00Z', end: '2026-11-03T13:00:00Z',
@@ -3601,6 +3602,7 @@ test('Home keeps the open meeting outcome and its focus when earlier meetings ar
   await meetings.getByRole('heading', { name: "Today's Schedule 4" }).waitFor();
   assert.equal(await choice.inputValue(), meetingDeal.id);
   assert.equal(await choice.evaluate(node => node === document.activeElement), true);
+  assert.equal(await focusedPicker.evaluate(node => node === document.activeElement), true);
 });
 
 const movedMeeting = { ...scheduledMeeting, start: '2026-11-03T18:00:00Z', end: '2026-11-03T19:00:00Z' };
@@ -3780,11 +3782,13 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   const choose = review.getByRole('combobox', { name: 'Deal', exact: true });
   await choose.selectOption(deal.id);
   await choose.focus();
+  const focusedPicker = await choose.elementHandle();
   meetingError = true;
   await page.clock.fastForward(60_000);
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
   assert.equal(await choose.inputValue(), deal.id);
   assert.equal(await choose.evaluate(node => node === document.activeElement), true);
+  assert.equal(await focusedPicker.evaluate(node => node === document.activeElement), true);
   await review.getByRole('button', { name: 'It happened', exact: true }).click();
   await page.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();
   assert.equal(writes.length, 1);
