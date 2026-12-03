@@ -2,9 +2,10 @@ import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type {
 	PlaybookSnapshot,
+	PlaybookSnapshotList,
 	PlaybookSnapshotRelease,
 } from "../../shared/knowledge.ts";
-import { checkFields, Refusal, refuse } from "../answer.ts";
+import { checkFields, isoMillis, Refusal, refuse } from "../answer.ts";
 import { readWorkflowGuidance, workflowPlanOf } from "../deals/plan-read.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
@@ -233,6 +234,53 @@ export const playbookSnapshots = new Hono<DatabaseEnv & NextSaveEnv>()
 			undefined,
 			{ partnerReceipt: true },
 		);
+	})
+	.get(path, async (c): Promise<Response> => {
+		const stamp = c.get("stamp");
+		if (!stamp?.user) return refuse(c, partnerOnly());
+		const deal = c.req.param("deal");
+		if (!isUuid(deal)) return refuse(c, notFound());
+		const invalid = checkFields(new URL(c.req.url).searchParams, []);
+		if (invalid) return refuse(c, invalid);
+		const reader = c.env.DATABASE;
+		if (!reader) return refuse(c, new Refusal(503, "database_unavailable"));
+		try {
+			const snapshots = await nextPartnerRead(
+				reader.connectionString,
+				stamp.user,
+				async (db) => {
+					const visibleDeal = await db
+						.selectFrom("deal")
+						.select("id")
+						.where("id", "=", deal)
+						.executeTakeFirst();
+					if (!visibleDeal) return;
+					return db
+						.selectFrom("playbook_snapshot as snapshot")
+						.innerJoin(
+							"app_user as releaser",
+							"releaser.id",
+							"snapshot.released_by_user_id",
+						)
+						.select((eb) => [
+							"snapshot.id as snapshot_id",
+							isoMillis(eb.ref("snapshot.released_at")).as("released_at"),
+							"releaser.slug as released_by",
+						])
+						.where("snapshot.deal_id", "=", visibleDeal.id)
+						.where("snapshot.released_at", "is not", null)
+						.orderBy("snapshot.released_at", "desc")
+						.orderBy("snapshot.id", "desc")
+						.execute();
+				},
+			);
+			if (!snapshots) return refuse(c, notFound());
+			return c.json({ snapshots } satisfies PlaybookSnapshotList, 200, {
+				"Cache-Control": "no-store",
+			});
+		} catch {
+			return refuse(c, new Refusal(503, "database_unavailable"));
+		}
 	})
 	.get(exactPath, async (c): Promise<Response> => {
 		const stamp = c.get("stamp");

@@ -91,4 +91,9 @@ export type KnowledgeRevisionDetail = {
 
 export type WorkflowTodo = { deal_id: string; todo_key: string };
 export type PlaybookSnapshotRelease = { snapshot_id: string };
+export type PlaybookSnapshotListItem = PlaybookSnapshotRelease & {
+	released_at: string;
+	released_by: string;
+};
+export type PlaybookSnapshotList = { snapshots: PlaybookSnapshotListItem[] };
 export type PlaybookSnapshot = PlaybookSnapshotRelease & { content: string };
