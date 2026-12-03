@@ -75,7 +75,8 @@ export function directoryFixture(url, { now = Date.now(), overrides = new Map(),
   if(recordId){
     const row=records.find(row=>row.id===recordId);
     const record=allowed(row,RECORD_KEYS[dataset],dataset==='vendors'?['relationship','loan_programs']:['deal_type','last_deal_at']);
-    if(dataset==='vendors' && u.searchParams.get('contract')==='vendor-directory.v2') {
+    const contract = u.searchParams.get('contract');
+    if(dataset==='vendors' && ['vendor-directory.v2', 'vendor-directory.v3'].includes(contract)) {
       const office={street_address:'1 Demo Plaza',city:'Demo Office City',state:'FL',finding_id:id(9001),source:'Synthetic office evidence',observed_at:'2026-10-01T12:00:00Z',expires_on:null};
       record.people=['Alpha','Beta','Gamma'].map((name,n)=>({
         company:{id:row.id,name:row.name},contact:{id:id(1000+Number(recordId.slice(-4))*3+n),name:`Demo Contact ${name}`,email:null,phone:null,cell:null},
@@ -83,6 +84,7 @@ export function directoryFixture(url, { now = Date.now(), overrides = new Map(),
         research:n===0?{status:'office_verified',finding_id:office.finding_id,observed_at:office.observed_at,expires_on:null}:n===1?{status:'needs_review',finding_id:id(9002),observed_at:office.observed_at,expires_on:null}:{status:'not_researched',finding_id:null,observed_at:null,expires_on:null},
       }));
     }
+    if(dataset==='vendors' && contract==='vendor-directory.v3') record.client_needs = [];
     return {viewer:'joe',dataset,record,partial:null,not_in_this_read:[],recorded_field_note:'Synthetic',source};
   }
   const parsed=parseViewState('/'+dataset,u.search), {all,no_category,market,relationship:_,...asked}=parsed.query, query={...asked,...(no_category&&{no_category:true}),...(asked.quiet&&{quiet:true}),q:parsed.query.q||null,page_size:PAGE_SIZE,...(marketRead&&{markets:true})};

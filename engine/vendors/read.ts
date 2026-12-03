@@ -92,6 +92,9 @@ const withTrackRecord = (vendors: ReturnType<typeof liveVendors>) =>
 	vendors.innerJoinLateral(trackRecordFacts.as("vr"), (join) => join.onTrue());
 
 const V2 = DIRECTORY_CONTRACTS[1];
+const V3 = "vendor-directory.v3";
+export const VENDOR_DETAIL_CONTRACTS = [...DIRECTORY_CONTRACTS, V3] as const;
+type VendorDetailContract = (typeof VENDOR_DETAIL_CONTRACTS)[number];
 
 // v2 adds the vendor's people and, as the old read did, passes the whole row
 // through jsonb, which reorders its keys.
@@ -242,9 +245,10 @@ export async function readVendor(
 	db: Kysely<DB>,
 	viewer: string,
 	id: string,
-	contract: Contract | null,
+	version: VendorDetailContract | null,
 	stamp: Stamp,
 ) {
+	const contract = version === V3 ? V2 : version;
 	const ownerId = await viewerIdOf(db, viewer);
 	const record = await withTrackRecord(liveVendors(db))
 		.where("v.id", "=", id)
@@ -823,9 +827,10 @@ export async function readNextVendor(
 	db: Transaction<NextDB>,
 	viewer: string,
 	id: string,
-	contract: Contract | null,
+	version: VendorDetailContract | null,
 	stamp: Stamp,
 ) {
+	const contract = version === V3 ? V2 : version;
 	const requestedUuid = UUID.test(id) ? id : null;
 	const source = requestedUuid ? "old_system" : "old_system_ref";
 	const value = requestedUuid?.toLowerCase() ?? id;
@@ -886,6 +891,38 @@ export async function readNextVendor(
 				jsonObjectFrom(loanProgramDetails(db, eb.ref("p.id"))).as(
 					"loan_program_details",
 				),
+			),
+		)
+		.$if(version === V3, (qb) =>
+			qb.select((eb) =>
+				jsonArrayFrom(
+					eb
+						.selectFrom("space_need as need")
+						.innerJoin("deal as need_deal", "need_deal.id", "need.deal_id")
+						.leftJoin("deal_party as client", (join) =>
+							join
+								.onRef("client.deal_id", "=", "need.deal_id")
+								.on("client.role", "=", "client"),
+						)
+						.leftJoin(
+							"party as client_party",
+							"client_party.id",
+							"client.party_id",
+						)
+						.whereRef("need.vendor_id", "=", "p.id")
+						.select((needRow) => [
+							"client_party.name as client_name",
+							"need_deal.name as deal_name",
+							needRow.fn
+								.coalesce("need.must_haves", "need.name")
+								.as("description"),
+							"need.applicability",
+							"need.source_ref",
+							"need.source_revision",
+						])
+						.orderBy("need.created_at", "desc")
+						.orderBy("need.id"),
+				).as("client_needs"),
 			),
 		)
 		.executeTakeFirst();
