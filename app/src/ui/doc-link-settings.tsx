@@ -228,14 +228,21 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
   );
 }
 
+const exactFilePreview = z
+  .object({
+    byte_count: z.int().nonnegative(),
+    sha256: z.string(),
+    text: z.string().optional(),
+    base64: z.base64().optional(),
+  })
+  .refine(({ text, base64 }) => (text === undefined) !== (base64 === undefined));
+
 export const approvalScope = z.object({
   id: z.guid(),
   capability: z.enum(["file_write", "command_execution", "external_change"]),
   target: z.string(),
   limits: z.string(),
-  file_write: z
-    .object({ byte_count: z.int().nonnegative(), sha256: z.string(), text: z.string().optional() })
-    .optional(),
+  file_write: exactFilePreview.optional(),
 });
 export type ApprovalScope = z.infer<typeof approvalScope>;
 const capabilities: Record<ApprovalScope["capability"], string> = {
@@ -245,19 +252,25 @@ const capabilities: Record<ApprovalScope["capability"], string> = {
 };
 
 export function ApprovalDetails({ scope }: { scope: ApprovalScope }) {
+  const preview = scope.file_write;
   return (
     <>
       <p>{capabilities[scope.capability]}</p>
       <p>{scope.target}</p>
-      {scope.file_write && (
+      {preview && (
         <>
           <p>
-            Write {scope.file_write.byte_count} {scope.file_write.byte_count === 1 ? "byte" : "bytes"} now.
+            Write {preview.byte_count} {preview.byte_count === 1 ? "byte" : "bytes"} now.
           </p>
-          {scope.file_write.text === undefined ? (
-            <p>SHA-256 {scope.file_write.sha256}</p>
+          {preview.base64 !== undefined ? (
+            <a
+              href={`data:application/octet-stream;base64,${preview.base64}`}
+              download={scope.target.split("/").at(-1)}
+            >
+              Download exact file
+            </a>
           ) : (
-            <p className="doc-chat__reply">{scope.file_write.text}</p>
+            <p className="doc-chat__reply">{preview.text}</p>
           )}
         </>
       )}

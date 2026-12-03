@@ -4927,6 +4927,56 @@ const approval = {
   file_write: { byte_count: 12, sha256: "a".repeat(64), text: "DOC-TRACE-OK" },
 };
 
+test("Ask Doc offers an exact binary approval download and withholds approval without it", async (t) => {
+  const bytes = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0x00, 0xff]);
+  let exactPreview = true;
+  const binaryApproval = {
+    ...approval,
+    target: "/fixture/marker.docx",
+    file_write: {
+      byte_count: bytes.length,
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      base64: bytes.toString("base64"),
+    },
+  };
+  const { page, origin } = await docChatFixture(t, (request) => {
+    switch (new URL(request.url).pathname) {
+      case "/api/engine/doc/conversations":
+        return Response.json({ conversations: [conversation], next_before: null });
+      case detailPath:
+        return Response.json({
+          conversation,
+          turns: [
+            {
+              ...answeredTurn,
+              idempotency_key: answeredTurn.id,
+              state: "working",
+              answer: null,
+              approval: exactPreview ? binaryApproval : { ...binaryApproval, file_write: undefined },
+            },
+          ],
+        });
+      default:
+        return Response.json({}, { status: 404 });
+    }
+  });
+
+  await page.goto(`${origin}/doc-chats?mode=live&chat=${id}`);
+  const card = page.getByRole("region", { name: "Approve Doc action" });
+  const downloadLink = card.getByRole("link", { name: "Download exact file" });
+  const [download] = await Promise.all([page.waitForEvent("download"), downloadLink.click()]);
+  assert.equal(download.suggestedFilename(), "marker.docx");
+  assert.deepEqual(await readFile(await download.path()), bytes);
+  await expect(card.getByRole("button", { name: "Approve" })).toBeEnabled();
+
+  exactPreview = false;
+  await page.reload();
+  await expect(card.getByRole("button", { name: "Approve" })).toBeDisabled();
+  await expect(card.getByRole("status")).toHaveText("The exact file preview is unavailable.");
+  await expect(card.getByRole("button", { name: "Deny" })).toBeEnabled();
+  await expect(downloadLink).toHaveCount(0);
+});
+
 test("Ask Doc shows a live action scope and keeps an approval decision over stale reads", async (t) => {
   const writes: unknown[] = [];
   let approvalRequested = false;
@@ -5031,6 +5081,33 @@ test("Settings revokes the exact Doc grant", async (t) => {
   await grants.getByRole("button", { name: "Revoke" }).click();
   await expect(grants.getByText("No active approvals.")).toBeVisible();
   assert.ok(revoked);
+});
+
+test("Settings shows the linked Mac's reported folder and refreshes after it is cleared", async (t) => {
+  const canonical_root = "/fixture/Example Synced Folder";
+  let localFolder: object | undefined = {
+    link_id: id,
+    canonical_root,
+    status: "ready",
+  };
+  const { page, origin } = await docChatFixture(
+    t,
+    (request) =>
+      new URL(request.url).pathname === "/api/engine/doc/link"
+        ? Response.json({ status: "ready", local_folder: localFolder })
+        : Response.json({}, { status: 404 }),
+    undefined,
+    { settings: true },
+  );
+
+  await page.goto(`${origin}/settings?mode=live`);
+  const card = page.getByRole("region", { name: "Doc link", exact: true });
+  await expect(card.getByText(canonical_root)).toBeVisible();
+  await expect(card.getByText("Ready", { exact: true })).toBeVisible();
+  localFolder = undefined;
+  await card.getByRole("button", { name: "Refresh Doc status" }).click();
+  await expect(card.getByText(/No synced folder reported/)).toBeVisible();
+  await expect(card.getByText(canonical_root)).toHaveCount(0);
 });
 
 const editTurnId = "00000000-0000-4000-8000-000000000031";

@@ -1,5 +1,6 @@
 import { type RawBuilder, sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { docFolderReport } from "./doc-file-binding.ts";
 import type { DB } from "./next-database.d.ts";
 
 export const docProvider = z.enum(["claude", "codex", "grok", "gemini"]);
@@ -72,6 +73,7 @@ const providerReport = z
 	);
 export type DocProviderReport = z.input<typeof providerReport>;
 export const docCatalogReport = z.strictObject({
+	local_folder: docFolderReport.nullable().optional(),
 	providers: z
 		.array(providerReport)
 		.min(1)

@@ -1,6 +1,43 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 
+const directoryIdentity = z.strictObject({
+	device: z.string().regex(/^\d+$/),
+	inode: z.string().regex(/^\d+$/),
+});
+
+export const docLocalFolder = z.strictObject({
+	canonical_root: z
+		.string()
+		.max(2048)
+		.startsWith("/")
+		.refine((path) => !path.includes("\0")),
+	root_identity: directoryIdentity,
+	root_revision: z.string().min(1),
+});
+
+export type DocLocalFolder = z.infer<typeof docLocalFolder>;
+export const docFolderReport = docLocalFolder.extend({
+	status: z.enum(["ready", "root_changed", "folder_not_writable"]),
+});
+export type DocFolderReport = z.infer<typeof docFolderReport>;
+
+export type DocLocalTarget = {
+	link_id: string;
+	root_revision: string;
+	relative_path: string;
+	canonical_target: string;
+	root_identity: DocLocalFolder["root_identity"];
+	parent_identity: DocLocalFolder["root_identity"];
+	intent:
+		| { kind: "create"; expected: "absent" }
+		| {
+				kind: "replace";
+				expected_file: DocLocalFolder["root_identity"];
+				prior_sha256: string;
+		  };
+};
+
 const fileIdentity = z.strictObject({
 	kind: z.enum(["file", "missing"]),
 	device: z.string().regex(/^\d+$/),
@@ -60,6 +97,8 @@ const fileAction = {
 		);
 	}),
 };
+
+export const docFileBinding = fileAction.binding;
 
 export const docFileCommand = z.discriminatedUnion("kind", [
 	z.strictObject({ kind: z.literal("request"), ...fileAction }),

@@ -2767,8 +2767,10 @@ const CHANGEABLE: Record<string, string[]> = {
 	doc_link: [
 		"backend",
 		"credential_hash",
+		"id",
 		"issued_at",
 		"last_seen_at",
+		"local_folder",
 		"protocol_version",
 		"readiness",
 		"readiness_by_kind",

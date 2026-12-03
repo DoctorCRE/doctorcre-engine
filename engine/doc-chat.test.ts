@@ -22,6 +22,7 @@ import {
 	type DocWorkingState,
 	projectDocWorkingState,
 } from "./doc-continuity.ts";
+import { docFileBytes } from "./doc-file-binding.ts";
 import { docLinkOwnerTransaction, withDocLink } from "./doc-link.ts";
 import { docLinkPromptBoundary } from "./doc-prompt.ts";
 import {
@@ -162,9 +163,15 @@ async function approvalFixture(turn: Turn, credential: string) {
 		target: "/fixture/marker.txt",
 		limits: "Write the example marker",
 	};
+	const text = "Example marker";
+	const binding = {
+		...docFileBytes(Buffer.from(text)),
+		text,
+		file: { kind: "missing", device: "1", inode: "2" },
+	};
 	await db.query(
-		`insert into doc_approval_request (id, owner_user_id, turn_id, claim_id, capability, target, limits)
-		 values ($1, $2, $3, $4, $5, $6, $7)`,
+		`insert into doc_approval_request (id, owner_user_id, turn_id, claim_id, capability, target, limits, file_binding)
+		 values ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		[
 			scope.id,
 			owner,
@@ -173,6 +180,7 @@ async function approvalFixture(turn: Turn, credential: string) {
 			scope.capability,
 			scope.target,
 			scope.limits,
+			binding,
 		],
 	);
 	return { work, scope, path: `/approvals/${scope.id}/decision` as const };
@@ -365,7 +373,10 @@ test("Doc grants belong to the deciding partner and can be revoked", async () =>
 	const send = client();
 	const foreign = client("dell");
 	const approval = { idempotency_key: randomUUID(), decision: "approve" };
-	assert.deepEqual((await chatTurn(conversation_id))?.approval, scope);
+	assert.partialDeepStrictEqual(
+		(await chatTurn(conversation_id))?.approval,
+		scope,
+	);
 	assert.deepEqual((await send("/grants", 200)).grants, []);
 	await foreign(path, 404, approval);
 	await send(path, 422, { ...approval, target: "/fixture/other.txt" });
@@ -424,6 +435,31 @@ test("Denying a Doc action closes its card without a grant", async () => {
 	);
 	assert.deepEqual((await send("/grants", 200)).grants, []);
 	assert.equal((await chatTurn(conversation_id))?.approval, undefined);
+});
+
+test("Doc refuses to approve a file whose saved preview no longer matches the exact bytes", async () => {
+	await addApprovals();
+	const credential = await issue(owner);
+	const { turn, conversation_id } = await askDoc();
+	const { scope, path } = await approvalFixture(turn, credential);
+	await db.query(
+		"update doc_approval_request set file_binding = file_binding - 'text' where id = $1",
+		[scope.id],
+	);
+	const pending = (await chatTurn(conversation_id))?.approval;
+	assert.deepEqual(pending, scope);
+	const send = client();
+	assert.equal(
+		(
+			await send(path, 409, {
+				idempotency_key: randomUUID(),
+				decision: "approve",
+			})
+		).error,
+		"doc_approval_unavailable",
+	);
+	assert.deepEqual((await send("/grants", 200)).grants, []);
+	await send(path, 200, { idempotency_key: randomUUID(), decision: "deny" });
 });
 
 for (const expiry of [

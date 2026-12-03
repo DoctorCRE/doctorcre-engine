@@ -143,6 +143,7 @@ Use `GET /shares` for incoming copy IDs and `GET /shares/{share_id}` for the cur
 ## Approve a Doc action
 
 - [ ] A pending action card shows the capability, exact target and limits. A file-write card shows the complete text or offers the exact binary file for review. It also shows the scope of later writes to that file. **Approve** saves a standing grant and **Deny** closes the card. If the claim is gone, the decision is refused with “Doc lost this turn; ask again”.
+- A binary file review offers **Download exact file**. When the approval cannot supply the reviewed bytes, the partner can deny it and approval is unavailable.
 - [ ] Settings lists the signed-in partner's active **Doc approvals** and lets them revoke each one.
 - [ ] Native dispatch and automatic standing-grant reuse remain closed until the relevant driver passes its live dispatch check.
 

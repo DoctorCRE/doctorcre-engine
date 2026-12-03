@@ -348,6 +348,7 @@ export function claimDocLink(c: Context<WriterEnv & DatabaseEnv>) {
 			backend,
 			updateRequired,
 			installed,
+			report?.local_folder,
 		);
 		const asked = new Set(
 			c.req

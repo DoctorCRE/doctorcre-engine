@@ -1,11 +1,138 @@
-import { lstatSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
+import { randomUUID } from "node:crypto";
+import {
+	accessSync,
+	constants,
+	lstatSync,
+	realpathSync,
+	statSync,
+} from "node:fs";
+import {
+	basename,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+} from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
 	type DocFileAction,
+	type DocLocalFolder,
+	type DocLocalTarget,
 	docFileBytes,
 	docPreviewMaxBytes,
 } from "../engine/doc-file-binding.ts";
+
+type FolderFailure = { reason: "folder_not_writable" | "root_changed" };
+type TargetFailure =
+	| FolderFailure
+	| {
+			reason:
+				| "root_unconfigured"
+				| "path_rejected"
+				| "target_conflict"
+				| "replace_unavailable";
+	  };
+
+function directoryIdentity(path: string) {
+	const info = statSync(path, { bigint: true });
+	if (!info.isDirectory()) throw new Error("Doc needs an existing directory.");
+	accessSync(path, constants.W_OK | constants.X_OK);
+	return { device: String(info.dev), inode: String(info.ino) };
+}
+
+export function chooseDocLocalFolder(
+	path: string,
+): DocLocalFolder | FolderFailure {
+	try {
+		if (!isAbsolute(path)) return { reason: "folder_not_writable" };
+		const canonical_root = realpathSync(path);
+		return {
+			canonical_root,
+			root_identity: directoryIdentity(canonical_root),
+			root_revision: randomUUID(),
+		};
+	} catch {
+		return { reason: "folder_not_writable" };
+	}
+}
+
+export function docLocalFolderStatus(folder: DocLocalFolder) {
+	try {
+		return realpathSync(folder.canonical_root) === folder.canonical_root &&
+			isDeepStrictEqual(
+				directoryIdentity(folder.canonical_root),
+				folder.root_identity,
+			)
+			? "ready"
+			: "root_changed";
+	} catch {
+		return "folder_not_writable";
+	}
+}
+
+function relativeChild(root: string, path: string) {
+	const child = relative(root, path);
+	return child && !isAbsolute(child) && child.split("/")[0] !== ".."
+		? child
+		: undefined;
+}
+
+export function resolveDocLocalTarget(
+	link_id: string,
+	folder: DocLocalFolder | undefined,
+	path: string,
+	replace = false,
+): DocLocalTarget | TargetFailure {
+	if (!folder) return { reason: "root_unconfigured" };
+	const status = docLocalFolderStatus(folder);
+	if (status !== "ready") return { reason: status };
+	const parts = (isAbsolute(path) ? path.slice(1) : path).split("/");
+	const name = parts.at(-1);
+	if (
+		!name?.trim() ||
+		name === "." ||
+		name.includes(":") ||
+		Buffer.byteLength(name) > 255 ||
+		path.includes("\0") ||
+		parts.some((part) => part === "" || part === "..")
+	)
+		return { reason: "path_rejected" };
+	const { canonical_root, root_revision, root_identity } = folder;
+	const requested = resolve(canonical_root, path);
+	if (!relativeChild(canonical_root, requested))
+		return { reason: "path_rejected" };
+	try {
+		const parent = realpathSync(dirname(requested));
+		const canonical_target = join(parent, name);
+		const relative_path = relativeChild(canonical_root, canonical_target);
+		if (!relative_path) return { reason: "path_rejected" };
+		const existing = lstatSync(canonical_target, { throwIfNoEntry: false });
+		if (existing) {
+			if (existing.isSymbolicLink()) {
+				try {
+					if (!relativeChild(canonical_root, realpathSync(canonical_target)))
+						return { reason: "path_rejected" };
+				} catch {
+					return { reason: "path_rejected" };
+				}
+			}
+			if (!existing.isFile()) return { reason: "path_rejected" };
+			return { reason: replace ? "replace_unavailable" : "target_conflict" };
+		}
+		return {
+			link_id,
+			root_revision,
+			relative_path,
+			canonical_target,
+			root_identity,
+			parent_identity: directoryIdentity(parent),
+			intent: { kind: "create", expected: "absent" },
+		};
+	} catch {
+		return { reason: "folder_not_writable" };
+	}
+}
 
 function resolveTarget(path: string) {
 	const requested = resolve(path);

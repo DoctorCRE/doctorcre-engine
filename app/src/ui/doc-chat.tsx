@@ -2079,10 +2079,12 @@ function DocApprovalCard({ scope, onDecided }: { scope: ApprovalScope; onDecided
   }
 
   if (refusal) return <p role="status">{refusal}</p>;
+  const previewUnavailable = scope.capability === "file_write" && !scope.file_write;
   return (
     <section className="doc-chat__proposal doc-chat__approval" aria-labelledby={`approval-${scope.id}`}>
       <h2 id={`approval-${scope.id}`}>Approve Doc action</h2>
       <ApprovalDetails scope={scope} />
+      {previewUnavailable && <p role="status">The exact file preview is unavailable.</p>}
       <div className="doc-chat__approval-actions">
         {pending ? (
           <button
@@ -2098,7 +2100,12 @@ function DocApprovalCard({ scope, onDecided }: { scope: ApprovalScope; onDecided
             <button className="btn" type="button" onClick={() => void submit("deny")}>
               Deny
             </button>
-            <button className="btn btn-primary" type="button" onClick={() => void submit("approve")}>
+            <button
+              className="btn btn-primary"
+              type="button"
+              disabled={previewUnavailable}
+              onClick={() => void submit("approve")}
+            >
               Approve
             </button>
           </>

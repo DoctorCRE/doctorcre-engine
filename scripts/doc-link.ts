@@ -11,6 +11,7 @@ import {
 	childJobPrompt,
 	childOutcome,
 } from "../engine/doc-child-protocol.ts";
+import { docLocalFolder } from "../engine/doc-file-binding.ts";
 import {
 	judgmentClaimSchema,
 	judgmentTask,
@@ -29,6 +30,7 @@ import {
 } from "../engine/doc-prompt.ts";
 import { MAX_REPLAY_NOTICES } from "../engine/live/core.ts";
 import { docLinkProtocolVersion } from "../shared/doc.ts";
+import { docLocalFolderStatus } from "./doc-file-write.ts";
 import {
 	backends,
 	type CheckFailure,
@@ -53,6 +55,7 @@ export const docLinkEngineSchema = z.url().refine((value) => {
 const configFields = {
 	engine: docLinkEngineSchema,
 	credential: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+	local_folder: docLocalFolder.nullable().optional(),
 };
 const absoluteBinary = z.string().refine(isAbsolute);
 const backendName = z.custom<keyof typeof backends>(
@@ -1090,12 +1093,19 @@ export async function runDocLink(config: Config, runtime: LinkRuntime) {
 			work.push("question_files", "continuity");
 		}
 		if (work.length) headers.set("Doc-Link-Work", work.join(", "));
+		const folder = config.local_folder;
 		const response = await postDocLink(
 			config,
 			"claim",
 			{
 				headers,
-				body: JSON.stringify({ providers }),
+				body: JSON.stringify({
+					providers,
+					...(folder === null && { local_folder: null }),
+					...(folder && {
+						local_folder: { ...folder, status: docLocalFolderStatus(folder) },
+					}),
+				}),
 			},
 			fetch,
 		);

@@ -2,7 +2,7 @@ import type { Context } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
-import type { DocFileCommand } from "./doc-file-binding.ts";
+import { type DocFileCommand, docFileBinding } from "./doc-file-binding.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import type { DB } from "./next-database.d.ts";
@@ -41,18 +41,20 @@ export async function pendingDocApprovals(
 	const { rows } = await sql<
 		ApprovalScope & {
 			turn_id: string;
-			file_write: Omit<DocFileCommand["binding"], "file"> | null;
+			file_binding: unknown;
 		}
 	>`
-		select a.id, a.capability, a.target, a.limits, a.turn_id, a.file_binding - 'file' as file_write
+		select a.id, a.capability, a.target, a.limits, a.turn_id, a.file_binding
 		from doc_approval_request a join doc_turn t on t.id = a.turn_id
 		where t.conversation_id = ${conversation} and a.decision is null and ${liveClaim}
 	`.execute(tx);
 	return new Map(
-		rows.map(({ turn_id, file_write, ...approval }) => [
-			turn_id,
-			{ ...approval, ...(file_write && { file_write }) },
-		]),
+		rows.map(({ turn_id, file_binding, ...approval }) => {
+			const binding = docFileBinding.safeParse(file_binding).data;
+			if (!binding) return [turn_id, approval];
+			const { file: _file, ...file_write } = binding;
+			return [turn_id, { ...approval, file_write }];
+		}),
 	);
 }
 
@@ -140,14 +142,24 @@ export async function decideDocApproval(
 				reject(503, "doc_approval_unavailable");
 			const {
 				rows: [request],
-			} = await sql<{ decision: string | null }>`
-			select a.decision from doc_approval_request a
+			} = await sql<{
+				decision: string | null;
+				capability: string;
+				file_binding: unknown;
+			}>`
+			select a.decision, a.capability, a.file_binding from doc_approval_request a
 			join doc_turn t on t.id = a.turn_id
 			where a.id = ${id}
 			for update of t, a
 		`.execute(tx);
 			if (!request) reject(404, "not_found");
 			if (request.decision) reject(409, "doc_approval_decided");
+			if (
+				decision === "approve" &&
+				request.capability === "file_write" &&
+				!docFileBinding.safeParse(request.file_binding).success
+			)
+				reject(409, "doc_approval_unavailable");
 
 			const {
 				rows: [saved],

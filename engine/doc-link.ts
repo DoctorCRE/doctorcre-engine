@@ -7,6 +7,7 @@ import {
 	reportedDocLinkReason,
 } from "../shared/doc.ts";
 import type { Json } from "./database.d.ts";
+import { type DocFolderReport, docFolderReport } from "./doc-file-binding.ts";
 import {
 	type DocLiveReady,
 	type DocProvider,
@@ -210,6 +211,7 @@ export async function issueDocLink(
 		.values({ owner_user_id: owner, credential_hash: hash })
 		.onConflict((conflict) =>
 			conflict.column("owner_user_id").doUpdateSet({
+				id: sql`gen_random_uuid()`,
 				credential_hash: hash,
 				issued_at: sql`now()`,
 				last_seen_at: null,
@@ -217,6 +219,7 @@ export async function issueDocLink(
 				readiness_by_kind: null,
 				backend: null,
 				protocol_version: null,
+				local_folder: null,
 			}),
 		)
 		.execute();
@@ -255,6 +258,14 @@ export async function docLinkPresence(
 			: link.status;
 	const providers = await readDocCatalog(tx, owner);
 	const publicReason = settings ? reportedDocLinkReason(reason) : reason;
+	const folderLink =
+		settings &&
+		(await tx
+			.selectFrom("doc_link")
+			.select(["id", "local_folder"])
+			.where("owner_user_id", "=", owner)
+			.executeTakeFirst());
+	const folder = docFolderReport.safeParse(folderLink?.local_folder).data;
 	return {
 		...link,
 		status,
@@ -266,6 +277,14 @@ export async function docLinkPresence(
 				protocol: {
 					installed: protocol_version,
 					expected: docLinkProtocolVersion,
+				},
+			}),
+		...(folderLink &&
+			folder && {
+				local_folder: {
+					link_id: folderLink.id,
+					canonical_root: folder.canonical_root,
+					status: folder.status,
 				},
 			}),
 		providers:
@@ -335,6 +354,7 @@ export async function recordDocPoll(
 	backend?: DocLinkBackend,
 	updateRequired = false,
 	protocolVersion?: number,
+	folder?: DocFolderReport | null,
 ) {
 	// A backend-only Codex poll reports a failed startup. Headerless legacy polls still refresh presence.
 	const unavailable = backend === "codex" && readiness === undefined;
@@ -359,6 +379,7 @@ export async function recordDocPoll(
 	const nextProtocol = sql<
 		number | null
 	>`coalesce(${protocolVersion ?? null}, protocol_version)`;
+	const nextFolder = folder ? JSON.stringify(folder) : null;
 	await tx
 		.updateTable("doc_link")
 		.set({
@@ -369,13 +390,15 @@ export async function recordDocPoll(
 			readiness_by_kind: nextReadiness,
 			backend: nextBackend,
 			protocol_version: nextProtocol,
+			...(folder !== undefined && { local_folder: sql`${nextFolder}::jsonb` }),
 		})
 		.where("owner_user_id", "=", owner)
 		.where(
 			sql<boolean>`(${presenceChanged} or readiness_by_kind is distinct from ${nextReadiness}
 				or readiness is distinct from ${chatReadiness}
 				or backend is distinct from ${nextBackend}
-				or protocol_version is distinct from ${nextProtocol})`,
+				or protocol_version is distinct from ${nextProtocol}
+				or (${folder !== undefined} and local_folder is distinct from ${nextFolder}::jsonb))`,
 		)
 		.execute();
 }
