@@ -1127,7 +1127,7 @@ Moving today's `deal_invoice_email` rows across maps created_by through the exis
 
 ## Leads from email
 
-Mail intake reads `GET /jobs/leads/sources` with the jobs Access token and job name. It answers `{ senders: [{ address, domain, name, fields }] }` in name order. Each sender has either an exact email address or a lowercase hostname in `domain`. The engine roles can only read this list.
+Mail intake reads `GET /jobs/leads/sources` with the jobs Access token and job name. It answers `{ senders: [{ address, domain, name, fields }] }`. The Engine sorts senders in ascending order by name, then address, then domain, then ID. Null addresses and domains sort last for their respective keys. Each sender has either an exact email address or a lowercase hostname in `domain`. The engine roles can only read this list.
 
 `fields` is null or an object mapping `name`, and optionally `request`, `email`, `phone`, `street_address` and `city`, to the corresponding labels in the notice body. A request label is optional because a known lead source's notice is itself the request for help. Labels must contain nonwhitespace text and may not end with a colon.
 
