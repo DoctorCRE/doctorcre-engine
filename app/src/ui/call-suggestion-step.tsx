@@ -1,9 +1,29 @@
-import { z } from "zod";
 import { type CallSuggestionStep, type SeenStep, stepTextKey } from "../../../shared/deals.ts";
+import { record } from "./step-checklist.ts";
 
-export const callSuggestionStep = z
-  .object({ next_step_id: z.guid(), change_id: z.int().min(0), what: z.string(), due_on: z.iso.date().nullable() })
-  .nullable();
+const stepId = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+const isoDay = (value: unknown): value is string =>
+  typeof value === "string" &&
+  /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+  Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString().slice(0, 10) === value;
+
+export function parseCallSuggestionStep(value: unknown): CallSuggestionStep | null {
+  if (value === null) return null;
+  if (!record(value) || Array.isArray(value)) throw Error("Current next step unavailable");
+  const { next_step_id, change_id, what, due_on } = value;
+  if (
+    typeof next_step_id !== "string" ||
+    !stepId.test(next_step_id) ||
+    typeof change_id !== "number" ||
+    !Number.isSafeInteger(change_id) ||
+    change_id < 0 ||
+    typeof what !== "string" ||
+    (due_on !== null && !isoDay(due_on))
+  )
+    throw Error("Current next step unavailable");
+  return { next_step_id, change_id, what, due_on };
+}
 
 export function seenCallStep(step: CallSuggestionStep | null, wording: string | null): SeenStep | null {
   if (!step || wording === null || stepTextKey(step.what) !== stepTextKey(wording)) return null;

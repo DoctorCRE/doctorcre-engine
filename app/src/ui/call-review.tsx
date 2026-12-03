@@ -8,7 +8,7 @@ import type {
   DealCallOutcomes,
   SeenStep,
 } from "../../../shared/deals.ts";
-import { CurrentCallStep, callStepConflict, callSuggestionStep, seenCallStep } from "./call-suggestion-step.tsx";
+import { CurrentCallStep, callStepConflict, parseCallSuggestionStep, seenCallStep } from "./call-suggestion-step.tsx";
 
 const partnerNames: Record<string, string> = { joe: "Joe", dell: "Dell" };
 type Payload = {
@@ -953,7 +953,7 @@ function parseReviewProposal(value: unknown): ReviewProposal {
     phase_on: optionalText(proposal.phase_on),
     block: acceptanceBlock(accept_blocked) ?? (accept_blocked == null ? null : "This suggestion cannot be accepted."),
     currentStep:
-      kind === "next_step" && status === "pending" ? callSuggestionStep.parse(proposal.current_step) : undefined,
+      kind === "next_step" && status === "pending" ? parseCallSuggestionStep(proposal.current_step) : undefined,
   };
 }
 

@@ -1,5 +1,5 @@
 import type { CallSuggestionStep } from "../../../../shared/deals.ts";
-import { callSuggestionStep } from "../call-suggestion-step.tsx";
+import { parseCallSuggestionStep } from "../call-suggestion-step.tsx";
 import { sendOutcome } from "../send-outcome.ts";
 import { type EmailThread, emailThread } from "./email-thread.ts";
 import { type CardReview, type InboxItem, object, type ReviewItem, type ReviewRequest } from "./inbox.tsx";
@@ -298,7 +298,7 @@ function parseProposal(value: Record<string, unknown>, { id, emailId }: Proposal
     ...(kind === "next_step" &&
       activity?.kind === "call" &&
       string(value.deal_id) && {
-        currentStep: callSuggestionStep.parse(value.current_step),
+        currentStep: parseCallSuggestionStep(value.current_step),
       }),
     editable: value.kind === "next_step",
     completion: value.kind === "next_step_done",
