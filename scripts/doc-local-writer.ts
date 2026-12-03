@@ -25,7 +25,7 @@ import {
 	docFileBytes,
 	docLocalFailure,
 	docLocalReceipt,
-} from "../src/doc-file-binding.ts";
+} from "../engine/doc-file-binding.ts";
 
 export type LocalPublication = {
 	operation_id: string;
