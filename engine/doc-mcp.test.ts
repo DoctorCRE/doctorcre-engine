@@ -91,6 +91,7 @@ test("the engine speaks MCP only to the link credential and its current private 
 			"find_vendors",
 			"read_metric",
 			"read",
+			"attention_summary",
 			"mail_priorities",
 			"read_document_text",
 			"read_mail",

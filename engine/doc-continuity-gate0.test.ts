@@ -425,7 +425,7 @@ test("Link authorizes one same-claim cold retry only before prompt or MCP tool u
 	assert.equal((await result(credential, consulted, retry)).status, 404);
 });
 
-test("a Link without continuity capability receives the legacy claim shape at boundary 5", async () => {
+test("a Link without continuity capability receives the legacy claim shape at the current boundary", async () => {
 	const { credential } = await issue(owner);
 	await db.query(
 		`with chat as (insert into doc_conversation (owner_user_id) values ($1) returning id)
@@ -461,7 +461,7 @@ test("a Link without continuity capability receives the legacy claim shape at bo
 		assert.equal(Object.hasOwn(work, field), false, field);
 });
 
-test("deployed boundary 4 gets fresh authorized history and boundary 5 can resume natively", async () => {
+test("an older Link gets fresh authorized history and the current boundary can resume natively", async () => {
 	const { credential } = await issue(owner);
 	const chat = randomUUID();
 	const earlier = { ...answer([]), kind: "refusal", proposal: null };

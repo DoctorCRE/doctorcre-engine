@@ -6,6 +6,7 @@ import {
 	documentClauseHref,
 } from "./deals/document-comments.ts";
 import { readNextDealDocumentText } from "./deals/next-detail.ts";
+import { type AttentionSource, readDocAttention } from "./doc-attention.ts";
 import {
 	type draftContext,
 	draftHref,
@@ -365,6 +366,7 @@ type DocumentSource = {
 };
 type ClaimSource =
 	| Source
+	| AttentionSource
 	| DocMatch
 	| VendorSource
 	| DraftSource
@@ -454,6 +456,10 @@ function isKnowledgeEvidence(record: ClaimSource): record is KnowledgeEvidence {
 
 function isDocumentSource(record: ClaimSource): record is DocumentSource {
 	return record.ref.kind === "document";
+}
+
+function isAttentionSource(record: ClaimSource): record is AttentionSource {
+	return record.ref.kind === "attention_item";
 }
 
 function sourceKey(state: DocClaimState, value: unknown) {
@@ -773,6 +779,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		!record ||
 		record.ref.kind === "contact" ||
 		record.ref.kind === "document" ||
+		record.ref.kind === "attention_item" ||
 		isVendorSource(record) ||
 		isKnowledgeEvidence(record) ||
 		isFilingSource(record)
@@ -2335,6 +2342,7 @@ export function registerDocTools(
 					record &&
 					(isKnowledgeEvidence(record) ||
 						isDocumentSource(record) ||
+						isAttentionSource(record) ||
 						isMailSource(record) ||
 						isFilingSource(record) ||
 						isVendorSource(record))
@@ -2354,6 +2362,33 @@ export function registerDocTools(
 					await captureRecordFacts(db, record, facts, evidence);
 				}
 				return facts;
+			}),
+	);
+	server.registerTool(
+		"attention_summary",
+		{
+			description:
+				"See what needs the signed-in partner's attention across deals, follow-ups and mail, including overdue work. Returns prioritized items with exact citation keys and app links.",
+			inputSchema: z.strictObject({}),
+			annotations: { readOnlyHint: true },
+		},
+		() =>
+			read(async (db, { remember, incomplete }) => {
+				const { items, total } = await readDocAttention(
+					db,
+					partnerId,
+					partner,
+					new Date().toISOString(),
+				);
+				// The queue can change independently of any one cited record.
+				incomplete();
+				return {
+					total,
+					items: items.map(({ record, ...facts }) => ({
+						...remember(record),
+						...facts,
+					})),
+				};
 			}),
 	);
 	server.registerTool(

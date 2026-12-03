@@ -722,6 +722,60 @@ for (const format of ["docx", "xlsx"] as const) {
 	});
 }
 
+test("backup answers Attention questions with the exact overdue follow-up link", async (t) => {
+	const { ref } = await sharedDeal("Example Attention Deal");
+	const step = randomUUID();
+	await db.query(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		insert into next_step (id, deal_id, owner_party_id, what, due_on)
+		select $1, $2, $3, 'Check the example plans', (now() at time zone 'America/Chicago')::date - 2
+		from stamp`,
+		[step, ref.id, owner],
+	);
+	const { conversation_id } = await client()("/turns", 202, {
+		idempotency_key: randomUUID(),
+		question: "What needs my attention today?",
+	});
+	const fetch = t.mock.method(
+		globalThis,
+		"fetch",
+		async (_url: RequestInfo | URL, init?: RequestInit) => {
+			const { messages } = backupRequest(init);
+			const result = messages.at(-1).content[0];
+			assert.notEqual(result.is_error, true);
+			assert.partialDeepStrictEqual(JSON.parse(result.content[0].text), {
+				items: [{ kind: "follow_up", days_late: 2, ball_user_id: owner }],
+			});
+			return reply({
+				kind: "answer",
+				text: "The plans are two days overdue.",
+				sources: [`attention_item:${step}`],
+			});
+		},
+	);
+	fetch.mock.mockImplementationOnce(async () =>
+		modelReply(
+			[
+				{
+					type: "tool_use",
+					id: "attention",
+					name: "attention_summary",
+					input: {},
+				},
+			],
+			"tool_use",
+		),
+	);
+	await tick();
+	assert.partialDeepStrictEqual(await chatTurn(conversation_id), {
+		answered_by: "backup",
+		answer: {
+			sources: [{ href: `/deals?deal=${ref.id}&focus=next-step&step=${step}` }],
+			proposal: null,
+		},
+	});
+});
+
 test("backup can explain why filling templates is unavailable without file storage", async (t) => {
 	const { conversation_id } = await client()("/turns", 202, {
 		idempotency_key: randomUUID(),
@@ -880,6 +934,7 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			"find_vendors",
 			"read_metric",
 			"read",
+			"attention_summary",
 			"mail_priorities",
 			"read_document_text",
 			"read_mail",

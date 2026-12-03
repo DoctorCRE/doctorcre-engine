@@ -42,6 +42,8 @@ The owner approved this design on 2026-11-25. Check each line on a signed-in app
 
 ## A new chat
 
+- [ ] Ask Doc what needs your attention to see your prioritized deals, follow-ups, and email reviews. Doc uses the current Attention inbox and shows who has the ball and what is overdue when the source provides those details. Each cited item opens the exact deal, follow-up, or review. The answer has no save card.
+
 - [ ] **Ask Doc for an update** in Deal Overview opens the composer for that deal and names the deal follow-up workflow. An ordinary pick supplies only the subject.
 
 - [ ] **New chat** clears the typing box and starts an empty chat. The first send creates the conversation.

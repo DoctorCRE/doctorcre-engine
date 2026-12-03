@@ -58,6 +58,7 @@ const emailReply = recordRef.extend({ kind: z.literal("email"), workflow: z.lite
 const emailFiling = emailReply.extend({ workflow: z.literal("email_filing"), proposal_id: z.guid() });
 const contactRef = recordRef.extend({ kind: z.literal("contact") });
 const filingRef = recordRef.extend({ kind: z.literal("filing_review") });
+const attentionRef = recordRef.extend({ kind: z.literal("attention_item") });
 const vendorRef = recordRef.extend({ kind: z.literal("vendor") });
 const corporateVendorRef = recordRef.extend({ kind: z.literal("corporate_vendor") });
 const documentRef = recordRef.extend({ kind: z.literal("document") });
@@ -162,6 +163,7 @@ const source = z.object({
     draftRef,
     knowledgeRef,
     filingRef,
+    attentionRef,
     contactRef,
     vendorRef,
     corporateVendorRef,
@@ -977,6 +979,7 @@ const sourceIcon = {
   knowledge_source: icons.deal,
   ontology: icons.deal,
   filing_review: icons.mail,
+  attention_item: icons.deal,
 };
 const topbar = document.getElementById("docTopbar");
 const topbarStart = document.getElementById("docTopbarStart");

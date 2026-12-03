@@ -1,0 +1,149 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import {
+	claim,
+	cleanup,
+	db,
+	deal,
+	foreignMail,
+	issue,
+	mail,
+	other,
+	owner,
+	review,
+	sameNameDeal,
+	send,
+	setup,
+	tool,
+	unstampedMail,
+} from "./test-doc-mcp.ts";
+
+test("Doc reads released Attention, exact links, and overdue work for its claim owner", async (t) => {
+	await setup();
+	t.after(cleanup);
+	const snoozed = randomUUID();
+	const held = randomUUID();
+	const foreignStep = randomUUID();
+	const futureReview = randomUUID();
+	const unstampedReview = randomUUID();
+	const {
+		rows: [lateStep],
+	} = await db.query<{ id: string }>(
+		`with stamp as (select set_config('engine.job', 'old_system', true))
+		update next_step set due_on = (now() at time zone 'America/Chicago')::date - 3
+		from stamp where deal_id = $1 and owner_party_id = $2 returning id`,
+		[deal, owner],
+	);
+	assert.ok(lateStep);
+	const late = lateStep.id;
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into next_step (id, deal_id, what, owner_party_id, due_on, hold_until, item_title, source_ref)
+		select id, deal_id, title, partner, (now() at time zone 'America/Chicago')::date - 3,
+			case when held then current_date + 5 end, title, 'synthetic_fixture'
+		from (values
+			('${snoozed}'::uuid, '${deal}'::uuid, 'Synthetic snoozed task', '${owner}'::uuid, false),
+			('${held}', '${deal}', 'Synthetic held task', '${owner}', true),
+			('${foreignStep}', '${sameNameDeal}', 'Synthetic partner task', '${other}', false)
+		) as steps(id, deal_id, title, partner, held);
+		set local engine.user_id = '${owner}';
+		insert into proposal (id, kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id, created_at)
+		values ('${futureReview}', 'next_step', '${mail}', 'email', 'Synthetic evidence', 'old_system', '${deal}', 'Synthetic unreleased review', '${owner}', now()),
+			('${unstampedReview}', 'next_step', '${unstampedMail}', 'email', 'Synthetic unstamped evidence', 'old_system', '${deal}', 'Synthetic unstamped review', '${owner}', now());
+		insert into home_mark (user_id, next_step_id, disposition, snoozed_until)
+		values ('${owner}', '${snoozed}', 'snoozed', now() + interval '1 day');
+		insert into attention_release_assignment (recipient_id, source_kind, source_id, tier, release_at)
+		values ('${owner}', 'proposal', '${review}', 1, null),
+			('${owner}', 'proposal', '${futureReview}', 2, now() + interval '1 day');
+		commit;
+	`);
+	const first = await issue(owner);
+	const second = await issue(other);
+	const firstClaim = await claim(owner);
+	const secondClaim = await claim(other);
+	const ownRequest = send(first.credential, firstClaim);
+	const otherRequest = send(second.credential, secondClaim);
+	const businessState = () =>
+		db.query(`
+		select (select max(id) from change) as last_change,
+			(select jsonb_agg(to_jsonb(m) order by user_id, item_kind, item_id) from home_mark m) as marks,
+			(select jsonb_agg(to_jsonb(a) order by recipient_id, source_kind, source_id) from attention_release_assignment a) as releases
+	`);
+	const before = (await businessState()).rows;
+
+	const own = await tool(ownRequest, "attention_summary", {});
+	const ids = own.items.map(({ ref }: { ref: { id: string } }) => ref.id);
+	assert.equal(ids[0], review);
+	assert.partialDeepStrictEqual(own.items[0], {
+		kind: "email",
+		activity_id: mail,
+		tier: 1,
+		ball_user_id: owner,
+		ball_display_name: "Example One",
+		href: `/inbox/card/suggestion%3A${review}`,
+	});
+	assert.partialDeepStrictEqual(own.items[ids.indexOf(late)], {
+		kind: "follow_up",
+		ball_user_id: owner,
+		days_late: 3,
+		href: `/deals?deal=${deal}&focus=next-step&step=${late}`,
+	});
+	assert.partialDeepStrictEqual(own.items[ids.indexOf(deal)], {
+		kind: "deal",
+		attention: { reason: "A next step is late." },
+		href: `/deals?deal=${deal}`,
+	});
+	for (const id of [
+		snoozed,
+		held,
+		foreignStep,
+		futureReview,
+		unstampedReview,
+		unstampedMail,
+		foreignMail,
+		sameNameDeal,
+	])
+		assert.ok(!JSON.stringify(own).includes(id));
+	const foreign = await tool(otherRequest, "attention_summary", {});
+	assert.partialDeepStrictEqual(
+		foreign.items.find(
+			({ activity_id }: { activity_id?: string }) =>
+				activity_id === foreignMail,
+		),
+		{ kind: "email", tier: 2, ball_user_id: other },
+	);
+	for (const id of [mail, review, late, unstampedMail, unstampedReview])
+		assert.ok(!JSON.stringify(foreign).includes(id));
+	assert.equal(
+		(await send(first.credential, secondClaim)("tools/list")).status,
+		404,
+	);
+	await tool(ownRequest, "attention_summary", { partner_id: other }, true);
+
+	const validated = await tool(ownRequest, "validate_answer", {
+		kind: "answer",
+		text: "Review the message and the overdue follow-up.",
+		sources: [own.items[0].source, own.items[ids.indexOf(late)].source],
+	});
+	assert.deepEqual(
+		validated.sources.map(({ href }: { href: string }) => href),
+		[
+			`/inbox/card/suggestion%3A${review}`,
+			`/deals?deal=${deal}&focus=next-step&step=${late}`,
+		],
+	);
+	assert.equal(validated.proposal, null);
+	await tool(
+		ownRequest,
+		"propose_save",
+		{
+			kind: "note",
+			source: own.items[ids.indexOf(deal)].source,
+			text: "Synthetic note",
+		},
+		true,
+	);
+	assert.deepEqual((await businessState()).rows, before);
+});
