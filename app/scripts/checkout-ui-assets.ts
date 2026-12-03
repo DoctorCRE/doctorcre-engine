@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { isSharedSource, SHARED_SOURCE, UI_ENTRIES, UI_SOURCE, UI_SOURCE_EXTRAS, uiAssets } from "./ui-bundle.mjs";
 
@@ -11,9 +12,8 @@ const entries = new Set(Object.keys(UI_ENTRIES).map((name) => `js/${name}.genera
 let preparation: Promise<void> | undefined;
 
 export function prepareCheckoutUiAssets() {
-  preparation ??= prepare().catch((error: unknown) => {
+  preparation ??= prepare().finally(() => {
     preparation = undefined;
-    throw error;
   });
   return preparation;
 }
@@ -75,17 +75,16 @@ async function publishedAssets() {
   return assets;
 }
 
-async function prepare() {
-  const inputs = await snapshotInputs();
-  const inputDigest = fingerprint(inputs);
+async function matchesPublished(inputDigest: string) {
   const cached = (await readOptional(stamp))?.toString("utf8");
-  if (cached?.startsWith(`${inputDigest}\n`)) {
-    const assets = await publishedAssets();
-    if (assets && cached === `${inputDigest}\n${fingerprint(assets)}\n`) return;
-  }
+  if (!cached?.startsWith(`${inputDigest}\n`)) return false;
+  const assets = await publishedAssets();
+  return assets !== undefined && cached === `${inputDigest}\n${fingerprint(assets)}\n`;
+}
 
-  const assets = await uiAssets(async (path) => inputs.get(path));
-  await mkdir(cache, { recursive: true });
+type StagedAssets = { assets: ReadonlyMap<string, Buffer>; inputDigest: string };
+
+async function publish({ assets, inputDigest }: StagedAssets) {
   const temporary = new URL(`checkout-ui-assets-${randomUUID()}.tmp`, cache);
   try {
     // Publish chunks before their importers and certify the snapshot last.
@@ -97,5 +96,36 @@ async function prepare() {
     await rename(temporary, stamp);
   } finally {
     await rm(temporary, { force: true });
+  }
+}
+
+async function reconcile(database: DatabaseSync, staged: StagedAssets | undefined) {
+  // SQLite releases the publication lock even if the process dies.
+  database.exec("BEGIN IMMEDIATE");
+  try {
+    const inputs = await snapshotInputs();
+    const inputDigest = fingerprint(inputs);
+    if (!(await matchesPublished(inputDigest))) {
+      if (staged?.inputDigest !== inputDigest) return { inputs, inputDigest };
+      await publish(staged);
+    }
+
+    const current = await snapshotInputs();
+    const currentDigest = fingerprint(current);
+    return currentDigest === inputDigest ? undefined : { inputs: current, inputDigest: currentDigest };
+  } finally {
+    database.exec("ROLLBACK");
+  }
+}
+
+async function prepare() {
+  await mkdir(cache, { recursive: true });
+  using database = new DatabaseSync(new URL("checkout-ui-assets.sqlite", cache), { timeout: 30_000 });
+  let staged: StagedAssets | undefined;
+  while (true) {
+    const snapshot = await reconcile(database, staged);
+    if (!snapshot) return;
+    const assets = await uiAssets(async (path) => snapshot.inputs.get(path));
+    staged = { assets, inputDigest: snapshot.inputDigest };
   }
 }
