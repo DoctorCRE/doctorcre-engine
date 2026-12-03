@@ -36,6 +36,7 @@ async function openApp(t: TestContext, mobile: boolean) {
     APP_ENV: "fixture",
     GIT_SHA: "0".repeat(40),
     PARTNER_SIGN_IN: "engine" as const,
+    WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true" as const,
     ENGINE_ROUTING: { get: async () => "on" },
     PARTNER_APP: {
       fetch: async (request: Request) => {

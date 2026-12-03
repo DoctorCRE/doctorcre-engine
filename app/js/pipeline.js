@@ -1457,7 +1457,7 @@ function showWorkflowAdvisories(intent, host, stillOpen) {
   };
   proceed.addEventListener('click', () => {
     clearChoice();
-    proceed.remove();
+    proceed.hidden = true;
     status.textContent = 'You can confirm the move without an advisory check.';
   });
   confirm?.setAttribute('aria-disabled', 'true');
@@ -1485,13 +1485,13 @@ function showWorkflowAdvisories(intent, host, stillOpen) {
     status.textContent = 'Advisory only. You can still move this deal.';
     host.replaceChildren(status, list);
   }).catch(() => {
-    if (stillOpen() && status.isConnected && proceed.isConnected)
+    if (stillOpen() && status.isConnected && !proceed.hidden)
       status.textContent = 'Workflow advisories are unavailable.';
   });
 }
 
 function advisoryChoicePending(host) {
-  const proceed = host?.querySelector('[data-continue-without-advisories]');
+  const proceed = host?.querySelector('[data-continue-without-advisories]:not([hidden])');
   proceed?.focus();
   return Boolean(proceed);
 }
