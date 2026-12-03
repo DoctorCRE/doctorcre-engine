@@ -21,14 +21,15 @@ Time-Warp B covers [#1889](https://github.com/DoctorCRE/doctorcre-engine/issues/
 
 ## Gate 1 Proof
 
-| Field                      | State                                                                                                    |
-| -------------------------- | -------------------------------------------------------------------------------------------------------- |
-| Drawing revision           | Commit containing this packet on `1889-ontology-reasoning-gate1`.                                        |
-| `approved_drawing_sha`     | Pending owner approval of the exact drawing commit.                                                      |
-| `human_approval_ref`       | Pending.                                                                                                 |
-| `projection_passed`        | Yes. All 25 source anchors matched the pinned base.                                                      |
-| `negative_controls_3_of_3` | Yes. Inverted expectation, missing fence, and dropped row all failed with the expected error and exit 1. |
-| `keep_or_drop_approved`    | Pending owner review of the reconciliation table.                                                        |
+| Field                      | State                                                                                                                                                                                   |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Drawing revision           | `bb02c72875f28f76a6cd9e0fffe8ca66a2ad7481` on `1889-ontology-reasoning-gate1`.                                                                                                          |
+| `approved_drawing_sha`     | `bb02c72875f28f76a6cd9e0fffe8ca66a2ad7481`.                                                                                                                                             |
+| `human_approval_ref`       | Owner approval dated 2026-12-02, recorded on [#1889](https://github.com/DoctorCRE/doctorcre-engine/issues/1889) and [#1890](https://github.com/DoctorCRE/doctorcre-engine/issues/1890). |
+| `projection_passed`        | Yes. All 25 source anchors matched the pinned base.                                                                                                                                     |
+| `negative_controls_3_of_3` | Yes. Inverted expectation, missing fence, and dropped row all failed with the expected error and exit 1.                                                                                |
+| `keep_or_drop_approved`    | Approved on 2026-12-02 with the drawing.                                                                                                                                                |
+| Joint first release        | S8/O4 and S9/O5 each approved on 2026-12-02, including their joint first release under Q15.                                                                                             |
 
 ```text
 PASS 550a25b0bb20008539379ac2fc59d28b24c3a2bc: 25/25 source probes
@@ -46,4 +47,4 @@ FAIL ordered probe IDs
 - Privacy grep and review found no live names, records, contact details, or secrets. The packet references only synthetic business examples.
 - Gate 1 verifies the drawing and the pinned source projection. The behavioral assertions and paired runs are acceptance checks for the later product build.
 
-The coordinator presents the exact drawing revision and keep-or-drop table at the Gate 1 stop. Builder dispatch depends on owner approval of both.
+Gate 1 approval applies to the exact drawing and its keep-or-drop table. Gate 2 requires an independent checker to settle the expected trace before the integrated run.
