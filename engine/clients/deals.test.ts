@@ -86,14 +86,20 @@ const introduction = (
 test("a client's deals, its linked people's too, carry their vendors and the introductions made for them", async () => {
 	const response = await read(practice);
 	assert.equal(response.status, 200, await response.clone().text());
-	const { deals } = (await response.json()) as { deals: ClientDeal[] };
-	const withVersions = deals.map((entry) => ({
-		...entry,
-		introductions: entry.introductions.map(({ version, ...intro }) => {
-			assert.match(version, /^\d+$/);
-			return intro;
+	const {
+		deals,
+	}: {
+		deals: (ClientDeal & { introductions_change_id?: unknown })[];
+	} = await response.json();
+	const dealDetails = deals.map(
+		({ introductions_change_id: _changeId, introductions, ...entry }) => ({
+			...entry,
+			introductions: introductions.map(({ version, ...intro }) => {
+				assert.match(version, /^\d+$/);
+				return intro;
+			}),
 		}),
-	}));
+	);
 	const deal = (id: string, name: string, owner: string) => ({
 		id,
 		name,
@@ -101,7 +107,7 @@ test("a client's deals, its linked people's too, carry their vendors and the int
 		client_id: id === doctorDeal ? doctor : practice,
 		client_name: id === doctorDeal ? "Example Reed" : "Example Birch Dental",
 	});
-	assert.deepEqual(withVersions, [
+	assert.deepEqual(dealDetails, [
 		{
 			...deal(openDeal, "Example Open Suite", "joe"),
 			phase: "negotiation",

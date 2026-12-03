@@ -56,7 +56,8 @@ test("an introduction the team made names the signed-in partner, and one the ven
 	const [status, added] = await save(joe, "introductions", args);
 	assert.equal(status, 201, JSON.stringify(added));
 	assert.match(String(added.version), /^\d+$/);
-	assert.deepEqual(added, {
+	const { change_id: _changeId, ...introduction } = added;
+	assert.deepEqual(introduction, {
 		version: added.version,
 		introduction_id: added.introduction_id,
 		vendor_id: vendor,
@@ -220,13 +221,15 @@ test("removing an introduction is replayable and keeps deal participation", asyn
 	const [, added] = await introduce({ deal_id: deal });
 	const args = { ...key(), version: added.version };
 	const path = `introductions/${added.introduction_id}/remove`;
+	const [status, removed] = await save(joe, path, args);
+	const { change_id: _changeId, ...removal } = removed;
+	assert.deepEqual(
+		[status, removal],
+		[200, { introduction_id: added.introduction_id }],
+	);
 	assert.deepEqual(await save(joe, path, args), [
 		200,
-		{ introduction_id: added.introduction_id },
-	]);
-	assert.deepEqual(await save(joe, path, args), [
-		200,
-		{ introduction_id: added.introduction_id, replayed: true },
+		{ ...removed, replayed: true },
 	]);
 	assert.equal(
 		(await save(joe, path, { ...key(), version: added.version }))[0],
