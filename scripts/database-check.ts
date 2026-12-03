@@ -1,13 +1,12 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { globSync } from "node:fs";
-import { mkdtempDisposable, readFile, writeFile } from "node:fs/promises";
+import { mkdtempDisposable, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join } from "node:path";
-import { URL } from "node:url";
 import { exportPKCS8, generateKeyPair } from "jose";
-import pg from "pg";
 import {
+	loadNextSection,
 	NoDatabase,
 	withCheckDatabases,
 	withSnapshot,
@@ -55,34 +54,6 @@ async function run(command: string, args: string[], env: NodeJS.ProcessEnv) {
 
 function npmRun(script: string, env: NodeJS.ProcessEnv) {
 	return run("npm", ["run", script], env);
-}
-
-async function loadNextSection(url: string) {
-	const db = new pg.Client({
-		connectionString: url,
-		options: "-c search_path=next",
-	});
-	await db.connect();
-	try {
-		const [schema, attribution, ontology] = await Promise.all([
-			readFile(new URL("../schema/next.sql", import.meta.url), "utf8"),
-			readFile(
-				new URL("../schema/copy-attribution.sql", import.meta.url),
-				"utf8",
-			),
-			readFile(new URL("../schema/add-ontology.sql", import.meta.url), "utf8"),
-		]);
-		// Auth migrations in separate databases share this role.
-		await db.query(`alter default privileges revoke execute on functions from public;
-			create schema next; ${schema}; ${attribution};
-			do $$ begin
-				create role engine_partner_auth nologin;
-			exception when duplicate_object or unique_violation then null;
-			end $$`);
-		await db.query(ontology);
-	} finally {
-		await db.end();
-	}
 }
 
 await withCheckDatabases(() =>

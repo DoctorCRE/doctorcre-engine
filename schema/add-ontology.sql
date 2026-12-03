@@ -4961,4 +4961,20 @@ begin
 	update ontology_release set active = true where key = 'open-deals-1';
 end $$;
 
+do $$
+begin
+	if to_regclass('next.doc_ontology_revision') is null then return; end if;
+	if not exists (select from pg_constraint where conrelid = 'next.ontology_release_revision'::regclass
+		and conname = 'ontology_release_revision_exact_member') then
+		alter table ontology_release_revision add constraint ontology_release_revision_exact_member
+			unique (release_key, kind, key, version);
+	end if;
+	if not exists (select from pg_constraint where conrelid = 'next.doc_ontology_revision'::regclass
+		and conname = 'doc_ontology_exact_member') then
+		alter table doc_ontology_revision add constraint doc_ontology_exact_member
+			foreign key (release_key, kind, key, version)
+			references ontology_release_revision (release_key, kind, key, version);
+	end if;
+end $$;
+
 commit;

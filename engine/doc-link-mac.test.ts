@@ -24,7 +24,11 @@ import {
 } from "../scripts/doc-link.ts";
 import { backends, type LinkOutcome } from "../scripts/doc-link-backends.ts";
 import { docCatalogReport } from "./doc-models.ts";
-import { docLinkPromptBoundary, macDocPrompt } from "./doc-prompt.ts";
+import {
+	docLinkPromptBoundary,
+	macDocPrompt,
+	withDocPublication,
+} from "./doc-prompt.ts";
 import {
 	answered,
 	claimed,
@@ -78,6 +82,129 @@ function playbook(topic: string, deal_id?: string) {
 	);
 }
 
+const pairMap = { release_key: "fixture-ontology-publication" };
+const pairPin = {
+	...pairMap,
+	kind: "relationship",
+	key: "deal_client",
+	version: 1,
+};
+const pairPaths = [
+	"deal_client",
+	"deal_listing_agents",
+	"deal_open_steps",
+	"deal_recent_activity",
+];
+function followUpPairs() {
+	return Array.from({ length: 6 }, (_, index) => index + 1).flatMap(
+		(comparison) =>
+			[false, true].map((mapped) => {
+				const launch = { ...context, workflow: "deal_follow_up" };
+				const matches =
+					comparison === 4
+						? [
+								{
+									source: traceDealSource,
+									phase: "Research",
+									owner: "Example One",
+								},
+								{
+									source: "deal:example-closed",
+									phase: "Closed",
+									owner: "Example Two",
+								},
+							]
+						: [{ source: traceDealSource }];
+				const reads = [
+					call(
+						"find",
+						{
+							kind: "deal",
+							query: comparison === 4 ? "Example matching deals" : launch.id,
+						},
+						matches,
+					),
+				];
+				const sources: unknown[] = matches.map(({ source }) => source);
+				if (comparison !== 4) {
+					const client = { label: "Example client" };
+					const agents =
+						comparison === 3
+							? []
+							: comparison === 2
+								? ["Example agent one", "Example agent two"]
+								: ["Example agent one"];
+					reads.push(
+						call(
+							"read",
+							{ source: traceDealSource, paths: pairPaths },
+							{
+								client,
+								listing_agents: agents.map((name) => ({
+									label: name,
+								})),
+								next_steps: [
+									{ what: "Confirm the tour", due_on: "2026-12-04" },
+								],
+								activity: [{ summary: "Example activity" }],
+								path_evidence: [pairPin],
+							},
+						),
+					);
+					sources.push(pairPin);
+				}
+				if (comparison === 5) {
+					reads.push(
+						call(
+							"read_guidance",
+							{ topic: "deal_follow_up", deal_id: launch.id },
+							{
+								guidance: [
+									{
+										notes: "Example general guidance",
+										evidence: { source: tracePlaybook },
+									},
+								],
+							},
+						),
+					);
+					sources.push(tracePlaybook);
+				}
+				if (comparison === 6)
+					reads.push(
+						call(
+							"read_mail",
+							{ activity_id: "72000000-0000-4000-8000-000000000063" },
+							null,
+						),
+					);
+				const expected = [
+					"Confirm the tour by 2026-12-04",
+					"Example agent one, Example agent two",
+					"Listing agent unknown",
+					"Which deal?",
+					"Example general guidance",
+					"Open an accessible email review",
+				];
+				return {
+					launch,
+					reads,
+					sources,
+					proposal: null,
+					text: expected[comparison - 1],
+					question: `Compare fixture follow-up ${comparison}`,
+					prompt: withDocPublication(
+						macDocPrompt,
+						mapped ? pairMap : undefined,
+					),
+					expectedKind: new Set([2, 3, 4, 6]).has(comparison)
+						? "clarification"
+						: "answer",
+				};
+			}),
+	);
+}
+
 describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 	for (const provider of ["claude", "codex"] as const) {
 		test(`${provider} traces deal follow-up, exact reply and filing through MCP`, async (t) => {
@@ -96,6 +223,10 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 				source: traceMailSource,
 				subject: `Re: ${subject}`,
 				body: "Thanks. Thursday at 2 p.m. Central works for the tour.",
+				basis: {
+					reason: "The message asks to schedule a tour.",
+					evidence: [{ kind: "email", id: traceEmail }],
+				},
 			};
 			const draft = "72000000-0000-4000-8000-000000000061";
 			const revision = {
@@ -236,6 +367,7 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 					proposal: null,
 					text: "Filing status: dismissed.",
 				},
+				...followUpPairs(),
 			];
 			const packet = z.object({
 				id: z.number(),
@@ -270,6 +402,10 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 					} else {
 						assert.equal(params.name, "validate_answer");
 						assert.deepEqual(params.arguments.sources, scenario.sources);
+						if ("expectedKind" in scenario) {
+							assert.equal(params.arguments.kind, scenario.expectedKind);
+							assert.ok(scenario.reads.length <= 4);
+						}
 						if (scenario.text)
 							assert.ok(String(params.arguments.text).includes(scenario.text));
 						assert.deepEqual(
@@ -312,7 +448,7 @@ describe("Doc link MCP workflow traces", { concurrency: 2 }, () => {
 								context: next.launch,
 							},
 						}),
-						prompt: macDocPrompt,
+						prompt: "prompt" in next ? next.prompt : macDocPrompt,
 						allowTools: false,
 						chat: {
 							url: `${origin}/api/engine/doc/mcp`,
@@ -443,7 +579,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 		"--mcp-config",
 		"<MCP config>",
 		"--allowedTools",
-		"mcp__doc__find,mcp__doc__find_vendors,mcp__doc__read,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_attachment,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__search_knowledge,mcp__doc__read_knowledge_items,mcp__doc__draft_from_template,mcp__doc__draft_from_file_template,mcp__doc__stage_skill_result,mcp__doc__propose_save,mcp__doc__validate_answer",
+		"mcp__doc__find,mcp__doc__find_vendors,mcp__doc__read_metric,mcp__doc__read,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_attachment,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__search_knowledge,mcp__doc__read_knowledge_items,mcp__doc__draft_from_template,mcp__doc__draft_from_file_template,mcp__doc__stage_skill_result,mcp__doc__propose_save,mcp__doc__validate_answer",
 		"--system-prompt",
 		"<fixed prompt>",
 		"--include-partial-messages",

@@ -514,6 +514,75 @@ describe("Doc Link setup", { concurrency: 3 }, () => {
 		assert.ok(statSync(mac.loaded).isFile());
 	});
 
+	test("refresh reloads the saved link without changing its private configuration or probing the CLIs", async (t) => {
+		const mac = fakeMac(t, { bootout: "delayed" });
+		assert.equal((await mac.runCodex()).status, 0);
+		const config = readFileSync(mac.config);
+		const agent = readFileSync(mac.agent);
+		writeFileSync(mac.commands, "");
+		const result = await mac.run("", {
+			args: ["--refresh"],
+			polls: [[firstCredential, 204, engine]],
+			codexDirectory: join(mac.home, "Unrelated Codex home"),
+		});
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(readFileSync(mac.config), config);
+		assert.deepEqual(readFileSync(mac.loaded), agent);
+		const commands = readFileSync(mac.commands, "utf8");
+		assert.match(
+			commands,
+			/engine credential checked\n[\s\S]*launchctl bootout[\s\S]*launchctl bootstrap/,
+		);
+		assert.doesNotMatch(commands, /^(claude|codex|curl) /m);
+		assert.ok(
+			![commands, result.stdout, result.stderr]
+				.join("\n")
+				.includes(firstCredential),
+		);
+	});
+
+	test("refresh of a revoked link leaves the saved setup alone so the partner can rerun setup", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.run()).status, 0);
+		const config = readFileSync(mac.config);
+		writeFileSync(mac.commands, "");
+		const result = await mac.run("", {
+			args: ["--refresh"],
+			polls: [[firstCredential, 401, engine]],
+		});
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Run Doc link setup with a valid link code/);
+		assert.ok(!result.stderr.includes(firstCredential));
+		assert.deepEqual(readFileSync(mac.config), config);
+		assert.doesNotMatch(
+			readFileSync(mac.commands, "utf8"),
+			/bootstrap|bootout/,
+		);
+	});
+
+	test("refresh restores the saved link when launch fails and the engine returns 503", async (t) => {
+		const mac = fakeMac(t);
+		assert.equal((await mac.run()).status, 0);
+		const config = readFileSync(mac.config);
+		const agent = `${readFileSync(mac.agent, "utf8")}\n`;
+		writeFileSync(mac.agent, agent);
+		mac.rejectBootstrap(true);
+
+		const result = await mac.run("", {
+			args: ["--refresh"],
+			polls: [
+				[firstCredential, 204, engine],
+				[firstCredential, 503, engine],
+			],
+		});
+
+		assert.equal(result.status, 1);
+		assert.match(result.stderr, /Could not start Doc link/);
+		assert.deepEqual(readFileSync(mac.config), config);
+		assert.equal(readFileSync(mac.agent, "utf8"), agent);
+		assert.equal(readFileSync(mac.loaded, "utf8"), agent);
+	});
+
 	test("setup leaves the files alone if launchd cannot remove the old job", async (t) => {
 		const mac = fakeMac(t, { bootout: "stuck" });
 		assert.equal((await mac.run()).status, 0);

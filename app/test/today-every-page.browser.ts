@@ -290,7 +290,7 @@ test("Today uses the engine without the former page marker and the shell omits M
   assert.deepEqual(on.legacy, []);
 });
 
-for (const width of [390, 1440])
+for (const width of [360, 1280])
   for (const theme of ["light", "dark"]) {
     test(`Today shows meetings and reminder filters at ${width}px in ${theme}`, async (t) => {
       const { page, today } = await open(t, "/invoices", {
@@ -299,7 +299,7 @@ for (const width of [390, 1440])
         meetingState: "partial",
         meetingsMayBeMissing: true,
       });
-      if (width === 390) await page.getByRole("button", { name: "Today sidebar", exact: true }).click();
+      if (width === 360) await page.getByRole("button", { name: "Today sidebar", exact: true }).click();
       const meetings = today.getByRole("region", { name: "Meetings", exact: true });
       await meetings.getByText("Example site visit", { exact: true }).waitFor();
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
@@ -311,6 +311,20 @@ for (const width of [390, 1440])
       const owners = today.getByRole("group", { name: "Reminders for" });
       const both = owners.getByRole("button", { name: "Both", exact: true });
       const dell = owners.getByRole("button", { name: "Dell", exact: true });
+      await both.waitFor();
+      const buttons = await owners.getByRole("button").evaluateAll((nodes) =>
+        nodes.map((node) => {
+          const { left, right, width, height } = node.getBoundingClientRect();
+          return { left, right, width, height };
+        }),
+      );
+      const size = width === 360 ? 44 : 32;
+      assert.equal(buttons.length, 3);
+      for (const [index, button] of buttons.entries()) {
+        assert.ok(button.width >= size && button.height >= size, `each owner has a ${size}px target`);
+        const previous = buttons[index - 1];
+        if (previous) assert.ok(Math.abs(button.left - previous.right - 4) < 0.1, "owners have a 4px gap");
+      }
       assert.equal(await both.getAttribute("aria-pressed"), "true");
       await dell.click();
       assert.equal(await dell.getAttribute("aria-pressed"), "true");

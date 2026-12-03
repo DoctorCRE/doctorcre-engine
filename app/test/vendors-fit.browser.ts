@@ -4,7 +4,7 @@ import test, { type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
-import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+import { directoryFixture, vendorRoster } from "./fixtures/vendor-directory.synthetic.mjs";
 
 const meetings = JSON.parse(
   await readFile(new URL("./fixtures/vendor-meetings/recordings.json", import.meta.url), "utf8"),
@@ -46,13 +46,7 @@ function uneven(row: Row, n: number) {
   if (row.relationship && n % 3 === 1) row.relationship.last_contacted_at = null;
 }
 
-async function openVendors(
-  t: TestContext,
-  width: number,
-  height: number,
-  today?: "open",
-  vary?: (row: Row, n: number) => void,
-) {
+async function openVendors(t: TestContext, width: number, height: number, today?: "open", fixture = withoutHistory) {
   const server = await startFixtureServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
@@ -61,7 +55,7 @@ async function openVendors(
   await page.clock.install({ time: new Date("2026-10-01T18:00:00Z") });
   if (today) await page.addInitScript((state) => localStorage.setItem("doctorcre:today:/vendors", state), today);
   await page.route("https://**", (r) => r.abort());
-  await page.route("**/api/v1/business/**", (r) => r.fulfill({ json: withoutHistory(r.request().url(), vary) }));
+  await page.route("**/api/v1/business/**", (r) => r.fulfill({ json: fixture(r.request().url()) }));
   await page.route("**/mcp", (route) => {
     const request = route.request().postDataJSON();
     const payload = request.params.name === "read-vendor-meetings" ? meetings : {};
@@ -184,7 +178,7 @@ for (const [width, height, today] of [
   [1440, 900, "open"],
 ] as const)
   test(`vendor facts line up and read whole at ${width}x${height}${today ? " beside Today" : ""}`, async (t) => {
-    const page = await openVendors(t, width, height, today, uneven);
+    const page = await openVendors(t, width, height, today, (url) => withoutHistory(url, uneven));
     await page.screenshot({ path: `${shots}/uneven-${width}${today ? "-today" : ""}.png` });
     const layout = await rowLayout(page);
     for (const [fact, lefts] of Object.entries(layout.columns))
@@ -238,7 +232,7 @@ test("vendor rows take one line each under one header row that names the columns
 });
 
 test("every vendor fact reads on one line at 1280x640 with the card open", async (t) => {
-  const page = await openVendors(t, 1280, 640, undefined, uneven);
+  const page = await openVendors(t, 1280, 640, undefined, (url) => withoutHistory(url, uneven));
   await page.locator(".record-row .row-head").first().click();
   await page.locator("body[data-card-open]").waitFor();
   const wrapped = await page.evaluate(() =>
@@ -295,6 +289,19 @@ test("vendor rows leave out deal counts that no history backs", async (t) => {
   const row = (await page.locator(".record-row").first().textContent()) ?? "";
   assert.match(row, /CategoryBanking/);
   assert.doesNotMatch(row, /Referred|Worked|Win rate/);
+});
+
+test("at least 11 vendors with deal history fit at 1280x640", async (t) => {
+  const roster = vendorRoster({ banking: "Practice Management Consultant" });
+  const page = await openVendors(t, 1280, 640, undefined, (url) => directoryFixture(url, { roster }));
+  const fit = await firstScreen(page);
+  assert.ok(fit.wholeRows >= 11, `at least 11 vendors show whole, got ${fit.wholeRows}`);
+  const heights = await page
+    .locator(".record-row")
+    .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
+  assert.ok(Math.max(...heights) <= 40, `vendor rows are at most 40px, got ${Math.max(...heights)}px`);
+  await page.locator(".record-row .row-head").first().click();
+  await page.getByRole("region", { name: "Partnership" }).getByText("Deals worked", { exact: true }).waitFor();
 });
 
 test("People worth meeting is a tab beside the list", async (t) => {

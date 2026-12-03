@@ -46,6 +46,7 @@ import {
 	exampleClient,
 	exampleLead,
 	expire,
+	fixtureReplyReview,
 	followUp,
 	issue,
 	mac,
@@ -1322,6 +1323,10 @@ test("Doc proposes a reply without revealing the existing draft ID", async () =>
 		source: message.source,
 		subject: "Re: Example email",
 		body: "Thanks for the update.",
+		basis: {
+			reason: "The message gives an update.",
+			evidence: [{ kind: "email", id: mail }],
+		},
 	});
 	assert.ok(!proposed.isError, JSON.stringify(proposed));
 	assert.ok(!JSON.stringify(proposed).includes(draft));
@@ -1359,6 +1364,13 @@ for (const review of ["suggestion", "reply draft"] as const) {
 			assert.ok(proposal);
 			reviewId = proposal.id;
 		}
+		const { ref: recipientDeal } = await sharedDeal();
+		await db.query(
+			`with stamp as (select set_config('engine.job', 'old_system', true))
+			insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job, deal_id, what, owner_party_id)
+			select 'next_step', $1, 'email', 'Example evidence', 'old_system', $2, 'Recipient follow-up', $3 from stamp`,
+			[mail, recipientDeal.id, other],
+		);
 		const reviewHref = `/inbox/card/${encodeURIComponent(`${reviewKind}:${reviewId}`)}`;
 
 		const send = client();
@@ -1474,6 +1486,7 @@ test("Doc active share drops newly inaccessible turns and rejects stale continua
 		insert into email_mailbox select $1::uuid, $2::uuid from stamp`,
 		[mail, other],
 	);
+	await fixtureReplyReview(mail);
 	const { share_id } = await create();
 	const path = sharePath(share_id);
 	const viewed = await recipient(path, 200);
@@ -2258,6 +2271,61 @@ async function nativeRows(conversation_id: string) {
 	);
 	return rows;
 }
+
+test("a native reply with a private basis forces the next claim to use authorized fresh history", async () => {
+	const send = client();
+	const credential = await issue(owner);
+	const { conversation_id } = await askDoc();
+	const initial = await continuityClaim(credential);
+	await startContinuity(credential, initial.claim_id);
+	const nativeId = randomUUID();
+	assert.equal(
+		await finishContinuity(credential, initial.claim_id, nativeId),
+		204,
+	);
+
+	const email = await replyEmail();
+	await fixtureReplyReview(email);
+	await send("/turns", 202, {
+		...followUp(conversation_id),
+		question: "Draft a reply to this email.",
+		context: { kind: "email", workflow: "email_reply", id: email },
+	});
+	const replying = await continuityClaim(credential);
+	assert.equal(replying.mode, "resume");
+	assert.equal(replying.native_session_id, nativeId);
+	await startContinuity(credential, replying.claim_id);
+	assert.ok(await opinionMailRead(credential, replying.claim_id, email));
+	const reason = "The sender asked about meeting times.";
+	const source = `email:${email}`;
+	const text = "I prepared an example reply.";
+	const answer = {
+		kind: "answer",
+		text,
+		sources: [source],
+		proposal: {
+			kind: "reply_draft",
+			source,
+			subject: "Example reply",
+			body: "Thursday works.",
+			basis: { reason, evidence: [{ kind: "email", id: email }] },
+		},
+	};
+	assert.equal(
+		await finishContinuity(credential, replying.claim_id, nativeId, answer),
+		204,
+	);
+	assert.deepEqual(await nativeRows(conversation_id), []);
+
+	await send("/turns", 202, followUp(conversation_id));
+	const reopened = await continuityClaim(credential);
+	assert.equal(reopened.mode, "fresh");
+	const wire = JSON.stringify(reopened);
+	assert.ok(wire.includes(text));
+	assert.ok(!wire.includes(reason));
+	assert.ok(!wire.includes(nativeId));
+	assert.ok(!wire.includes('"basis"'));
+});
 
 async function approveContinuityKnowledge(
 	itemId: string,

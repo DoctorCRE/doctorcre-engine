@@ -6,6 +6,7 @@ import sendOutcomes from "../fixtures/home-mail-send-outcomes.json" with {
 	type: "json",
 };
 import { copyTest, readSchema } from "../test-copy.ts";
+import { withTestClient } from "../test-pool.ts";
 import app from "../test-worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -22,6 +23,12 @@ const [JOE, CASEY, DEAL, MISSING, DELL] = [
 const ORIGIN = "https://engine.example.test";
 const TEAM = "https://example.cloudflareaccess.com";
 const access = await generateKeyPair("RS256", { extractable: true });
+const jobToken = await new SignJWT({})
+	.setProtectedHeader({ alg: "RS256", kid: "made-up-kid" })
+	.setIssuer(TEAM)
+	.setAudience("made-up-jobs")
+	.setExpirationTime("10 minutes")
+	.sign(access.privateKey);
 
 before(async () => {
 	const key = await exportJWK(access.publicKey);
@@ -78,12 +85,7 @@ async function ask(
 const MAIL_CAPTURE = { "Engine-Job": "mail_capture", "Engine-For-User": "joe" };
 async function jobRequest(path: string, body: object | undefined, job: object) {
 	return ask(`/jobs/${path}`, body, {
-		"Cf-Access-Jwt-Assertion": await new SignJWT({})
-			.setProtectedHeader({ alg: "RS256", kid: "made-up-kid" })
-			.setIssuer(TEAM)
-			.setAudience("made-up-jobs")
-			.setExpirationTime("5 minutes")
-			.sign(access.privateKey),
+		"Cf-Access-Jwt-Assertion": jobToken,
 		...job,
 	});
 }
@@ -450,40 +452,28 @@ async function copiedNotice(
 	body: string,
 	nameLabel?: string,
 ) {
-	await db.query("begin");
-	try {
-		await db.query("select set_config('engine.job', 'old_system', true)");
-		await db.query(
-			"insert into lead_source_sender (address, name, fields) values ($1, 'Example source', $2)",
-			[sender, nameLabel ? { name: nameLabel } : null],
-		);
-		await db.query(
-			"insert into activity (id, kind, happened_at) values ($1, 'email', '2026-11-02T15:00:00Z')",
-			[activity_id],
-		);
-		await db.query(
-			`insert into email (activity_id, message_id, sender, subject, body, imported)
-			values ($1, null, $2, 'Example notice', $3, true)`,
-			[activity_id, sender, body],
-		);
-		await db.query(
-			"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
-			[activity_id, JOE],
-		);
-		await db.query(
-			"insert into activity_about (activity_id, party_id) values ($1, $2)",
-			[activity_id, JOE],
-		);
-		await db.query(
-			`insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job)
-			values ('possible_new_deal', $1, 'email', 'Example notice', 'old_system')`,
-			[activity_id],
-		);
-		await db.query("commit");
-	} catch (error) {
-		await db.query("rollback");
-		throw error;
-	}
+	const activity = db.escapeLiteral(activity_id);
+	const address = db.escapeLiteral(sender);
+	const text = db.escapeLiteral(body);
+	const fields = nameLabel
+		? db.escapeLiteral(JSON.stringify({ name: nameLabel }))
+		: "null";
+	await db
+		.query(`begin;
+		set local engine.job = 'old_system';
+		insert into lead_source_sender (address, name, fields) values (${address}, 'Example source', ${fields});
+		insert into activity (id, kind, happened_at) values (${activity}, 'email', '2026-11-02T15:00:00Z');
+		insert into email (activity_id, message_id, sender, subject, body, imported)
+			values (${activity}, null, ${address}, 'Example notice', ${text}, true);
+		insert into email_mailbox (activity_id, user_id) values (${activity}, '${JOE}');
+		insert into activity_about (activity_id, party_id) values (${activity}, '${JOE}');
+		insert into proposal (kind, activity_id, activity_kind, evidence, proposed_by_job)
+			values ('possible_new_deal', ${activity}, 'email', 'Example notice', 'old_system');
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
 }
 
 for (const { number, separator, marker } of [
@@ -1045,8 +1035,10 @@ test("lead intake creates a lead from a phone after an international number and 
 	);
 });
 
-test("lead intake matches complete phone numbers and stores their E.164 form", async (t) => {
-	for (const [name, phone, contact, e164] of [
+test("lead intake matches complete phone numbers and stores their E.164 form", {
+	concurrency: 4,
+}, async (t) => {
+	const phones = [
 		["domestic", "(512) 555.0146", "+1 512-555-0146", "+15125550146"],
 		[
 			"country code and area code",
@@ -1107,23 +1099,27 @@ test("lead intake matches complete phone numbers and stores their E.164 form", a
 			"1-512-555-0158",
 			"+15125550158",
 		],
-	]) {
-		await t.test(name, async () => {
-			const result = await intake(
-				notice(`intake-phone-${name}`, { email: undefined, phone }, contact),
-			);
-			assert.ok(
-				[200, 201].includes(result.status),
-				`Intake returned ${result.status}`,
-			);
-			await assertRows(
-				1,
-				"select from lead_email_source where activity_id = $1 and prospect->>'phone' = $2",
-				result.body.activity_id,
-				e164,
-			);
-		});
-	}
+	] as const;
+	await Promise.all(
+		phones.map(([name, phone, contact, e164]) =>
+			t.test(name, async () => {
+				const result = await intake(
+					notice(`intake-phone-${name}`, { email: undefined, phone }, contact),
+				);
+				assert.ok(
+					[200, 201].includes(result.status),
+					`Intake returned ${result.status}`,
+				);
+				await withTestClient(connectionString, async (client) => {
+					const { rowCount } = await client.query(
+						"select from next.lead_email_source where activity_id = $1 and prospect->>'phone' = $2",
+						[result.body.activity_id, e164],
+					);
+					assert.equal(rowCount, 1);
+				});
+			}),
+		),
+	);
 });
 
 test("lead intake leaves only evidence for invalid phones and phone fragments", async (t) => {
@@ -2406,10 +2402,12 @@ test("filed mail pages by id without an age limit and only for its mailbox", asy
 test("partner asks require a confirmed mention on the exact shared record", async () => {
 	const lead = randomUUID();
 	const vendor = randomUUID();
+	const nonPartner = randomUUID();
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
-		insert into app_user (id, slug) values ('${CASEY}', 'casey');
+		insert into party (id, kind, name) values ('${nonPartner}', 'person', 'Example Non-Partner');
+		insert into app_user (id, slug) values ('${nonPartner}', 'casey');
 		insert into party (id, kind, name, how_found) values
 			('${lead}', 'company', 'Example Lead', 'inbound'),
 			('${vendor}', 'company', 'Example Vendor', 'inbound');

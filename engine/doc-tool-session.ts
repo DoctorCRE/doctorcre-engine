@@ -26,6 +26,7 @@ export async function withDocTools<T>(
 		markToolCall?: () => void,
 	) => Promise<T>,
 	skillBindings?: DocSkillBindings,
+	templateBindings?: Pick<DocSkillBindings, "DEAL_DOCUMENTS">,
 ) {
 	const {
 		rows: [turn],
@@ -82,6 +83,7 @@ export async function withDocTools<T>(
 		ownerDb: tx,
 		turnId: turn.id,
 		...(skillBindings && { skillBindings }),
+		...(templateBindings && { templateBindings }),
 		partnerId: owner,
 		filingProposal,
 		draft: draftContext.safeParse(sourceContext).data,

@@ -372,6 +372,13 @@ export type StepBullet =
 	  };
 export type StepItemEdit = { id?: string; bullet: StepBullet };
 export type SeenStep = { next_step_id: string; change_id: number };
+export type CallSuggestionStep = SeenStep & {
+	what: string;
+	due_on: NullableText;
+};
+
+export const stepTextKey = (what: string) =>
+	what.replace(/\s+/gu, " ").trim().toLowerCase();
 export type StepSubject = {
 	deal_id?: string;
 	party_id?: string;
@@ -559,6 +566,7 @@ export type DealCall = {
 		what: NullableText;
 		due_on: NullableText;
 		accept_blocked: "open_step_exists" | null;
+		current_step?: CallSuggestionStep | null;
 	}[];
 };
 

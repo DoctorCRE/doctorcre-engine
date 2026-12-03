@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
+import { readDocMetric } from "../doc-ontology.ts";
+import { nextPartnerRead } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
 import worker from "../worker.ts";
+import { openDealsScope } from "./open-deals.ts";
 
-const { db, setup, cleanup, save } = doorTest();
+const { db, setup, cleanup, save, readerUrl } = doorTest();
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const joe = { user: "joe" };
@@ -157,6 +160,33 @@ test("Local Deals, Home and National Accounts reproduce their open and parked co
 			typeof business_day === "string" &&
 				(business_day === dayBefore || business_day === (await centralDay())),
 		);
+		const doc = await nextPartnerRead(readerUrl, "dell", (db) =>
+			readDocMetric(
+				db,
+				{
+					release_key: "open-deals-1",
+					kind: "metric",
+					key: "open_deals",
+					version: 1,
+					label: "Open deals",
+					definition: "Example count definition.",
+				},
+				"open_deals",
+				openDealsScope.parse({ surface, ...scope }),
+			),
+		);
+		if (
+			surface === "national_accounts" &&
+			"account_client_id" in scope &&
+			scope.account_client_id === id(3)
+		) {
+			assert.equal(doc, undefined);
+		} else {
+			assert.ok(doc);
+			const { definition_pin, ...metric } = doc.metric;
+			assert.equal(definition_pin.version, 1);
+			assert.deepEqual(metric, { ...answer, business_day });
+		}
 	}
 });
 

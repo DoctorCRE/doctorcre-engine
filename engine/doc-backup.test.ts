@@ -5,8 +5,13 @@ import { test } from "node:test";
 import { URL } from "node:url";
 import { type CompiledQuery, PostgresDriver, sql } from "kysely";
 import { sweepDealAttentionAlerts } from "./deals/attention-alerts.ts";
+import {
+	documentTemplateArtifact,
+	templateMime,
+} from "./doc-file-templates.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { finishDocJudgment, finishDocTurn } from "./doc-queue.ts";
+import { openXmlPackage, openXmlPart } from "./doc-workbook.ts";
 import { nextTransaction } from "./next-connection.ts";
 import { readSchema } from "./test-copy.ts";
 import {
@@ -18,6 +23,7 @@ import {
 	complete,
 	connectionString,
 	db,
+	docClientRequest,
 	exampleLead,
 	expire,
 	issue,
@@ -34,6 +40,16 @@ import {
 	tick,
 	waitForBlockedTransaction,
 } from "./test-doc.ts";
+import {
+	bucketMemory,
+	documentXml,
+	paragraph,
+	recordTemplate,
+	run,
+	word,
+	wordPart,
+	workbook,
+} from "./test-doc-file-templates.ts";
 import {
 	followUpBindings,
 	openAiReply,
@@ -506,12 +522,212 @@ test("backup answers an unready partner's turn using Doc's read tools", async (t
 	assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 });
 
+for (const skill of ["client_website", "compare_lois"] as const) {
+	test(`backup does not expose artifact staging for ${skill}`, async (t) => {
+		const { ref } = await sharedDeal(`Example Backup Deal for ${skill}`);
+		await client()(`/skill-sessions/deal/${ref.id}/${skill}`, 200, {
+			idempotency_key: randomUUID(),
+		});
+		const { bindings } = bucketMemory();
+		const fetch = t.mock.method(globalThis, "fetch", async () => reply());
+		await tick({ ...backupEnv, ...bindings });
+		assert.equal(fetch.mock.callCount(), 1);
+		const request = backupRequest(fetch.mock.calls[0]?.arguments[1]);
+		assert.deepEqual(JSON.parse(request.messages[0].content).turn.context, {
+			...ref,
+			skill,
+		});
+		assert.equal(
+			request.tools.some(
+				({ name }: { name: string }) => name === "stage_skill_result",
+			),
+			false,
+		);
+	});
+}
+
+for (const format of ["docx", "xlsx"] as const) {
+	test(`backup stages a ${format} preview and files it only after confirmation`, async (t) => {
+		const dealName = `Example ${format} template deal`;
+		const { ref } = await sharedDeal(dealName);
+		const key = `example_backup_${format}`;
+		const { files, bindings } = bucketMemory();
+		const templateObject = await recordTemplate(
+			files,
+			key,
+			format === "docx"
+				? word(
+						documentXml(
+							paragraph(run("[[FILL: Name = deal.name]] [[FILL: Suite]]")),
+						),
+					)
+				: workbook(),
+			format === "xlsx" ? { cells: { "deal.name": { cell: "A1" } } } : {},
+			format,
+		);
+		const { conversation_id, turn } = await client()("/turns", 202, {
+			idempotency_key: randomUUID(),
+			question: `Fill the example ${format} template.`,
+		});
+		const draft = (values: Record<string, number>) =>
+			modelReply(
+				[
+					{
+						type: "tool_use",
+						id: "draft-example-template",
+						name: "draft_from_file_template",
+						input: { template_key: key, deal_id: ref.id, values },
+					},
+				],
+				"tool_use",
+			);
+		const source = `deal:${ref.id}`;
+		const fetch = t.mock.method(
+			globalThis,
+			"fetch",
+			async (_: unknown, init?: RequestInit) => {
+				const result = backupRequest(init).messages.at(-1).content[0];
+				assert.equal(result.tool_use_id, "draft-example-template");
+				assert.notEqual(result.is_error, true);
+				assert.partialDeepStrictEqual(JSON.parse(result.content[0].text), {
+					kind: "document_template",
+					deal_id: ref.id,
+					format,
+				});
+				return reply({
+					kind: "answer",
+					text: "The preview is ready.",
+					sources: [source],
+				});
+			},
+		);
+		fetch.mock.mockImplementationOnce(
+			async (_: unknown, init?: RequestInit) => {
+				const request = backupRequest(init);
+				assert.ok(
+					request.tools.some(
+						({ name }: { name: string }) => name === "draft_from_file_template",
+					),
+				);
+				assert.doesNotMatch(
+					JSON.stringify(request.system),
+					/cannot fill Word or Excel templates/,
+				);
+				return modelReply(dealToolCalls(ref, dealName), "tool_use");
+			},
+			0,
+		);
+		fetch.mock.mockImplementationOnce(
+			async () => draft(format === "xlsx" ? { "Summary!B10": 9 } : {}),
+			1,
+		);
+		if (format === "xlsx") {
+			fetch.mock.mockImplementationOnce(
+				async (_: unknown, init?: RequestInit) => {
+					const result = backupRequest(init).messages.at(-1).content[0];
+					assert.equal(result.is_error, true);
+					assert.deepEqual(JSON.parse(result.content[0].text), {
+						status: 422,
+						error: "formula_cell_protected",
+						sheet: "Summary",
+						cell: "B10",
+					});
+					assert.equal(files.size, 1);
+					return draft({ B4: 4 });
+				},
+				2,
+			);
+		}
+		await tick({ ...backupEnv, ...bindings });
+		assert.equal(fetch.mock.callCount(), format === "docx" ? 3 : 4);
+		const saved = await chatTurn(conversation_id);
+		assert.partialDeepStrictEqual(saved, {
+			state: "answered",
+			answered_by: "backup",
+			confirmation: null,
+		});
+		assert.ok(
+			saved?.answer &&
+				typeof saved.answer === "object" &&
+				"proposal" in saved.answer,
+		);
+		const artifact = documentTemplateArtifact.parse(saved.answer.proposal);
+		assert.partialDeepStrictEqual(artifact, {
+			deal_id: ref.id,
+			deal_name: dealName,
+			template_key: key,
+			format,
+			unfilled_slots: format === "docx" ? [{ label: "Suite" }] : [],
+		});
+		assert.equal(
+			artifact.preview_href,
+			`/api/engine/doc/turns/${turn.id}/skill-artifact/${artifact.sha256}`,
+		);
+		assert.deepEqual([...files.keys()].sort(), [
+			templateObject,
+			`doc-skills/${turn.id}/${artifact.sha256}`,
+		]);
+		const preview = await docClientRequest(
+			undefined,
+			connectionString,
+			bindings,
+		)(artifact.preview_href.replace("/api/engine/doc", ""));
+		assert.equal(preview.status, 200);
+		assert.equal(preview.headers.get("Content-Type"), templateMime[format]);
+		const parts = openXmlPackage(Buffer.from(await preview.arrayBuffer()));
+		const xml = (
+			await openXmlPart(
+				parts?.get(format === "docx" ? wordPart : "xl/worksheets/sheet.xml"),
+			)
+		).toString();
+		assert.ok(xml.includes(dealName));
+		if (format === "xlsx") {
+			assert.match(xml, /<c r="B4" s="1"><v>4<\/v><\/c>/);
+			assert.match(xml, /<f>SUM\(B4:B9\)<\/f>/);
+		}
+
+		const documents = async () =>
+			(
+				await db.query(
+					"select sha256, changed_by_user_id from document where deal_id = $1",
+					[ref.id],
+				)
+			).rows;
+		assert.deepEqual(await documents(), []);
+		Object.assign(globalThis, {
+			FixedLengthStream: class extends TransformStream {
+				constructor(_length: number) {
+					super();
+				}
+			},
+		});
+		t.after(() => {
+			Reflect.deleteProperty(globalThis, "FixedLengthStream");
+		});
+		await client(undefined, connectionString, bindings)(
+			`/turns/${turn.id}/confirmation`,
+			200,
+			{
+				idempotency_key: randomUUID(),
+				edits: {
+					kind: "document_template",
+					deal_id: ref.id,
+					sha256: artifact.sha256,
+				},
+			},
+		);
+		assert.deepEqual(await documents(), [
+			{ sha256: artifact.sha256, changed_by_user_id: owner },
+		]);
+	});
+}
+
 test("backup can explain why filling templates is unavailable without file storage", async (t) => {
 	const { conversation_id } = await client()("/turns", 202, {
 		idempotency_key: randomUUID(),
 		question: "Fill the example Word template.",
 	});
-	const answer = "Filling Word and Excel templates is unavailable on backup.";
+	const answer = "I can't fill the template while file storage is unavailable.";
 	const fetch = t.mock.method(
 		globalThis,
 		"fetch",
@@ -662,6 +878,7 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			"draft_from_template",
 			"find",
 			"find_vendors",
+			"read_metric",
 			"read",
 			"mail_priorities",
 			"read_document_text",

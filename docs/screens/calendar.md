@@ -8,7 +8,7 @@ Available items depend on the sign-in and data sources. With legacy sign-in and 
 - Switch between **Month**, **Week**, **Day**, and **List**. Previous and Next move by one month, week, or day. **Today** opens Day view and focuses today's date.
 - Month shows items on each day. On a wide screen, a count opens items that do not fit. On a phone, the day shows all its items. Week shows the days and their items.
 - Day shows a 24-hour timeline in Central time, with timed Outlook meetings at their start times. Overlapping meetings sit side by side. An all-day band above the timeline holds next steps, critical dates, all-day meetings, and date-only planned tours.
-- The Month, Week, and Day toolbar counts items by type for the period shown. It counts each late step once when today is in the period. [Header design rule](../design-principles.md#2-header-height-one-bar-and-one-toolbar-row)
+- The Month, Week, and Day toolbar counts items by type for the period shown. It counts each late step once when today is in the period. The count stays readable when the toolbar wraps, and the Updated time stays with Refresh. [Header design rule](../design-principles.md#2-header-height-one-bar-and-one-toolbar-row)
 - Select a day or an item to open the day's list. An empty day says “No events scheduled.” The list opens beside the calendar on a wide screen and in a bottom sheet on a phone. Use **Close day** to close the list.
 - The day's list shows each item's type, owner, and title. It also shows the related record, instruction, or time when available. Linked records open their pages.
 - Late next steps remain on their due days and also appear in today's Late group.

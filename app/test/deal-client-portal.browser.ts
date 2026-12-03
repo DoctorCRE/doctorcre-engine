@@ -22,6 +22,7 @@ type PortalOptions = {
   height?: number;
   theme?: "dark" | "light";
   url?: string | null;
+  clientName?: string | null;
   clientCopy?: boolean;
   fixture?: boolean;
   closed?: boolean;
@@ -39,6 +40,7 @@ async function openPortal(
     height = 772,
     theme = "dark",
     url = site,
+    clientName = "Example Cedar Dental",
     clientCopy = false,
     fixture = false,
     closed = false,
@@ -83,7 +85,7 @@ async function openPortal(
     id: dealId,
     deal_id: dealId,
     name: "Example Cedar Dental Relocation",
-    client_name: "Example Cedar Dental",
+    client_name: clientName,
     client_id: "00000000-0000-4000-8000-00000000c170",
     phase: closed ? "closed" : "site_selection",
     ...(closed && { outcome: "won", closed_on: "2026-11-18" }),
@@ -262,6 +264,12 @@ test("a deal with no client website says so in one line", async (t) => {
   await panel.getByText("No client website yet.", { exact: true }).waitFor();
   assert.equal(await panel.getByRole("button", { name: "Build client website" }).count(), 1);
   assert.equal(await panel.getByRole("button", { name: "Open as client" }).count(), 0);
+});
+
+test("a website without a client name uses Client website as its heading", async (t) => {
+  const { page } = await openPortal(t, { clientName: null });
+  const panel = page.getByRole("tabpanel", { name: "Client website", exact: true });
+  await panel.getByRole("heading", { name: "Client website", exact: true }).waitFor();
 });
 
 for (const [width, height] of [

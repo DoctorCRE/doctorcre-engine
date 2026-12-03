@@ -32,8 +32,10 @@
  * opacity only). Hover and press are a surface step, never a lift.
  */
 
-.cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-2); margin-bottom: var(--space-2); padding-inline-end: var(--space-2); }
-.cal-updated { margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
+.cal-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); margin-bottom: var(--space-2); padding-inline-end: var(--space-2); }
+.cal-actions, .cal-status { display: flex; align-items: center; gap: inherit; }
+.cal-actions { flex-wrap: wrap; margin-inline-start: auto; }
+.cal-updated { color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
 .cal-board { min-width: 0; }
 .cal-steps, .cal-view-switch { display: flex; align-items: center; gap: var(--space-2); }
 .cal-view-switch { flex: none; }
@@ -87,7 +89,7 @@
 .cal-day-num { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 var(--space-1); border-radius: var(--radius-round); color: var(--fg); }
 .cal-day[data-today="true"] .cal-day-num { background: var(--accent); color: var(--on-accent); }
 
-.cal-chips { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); margin: 0; padding: 0; list-style: none; }
+.cal-chips { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); margin: 0; padding: 0; list-style: none; container-type: inline-size; }
 .cal-grid[data-view="month"] .cal-chips > [data-overflow] { display: none; }
 :is(.cal-chip, .cal-mark)[data-kind="step"] { --kind: var(--data-1); }
 :is(.cal-chip, .cal-mark)[data-kind="date"] { --kind: var(--data-2); }
@@ -98,6 +100,17 @@
 .cal-chip:active { background: var(--surface-3); }
 .cal-chip:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
 .cal-chip-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-proposal { display: inline-block; padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--surface-1); color: var(--status-info-ink); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+.cal-chip-label:has(> .cal-proposal) { display: flex; align-items: baseline; gap: var(--space-1); }
+.cal-chip-label > .cal-proposal { flex: none; white-space: nowrap; }
+.cal-chip-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+@container (width < 96px) {
+  .cal-chip:has(.cal-proposal) { padding-inline: 2px; }
+  .cal-chip:has(.cal-proposal) > .cal-mark { display: none; }
+  .cal-chip-label:has(> .cal-proposal) { grid-column: 1 / -1; }
+  .cal-chip-label > .cal-proposal { padding-inline: 0; }
+  .cal-chip-title { white-space: nowrap; }
+}
 .cal-grid[data-view="week"] .cal-chip-label { white-space: normal; overflow-wrap: break-word; }
 .cal-chip[data-band="overdue"] .cal-chip-label { color: var(--status-danger-ink); }
 .cal-chip-deal { flex: 0 1 40%; min-width: 0; overflow: hidden; color: var(--fg-muted); text-overflow: ellipsis; white-space: nowrap; }
@@ -192,12 +205,10 @@
   .shell:has(> .cal-board > .cal-grid[data-view="month"]) > .cal-extras { display: none; }
 }
 @media (max-width: 640px) {
-  /* Period, then counts, then the view icons with the Updated time on one row. */
   .cal-toolbar { column-gap: var(--space-1); }
-  .cal-steps, .cal-count { flex-basis: 100%; }
+  .cal-steps, .cal-count, .cal-actions { flex-basis: 100%; }
   .cal-today { padding-inline: var(--space-2); }
-  .cal-view-switch { order: 1; }
-  :is(.cal-updated, #calRefresh) { order: 2; }
+  .cal-status { order: 1; margin-inline-start: auto; }
   .cal-segments span { display: none; }
   .cal-segments button { width: var(--touch); padding: 0; justify-content: center; }
   .cal-segments svg { width: 18px; height: 18px; }

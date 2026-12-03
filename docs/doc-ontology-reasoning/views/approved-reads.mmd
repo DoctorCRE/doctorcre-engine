@@ -1,0 +1,20 @@
+flowchart TD
+	n1(["Partner asks about a deal or count"])
+	n2{{"Approved definitions available?"}}
+	n3(["Read the approved count or accessible records"])
+	n4(["Say the requested read is unavailable"])
+	n5(["Answer with exact citations"])
+	n6(["Ask which deal or count"])
+	n1 -->|Doc starts answering| n2
+	n2 -->|Approved definitions found| n3
+	n2 -->|None available| n4
+	n3 -->|Scope is clear and facts match| n5
+	n3 -->|A choice is needed| n6
+	class n1,n4,n5,n6 terminal
+	class n2 gate
+	class n3 worker
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

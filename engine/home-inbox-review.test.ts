@@ -212,12 +212,10 @@ test("a linked draft is the same grouped card as Home", async () => {
 });
 
 test("the v6 dashboard answers every reply draft, suggestion and call review in the Inbox", async () => {
-	const v5 = await dashboard();
-	const {
-		reminders,
-		inbox = [],
-		waiting,
-	} = await dashboard("partner_a", "home-inbox.v6");
+	const [v5, { reminders, inbox = [], waiting }] = await Promise.all([
+		dashboard(),
+		dashboard("partner_a", "home-inbox.v6"),
+	]);
 	assert.deepEqual(
 		new Set(reminders.map((card) => [card.kind_label, card.tile].join())),
 		new Set(["Task,reminders"]),
@@ -1039,14 +1037,16 @@ for (const match of [
 						(id) => id === lead.proposal_id || id === filing.proposal_id,
 					),
 			);
-		const otherCards = await relevantCards("partner_b");
+		const [otherCards, cards, dashboardCards] = await Promise.all([
+			relevantCards("partner_b"),
+			relevantCards(),
+			dashboard(),
+		]);
 		if (match === "other_mailbox") {
 			assert.partialDeepStrictEqual(otherCards, [
 				{ suggestions: [{ id: filing.proposal_id, kind: "file_to_deal" }] },
 			]);
 		} else assert.deepEqual(otherCards, []);
-		const cards = await relevantCards();
-		const dashboardCards = await dashboard();
 		assert.ok(
 			[...dashboardCards.reminders, ...dashboardCards.waiting].every(
 				(card) =>
@@ -1206,30 +1206,35 @@ test("Home shows a filing suggested on every message of a conversation once and 
 		...(await suggestOnEachMessage(conversation, "file_to_deal", [12, 13])),
 	);
 	const currentItemId = `suggestion:${filings[2]}`;
-	const currentCard = (await dashboard()).reminders.find(
+	const [{ reminders }, earlierLink, foreignLink] = await Promise.all([
+		dashboard(),
+		linkedCard(requested_item_id),
+		linkedCard(requested_item_id, "partner_b"),
+	]);
+	const currentCard = reminders.find(
 		({ item_id }) => item_id === currentItemId,
 	);
 	assert.ok(currentCard);
-	const earlierLink = await linkedCard(requested_item_id);
 	assert.equal(earlierLink.status, 200);
 	assert.deepEqual(await earlierLink.json(), {
 		...currentCard,
 		requested_item_id,
 	});
-	assert.equal((await linkedCard(requested_item_id, "partner_b")).status, 404);
+	assert.equal(foreignLink.status, 404);
 	const choices = await suggestOnEachMessage(
 		"Outlook-repeat-choice",
 		"possible_new_deal",
 	);
-	const decisions = async (ids: string[]) =>
-		(await inbox()).flatMap(({ suggestions }) => {
+	const decisions = (cards: Awaited<ReturnType<typeof inbox>>, ids: string[]) =>
+		cards.flatMap(({ suggestions }) => {
 			const shown = Array.isArray(suggestions)
 				? suggestions.filter(isArguments).map(({ id }) => String(id))
 				: [];
 			return shown.some((id) => ids.includes(id)) ? [shown] : [];
 		});
+	const pending = await inbox();
 	for (const ids of [filings, choices])
-		assert.deepEqual(await decisions(ids), [[ids[2]]]);
+		assert.deepEqual(decisions(pending, ids), [[ids[2]]]);
 	for (const [ids, decision] of [
 		[filings, { decision: "accept", reason: "The thread is about this deal." }],
 		[choices, { decision: "dismiss", reason: "Not a deal." }],
@@ -1239,9 +1244,9 @@ test("Home shows a filing suggested on every message of a conversation once and 
 			...decision,
 		});
 		assert.equal(status, 200);
-		assert.deepEqual(await decisions(ids), []);
 		const item_id = `suggestion:${ids[2]}`;
-		const linked = await linkedCard(item_id);
+		const [cards, linked] = await Promise.all([inbox(), linkedCard(item_id)]);
+		assert.deepEqual(decisions(cards, ids), []);
 		assert.equal(linked.status, 200);
 		assert.deepEqual(await linked.json(), {
 			item_id,
@@ -1631,23 +1636,25 @@ test("Home uses the copied call log's reviewer when the call has no partner stam
 			values ('${newLog}', 'log_call', '${unstampedCall}', 'call', 'mail_capture', '${deal}', 'Review the budget.', 'Review the budget.');
 		commit;`);
 	try {
-		const calls = async (user: string, callId = unstampedCall) =>
-			(await inbox(user)).filter(
-				(card) => card.open_url === `/calls?session=${callId}`,
-			);
+		const calls = (
+			cards: Awaited<ReturnType<typeof inbox>>,
+			callId = unstampedCall,
+		) => cards.filter((card) => card.open_url === `/calls?session=${callId}`);
+		const [ownCards, otherCards] = await Promise.all([
+			inbox("partner_a"),
+			inbox("partner_b"),
+		]);
 		assert.deepEqual(
-			new Set(
-				(await calls("partner_a")).flatMap((card) => card.merged_source_ids),
-			),
+			new Set(calls(ownCards).flatMap((card) => card.merged_source_ids)),
 			new Set([copied, unassigned, newLog, id(37)]),
 		);
 		assert.deepEqual(
-			await calls("partner_b"),
+			calls(otherCards),
 			[],
 			"A new suggestion needs its call's partner stamp",
 		);
 		assert.deepEqual(
-			await calls("partner_b", call),
+			calls(otherCards, call),
 			[],
 			"A copied proposal cannot override its call's partner stamp",
 		);
@@ -1673,7 +1680,7 @@ test("Home uses the copied call log's reviewer when the call has no partner stam
 		);
 		assert.equal(status, 200);
 		assert.ok(
-			(await calls("partner_a")).every(
+			calls(await inbox("partner_a")).every(
 				({ merged_source_ids }) =>
 					!Array.isArray(merged_source_ids) ||
 					!merged_source_ids.includes(copied),
@@ -1748,6 +1755,25 @@ test("Home omits callback numbers from titles built from saved proposal evidence
 		(card) => card.proposal_id === filingWithPhone,
 	);
 	assert.equal(card?.title, "Choose the deal for Pat Example's email");
+});
+
+test("Home supplies the exact sender and subject for unfiled deal choices", async () => {
+	const { inbox: cards } = await dashboard("partner_b", "home-inbox.v6");
+	assert.ok(cards);
+	const unfiled = cards.find((card) => card.proposal_id === filingWithPhone);
+	assert.partialDeepStrictEqual(unfiled?.source_activity, {
+		kind: "email",
+		id: id(13),
+		sender: "pat@example.test",
+		sender_name: "Pat Example",
+		subject: "Floor plan",
+	});
+	const filed = cards.find((card) => card.proposal_id === otherFiling);
+	assert.deepEqual(filed?.source_activity, {
+		kind: "email",
+		id: id(11),
+		happened_at: "2026-01-03T00:00:00.000Z",
+	});
 });
 
 test("Home keeps a confirmed tour date from the saved excerpt without a summary", async () => {

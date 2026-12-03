@@ -6,6 +6,7 @@ import {
   dealsKpiSubtext,
   filterMoves,
   formatFullCentralDate,
+  groupFilingRows,
   isReplyQueueItem,
   movesKpiSubtext,
   movesSummary,
@@ -25,6 +26,26 @@ const baseItem = (overrides: Partial<BentoInboxItem> = {}): BentoInboxItem => ({
 test("formatFullCentralDate formats YYYY-MM-DD as full weekday with short month and day", () => {
   assert.equal(formatFullCentralDate("2026-11-30"), "Monday, Nov 30");
   assert.equal(formatFullCentralDate("2026-11-25"), "Wednesday, Nov 25");
+});
+
+test("filing rows group by address and keep the original cards in queue order", () => {
+  const maya = { address: "maya@example.test", name: "Maya Example" };
+  const first = { ...baseItem({ item_id: "suggestion:1" }), filingEmail: { sender: maya } };
+  const sameName = {
+    ...baseItem({ item_id: "suggestion:2" }),
+    filingEmail: { sender: { address: "other@example.test", name: maya.name } },
+  };
+  const last = {
+    ...baseItem({ item_id: "suggestion:3" }),
+    filingEmail: { sender: { address: "MAYA@example.test", name: "M. Example" } },
+  };
+  const unrelated = baseItem({ item_id: "suggestion:4", title: "Choose the deal for Maya's email" });
+  assert.deepEqual(groupFilingRows([first, sameName, unrelated, last]), [
+    { kind: "sender", sender: maya, emails: [first, last] },
+    { kind: "item", item: sameName },
+    { kind: "item", item: unrelated },
+  ]);
+  assert.deepEqual(groupFilingRows([last]), [{ kind: "item", item: last }]);
 });
 
 test("queueTagForItem classifies replies, partner asks, failed deliveries, filing, and Doc items", () => {

@@ -568,9 +568,12 @@ flowchart LR
   a-doc ---|8| a-users-jobs
   a-changes-preferences["Changes and preferences"]
   a-doc ---|3| a-changes-preferences
+  a-ontology["Ontology"]
+  a-doc ---|1| a-ontology
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
+  click a-ontology href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-ontology.md"
 ```
 
 ### Invoices

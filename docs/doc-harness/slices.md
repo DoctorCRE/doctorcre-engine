@@ -14,7 +14,7 @@ Settle the engine base first. Open one issue per slice with its flow, acceptance
 
 ### Proposed slices for the ontology
 
-The approved batch ends at S7. S8 and S9 remain proposed for the next batch. Each needs its own approval date once approved. Including both in the first release needs an explicit owner decision. [Q15](questions.md#q15-proposed-follow-on-slices)
+S8 and S9 follow the earlier S1–S7 batch. Each was approved on 2026-12-02, with both included in their first release. [Q15](questions.md#q15-proposed-follow-on-slices)
 
 - **S8 Use approved deal paths in Doc.** After S4 and the shared reads in [ontology O4](../ontology/delivery.md#build-slices), load the current definitions and cite the revisions used. Run the [paired cases](verification.md#paired-deal-follow-up-comparison) before enabling the Doc integration.
 - **S9 Show why Doc prepared a reply draft.** After S5, keep the proposal's reason and evidence on its existing turn. Use the signed-in turn read to show [Why Doc acted](flows.md#why-doc-acted-on-a-reply-draft) alongside its existing confirmation. Pair the engine change with an Ask Doc app issue under [ontology O5](../ontology/delivery.md#build-slices).

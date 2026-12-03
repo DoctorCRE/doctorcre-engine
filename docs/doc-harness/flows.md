@@ -46,6 +46,8 @@ An answered turn can hold a proposal without a business save. The app sends the 
 
 ### Why Doc acted on a reply draft
 
+A completed reply proposal stores a plain-text reason and exact evidence references including the bound email. When a partner confirms, the original result and timestamp come from the existing confirmation receipt.
+
 In F3, save a basis with the validated `reply_draft` proposal in `doc_turn.answer`. It contains one plain-text sentence, exact source references by kind and ID, and any knowledge or ontology revisions the proposal used. Require the proposal's target email in the source list. Check every source against the current claim's validated answer sources. Check knowledge references against `doc_knowledge_revision` pins and ontology references against the turn's validated [definition pins](tools.md#read-the-ontology) in the same commit. Reject invalid references under F3's completion rules. The engine supplies source labels and links. The reason describes the proposed reply, even when the partner edits it before saving.
 
 In F4, display **Why Doc acted** as an expandable detail on the reply card and on its saved result when the partner reopens the chat. The detail shows these fields.
@@ -105,6 +107,8 @@ Queue summary, filing, split and introduction jobs under the existing intake rul
 ## F8 Prepaid backup
 
 When enabled, backup uses the same lease and result checks for eligible chat, summary or filing. It considers the readiness of that kind or the two-minute wait. A requeued chat starts a fresh wait. Mail uses creation time. Split and introduction stay on the Mac. Backup checks chat first, runs at most one item per partner per tick, and labels chat answers **Answered by backup**. A credit refusal on the first chat request requeues the turn for an eligible runner and records a fresh queue-wait timestamp. That timestamp and the test runner record of the refusal are the evidence for this run. Do not persist a separate attempt history until retrieval of earlier attempts is needed. A credit refusal after a tool call leaves a failed turn for the partner to retry. Keep purchases and automatic reload off. [Q12](questions.md#q12-prepaid-backup-credit-refusals) · [Shipped backup behavior before Q12](../new-database.md#doc-backup)
+
+When `DEAL_DOCUMENTS` is available, backup chat uses the same Word and Excel template tool as the Mac. The tool protects Excel formulas and stages a private preview. Filing waits for partner confirmation. Without the binding, Doc explains that it cannot fill the template. [Template previews](../screens/doc.md#use-brokerage-knowledge-and-company-templates)
 
 ## F10 File or dismiss an exact email
 

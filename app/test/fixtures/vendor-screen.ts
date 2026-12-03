@@ -319,6 +319,7 @@ export function screenFor(
     fromTile = false,
     meetings = false,
     live = false,
+    light = false,
     afterList = false,
     reopen = false,
   }: {
@@ -329,6 +330,7 @@ export function screenFor(
     fromTile?: boolean;
     meetings?: boolean;
     live?: boolean;
+    light?: boolean;
     afterList?: boolean;
     reopen?: boolean;
   } = {},
@@ -420,16 +422,30 @@ export function screenFor(
       ? [node("listitem", [node("paragraph", "No vendors match these filters"), button("Clear filters")])]
       : [...headers, ...rows.map((row) => rowAria(row, query, phone, inCategory))];
   const tileHref = (key: string, value: string) => vendorHref(new URLSearchParams([...ownerParams, [key, value]]));
-  const categoryTiles = [
-    tile("All vendors", owned, phone, tileHref("all", "true")),
+  const tiles = [
+    { label: "All vendors", vendors: owned, href: tileHref("all", "true") },
     ...roster.categories.flatMap(({ label, slug }) => {
       const vendors = owned.filter((row) => row.categories.some((entry) => entry.slug === slug));
-      return vendors.length ? [tile(label, vendors, phone, tileHref("category", slug))] : [];
+      return vendors.length ? [{ label, vendors, href: tileHref("category", slug) }] : [];
     }),
   ];
   const noCategoryRows = owned.filter((row) => row.categories.length === 0);
   if (noCategoryRows.length)
-    categoryTiles.push(tile("No category", noCategoryRows, phone, tileHref("no_category", "true")));
+    tiles.push({ label: "No category", vendors: noCategoryRows, href: tileHref("no_category", "true") });
+  const categoryTiles = tiles.map(({ label, vendors, href }) => tile(label, vendors, phone, href));
+  const coreGreen = light ? "rgb(36, 97, 62)" : "rgb(143, 214, 176)";
+  const coreTileMarkers =
+    showTiles && !phone && !meetings
+      ? tiles
+          .filter(({ vendors }) => vendors.some((vendor) => relationshipRank(vendor) === 0))
+          .map(({ href }) => ({
+            href,
+            paint: [
+              { fill: "none", stroke: coreGreen },
+              { fill: coreGreen, stroke: "none" },
+            ],
+          }))
+      : [];
   const stamp = node("generic", loading ? "Checking…" : showTiles && !afterList ? "Updating…" : "Updated 9:30 AM", {
     name: "Status",
   });
@@ -446,6 +462,8 @@ export function screenFor(
     address: address(url),
     requests: showTiles ? [] : listRequests(query, page, marketsEnabled),
     quietRows: showRows ? rows.filter((row) => row.quiet).map((row) => row.id) : [],
+    search: meetings ? [] : [{ placeholder: place ? `Find in ${place}` : "Find a vendor", editable: true }],
+    coreTileMarkers,
     tabs: [
       node(
         "group",
@@ -520,8 +538,24 @@ export async function expectVendorScreen(page: Page, expected: ReturnType<typeof
       const quietRows = await page
         .locator("main.business-shell .record-row:visible:has(.contact-note.quiet)")
         .evaluateAll((rows) => rows.map((row) => row.getAttribute("data-record-id")));
+      const search = await page
+        .getByRole("searchbox", { name: "Search", exact: true })
+        .evaluateAll((inputs: HTMLInputElement[]) =>
+          inputs.map((input) => ({ placeholder: input.placeholder, editable: input.matches(":read-write") })),
+        );
+      const coreTileMarkers = await page
+        .locator('.directory-tile .tile-mix [data-relationship="core"] svg:visible')
+        .evaluateAll((markers) =>
+          markers.map((marker) => ({
+            href: marker.closest("a")?.getAttribute("href"),
+            paint: [...marker.children].map((shape) => {
+              const { fill, stroke } = getComputedStyle(shape);
+              return { fill, stroke };
+            }),
+          })),
+        );
       const requests = reads.urls.toSorted((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
-      return { address: address(new URL(page.url())), requests, quietRows, tabs, main };
+      return { address: address(new URL(page.url())), requests, quietRows, search, coreTileMarkers, tabs, main };
     })
     .toEqual(wanted);
   reads.previous = { navigation: reads.navigation, document: reads.document, query, readsList };

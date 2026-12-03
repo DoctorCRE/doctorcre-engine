@@ -103,9 +103,10 @@
 | [next.doc_judgment_destination](next.doc_judgment_destination.md)                           | 6       |         | BASE TABLE |
 | [next.doc_judgment_job](next.doc_judgment_job.md)                                           | 14      |         | BASE TABLE |
 | [next.doc_knowledge_revision](next.doc_knowledge_revision.md)                               | 3       |         | BASE TABLE |
-| [next.doc_link](next.doc_link.md)                                                           | 8       |         | BASE TABLE |
+| [next.doc_link](next.doc_link.md)                                                           | 9       |         | BASE TABLE |
 | [next.doc_link_provider](next.doc_link_provider.md)                                         | 8       |         | BASE TABLE |
 | [next.doc_model_choice](next.doc_model_choice.md)                                           | 9       |         | BASE TABLE |
+| [next.doc_ontology_revision](next.doc_ontology_revision.md)                                 | 6       |         | BASE TABLE |
 | [next.doc_provider_thread](next.doc_provider_thread.md)                                     | 10      |         | BASE TABLE |
 | [next.doc_skill_push_event](next.doc_skill_push_event.md)                                   | 6       |         | BASE TABLE |
 | [next.doc_skill_session](next.doc_skill_session.md)                                         | 10      |         | BASE TABLE |

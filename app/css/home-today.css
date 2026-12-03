@@ -826,6 +826,24 @@ details.home-today-row > :not(summary) {
   transition: background-color var(--duration-press);
 }
 .home-focus-list .inbox-row:hover { background: var(--surface-2); }
+.home-filing-group > summary {
+  box-sizing: border-box;
+  min-height: var(--touch);
+  padding: var(--space-2);
+  border-radius: var(--radius-2);
+  cursor: pointer;
+  font-size: var(--font-size-2);
+  transition: background-color var(--duration-press);
+  overflow-wrap: anywhere;
+}
+.home-filing-group > summary:hover { background: var(--surface-2); }
+.home-filing-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.home-filing-group > summary > span {
+  margin-inline-start: var(--space-1);
+  color: var(--fg-muted);
+  font-size: var(--font-size-1);
+}
+.home-filing-group > .inbox-row { margin-inline: var(--space-3) 0; }
 .home-focus-list .inbox-row[data-selected="true"] {
   background: var(--surface-2);
   border-color: var(--hairline-strong);

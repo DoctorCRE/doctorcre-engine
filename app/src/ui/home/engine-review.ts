@@ -1,3 +1,5 @@
+import type { CallSuggestionStep } from "../../../../shared/deals.ts";
+import { parseCallSuggestionStep } from "../call-suggestion-step.tsx";
 import { sendOutcome } from "../send-outcome.ts";
 import { type EmailThread, emailThread } from "./email-thread.ts";
 import { type CardReview, type InboxItem, object, type ReviewItem, type ReviewRequest } from "./inbox.tsx";
@@ -220,6 +222,25 @@ function filingChoices(value: unknown): FilingChoice[] | undefined {
   return [...choices.values()];
 }
 
+type StepOwner = { id: string; label: "Joe" | "Dell" };
+export type StepOwnerRead = {
+  actor: "joe" | "dell" | null;
+  read(signal?: AbortSignal): Promise<unknown>;
+};
+
+async function stepOwners({ read }: StepOwnerRead, signal?: AbortSignal) {
+  const value = await read(signal).catch(() => null);
+  const partners = new Map<"joe" | "dell", StepOwner>();
+  if (!Array.isArray(value)) return partners;
+  for (const row of value) {
+    if (!object(row) || (row.slug !== "joe" && row.slug !== "dell")) continue;
+    const id = string(row.owner_party_id);
+    if (id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
+      partners.set(row.slug, { id, label: row.slug === "joe" ? "Joe" : "Dell" });
+  }
+  return partners;
+}
+
 export type Suggestion = {
   id: string;
   kind: string;
@@ -231,7 +252,9 @@ export type Suggestion = {
   source: ReturnType<typeof source>;
   what: string | null;
   dueOn: string | null;
+  currentStep?: CallSuggestionStep | null;
   editable: boolean;
+  owner?: { defaultId: string; options: StepOwner[] };
   completion: boolean;
   canAccept: boolean;
   filingChoices: FilingChoice[] | undefined;
@@ -272,16 +295,26 @@ function parseProposal(value: Record<string, unknown>, { id, emailId }: Proposal
     source: thread ? null : source(activity),
     what: string(value.what) || change?.replaceAll("_", " ") || null,
     dueOn: string(value.due_on),
+    ...(kind === "next_step" &&
+      activity?.kind === "call" &&
+      string(value.deal_id) && {
+        currentStep: parseCallSuggestionStep(value.current_step),
+      }),
     editable: value.kind === "next_step",
     completion: value.kind === "next_step_done",
     canAccept,
     filingChoices: choices,
     filingEmailId: choices?.length ? emailId : null,
   };
-  return { proposal, thread };
+  return { proposal, thread, ownerId: string(value.owner_party_id) };
 }
 
-export async function loadEngineReview(rpc: Rpc, item: ReviewItem, signal?: AbortSignal): Promise<CardReview> {
+export async function loadEngineReview(
+  rpc: Rpc,
+  item: ReviewItem,
+  signal?: AbortSignal,
+  owners?: StepOwnerRead,
+): Promise<CardReview> {
   const draft = draftReference(item);
   const references = proposalReferences(item);
   if (!draft && !references.length) throw unreadable();
@@ -299,7 +332,16 @@ export async function loadEngineReview(rpc: Rpc, item: ReviewItem, signal?: Abor
     ),
   ]);
   const threads = details.flatMap(({ thread }) => (thread ? [thread] : []));
-  const proposals = details.map(({ proposal }) => proposal);
+  const partners =
+    owners && details.some(({ proposal }) => proposal.editable) ? await stepOwners(owners, signal) : null;
+  const options = partners ? [...partners.values()] : [];
+  const actorOwner = partners && owners?.actor ? partners.get(owners.actor)?.id : undefined;
+  const proposals = details.map(({ proposal, ownerId }) => {
+    if (!proposal.editable || options.length !== 2) return proposal;
+    const proposed = ownerId ?? actorOwner;
+    const defaultId = options.find(({ id }) => id === proposed)?.id ?? "";
+    return { ...proposal, owner: { defaultId, options } };
+  });
   if (reply) return { ...reply, proposals, thread: combineThreads([reply.thread, ...threads]) };
   return {
     kind: "suggestions",

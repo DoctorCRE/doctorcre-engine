@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { buildArtifact } from '../scripts/artifact.mjs';
+import { createQaServer } from '../scripts/qa-fixture-server.mjs';
+import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { chromium } from './browser-harness.mjs';
 import { controlFloor } from "./control-floor.ts";
 const root = new URL('../', import.meta.url);
@@ -64,4 +69,69 @@ for (const width of [390, 1280]) test(`a checklist item opens its own sheet and 
   await sheet.getByRole('button', { name: 'Close item' }).click();
   assert.equal(await snapshot.isVisible(), true);
   assert.deepEqual(errors, []);
+});
+
+test('a signed-in deal item restores its instruction after browser Back and Forward until cancelled', async t => {
+  const outDir = temporaryDirectory('deal-item-draft-', t);
+  await buildArtifact({ root: fileURLToPath(root), outDir });
+  const server = await (await createQaServer({ buildRoot: join(outDir, 'site') })).start();
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.addInitScript(() => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true } })));
+  await page.request.post(`${server.origin}/api/test/seed`, { data: { namespace: 'deal-item-draft', viewer: 'joe' } });
+  const item = { id: 'sample-item', title: 'Review the sample floor plan', status: 'open' };
+  let heldRead;
+  const isItemRead = request => request.url().endsWith('/mcp') && request.postDataJSON()?.params?.name === 'get-deal-room';
+  await page.route('**/mcp', async route => {
+    if (!isItemRead(route.request())) return route.continue();
+    if (heldRead) await heldRead.promise;
+    const response = await route.fetch();
+    const rpc = await response.json();
+    const content = rpc.result.content[0];
+    content.text = JSON.stringify({ ...JSON.parse(content.text), items: [item] });
+    await route.fulfill({ response, json: rpc });
+  });
+  await page.route('**/draft-history-start', route => route.fulfill({ contentType: 'text/html', body: '<title>Start</title>' }));
+  await page.goto(`${server.origin}/draft-history-start`);
+  const dealUrl = `${server.origin}/deals?mode=live&deal=qa-deal-1`;
+  const itemUrl = `${dealUrl}&item=${item.id}`;
+  await page.goto(itemUrl);
+  const sheet = page.getByRole('dialog', { name: item.title, exact: true });
+  const instruction = sheet.getByRole('textbox', { name: 'Tell Dr. CRE' });
+  const text = 'Bring the sample floor plan to the review.';
+  await instruction.fill(text);
+
+  await page.goBack();
+  assert.equal(await page.title(), 'Start');
+  await page.goForward();
+  assert.equal(await instruction.inputValue(), text);
+
+  await page.keyboard.press('Escape');
+  await sheet.waitFor({ state: 'hidden' });
+  await page.reload();
+  assert.equal(await instruction.inputValue(), '');
+
+  for (const cancel of ['Close item', 'Escape']) await t.test(`${cancel} clears a retained draft before the item read finishes`, async () => {
+    await page.goto(itemUrl);
+    await instruction.fill(text);
+    await page.goto(dealUrl);
+    const openItem = page.getByRole('region', { name: 'Deal snapshot' }).getByRole('button', { name: item.title, exact: true });
+    await openItem.waitFor();
+    heldRead = Promise.withResolvers();
+    try {
+      await Promise.all([page.waitForRequest(isItemRead), openItem.click()]);
+      const loading = page.getByRole('dialog', { name: 'Deal item', exact: true });
+      await loading.getByText('Updating…', { exact: true }).waitFor();
+      if (cancel === 'Escape') await page.keyboard.press('Escape');
+      else await loading.getByRole('button', { name: cancel, exact: true }).click();
+      await page.waitForFunction(id => document.activeElement?.getAttribute('data-deal-item') === id, item.id);
+    } finally {
+      heldRead.resolve();
+      heldRead = undefined;
+    }
+    await openItem.click();
+    assert.equal(await instruction.inputValue(), '');
+  });
 });

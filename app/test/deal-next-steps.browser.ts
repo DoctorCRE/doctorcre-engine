@@ -18,6 +18,7 @@ const dealId = "00000000-0000-4000-8000-00000000d160";
 const stepId = "00000000-0000-4000-8000-00000000a101";
 const successorId = "00000000-0000-4000-8000-00000000a102";
 const secondStepId = "00000000-0000-4000-8000-00000000a103";
+const recipientId = "00000000-0000-4000-8000-00000000a104";
 const firstPacketInstruction = "Prepare the sample packet for the broker";
 const secondPacketInstruction = "Prepare the sample packet for the inspector";
 const suggestionId = "00000000-0000-4000-8000-00000000b101";
@@ -73,7 +74,6 @@ async function openDeal(
   ]);
   const writes: [string, unknown][] = [];
   let handedOff = false;
-  const recipientId = "00000000-0000-4000-8000-00000000a104";
   const emailReads: string[] = [];
   let releaseEmail = () => {};
   const emailHeld = holdEmail ? new Promise<void>((resolve) => (releaseEmail = resolve)) : Promise.resolve();
@@ -260,10 +260,10 @@ async function openDeal(
               : [];
           return Response.json({ updates, unread_count: updates.length });
         }
-        if (handoff && path === "/api/engine/deals/step-owners")
+        if (path === "/api/engine/deals/step-owners")
           return Response.json([
-            { owner_party_id: stepId, slug: "joe", label: "Sample partner" },
-            { owner_party_id: recipientId, slug: "dell", label: "Other partner" },
+            { owner_party_id: stepId, slug: "joe", label: handoff ? "Sample partner" : "Joe" },
+            { owner_party_id: recipientId, slug: "dell", label: handoff ? "Other partner" : "Dell" },
           ]);
         if (handoff && path === "/api/engine/home/handoff" && request.method === "POST") {
           assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
@@ -289,7 +289,7 @@ async function openDeal(
             steps = [
               {
                 id: workflow.proposal_id,
-                owner: "joe",
+                owner: decision.edits.owner_party_id === recipientId ? "dell" : "joe",
                 description: decision.edits.what,
                 due_on: decision.edits.due_on,
                 status: "open",
@@ -569,7 +569,7 @@ test("Deal refresh keeps keyboard focus in an open suggestion date editor", asyn
   assert.equal(await original.evaluate((button) => button === document.activeElement), true);
 });
 
-for (const control of ["Tomorrow", "Next step", "Choose a date", "Cancel"] as const)
+for (const control of ["Tomorrow", "Next step", "Choose a date", "Owner", "Cancel"] as const)
   test(`Deal refresh keeps ${control} focused when another suggestion disappears at 390px`, async (t) => {
     const { page, tile, resolveFiling } = await openDeal(t, { width: 390, height: 844 }, "light");
     const suggestion = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
@@ -580,15 +580,18 @@ for (const control of ["Tomorrow", "Next step", "Choose a date", "Cancel"] as co
     const draft = "Ask about rent starting in March";
     await wording.fill(draft);
     const target =
-      control === "Tomorrow" || control === "Cancel"
-        ? suggestion.getByRole("button", { name: control, exact: true })
-        : suggestion.getByLabel(control, { exact: true });
+      control === "Owner"
+        ? suggestion.getByRole("combobox", { name: "Owner", exact: true })
+        : control === "Tomorrow" || control === "Cancel"
+          ? suggestion.getByRole("button", { name: control, exact: true })
+          : suggestion.getByLabel(control, { exact: true });
     if (control === "Tomorrow") {
       await page.keyboard.press("Tab");
       await page.keyboard.press("Tab");
     } else if (control === "Next step") {
       await wording.evaluate((field: HTMLInputElement) => field.setSelectionRange(4, 9, "backward"));
     } else {
+      if (control === "Owner") await target.selectOption({ label: "Joe" });
       await target.focus();
     }
     assert.equal(await target.and(page.locator(":focus")).count(), 1);
@@ -599,6 +602,12 @@ for (const control of ["Tomorrow", "Next step", "Choose a date", "Cancel"] as co
 
     assert.equal(await target.and(page.locator(":focus")).count(), 1, `${control} should still have keyboard focus`);
     assert.equal(await wording.inputValue(), draft);
+    if (control === "Owner") {
+      assert.equal(await target.inputValue(), stepId);
+      await suggestion.getByRole("button", { name: "Cancel" }).click();
+      await suggestion.getByRole("button", { name: "Edit" }).click();
+      assert.equal(await target.inputValue(), recipientId);
+    }
     if (control === "Next step") {
       assert.deepEqual(
         await wording.evaluate((field: HTMLInputElement) => [
@@ -653,6 +662,10 @@ for (const [action, width] of [
       assert.equal(await suggestion.getByLabel("Due date").inputValue(), "2026-12-03");
       await suggestion.getByLabel("Next step").fill("Compare the two sample offers");
       await suggestion.getByLabel("Due date").fill("");
+      const owner = suggestion.getByRole("combobox", { name: "Owner", exact: true });
+      await owner.waitFor();
+      assert.equal(await owner.inputValue(), stepId);
+      await owner.selectOption({ label: "Dell" });
       await suggestion.screenshot({ path: `${shots}/checklist-suggestion-edit-390.png` });
       assert.deepEqual(writes, [], "editing alone does not save");
     }
@@ -660,12 +673,6 @@ for (const [action, width] of [
     await suggestion.getByRole("button", { name: action === "dismiss" ? "Dismiss" : "Accept" }).click();
     await suggestion.waitFor({ state: "detached" });
     assert.equal(await filing.count(), 1, "the email suggestion remains");
-    if (action === "dismiss") {
-      await tile.getByText("No next step set.", { exact: true }).waitFor();
-    } else {
-      const title = action === "accept" ? workflow.what : "Compare the two sample offers";
-      await tile.getByRole("list", { name: "Open steps" }).getByText(title, { exact: true }).waitFor();
-    }
     assert.deepEqual(writes, [
       [
         `/api/engine/proposals/${workflow.proposal_id}/decision`,
@@ -676,10 +683,17 @@ for (const [action, width] of [
               edits:
                 action === "accept"
                   ? { what: workflow.what, due_on: "2026-12-03" }
-                  : { what: "Compare the two sample offers", due_on: null },
+                  : { what: "Compare the two sample offers", due_on: null, owner_party_id: recipientId },
             },
       ],
     ]);
+    if (action === "dismiss") {
+      await tile.getByText("No next step set.", { exact: true }).waitFor();
+    } else {
+      const title = action === "accept" ? workflow.what : "Compare the two sample offers";
+      const step = tile.getByRole("list", { name: "Open steps" }).getByRole("listitem").filter({ hasText: title });
+      await step.getByText(action === "accept" ? /^Joe ·/ : /^Dell ·/).waitFor();
+    }
     assert.deepEqual(emailReads, [`/api/engine/proposals/${filingId}`]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
   });

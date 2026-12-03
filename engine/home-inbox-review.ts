@@ -42,6 +42,7 @@ import {
 } from "./home-steps.ts";
 import { homeTitle } from "./home-title.ts";
 import type { DB } from "./next-database.d.ts";
+import { callSuggestionCurrentStep } from "./open-step.ts";
 import { replacedDraftReason } from "./reply-drafts.ts";
 
 type ReviewRow = {
@@ -127,6 +128,8 @@ type Suggestion = ReviewRow &
 		source_summary: string | null;
 		evidence: string | null;
 		filing_scope: string | null;
+		unfiled_sender: string | null;
+		email_subject: string | null;
 		decision_label: string | null;
 		suggestion_title: string | null;
 		due_on: string | null;
@@ -350,6 +353,7 @@ export async function readProposal(
 		])
 		.select((eb) => [
 			mailFilingScope(userId).as("filing_scope"),
+			callSuggestionCurrentStep(userId).as("step_review"),
 			"p.evidence",
 			sql<
 				string | null
@@ -398,8 +402,8 @@ export async function readProposal(
 		])
 		.executeTakeFirst();
 	if (!proposal) return new Refusal(404, "not_found");
-	const { email_source_id, filing_scope, ...detail } = proposal;
-	if (!email_source_id) return detail;
+	const { email_source_id, filing_scope, step_review, ...detail } = proposal;
+	if (!email_source_id) return { ...detail, ...step_review };
 	const { thread, sourceActivity, sourceSummary } = await readHomeEmailThread(
 		db,
 		userId,
@@ -459,6 +463,10 @@ function visibleSuggestions(
 					else 'Review new lead'
 				end as suggestion_title,
 				coalesce(${senderLabel("e")}, nullif(btrim(candidate.name), ''), candidate.source_row->>'address') as email_sender,
+				e.subject as email_subject,
+				case when p.kind in ('file_to_deal', 'possible_new_deal') and not exists (
+					select from activity_about where activity_id = e.activity_id and deal_id is not null
+				) then e.sender end as unfiled_sender,
 				case when strpos(e.body, p.evidence) > 0 then p.evidence end as email_quote,
 				a.happened_at as source_at,
 				coalesce(a.happened_at::text, candidate.source_row->>'first_seen_at') as email_at,
@@ -1103,6 +1111,11 @@ export async function readHomeReviewCards(
 					? {
 							kind: suggestion.activity_kind,
 							id: suggestion.activity_id,
+							...(suggestion.unfiled_sender && {
+								sender: suggestion.unfiled_sender,
+								sender_name: homeDisplayText(suggestion.email_sender),
+								subject: suggestion.email_subject,
+							}),
 							...(suggestion.source_at
 								? {
 										happened_at: new Date(suggestion.source_at).toISOString(),

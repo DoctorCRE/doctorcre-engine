@@ -18,6 +18,7 @@ import {
   proposalIds,
   type ReplyEvidence,
   readDealFilingReason,
+  type StepOwnerRead,
   type Suggestion,
   saveEngineReview,
 } from "./engine-review.ts";
@@ -78,6 +79,7 @@ export type InboxItem = BaseItem &
     returns_at?: string;
     dashboard_tile?: HomeTileName;
     presentation?: { why: string; primaryAction: PrimaryAction };
+    filingEmail?: { sender: { address: string; name: string }; subject: string; preview: string };
     knowledgeReviewUrl?: string;
     checklistItemRef?: string;
     undo_completion?: true;
@@ -468,6 +470,7 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
     primary_action,
     checklist_item_ref,
     covers: _covers,
+    filingEmail: _filingEmail,
     knowledgeReviewUrl: _knowledgeReviewUrl,
     checklist: _checklist,
     ...fields
@@ -481,11 +484,29 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
       : primary_action;
   const primaryAction = engineMarks && primaryActions.find((action) => action === actionLabel);
   const presentation = primaryAction && text(why) ? { why, primaryAction } : undefined;
+  const activity = value.source_activity;
+  const filingEmail =
+    engineMarks &&
+    primary_action === "Choose deal" &&
+    object(activity) &&
+    activity.kind === "email" &&
+    typeof activity.sender === "string" &&
+    activity.sender.trim()
+      ? {
+          sender: {
+            address: activity.sender.trim(),
+            name: (typeof activity.sender_name === "string" && activity.sender_name.trim()) || activity.sender.trim(),
+          },
+          subject: (typeof activity.subject === "string" && activity.subject.trim()) || "No subject",
+          preview: typeof why === "string" ? why : "",
+        }
+      : undefined;
   // Version-specific checks above validate the item before normalized optional fields are added.
   return {
     ...fields,
     title: task && !presentation ? legacy.title.replace(/\*\*([^*]+)\*\*/g, "$1") : legacy.title,
     ...(presentation && { presentation }),
+    ...(filingEmail && { filingEmail }),
     ...(covers && { covers }),
     ...(engineMarks && text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
     ...(engineMarks ? { engine_marks: true } : { explicit_unsettle, auto_settled: v3 ? auto_settled : false }),
@@ -938,7 +959,10 @@ export type InboxClient = {
 export function createInboxClient(
   rpc: (name: string, args: unknown, signal?: AbortSignal) => Promise<unknown>,
   clearFilingReasons?: (proposalId: string) => void,
+  stepOwners?: StepOwnerRead,
 ): InboxClient {
+  const loadProposalReview = (item: ReviewItem, signal?: AbortSignal) =>
+    loadEngineReview(rpc, item, signal, stepOwners);
   async function saveMark(args: ReturnType<typeof markArgs>): Promise<MarkUndo> {
     const value = await rpc("save-engine-home-mark", args);
     if (object(value) && typeof value.error === "string") throw Object.assign(Error(value.error), { payload: value });
@@ -1159,7 +1183,7 @@ export function createInboxClient(
             throw Object.assign(Error("This review is finished."), { payload: { error: "home_review_not_found" } });
           return current.item;
         },
-        load: (item, signal) => loadEngineReview(rpc, item, signal),
+        load: loadProposalReview,
         async run(item, request) {
           if (navigator.onLine === false) throw Error("Offline. Nothing was sent.");
           const outcome = await saveEngineReview(rpc, item, request, clearFilingReasons);
@@ -1188,7 +1212,7 @@ export function createInboxClient(
         return current;
       },
       async load(item, signal) {
-        if (hasEngineReview(item)) return loadEngineReview(rpc, item, signal);
+        if (hasEngineReview(item)) return loadProposalReview(item, signal);
         if (!item.review_reference) throw Error("This card has no inline review.");
         const value = await rpc(
           "read-home-review",

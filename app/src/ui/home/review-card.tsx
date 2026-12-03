@@ -1,4 +1,5 @@
 import { type ReactNode, type Ref, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { CurrentCallStep, callStepConflict, seenCallStep } from "../call-suggestion-step.tsx";
 import { cardDueLabel } from "../card-due";
 import { centralToday } from "../central-time";
 import { type DocLinkRequest, type DocLinkStatus, readDocLinkStatus } from "../doc-link";
@@ -48,11 +49,24 @@ async function scheduleRequest(path: string, init?: RequestInit): Promise<Respon
 
 type Review = CardReview | EngineDraftReview;
 
+function keepSuggestionOwners(previous: Review, refreshed: CardReview): CardReview {
+  if (!("proposals" in previous) || !("proposals" in refreshed) || !refreshed.proposals) return refreshed;
+  return {
+    ...refreshed,
+    proposals: refreshed.proposals.map((proposal) => {
+      if (!proposal.editable || proposal.owner) return proposal;
+      const owner = previous.proposals?.find(({ id }) => id === proposal.id)?.owner;
+      return owner ? { ...proposal, owner } : proposal;
+    }),
+  };
+}
+
 type State =
   | { phase: "loading" }
   | { phase: "ready" | "editing"; review: Review }
   | { phase: "submitting" | "uncertain"; review: Review; request: ReviewRequest }
   | { phase: "conflict"; review: Review; message: string }
+  | { phase: "step-conflict"; review: Review; id: string }
   | { phase: "proposal-refused"; review: Review; message: string; id: string; filing: FilingReasonRefusal | null }
   | { phase: "refused" | "done"; message: string };
 const labels: Record<Operation["verb"], string> = {
@@ -594,7 +608,28 @@ export function ReviewCard<Item extends ReviewItem>({
   }
   const canDeclineDraft = operations?.some((op) => op.verb === "dismiss-email-proposal");
   const editable =
-    !readOnly && (state.phase === "ready" || state.phase === "editing" || state.phase === "proposal-refused");
+    !readOnly &&
+    (state.phase === "ready" ||
+      state.phase === "editing" ||
+      state.phase === "proposal-refused" ||
+      state.phase === "step-conflict");
+  async function refreshCallStep() {
+    if (!client || lock.current) return;
+    lock.current = true;
+    busy?.(true);
+    setMessage("Refreshing the current next step…");
+    try {
+      const refreshed = await client.load(anchor.current);
+      if (!alive.current) return;
+      setState({ phase: "ready", review: refreshed });
+      setMessage("Your edits are kept. Review the current next step before accepting again.");
+    } catch {
+      if (alive.current) setMessage("Could not refresh the current next step. Try again.");
+    } finally {
+      lock.current = false;
+      busy?.(false);
+    }
+  }
   async function reload() {
     if (!client || lock.current) return;
     lock.current = true;
@@ -652,7 +687,7 @@ export function ReviewCard<Item extends ReviewItem>({
         const refreshed = await client.load(result.item);
         if (!alive.current) return;
         anchor.current = result.item;
-        setState({ phase: "ready", review: refreshed });
+        setState({ phase: "ready", review: keepSuggestionOwners(detail, refreshed) });
         if (request.args.decision === "dismiss") host.current?.focus();
         setMessage(
           result.alreadyResolved
@@ -683,7 +718,7 @@ export function ReviewCard<Item extends ReviewItem>({
         const refreshed = await client.load(stays);
         if (!alive.current) return;
         anchor.current = stays;
-        setState({ phase: "ready", review: refreshed });
+        setState({ phase: "ready", review: keepSuggestionOwners(detail, refreshed) });
         setMessage(
           request.verb !== "decide-engine-home-proposal" || result.alreadyResolved
             ? ""
@@ -731,6 +766,19 @@ export function ReviewCard<Item extends ReviewItem>({
       }
     } catch (error) {
       if (!alive.current) return;
+      const payload = object(error) && object(error.payload) ? error.payload : null;
+      if (
+        request.verb === "decide-engine-home-proposal" &&
+        typeof request.args.id === "string" &&
+        "seen_current_step" in request.args &&
+        payload?.http_status === 409 &&
+        payload.error === "version_conflict"
+      ) {
+        setState({ phase: "step-conflict", review: detail, id: request.args.id });
+        setMessage("");
+        host.current?.focus();
+        return;
+      }
       const refusal = request.verb === "decide-engine-home-proposal" ? proposalRefusal(error) : null;
       if (refusal) {
         const { id, decision, deal_id } = request.args;
@@ -933,6 +981,8 @@ export function ReviewCard<Item extends ReviewItem>({
     if (!review || !form.current || !editable) return;
     const fields = new FormData(form.current);
     const what = fields.get(`${proposal.id}-what`);
+    const owner = fields.get(`${proposal.id}-owner`);
+    const ownerEdit = proposal.owner?.options.find(({ id }) => id === owner && id !== proposal.owner?.defaultId);
     const edits = decision === "accept" && proposal.editable;
     if (edits && (typeof what !== "string" || !what.trim())) {
       setMessage("Enter a next step before accepting.");
@@ -947,14 +997,29 @@ export function ReviewCard<Item extends ReviewItem>({
           ...(reason && { reason }),
           ...destination,
           idempotency_key: crypto.randomUUID(),
-          ...(edits && { edits: { what, due_on: fields.get(`${proposal.id}-date`) || null } }),
+          ...(edits && {
+            edits: {
+              what,
+              due_on: fields.get(`${proposal.id}-date`) || null,
+              ...(ownerEdit && { owner_party_id: ownerEdit.id }),
+            },
+          }),
+          ...(decision === "accept" &&
+            !ownerEdit &&
+            typeof what === "string" &&
+            proposal.currentStep !== undefined && {
+              seen_current_step: seenCallStep(proposal.currentStep, what),
+            }),
         },
       },
       review,
     );
   }
   function canAcceptSuggestion(proposal: Suggestion) {
-    return proposal.canAccept && !(state.phase === "proposal-refused" && state.id === proposal.id);
+    return (
+      proposal.canAccept &&
+      !((state.phase === "proposal-refused" || state.phase === "step-conflict") && state.id === proposal.id)
+    );
   }
   function suggestionDecisions(proposal: Suggestion): readonly ("accept" | "dismiss")[] {
     if (readOnly || proposal.filingChoices) return [];
@@ -971,6 +1036,20 @@ export function ReviewCard<Item extends ReviewItem>({
               {proposal.target ? ` · ${proposal.target}` : ""}
             </h4>
             <ProposalSource proposal={proposal} />
+            {proposal.currentStep !== undefined && (
+              <CurrentCallStep
+                step={proposal.currentStep}
+                stale={state.phase === "step-conflict" && state.id === proposal.id}
+              />
+            )}
+            {state.phase === "step-conflict" && state.id === proposal.id && (
+              <>
+                <p role="alert">{callStepConflict}</p>
+                <button type="button" disabled={waiting} onClick={() => void refreshCallStep()}>
+                  Refresh current next step
+                </button>
+              </>
+            )}
             {proposal.editable ? (
               <>
                 <label>
@@ -986,6 +1065,19 @@ export function ReviewCard<Item extends ReviewItem>({
                   />
                 </label>
                 <DueDate name={`${proposal.id}-date`} suggested={proposal.dueOn ?? ""} />
+                {proposal.owner && (
+                  <label>
+                    Owner
+                    <select name={`${proposal.id}-owner`} defaultValue={proposal.owner.defaultId}>
+                      {!proposal.owner.defaultId && <option value="">Suggested owner</option>}
+                      {proposal.owner.options.map(({ id, label }) => (
+                        <option key={id} value={id}>
+                          {label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
               </>
             ) : (
               proposal.what && <p>{proposal.what}</p>

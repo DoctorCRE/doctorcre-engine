@@ -1,7 +1,10 @@
 import test from 'node:test';
+import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { mountGlobalCallMode } from '../js/global-call-mode.js';
+import { createCallMode } from '../js/call-mode.js';
+import { createLiveClient } from '../js/live-client.js';
 
 test('the save switch hides the weekly call and keeps the standalone start', async t => {
   const dom = new JSDOM('<html data-deals-saves-from-engine><button id="callModeButton"></button><span id="callModeAvailability"></span><button id="callModeRetry"></button>');
@@ -104,4 +107,76 @@ test('session invalidation cancels a pending Call Mode open before it starts a t
   assert.equal(await opening, false);
   assert.equal(timers.mock.calls.length, 0, 'a retired open cannot start another timer');
   assert.equal(dom.window.document.body.innerHTML, '<main>Session ended</main>');
+});
+
+test('manual Call Mode validates, guards submission and refreshes only after a confirmed call', async t => {
+  const deal = '11111111-1111-4111-8111-111111111111';
+  const activity = '22222222-2222-4222-8222-222222222222';
+  const dom = new JSDOM(await readFile(new URL('../index.html', import.meta.url), 'utf8'), {
+    url: `https://fixture.test/deals?deal=${deal}`,
+  });
+  const root = dom.window.document;
+  root.getElementById('callModeDialog').showModal = function () { this.open = true; };
+  const refreshedDeals = [];
+  let sessionReads = 0;
+  root.addEventListener('doctorcre:deal-activity-saved', event => refreshedDeals.push(event.detail));
+  const requests = [];
+  let acknowledge, arrived;
+  const posting = new Promise(resolve => { arrived = resolve; });
+  const answer = new Promise(resolve => { acknowledge = resolve; });
+  const client = createLiveClient({ fetchImpl: async (path, init) => {
+    if (path === '/auth/session') {
+      sessionReads++;
+      return Response.json({ actor: { slug: 'joe' }, csrf_token: 'fixture-csrf' });
+    }
+    requests.push({ path, method: init.method, body: JSON.parse(init.body) });
+    arrived();
+    return answer;
+  } });
+  const call = createCallMode({ root, client: () => client, fetchImpl: async () => Response.json({ state: 'idle' }) });
+  t.after(() => { acknowledge(Response.error()); call.dispose(); dom.window.close(); });
+  await call.open();
+  const form = root.querySelector('#callModeDialog form');
+  assert.ok(form, 'a selected deal offers a manual activity form');
+  const submit = () => form.dispatchEvent(new dom.window.Event('submit', { cancelable: true }));
+  const summary = form.querySelector('textarea');
+  const button = form.querySelector('button[type="submit"]');
+  const status = form.querySelector('[role="status"]');
+  summary.value = '   ';
+  submit();
+  assert.match(status.textContent, /enter a summary/i);
+  assert.deepEqual(requests, []);
+
+  summary.value = '  Discussed the example lease.  ';
+  submit();
+  submit();
+  await posting;
+  assert.equal(button.disabled, true);
+  assert.deepEqual(refreshedDeals, []);
+  dom.reconfigure({ url: 'https://fixture.test/deals?deal=33333333-3333-4333-8333-333333333333' });
+  await call.open();
+  dom.reconfigure({ url: `https://fixture.test/deals?deal=${deal}` });
+  await call.open();
+  const reopened = root.querySelector('#callModeDialog form');
+  assert.equal(reopened.querySelector('textarea').value, summary.value);
+  assert.equal(reopened.querySelector('button[type="submit"]').disabled, true);
+  acknowledge(Response.json({ activity_id: activity }, { status: 201 }));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(requests.length, 1);
+  const [{ path, method, body: { idempotency_key, ...body } }] = requests;
+  assert.match(idempotency_key, /^[0-9a-f-]{36}$/);
+  assert.equal(path, '/api/engine/activities');
+  assert.equal(method, 'POST');
+  assert.deepEqual(body, { kind: 'call', summary: 'Discussed the example lease.', about: [{ deal_id: deal }] });
+  assert.deepEqual(refreshedDeals, [deal]);
+  assert.equal(summary.value, '');
+  assert.match(status.textContent, /call saved/i);
+
+  dom.reconfigure({ url: 'https://fixture.test/deals' });
+  summary.value = 'This draft has no selected deal.';
+  submit();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(sessionReads, 1);
+  await call.open();
+  assert.equal(root.querySelector('#callModeDialog form'), null);
 });

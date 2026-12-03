@@ -250,6 +250,7 @@ viewpoints:
       - next.doc_turn
       - next.doc_turn_attachment
       - next.doc_knowledge_revision
+      - next.doc_ontology_revision
       - next.email_template
       - next.email_template_part
       - next.email_template_trigger

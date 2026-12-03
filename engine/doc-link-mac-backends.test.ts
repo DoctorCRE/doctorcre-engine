@@ -1378,6 +1378,7 @@ describe("Doc link optional diagram tools", { concurrency: 4 }, () => {
 	const docOnly = [
 		"find",
 		"find_vendors",
+		"read_metric",
 		"read",
 		"mail_priorities",
 		"read_document_text",

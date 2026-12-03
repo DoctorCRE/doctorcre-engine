@@ -76,7 +76,7 @@ test('Calendar opens each owning deal and Back restores the selected period and 
             if (originalDeal === 'qa-deal-4') data.name = longName;
             data.deal_id = originalDeal;
             data.critical_dates = [{
-              id: `date-${args.deal}`, kind: 'loi_expiry', status: 'open',
+              id: `date-${args.deal}`, kind: 'loi_expiry', status: args.deal === undatedId ? 'proposed' : 'open',
               due_on: args.deal === undatedId || args.deal === '' ? null : '2026-10-20',
               note: `Synthetic requirement for ${args.deal} ${'with long recorded context '.repeat(8)}`,
             }];
@@ -114,6 +114,7 @@ test('Calendar opens each owning deal and Back restores the selected period and 
           if (id === undatedId) {
             await page.getByRole('button', { name: 'Close day' }).click();
             await page.locator('#calUndated').click();
+            await expect(page.locator('#calUndatedList').getByText('Proposed', { exact: true })).toBeVisible();
           }
           const calendarUrl = page.url();
           const href = `/deals?deal=${encodeURIComponent(id)}`;

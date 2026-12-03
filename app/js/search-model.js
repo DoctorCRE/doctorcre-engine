@@ -27,6 +27,8 @@ import { isCalendarDay } from './calendar-model.js';
 import { partnerName } from "./visual-system.js";
 import { readSearchRecords } from "./ui-relationship-shapes.generated.js";
 
+export const SEARCH_RELATIONS_VERSION = "search-relations.v1";
+
 /* -------------------------------------------------- the producer's own numbers */
 
 /** `FIND_CATCH_UP_QUERY_MAX` (tools.js:2059) — the input's maxlength, too. */
@@ -63,10 +65,12 @@ const NO_PAGE_SENTENCE = "This record has no page that opens by address yet.";
 const SEARCH_PAYLOAD_KEYS = Object.freeze([
   "parties", "deals", "connections", "organizations", "lead_client_links", "deals_via_link", "note",
 ]);
+const SEARCH_RELATIONS_KEYS = [...SEARCH_PAYLOAD_KEYS, "schema_version"];
 
 const PARTY_KEYS = ["name", "city", "specialty", "org_name", "ref", "kind", "merged"];
 const ORGANIZATION_KEYS = ["name", "live_rows", "refs", "retired_aliases", "retired_refs", "retired_refs_truncated", "live_as_role", "role_refs", "all_retired"];
 const DEAL_KEYS = ["name", "phase", "owner", "client_ref", "invoiced_on", "closed_on", "lane", "outcome"];
+const DEAL_LINK_KEYS = [...DEAL_KEYS, "id", "ref"];
 
 function nonEmptyString(value) {
   return typeof value === "string" && value.length > 0;
@@ -123,21 +127,19 @@ function validSearchOrganization(row) {
   return typeof row.all_retired === "boolean";
 }
 
-function validSearchDeal(row) {
-  if (!exactKeys(row, DEAL_KEYS)) return false;
+function validSearchDeal(row, versioned) {
+  if (!exactKeys(row, versioned ? DEAL_LINK_KEYS : DEAL_KEYS)) return false;
   if (!nonEmptyString(row.name)) return false;
   // owner is lead_owner and was observed null; client_ref is nullable too.
-  return nullableString(row.phase) && nullableString(row.owner) && nullableString(row.client_ref)
+  return (!versioned || (nonEmptyString(row.id) && nullableString(row.ref)))
+    && nullableString(row.phase) && nullableString(row.owner) && nullableString(row.client_ref)
     && (row.invoiced_on === null || isCalendarDay(row.invoiced_on))
     && (row.closed_on === null || isCalendarDay(row.closed_on))
     && nullableString(row.lane) && nullableString(row.outcome);
 }
 
 /**
- * The exact-key contract for a `find` response. All seven keys are required —
- * the producer returns all seven on every call, including a no-match — and an
- * eighth is refused rather than ignored, so a producer that starts sending a
- * field this page does not render has to come back and declare it.
+ * The exact-key contracts for original Find and versioned relationship Search.
  *
  * Every row shape below is checked as a shape, not as content: `connections`
  * and `lead_client_links` carry producer-chosen columns whose
@@ -145,14 +147,15 @@ function validSearchDeal(row) {
  * a ref the page can print and nothing more.
  */
 export function validSearchPayload(payload) {
-  if (!exactKeys(payload, SEARCH_PAYLOAD_KEYS)) return false;
+  const versioned = payload?.schema_version === SEARCH_RELATIONS_VERSION;
+  if (!exactKeys(payload, versioned ? SEARCH_RELATIONS_KEYS : SEARCH_PAYLOAD_KEYS)) return false;
   for (const key of ["parties", "deals", "connections", "organizations", "lead_client_links", "deals_via_link"]) {
     if (!Array.isArray(payload[key])) return false;
   }
   if (!payload.parties.every((row) => validSearchParty(row))) return false;
   if (!payload.organizations.every((row) => validSearchOrganization(row))) return false;
-  if (!payload.deals.every((row) => validSearchDeal(row))) return false;
-  if (!payload.deals_via_link.every((row) => validSearchDeal(row))) return false;
+  if (!payload.deals.every((row) => validSearchDeal(row, versioned))) return false;
+  if (!payload.deals_via_link.every((row) => validSearchDeal(row, versioned))) return false;
   for (const key of ["connections", "lead_client_links"]) {
     if (!payload[key].every((row) => Boolean(row) && typeof row === "object" && !Array.isArray(row))) return false;
   }
@@ -267,18 +270,21 @@ function organizationRow(row) {
 }
 
 function dealRow(row) {
+  const ref = displayDealRef(row.ref);
+  const link = row.id ? recordLink("deals", "deal", row.id) : null;
   return Object.freeze({
     kind: "deal",
+    id: row.id,
     name: row.name,
+    ref,
     facts: Object.freeze([
       row.phase === null ? null : { label: "Phase", value: row.phase },
       { label: "Owner", value: row.owner === null ? "no owner recorded" : partnerName(row.owner) },
-      row.client_ref === null ? null : { label: "Client", value: row.client_ref },
     ].filter(Boolean)),
-    refs: refChips([row.client_ref]),
+    refs: refChips([ref]),
     retired: false,
-    link: null,
-    note: NO_PAGE_SENTENCE,
+    link,
+    note: link ? null : NO_PAGE_SENTENCE,
   });
 }
 
@@ -315,8 +321,8 @@ export function groupSearchResults(payload) {
       rows = matching.map((row) => partyRow(row));
     } else if (group.source === "organizations") {
       rows = payload.organizations.map((row) => organizationRow(row));
-    } else if (group.source === "deals") {
-      rows = payload.deals.map((row) => dealRow(row));
+    } else if (group.source === "deals" || group.source === "deals_via_link") {
+      rows = payload[group.source].map(dealRow);
     } else {
       rows = payload[group.source].map((row) => passthroughRow(row, group.id));
     }

@@ -1144,7 +1144,8 @@ async function dashboard(t, width, theme, timezone) {
       if (state.filingReasonRequired && !args.reason) return route.fulfill({
         status: 422, json: { error: 'database_refused_the_statement', rule: 'proposal_filing_reason' },
       });
-      state.items = state.items.filter(item => item.item_id !== mailCard.item_id);
+      const exactItem = state.items.find(item => item.item_id === `suggestion:${args.id}`);
+      state.items = state.items.filter(item => item.item_id !== (exactItem?.item_id ?? mailCard.item_id));
       if (state.filingConflict) return route.fulfill({ status: 409, json: { error: 'already_decided' } });
       result = { proposal_id: args.id, status: args.decision === 'accept' ? 'accepted' : 'dismissed' };
     }
@@ -1267,12 +1268,94 @@ test('Home suggestion instructions submit on Enter and add a line on Shift+Enter
   ]);
 });
 
-for (const available of [true, false]) test(`Home email suggestions ${available ? 'share one thread' : 'hide a missing mailbox source'}`, async t => {
+for (const scenario of ['after refreshing a conflict', 'without a current step', 'after changing its owner']) test(`Home accepts a call suggestion ${scenario}`, async t => {
   const { page, open, state } = await dashboard(t, 390, 'light');
-  state.items = [mailCard];
+  const changeOwner = scenario === 'after changing its owner';
+  const staleStep = scenario === 'after refreshing a conflict';
+  const proposalId = id(42);
+  const joe = id(45);
+  const dell = id(46);
+  await page.route('**/api/engine/deals/step-owners', route => route.fulfill({ json: [
+    { slug: 'joe', owner_party_id: joe, label: 'Joe' },
+    { slug: 'dell', owner_party_id: dell, label: 'Dell' },
+  ] }));
+  const card = { ...mailCard, title: 'Review a call about the floor plan', source_type: 'capture_session',
+    kind_label: 'Call', suggestions: [{ id: proposalId }] };
+  const currentStep = { next_step_id: id(43), change_id: 41, what: 'Share the sample plan', due_on: '2026-11-08' };
+  const proposal = { deal_id: id(90), what: currentStep.what, due_on: '2026-11-10', thread: undefined,
+    evidence: 'Discussed next steps.', source_activity: { kind: 'call', id: id(44), happened_at: NOW.toISOString() },
+    owner_party_id: joe, current_step: staleStep || changeOwner ? currentStep : null };
+  state.items = [card];
+  state.proposals = { [proposalId]: proposal };
+  const writes = [];
+  await page.route('**/mcp', async route => {
+    const request = route.request();
+    if (request.postDataJSON().params.name !== 'decide-engine-home-proposal') return route.fallback();
+    const response = await worker.fetch(new Request(request.url(), {
+      method: request.method(), headers: request.headers(), body: request.postData(),
+    }), { APP_ENV: 'production', PARTNER_APP: { fetch: async engineRequest => {
+      assert.equal(new URL(engineRequest.url).pathname, `/api/engine/proposals/${proposalId}/decision`);
+      const body = await engineRequest.json();
+      writes.push(body);
+      if (body.edits?.owner_party_id === dell && body.seen_current_step != null) {
+        return Response.json({ error: 'version_conflict', current_version: null }, { status: 409 });
+      }
+      if (staleStep && writes.length === 1) {
+        proposal.current_step = { ...currentStep, change_id: 42, due_on: '2026-11-09' };
+        return Response.json({ error: 'version_conflict', current_version: 42 }, { status: 409 });
+      }
+      state.items = [];
+      return Response.json({ proposal_id: proposalId, status: 'accepted' });
+    } } });
+    await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: await response.text() });
+  });
+  await open('/?mode=live');
+  const row = page.getByRole('link', { name: card.title, exact: true });
+  await row.click();
+  const review = page.getByRole('region', { name: `Details for ${card.title}` });
+  const draftStep = review.getByRole('textbox', { name: 'Next step', exact: true });
+  const draftDate = review.getByLabel('Due date', { exact: true });
+  const owner = review.getByRole('combobox', { name: 'Owner', exact: true });
+  const accept = review.getByRole('button', { name: 'Accept', exact: true });
+  assert.equal(await owner.inputValue(), joe);
+  if (changeOwner) await owner.selectOption({ label: 'Dell' });
+  await draftStep.fill('  SHARE the sample plan  ');
+  await draftDate.fill('2026-11-12');
+  const decision = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/mcp' &&
+    response.request().postDataJSON()?.params?.name === 'decide-engine-home-proposal');
+  await accept.click();
+  assert.equal((await decision).status(), staleStep ? 409 : 200);
+  if (staleStep) {
+    await review.getByRole('alert').filter({ hasText: 'The deal’s next step changed before you saved.' }).waitFor();
+    assert.deepEqual(writes[0].seen_current_step, { next_step_id: currentStep.next_step_id, change_id: 41 });
+    assert.equal(await accept.isDisabled(), true);
+    await review.getByRole('button', { name: 'Refresh current next step' }).click();
+    await review.getByText(/Current next step.*Nov 9, 2026/).waitFor();
+    await review.getByText('Discussed next steps.', { exact: true }).waitFor();
+    assert.equal(await draftStep.inputValue(), '  SHARE the sample plan  ');
+    assert.equal(await draftDate.inputValue(), '2026-11-12');
+    assert.equal(writes.length, 1);
+    await accept.click();
+  }
+  await row.waitFor({ state: 'detached' });
+  const saved = writes.at(-1);
+  if (changeOwner) assert.equal(Object.hasOwn(saved, 'seen_current_step'), false);
+  else assert.deepEqual(saved.seen_current_step, staleStep ? { next_step_id: currentStep.next_step_id, change_id: 42 } : null);
+  assert.deepEqual(saved.edits, { what: '  SHARE the sample plan  ', due_on: '2026-11-12', ...(changeOwner && { owner_party_id: dell }) });
+  if (staleStep) assert.notEqual(writes[0].idempotency_key, saved.idempotency_key);
+});
+
+for (const available of [true, false]) test(`Home email suggestions ${available ? 'share one thread' : 'hide a missing mailbox source'}`, async t => {
+  const { page, open, state } = await dashboard(t, 390, 'light', 'UTC');
+  const why = 'The practice manager asked for the floor plan.';
+  state.items = [{ ...mailCard, why, primary_action: 'Review suggestions' }];
   if (!available) state.thread = [];
   await open('/?mode=live');
-  await page.getByRole('link', { name: mailCard.title }).click();
+  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const row = queue.locator('article').filter({ has: page.getByRole('link', { name: mailCard.title, exact: true }) });
+  await row.getByText(why).waitFor();
+  await row.getByRole('link', { name: mailCard.title, exact: true }).click();
   const review = page.getByRole('region', { name: `Details for ${mailCard.title}` });
   if (available) {
     const thread = review.getByRole('region', { name: 'Email thread' });
@@ -1292,6 +1375,133 @@ for (const available of [true, false]) test(`Home email suggestions ${available 
 });
 
 const dealChoice = { kind: 'deal', label: 'Choose deal' };
+const dealChoiceEmail = (number, name, sender, subject, why, happened_at) => {
+  const item_id = `suggestion:${id(number)}`;
+  return { ...mailCard, item_id, card_id: item_id, source_id: id(number),
+    title: `Choose the deal for ${name}'s email`, why, primary_action: 'Choose deal',
+    source_activity: { kind: 'email', id: id(number + 100), sender, sender_name: name, subject, happened_at },
+    suggestions: [{ id: id(number) }], filing_choices: [dealChoice] };
+};
+const fridayEmail = dealChoiceEmail(71, 'Maya Example', 'maya@example.test', 'Friday tour', 'Friday morning works.', '2026-11-03T15:00:00Z');
+const parkingEmail = dealChoiceEmail(72, 'Maya Example', 'MAYA@example.test', 'Parking plan', 'Use the west entrance.', '2026-11-02T20:00:00Z');
+
+for (const width of [390, 1440]) test(`Home groups deal choices by sender and keeps each email actionable at ${width}px`, async t => {
+  const { page, open, state } = await dashboard(t, width, 'light', 'America/Chicago');
+  const first = fridayEmail;
+  const second = parkingEmail;
+  const single = dealChoiceEmail(73, 'Pat Example', 'pat@example.test', 'Suite photos', 'The photos are ready.', '2026-11-02T17:00:00Z');
+  state.items = [first, single, second];
+  state.filingChecks = [];
+  state.filingWrites = [];
+  state.proposals = Object.fromEntries(state.items.map(({ source_id, source_activity }) => [source_id, {
+    kind: 'possible_new_deal', filing_choices: [dealChoice], source_activity,
+    thread: [{ activity_id: source_activity.id, happened_at: source_activity.happened_at,
+      sender_name: source_activity.sender_name, body: `More about ${source_activity.subject}.` }],
+  }]));
+  await open('/?mode=live');
+  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const summary = queue.locator('summary').filter({ hasText: 'Choose deals for Maya Example 2 emails' });
+  await queue.getByRole('link', { name: single.title, exact: true }).waitFor();
+  assert.match(await queue.ariaSnapshot(), /group: Choose deals for Maya Example 2 emails/);
+  assert.equal(await queue.getByRole('link', { name: first.title, exact: true }).count(), 0);
+  assert.equal(await queue.getByRole('link', { name: 'Friday tour', exact: true }).count(), 0);
+  await summary.focus();
+  await page.keyboard.press('Space');
+  const friday = queue.getByRole('link', { name: 'Friday tour', exact: true });
+  const parking = queue.getByRole('link', { name: 'Parking plan', exact: true });
+  await friday.waitFor();
+  await parking.waitFor();
+  await queue.getByText(/Received Nov 3, 2026, 9:00 AM.*Friday morning works/).waitFor();
+  await queue.getByText(/Received Nov 2, 2026, 2:00 PM.*Use the west entrance/).waitFor();
+  await page.keyboard.press('Tab');
+  assert.equal(await friday.evaluate(link => link === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Action Queue', exact: true });
+  const filing = dialog.getByRole('region', { name: 'File this email', exact: true });
+  if (width === 1440) {
+    await dialog.getByRole('link', { name: 'Friday tour', exact: true }).waitFor();
+    await dialog.getByRole('link', { name: 'Parking plan', exact: true }).waitFor();
+  }
+  await dialog.getByText('More about Friday tour.', { exact: true }).waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  assert.equal(await friday.evaluate(link => link === document.activeElement), true);
+  await page.keyboard.press('Enter');
+  await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
+  await filing.getByRole('combobox', { name: 'Selected deal' }).selectOption({ label: 'Sample clinic' });
+  await filing.getByRole('button', { name: 'File email' }).click();
+  await dialog.getByText('More about Parking plan.', { exact: true }).waitFor();
+  assert.deepEqual(state.filingWrites.map(({ id, decision, deal_id }) => [id, decision, deal_id]), [[id(71), 'accept', id(61)]]);
+  if (width === 1440) {
+    assert.equal(await dialog.locator('summary').filter({ hasText: 'Choose deals for Maya' }).count(), 0);
+    await dialog.getByRole('link', { name: second.title, exact: true }).waitFor();
+  }
+  await filing.getByRole('button', { name: 'Drop', exact: true }).click();
+  const drop = page.getByRole('dialog', { name: 'Drop with a reason' });
+  await drop.getByRole('textbox', { name: 'Reason for dropping' }).fill('A copy was already filed.');
+  await drop.getByRole('button', { name: 'Drop', exact: true }).click();
+  await dialog.getByText('More about Suite photos.', { exact: true }).waitFor();
+  assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[id(71), 'accept'], [id(72), 'dismiss']]);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({ state: 'detached' });
+  await queue.getByRole('link', { name: single.title, exact: true }).click();
+  await dialog.getByText('More about Suite photos.', { exact: true }).waitFor();
+});
+
+for (const inModal of [false, true]) test(`Home refresh moves focus from a standalone email to the ${inModal ? 'expanded email link' : 'sender summary'}`, async t => {
+  const { page, open, state } = await dashboard(t, inModal ? 1440 : 390, 'light');
+  state.items = [fridayEmail];
+  await page.clock.install({ time: now });
+  await open('/?mode=live');
+  const tile = page.getByRole('region', { name: 'Action Queue', exact: true });
+  if (inModal) await tile.getByRole('button', { name: 'Open all ↗', exact: true }).click();
+  const queue = inModal ? page.getByRole('dialog', { name: 'Action Queue', exact: true }) : tile;
+  const standalone = queue.getByRole('link', { name: fridayEmail.title, exact: true });
+  await standalone.focus();
+  assert.equal(await standalone.evaluate(link => link === document.activeElement), true);
+
+  state.items = [fridayEmail, parkingEmail];
+  await page.clock.fastForward(60_000);
+  const replacement = inModal ? queue.getByRole('link', { name: 'Friday tour', exact: true })
+    : queue.locator('summary').filter({ hasText: 'Choose deals for Maya Example 2 emails' });
+  await replacement.waitFor();
+  assert.equal(await replacement.evaluate(node => node === document.activeElement), true);
+
+  if (!inModal) {
+    const openQueue = tile.getByRole('button', { name: 'Open all ↗', exact: true });
+    await openQueue.focus();
+    state.items = [fridayEmail];
+    await page.clock.fastForward(60_000);
+    await standalone.waitFor();
+    assert.equal(await openQueue.evaluate(button => button === document.activeElement), true);
+  }
+});
+
+for (const focus of ['summary', 'email link']) test(`Home refresh moves focus from the ${focus} to the surviving email link`, async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light');
+  state.items = [fridayEmail, parkingEmail];
+  await page.clock.install({ time: now });
+  await open('/?mode=live');
+  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const summary = queue.locator('summary').filter({ hasText: 'Choose deals for Maya Example 2 emails' });
+  await summary.focus();
+  const focused = focus === 'summary' ? summary : queue.getByRole('link', { name: 'Friday tour', exact: true });
+  if (focus === 'email link') {
+    await page.keyboard.press('Space');
+    await focused.focus();
+    state.items = [{ ...fridayEmail, why: 'Friday afternoon works.' }, parkingEmail];
+    await page.clock.fastForward(60_000);
+    await queue.getByText(/Friday afternoon works/).waitFor();
+  }
+  assert.equal(await focused.evaluate(node => node === document.activeElement), true);
+
+  state.items = [parkingEmail];
+  await page.clock.fastForward(60_000);
+  const surviving = queue.getByRole('link', { name: parkingEmail.title, exact: true });
+  await surviving.waitFor();
+  assert.equal(await surviving.evaluate(link => link === document.activeElement), true);
+});
+
 const vendorChoice = { kind: 'vendor', label: 'Choose vendor' };
 
 for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired, filterDeals, retryCheck } of [
@@ -2634,6 +2844,9 @@ test('Home keeps a filing reason through Back and reload and clears it on Cancel
   assert.equal(await selectDeal(), '');
   await reason.fill(text);
   await review.getByRole('button', { name: 'Back', exact: true }).click();
+  assert.equal(await selectDeal(), text);
+  await page.goto(new URL('/deals?mode=live', page.url()).href);
+  await page.goBack();
   assert.equal(await selectDeal(), text);
   await destination.selectOption({ label: 'Sample dental office' });
   assert.equal(await reason.inputValue(), '');

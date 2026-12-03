@@ -226,16 +226,54 @@ test("Calendar counts each proposed and confirmed date once while its day panel 
   const browser = await chromium.launch();
   t.after(() => browser.close());
 
-  const critical_dates = ["proposed", "confirmed"].map((status) => ({
-    id: `date-${status}`,
-    deal_id: `sample-${status}`,
-    deal_name: status === "proposed" ? "Sample renewal" : "Sample lease",
-    kind: "Lease expiration",
-    owner: "joe",
-    due_on: "2026-10-20",
-    done: false,
-    status,
-  }));
+  const date = { owner: "joe", due_on: "2026-10-21", kind: "Lease expiration", done: false };
+  const proposal = {
+    ...date,
+    id: "date-proposed",
+    deal_id: "sample-renewal",
+    deal_name: "Sample renewal",
+    status: "proposed",
+  };
+  const critical_dates = [
+    proposal,
+    { ...date, id: "date-confirmed", deal_id: "sample-lease", deal_name: "Sample lease", status: "confirmed" },
+    { ...date, id: "date-completed", deal_id: "sample-lease", deal_name: "Sample lease", done: true },
+  ];
+  for (const [width, panelOpen] of [
+    [1024, true],
+    [680, false],
+  ] as const) {
+    for (const view of ["month", "week"]) {
+      await t.test(`${view} at ${width}x900 with the day panel ${panelOpen ? "open" : "closed"}`, async (t) => {
+        const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: "reduce" });
+        t.after(() => page.close());
+        const query = `view=${view}&d=${date.due_on}${panelOpen ? `&day=${date.due_on}` : ""}`;
+        await openCalendar(page, server, `badge-fit-${width}-${view}`, "light", query);
+        await page.route("**/api/engine/calendar/critical-dates", (route) =>
+          route.fulfill({ json: { schema_version: calendar.schema_version, critical_dates: [proposal] } }),
+        );
+        await page.reload();
+        const panel = page.locator("#dayPanel");
+        if (panelOpen) await expect(panel).toBeVisible();
+        else await expect(panel).toBeHidden();
+        const chip = page.locator("#calGrid").getByRole("button", { name: /Proposed · Lease expiration/ });
+        const badge = chip.getByText("Proposed", { exact: true });
+        await expect(badge).toBeVisible();
+        const fit = await badge.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const parent = node.parentElement?.getBoundingClientRect();
+          return {
+            scroll: node.scrollWidth,
+            client: node.clientWidth,
+            chipWidth: Math.round(node.closest("button")?.getBoundingClientRect().width ?? 0),
+            badgeRight: Math.round(box.right),
+            parentRight: Math.round(parent?.right ?? 0),
+          };
+        });
+        assert.ok(fit.scroll <= fit.client && fit.badgeRight <= fit.parentRight, JSON.stringify(fit));
+      });
+    }
+  }
   for (const [width, height] of [
     [390, 844],
     [1280, 640],
@@ -245,25 +283,37 @@ test("Calendar counts each proposed and confirmed date once while its day panel 
       await t.test(`${width}x${height} ${theme}`, async (t) => {
         const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
         t.after(() => page.close());
-        await openCalendar(page, server, `count-${width}-${theme}`, theme, "view=day&d=2026-10-20");
+        await openCalendar(page, server, `count-${width}-${theme}`, theme, "view=day&d=2026-10-21");
         await page.route("**/api/engine/calendar/critical-dates", (route) =>
           route.fulfill({ json: { schema_version: calendar.schema_version, critical_dates } }),
         );
         await page.reload();
         const count = page.locator("#calCount");
+        const chip = page.locator("#calGrid").getByRole("button", { name: /Proposed · Lease expiration/ });
+        const badge = chip.getByText("Proposed", { exact: true });
+        await expect(badge).toBeVisible();
+        await expect(badge).not.toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
         await expect(count).toHaveText("2 critical dates");
         const chips = page.locator("#calGrid").getByRole("button", { name: /Lease expiration/ });
         await expect(chips).toHaveCount(2);
-        const chip = chips.filter({ hasText: "Proposed" });
-        assert.equal(await chip.count(), 1, "one date has a visible proposal label");
         await chip.click();
-        await expectSheetOnScreen(page, /Oct 20/);
+        await expectSheetOnScreen(page, /Oct 21/);
         const panel = page.locator("#dayPanel");
-        await expect(panel.getByText(/Proposed/)).toHaveCount(1);
+        await expect(panel.getByText("Proposed", { exact: true })).toBeVisible();
+        await expect(panel.getByRole("link", { name: "Sample renewal" })).toHaveAttribute(
+          "href",
+          "/deals?deal=sample-renewal",
+        );
         await expect(panel.getByRole("link")).toHaveCount(2);
         await expect(count).toHaveText("2 critical dates");
         await expect(count).toBeVisible();
         assert.ok(await count.evaluate((node) => node.scrollWidth <= node.clientWidth), "the whole count fits");
+        await page.getByRole("button", { name: "Close day" }).click();
+        await page.getByRole("button", { name: "Week", exact: true }).click();
+        await expect(badge).toBeVisible();
+        await expect(
+          page.getByRole("region", { name: "Coming up" }).getByText("Proposed", { exact: true }),
+        ).toBeVisible();
       });
     }
   }

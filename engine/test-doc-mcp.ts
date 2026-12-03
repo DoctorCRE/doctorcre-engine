@@ -57,8 +57,12 @@ export async function seedDocTestPartners(
 		commit;`);
 }
 
-async function setup() {
-	fixture = copyTest();
+function setup() {
+	return setupDocMcpFixture();
+}
+
+export async function setupDocMcpFixture(template?: string) {
+	fixture = copyTest(template === undefined ? {} : { template });
 	({ db, connectionString } = fixture);
 	await fixture.setup();
 	await seedDocTestPartners(db, owner, other);

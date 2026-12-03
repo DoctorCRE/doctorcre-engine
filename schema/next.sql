@@ -4815,6 +4815,7 @@ create table doc_link (
 		and (readiness_by_kind ->> 'mail') in ('ready', 'signed_out', 'plan_limited') is not false
 	),
 	backend text constraint doc_link_backend check (backend in ('claude', 'codex')),
+	protocol_version integer constraint doc_link_protocol_version check (protocol_version >= 0),
 	foreign key (owner_user_id, is_account_partner) references app_user (id, is_account_partner)
 );
 
@@ -4830,7 +4831,7 @@ create policy doc_link_credential on doc_link for select to engine using (
 );
 revoke all on doc_link from public, engine_reader;
 grant select, insert, delete on doc_link to engine;
-grant update (credential_hash, issued_at, last_seen_at, readiness, readiness_by_kind, backend) on doc_link to engine;
+grant update (credential_hash, issued_at, last_seen_at, readiness, readiness_by_kind, backend, protocol_version) on doc_link to engine;
 
 create table doc_model_choice (
 	owner_user_id uuid primary key,
@@ -11319,3 +11320,20 @@ begin
 			and proposal_partner_can_route(p, knowledge_partner()));
 	return null;
 end $$;
+
+-- Exact ontology pins. add-ontology.sql attaches the membership foreign key.
+create table if not exists doc_ontology_revision (
+	turn_id uuid not null references doc_turn on delete cascade,
+	release_key text not null,
+	kind text not null check (kind in ('concept', 'relationship', 'metric')),
+	key text not null,
+	version integer not null,
+	access_binding jsonb not null check (jsonb_typeof(access_binding) = 'array'),
+	primary key (turn_id, release_key, kind, key, version)
+);
+alter table doc_ontology_revision enable row level security;
+drop policy if exists doc_ontology_owner on doc_ontology_revision;
+create policy doc_ontology_owner on doc_ontology_revision to engine using (
+	exists (select from doc_turn t where t.id = turn_id and t.state = 'answered')
+);
+grant select, insert on doc_ontology_revision to engine;

@@ -2769,6 +2769,7 @@ const CHANGEABLE: Record<string, string[]> = {
 		"credential_hash",
 		"issued_at",
 		"last_seen_at",
+		"protocol_version",
 		"readiness",
 		"readiness_by_kind",
 	],
@@ -3217,18 +3218,18 @@ async function rolledBack(run: () => Promise<unknown>) {
 		await db.query("rollback");
 	}
 }
-// Each case runs in its own owner's transaction, rolled back.
+function assertRefusal(client: pg.Client, [statement, refusal]: Case) {
+	// PostgreSQL rolls back the implicit transaction on error. The final statement covers unexpected success.
+	return assert.rejects(
+		client.query(`${statement}\n; rollback`),
+		expected(refusal),
+	);
+}
+
 async function asOwner(cases: Case[]) {
 	const owner = await connect("none");
 	try {
-		for (const [sql, refusal] of cases) {
-			await owner.query("begin");
-			try {
-				await assert.rejects(owner.query(sql), expected(refusal));
-			} finally {
-				await owner.query("rollback");
-			}
-		}
+		for (const testCase of cases) await assertRefusal(owner, testCase);
 	} finally {
 		await owner.end();
 	}
@@ -4810,10 +4811,33 @@ test("a deal's people history lookup uses its own index", () =>
 		);
 	}));
 
+test("schema refusal cases roll back both rejected and unexpectedly accepted writes", async () => {
+	const client = await connect("none");
+	try {
+		await client.query("create temp table refusal_probe (value integer)");
+		await assertRefusal(client, [
+			"insert into refusal_probe values (1); select 1 / 0",
+			{ code: "22012", message: "division by zero" },
+		]);
+		await assert.rejects(
+			assertRefusal(client, [
+				"insert into refusal_probe values (2)",
+				"refusal_probe_check",
+			]),
+			{ code: "ERR_ASSERTION", message: /Missing expected rejection/ },
+		);
+		assert.deepEqual(
+			(await client.query("select * from refusal_probe")).rows,
+			[],
+		);
+	} finally {
+		await client.end();
+	}
+});
+
 for (const [rule, cases] of Object.entries(RULES))
 	test(rule, async () => {
-		for (const [sql, refusal] of cases)
-			await rolledBack(() => assert.rejects(db.query(sql), expected(refusal)));
+		for (const testCase of cases) await assertRefusal(db, testCase);
 	});
 
 for (const [rule, cases] of Object.entries(OWNER_RULES))
@@ -9575,8 +9599,7 @@ const INVOICE_REFUSALS: Case[] = [
 ];
 
 test("invoice evidence and guarded application obey rules 92 to 95", async () => {
-	for (const [sql, refusal] of INVOICE_REFUSALS)
-		await rolledBack(() => assert.rejects(db.query(sql), expected(refusal)));
+	for (const testCase of INVOICE_REFUSALS) await assertRefusal(db, testCase);
 });
 
 test("a trusted invoice closes its deal, dates one payment once, and a user undoes it", async () => {
