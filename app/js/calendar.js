@@ -72,8 +72,16 @@ const KINDS = [
 ];
 const typeLabel = entry => KINDS.find(kind => kind.type === entry.type).label;
 const entryTime = entry => entry.type === "meeting" ? entryWhen(entry, view.today) : "";
-const entryLabel = entry => entry.status === "proposed" ? `Proposed · ${entry.label}` : entry.label;
+const proposalLabel = entry => entry.status === "proposed" ? "Proposed" : "";
+const entryLabel = entry => [proposalLabel(entry), entry.label].filter(Boolean).join(" · ");
 const entryText = entry => [entryTime(entry), entryLabel(entry)].filter(Boolean).join(" ");
+
+function entryLabelHtml(entry) {
+  const proposal = proposalLabel(entry);
+  return (proposal ? `<span class="cal-proposal">${escapeHtml(proposal)}</span> · ` : "") + escapeHtml(entry.label);
+}
+
+const entryTextHtml = entry => [escapeHtml(entryTime(entry)), entryLabelHtml(entry)].filter(Boolean).join(" ");
 
 /** "Deal Example lease", the template's for-line as plain text. */
 function forText(entry) {
@@ -96,7 +104,7 @@ function chipHtml(entry, { withDeal, overflow, place, day = entry.day }) {
   const draggable = entry.step && view.state.view !== "day" ? ' draggable="true"' : "";
   return `<li${overflow ? ' data-overflow="true"' : ""}${place ? ` data-place="${place}"` : ""}><button class="cal-chip" type="button"${draggable} data-entry="${escapeHtml(entry.key)}" data-day="${escapeHtml(day)}" data-kind="${entry.type}" data-band="${near.band}" aria-label="${escapeHtml(text)}" title="${escapeHtml(entryText(entry))}">`
     + `<span class="cal-mark" data-kind="${entry.type}" aria-hidden="true"></span>`
-    + `<span class="cal-chip-label">${escapeHtml(entryText(entry))}</span>`
+    + `<span class="cal-chip-label">${entryTextHtml(entry)}</span>`
     + (withDeal && byline ? `<span class="cal-chip-deal">${escapeHtml(byline)}</span>` : "")
     + "</button></li>";
 }
@@ -281,7 +289,7 @@ function dayList(rows) {
     const whenHtml = entry.type === "meeting" ? `<time datetime="${escapeHtml(entry.at)}">${escapeHtml(when)}</time>` : escapeHtml(when);
     return `<li class="cal-day-entry" data-focus="${entry.key === view.focusEntry}" data-band="${near.band}">
       <small><span class="cal-pulse" data-pulse="${near.pulse}" aria-hidden="true"></span> ${[typeLabel(entry), owner].filter(Boolean).join(" · ")}</small>
-      <h3>${escapeHtml(entryLabel(entry))}</h3>
+      <h3>${entryLabelHtml(entry)}</h3>
       ${entry.why ? `<p>${escapeHtml(entry.why)}</p>` : ""}
       ${record ? `<p class="cal-entry-for">${record}</p>` : ""}
       ${when ? `<p class="cal-entry-when">${whenHtml}</p>` : ""}
@@ -300,7 +308,7 @@ function paintDayPanel(day) {
   paintStepActions(day, phase);
   if (day === UNDATED) {
     body.innerHTML = `<ul class="cal-undated" id="calUndatedList">${(view.result.undated || []).map(entry =>
-      `<li><b>${escapeHtml(entry.label)}</b> · ${forHtml(entry)} · Date unavailable</li>`).join("")}</ul>`;
+      `<li><b>${entryLabelHtml(entry)}</b> · ${forHtml(entry)} · Date unavailable</li>`).join("")}</ul>`;
     return;
   }
   const { late, rows } = dayRows(day);
@@ -325,7 +333,7 @@ function paintComingUp() {
   $("calComing").hidden = dates.length === 0;
   $("calAgenda").innerHTML = dates.map(date => {
     const items = view.byDay.get(date).map(entry => `<span class="cal-agenda-detail">
-      ${escapeHtml(entryText(entry))}<small>${escapeHtml([forText(entry), ownerNames(entry)].filter(Boolean).join(" · "))}</small>
+      ${entryTextHtml(entry)}<small>${escapeHtml([forText(entry), ownerNames(entry)].filter(Boolean).join(" · "))}</small>
     </span>`).join("");
     return `<li><button class="cal-agenda-item" type="button" data-day="${date}">
       <time datetime="${date}">${shortDay(date, view.today)}</time>

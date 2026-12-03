@@ -98,6 +98,7 @@
 .cal-chip:active { background: var(--surface-3); }
 .cal-chip:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
 .cal-chip-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cal-proposal { display: inline-block; padding-inline: var(--space-1); border-radius: var(--radius-1); background: var(--surface-1); color: var(--status-info-ink); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 .cal-grid[data-view="week"] .cal-chip-label { white-space: normal; overflow-wrap: break-word; }
 .cal-chip[data-band="overdue"] .cal-chip-label { color: var(--status-danger-ink); }
 .cal-chip-deal { flex: 0 1 40%; min-width: 0; overflow: hidden; color: var(--fg-muted); text-overflow: ellipsis; white-space: nowrap; }

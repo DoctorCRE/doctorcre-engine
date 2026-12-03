@@ -243,6 +243,8 @@ test("Calendar moves and adds exact open steps", async (t) => {
 
         for (const [index, critical] of criticalDates.entries()) {
           const dateChip = chip(critical.due_on, critical.kind);
+          if (critical.status === "proposed")
+            await expect(dateChip.getByText("Proposed", { exact: true })).toBeVisible();
           assert.equal(await dateChip.evaluate((node) => (node instanceof HTMLElement ? node.draggable : null)), false);
           await dateChip.click();
           const sheet = page.getByRole("dialog", { name: /Oct/ });
