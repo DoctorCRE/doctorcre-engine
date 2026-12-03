@@ -195,7 +195,7 @@ async function openHome(
     actor?: "joe" | "dell";
     reviewReads?: ReadonlyMap<string, unknown>;
     openDealCount?: number | null;
-    failedRead?: "weekly review" | "critical dates";
+    failedRead?: "deals board" | "critical dates";
     now?: string;
     timezone?: string;
     configure?: (page: Page) => Promise<void>;
@@ -257,19 +257,15 @@ async function openHome(
     }),
   );
   await page.route("**/api/engine/weekly-reviews?week_of=2026-11-23", (route) =>
-    route.fulfill(
-      right.failedRead === "weekly review"
-        ? { status: 503 }
-        : {
-            json: {
-              items: right.weeklyReview ?? reviewItems,
-              open_deals:
-                right.openDealCount === null
-                  ? { status: "unavailable" }
-                  : { count: right.openDealCount ?? 3, parked_count: 1, unit: "deals", revision: 2 },
-            },
-          },
-    ),
+    route.fulfill({
+      json: {
+        items: right.weeklyReview ?? reviewItems,
+        open_deals:
+          right.openDealCount === null
+            ? { status: "unavailable" }
+            : { count: right.openDealCount ?? 3, parked_count: 1, unit: "deals", revision: 2 },
+      },
+    }),
   );
   await page.route("**/api/engine/calendar/critical-dates", (route) =>
     route.fulfill(
@@ -281,6 +277,9 @@ async function openHome(
   await page.route("**/api/engine/leads/counts", (route) => route.fulfill({ json: leadCounts }));
   await page.route("**/mcp", async (route) => {
     const call = route.request().postDataJSON();
+    if (right.failedRead === "deals board" && call.params.name === "deal-room-board") {
+      return route.fulfill({ status: 503 });
+    }
     if (["lead-board", "quiet-follow-ups"].includes(call.params.name)) leadReads.push(call.params.name);
     await route.fulfill({
       json: {
@@ -1361,7 +1360,7 @@ test("At 1280x599 failed-read notices are readable beside expanded lists", async
     deal(index + 1, "Research", { attention: { reason: "A next step is late." } }),
   );
   for (const [failedRead, notice] of [
-    ["weekly review", "Deals unavailable."],
+    ["deals board", "Deals unavailable."],
     ["critical dates", "Coming up unavailable."],
   ] as const) {
     await t.test(notice, async (t) => {
