@@ -3110,6 +3110,27 @@ function restoreDetailFocus(root, focused) {
   target?.focus({ preventScroll: true });
 }
 
+function replaceActivityRead(current, fresh, focused) {
+  const nextNote = fresh.querySelector('#activityNote:enabled');
+  if (focused?.id !== 'activityNote' || !nextNote) {
+    current.replaceWith(fresh);
+    return fresh;
+  }
+
+  // Detaching the focused note would discard its native undo history.
+  const form = focused.form;
+  const nextForm = nextNote.form;
+  for (const child of [...form.parentElement.children]) {
+    if (child !== form) child.remove();
+  }
+  form.after(...[...nextForm.parentElement.children].filter(child => child !== nextForm));
+  current.querySelector('.activity-pane')?.remove();
+  const pane = fresh.querySelector('.activity-pane');
+  if (pane) current.append(pane);
+  current.toggleAttribute('data-open', fresh.hasAttribute('data-open'));
+  return current;
+}
+
 function refreshPanel({ changed = false, fresh = false } = {}) {
   const id = state.panelDeal;
   if (!id) return Promise.resolve(false);
@@ -3157,7 +3178,7 @@ async function readPanel(id) {
       $('panelTitle').textContent = dealTitle(detail.deal);
       renderWorkspaceFacts(detail);
       const template = document.createElement('div'); template.innerHTML = workspaceHtml(detail);
-      for (const fresh of template.querySelectorAll('[data-detail-read]')) {
+      for (let fresh of template.querySelectorAll('[data-detail-read]')) {
         const current = $('panelBody').querySelector(`[data-detail-read="${fresh.dataset.detailRead}"]`);
         if (!current) continue;
         if (fresh.dataset.detailRead === 'checklist') { checklistPanel?.update(detail); continue; }
@@ -3181,8 +3202,10 @@ async function readPanel(id) {
           const activityScroll = current.querySelector('.activity-list')?.scrollTop ?? null;
           const openTodos = new Set([...current.querySelectorAll('[data-todo] > details[open]')].map(n => n.parentElement.dataset.todo));
           if (fresh.dataset.detailRead === 'updates') disposeActivityAttribution();
-          if (fresh.dataset.detailRead === 'activity') disposeActivityPane();
-          current.replaceWith(fresh);
+          if (fresh.dataset.detailRead === 'activity') {
+            disposeActivityPane();
+            fresh = replaceActivityRead(current, fresh, focused);
+          } else current.replaceWith(fresh);
           if (fresh.dataset.detailRead === 'add-critical-date') enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
           if (fresh.dataset.detailRead === 'updates') mountPanelActivityAttribution();
           if (fresh.dataset.detailRead === 'activity') mountActivityPane(detail);
