@@ -418,7 +418,11 @@ test("Deals List refreshes each topic and coalesces notices during a board read"
 });
 
 test("an open deal refreshes phase, new steps and dates while keeping the selected tab and unsent input", async (t) => {
-  const { page, data, counts, notice } = await openDeals(t, `&deal=${dealId}`);
+  const { page, data, counts, notice } = await openDeals(t);
+  const research = page.locator('.kanban-column[data-column="research"]');
+  // An open deal would also refresh during the initial live handshake.
+  await expect.poll(() => counts.board).toBe(2);
+  await research.getByRole("button", { name, exact: true }).click();
   const notes = page.locator("#overviewNoteForm textarea");
   await notes.fill(draft);
   const activity = page.getByRole("tab", { name: "Activity" });
