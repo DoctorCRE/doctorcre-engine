@@ -3448,11 +3448,12 @@ async function meetingDashboard(t, calendar, time = NOW, items = []) {
   const { page, open, state } = await dashboard(t, 1440, 'light', 'UTC');
   state.items = items;
   await page.clock.install({ time });
+  const deal = { ...meetingDeal, next_step: 'Send the floor plan' };
   await page.route(request => request.pathname === '/mcp', route => {
     const { id, params } = route.request().postDataJSON();
     if (params.name !== 'deal-room-board') return route.fallback();
     return route.fulfill({ json: { jsonrpc: '2.0', id, result: { content: [{ type: 'text',
-      text: JSON.stringify({ actor: 'joe', deals: [meetingDeal] }),
+      text: JSON.stringify({ actor: 'joe', deals: [deal] }),
     }] } } });
   });
   await page.route('**/api/engine/home/today', route => calendar.unavailable
@@ -3462,7 +3463,7 @@ async function meetingDashboard(t, calendar, time = NOW, items = []) {
       meetings: { state: 'ready', observed_at: '2026-11-03T14:00:00Z', items: [], follow_up_reviews: [], ...calendar },
     } }));
   await open('/?mode=live');
-  return { page, meetings: page.getByRole('region', { name: "Today's Schedule", exact: true }) };
+  return { page, deal, meetings: page.getByRole('region', { name: "Today's Schedule", exact: true }) };
 }
 
 const inboxReview = (page, key) => page.getByRole('region', { name: 'Action Queue', exact: true }).locator(`[data-review="${key}"]`);
@@ -3584,23 +3585,31 @@ test('Home keeps a legacy invite separate from an outcome with the same title an
   assert.equal(await page.locator('[data-review]').count(), 1);
 });
 
-test('Home keeps the open meeting outcome and its focus when earlier meetings arrive', async t => {
+test('Home keeps the meeting deal picker focused when earlier meetings arrive and a deal step changes', async t => {
   const calendar = { items: [scheduledMeeting], follow_up_reviews: [meetingOutcome] };
-  const { page, meetings } = await meetingDashboard(t, calendar);
+  const { page, deal, meetings } = await meetingDashboard(t, calendar);
   const review = inboxReview(page, scheduledMeeting.key);
   await review.getByRole('button', { name: `Confirm ${scheduledMeeting.title}` }).press('Enter');
   const choice = review.getByRole('combobox', { name: 'Deal', exact: true });
-  await choice.selectOption(meetingDeal.id);
+  await choice.selectOption(deal.id);
   await choice.focus();
+  const focusedPicker = await choice.elementHandle();
+  const pickerOptions = node => Array.from(node.options, option => [option.value, option.text]);
+  const options = await choice.evaluate(pickerOptions);
   const earlier = Array.from({ length: 3 }, (_, index) => ({
     key: `000000000000000${index}`, title: `Earlier sample meeting ${index + 1}`,
     start: '2026-11-03T12:00:00Z', end: '2026-11-03T13:00:00Z',
   }));
   calendar.items = [...earlier, scheduledMeeting];
+  deal.next_step = 'Confirm the site visit';
   await page.clock.fastForward(60_000);
   await meetings.getByRole('heading', { name: "Today's Schedule 4" }).waitFor();
-  assert.equal(await choice.inputValue(), meetingDeal.id);
-  assert.equal(await choice.evaluate(node => node === document.activeElement), true);
+  assert.deepEqual(await choice.evaluate(pickerOptions), options);
+  assert.equal(await choice.inputValue(), deal.id);
+  assert.deepEqual(await focusedPicker.evaluate(node => ({
+    connected: node.isConnected,
+    focused: node === document.activeElement,
+  })), { connected: true, focused: true });
 });
 
 const movedMeeting = { ...scheduledMeeting, start: '2026-11-03T18:00:00Z', end: '2026-11-03T19:00:00Z' };
@@ -3780,11 +3789,13 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   const choose = review.getByRole('combobox', { name: 'Deal', exact: true });
   await choose.selectOption(deal.id);
   await choose.focus();
+  const focusedPicker = await choose.elementHandle();
   meetingError = true;
   await page.clock.fastForward(60_000);
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
   assert.equal(await choose.inputValue(), deal.id);
   assert.equal(await choose.evaluate(node => node === document.activeElement), true);
+  assert.equal(await focusedPicker.evaluate(node => node === document.activeElement), true);
   await review.getByRole('button', { name: 'It happened', exact: true }).click();
   await page.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();
   assert.equal(writes.length, 1);

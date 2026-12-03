@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
+import type { DealBoard } from "../../../../shared/deals.ts";
 import { object } from "./inbox";
 import { onDay } from "./today-lines.ts";
 
@@ -9,6 +10,7 @@ const text = (value: unknown): value is string => typeof value === "string" && v
 type MeetingSection = HomeTodayMeetings["meetings"];
 type Event = Record<string, unknown> & Pick<MeetingSection["items"][number], "title" | "start" | "end">;
 type OutcomeReview = Event & Pick<MeetingSection["follow_up_reviews"][number], "key">;
+type PickerDeal = Pick<DealBoard["deals"][number], "id" | "name" | "owner">;
 const availableStates: readonly string[] = ["ready", "empty", "partial"] satisfies Exclude<
   MeetingSection["state"],
   "unavailable"
@@ -51,15 +53,18 @@ export async function readMeetings(signal: AbortSignal) {
   const actor = text(answer.viewer) ? answer.viewer : null;
   const pending: OutcomeReview[] = actor ? meetingReviews(calendar) : [];
   const reviews = [...new Map(pending.map((review) => [review.key, review])).values()];
-  let deals: unknown[] | null = [];
+  let deals: PickerDeal[] | null = [];
   if (reviews.length) {
     const [{ createClient }, { scopedDeals }] = await Promise.all([
       sibling("./client.js"),
       sibling("./deal-review-model.js"),
     ]);
     deals = await createClient("live", { docContext: false })
-      .then(async (client: { getBoard(options: { workspace: "all"; signal: AbortSignal }): Promise<unknown> }) =>
-        scopedDeals(await client.getBoard({ workspace: "all", signal }), "team"),
+      .then(
+        async (client: { getBoard(options: { workspace: "all"; signal: AbortSignal }): Promise<unknown> }) =>
+          scopedDeals(await client.getBoard({ workspace: "all", signal }), "team")?.map(
+            ({ id, name, owner }: PickerDeal) => ({ id, name, owner }),
+          ) ?? null,
       )
       .catch(() => null);
   }
@@ -76,12 +81,15 @@ export function MeetingReview({
   data: MeetingRead | undefined;
   finish: (key: string, message: string) => void;
 }) {
+  const { key, title, start, end } = review;
+  const { actor, deals } = data ?? {};
+  // Updating the controller rebuilds its controls, even when the review displays the same data.
+  const nextView = useMemo(
+    () => ({ actor, deals, calendar: { follow_up_reviews: [{ key, title, start, end, state: "needs_review" }] } }),
+    [actor, deals, key, title, start, end],
+  );
   const host = useRef<HTMLDivElement>(null);
-  const view = useRef({
-    actor: data?.actor,
-    deals: data?.deals,
-    calendar: { follow_up_reviews: [{ ...review, state: "needs_review" }] },
-  });
+  const view = useRef(nextView);
   const controller = useRef<{ update: (view: unknown) => void; dispose: () => void }>(null);
   useEffect(() => {
     let live = true;
@@ -91,7 +99,7 @@ export function MeetingReview({
         document,
         host: host.current,
         engine: true,
-        onAnswer: (message: string) => finish(review.key, message),
+        onAnswer: (message: string) => finish(key, message),
       });
       controller.current?.update(view.current);
     });
@@ -99,15 +107,11 @@ export function MeetingReview({
       live = false;
       controller.current?.dispose();
     };
-  }, [finish, review.key]);
+  }, [finish, key]);
   useEffect(() => {
-    view.current = {
-      actor: data?.actor,
-      deals: data?.deals,
-      calendar: { follow_up_reviews: [{ ...review, state: "needs_review" }] },
-    };
-    controller.current?.update(view.current);
-  }, [review, data?.actor, data?.deals]);
+    view.current = nextView;
+    controller.current?.update(nextView);
+  }, [nextView]);
   return <div ref={host} />;
 }
 
