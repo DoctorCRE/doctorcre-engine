@@ -57,6 +57,24 @@ const filingItem = { engine_marks: true, suggestions: [{ id: 'sample-proposal' }
 const filingProposal = { proposal_id: 'sample-proposal', kind: 'possible_new_deal', evidence: 'Sample email' };
 const deal = { kind: 'deal', label: 'Choose deal' };
 const vendor = { kind: 'vendor', label: 'Choose vendor' };
+test('A next-step review uses partner party IDs and preserves the proposed default', async () => {
+  const joe = '00000000-0000-4000-8000-000000000001';
+  const dell = '00000000-0000-4000-8000-000000000002';
+  const partners = [
+    { slug: 'dell', owner_party_id: dell, label: 'Dell' },
+    { slug: 'joe', owner_party_id: joe, label: 'Joe' },
+    { slug: 'sample', owner_party_id: '00000000-0000-4000-8000-000000000003', label: 'Sample' },
+  ];
+  for (const [owner_party_id, expected] of [[dell, dell], [null, joe]]) {
+    const detail = await loadEngineReview(async () => ({
+      ...filingProposal, kind: 'next_step', owner_party_id,
+    }), filingItem, undefined, { actor: 'joe', read: async () => partners });
+    assert.deepEqual(detail.proposals[0].owner, {
+      defaultId: expected, options: [{ id: dell, label: 'Dell' }, { id: joe, label: 'Joe' }],
+    });
+  }
+});
+
 test('Home keeps the exact filing choices from the proposal detail', async () => {
   for (const choices of [[deal, vendor], [vendor], undefined]) {
     const detail = await loadEngineReview(async () => ({

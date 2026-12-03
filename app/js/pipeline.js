@@ -2427,6 +2427,27 @@ function closeSuggestionEdit(form, focus = true) {
   if (fresh.isConnected) readProposalAsks(state.panelDetail);
 }
 
+async function loadSuggestionOwners(select) {
+  const response = await fetchRead('/api/engine/deals/step-owners');
+  const rows = response.ok ? await response.json() : null;
+  if (!Array.isArray(rows) || !select.isConnected || !select.disabled) return;
+  const partners = ['joe', 'dell'].map(slug => rows.find(row => row?.slug === slug &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(row?.owner_party_id ?? '')));
+  if (partners.some(row => !row)) return;
+  const original = select.dataset.ownerSlug;
+  if (!partners.some(row => row.slug === original)) select.add(new Option('Suggested owner', '', true, true));
+  for (const { slug, owner_party_id } of partners) {
+    const selected = slug === original;
+    select.add(new Option(actorName(slug), owner_party_id, selected, selected));
+  }
+  select.disabled = false;
+  select.closest('[data-suggestion-owner]').hidden = false;
+}
+
+function suggestionOwnerEdit(select) {
+  return select?.value && !select.selectedOptions[0]?.defaultSelected ? select.value : undefined;
+}
+
 function setSuggestionEdit(form, editing, focus = true) {
   const fields = form?.querySelector('[data-suggestion-edit]');
   if (!fields) return;
@@ -2434,10 +2455,14 @@ function setSuggestionEdit(form, editing, focus = true) {
   fields.hidden = !editing;
   form.querySelector('[data-edit-suggestion]').hidden = editing;
   form.querySelector('[data-cancel-edit]').hidden = !editing;
-  if (editing) enhanceDealDate(form.elements.due_on, 'Due date');
-  else {
+  const owner = form.elements.owner_party_id;
+  if (editing) {
+    enhanceDealDate(form.elements.due_on, 'Due date');
+    if (owner.disabled) void loadSuggestionOwners(owner).catch(() => {});
+  } else {
     form.elements.what.value = form.elements.what.defaultValue;
     setDealDate(form.elements.due_on, form.elements.due_on.defaultValue);
+    owner.selectedIndex = [...owner.options].findIndex(option => option.defaultSelected);
   }
   if (focus) (editing ? form.elements.what : form.querySelector('[data-edit-suggestion]')).focus();
 }
@@ -2537,6 +2562,10 @@ function suggestionHtml(row, today, canDecide, showEmail, holder) {
       ${step ? `<div class="deal-next-step-fields" data-suggestion-edit hidden>
         <label>Next step<input name="what" value="${esc(row.what)}" maxlength="10000" data-detail-focus="step-${id}"></label>
         <label>Due date<input type="date" name="due_on" value="${esc(row.due_on)}" data-detail-focus="date-${id}"></label>
+        <div class="field" data-suggestion-owner hidden>
+          <label for="suggestion-owner-${id}">Owner</label>
+          <select id="suggestion-owner-${id}" name="owner_party_id" data-owner-slug="${esc(row.owner || state.selfActor)}" data-detail-focus="owner-${id}" disabled></select>
+        </div>
       </div>` : ''}
     </form>` : '';
   const emailBody = showEmail ? suggestionEmailSlot(redactEmailAddresses(row.evidence || email.summary || ''), row.proposal_id) : '';
@@ -2941,7 +2970,7 @@ function activityEmailHtml(detail, id) {
   // An opened email is already filed to this deal, so filing it again is never offered.
   const suggestions = detail.email_follow_ups.filter(row => row.email?.activity_id === id && row.kind !== 'file_to_deal')
     .map(row => suggestionHtml(row, today, detail.next_deal_saves, false)).join('')
-    .replace(/(id|aria-labelledby)="suggestion-/g, '$1="activity-suggestion-');
+    .replace(/(id|for|aria-labelledby)="suggestion-/g, '$1="activity-suggestion-');
   return `${suggestions ? `<ul class="deal-suggestions activity-suggestions">${suggestions}</ul>` : ''}<div data-activity-thread="${esc(id)}">${activityThreadHtml(activityThreads.get(threadKey(detail, id)))}</div>`;
 }
 function activityThreadHtml(thread) {
@@ -4480,6 +4509,8 @@ function wire() {
         return;
       }
       let edits;
+      const owner = suggestion.elements.owner_party_id;
+      const ownerEdit = suggestionOwnerEdit(owner);
       if (choice === 'accept' && form.has('what')) {
         const what = String(form.get('what')).trim();
         if (!what) {
@@ -4489,7 +4520,7 @@ function wire() {
         }
         const dueOn = resolvedDealDate(e.target.elements.due_on);
         if (dueOn === undefined) { e.target.elements.due_on.reportValidity(); return; }
-        edits = { what, due_on: dueOn };
+        edits = { what, due_on: dueOn, ...(ownerEdit && { owner_party_id: ownerEdit }) };
       }
       const result = await runFollowUp(`deal-email:${id}:${proposal}`, {
         verb:'decide-engine-deal-email',
@@ -4497,7 +4528,8 @@ function wire() {
         summary:'Deal suggestion',
       });
       if (result?.status === 'ok' && suggestion.isConnected && suggestion.elements.what?.value === form.get('what')
-          && suggestion.elements.due_on?.value === form.get('due_on')) closeSuggestionEdit(suggestion, false);
+          && suggestion.elements.due_on?.value === form.get('due_on')
+          && suggestionOwnerEdit(owner) === ownerEdit) closeSuggestionEdit(suggestion, false);
       return;
     }
     if (e.target.id === 'detailAddDateForm') {
