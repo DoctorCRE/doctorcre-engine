@@ -2363,6 +2363,54 @@ test("Doc refuses a foreign turn and a proposal for a record that is gone", asyn
 	assert.equal((await client()(path, 409, args)).error, "target_changed");
 });
 
+const firstInsertGate = 981;
+const firstInsertLock = 982;
+const retryInsertGate = 983;
+
+async function mergeAcrossConfirmationRetry(
+	gate: pg.Client,
+	merge: () => Promise<unknown>,
+) {
+	let settled: Promise<unknown> | undefined;
+	try {
+		const first = await waitForBlockedTransaction(gate, undefined, "advisory");
+		const mergeReady = db.query("select pg_advisory_xact_lock($1)", [
+			firstInsertLock,
+		]);
+		settled = Promise.allSettled([mergeReady]);
+		const mergePid = await waitForBlockedTransaction(gate, first, "advisory");
+		await gate.query("select pg_advisory_unlock($1)", [firstInsertGate]);
+		await mergeReady;
+		const deadline = AbortSignal.timeout(5_000);
+		while (!deadline.aborted) {
+			const {
+				rows: [retry],
+			} = await gate.query<{ pid: number; inserting: boolean }>(
+				`select pid, pg_backend_pid() = any(pg_blocking_pids(pid)) as inserting
+				from pg_stat_activity
+				where application_name = 'doc merge retry' and wait_event_type = 'Lock'
+				and pg_blocking_pids(pid) && array[pg_backend_pid(), $1::integer]`,
+				[mergePid],
+			);
+			if (!retry) continue;
+			// An unguarded retry holds the target. Let the merge wait on it before the insert takes the owner lock.
+			await Promise.all([
+				merge(),
+				retry.inserting
+					? waitForBlockedTransaction(gate, retry.pid).then(() =>
+							gate.query("select pg_advisory_unlock($1)", [retryInsertGate]),
+						)
+					: Promise.resolve(),
+			]);
+			return;
+		}
+		assert.fail("Expected the retry to wait before the merge finished");
+	} finally {
+		await gate.query("select pg_advisory_unlock_all()");
+		await settled;
+	}
+}
+
 async function mergeDuringConfirmation({
 	target,
 	survivor,
@@ -2370,7 +2418,7 @@ async function mergeDuringConfirmation({
 }: {
 	target: Awaited<ReturnType<typeof exampleLead>>;
 	survivor: string;
-	victim?: "doc" | "merge";
+	victim?: "doc" | "doc-retry" | "merge";
 }) {
 	const { path, conversation_id } = await answeredProposal(
 		{
@@ -2380,14 +2428,16 @@ async function mergeDuringConfirmation({
 		victim === "merge" ? other : owner,
 	);
 	const { id } = target.ref;
+	const docVictim = victim === "doc" || victim === "doc-retry";
 	const writer = new URL(connectionString);
 	writer.searchParams.set(
 		"options",
-		`-c statement_timeout=15s -c deadlock_timeout=${victim === "doc" ? "1ms" : "1min"}`,
+		`-c statement_timeout=15s -c deadlock_timeout=${docVictim ? "1ms" : "1min"}`,
 	);
 	const merge = () => db.query("select merge_party($1, $2)", [id, survivor]);
-	const gate =
-		victim === "doc" ? new pg.Client({ connectionString }) : undefined;
+	const gate = docVictim ? new pg.Client({ connectionString }) : undefined;
+	if (victim === "doc-retry")
+		writer.searchParams.set("application_name", "doc merge retry");
 	const idempotency_key = randomUUID();
 	const send = client(victim === "merge" ? "dell" : "joe", writer.href);
 	const args = {
@@ -2396,14 +2446,28 @@ async function mergeDuringConfirmation({
 	};
 	let settled: Promise<unknown> | undefined;
 	await gate?.connect();
-	await db.query("begin");
 	try {
-		await db.query(`set local engine.job = 'old_system'; set local statement_timeout = '15s';
+		if (victim === "doc-retry")
+			await gate?.query(`create function next.gate_doc_merge_retry() returns trigger
+			language plpgsql as $$
+			begin
+				if pg_try_advisory_xact_lock(${firstInsertGate}) then
+					perform pg_advisory_xact_lock(${retryInsertGate});
+				else
+					perform pg_advisory_xact_lock(${firstInsertLock});
+					perform pg_advisory_xact_lock(${firstInsertGate});
+				end if;
+				return new;
+			end $$;
+			create trigger gate_doc_merge_retry before insert on next.next_step
+			for each row execute function next.gate_doc_merge_retry();
+			select pg_advisory_lock(${firstInsertGate}), pg_advisory_lock(${retryInsertGate})`);
+		await db.query(`begin; set local engine.job = 'old_system'; set local statement_timeout = '15s';
 			set local deadlock_timeout = '${victim === "merge" ? "1ms" : "1min"}'`);
 		await db.query("select id from party where id = $1 for update", [
 			victim ? survivor : id,
 		]);
-		if (gate) {
+		if (gate && victim === "doc") {
 			await gate.query("begin");
 			await gate.query(
 				"select from next.party_role where party_id = $1 and role = 'lead' for update",
@@ -2412,7 +2476,9 @@ async function mergeDuringConfirmation({
 		}
 		const confirmed = send(path, victim === "merge" ? 200 : [409, 503], args);
 		settled = Promise.allSettled([confirmed]);
-		if (gate) {
+		if (gate && victim === "doc-retry") {
+			await mergeAcrossConfirmationRetry(gate, merge);
+		} else if (gate) {
 			const docPid = await waitForBlockedTransaction(gate);
 			await Promise.all([
 				merge(),
@@ -2441,6 +2507,9 @@ async function mergeDuringConfirmation({
 		throw error;
 	} finally {
 		await gate?.end();
+		if (victim === "doc-retry")
+			await db.query(`drop trigger if exists gate_doc_merge_retry on next_step;
+				drop function if exists gate_doc_merge_retry()`);
 	}
 }
 
@@ -2486,6 +2555,16 @@ test("Doc retries when it closes the deadlock cycle and only its detector can fi
 		target,
 		survivor: owner,
 		victim: "doc",
+	});
+	await assertMergePreemptedConfirmation(outcome, [target.ref.id, owner]);
+});
+
+test("Doc lets the merge finish before retrying a deadlocked confirmation", async () => {
+	const target = await exampleLead("Example Overlapping Merge", "person");
+	const outcome = await mergeDuringConfirmation({
+		target,
+		survivor: owner,
+		victim: "doc-retry",
 	});
 	await assertMergePreemptedConfirmation(outcome, [target.ref.id, owner]);
 });
