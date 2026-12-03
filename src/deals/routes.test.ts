@@ -4,6 +4,13 @@ import { mock, type TestContext, test } from "node:test";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
 import { withSnapshot } from "../../scripts/test-database.ts";
+import {
+	DEAL_BOARD_VERSION,
+	DEAL_ITEMS_VERSION,
+	DEAL_TIMELINE_VERSION,
+	type DealBoard,
+	type LegacyDealTimeline,
+} from "../../shared/deals.ts";
 import { PARTNERS } from "../clients/read.ts";
 import type { DB } from "../database.d.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -200,11 +207,15 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 							/^db;dur=\d/,
 						);
 						const workspace = new URLSearchParams(query).get("workspace");
-						const board = await json(response);
+						const board: unknown = await response.json();
+						assert.partialDeepStrictEqual(board, {
+							schema_version: DEAL_BOARD_VERSION,
+							actor: "routes-agent",
+						} satisfies Pick<DealBoard, "schema_version" | "actor">);
 						if (!query)
-							assert.ok(
-								board.deals.some((d: { id: string }) => d.id === rows.deal),
-							);
+							assert.partialDeepStrictEqual(board, {
+								deals: [{ id: rows.deal }],
+							});
 						assert.deepEqual(
 							board,
 							plain(
@@ -228,7 +239,16 @@ test("the deals routes answer from one snapshot and refuse like the old system",
 						response.headers.get("Server-Timing") ?? "",
 						/^db;dur=\d/,
 					);
-					assert.deepEqual(await response.json(), plain(detail));
+					const timeline: unknown = await response.json();
+					assert.partialDeepStrictEqual(timeline, {
+						deal_id: rows.deal,
+						schema_version: DEAL_TIMELINE_VERSION,
+						item_schema_version: DEAL_ITEMS_VERSION,
+					} satisfies Pick<
+						LegacyDealTimeline,
+						"deal_id" | "schema_version" | "item_schema_version"
+					>);
+					assert.deepEqual(timeline, plain(detail));
 					const slashed = await get(
 						`/deals/${encodeURIComponent("Example Route/Slash Deal")}`,
 					);

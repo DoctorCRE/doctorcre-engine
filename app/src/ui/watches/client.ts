@@ -1,3 +1,4 @@
+import type { DealWatchRead } from "../../../../shared/watches.ts";
 import { parseWatch, type Subject, type Watch } from "./model.ts";
 
 type Transport = (verb: string, args: object, options: { signal: AbortSignal; timeoutMs: number }) => Promise<unknown>;
@@ -73,6 +74,12 @@ export function createEngineWatchClient(request: typeof fetch, deadline?: Deadli
         if (command) {
           const { rows_changed: _rowsChanged, ...watchPayload } = payload;
           return { kind: "payload", payload: watchPayload };
+        }
+        if (object(payload.health)) {
+          const pending: keyof NonNullable<DealWatchRead["health"]> = "pending_count";
+          const count = payload.health[pending];
+          if (typeof count !== "number" || !Number.isInteger(count) || count < 0 || count > 1001)
+            return { kind: "failure" };
         }
         return { kind: "payload", payload: { ...payload, ok: true, schema_version: "subject-watch.v2" } };
       },

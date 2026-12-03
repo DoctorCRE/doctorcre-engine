@@ -122,6 +122,51 @@ test('retiring an outcome list clears its controls and ignores late reads and de
   dom.window.close();
 });
 
+test('the deal call review keeps a successful call when another deal returns an unknown proposal state', async () => {
+  const server = await fixtureServer(), browser = await chromium.launch(), page = await browser.newPage();
+  try {
+    await callDocument(page, server.origin);
+    await page.evaluate(async () => {
+      const { mountEngineCallReview } = await import('/js/ui-call.generated.js');
+      const node = document.createElement('section');
+      document.body.replaceChildren(node);
+      window.guide = mountEngineCallReview(node, {
+        dealIds: ['deal-a', 'deal-b'],
+        activityId: 'call-a',
+        client: {
+          readDealCallOutcomes: async dealId => ({
+            deal_id: dealId,
+            deal_name: dealId === 'deal-a' ? 'Example valid deal' : 'Example invalid deal',
+            calls: [
+              { activity_id: 'other-call', call_date: '2026-10-25', proposals: [] },
+              {
+                activity_id: 'call-a',
+                call_date: '2026-10-26',
+                proposals: [{
+                  proposal_id: 'proposal-1',
+                  kind: 'next_step',
+                  status: dealId === 'deal-a' ? 'pending' : 'unexpected',
+                  what: 'Review the example plan',
+                  accept_blocked: 'open_step_exists',
+                }],
+              },
+            ],
+          }),
+        },
+        dateLabel: value => value,
+        phaseLabel: value => value,
+      });
+      await window.guide.refresh();
+    });
+    const review = page.getByRole('region', { name: 'Review recorded calls' });
+    await review.getByRole('alert').filter({ hasText: 'Could not load all of the call review' }).waitFor();
+    assert.equal(await review.getByRole('heading', { name: 'Example valid deal · 2026-10-26' }).count(), 1);
+    assert.equal(await review.getByText('2026-10-25', { exact: true }).count(), 0);
+    assert.equal(await review.getByRole('button', { name: 'Accept', exact: true }).isEnabled(), false);
+    assert.equal(await review.getByRole('button', { name: 'Dismiss', exact: true }).isEnabled(), true);
+  } finally { await closeCallFixture(page, browser, server); }
+});
+
 test('the call guide orders deals, preserves the outstanding item and acknowledges only after review', async () => {
   const server = await fixtureServer(), browser = await chromium.launch({ headless: true });
   const page = await browser.newPage();

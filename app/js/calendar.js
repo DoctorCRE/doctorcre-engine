@@ -12,6 +12,8 @@ import {
   ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, shortDay, stepAnchor, timelineBlocks, UNDATED, visibleRange,
 } from "./calendar-model.js";
 
+const calendarUi = () => import("./ui-calendar-side-panel.generated.js");
+
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
   "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -386,7 +388,7 @@ function showList() {
   mountingList = (async () => {
     const session = privateSession();
     const [identity, { mountCalendarList }] = await Promise.all([
-      session?.verify(), import("./ui-calendar-side-panel.generated.js"),
+      session?.verify(), calendarUi(),
     ]);
     if (view.state.view !== "list") return;
     if (!identity || session.revoked) throw new Error("Calendar List unavailable");
@@ -960,6 +962,21 @@ async function load() {
   return result.status === "ready" && !meetingsFailed;
 }
 
+function liveCalendarClient() {
+  const live = createLiveClient();
+  return {
+    ...live,
+    async getCalendarItems() {
+      const [payload, { parseCalendarDates }] = await Promise.all([live.getCalendarItems(), calendarUi()]);
+      return parseCalendarDates(payload);
+    },
+    async getCalendarMeetings(range) {
+      const [payload, { parseCalendarMeetings }] = await Promise.all([live.getCalendarMeetings(range), calendarUi()]);
+      return parseCalendarMeetings(payload);
+    },
+  };
+}
+
 async function boot() {
   const resolved = resolveDealroomBoot(globalThis.location || { hostname: "", search: "" });
   mountPrefs();
@@ -969,7 +986,7 @@ async function boot() {
   if (view.state.view !== "list") history.replaceState({ calendar: true }, "", calendarHref(view.state));
   wire();
   render();
-  client = resolved.mode === "live" ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
+  client = resolved.mode === "live" ? liveCalendarClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountNotificationBadge(client);
   mountAutoRefresh({
     document, window: globalThis.window, refresh: refreshCalendar,

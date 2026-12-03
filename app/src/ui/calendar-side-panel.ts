@@ -1,11 +1,19 @@
 import * as z from "zod";
+import type {
+  CalendarCriticalDates,
+  CalendarList,
+  CalendarListScope,
+  CalendarListScopeChanged,
+  CalendarMeetings,
+} from "../../../shared/calendar.ts";
 import { createPageBudget } from "../../js/read-budget.mjs";
 import { pageScroller, TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { mountRecordPanel, type PanelRead, type PanelSelection } from "./record-panel.ts";
 
+type CalendarListRow = CalendarList["items"][number];
 const path = "/api/engine/calendar/list";
-const owners = z.enum(["both", "joe", "dell"]);
-const groups = z.enum(["time", "deal"]);
+const owners = z.enum(["both", "joe", "dell"]) satisfies z.ZodType<CalendarListScope["owner"]>;
+const groups = z.enum(["time", "deal"]) satisfies z.ZodType<CalendarListScope["group"]>;
 const recordKinds = z.enum(["deal", "lead", "client", "vendor"]);
 const sourceKinds = z.enum(["next_step", "critical_date"]);
 const rowSchema = z.object({
@@ -27,20 +35,38 @@ const rowSchema = z.object({
     .string()
     .regex(/^\/(?:deals|leads|clients|vendors|relationships)\?[^\s\\]*$/u)
     .nullable(),
-});
+}) satisfies z.ZodType<CalendarListRow>;
 const pageSchema = z.object({
   schema_version: z.literal("calendar-list.v1"),
   as_of: z.iso.date(),
   items: z.array(rowSchema),
   next_cursor: z.string().min(1).nullable(),
-});
-const changedScope = z.object({ reason: z.literal("cursor_scope_changed") });
+}) satisfies z.ZodType<CalendarList>;
+const changedScope = z.object({
+  reason: z.literal("cursor_scope_changed"),
+}) satisfies z.ZodType<CalendarListScopeChanged>;
+
+const datesSchema = z.looseObject({
+  schema_version: z.literal("calendar-critical-dates.v1" satisfies CalendarCriticalDates["schema_version"]),
+  critical_dates: z.array(z.unknown()),
+  next_steps: z.array(z.unknown()).optional(),
+} satisfies Record<keyof Pick<CalendarCriticalDates, "schema_version" | "critical_dates" | "next_steps">, z.ZodType>);
+const meetingsSchema = z.looseObject({
+  schema_version: z.literal("calendar-meetings.v1" satisfies CalendarMeetings["schema_version"]),
+  meetings: z.array(z.unknown()),
+} satisfies Record<keyof Pick<CalendarMeetings, "schema_version" | "meetings">, z.ZodType>);
+
+export function parseCalendarDates(payload: unknown) {
+  return datesSchema.parse(payload);
+}
+
+export function parseCalendarMeetings(payload: unknown) {
+  return meetingsSchema.parse(payload);
+}
 const unavailable = { kind: "unavailable" } as const;
 const scopeChanged = { kind: "scope_changed" } as const;
 const ownerLabels = { joe: "Joe", dell: "Dell" };
 
-type Row = z.infer<typeof rowSchema>;
-type Scope = { owner: z.infer<typeof owners>; group: z.infer<typeof groups> };
 type Options = {
   partner: string;
   request(path: string, init: RequestInit): Promise<Response>;
@@ -49,7 +75,7 @@ type Options = {
   formatDay(day: string | null): string | null;
 };
 
-function selectionFor(row: Row): PanelSelection | null {
+function selectionFor(row: CalendarListRow): PanelSelection | null {
   const kind = recordKinds.safeParse(row.record_kind);
   if (
     !kind.success ||
@@ -66,7 +92,7 @@ function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string) {
   return node;
 }
 
-function context(row: Row, formatDay: Options["formatDay"]) {
+function context(row: CalendarListRow, formatDay: Options["formatDay"]) {
   const owner = row.owner === "joe" || row.owner === "dell" ? ownerLabels[row.owner] : (row.owner ?? "Unassigned");
   return [
     row.source_kind === "next_step" ? "Next step" : "Critical date",
@@ -101,17 +127,21 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
   const listeners = { signal: lifetime.signal };
   const rows = new Map<string, HTMLLIElement>();
   const sections = new Map<string, HTMLUListElement>();
-  let scope: Scope = { owner: "both", group: "time" };
+  let scope: CalendarListScope = { owner: "both", group: "time" };
   let cursor: string | null = null;
   let pending: { controller: AbortController; result: Promise<boolean> } | null = null;
   let restoring: Promise<void> | null = null;
 
-  async function readPage(scope: Scope, tail: Record<string, string>, signal: AbortSignal) {
+  async function readPage(scope: CalendarListScope, tail: Record<string, string>, signal: AbortSignal) {
     const response = await request(`${path}?${new URLSearchParams({ ...scope, ...tail })}`, { signal });
     if (response.status === 404) return unavailable;
-    if (response.status === 409 && changedScope.safeParse(await response.json()).success) return scopeChanged;
+    if (response.status === 409) {
+      const conflict: unknown = await response.json();
+      if (changedScope.safeParse(conflict).success) return scopeChanged;
+    }
     if (!response.ok) throw Error("Calendar List could not load");
-    return { kind: "ready", ...pageSchema.parse(await response.json()) } as const;
+    const payload: unknown = await response.json();
+    return { kind: "ready", ...pageSchema.parse(payload) } as const;
   }
 
   function clearRows() {
@@ -122,7 +152,7 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
     list.scrollTop = 0;
   }
 
-  function appendRow(row: Row) {
+  function appendRow(row: CalendarListRow) {
     if (rows.has(row.beside_source)) return;
     let section = sections.get(row.group_key);
     if (!section) {

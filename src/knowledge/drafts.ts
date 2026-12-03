@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { KnowledgeRevisionKey } from "../../shared/knowledge.ts";
 import { Refusal, refuse } from "../answer.ts";
 import { isCalendarDate } from "../calendar-date.ts";
 import { sqlState } from "../failure.ts";
@@ -184,7 +185,7 @@ async function writeDraft(
 			select ${item_id}::uuid, ${version}, target_id
 			from unnest(${draft.supersedes_item_ids}::uuid[]) as target_id
 		`.execute(tx);
-	return { item_id, version };
+	return { item_id, version } satisfies KnowledgeRevisionKey;
 }
 
 export async function createSharedKnowledgeDraft(

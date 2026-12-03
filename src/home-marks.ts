@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import pg from "pg";
+import type { HomeMarkReceipt } from "../shared/home.ts";
 import { recordActivity } from "./activity/next-record.ts";
 import { Refusal, refuse } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
@@ -300,7 +301,7 @@ async function saveMark(tx: Transaction<DB>, request: MarkRequest) {
 					);
 				throw error;
 			});
-		return { ok: true, item_id };
+		return { ok: true, item_id } satisfies HomeMarkReceipt;
 	}
 
 	if (change.kind === "completion") {

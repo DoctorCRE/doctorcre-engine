@@ -1,5 +1,12 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	NationalAccountAddReceipt,
+	NationalAccountAddRequest,
+	NationalAccountOwner,
+	NationalAccountOwnerReceipt,
+	NationalAccountOwnerRequest,
+} from "../../shared/deals.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "../answer.ts";
 import type { JsonObject } from "../database.d.ts";
 import type { DB } from "../next-database.d.ts";
@@ -18,7 +25,7 @@ import { SaveRefusal } from "../save.ts";
 import { latestChange } from "../seen-change.ts";
 import { currentAccountLocations } from "./national-market.ts";
 
-const isAccountOwner = (value: unknown): value is "joe" | "dell" =>
+const isAccountOwner = (value: unknown): value is NationalAccountOwner =>
 	value === "joe" || value === "dell";
 
 const NEW_ACCOUNT = {
@@ -37,7 +44,9 @@ const CHANGE_OWNER = {
 
 const today = sql<string>`(now() at time zone 'America/Chicago')::date`;
 
-function parseNewAccount(body: JsonObject) {
+function parseNewAccount(
+	body: JsonObject,
+): NationalAccountAddRequest | Refusal {
 	const request = fit(body, NEW_ACCOUNT, ["idempotency_key", "name", "owner"]);
 	if (request instanceof Refusal) return request;
 	if (request.company_id && request.force_new !== undefined)
@@ -47,7 +56,10 @@ function parseNewAccount(body: JsonObject) {
 	return { ...request, name: request.name.trim() };
 }
 
-function parseOwner(account_client_id: string, body: JsonObject) {
+function parseOwner(
+	account_client_id: string,
+	body: JsonObject,
+): (NationalAccountOwnerRequest & { account_client_id: string }) | Refusal {
 	if (!isUuid(account_client_id)) return new Refusal(404, "not_found");
 	const request = fit(body, CHANGE_OWNER, [
 		"idempotency_key",
@@ -126,7 +138,7 @@ async function addAccount(
 		returning account_id as account_client_id`.execute(tx);
 	if (!added)
 		throw new SaveRefusal(new Refusal(409, "already_national_account"));
-	return { ...added, name, owner };
+	return { ...added, name, owner } satisfies NationalAccountAddReceipt;
 }
 
 async function changeOwner(
@@ -136,7 +148,7 @@ async function changeOwner(
 		owner,
 		base_version,
 	}: Exclude<ReturnType<typeof parseOwner>, Refusal>,
-) {
+): Promise<NationalAccountOwnerReceipt> {
 	await sql`select pg_advisory_xact_lock(hashtextextended('national account owner:' || ${account_client_id}::uuid::text, 0))`.execute(
 		tx,
 	);

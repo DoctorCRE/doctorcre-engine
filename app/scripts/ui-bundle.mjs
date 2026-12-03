@@ -8,11 +8,14 @@ import { fileURLToPath } from "node:url";
 // bytes compiles committed bytes; React itself resolves from the lockfile's
 // install in this checkout.
 export const UI_SOURCE = "src/ui";
+export const SHARED_SOURCE = "../shared";
+export const isSharedSource = path => path.startsWith(`${SHARED_SOURCE}/`) && path.endsWith('.ts');
 const UI_ENTRY = `${UI_SOURCE}/index.tsx`;
 const INSTALL = fileURLToPath(new URL("../", import.meta.url));
 
 export const FORM_ENTRY = `${UI_SOURCE}/deal-room-forms.tsx`;
 export const UI_ENTRIES = {
+  'ui-record-contracts': 'record-contracts',
   'ui-lead-reachability': 'lead-reachability',
   'ui-tour-coordinate-review': 'tour-coordinate-review',
   'ui-tour-navigation': 'tour-navigation',
@@ -140,8 +143,6 @@ async function buildUi(readSource, options) {
         const { code } = await transform(await readFile(path, "utf8"), { define: { require: "undefined" } });
         return { contents: code, loader: "js" };
       });
-      // Island imports are relative and extensionless; each must name an
-      // admitted .tsx or .ts file under src/ui/, or the shared read budget.
       builder.onResolve({ filter: /^\.|^src\/ui\// }, async (args) => {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
         const base = args.kind === "entry-point" ? posix.normalize(args.path)
@@ -151,11 +152,11 @@ async function buildUi(readSource, options) {
           if (contents !== null) return { path: base, namespace: 'ui-source', pluginData: contents };
         }
         for (const path of [base, `${base}.tsx`, `${base}.ts`]) {
-          if (!path.startsWith(`${UI_SOURCE}/`) || !/\.tsx?$/.test(path)) continue;
+          if (!isSharedSource(path) && !(path.startsWith(`${UI_SOURCE}/`) && /\.tsx?$/.test(path))) continue;
           const contents = await read(path);
           if (contents !== null) return { path, namespace: "ui-source", pluginData: contents };
         }
-        throw new Error(`UI import is not an admitted ${UI_SOURCE} source: ${args.path}`);
+        throw new Error(`UI import is not an admitted source: ${args.path}`);
       });
       builder.onLoad({ filter: /.*/, namespace: "ui-source" }, (args) => ({
         contents: args.pluginData, loader: args.path.endsWith('.json') ? 'json' : args.path.endsWith(".tsx") ? "tsx" : "ts", resolveDir: INSTALL,

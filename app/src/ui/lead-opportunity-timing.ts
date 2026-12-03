@@ -1,20 +1,7 @@
-type SourceEvent = {
-  date: string;
-  date_type: "date";
-  date_basis: "enumeration" | "registry_update" | "publication";
-  source: "nppes" | "pecos";
-  record_key: string;
-  revision: string;
-  source_url: string;
-  published_on: string;
-  observed_at: string;
-  meaning: string;
-  uncertainty: string;
-};
-type Timing = { contract: "lead-opportunity-timing.v1"; record_added_at: string } & (
-  | { status: "unknown"; events: [] }
-  | { status: "supported"; events: [SourceEvent, ...SourceEvent[]] }
-);
+import type { LeadOpportunityEvent, LeadWorkspaceRow } from "../../../shared/leads.ts";
+
+type Timing = LeadWorkspaceRow["opportunity_timing"];
+
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 function day(v: unknown): v is string {
@@ -36,7 +23,7 @@ function instant(v: unknown): v is string {
     Number.isFinite(Date.parse(v))
   );
 }
-function event(v: unknown): v is SourceEvent {
+function event(v: unknown): v is LeadOpportunityEvent {
   return (
     object(v) &&
     day(v.date) &&
@@ -51,7 +38,7 @@ function event(v: unknown): v is SourceEvent {
 function timing(v: unknown): v is Timing {
   return (
     object(v) &&
-    v.contract === "lead-opportunity-timing.v1" &&
+    v.contract === ("lead-opportunity-timing.v1" satisfies Timing["contract"]) &&
     instant(v.record_added_at) &&
     Array.isArray(v.events) &&
     ((v.status === "unknown" && v.events.length === 0) ||

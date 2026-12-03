@@ -1,6 +1,7 @@
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import type { DocLinkCredential, DocLinkPresence } from "../shared/doc.ts";
 import { Refusal } from "./answer.ts";
 import { documentDisposition } from "./attachments.ts";
 import { docApprovalInstalled, docFileApproval } from "./doc-approval.ts";
@@ -134,13 +135,20 @@ export const docLinkRoutes = new Hono<DocLinkEnv>()
 	.onError(unavailable)
 	.get("/link", async (c) =>
 		c.json(
-			await manageLink(c, (tx, owner, liveChannel) =>
-				docLinkPresence(tx, owner, { liveChannel }),
+			await manageLink(
+				c,
+				(tx, owner, liveChannel): Promise<DocLinkPresence> =>
+					docLinkPresence(tx, owner, { liveChannel }),
 			),
 		),
 	)
 	.post("/link/choice", userStamp, saveLinkChoice)
-	.post("/link", async (c) => c.json(await manageLink(c, issueDocLink), 201))
+	.post("/link", async (c) =>
+		c.json(
+			(await manageLink(c, issueDocLink)) satisfies DocLinkCredential,
+			201,
+		),
+	)
 	.post("/link/revoke", async (c) => {
 		await manageLink(c, revokeDocLink);
 		return c.body(null, 204);

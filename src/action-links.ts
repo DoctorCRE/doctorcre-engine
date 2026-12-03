@@ -1,6 +1,7 @@
 import { Buffer } from "node:buffer";
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { ActionLinkTarget } from "../shared/action-links.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import {
 	type DocSkillEvent,
@@ -22,11 +23,6 @@ type ActionRef =
 	| { kind: "rd"; id: string; owner: "joe" | "dell" }
 	| { kind: "ld"; id: string }
 	| { kind: "ds"; id: string };
-
-type ActionTarget = {
-	kind: "reply_draft" | "lead" | "doc_skill";
-	path: string;
-};
 
 function parseRef(ref: string): ActionRef | null {
 	const encoded = /^al1_([A-Za-z0-9_-]{1,120})$/.exec(ref)?.[1];
@@ -54,7 +50,7 @@ async function replyTarget(
 	db: Transaction<DB>,
 	userId: string,
 	ref: Extract<ActionRef, { kind: "rd" }>,
-): Promise<ActionTarget | undefined> {
+): Promise<ActionLinkTarget | undefined> {
 	const {
 		rows: [draft],
 	} = await sql<{ id: string | null }>`
@@ -88,7 +84,7 @@ async function replyTarget(
 async function leadTarget(
 	db: Transaction<DB>,
 	id: string,
-): Promise<ActionTarget | undefined> {
+): Promise<ActionLinkTarget | undefined> {
 	const {
 		rows: [lead],
 	} = await sql<{ id: string }>`
@@ -109,7 +105,7 @@ async function docSkillLink(
 	db: Transaction<DB>,
 	userId: string,
 	id: string,
-): Promise<ActionTarget | undefined> {
+): Promise<ActionLinkTarget | undefined> {
 	const {
 		rows: [event],
 	} = await sql<DocSkillEvent>`

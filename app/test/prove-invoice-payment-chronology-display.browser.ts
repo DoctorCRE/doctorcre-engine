@@ -11,6 +11,7 @@ import { invoiceTrackerFixture } from "../js/invoice-tracker-fixture.js";
 import { validInvoiceTracker } from "../js/invoice-tracker-model.js";
 import { routeContract } from "../js/routes.js";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { uiAssets } from "../scripts/ui-bundle.mjs";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.mjs";
 import { assertProofDeadlineCleanup } from "./proof-browser-harness.mjs";
@@ -36,12 +37,21 @@ async function fixture(t: TestContext, mode = "pass") {
   for (const name of (await readdir(resolve(root, "js"))).filter((name) => /\.m?js$/.test(name))) {
     let body: string | Buffer = await readFile(resolve(root, "js", name));
     if (name === "invoice-tracker-model.js") {
-      if (mode === "failure") body = model.replace(" || row.received_on < row.commission_invoiced_on", "");
       if (mode === "foreign") body = 'import "https://foreign.invalid/asset.js";';
       if (mode === "module-cap") body = Array.from({ length: 20 }, (_, i) => `import "./extra-${i}.js";`).join("\n");
       if (mode === "byte-cap") body = " ".repeat(4 * 1024 * 1024 + 1);
     }
     if (mode !== "unavailable") assets.set("/js/" + name, { body, contentType: "text/javascript" });
+  }
+  if (mode === "failure") {
+    const broken = await uiAssets(async (path) => {
+      const source = await readFile(resolve(root, path), "utf8");
+      if (path !== "src/ui/record-contracts.ts") return source;
+      const changed = source.replace("received_on < commission_invoiced_on", "false");
+      assert.notEqual(changed, source);
+      return changed;
+    });
+    for (const [path, body] of broken) assets.set(`/${path}`, { body, contentType: "text/javascript" });
   }
   const identity = async (sha: string) => {
     const response = await worker.fetch(new Request("https://fixture.invalid/app-release"), {

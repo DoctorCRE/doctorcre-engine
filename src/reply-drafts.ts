@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import type { ReplyDraftReceipt } from "../shared/home.ts";
 import { answerNextRead, isoMillis, Refusal, refuse } from "./answer.ts";
 import {
 	type AttachmentEnv,
@@ -610,7 +611,7 @@ export const replyJobs = new Hono<AttachmentEnv>()
 					draft_id: id,
 					version: revision,
 					...(existing && { existing }),
-				};
+				} satisfies ReplyDraftReceipt;
 			},
 		);
 		if (!response.ok) return response;

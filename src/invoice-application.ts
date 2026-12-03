@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import type { Transaction } from "kysely";
 import pg from "pg";
+import type { InvoiceApplicationReceipt } from "../shared/invoices.ts";
 import { Refusal, refuse } from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
@@ -18,7 +19,7 @@ async function moveInvoice(
 	tx: Transaction<DB>,
 	invoiceId: string,
 	move: InvoiceMove,
-) {
+): Promise<InvoiceApplicationReceipt> {
 	const invoice = await tx
 		.updateTable("invoice_email")
 		.set(move)

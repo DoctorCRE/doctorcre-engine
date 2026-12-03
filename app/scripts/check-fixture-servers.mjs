@@ -1,5 +1,5 @@
 import { build } from 'esbuild';
-import { uiAssets } from './ui-bundle.mjs';
+import { SHARED_SOURCE, uiAssets } from './ui-bundle.mjs';
 import { parseSync, traverse } from '@babel/core';
 import { execFileSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
@@ -266,7 +266,9 @@ async function generatedLoads(source, filename, root) {
 }
 
 export async function checkFixtureServers(root = fileURLToPath(new URL('../', import.meta.url))) {
-  const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclude-standard', '-z'], { cwd: root, encoding: 'utf8' })
+  const git = args => execFileSync('git', args, { cwd: root, encoding: 'utf8' });
+  const scope = git(['rev-parse', '--show-prefix']).trimEnd() === 'app/' ? ['.', SHARED_SOURCE] : ['.'];
+  const files = git(['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', ...scope])
     .split('\0').filter(f => /\.[cm]?[jt]sx?$|\.json$/.test(f));
   const results = new Map(), sources = new Map(), loadResolutions = new Map();
   for (const file of new Set(files)) {

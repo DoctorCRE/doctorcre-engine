@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { ProposalDecisionReceipt } from "../shared/home.ts";
 import { filingReviewNeeded, filingScope } from "./activity/filing-evidence.ts";
 import { lockEmail } from "./activity/next-record.ts";
 import { answerNextRead, Refusal, refuse } from "./answer.ts";
@@ -778,7 +779,7 @@ export const proposalDecisions = new Hono<NextSaveEnv>().post(
 					...(accepts && p.kind === "next_step_done" && p.next_step_id
 						? await repeatSuccessor(tx, p.next_step_id)
 						: {}),
-				};
+				} satisfies ProposalDecisionReceipt;
 			},
 		),
 );

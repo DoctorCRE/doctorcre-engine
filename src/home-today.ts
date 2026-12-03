@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type { HomeToday } from "../shared/home.ts";
 import { answerNextRead, checkFields, Refusal, refuse } from "./answer.ts";
 import { type Meeting, meetingsFromSnapshot } from "./calendar/meetings.ts";
 import { readStoredAgenda } from "./calendar/next-agenda.ts";
@@ -294,7 +295,7 @@ export async function readHomeToday(
 		partners: clock.partners,
 		meetings,
 		reminders,
-	};
+	} satisfies HomeToday<typeof meetings, typeof reminders>;
 }
 
 export const homeToday = new Hono<

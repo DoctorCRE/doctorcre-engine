@@ -1,3 +1,4 @@
+import type { HomeCardGroup, HomeDashboardCard } from "../../../../shared/home.ts";
 import { proposalReviewHref } from "../../../js/routes.js";
 import { saveStepItemProgress } from "../step-item-progress.ts";
 import {
@@ -17,7 +18,7 @@ import {
 } from "./inbox";
 
 const dashboardTiles: readonly HomeTileName[] = ["reminders", "inbox", "waiting"];
-type DashboardCard = Record<string, unknown> & { card_id: string; item_id: string };
+type DashboardCard = Record<string, unknown> & HomeDashboardCard;
 const unavailable = "Reminders and Inbox unavailable.";
 
 function isDashboardCard(item: unknown): item is DashboardCard {
@@ -31,14 +32,11 @@ function isDashboardCard(item: unknown): item is DashboardCard {
 }
 
 function cards(group: unknown): DashboardCard[] {
-  if (
-    !object(group) ||
-    !Array.isArray(group.items) ||
-    group.count !== group.items.length ||
-    !group.items.every(isDashboardCard)
-  )
-    throw Error(unavailable);
-  return group.items;
+  const itemField: keyof HomeCardGroup<DashboardCard> = "items";
+  if (!object(group)) throw Error(unavailable);
+  const items = group[itemField];
+  if (!Array.isArray(items) || group.count !== items.length || !items.every(isDashboardCard)) throw Error(unavailable);
+  return items;
 }
 
 async function request(path: string, init: RequestInit): Promise<Response> {

@@ -1,28 +1,10 @@
 import { sql } from "kysely";
+import {
+	LEAD_TIMING_CONTRACT,
+	type LeadOpportunityEvent,
+	type LeadOpportunityTiming,
+} from "../../shared/leads.ts";
 import { isCalendarDate } from "../calendar-date.ts";
-
-type OpportunityEvent = {
-	date: string;
-	date_type: "date";
-	date_basis: "enumeration" | "registry_update" | "publication";
-	source: "nppes" | "pecos";
-	record_key: string;
-	revision: string;
-	source_url: string;
-	published_on: string;
-	observed_at: string;
-	meaning: string;
-	uncertainty: string;
-};
-
-// A lead's registry dates, as `jsonb` printed them. Unknown means no source
-// supports a date, never that the evidence was bad.
-export type OpportunityTiming = {
-	events: OpportunityEvent[];
-	status: "unknown" | "supported";
-	contract: "lead-opportunity-timing.v1";
-	record_added_at: string;
-};
 
 // Each registry record's newest revision, for the one live party holding its
 // NPI, from feeds that are available. The revision is picked before the NPI
@@ -49,9 +31,9 @@ export const timingEvents = sql<{ party_id: string; events: unknown }>`(
 	group by p.party_id)`;
 
 // Reads the board's lead as `w` and its `timingEvents` join as `timing`.
-export const opportunityTiming = sql`jsonb_build_object(
-	'contract', 'lead-opportunity-timing.v1', 'record_added_at', w.created_at,
-	'status', case when timing.events is null then 'unknown' else 'supported' end,
+export const opportunityTiming = sql<LeadOpportunityTiming>`jsonb_build_object(
+	'contract', ${sql.lit(LEAD_TIMING_CONTRACT)}, ${sql.lit("record_added_at" satisfies keyof LeadOpportunityTiming)}, w.created_at,
+	${sql.lit("status" satisfies keyof LeadOpportunityTiming)}, case when timing.events is null then 'unknown' else 'supported' end,
 	'events', coalesce(timing.events, '[]'))`;
 
 const INSTANT =
@@ -77,7 +59,7 @@ function isInstant(value: string) {
 
 const isFilled = (value: string) => value.trim().length > 0;
 
-const isEvent = (event: OpportunityEvent) =>
+const isEvent = (event: LeadOpportunityEvent) =>
 	isCalendarDate(event.date) &&
 	isCalendarDate(event.published_on) &&
 	isInstant(event.observed_at) &&
@@ -87,5 +69,5 @@ const isEvent = (event: OpportunityEvent) =>
 
 // The SQL fixes every other field, so only stored values can fail the old
 // check, and one failure refused the whole board.
-export const isServable = (timing: OpportunityTiming) =>
+export const isServable = (timing: LeadOpportunityTiming) =>
 	isInstant(timing.record_added_at) && timing.events.every(isEvent);

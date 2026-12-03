@@ -5,6 +5,7 @@ import {
 	type Transaction,
 } from "kysely";
 import { z } from "zod";
+import { DOC_CHILD_JOB_STATES, type DocChildJob } from "../shared/doc.ts";
 import { Refusal } from "./answer.ts";
 import type {
 	childAnswer,
@@ -33,6 +34,7 @@ const clarification = z.object({
 	question: z.string(),
 	answer: z.string().optional(),
 });
+const childState = z.enum(DOC_CHILD_JOB_STATES);
 const notFound = () => new SaveRefusal(new Refusal(404, "not_found"));
 const conflict = () => new SaveRefusal(new Refusal(409, "version_conflict"));
 const keyReuse = () => new SaveRefusal(new Refusal(409, "key_reuse"));
@@ -43,7 +45,7 @@ const eligibleLead = sql<boolean>`exists (
 	select from party_role r where r.party_id = doc_child_job.lead_id and ${searchableLead}
 )`;
 
-function view(job: Job) {
+function view(job: Job): DocChildJob {
 	const exchange = clarification.safeParse(job.clarification).data;
 	return {
 		id: job.id,
@@ -52,7 +54,7 @@ function view(job: Job) {
 		lead_id: job.lead_id,
 		queue_position: job.queue_position,
 		prompt: job.prompt,
-		state: job.state,
+		state: childState.parse(job.state),
 		retry_of: job.retry_of,
 		question:
 			job.state === "needs_answer" && job.claim_id && exchange

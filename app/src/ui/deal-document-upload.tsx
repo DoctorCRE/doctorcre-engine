@@ -1,5 +1,6 @@
 import { createRef, type FormEvent, type RefObject, useId, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import type { FiledDocumentReceipt } from "../../../shared/documents.ts";
 
 // The engine seeds these document_kind slugs in schema/copy-deal-files.sql.
 const documentTypes = [
@@ -48,6 +49,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 type FilingRecord =
   | { kind: "deal"; id: string; conversationId?: string }
   | { kind: "lead"; id: string; conversationId: string };
+
+function isFiledDocument(body: unknown, dealId: string): body is FiledDocumentReceipt<"deal"> {
+  return isRecord(body) && typeof body.document_id === "string" && body.deal_id === dealId;
+}
 
 export async function sendDocument(
   record: FilingRecord,
@@ -135,13 +140,7 @@ function DealDocumentUpload(props: Props & { signal: AbortSignal; fileInput: Ref
       );
       const body: unknown = await response.json().catch(() => null);
       if (props.signal.aborted) return;
-      if (
-        filing &&
-        response.ok &&
-        isRecord(body) &&
-        typeof body.document_id === "string" &&
-        body.deal_id === props.dealId
-      ) {
+      if (filing && response.ok && isFiledDocument(body, props.dealId)) {
         attempt.current = null;
         if (fileInput.current) fileInput.current.value = "";
         setFileName("");

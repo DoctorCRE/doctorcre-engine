@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import {
+	PARTNERS,
+	type VendorCounts,
+	type VendorSummary,
+} from "../../shared/directory.ts";
 import { answerNextRead, checkFields, refuse } from "../answer.ts";
-import { PARTNERS } from "../clients/read.ts";
 import {
 	lastRecordedContacts,
 	VENDOR_RELATIONSHIPS,
-	type VendorRelationship,
 	vendorIsQuiet,
 	vendorRelationship,
 } from "../leads/follow-up-reads.ts";
@@ -14,20 +17,12 @@ import type { DB } from "../next-database.d.ts";
 import type { DatabaseEnv } from "../reader.ts";
 import { vendorMarkets, vendorTerritories } from "./markets.ts";
 
-type Counts = {
-	count: number;
-	relationship: Record<VendorRelationship, number>;
-	quiet: number;
-	markets: { id: string; name: string; count: number }[];
-	elsewhere: number;
-	no_territory: number;
-};
-type Counted = Counts & { across: boolean; category: string | null };
-const EMPTY: Counts = {
+type Counted = VendorCounts & { across: boolean; category: string | null };
+const EMPTY: VendorCounts = {
 	count: 0,
 	relationship: Object.fromEntries(
 		VENDOR_RELATIONSHIPS.map(({ word }) => [word, 0]),
-	) as Counts["relationship"],
+	) as VendorCounts["relationship"],
 	quiet: 0,
 	markets: [],
 	elsewhere: 0,
@@ -79,7 +74,10 @@ const tiles = (db: Transaction<DB>, owner: Owner) =>
 	) from market_counts m where m.across = c.across and m.category is not distinct from c.category), '[]') as markets
 	from counts c`.execute(db);
 
-async function readVendorSummary(db: Transaction<DB>, owner: Owner) {
+async function readVendorSummary(
+	db: Transaction<DB>,
+	owner: Owner,
+): Promise<VendorSummary> {
 	const { rows } = await tiles(db, owner);
 	const categories = await db
 		.selectFrom("role")
@@ -88,7 +86,7 @@ async function readVendorSummary(db: Transaction<DB>, owner: Owner) {
 		.orderBy("label")
 		.orderBy("slug")
 		.execute();
-	const countsOf = (row?: Counted): Counts => {
+	const countsOf = (row?: Counted): VendorCounts => {
 		if (!row) return EMPTY;
 		const { across, category, ...counts } = row;
 		return counts;

@@ -22,9 +22,10 @@ import { readFile } from "node:fs/promises";
 import {
   CALENDAR_VIEWS, addDays, addMonths, approach, calendarHref, calendarPhase,
   criticalDateEntries, daysBetween, entriesByDay, entryWhen, localToday, monthGrid, motionDirection,
-  ownerNames, parseCalendarState, readCalendar, recordsFor, settleOpenDay, stepAnchor, timelineBlocks, toDay, UNDATED, weekStrip,
+  ownerNames, parseCalendarState, readCalendar, readMeetings, recordsFor, settleOpenDay, stepAnchor, timelineBlocks, toDay, UNDATED, weekStrip,
 } from "../js/calendar-model.js";
 import { carrInterface } from "./carr-contract.mjs";
+import { uiBundle } from "../scripts/ui-bundle.mjs";
 
 const ROOT = new URL("../", import.meta.url);
 const read = (path) => readFile(new URL(path, ROOT), "utf8");
@@ -296,6 +297,37 @@ test("every entry reads in one template: what to do, the kind and name of its re
   assert.deepEqual([recordsFor(meeting).word, ownerNames(meeting), entryWhen(meeting, "2026-10-20")], ["", "Joe and Dell", "10:00 AM"]);
   assert.equal(recordsFor({ records: [{ kind: "deal", name: "A" }, { kind: "deal", name: "B" }] }).word, "Deals");
   assert.equal(entryWhen({ type: "tour", day: "2026-10-18" }, "2026-10-20"), "");
+});
+
+test("Calendar reads Engine dates and meetings through the bundled wire parsers", async () => {
+  const bundle = await uiBundle(read, "src/ui/calendar-side-panel.ts");
+  const { parseCalendarDates, parseCalendarMeetings } = await import(
+    `data:text/javascript;base64,${bundle.toString("base64")}`
+  );
+  const day = "2026-12-01";
+  const range = { from: day, to: day };
+  const dates = {
+    schema_version: "calendar-critical-dates.v1",
+    critical_dates: [{ id: "date-1", deal_id: "deal-1", deal_name: "Example Deal", owner: "joe", due_on: day, kind: "LOI expiry", done: false }],
+  };
+  const meetings = {
+    ok: true,
+    schema_version: "calendar-meetings.v1",
+    ...range,
+    meetings: [{
+      partner: "joe", name: "Alex Example", state: "ready",
+      items: [{ title: "Example meeting", start: `${day}T15:00:00Z`, end: `${day}T16:00:00Z` }],
+    }],
+    tours: { state: "empty", reason: null, items: [] },
+  };
+  const dated = await readCalendar({ getCalendarItems: async () => parseCalendarDates(dates) });
+  assert.deepEqual(dated.entries.map(({ day, label }) => [day, label]), [[day, "LOI expiry"]]);
+  const schedule = await readMeetings({ getCalendarMeetings: async () => parseCalendarMeetings(meetings) }, range);
+  assert.deepEqual(schedule.entries.map(({ day, label }) => [day, label]), [[day, "Example meeting"]]);
+  const { meetings: sections, ...missingMeetings } = meetings;
+  assert.equal((await readMeetings({
+    getCalendarMeetings: async () => parseCalendarMeetings({ ...missingMeetings, sections }),
+  }, range)).status, "unavailable");
 });
 
 test("Calendar uses individual deal reads only when the engine read is missing", async () => {

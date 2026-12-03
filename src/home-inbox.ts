@@ -1,5 +1,11 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	HomeCardGroup,
+	HomeDashboard,
+	HomeDashboardCard,
+	HomeInbox,
+} from "../shared/home.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -401,7 +407,10 @@ const homeViews: Partial<Record<string, { view: HomeView; verb: Verb }>> = {
 	},
 };
 
-const group = <Card>(items: Card[]) => ({ count: items.length, items });
+const group = <Card>(items: Card[]): HomeCardGroup<Card> => ({
+	count: items.length,
+	items,
+});
 
 async function readCoveredBundle(
 	db: Transaction<DB>,
@@ -485,7 +494,7 @@ export async function readCoveredHome(
 		reminders: group(cards.filter((card) => !card.waiting_reason)),
 		inbox: group([]),
 		waiting: group(cards.filter((card) => card.waiting_reason)),
-	};
+	} satisfies HomeDashboard<HomeDashboardCard>;
 }
 
 async function readHomeMailCards(
@@ -865,26 +874,26 @@ export async function readHomeInbox(
 		ok: true,
 		home_mark_drop: true,
 		home_proposal_drop: true,
-	};
+	} as const;
 	if (dashboard) {
 		const cards = items.map((item) => dashboardCard(item, today));
 		const open = cards.filter((card) => !card.waiting_reason);
-		const tiles =
-			view === "home-inbox.v5"
-				? { reminders: group(open) }
-				: {
-						reminders: group(open.filter((card) => card.tile === "reminders")),
-						inbox: group(open.filter((card) => card.tile === "inbox")),
-					};
+		const waiting = group(cards.filter((card) => card.waiting_reason));
+		if (view === "home-inbox.v5")
+			return {
+				...contract,
+				schema_version: view,
+				reminders: group(open),
+				waiting,
+			} satisfies HomeDashboard<HomeDashboardCard>;
 		return {
 			...contract,
 			schema_version: view,
-			...(view === "home-inbox.v6" && {
-				attention_sweep: attentionSweepCard(attention),
-			}),
-			...tiles,
-			waiting: group(cards.filter((card) => card.waiting_reason)),
-		};
+			attention_sweep: attentionSweepCard(attention),
+			reminders: group(open.filter((card) => card.tile === "reminders")),
+			inbox: group(open.filter((card) => card.tile === "inbox")),
+			waiting,
+		} satisfies HomeDashboard<HomeDashboardCard>;
 	}
 	return {
 		...contract,
@@ -896,7 +905,7 @@ export async function readHomeInbox(
 		truncated: rows.length > LIMIT || items.length > LIMIT,
 		limit: LIMIT,
 		working_collapsed: true,
-	};
+	} satisfies HomeInbox<{ item_id: string }>;
 }
 
 export const homeInbox = new Hono<

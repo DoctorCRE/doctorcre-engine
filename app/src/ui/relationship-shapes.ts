@@ -1,3 +1,5 @@
+export { directoryName, readNetworkNodeIds, readSearchRecords } from "./directory-readers.ts";
+
 // Each relationship's mark, drawn in a 12-unit box in the relationship's color.
 export const RELATIONSHIP_SHAPES = {
   core: '<circle cx="6" cy="6" r="5.2" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="6" cy="6" r="2.6" fill="currentColor"/>',

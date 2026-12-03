@@ -1,3 +1,5 @@
+import type { ClauseAnchor, DocumentClauseContext, DocumentExtraction } from "../../../shared/documents.ts";
+
 export type TextIdentity = { deal_id: string; attachment_id: string; content_hash: string };
 export type TextPosition = { page: number; line: number; offset: number };
 export type TextRequest = TextIdentity & Partial<TextPosition> & { max_characters?: number };
@@ -190,35 +192,8 @@ export function splitsSurrogatePair(text: string, offset: number): boolean {
   );
 }
 
-export type EngineDocumentExtraction = {
-  document_id: string;
-  content_hash: string;
-  extraction_id: string | null;
-  pages: string[];
-};
-
-export type ProducedDocumentExtraction = {
-  document_id: string;
-  content_hash: string;
-  extraction_id: string;
-  pages: string[];
-};
-
-export type ClauseAnchor = {
-  document_id: string;
-  content_hash: string;
-  extraction_id: string;
-  page: number;
-  start: number;
-  end: number;
-  quote: string;
-};
-
-export type DocumentClauseContext = {
-  kind: "deal";
-  id: string;
-  clause: ClauseAnchor;
-};
+export type { ClauseAnchor, DocumentClauseContext, DocumentExtraction as EngineDocumentExtraction };
+export type ProducedDocumentExtraction = DocumentExtraction & { extraction_id: string };
 
 export type ClauseRangeCheck =
   | "ok"
@@ -311,7 +286,7 @@ export function buildDocumentClauseContext(dealId: string, anchor: ClauseAnchor)
 export function parseEngineDocumentExtraction(
   value: unknown,
   expected: { document_id: string; extraction_id?: string | null },
-): EngineDocumentExtraction {
+): DocumentExtraction {
   if (
     !record(value) ||
     !isUuid(value.document_id) ||
@@ -751,7 +726,7 @@ export type DealClauseCommentsClient = {
     documentId: string,
     extractionId: string | null | undefined,
     options: { signal: AbortSignal },
-  ): Promise<EngineDocumentExtraction>;
+  ): Promise<DocumentExtraction>;
   listComments(
     dealId: string,
     documentId: string,

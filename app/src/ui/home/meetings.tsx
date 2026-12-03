@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from "react";
+import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
 import { object } from "./inbox";
 import { onDay } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 const instant = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
 const text = (value: unknown): value is string => typeof value === "string" && value.trim() !== "";
-type Event = Record<string, unknown> & { title: string; start: string; end: string };
+type MeetingSection = HomeTodayMeetings["meetings"];
+type Event = Record<string, unknown> & Pick<MeetingSection["items"][number], "title" | "start" | "end">;
+type OutcomeReview = Event & Pick<MeetingSection["follow_up_reviews"][number], "key">;
+const availableStates: readonly string[] = ["ready", "empty", "partial"] satisfies Exclude<
+  MeetingSection["state"],
+  "unavailable"
+>[];
 function event(value: unknown): Event & { key: string | null } {
   if (
     !object(value) ||
@@ -28,7 +35,7 @@ export async function readMeetings(signal: AbortSignal) {
   const answer: unknown = await response.json();
   if (
     !object(answer) ||
-    answer.schema_version !== "home-today.v1" ||
+    answer.schema_version !== ("home-today.v1" satisfies HomeTodayMeetings["schema_version"]) ||
     answer.ok !== true ||
     !object(answer.meetings) ||
     typeof answer.today !== "string" ||
@@ -36,13 +43,13 @@ export async function readMeetings(signal: AbortSignal) {
   )
     throw Error("Meetings unavailable");
   const calendar = answer.meetings;
-  if (!["ready", "empty", "partial"].includes(String(calendar.state)) || !Array.isArray(calendar.items))
+  if (!availableStates.includes(String(calendar.state)) || !Array.isArray(calendar.items))
     throw Error("Meetings unavailable");
   const items = calendar.items.map(event);
 
   const { meetingReviews } = await sibling("./home-meeting-reviews.js");
   const actor = text(answer.viewer) ? answer.viewer : null;
-  const pending: (Event & { key: string })[] = actor ? meetingReviews(calendar) : [];
+  const pending: OutcomeReview[] = actor ? meetingReviews(calendar) : [];
   const reviews = [...new Map(pending.map((review) => [review.key, review])).values()];
   let deals: unknown[] | null = [];
   if (reviews.length) {
