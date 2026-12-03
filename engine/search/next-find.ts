@@ -107,6 +107,9 @@ export const matchingDealSubjects = (db: Transaction<DB>, query: string) =>
 			sql<string>`coalesce((select min(value) from outside_id
 			where source = 'old_system' and deal_id = d.id), d.id::text)`.as("ref"),
 		])
+		.orderBy("exact_ref", "desc")
+		.orderBy(sql`lower(d.name)`)
+		.orderBy("d.id")
 		.execute();
 
 export const matchingDealFiles = (db: Transaction<DB>, pattern: string) =>

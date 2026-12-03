@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
-import { nextTransaction } from "../next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
-import { readNextFind } from "./next-find.ts";
+import { matchingDealSubjects, readNextFind } from "./next-find.ts";
 import { searchRecordsQuery } from "./records.ts";
 
 const { db, setup, cleanup, request, readerUrl } = doorTest();
@@ -804,4 +804,67 @@ test("Recent Activity includes the stored email body as detail", async () => {
 			timeline: [{ verb: "email", detail: "Example body", owed: null }],
 		},
 	});
+});
+
+test("Recent Activity deal lookup keeps match order after a heap rewrite", async () => {
+	const query = "A0000000-0000-4000-8000-000000000201";
+	const ref = query.toLowerCase();
+	const expectedOrder = [ref, id(103), id(104), id(105), id(101), id(102)];
+	const rewrittenOrder = expectedOrder.toReversed();
+
+	await db.query(`
+		select set_config('engine.job', 'old_system', true);
+		insert into deal (id, name, owner_user_id) values
+			('${ref}', 'Yarrow Annex', '${joe}'),
+			('${id(103)}', 'Zulu Annex', '${joe}'),
+			('${id(104)}', 'Alpha ${ref}', '${joe}'),
+			('${id(105)}', 'alpha ${ref}', '${joe}'),
+			('${id(101)}', 'bravo ${ref}', '${joe}'),
+			('${id(102)}', 'Bravo ${ref}', '${joe}'),
+			('${id(106)}', 'Unrelated Annex', '${joe}');
+		insert into imported_deal_invoiced (deal_id, invoiced_on) values
+			('${id(105)}', '2026-01-02'), ('${id(102)}', '2026-01-02');
+		insert into outside_id (source, value, deal_id) values
+			('old_system', '${ref}', '${id(103)}'),
+			('deal_register', '${ref}', '${id(106)}');
+	`);
+
+	const physicalOrder = async () => {
+		const { rows } = await db.query<{ id: string }>(
+			"select id from deal where id = any($1::uuid[]) order by ctid",
+			[expectedOrder],
+		);
+		return rows.map(({ id }) => id);
+	};
+	const assertMatches = async (stage: string) => {
+		const matches = await nextPartnerRead(readerUrl, "joe", (tx) =>
+			matchingDealSubjects(tx, query),
+		);
+		assert.deepEqual(
+			matches.map(({ id }) => id),
+			expectedOrder,
+			`Returned deal order ${stage}`,
+		);
+		assert.deepEqual(
+			matches.map(({ exact_ref, ref }) => ({ exact_ref, ref })),
+			[
+				{ exact_ref: true, ref },
+				{ exact_ref: true, ref },
+				...expectedOrder.slice(2).map((id) => ({ exact_ref: false, ref: id })),
+			],
+		);
+	};
+
+	assert.deepEqual(await physicalOrder(), expectedOrder);
+	await assertMatches("before the heap rewrite");
+
+	await db.query(`
+		create index deal_lookup_rewrite_order on deal
+			(array_position(array['${rewrittenOrder.join("','")}']::uuid[], id));
+		cluster deal using deal_lookup_rewrite_order;
+		drop index deal_lookup_rewrite_order;
+	`);
+
+	assert.deepEqual(await physicalOrder(), rewrittenOrder);
+	await assertMatches("after the heap rewrite");
 });
