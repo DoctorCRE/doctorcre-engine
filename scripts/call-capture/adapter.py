@@ -5,11 +5,13 @@ from collections.abc import Callable
 from contextlib import contextmanager
 import fcntl
 from hashlib import sha256
+from hmac import compare_digest, new as sign
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 from tempfile import NamedTemporaryFile
 from urllib.error import HTTPError
 from urllib.parse import quote, urlsplit
@@ -18,6 +20,10 @@ from uuid import UUID, uuid4
 
 
 class CaptureError(Exception):
+    pass
+
+
+class ReviewDenied(CaptureError):
     pass
 
 
@@ -85,9 +91,23 @@ class Capture:
 
     def claim(self, started_at, recorded_deals):
         with self.locked() as state:
-            return self.jobs(self.path(state), state["claim"], {
+            result = self.jobs(self.path(state), state["claim"], {
                 "started_at": started_at, "deal_ids": sorted(set(recorded_deals)),
             })
+            if not state.get("claimed"):
+                state["claimed"] = True
+                replace_private(self.state_path, state)
+            return result
+
+    def authorize_review(self, grant):
+        state = read(self.state_path, {})
+        expires, _, signature = (grant or "").partition(".")
+        if not state.get("claim") or not expires.isascii() or not expires.isdecimal() or len(expires) > 12:
+            raise ReviewDenied("Open this recording from its owner’s signed-in App.")
+        key = sha256(json.dumps({"claim": state["claim"]}, separators=(",", ":")).encode()).hexdigest()
+        expected = sign(key.encode(), f"call-review:{state['source']}:{expires}".encode(), "sha256").hexdigest()
+        if int(expires) <= time.time() or not compare_digest(signature.encode(), expected.encode()):
+            raise ReviewDenied("Open this recording from its owner’s signed-in App.")
 
     @contextmanager
     def locked(self):
@@ -106,9 +126,17 @@ class Capture:
 
     def publish(self, started_at, recorded_deals, report):
         items = list(candidates(report))
-        deal_ids = sorted({item["deal_id"] for item in items})
+        deal_ids = sorted({item["deal_id"] for field in ("deal_updates", "joe_tasks", "dell_tasks", "draft_proposals")
+                           for item in report.get(field, [])})
+        if not set(deal_ids).issubset(recorded_deals):
+            raise CaptureError("The report names a deal outside the recorded context.")
         if not deal_ids:
-            return {**report, "engine_call": {"outcome": "about_nothing"}}
+            with self.locked() as state:
+                if state.get("receipt"):
+                    raise CaptureError("A filed call cannot change its deal scope.")
+                state["about_nothing"] = True
+                replace_private(self.state_path, state)
+            return {"engine_call": {"outcome": "about_nothing"}}
         narrative = report["report"]
         sections = [narrative.get("summary", "").strip()]
         for field in ("decisions", "open_questions"):
@@ -117,6 +145,8 @@ class Capture:
         transfer_hash = digest({"candidates": items, "deal_ids": deal_ids, "summary": summary})
         self.claim(started_at, recorded_deals)
         with self.locked() as state:
+            if state.get("about_nothing"):
+                raise CaptureError("A finished call cannot change its deal scope.")
             claim = state["claim"]
             path = self.path(state)
             self.jobs(path + "/candidates", claim, {"transfer_hash": transfer_hash, "candidates": items})
@@ -127,13 +157,25 @@ class Capture:
                 raise CaptureError("Engine call receipt did not match.")
             state["receipt"] = receipt
             replace_private(self.state_path, state)
-            return self.view(report, state)
+            return {"engine_call": {**receipt, "local_session": self.directory.name, "outcome": "stored"}}
 
-    def view(self, report, state=None):
-        state = state if state is not None else read(self.state_path, {})
+    def status(self):
+        state = read(self.state_path, {})
+        status = read(self.directory / "post-call.json", {"state": "awaiting_context"})
+        outcome = "stored" if state.get("receipt") else "about_nothing" if state.get("about_nothing") else None
+        result = {"status": {"state": "filed" if outcome else status["state"]}}
+        if (state.get("claimed") or state.get("receipt")) and not state.get("about_nothing"):
+            result["source_session_id"] = state["source"]
+        if outcome:
+            result["outcome"] = outcome
+        return result
+
+    def view(self, report, grant):
+        self.authorize_review(grant)
+        state = read(self.state_path, {})
         receipt = state.get("receipt")
         if not receipt:
-            return report
+            return {}
         effects = {item["effect_key"]: item for item in receipt["effects"] if item["kind"] == "email_draft"}
         drafts = []
         for draft in report.get("draft_proposals", []):
@@ -141,11 +183,15 @@ class Capture:
             if key not in effects:
                 continue
             decision = self.jobs(f"{self.path(state)}/drafts/{quote(key, safe='')}", state["claim"])
+            if decision.get("content_hash") != draft_hash(draft) or decision["deal_id"] != draft["deal_id"] or (
+                decision["recipient_party_id"], decision["recipient_email"]
+            ) != (draft["recipient_party_id"], draft["recipient_email"]):
+                continue
             local = state["drafts"].get(key, {})
             status = local.get("status", decision["status"])
             drafts.append({**draft, "candidate_id": key,
                            "status": {"approved": "confirmed", "dismissed": "skipped"}.get(status, status)})
-        return {**report,
+        return {"report": report["report"],
                 "engine_call": {**receipt, "local_session": self.directory.name, "outcome": "stored"},
                 "draft_proposals": drafts}
 
@@ -218,11 +264,10 @@ def main():
             body = json.load(sys.stdin)
             print(json.dumps(capture.claim(body["started_at"], body["deal_ids"])))
             return
-        report = read(args.session_dir / "post-call-report.json")
         if args.operation == "report":
-            status = read(args.session_dir / "post-call.json", {"state": "awaiting_context"})
-            print(json.dumps({"status": status, **({"report": capture.view(report)} if report else {})}))
+            print(json.dumps(capture.status()))
             return
+        report = read(args.session_dir / "post-call-report.json")
         if report is None:
             raise CaptureError("The local call report is unavailable.")
         body = json.load(sys.stdin)

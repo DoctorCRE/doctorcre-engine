@@ -4,6 +4,7 @@ import { after, before, test } from "node:test";
 import { z } from "zod";
 import { nextTransaction } from "../next-connection.ts";
 import { withPartnerAuth } from "../partner-auth.ts";
+import { sortedHash } from "../save.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApp } from "../worker.ts";
@@ -638,6 +639,23 @@ test("native capture review and draft approval work with only a PartnerApp sessi
 		).status,
 		201,
 	);
+	const accessPath = `${capture}/companion-access`;
+	assert.equal((await request(accessPath, null, {})).status, 401);
+	assert.equal((await request(accessPath, "dell", {})).status, 404);
+	const access = await request(accessPath, "joe", {});
+	assert.equal(access.status, 200);
+	assert.equal(access.headers.get("Cache-Control"), "no-store");
+	const { grant } = z.object({ grant: z.string() }).parse(await access.json());
+	const [expires] = grant.split(".");
+	assert.ok(
+		Number(expires) > Date.now() / 1000 &&
+			Number(expires) <= Date.now() / 1000 + 60,
+	);
+	const signature = createHmac("sha256", sortedHash({ claim }))
+		.update(`call-review:${source}:${expires}`)
+		.digest("hex");
+	assert.equal(grant, `${expires}.${signature}`);
+
 	const transfer_hash = "a".repeat(64);
 	const content_hash = "b".repeat(64);
 	assert.equal(

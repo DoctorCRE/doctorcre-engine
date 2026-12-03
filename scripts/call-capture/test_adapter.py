@@ -1,10 +1,17 @@
+from hashlib import sha256
+from hmac import new as sign
 import json
+from threading import Thread
+import time
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 from pathlib import Path
 import tempfile
 import unittest
 from uuid import UUID, uuid4
 
-from adapter import Capture, CaptureError, draft_hash
+from adapter import Capture, CaptureError, ReviewDenied, draft_hash, read, replace_private
+from companion import Companion, GRANT_HEADER, MODE_HEADER, listen
 
 
 class CaptureTest(unittest.TestCase):
@@ -42,7 +49,7 @@ class CaptureTest(unittest.TestCase):
         view = self.publish()
         original = list(self.calls)
         self.assertEqual([path.rsplit('/', 1)[-1] for path, _, _ in original],
-                         [self.session.name, 'candidates', 'report', 'example'])
+                         [self.session.name, 'candidates', 'report'])
         self.calls.clear()
         self.assertEqual(self.publish(), view)
         self.assertEqual(self.calls, original)
@@ -87,3 +94,75 @@ class CaptureTest(unittest.TestCase):
         with self.assertRaises(CaptureError):
             self.capture.create_draft(self.report, "example", self.draft["content_hash"], lost)
         self.assertEqual(len(calls), 1)
+
+    def grant(self, expires=None, source=None):
+        state = read(self.capture.state_path)
+        expires = expires if expires is not None else int(time.time()) + 30
+        key = sha256(json.dumps({"claim": state["claim"]}, separators=(",", ":")).encode()).hexdigest()
+        signature = sign(key.encode(), f"call-review:{source or state['source']}:{expires}".encode(), "sha256").hexdigest()
+        return f"{expires}.{signature}"
+
+    def test_scope_keeps_a_second_deal_without_an_effect(self):
+        second = str(uuid4())
+        self.report["deal_updates"] = [{"deal_id": second, "evidence": "Discussed example.", "summary": ""}]
+        self.capture.publish("2026-01-07T15:00:00Z", [self.deal, second], self.report)
+        self.assertEqual(self.calls[0][2]["deal_ids"], sorted([self.deal, second]))
+        self.assertEqual(len(self.calls[1][2]["candidates"]), 1)
+        self.assertEqual(self.calls[2][2]["deal_ids"], sorted([self.deal, second]))
+
+    def test_no_deal_persists_across_status_reads(self):
+        result = self.capture.publish("2026-01-07T15:00:00Z", [self.deal],
+                                      {"report": {"summary": "Example unrelated call."}})
+        self.assertEqual(result, {"engine_call": {"outcome": "about_nothing"}})
+        self.assertEqual(Capture(self.session, self.jobs).status(),
+                         {"status": {"state": "filed"}, "outcome": "about_nothing"})
+        self.assertEqual(self.calls, [])
+
+    def test_mounted_capture_requires_owner_grant_and_never_uses_a_recorder_bridge(self):
+        replace_private(self.session / "call-context.json", {"started_at": "2026-01-07T15:00:00Z"})
+        replace_private(self.session / "post-call.json", {"state": "ready_review"})
+        replace_private(self.session / "post-call-report.json", self.report)
+        written = []
+        with listen(Companion(self.session.parent, self.jobs, written.append), port=0) as server:
+            worker = Thread(target=server.serve_forever)
+            worker.start()
+            try:
+                def request(path, body=None, grant=None):
+                    headers = {"Origin": "https://app.doctorcre.com", MODE_HEADER: "1",
+                               **({GRANT_HEADER: grant} if grant else {})}
+                    data = json.dumps(body).encode() if body is not None else None
+                    url = f"http://127.0.0.1:{server.server_port}/api/engine-capture/{path}"
+                    try:
+                        with urlopen(Request(url, data=data, headers=headers), timeout=5) as response:
+                            return response.status, json.load(response)
+                    except HTTPError as error:
+                        with error:
+                            return error.code, json.load(error)
+
+                body = {"session": self.session.name}
+                self.assertEqual(request("context", {**body, "deals": [{"id": self.deal}]})[0], 200)
+                self.assertEqual(request(f"status?session={self.session.name}")[1],
+                                 {"status": {"state": "ready_review"}, "source_session_id": self.session.name})
+                for grant in (None, self.grant(1), self.grant(source=str(uuid4()))):
+                    status, result = request("sync", body, grant)
+                    self.assertEqual(status, 403)
+                    self.assertNotIn("Example body", json.dumps(result))
+                self.assertEqual(self.capture.view(self.report, self.grant()), {})
+                with self.assertRaises(ReviewDenied):
+                    self.capture.view(self.report, None)
+                status, result = request("sync", body, self.grant())
+                self.assertEqual(status, 200)
+                self.assertEqual(result["report"]["draft_proposals"][0]["body"], "Example body")
+                self.assertNotIn("Example body", json.dumps(request(f"status?session={self.session.name}")))
+                self.assertEqual(request("sync", body)[0], 403)
+                draft = {**body, "approved_content_hash": self.draft["content_hash"]}
+                path = "drafts/example/create"
+                self.assertEqual(request(path, draft, self.grant())[0], 409)
+                self.status = "approved"
+                self.assertEqual(request(path, draft)[0], 403)
+                self.assertEqual(request(path, draft, self.grant())[1], {"status": "created", "idempotent": False})
+                self.assertEqual(len(written), 1)
+                self.assertTrue(all(path.startswith("/jobs/") for path, _, _ in self.calls))
+            finally:
+                server.shutdown()
+                worker.join()

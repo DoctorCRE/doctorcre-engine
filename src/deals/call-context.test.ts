@@ -555,3 +555,25 @@ test("plain phase and next-step changes go on the call and can be undone once", 
 		],
 	);
 });
+
+test("PostgreSQL protects both established capture batch hashes from the engine role", async () => {
+	const source = id(905);
+	const session = nativeCall(source);
+	assert.equal((await session.claim()).status, 201);
+	assert.equal((await session.upload([])).status, 201);
+	for (const column of ["transfer_hash", "candidates_hash"]) {
+		await db.query("begin; set local role engine");
+		try {
+			await assert.rejects(
+				db.query(
+					`update call_capture_session set ${column} = $1 where source_session_id = $2`,
+					[contentHash, source],
+				),
+				{ code: "23514", constraint: "call_capture_batch_hashes_immutable" },
+			);
+		} finally {
+			await db.query("rollback");
+		}
+	}
+	assert.equal((await session.upload([])).status, 200);
+});

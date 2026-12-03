@@ -19,7 +19,7 @@ export function createPostCallClient(options = {}) {
       signal,
       ...(body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
     });
-    if (!response.ok) throw new Error('The Engine could not confirm this call action.');
+    if (!response.ok) throw Object.assign(new Error('The Engine could not confirm this call action.'), { status: response.status });
     return response.json();
   }, { timeoutMs: options.timeoutMs });
   async function draftDecision(session, draft, contentHash, decision) {
@@ -36,8 +36,23 @@ export function createPostCallClient(options = {}) {
     });
   }
 
+  async function companionGrant(source) {
+    const access = await engine(`${capturePath(source)}/companion-access`, {});
+    if (!/^\d{1,12}\.[a-f0-9]{64}$/u.test(access?.grant || ''))
+      throw new Error('The Engine did not authorize this recording.');
+    return access.grant;
+  }
+
+  const nativeFetch = (path, body, grant) => loopbackFetch(`/api/engine-capture/${path}`, {
+    headers: { 'X-DoctorCRE-Call-Mode': '1',
+      ...(grant && { 'X-DoctorCRE-Capture-Grant': grant }),
+      ...(body && { 'content-type': 'application/json' }) },
+    ...(body && { method: 'POST', body: JSON.stringify(body) }),
+  });
+
   return {
-    async publishCallContext(context) {
+    async publishCallContext(context, native = false) {
+      if (native) return nativeFetch('context', context);
       return loopbackFetch('/api/call-context', {
         method: 'POST', headers: postHeaders, body: JSON.stringify(context),
       });
@@ -58,13 +73,28 @@ export function createPostCallClient(options = {}) {
       });
     },
 
+    async getNativeStatus(session, current = () => true) {
+      const status = await nativeFetch(`status?session=${encodeURIComponent(session)}`);
+      const source = status.source_session_id;
+      if (!source || !['ready_review', 'filed'].includes(status.status?.state)) return status;
+      const grant = await companionGrant(source).catch(error => {
+        if (error.status !== 404) throw error;
+        return null;
+      });
+      if (!grant || !current()) return { status: status.status, outcome: 'unavailable' };
+      return nativeFetch('sync', { session }, grant);
+    },
+
     createOutlookDraft,
     getCaptureReview: session => engine(capturePath(session)),
     dismissDraft: (session, draft, contentHash) => draftDecision(session, draft, contentHash, 'dismiss'),
     async approveAndCreateDraft(source, session, draft, contentHash, current = () => true) {
       await draftDecision(source, draft, contentHash, 'approve');
       if (!current()) throw new Error('This call review is no longer open.');
-      const result = await createOutlookDraft(session, draft, contentHash);
+      const grant = await companionGrant(source);
+      if (!current()) throw new Error('This call review is no longer open.');
+      const result = await nativeFetch(`drafts/${encodeURIComponent(draft)}/create`,
+        { session, approved_content_hash: contentHash }, grant);
       if (result.status !== 'created' && result.idempotent !== true)
         throw new Error('Check Outlook before retrying this draft.');
       return result;

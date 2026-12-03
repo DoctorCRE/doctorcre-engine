@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { sql, type Transaction } from "kysely";
@@ -556,6 +557,22 @@ export const callCaptureJobs = new Hono<NextSaveEnv>()
 	);
 
 export const callCaptureReview = new Hono<NextSaveEnv>()
+	.post("/call-captures/:source/companion-access", (c) =>
+		captureAnswer(c, "job", async (tx, source) => {
+			const {
+				rows: [capture],
+			} = await sql<{ claim_hash: string }>`
+				select claim_hash from call_capture_session
+				where source_session_id = ${source} and owner_user_id = knowledge_partner()
+			`.execute(tx);
+			if (!capture) return stop(404, "not_found");
+			const expires = Math.floor(Date.now() / 1000) + 60;
+			const signed = createHmac("sha256", capture.claim_hash)
+				.update(`call-review:${source}:${expires}`)
+				.digest("hex");
+			return { body: { grant: `${expires}.${signed}` } };
+		}),
+	)
 	.get("/call-captures/:source", (c) =>
 		captureAnswer(c, "job", async (tx, source) => {
 			const {

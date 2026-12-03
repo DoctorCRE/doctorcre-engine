@@ -58,6 +58,21 @@ create table if not exists call_capture_effect (
 	check (num_nonnulls(proposal_id, applied, refusal) <= 1)
 );
 
+create or replace function keep_call_capture_batch_hashes() returns trigger
+language plpgsql as $$
+begin
+	if old.transfer_hash is not null and
+		(new.transfer_hash, new.candidates_hash) is distinct from (old.transfer_hash, old.candidates_hash) then
+		raise check_violation using constraint = 'call_capture_batch_hashes_immutable',
+			message = 'a call capture batch can only be set once';
+	end if;
+	return new;
+end $$;
+
+create or replace trigger call_capture_batch_hashes_immutable
+	before update of transfer_hash, candidates_hash on call_capture_session
+	for each row execute function keep_call_capture_batch_hashes();
+
 grant select, insert on call_capture_session, call_capture_deal, call_capture_recipient, call_capture_effect to engine;
 grant update (transfer_hash, candidates_hash, report_hash, activity_id, filed_deal_ids) on call_capture_session to engine;
 grant update (proposal_id, applied, refusal, draft_decision, undone_at) on call_capture_effect to engine;

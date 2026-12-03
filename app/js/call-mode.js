@@ -213,7 +213,7 @@ export function createCallMode(deps) {
     }
     for (const id of ['callModeButton', 'callModeStandalone']) {
       const element = $(`#${id}`);
-      if (element) element.hidden = !eligible;
+      if (element) element.hidden = !eligible || (id === 'callModeStandalone' && engineSignIn());
     }
     const recheck = $('#callModeRetry');
     if (recheck) {
@@ -563,8 +563,8 @@ export function createCallMode(deps) {
 
   // --------------------------------------------------------- context index
 
-  async function publishWeeklyCallContext(session) {
-    if (engineSaves) return false;
+  async function publishWeeklyCallContext(session, selectedDeal) {
+    if (engineSaves && !selectedDeal) return false;
     if (!session) throw new Error('The recorder did not return a recording session.');
     const generation = state.callGeneration || 0;
     if (state.postCall.session && state.postCall.session !== session) return false;
@@ -573,15 +573,15 @@ export function createCallMode(deps) {
     const current = () => state.postCall.session === session && (state.callGeneration || 0) === generation && state.contextInFlight === slot;
     state.contextInFlight = slot;
     const run = (async () => {
-      state.postCall = { ...state.postCall, status: 'context_loading', session, weekly: true,
+      state.postCall = { ...state.postCall, status: 'context_loading', session, weekly: !selectedDeal,
         error: null, contextReady: false, contextAttempted: true };
       renderPostCall();
-      const deals = await readCallContextIndex(deps.client(), deps.agendaDeals());
+      const deals = await readCallContextIndex(deps.client(), selectedDeal ? [{ id: selectedDeal }] : deps.agendaDeals());
       if (!current()) return false;
-      const scope = deps.scope();
+      const scope = selectedDeal ? { workspace_kind: 'all' } : deps.scope();
       await deps.postCallClient.publishCallContext({ session, workspace_kind: scope.workspace_kind,
         ...(scope.account_client_id ? { account_client_id: scope.account_client_id } : {}),
-        generated_at: new Date(now()).toISOString(), deals });
+        generated_at: new Date(now()).toISOString(), deals }, engineSignIn());
       if (!current()) return false;
       state.postCall = { ...state.postCall, status: 'context_ready', contextReady: true, error: null };
       renderPostCall();
@@ -591,16 +591,16 @@ export function createCallMode(deps) {
     try { return await run; } finally { if (state.contextInFlight === slot) state.contextInFlight = null; }
   }
 
-  async function publishOrRecord(session) {
+  async function publishOrRecord(session, selectedDeal) {
     const generation = state.callGeneration || 0;
     try {
-      return await publishWeeklyCallContext(session);
+      return await publishWeeklyCallContext(session, selectedDeal);
     } catch (error) {
       if (state.postCall.session !== session || (state.callGeneration || 0) !== generation) return false;
       // Stop polling so the reason stays on screen: the next poll would read
       // awaiting_context again and quietly replace it. Retry resumes.
       stopPolling();
-      state.postCall = { ...state.postCall, status: 'failed', session, weekly: true, error: error.message, errorAction:'context' };
+      state.postCall = { ...state.postCall, status: 'failed', session, weekly: !selectedDeal, error: error.message, errorAction:'context' };
       renderPostCall();
       return false;
     }
@@ -626,7 +626,10 @@ export function createCallMode(deps) {
       renderPostCall();
     }
     try {
-      const payload = await deps.postCallClient.getStatus(session);
+      const payload = reviewInEngine
+        ? await deps.postCallClient.getNativeStatus(session,
+          () => !disposed && engineSignIn() && state.postCall.session === session && state.statusSequence === sequence)
+        : await deps.postCallClient.getStatus(session);
       if (state.postCall.session !== session || state.statusSequence !== sequence) return;
       const rawStatus = (typeof payload.status === 'object' ? payload.status.state : payload.status) || payload.state || 'waiting_for_transcript';
       const status = ({ ready_review: 'review_ready', blocked: 'failed' })[rawStatus] || rawStatus;
@@ -634,7 +637,7 @@ export function createCallMode(deps) {
       const report = payload.report || null;
       if (reviewInEngine) {
         const receipt = report?.engine_call;
-        const engineFilingFinished = Boolean(receipt?.outcome) || ['failed', 'needs_attention', 'held_review'].includes(status);
+        const engineFilingFinished = Boolean(receipt?.outcome || payload.outcome) || ['failed', 'needs_attention', 'held_review'].includes(status);
         state.postCall = { ...state.postCall, status, report, engineFilingFinished,
           error: reason ? `Local processing stopped: ${reason}` : null };
         if (engineFilingFinished) stopPolling();
@@ -734,7 +737,8 @@ export function createCallMode(deps) {
     try {
       if (uncertain) {
         if (uncertain.session !== session) throw new Error('Check the original call report before retrying this draft.');
-        const payload = await deps.postCallClient.getStatus(uncertain.session);
+        const payload = native ? await deps.postCallClient.getNativeStatus(uncertain.session)
+          : await deps.postCallClient.getStatus(uncertain.session);
         const drafts = payload.report?.draft_proposals || payload.report?.drafts;
         if (!Array.isArray(drafts)) throw new Error('Draft outcome unknown. Refresh the report before retrying.');
         const draft = drafts.find(item => item.draft_id === draftId);
@@ -804,7 +808,7 @@ export function createCallMode(deps) {
         state.postCall = {...idlePostCall(),session,weekly};
       }
       render();
-      if (session && (weekly || state.postCall.contextReady)) {
+      if (session && (weekly || state.postCall.contextReady || engineSignIn())) {
         if (callModeActive(snapshot)) {
           if (!engineSaves && changed && weekly) await publishOrRecord(session);
         } else if (changed || ['idle','context_ready','context_loading'].includes(state.postCall.status)
@@ -910,6 +914,9 @@ export function createCallMode(deps) {
           toast('Weekly deal call is recording. The agenda could not open.');
         }
       } else {
+        const selectedDeal = new URLSearchParams(root.defaultView?.location?.search).get('deal');
+        if (engineSignIn() && selectedDeal && UUID.test(selectedDeal))
+          await publishOrRecord(state.callMode.session, selectedDeal);
         toast('Call is recording.');
       }
       return true;
