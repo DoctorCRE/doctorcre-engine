@@ -1,0 +1,143 @@
+import type { Transaction } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
+import { z } from "zod";
+import { Refusal } from "../answer.ts";
+import {
+	type knowledgeItemsInput,
+	type knowledgeSearchInput,
+	readKnowledgeItems,
+	searchDocKnowledge,
+} from "../doc-knowledge.ts";
+import { readQuestionAdvisories } from "../doc-knowledge-gates.ts";
+import { partFromRow } from "../email-templates/template.ts";
+import type { DB } from "../next-database.d.ts";
+import { UUID } from "../uuid.ts";
+import { readDealPlaybook } from "../workflow/playbook-graph.ts";
+
+export const quickPartsInput = z.strictObject({
+	template_key: z
+		.string()
+		.max(100)
+		.regex(/^[a-z][a-z0-9_]*$/)
+		.optional(),
+});
+export const dealPlaybookInput = z.strictObject({
+	deal_id: z.string().regex(UUID).optional(),
+});
+
+export async function searchKnowledge(
+	{ db }: { db: Transaction<DB> },
+	input: z.infer<typeof knowledgeSearchInput>,
+) {
+	const result = await searchDocKnowledge(db, input);
+	if (!result.cards) return { status: "not_found" };
+	const { query, deal_id } = input;
+	const advisories = query
+		? await readQuestionAdvisories(db, query, deal_id ? [deal_id] : [])
+		: [];
+	return { ...result, status: "ok", advisories };
+}
+
+export async function readItems(
+	{ db, origin }: { db: Transaction<DB>; origin: string },
+	input: z.infer<typeof knowledgeItemsInput>,
+) {
+	if (
+		input.deal_id &&
+		!(await db
+			.selectFrom("deal")
+			.select("id")
+			.where("id", "=", input.deal_id)
+			.executeTakeFirst())
+	)
+		return { status: "not_found" };
+	const result = await readKnowledgeItems(db, input, (evidence) => ({
+		...evidence,
+		href: new URL(evidence.href, origin).href,
+	}));
+	return { status: "ok", ...result };
+}
+
+export async function readQuickParts(
+	{ db }: { db: Transaction<DB> },
+	{ template_key }: z.infer<typeof quickPartsInput>,
+) {
+	const templates = db
+		.selectFrom("email_template as e")
+		.innerJoin("email_template_trigger as t", "t.template_key", "e.key")
+		.select([
+			"e.key",
+			"e.name",
+			"t.phase",
+			"t.event",
+			"t.deal_kind",
+			"t.recipients",
+			"t.copies",
+		])
+		.where(({ exists, selectFrom }) =>
+			exists(
+				selectFrom("email_template_variant as v")
+					.select("v.id")
+					.whereRef("v.template_key", "=", "e.key"),
+			),
+		);
+	if (template_key === undefined)
+		return {
+			status: "ok",
+			templates: await templates.orderBy("e.key").execute(),
+		};
+
+	const template = await templates
+		.where("e.key", "=", template_key)
+		.select(({ selectFrom }) =>
+			jsonArrayFrom(
+				selectFrom("email_template_variant as v")
+					.select(["v.property_type", "v.financing", "v.space", "v.tone"])
+					.whereRef("v.template_key", "=", "e.key")
+					.orderBy("v.property_type")
+					.orderBy("v.financing")
+					.orderBy("v.space")
+					.orderBy("v.tone")
+					.select((eb) =>
+						jsonArrayFrom(
+							eb
+								.selectFrom("email_template_part")
+								.select([
+									"field",
+									"kind",
+									"text",
+									"label",
+									"fills_from",
+									"options",
+								])
+								.whereRef("variant_id", "=", "v.id")
+								.orderBy("field", "desc")
+								.orderBy("position"),
+						).as("parts"),
+					),
+			).as("variants"),
+		)
+		.executeTakeFirst();
+	if (!template) return { status: "not_found" };
+	const { variants, ...details } = template;
+	return {
+		status: "ok",
+		template: {
+			...details,
+			variants: variants.map(({ parts, ...axes }) => ({
+				...axes,
+				parts: parts.map(partFromRow),
+			})),
+		},
+	};
+}
+
+export async function readPlaybook(
+	{ db }: { db: Transaction<DB> },
+	{ deal_id }: z.infer<typeof dealPlaybookInput>,
+) {
+	const playbook = await readDealPlaybook(db, deal_id ?? null, "approved-only");
+	return playbook instanceof Refusal
+		? { status: "not_found" }
+		: { status: "ok", ...playbook };
+}

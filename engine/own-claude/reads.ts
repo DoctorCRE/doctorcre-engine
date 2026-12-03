@@ -3,12 +3,21 @@ import { z } from "zod";
 import { readFiledActivity } from "../activity/next-read.ts";
 import { nextBoardQuery, selectNextDeals } from "../deals/next-board.ts";
 import { criticalDatesOf, stepsOf } from "../deals/plan-read.ts";
+import { knowledgeItemsInput, knowledgeSearchInput } from "../doc-knowledge.ts";
 import { readUnpaidDealPayments } from "../invoices.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { readLocalOpenDeals } from "../ontology/open-deals.ts";
 import { searchRecordsQuery } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
+import {
+	dealPlaybookInput,
+	quickPartsInput,
+	readItems,
+	readPlaybook,
+	readQuickParts,
+	searchKnowledge,
+} from "./knowledge.ts";
 
 const text = z
 	.string()
@@ -382,6 +391,38 @@ const reads = new Map([
 			activityInput,
 			"Read recent activity for a record or ask which record to use.",
 			recentActivity,
+		),
+	],
+	[
+		"search_knowledge",
+		tool(
+			knowledgeSearchInput,
+			"Find up to eight ranked brokerage knowledge cards. Pass the partner's question to surface applicable compliance advisories. Read those rules and any selected cards with read_knowledge_items before using them. Historical lessons are labeled separately from current guidance.",
+			searchKnowledge,
+		),
+	],
+	[
+		"read_knowledge_items",
+		tool(
+			knowledgeItemsInput,
+			"Read one to three brokerage knowledge items with full text, evidence, and any compliance gates. Use historical lessons as historical examples.",
+			readItems,
+		),
+	],
+	[
+		"read_quickparts",
+		tool(
+			quickPartsInput,
+			"List loaded QuickParts, or read the variants and ordered template parts for one template_key.",
+			readQuickParts,
+		),
+	],
+	[
+		"read_deal_playbook",
+		tool(
+			dealPlaybookInput,
+			"Read the brokerage deal playbook phases, steps, coaching, resources, and advisory gates. Pass a deal_id for that deal's progress and current phase advisories.",
+			readPlaybook,
 		),
 	],
 ]);
