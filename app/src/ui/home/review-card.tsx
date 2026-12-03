@@ -48,6 +48,18 @@ async function scheduleRequest(path: string, init?: RequestInit): Promise<Respon
 
 type Review = CardReview | EngineDraftReview;
 
+function keepSuggestionOwners(previous: Review, refreshed: CardReview): CardReview {
+  if (!("proposals" in previous) || !("proposals" in refreshed) || !refreshed.proposals) return refreshed;
+  return {
+    ...refreshed,
+    proposals: refreshed.proposals.map((proposal) => {
+      if (!proposal.editable || proposal.owner) return proposal;
+      const owner = previous.proposals?.find(({ id }) => id === proposal.id)?.owner;
+      return owner ? { ...proposal, owner } : proposal;
+    }),
+  };
+}
+
 type State =
   | { phase: "loading" }
   | { phase: "ready" | "editing"; review: Review }
@@ -652,7 +664,7 @@ export function ReviewCard<Item extends ReviewItem>({
         const refreshed = await client.load(result.item);
         if (!alive.current) return;
         anchor.current = result.item;
-        setState({ phase: "ready", review: refreshed });
+        setState({ phase: "ready", review: keepSuggestionOwners(detail, refreshed) });
         if (request.args.decision === "dismiss") host.current?.focus();
         setMessage(
           result.alreadyResolved
@@ -683,7 +695,7 @@ export function ReviewCard<Item extends ReviewItem>({
         const refreshed = await client.load(stays);
         if (!alive.current) return;
         anchor.current = stays;
-        setState({ phase: "ready", review: refreshed });
+        setState({ phase: "ready", review: keepSuggestionOwners(detail, refreshed) });
         setMessage(
           request.verb !== "decide-engine-home-proposal" || result.alreadyResolved
             ? ""

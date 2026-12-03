@@ -413,6 +413,38 @@ test("Home accepts a suggested next step for the selected partner", async (t) =>
   });
 });
 
+test("Home keeps the second suggestion's owner edit when the partner list returns 503 after the first acceptance", async (t) => {
+  const title = "Review sample follow-ups";
+  const cards = [suggestion(11, title, 2)];
+  const writes: Record<string, unknown>[] = [];
+  const page = await openHome(t, cards, { cards, stepOwner: id(1), decide: (args) => writes.push(args) });
+  await page.getByRole("link", { name: title }).click();
+  const open = pane(page, title);
+  const owners = open.getByRole("combobox", { name: "Owner", exact: true });
+  const accept = open.getByRole("button", { name: "Accept", exact: true });
+  await owners.nth(1).selectOption({ label: "Dell" });
+  await page.route("**/api/engine/deals/step-owners", (route) =>
+    route.fulfill({ status: 503, json: { error: "unavailable" } }),
+  );
+  const failedRead = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === "/api/engine/deals/step-owners" && response.status() === 503,
+  );
+  await accept.first().click();
+  await failedRead;
+  await accept.nth(1).waitFor({ state: "detached" });
+  assert.deepEqual(await owners.getByRole("option").allTextContents(), ["Joe", "Dell"]);
+  assert.equal(await owners.inputValue(), id(2));
+  await accept.click();
+  await open.waitFor({ state: "detached" });
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1]?.id, id(111));
+  assert.deepEqual(writes[1]?.edits, {
+    what: "Send the floor plan",
+    due_on: "2026-11-28",
+    owner_party_id: id(2),
+  });
+});
+
 for (const viewport of [
   { width: 390, height: 844 },
   { width: 1440, height: 900 },
