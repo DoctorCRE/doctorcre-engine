@@ -122,11 +122,11 @@ flowchart LR
   center --- n3
   n4["Leases (area)"]
   center --- n4
-  n5["Merged party"]
+  n5["Marketing review (area)"]
   center --- n5
-  n6["Offers (area)"]
+  n6["Merged party"]
   center --- n6
-  n7["Outside ID"]
+  n7["Offers (area)"]
   center --- n7
 ```
 
@@ -139,22 +139,35 @@ config:
 ---
 flowchart LR
   center["Party"]
-  n0["Party company"]
+  n0["Outside ID"]
   center --- n0
-  n1["Party email"]
+  n1["Party company"]
   center --- n1
-  n2["Party phone"]
+  n2["Party email"]
   center --- n2
-  n3["Property (area)"]
+  n3["Party phone"]
   center --- n3
-  n4["Relationships (area)"]
+  n4["Property (area)"]
   center --- n4
-  n5["Social accounts (area)"]
+  n5["Relationships (area)"]
   center --- n5
-  n6["Users and jobs (area)"]
+  n6["Social accounts (area)"]
   center --- n6
-  n7["Vendors and territories (area)"]
+  n7["Users and jobs (area)"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Party"]
+  n0["Vendors and territories (area)"]
+  center --- n0
 ```
 
 ### Party company
@@ -239,6 +252,7 @@ flowchart LR
 | [lead_email_source](next.lead_email_source.md) (`party_id`)                | [party](next.party.md) (`id`)                          |
 | [lead_stage_move](next.lead_stage_move.md) (`party_id`)                    | [party](next.party.md) (`id`)                          |
 | [lease](next.lease.md) (`party_id`)                                        | [party](next.party.md) (`id`)                          |
+| [marketing_attribution](next.marketing_attribution.md) (`party_id`)        | [party](next.party.md) (`id`)                          |
 | [merged_party](next.merged_party.md) (`changed_by_user_id`)                | [app_user](next.app_user.md) (`id`)                    |
 | [merged_party](next.merged_party.md) (`changed_for_user_id`)               | [app_user](next.app_user.md) (`id`)                    |
 | [merged_party](next.merged_party.md) (`changed_by_job`)                    | [job](next.job.md) (`slug`)                            |
@@ -287,7 +301,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client websites](viewpoint-website.md) (1) · [Clients](viewpoint-clients.md) (2) · [Commissions](viewpoint-commissions.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (2) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (1) · [Leads](viewpoint-leads.md) (5) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (3) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (6) · [Social accounts](viewpoint-social-accounts.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
+[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client websites](viewpoint-website.md) (1) · [Clients](viewpoint-clients.md) (2) · [Commissions](viewpoint-commissions.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (2) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (1) · [Leads](viewpoint-leads.md) (5) · [Leases](viewpoint-leases.md) (1) · [Marketing review](viewpoint-marketing-review.md) (1) · [Offers](viewpoint-offers.md) (3) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (6) · [Social accounts](viewpoint-social-accounts.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
 
 ## Tables
 

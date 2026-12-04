@@ -690,3 +690,83 @@ test("the external publisher can schedule through the review window on an accoun
 		external_publisher: "blotato",
 	});
 });
+
+test("intake mints HTTPS links with the deployed writer binding and replaces each placeholder", async () => {
+	const payload = {
+		...photoPost(91, []),
+		format: "text",
+		scheduled_at: "2027-04-20T15:00:00Z",
+		text: "Read {{resource}} and {{guide}}. Save {{resource}}.",
+		links: [
+			{
+				placeholder: "{{resource}}",
+				destination: "https://example.invalid/resources",
+			},
+			{
+				placeholder: "{{guide}}",
+				destination: "https://example.invalid/guide",
+			},
+		],
+	};
+	assert.deepEqual(
+		await refusal(
+			await create({
+				...payload,
+				links: [
+					{
+						placeholder: "{{resource}}",
+						destination: "http://example.invalid/resources",
+					},
+				],
+			}),
+		),
+		[400, "invalid_post"],
+	);
+	const { NEXT_DATABASE: DATABASE_WRITER, POST_MEDIA } = env();
+	const bindings = { DATABASE_WRITER, POST_MEDIA };
+	assert.equal(
+		(
+			await upload(
+				jpeg,
+				jpeg.length,
+				"?name=Example%20writer%20card.jpg",
+				bindings,
+			)
+		).status,
+		201,
+	);
+	const response = await intake.request(
+		"https://engine.example.invalid/posts",
+		{ method: "POST", body: JSON.stringify(payload) },
+		bindings,
+	);
+	assert.equal(response.status, 201);
+	const saved = z
+		.looseObject({ text: z.looseObject({ body: z.string() }) })
+		.parse(await response.json());
+	const client = new pg.Client({ connectionString: target.href });
+	await client.connect();
+	try {
+		const { rows } = await client.query<{ code: string; destination: string }>(
+			"select code, destination from tracked_link where post_id = $1 order by destination, code",
+			[payload.id],
+		);
+		assert.deepEqual(
+			rows.map(({ destination }) => destination),
+			["https://example.invalid/guide", "https://example.invalid/resources"],
+		);
+		const [guide, resource] = rows;
+		assert(guide && resource);
+		assert.match(guide.code, /^[a-z0-9]{7}$/);
+		assert.match(resource.code, /^[a-z0-9]{7}$/);
+		const guideUrl = `https://engine.example.invalid/go/${guide.code}`;
+		const resourceUrl = `https://engine.example.invalid/go/${resource.code}`;
+		assert.equal(
+			saved.text.body,
+			`Read ${resourceUrl} and ${guideUrl}. Save ${resourceUrl}.`,
+		);
+		assert.deepEqual(await (await read(`/posts/${payload.id}`)).json(), saved);
+	} finally {
+		await client.end();
+	}
+});

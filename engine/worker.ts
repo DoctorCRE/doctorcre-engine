@@ -82,7 +82,13 @@ import { leadSourceSenders } from "./leads/source-senders.ts";
 import { livePublishContext } from "./live/publish.ts";
 import { jobLive, partnerLive } from "./live/routes.ts";
 import { linkedinSync } from "./marketing/linkedin-sync.ts";
+import {
+	marketingAttributions,
+	trackedLinkRedirects,
+} from "./marketing/links.ts";
+import { marketingReadings } from "./marketing/readings.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
+import { partnerMarketingWeek, studioMarketingWeek } from "./marketing/week.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
 import { morningDigestJobs } from "./morning-digest.ts";
@@ -292,6 +298,9 @@ partnerApi.route("/api/engine", knowledgeReview);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);
+partnerApi.route("/api/engine", partnerMarketingWeek);
+partnerApi.route("/api/engine", marketingReadings);
+partnerApi.route("/api/engine", marketingAttributions);
 
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 512 * 1024,
@@ -358,6 +367,8 @@ app.use(
 );
 app.route("/intake", intake);
 app.route("/intake", linkedinSync);
+app.route("/intake", studioMarketingWeek);
+app.route("/", trackedLinkRedirects);
 
 // The old system's Studio jobs save here, each naming itself and the partner it works for.
 app.use(

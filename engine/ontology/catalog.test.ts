@@ -9,7 +9,11 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop function next.marketing_week(uuid,date), next.marketing_day_7_averages(timestamptz);
 		drop function next.post_latest_quality_checks(uuid), next.post_rotation_conflicts(uuid), next.posts_at_day_7(timestamptz);
+		drop function next.post_day_7(timestamptz);
+		drop table next.marketing_attribution, next.link_click, next.tracked_link;
+		drop function next.marketing_attribution_party_found_by_post();
 		drop trigger idea_source_approved on next.post;
 		drop trigger post_approval_reasons on next.post;
 		drop trigger post_checked_before_auto on next.post;

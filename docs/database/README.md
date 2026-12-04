@@ -50,6 +50,8 @@ flowchart LR
   a-people ---|2| a-home-calendar
   a-doc["Doc"]
   a-people ---|2| a-doc
+  a-marketing-review["Marketing review"]
+  a-people ---|1| a-marketing-review
   a-social-accounts["Social accounts"]
   a-people ---|1| a-social-accounts
   a-website["Client websites"]
@@ -74,6 +76,7 @@ flowchart LR
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
+  click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-social-accounts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-social-accounts.md"
   click a-website href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-website.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
@@ -622,7 +625,7 @@ flowchart LR
   a-marketing-categories["Marketing categories"]
   a-marketing-posts ---|3| a-marketing-categories
   a-marketing-review["Marketing review"]
-  a-marketing-posts ---|2| a-marketing-review
+  a-marketing-posts ---|4| a-marketing-review
   a-social-accounts["Social accounts"]
   a-marketing-posts ---|1| a-social-accounts
   a-users-jobs["Users and jobs"]
