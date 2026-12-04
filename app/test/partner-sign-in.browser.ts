@@ -8,7 +8,7 @@ import { createInvoiceFixture, invoiceTrackerFixture } from "../js/invoice-track
 import { isRetiredPage } from "../js/routes.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, returnToTab, WAIT_MS } from "./browser-harness.mjs";
 import carrReply from "./fixtures/action-link-reply.v2.json" with { type: "json" };
 import anniversaries from "./fixtures/client-anniversary-panel/recordings.json" with { type: "json" };
 import carrDocumentText from "./fixtures/deal-document-text/produced.json" with { type: "json" };
@@ -795,7 +795,8 @@ for (const lookup of ["stalled", "unknown", "on"]) {
     assert.equal(await page.getByText("A LITTLE LOOK AHEAD", { exact: true }).count(), 0);
     if (lookup === "on") {
       unavailable = true;
-      await page.clock.fastForward(60_001);
+      await page.clock.fastForward(1000);
+      await returnToTab(page);
       const failure = page.getByRole("status").filter({ hasText: "Reminders and Inbox unavailable" });
       await failure.waitFor({ timeout: 5000 });
       assert.ok(await page.getByText(filingTitle, { exact: true }).isVisible());

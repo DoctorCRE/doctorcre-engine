@@ -12,7 +12,7 @@ test.afterAll(async () => {
 });
 
 async function mockReads(page: Page) {
-  const requests = { feed: 0, saves: 0, title: "Demo Practice Deal", updates: 0, activity: 0 };
+  const requests = { board: 0, feed: 0, saves: 0, title: "Demo Practice Deal", updates: 0, activity: 0 };
   await page.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== server.url) return route.abort();
@@ -60,6 +60,7 @@ async function mockReads(page: Page) {
       };
       let result = {};
       if (name === "deal-room-board") {
+        requests.board++;
         result = {
           actor: "joe",
           board_from_engine: true,
@@ -208,7 +209,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-for (const trigger of ["focus", "visibility", "interval", "save"]) {
+for (const trigger of ["focus", "visibility after a quiet minute", "save"]) {
   test(`Local Deals refreshes the board on ${trigger}`, async ({ page }) => {
     const requests = await mockReads(page);
     await page.clock.install({ time: new Date("2026-11-20T16:00:00Z") });
@@ -224,16 +225,21 @@ for (const trigger of ["focus", "visibility", "interval", "save"]) {
       await expect(dealName(page)).toHaveText("Demo Practice After Save");
       return;
     }
+    const originalTitle = requests.title;
     requests.title = "Demo Practice Refreshed";
     if (trigger === "focus") await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    if (trigger === "visibility")
+    if (trigger === "visibility after a quiet minute") {
+      const boardReads = requests.board;
+      await page.clock.runFor(61_000);
+      await expect(dealName(page)).toHaveText(originalTitle);
+      expect(requests.board).toBe(boardReads);
       await page.evaluate(() => {
         Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
         document.dispatchEvent(new Event("visibilitychange"));
         Reflect.deleteProperty(document, "visibilityState");
         document.dispatchEvent(new Event("visibilitychange"));
       });
-    if (trigger === "interval") await page.clock.fastForward(60_000);
+    }
     await expect(dealName(page)).toHaveText(requests.title);
   });
 }

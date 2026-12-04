@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
-import { chromium, pausedClock, waitForAsync } from './browser-harness.mjs';
+import { chromium, pausedClock, returnToTab, waitForAsync } from './browser-harness.mjs';
 const root = new URL('../', import.meta.url);
 const phases = ['On Deck', 'Research', 'Site selection', 'Negotiation', 'Legal', 'Diligence', 'Closing', 'Closed'];
 async function open(t, { width = 1440, height = 960, reducedMotion = 'no-preference', many = false, review = false, deal = null, prospect = false, legalDestination = false, savesOn = false, timezoneId, prepareLive } = {}) {
@@ -54,7 +54,7 @@ const refresh = page => page.evaluate(async () => (await import('/js/pipeline.js
 // The second of headroom keeps a slow runner from pausing at a time that has already passed.
 const freezeClock = async page => page.clock.pauseAt(await page.evaluate(() => Date.now() + 1000));
 
-test('a linked Deals detail 503 or timeout leaves board refresh and change-feed polling running', async t => {
+test('a linked Deals detail 503 or timeout preserves board and change-feed refresh on return', async t => {
   for (const failure of ['503', 'timeout']) await t.test(failure, async t => {
     const held = Promise.withResolvers();
     const cursor = 'demo-deals-cursor';
@@ -104,9 +104,9 @@ test('a linked Deals detail 503 or timeout leaves board refresh and change-feed 
       const url = new URL(response.url());
       return url.pathname === '/pipeline/changes' && url.searchParams.get('cursor') === cursor;
     });
-    await page.clock.runFor(60_000 - elapsed);
-    assert.ok((await board).ok(), 'board refresh continues');
-    assert.ok((await feed).ok(), 'feed polling continues from the initial cursor');
+    await returnToTab(page);
+    assert.ok((await board).ok(), 'the board refreshes on return');
+    assert.ok((await feed).ok(), 'the feed refreshes from the initial cursor');
   });
 });
 

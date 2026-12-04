@@ -341,6 +341,59 @@ test("W14 autonomous refresh retains filters and expanded evidence, recovers fai
   assert.equal(await page.locator(".relationship-node").count(), 0);
   assert.deepEqual(h.errors, []);
 });
+
+test("A successful expiry revalidation keeps the open relationship populated", async (t) => {
+  const { page, setVersion } = await open(t);
+  await page.goto("http://localhost/relationships?mode=live");
+  await page.locator("#networkNodes").getByRole("button", { name: /Demo Healthcare Lending/ }).click();
+  const dialog = page.getByRole("dialog");
+  const heading = dialog.getByRole("heading", { name: "Demo Healthcare Lending", exact: true });
+  await heading.waitFor();
+  const nodes = await page.locator(".relationship-node").count();
+  const reading = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route("**/api/v1/business/relationships*", async (route) => {
+    reading.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  setVersion(1);
+  try {
+    await page.clock.runFor(125_000);
+    await reading.promise;
+    assert.equal(await heading.isVisible(), true, "the open relationship stays visible during revalidation");
+    assert.equal(await page.locator(".relationship-node").count(), nodes);
+  } finally {
+    release.resolve();
+  }
+  await dialog.getByText("Demo refreshed summary", { exact: true }).waitFor();
+  assert.equal(await heading.isVisible(), true);
+});
+
+test("Expiry clears a relationship when the idle poller cannot revalidate on return", async (t) => {
+  const { page } = await open(t);
+  await page.goto("http://localhost/relationships?mode=live");
+  await page.locator("#networkNodes").getByRole("button", { name: /Demo Healthcare Lending/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(31 * 60_000);
+  let reads = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/business/relationships") reads++;
+  });
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".relationship-node").count(), 0);
+  assert.equal(reads, 0);
+});
+
 test("W14 malformed data, zoom fit and measured reduced motion", async (t) => {
   const h = await open(t),
     { page } = h;

@@ -278,7 +278,15 @@ test('A live Leads refresh keeps keyboard focus on the selected Link action', as
   await page.routeWebSocket('**/api/engine/live', connected.resolve);
   await routeLeads(page, { engineSignIn: true, getBoard: () => board, getDetail: row => ({ ...detail(row), notes }) });
   await page.goto('http://localhost/leads?mode=live');
-  await page.locator('[data-expand-stage="new"]').click();
+  const expandedStage = page.locator('[data-expand-stage="new"]');
+  await expandedStage.waitFor();
+  const socket = await connected.promise;
+  const firstLiveRead = page.waitForResponse(response => new URL(response.url()).pathname === '/mcp' &&
+    response.request().postDataJSON()?.params?.name === 'lead-board');
+  socket.send(JSON.stringify({ type: 'hello', epoch: 'demo', seq: 0 }));
+  await firstLiveRead;
+  await page.locator('#leadBoard[aria-busy="false"]').waitFor();
+  await expandedStage.click();
   const card = page.getByRole('button', { name: 'Dr. Example 19', exact: true });
   await card.focus();
   await page.keyboard.press('Enter');
@@ -287,13 +295,11 @@ test('A live Leads refresh keeps keyboard focus on the selected Link action', as
   await link.focus();
   const oldCard = await card.elementHandle();
   notes = 'Changed synthetic note';
-  const socket = await connected.promise;
-  socket.send(JSON.stringify({ type: 'hello', epoch: 'demo', seq: 0 }));
   socket.send(JSON.stringify({ type: 'notice', topic: 'lead', id: lead.id, version: 1, seq: 1 }));
   await page.getByText(notes, { exact: true }).first().waitFor();
   assert.equal(await link.evaluate(node => node === document.activeElement), true);
   assert.equal(await oldCard.evaluate(node => node.isConnected), false);
   await page.keyboard.press('Escape');
   await page.locator('#leadDetail').waitFor({ state: 'hidden' });
-  assert.equal(await card.evaluate(node => node === document.activeElement), true);
+  await settles(async () => assert.equal(await card.evaluate(node => node === document.activeElement), true));
 });
