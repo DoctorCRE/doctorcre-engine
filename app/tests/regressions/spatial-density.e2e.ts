@@ -12,6 +12,7 @@ import {
   homeHeavyDashboard,
   homeHeavyMeetings,
   homeMeetings,
+  homeSweepDashboard,
   knowledgeRevisions,
   populatedDealId,
   populatedDealRoom,
@@ -332,34 +333,69 @@ for (const [state, prepare] of [
     for (const viewport of [
       { width: 1280, height: 720 },
       { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
     ]) {
       await browser.setViewport(viewport);
       await app.open("/");
       await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-attention')).toBeVisible();
       await settled(browser);
-      const fit = await browser.evaluate(() => {
-        const slot = document.getElementById("appMainSlot");
-        const grid = document.querySelector(".home-bento-grid")?.getBoundingClientRect();
-        const tiles = [...document.querySelectorAll(".home-bento-grid > *")].map((tile) =>
-          tile.getBoundingClientRect(),
-        );
-        return {
-          page: document.documentElement.scrollHeight - innerHeight,
-          region: slot ? slot.scrollHeight - slot.clientHeight : 0,
-          gridBottom: grid ? grid.bottom - innerHeight : Number.POSITIVE_INFINITY,
-          spill: Math.max(0, ...tiles.map((tile) => tile.bottom - (grid?.bottom ?? 0))),
-          // Tiles cover the grid but for its hairline seams: an omitted tile leaves no hole.
-          cover: grid ? tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0) / (grid.width * grid.height) : 0,
-        };
-      });
+      const fit = await homeFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
-      expect(fit.page, report).toBeLessThanOrEqual(1);
-      expect(fit.region, report).toBeLessThanOrEqual(1);
-      expect(fit.gridBottom, report).toBeLessThanOrEqual(0);
-      expect(fit.spill, report).toBeLessThanOrEqual(1);
-      expect(fit.cover, report).toBeGreaterThanOrEqual(0.97);
+      expectHomeFits(fit, report);
+      // The tiles reach the main region's padded edges: a wide screen leaves no empty gutter beside them.
+      expect(fit.gutter, report).toBeLessThanOrEqual(1);
     }
   });
+
+test("B1 Home keeps an open long attention sweep inside a computer screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubHome(app, browser, homeSweepDashboard);
+  await browser.setViewport({ width: 1280, height: 720 });
+  await app.open("/");
+  await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-attention')).toBeVisible();
+  await browser.locator("summary").filter({ hasText: "Sample sweep" }).click();
+  await expect(browser.locator("details[open] li").nth(41)).toBeAttached();
+  await settled(browser);
+  const fit = await homeFit(browser);
+  const report = `open sweep 1280x720: ${JSON.stringify(fit)}`;
+  expectHomeFits(fit, report);
+  // The tiles keep most of the screen; the sweep's list scrolls inside its own frame.
+  expect(fit.gridHeight, report).toBeGreaterThanOrEqual(360);
+});
+
+type HomeFit = Awaited<ReturnType<typeof homeFit>>;
+function homeFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const grid = document.querySelector(".home-bento-grid")?.getBoundingClientRect();
+    const tiles = [...document.querySelectorAll(".home-bento-grid > *")].map((tile) => tile.getBoundingClientRect());
+    const box = slot?.getBoundingClientRect();
+    const style = slot && getComputedStyle(slot);
+    const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
+    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      gridBottom: grid ? grid.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      gridHeight: grid?.height ?? 0,
+      gutter: grid ? Math.max(grid.left - left, right - grid.right) : Number.POSITIVE_INFINITY,
+      spill: Math.max(0, ...tiles.map((tile) => tile.bottom - (grid?.bottom ?? 0))),
+      // Tiles cover the grid but for its hairline seams: an omitted tile leaves no hole.
+      cover: grid ? tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0) / (grid.width * grid.height) : 0,
+    };
+  });
+}
+function expectHomeFits(fit: HomeFit, report: string) {
+  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.gridBottom, report).toBeLessThanOrEqual(0);
+  expect(fit.spill, report).toBeLessThanOrEqual(1);
+  expect(fit.cover, report).toBeGreaterThanOrEqual(0.97);
+}
 
 test("B3 a phase tile's height follows its own content", {
   tags: ["regression", "spatial"],

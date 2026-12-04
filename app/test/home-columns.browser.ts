@@ -2506,3 +2506,54 @@ for (const [width, height] of [
         });
       if (width === 1440 && theme === "dark") await verifyStepEnded(page, row, progress);
     });
+
+// The shell's Quick add and Home's own + open the same picker: wherever the shell's compact bar shows its +,
+// Home's stays hidden, and on a computer Home's + Add leads the top bar beside the rail's.
+for (const [width, height, touch] of [
+  [390, 844, true],
+  [740, 390, true],
+  [844, 390, true],
+  [700, 900, false],
+  [1280, 720, false],
+  [1440, 900, false],
+] as const)
+  test(`Home shows one Quick add control in its bar at ${width}x${height}`, async (t) => {
+    const page = await openHome(t, width, height, [], comingUpDates, dashboard, undefined, { touch });
+    const shown = await page.evaluate(() =>
+      [...document.querySelectorAll("[data-quick-add-trigger]")]
+        .filter((control) => {
+          const box = control.getBoundingClientRect();
+          return control.checkVisibility({ visibilityProperty: true }) && box.width > 0 && box.height > 0;
+        })
+        .map((control) => control.getAttribute("aria-label")),
+    );
+    const compact = width <= 760 || (touch && width <= 1023);
+    assert.deepEqual(shown, compact ? ["Quick add"] : ["Quick add", "+ Add"]);
+  });
+
+// WCAG 2.2 SC 1.4.11: an unchecked Your Moves box keeps a 3:1 outline against its tile in every theme.
+for (const theme of ["dark", "light"] as const)
+  for (const assist of [false, true])
+    test(`An unchecked Your Moves box holds 3:1 in ${theme}${assist ? " with Color Assist" : ""}`, async (t) => {
+      const page = await openHome(t, 1440, 900, [], comingUpDates, dashboard, undefined, {
+        theme,
+        configure: async (page) => {
+          await page.addInitScript((on) => localStorage.setItem("dealroom-color-assist", on ? "on" : "off"), assist);
+        },
+      });
+      const box = page.getByRole("region", { name: "Your Moves", exact: true }).locator("label.home-done").first();
+      const ratio = await box.evaluate((label) => {
+        const luminance = (color: string) => {
+          const [r = 0, g = 0, b = 0] = (color.match(/[\d.]+/g) ?? []).slice(0, 3).map((value) => {
+            const unit = Number(value) / 255;
+            return unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const outline = luminance(getComputedStyle(label, "::before").borderTopColor);
+        const tile = luminance(getComputedStyle(label.closest(".home-bento-tile") ?? label).backgroundColor);
+        const [light = 0, dark = 0] = [outline, tile].sort((a, b) => b - a);
+        return (light + 0.05) / (dark + 0.05);
+      });
+      assert.ok(ratio >= 3, `the box outline reads at ${ratio.toFixed(2)}:1`);
+    });

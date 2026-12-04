@@ -288,6 +288,16 @@ export const homeHeavyDashboard: Json = {
     ),
   ),
 };
+/** The heavy Home with a long attention sweep, whose open list must scroll inside its own frame. */
+export const homeSweepDashboard: Json = {
+  ...homeHeavyDashboard,
+  attention_sweep: {
+    scheduled_at: "2026-12-03T14:00:00Z",
+    label: "Sample sweep",
+    item_count: 42,
+    item_ids: Array.from({ length: 42 }, (_, index) => `suggestion:${uuid(9000 + index)}`),
+  },
+};
 export const homeHeavyMeetings: Json[] = Array.from({ length: 8 }, (_, index) => ({
   title: `Sample planning meeting ${index + 1}`,
   start: `2026-12-03T${String(13 + index).padStart(2, "0")}:00:00Z`,

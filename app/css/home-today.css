@@ -285,10 +285,11 @@
   margin: var(--space-1) var(--space-3) 0;
 }
 
-/* Your Moves checkbox: a square drawn in the hairline tone; hovering previews the tick. */
+/* Your Moves checkbox: a square in the quiet ink, which holds 3:1 in every theme; hovering previews the tick. */
 .home-redesigned .home-done::before {
   width: 16px;
   height: 16px;
+  border-color: var(--fg-quiet);
   border-radius: var(--radius-1);
   transition: border-color var(--duration-hover) var(--ease-out);
 }
@@ -306,7 +307,7 @@
   transform: translateY(-1px) rotate(-45deg);
   transition: opacity var(--duration-hover) var(--ease-out);
 }
-.home-redesigned label.home-done:hover::before { border-color: var(--fg-muted); }
+.home-redesigned label.home-done:hover::before { border-color: var(--fg); }
 .home-redesigned label.home-done:hover::after { opacity: 1; }
 /* A step finished elsewhere has no box to tick; a bullet keeps its row aligned. */
 .home-redesigned span.home-done::before {
@@ -940,7 +941,7 @@ details.home-today-row > :not(summary) {
   .home-inbox.home-redesigned {
     block-size: 100%;
   }
-  .has-app-layout main:has(.home-redesigned) .inbox-shell { padding-bottom: 0; }
+  .has-app-layout main:has(.home-redesigned) .inbox-shell { max-width: none; padding-bottom: 0; }
   .home-redesigned > .home-cockpit {
     display: grid;
     flex: 1 1 0;
@@ -953,7 +954,14 @@ details.home-today-row > :not(summary) {
     gap: var(--space-3);
     min-block-size: 0;
   }
-  .home-sections.home-executive:has(> :not(.home-bento-grid)) { grid-template-rows: auto minmax(0, 1fr); }
+  /* An open attention sweep takes at most 30% of the height and scrolls its own list; the tiles keep the rest. */
+  .home-sections.home-executive:has(> :not(.home-bento-grid)) { grid-template-rows: fit-content(30%) minmax(0, 1fr); }
+  .home-sections.home-executive > :not(.home-bento-grid) {
+    min-block-size: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
   .home-bento-grid {
     grid-template-columns: repeat(12, minmax(0, 1fr));
     grid-template-rows: repeat(5, minmax(0, 1fr));
@@ -1042,9 +1050,11 @@ details.home-today-row > :not(summary) {
   .inbox-shell .home-deal-record:not(:modal) { inset-block: 0; inset-inline-end: 0; }
 }
 
-@media (max-width: 600px) {
-  /* The shell's Quick add already sits in the top bar, so Home's own + would be a second one. */
+/* Where the shell's compact bar shows its Quick add (app-shell.css), Home's own + would be a second one. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   :is(.inbox-shell, .home-topbar-slot) .home-utility-controls > [data-quick-add-trigger] { display: none; }
+}
+@media (max-width: 600px) {
   /* Phone: the date and the three actions share one row; the critical-dates pill sits under them. */
   .home-utility { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
   .home-utility-date { display: contents; }
