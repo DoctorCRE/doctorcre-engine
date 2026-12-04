@@ -98,6 +98,21 @@ test("Scroll cues stay out of the resting screen and follow a partner's scroll",
       assert.equal(rest.snap, "x", "dates snap by proximity");
       assert.equal(rest.overflow, 0, "the page never scrolls sideways");
 
+      // A reader nested in the region keeps an empty line while only the region scrolls.
+      await (await region(page)).evaluate((element) => {
+        const side = document.createElement("div");
+        side.className = "activity-side nested-reader";
+        const list = document.createElement("div");
+        list.className = "activity-list";
+        Object.assign(list.style, { height: "120px", overflowY: "auto" });
+        for (let row = 0; row < 20; row++) {
+          const item = document.createElement("div");
+          item.style.height = "40px";
+          list.append(item);
+        }
+        side.append(list);
+        element.append(side);
+      });
       await scrollRegion(page, 1e6);
       await regionMarked(page, true);
       const moved = await page.evaluate(() => {
@@ -106,6 +121,13 @@ test("Scroll cues stay out of the resting screen and follow a partner's scroll",
       });
       assert.notEqual(moved?.[0], "none", "the sticky header separates from content under it");
       assert.notEqual(moved?.[1], REST_BAR, "the reading line grows with the scroll");
+      assert.equal(
+        await page
+          .locator(".nested-reader > .activity-list")
+          .evaluate((list) => getComputedStyle(list, "::before").transform),
+        REST_BAR,
+        "an untouched nested reader keeps an empty line",
+      );
 
       await scrollRegion(page, 0);
       await regionMarked(page, false);
