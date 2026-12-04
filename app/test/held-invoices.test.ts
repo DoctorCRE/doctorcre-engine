@@ -121,6 +121,10 @@ async function runScenario(scenario: Scenario) {
   const replies: { status: number; body: unknown }[] = [];
   const refreshedInstallment = Promise.withResolvers<void>();
   const inFlight = new Set<Promise<Response>>();
+  const delayedRead = Promise.withResolvers<void>();
+  let delayedRequest: Promise<Response> | undefined;
+  let skillReadPending = false;
+  let skillReadSettledAfterClose = false;
   function browserFetch(path: string, init?: RequestInit) {
     const url = new URL(path, pageUrl);
     assert.equal(url.origin, pageUrl.origin, "The live deal page uses the App origin");
@@ -146,8 +150,15 @@ async function runScenario(scenario: Scenario) {
         replies.push({ status: reply.status, body: await reply.clone().json() });
       if (method === "GET" && url.pathname === heldPath && replies.some(({ status }) => status === 409))
         await refreshedInstallment.promise;
+      if (scenario === "empty" && response === delayedRequest) {
+        skillReadPending = true;
+        await delayedRead.promise;
+        skillReadSettledAfterClose = !dom?.window.document;
+      }
       return reply;
     });
+    if (scenario === "empty" && !delayedRequest && url.pathname.includes("/doc/skill-sessions/"))
+      delayedRequest = response;
     inFlight.add(response);
     void response.then(
       () => inFlight.delete(response),
@@ -182,6 +193,12 @@ async function runScenario(scenario: Scenario) {
       };
     }
     Object.assign(win, {
+      CSS: {
+        escape: (value: string) => {
+          assert.equal(value, deal);
+          return value;
+        },
+      },
       fetch: browserFetch,
       Headers,
       Request,
@@ -265,8 +282,8 @@ async function runScenario(scenario: Scenario) {
       // Drain requests made by the preceding DOM action, including any session check.
       do {
         await setImmediate();
-        await Promise.allSettled(inFlight);
-      } while (inFlight.size);
+        await Promise.allSettled([...inFlight].filter((request) => request !== delayedRequest));
+      } while ([...inFlight].some((request) => request !== delayedRequest));
       assert.equal(sends().length, 0);
       assert.equal(writes().length, 0);
     }
@@ -282,6 +299,7 @@ async function runScenario(scenario: Scenario) {
       review?.click();
       await noApply();
       assert.equal(buttons(doc, emptyApplyAction).filter(enabled).length, 0);
+      await ready(() => skillReadPending, "The background skill read did not start");
       return;
     }
 
@@ -421,8 +439,17 @@ async function runScenario(scenario: Scenario) {
     assert.equal(sends().length, scenario === "timeout" || scenario === "conflict" ? 2 : 1);
     assert.equal(writes().length, scenario === "conflict" ? 2 : 1);
   } finally {
-    dom?.window.close();
+    dom?.window.document.getElementById("panelClose")?.click();
+    delayedRead.resolve();
+    refreshedInstallment.resolve();
+    do {
+      await setImmediate();
+      await Promise.allSettled(inFlight);
+    } while (inFlight.size);
     await server.close();
+    dom?.window.close();
+    assert.equal(skillReadSettledAfterClose, false, "The background read settled after DOM teardown");
+    assert.deepEqual(errors, [], "The deal page shut down without script errors");
   }
 }
 
