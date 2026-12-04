@@ -46,6 +46,9 @@ const stamp = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLo
 const summary = value => String(value || "").split(/\n\s*\n/)[0].slice(0, 230);
 const ownerName = owner => owner ? partnerName(owner) : "Unclaimed";
 const claimButton = lead => !lead.owner && normalizedStage(lead) !== "archived" ? `<button data-claim="${esc(lead.id)}">Claim</button>` : "";
+// Opportunity and qualified leads hand off to the Prospects lane's Add deal, the same conversion it runs.
+const turnIntoDealLink = lead => ["opportunity", "qualified"].includes(normalizedStage(lead)) && UUID.test(lead.party_id ?? "")
+  ? `<a class="btn" href="/deals?${new URLSearchParams({ prospect: lead.party_id, convert: "1" })}">Turn into deal</a>` : "";
 const readOnlyMessage = "Can't edit right now. Refresh to try again.";
 const skeletonCard = '<div class="lead-skeleton" aria-hidden="true"><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span></div>';
 const options = (rows, selected, all) => `<option value="">${all}</option>${rows.map(([key, text]) => `<option value="${esc(key)}"${key === selected ? " selected" : ""}>${esc(text)}</option>`).join("")}`;
@@ -873,7 +876,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       <p id="leadReadOnly" hidden>${readOnlyMessage}</p>
       ${linkedStep ? `<section class="detail-panel"><h3>${linkedStep.status === "done" ? "Completed step" : "Next step"}</h3><p id="lead-linked-step" class="original-entry" data-linked-entry tabindex="-1">${esc(linkedStep.what)}${stepOrigin ? `<small> · ${esc(stepOrigin)}</small>` : ""}${linkedRepeat ? `<small> · ${linkedRepeat}</small>` : ""}</p></section>` : ""}
       ${addNote ? '<section class="detail-panel" data-step-slot></section>' : ""}
-      <div class="detail-actions">${reachOutButton(detail)}${claimButton(detail)}
+      <div class="detail-actions">${reachOutButton(detail)}${claimButton(detail)}${turnIntoDealLink(detail)}
         ${move ? `<div class="auto-move">Moved automatically: ${esc(move.reason || "stage updated")} ${shortDate(move.evidence_date || move.occurred_at, !!move.evidence_date)}${undo ? `<button data-undo="${esc(detail.id)}">Undo</button>` : ""}</div>` : ""}
         ${detail.possible_clients.map(match => `<button class="client-hint" data-link="${esc(detail.id)}" data-client-id="${esc(match.client_id)}">Link to client ${esc(match.name)}</button>`).join("")}
       </div>
@@ -1622,7 +1625,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     refresh: async () => { if (shouldRefresh() && await refresh() === false) throw new Error("Lead board read failed"); },
   });
   const auto = mountAutoRefresh({
-    document: doc, window: win, refresh: liveRefresh.refresh, shouldRefresh,
+    document: doc, window: win, refresh: liveRefresh.refresh, shouldRefresh, periodic: false,
     onResume: () => { suspendPrivateView(); liveRefresh.invalidate(); },
   });
   const resume = () => { if (doc.visibilityState === "hidden") { clearQuiet(); clearResearch(); pageDocContext?.clear(); stopTouch(); state.identityReady = false; ++state.epoch; ++state.detailEpoch; ++state.reviewEpoch; render(); } };

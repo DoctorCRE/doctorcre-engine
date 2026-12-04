@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Page, Request, WebSocketRoute } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -523,7 +523,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
       .getByRole("button", { name: /No critical dates in next 14d/i })
       .or(page.getByRole("region", { name: /Critical Dates/ }))
       .waitFor(),
-    page.locator('.home-kpi-tile[href="/leads"] .home-kpi-num:not([title])').waitFor(),
+    page.locator(".home-leads-line").waitFor(),
   ]);
   return page;
 }
@@ -623,10 +623,11 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   await expect(editor).toBeFocused();
 
   for (const [seq, topic, expected] of [
-    [5, "deal", [dashboard, board, review, dates, tours]],
+    [5, "deal", [dashboard, meetings, board, review, dates, tours, leads]],
     [6, "calendar_agenda", [dashboard, meetings]],
     [7, "tour_plan", [tours]],
     [8, "lead", [dashboard, leads, board, review]],
+    [9, "candidate", [leads]],
   ] as const) {
     reads.length = 0;
     const responses = expected.map(readResponse);
@@ -636,7 +637,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   }
   await page.keyboard.press("Escape");
   steps.push(stepCard(102, "Send updated tour plan"));
-  sendNotice(9, "next_step");
+  sendNotice(10, "next_step");
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
     .getByRole("link", { name: "Send updated tour plan" })
@@ -644,10 +645,18 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
 
   reads.length = 0;
   await page.clock.runFor(61_000);
-  for (const tile of [board, review, dates, tours]) {
-    assert.equal(reads.includes(tile), false, `a quiet minute does not read ${tile}`);
+  assert.deepEqual(reads, [], "a quiet minute reads no Home tiles");
+
+  for (const event of ["visibilitychange", "focus"]) {
+    await page.clock.runFor(1000);
+    const wakeReads = [dashboard, meetings, leads].map(readResponse);
+    if (event === "visibilitychange") await returnToTab(page);
+    else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await Promise.all((await Promise.all(wakeReads)).map((response) => response.finished()));
   }
 
+  await page.clock.runFor(1000);
+  const onlineReads = [dashboard, meetings, leads].map(readResponse);
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     window.dispatchEvent(new Event("offline"));
@@ -656,10 +665,11 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   });
   await expect.poll(() => connections).toBe(2);
   socket = await reconnected;
-  assert.equal(new URL(socket.url()).searchParams.get("after"), "test:9");
+  assert.equal(new URL(socket.url()).searchParams.get("after"), "test:10");
+  await Promise.all(onlineReads);
   const replayReads = [board, review, dates, tours].map(readResponse);
-  sendNotice(10, "deal");
-  socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 10 }));
+  sendNotice(11, "deal");
+  socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 11 }));
   await Promise.all(replayReads);
 
   await page.evaluate(() => {
@@ -673,7 +683,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   await page.locator("#homeRoot [data-inbox-row]").first().waitFor();
   const readsAfterUnmount = inboxReads;
   assert.ok(readsAfterUnmount > 0);
-  sendNotice(11, "home_update");
+  sendNotice(12, "home_update");
   await page.clock.runFor(1000);
   assert.equal(inboxReads, readsAfterUnmount);
 });
@@ -717,7 +727,7 @@ for (const [width, height] of [
   [1280, 640],
 ] as const) {
   for (const theme of ["light", "dark"] as const) {
-    test(`Home Bento tiles have zero inner scrollbars, clean top bar, and 4-tile KPI strip at ${width}x${height} in ${theme}`, async (t) => {
+    test(`Home Bento tiles have zero inner scrollbars, clean top bar, and no summary strip at ${width}x${height} in ${theme}`, async (t) => {
       const page = await openBentoHome(t, { width, height, theme });
 
       // 1. Compact utility bar: full Central date, NO duplicate "Home" heading, quiet Critical Dates pill when empty.
@@ -729,21 +739,9 @@ for (const [width, height] of [
       await utility.getByRole("link", { name: "Ask Doc: Catch me up" }).waitFor();
       await utility.getByRole("button", { name: "+ Add", exact: true }).waitFor();
 
-      // 2. Top 4-tile KPI strip with zero clipping and zero inner scrollbars.
-      const kpiStrip = page.getByRole("region", { name: "Home summary" });
-      const kpiTiles = kpiStrip.locator(":scope > *");
-      assert.equal(await kpiTiles.count(), 4);
-      const kpiMetrics = await kpiTiles.evaluateAll((nodes) =>
-        nodes.map((node) => ({
-          text: node.textContent?.trim(),
-          noVerticalScroll: node.scrollHeight <= node.clientHeight + 1,
-          noHorizontalScroll: node.scrollWidth <= node.clientWidth + 1,
-        })),
-      );
-      for (const tile of kpiMetrics) {
-        assert.equal(tile.noVerticalScroll, true, `KPI tile clips vertically: ${tile.text}`);
-        assert.equal(tile.noHorizontalScroll, true, `KPI tile clips horizontally: ${tile.text}`);
-      }
+      // 2. No summary strip: each tile's header carries its count, and New Leads sits beside the date.
+      assert.equal(await page.getByRole("region", { name: "Home summary" }).count(), 0);
+      await utility.getByRole("link", { name: "9 new leads · 3 follow-ups late" }).waitFor();
 
       // 3. ZERO inner scrollbars on EVERY Home preview tile.
       const tileChecks = await page.locator(".home-bento-grid .home-slice").evaluateAll((tiles) =>
@@ -845,7 +843,7 @@ test("Focus Modal opens with full scrollable list, filters, inline actions, live
   // Action Queue preview shows capped rows; clicking footer opens full Focus Modal.
   const queueTile = page.getByRole("region", { name: "Action Queue", exact: true });
   assert.equal(await queueTile.locator("[data-inbox-row]").count(), 4);
-  await queueTile.getByRole("button", { name: /Review all 6/ }).click();
+  await queueTile.locator(".home-tile-title-btn").click();
 
   const dialog = page.getByRole("dialog", { name: "Action Queue" });
   await dialog.waitFor();
@@ -860,12 +858,13 @@ test("Focus Modal opens with full scrollable list, filters, inline actions, live
   await dialog.getByRole("button", { name: "All", exact: true }).click();
   assert.equal(await dialog.locator("[data-inbox-row]").count(), 6);
 
-  // Select a reply draft, start editing, trigger 1-minute refresh -> modal, selection, and unsaved draft survive!
+  // Returning to Home preserves the open draft.
   await dialog.getByRole("link", { name: "Send reply to Maya Example on tour times" }).click();
   await dialog.getByRole("button", { name: "Edit", exact: true }).click();
   const editor = dialog.getByRole("textbox", { name: "Message", exact: true });
   await editor.fill("Unsaved edit survives refresh");
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await dialog.waitFor();
   assert.equal(await editor.inputValue(), "Unsaved edit survives refresh");
 
@@ -875,7 +874,7 @@ test("Focus Modal opens with full scrollable list, filters, inline actions, live
 
   // Your Moves Focus Modal has Late / Today / No date filters + folded >14d toggle.
   const movesTile = page.getByRole("region", { name: "Your Moves", exact: true });
-  await movesTile.getByRole("button", { name: /View all 7/ }).click();
+  await movesTile.locator(".home-tile-title-btn").click();
   const movesDialog = page.getByRole("dialog", { name: "Your Moves" });
   await movesDialog.waitFor();
   await movesDialog.getByRole("button", { name: "Late", exact: true }).click();
@@ -923,7 +922,7 @@ for (const theme of ["light", "dark"] as const) {
 
     // Mobile Focus Modal for Deals Needing Attention shows the list first, then detail with Back.
     const attention = page.getByRole("region", { name: "Deals Needing Attention", exact: true });
-    await attention.getByRole("button", { name: "Open all ↗", exact: true }).click();
+    await attention.locator(".home-tile-title-btn").click();
     const attentionDialog = page.getByRole("dialog", { name: "Deals Needing Attention" });
     await attentionDialog.waitFor();
     const dealButton = attentionDialog.getByRole("button", { name: /Example Deal 1/ });
@@ -961,7 +960,7 @@ test("Your Moves Focus Modal matches Home Bento checkbox and row styling without
     });
   assert.ok(tileStyle, "expected Home Your Moves preview row");
 
-  await movesTile.getByRole("button", { name: /View all 7/ }).click();
+  await movesTile.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Your Moves" });
   await dialog.waitFor();
 
@@ -1004,7 +1003,7 @@ test("Failed-save alerts and Retry/Dismiss stay visible and clickable inside an 
   });
 
   const queueTile = page.getByRole("region", { name: "Action Queue", exact: true });
-  await queueTile.getByRole("button", { name: /Review all 6/ }).click();
+  await queueTile.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Action Queue" });
   await dialog.waitFor();
 
@@ -1053,7 +1052,7 @@ test("Clicking a Home preview item after filtering or unfolding keeps it visible
   const page = await openBentoHome(t, { width: 1440, height: 900 });
 
   const queueTile = page.getByRole("region", { name: "Action Queue", exact: true });
-  await queueTile.getByRole("button", { name: /Review all 6/ }).click();
+  await queueTile.locator(".home-tile-title-btn").click();
   const queueDialog = page.getByRole("dialog", { name: "Action Queue" });
   await queueDialog.waitFor();
   await queueDialog.getByRole("button", { name: "Replies", exact: true }).click();
@@ -1077,7 +1076,7 @@ test("Clicking a Home preview item after filtering or unfolding keeps it visible
   await queueDialog.waitFor({ state: "hidden" });
 
   const movesTile = page.getByRole("region", { name: "Your Moves", exact: true });
-  await movesTile.getByRole("button", { name: /View all 7/ }).click();
+  await movesTile.locator(".home-tile-title-btn").click();
   const movesDialog = page.getByRole("dialog", { name: "Your Moves" });
   await movesDialog.waitFor();
   await movesDialog.getByRole("button", { name: "Today", exact: true }).click();
@@ -1111,10 +1110,9 @@ test("Clicking a Home preview item after filtering or unfolding keeps it visible
 
 test("Focus Modal traps Tab and Shift+Tab inside the dialog and restores focus on close", async (t) => {
   const page = await openBentoHome(t, { width: 1440, height: 900 });
-  const trigger = page.getByRole("region", { name: "Deals Needing Attention", exact: true }).getByRole("button", {
-    name: "Open all ↗",
-    exact: true,
-  });
+  const trigger = page
+    .getByRole("region", { name: "Deals Needing Attention", exact: true })
+    .locator(".home-tile-title-btn");
   await trigger.click();
 
   const dialog = page.getByRole("dialog", { name: "Deals Needing Attention" });
@@ -1168,19 +1166,14 @@ test("Deals Needing Attention labels non-quiet reasons accurately and matches Mi
     ],
   });
 
-  const kpi = page.getByRole("region", { name: "Home summary" }).getByRole("button", { name: /Active Deals/ });
-  const kpiText = (await kpi.textContent()) ?? "";
-  assert.equal(/quiet/i.test(kpiText), false, `Active Deals KPI should not mislabel as quiet: ${kpiText}`);
-
   const attentionTile = page.getByRole("region", { name: "Deals Needing Attention", exact: true });
-  const footText = (await attentionTile.locator(".home-tile-foot").textContent()) ?? "";
-  assert.match(footText, /1 missing next step/);
-  assert.equal(/quiet/i.test(footText), false, `Footer should not mislabel as quiet: ${footText}`);
+  const headText = (await attentionTile.locator(".home-tile-head").textContent()) ?? "";
+  assert.equal(/quiet/i.test(headText), false, `Deals header should not mislabel as quiet: ${headText}`);
 
   const badges = await attentionTile.locator(".home-deal-badge").allTextContents();
   assert.deepEqual(badges, ["Missing step", "Needs attention"]);
 
-  await attentionTile.getByRole("button", { name: "Open all ↗", exact: true }).click();
+  await attentionTile.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Deals Needing Attention" });
   await dialog.waitFor();
 
@@ -1219,8 +1212,8 @@ test("Home shows live deals while Monday review is pending and after it fails", 
   );
   review.resolve();
   assert.equal((await response).status(), 500);
-  await expect(page.getByRole("button", { name: /Active Deals.*1 attention/ })).toBeVisible();
-  await tile.getByRole("button", { name: "Open all ↗", exact: true }).click();
+  await expect(tile.getByText("Active count unavailable", { exact: true })).toBeVisible();
+  await tile.locator(".home-tile-title-btn").click();
 
   const dialog = page.getByRole("dialog", { name: "Deals Needing Attention" });
   await expect(dialog.getByRole("link", { name: "Research 1" })).toHaveAttribute("href", "/deals?column=research");
@@ -1248,7 +1241,7 @@ test("Home reports deals unavailable when the board read fails", async (t) => {
 test("Stacked 900px Focus Modal hides list while detail is open instead of rendering Back beside a split list", async (t) => {
   const page = await openBentoHome(t, { width: 900, height: 700 });
   const attention = page.getByRole("region", { name: "Deals Needing Attention", exact: true });
-  await attention.getByRole("button", { name: "Open all ↗", exact: true }).click();
+  await attention.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Deals Needing Attention" });
   await dialog.waitFor();
 
@@ -1316,14 +1309,16 @@ test("Schedule Focus Modal retains answered ended meetings after Outlook drops t
     });
   });
 
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const scheduleTile = page.getByRole("region", { name: "Today's Schedule", exact: true });
   await scheduleTile.locator(".home-today-title", { hasText: "Answered Morning Sync" }).waitFor();
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await scheduleTile.locator(".home-today-title", { hasText: "Afternoon Site Walk" }).waitFor();
   await scheduleTile.locator(".home-today-title", { hasText: "Answered Morning Sync" }).waitFor();
 
-  await scheduleTile.getByRole("button", { name: "Full day ↗", exact: true }).click();
+  await scheduleTile.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Today's Schedule" });
   await dialog.waitFor();
   await dialog.getByRole("button", { name: /Answered Morning Sync/ }).waitFor();
@@ -1344,7 +1339,7 @@ test("Focus Modal traps Tab cleanly on read-only waiting cards with fieldset dis
   const page = await openBentoHome(t, { width: 1440, height: 900, waiting: [snoozedSuggestion] });
 
   const waiting = page.getByRole("region", { name: "In motion and waiting", exact: true });
-  await waiting.getByRole("button", { name: "Open all ↗", exact: true }).click();
+  await waiting.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "In motion and waiting" });
   await dialog.waitFor();
 
@@ -1395,7 +1390,7 @@ test("Focus Modal yields Tab to a nested modal dialog even when non-modal #homeD
   const page = await openBentoHome(t, { width: 1440, height: 900 });
 
   const queueTile = page.getByRole("region", { name: "Action Queue", exact: true });
-  await queueTile.getByRole("button", { name: /Review all 6/ }).click();
+  await queueTile.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Action Queue" });
   await dialog.waitFor();
 
@@ -1436,7 +1431,7 @@ test("Your Moves Focus Modal closes the open detail pane when filtering or foldi
   const page = await openBentoHome(t, { width: 1440, height: 900 });
 
   const movesTile = page.getByRole("region", { name: "Your Moves", exact: true });
-  await movesTile.getByRole("button", { name: /View all 7/ }).click();
+  await movesTile.locator(".home-tile-title-btn").click();
   const movesDialog = page.getByRole("dialog", { name: "Your Moves" });
   await movesDialog.waitFor();
 

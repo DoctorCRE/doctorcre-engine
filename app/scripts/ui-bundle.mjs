@@ -10,9 +10,12 @@ import { fileURLToPath } from "node:url";
 export const UI_SOURCE = "src/ui";
 export const SHARED_SOURCE = "../shared";
 export const isSharedSource = path => path.startsWith(`${SHARED_SOURCE}/`) && path.endsWith('.ts');
+export const PORTAL_DEAL = "src/portal/deal-client.ts";
+export const PORTAL_DEAL_ASSET = "js/ui-client-portal-deal.generated.js";
 export const UI_SOURCE_EXTRAS = new Set([
   'js/boot-mode.js', 'js/business-date.js', 'js/routes.js', 'js/read-budget.mjs',
   'js/email-action-receipt.mjs', 'js/visibility-poll.mjs', 'js/read-on-resume.mjs',
+  PORTAL_DEAL, "src/portal/documents.ts", "src/portal/home.ts", "src/portal/messages.ts",
   'js/toast.js', 'js/touch-layout.js', 'contracts/client-needs.v1.json',
 ]);
 const UI_ENTRY = `${UI_SOURCE}/index.tsx`;
@@ -27,6 +30,7 @@ export const UI_ENTRIES = {
   'ui-tour-stop-drag': 'tour-stop-drag',
   'ui-broker-cheat-sheet': 'broker-cheat-sheet',
   'ui-phone-push': 'phone-push',
+  'ui-app-status': 'app-status',
   'ui-phone-call-recovery': 'phone-call-recovery',
   'ui-doc-link-settings': 'doc-link-settings',
   'ui-sign-ins': 'sign-ins',
@@ -89,6 +93,7 @@ export const UI_ENTRIES = {
   'ui-client-deals': 'client-deals',
   'ui-vendor-relationships': 'vendor-relationships',
   'ui-deal-client-portal': 'deal-client-portal',
+  'ui-client-portal-sign-in': 'client-portal/sign-in',
   'ui-timeline': 'timeline',
   'ui-deal-plan': 'deal-plan',
   'ui-page-placeholders': 'page-placeholders',
@@ -127,6 +132,7 @@ export async function uiAssets(readSource) {
     splitting: true, outdir: 'js', entryNames: '[name].generated', chunkNames: 'ui-shared-[hash].generated',
   });
   const assets = new Map(result.outputFiles.map(file => [posix.relative(INSTALL, file.path), Buffer.from(file.contents)]));
+  assets.set(PORTAL_DEAL_ASSET, await uiBundle(readSource, PORTAL_DEAL));
   const worker = await buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: 'iife' });
   assets.set('public-shell/sw.js', Buffer.from(worker.outputFiles[0].contents));
   return assets;
@@ -150,7 +156,7 @@ async function buildUi(readSource, options) {
         const { code } = await transform(await readFile(path, "utf8"), { define: { require: "undefined" } });
         return { contents: code, loader: "js" };
       });
-      builder.onResolve({ filter: /^\.|^src\/ui\// }, async (args) => {
+      builder.onResolve({ filter: /^\.|^src\/(?:ui|portal)\// }, async (args) => {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
         const base = args.kind === "entry-point" ? posix.normalize(args.path)
           : posix.normalize(posix.join(posix.dirname(args.importer), args.path));

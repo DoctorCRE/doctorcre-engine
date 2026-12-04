@@ -161,9 +161,15 @@ async function openDeal(
       body: Buffer.from(await reply.arrayBuffer()),
     });
   });
+  const portalReads: string[] = [];
+  page.on("request", (request) => {
+    const { pathname } = new URL(request.url());
+    if (pathname.includes("/client-portal/")) portalReads.push(pathname);
+  });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
   await page.locator(".deal-path").waitFor();
   await page.waitForLoadState("networkidle");
+  assert.deepEqual(portalReads, [], "the Overview does not load the Client website tab");
   return { page, writes, path: page.getByRole("region", { name: "Deal path" }), releaseMove: () => releaseMove?.() };
 }
 

@@ -350,7 +350,7 @@ export function mountRelationshipNetwork({
     }
   };
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ["relationships"], refresh });
-  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs });
+  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs, periodic: false });
   const selectTab = (value) => {
     const refs = value === "referrals";
     for (const id of ["graphTab", "referralsTab"]) {
@@ -450,10 +450,16 @@ export function mountRelationshipNetwork({
   };
   const resize = () => render();
   window.addEventListener("resize", resize);
+  let expiryReadPending = false;
   const expiry = mountLocalTicker({ document, window, intervalMs: 1000, tick: () => {
-    if (!snapshot || Date.parse(snapshot.valid_until) > Date.now()) return;
-    invalidate();
-    auto.poll();
+    const expired = snapshot;
+    if (!expired || expiryReadPending || Date.parse(expired.valid_until) > Date.now()) return;
+    expiryReadPending = true;
+    void auto.poll().then(() => {
+      expiryReadPending = false;
+      // The poll can return without reading when the tab is idle.
+      if (!disposed && snapshot === expired) invalidate();
+    });
   } });
   selectTab(params.get("view"));
   render();

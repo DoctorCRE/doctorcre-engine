@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { URL } from "node:url";
 import { sql } from "kysely";
 import { z } from "zod";
 import { readNextDealDetail } from "./deals/next-detail.ts";
@@ -2013,88 +2012,40 @@ async function skillTool(
 	return z.json().parse(JSON.parse(result.content[0]?.text ?? "null"));
 }
 
-test("Doc website privately previews or publishes only the verified authorized deployment", async (t) => {
+test("Doc website reviews exact structured content and keeps the last good portal release", async () => {
 	const deal = (await sharedDeal("Example Portal Deal")).ref.id;
 	const clientId = await exampleClient("Example Portal Client");
+	const property = randomUUID();
 	await db.query(`begin; set local engine.job = 'old_system';
+		grant select, insert on deal_client_website_revision, deal_client_website_property,
+			deal_client_website_photo_approval to engine;
+		grant update (published_at) on deal_client_website_revision to engine;
 		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${clientId}', 'client');
+		insert into property (id, address) values ('${property}', '1 Example Avenue');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
 		commit;`);
 	const credential = await issue(owner);
 	const objects = new Map<string, Uint8Array>();
-	const bucket = {
-		async put(key: string, bytes: Uint8Array) {
-			objects.set(key, Uint8Array.from(bytes));
-			return {};
-		},
-		async get(key: string) {
-			const bytes = objects.get(key);
-			return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
+	let failPhoto = false;
+	const bindings = {
+		CLIENT_PORTAL_ORIGIN: "https://client.example.test",
+		DEAL_DOCUMENTS: {
+			async put(key: string, bytes: Uint8Array) {
+				if (failPhoto && key.startsWith("website-assets/"))
+					throw new Error("Example photo write failure");
+				objects.set(key, Uint8Array.from(bytes));
+				return {};
+			},
+			async get(key: string) {
+				const bytes = objects.get(key);
+				return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
+			},
 		},
 	};
 	const slug = "example-portal";
-	const canonical_url = `https://share.doctorcre.com/${slug}`;
-	type Target = {
-		deal_id: string;
-		slug: string;
-		sha256: string;
-		confirmation_key: string;
-	};
-	type Receipt = Target & { canonical_url: string; version_id: string };
-	let failure:
-		| "publish"
-		| "receipt"
-		| "served"
-		| "lost"
-		| "register"
-		| undefined;
-	let publishCalls = 0;
-	let servedReads = 0;
-	const deployments = new Map<string, Receipt>();
-	let current: Receipt | undefined;
-	const publisher = {
-		async allows(target: Target) {
-			return target.deal_id === deal && target.slug === slug;
-		},
-		async publish(target: Target, bytes: Uint8Array) {
-			++publishCalls;
-			assert.equal(
-				createHash("sha256").update(bytes).digest("hex"),
-				target.sha256,
-			);
-			if (failure === "publish") throw new Error("Example publish failure");
-			if (failure === "receipt")
-				return {
-					...target,
-					canonical_url: "https://other.example.test",
-					version_id: "mismatch",
-				};
-			if (failure === "served")
-				return { ...target, canonical_url, version_id: "unserved" };
-			const existing = deployments.get(target.confirmation_key);
-			if (existing) return existing;
-			const receipt = { ...target, canonical_url, version_id: randomUUID() };
-			deployments.set(target.confirmation_key, receipt);
-			current = receipt;
-			if (failure === "lost")
-				throw new Error("Example lost publisher response");
-			return receipt;
-		},
-		async read() {
-			++servedReads;
-			if (failure === "register" && servedReads % 2 === 0)
-				throw new Error("Example registration read failure");
-			return current;
-		},
-	};
-	const baseBindings = {
-		DEAL_DOCUMENTS: bucket,
-		CLIENT_WEBSITE_ORIGIN: "https://share.doctorcre.com",
-	};
-	const publishing = { ...baseBindings, CLIENT_WEBSITE_PUBLISHER: publisher };
 	const session = `/skill-sessions/deal/${deal}/client_website` as const;
-	const stage = async (html: string, withPublisher: boolean) => {
-		const bindings = withPublisher ? publishing : baseBindings;
-		const send = client("joe", connectionString, bindings);
+	const send = client("joe", connectionString, bindings);
+	const stage = async (data: object) => {
 		const { conversation_id } = await send(session, 200, {
 			idempotency_key: randomUUID(),
 			rerun: true,
@@ -2106,11 +2057,7 @@ test("Doc website privately previews or publishes only the verified authorized d
 			credential,
 			claim_id,
 			"stage_skill_result",
-			{
-				kind: "website_preview",
-				slug,
-				content_base64: Buffer.from(html).toString("base64"),
-			},
+			data,
 			bindings,
 		);
 		const proposal = z
@@ -2120,11 +2067,7 @@ test("Doc website privately previews or publishes only the verified authorized d
 				preview_href: z.string(),
 			})
 			.parse(artifact);
-		assert.equal(
-			proposal.kind,
-			withPublisher ? "website_publish" : "website_preview",
-		);
-		const reply = await complete(credential, {
+		const response = await complete(credential, {
 			claim_id,
 			kind: "answered",
 			answer: {
@@ -2134,177 +2077,137 @@ test("Doc website privately previews or publishes only the verified authorized d
 				proposal: artifact,
 			},
 		});
-		assert.equal(reply.status, 204, await reply.text());
-		return { send, turn, proposal, conversation_id };
+		assert.equal(response.status, 204, await response.text());
+		const path = proposal.preview_href.replace("/api/engine/doc", "");
+		return {
+			turn,
+			proposal,
+			conversation_id,
+			preview: () => docClientRequest("joe", connectionString, bindings)(path),
+			otherPreview: () =>
+				docClientRequest("dell", connectionString, bindings)(path),
+			confirm: (approval: object, status: number) =>
+				send(`/turns/${turn.id}/confirmation`, status, approval),
+		};
 	};
-	const portal = () =>
-		nextTransaction(connectionString, "read", async (tx) => {
-			const record = await readNextDealDetail(tx, deal);
-			assert.ok("client_portal_url" in record);
-			return record.client_portal_url;
-		});
-	const privateOnly = await stage("<h1>Private example</h1>", false);
-	assert.equal((await privateOnly.send(session, 200)).state, "done");
-	const chat = await privateOnly.send(
-		`/conversations/${privateOnly.conversation_id}`,
-		200,
-	);
-	assert.partialDeepStrictEqual(chat.turns[0]?.answer, {
-		artifact: privateOnly.proposal,
-		proposal: null,
+	const approvalFor = (sha256: string) => ({
+		idempotency_key: randomUUID(),
+		edits: { kind: "website_publish", deal_id: deal, slug, sha256 },
 	});
-	const previewPath = privateOnly.proposal.preview_href.replace(
-		"/api/engine/doc",
-		"",
+	const released = () =>
+		db
+			.query(
+				`select p.revision, p.name from portal_release r
+		 join deal_client_website_property p on (p.slug, p.revision) = (r.website_slug, r.website_revision)
+		 where r.deal_id = $1 and r.kind = 'website_revision' and r.withdrawn_at is null`,
+				[deal],
+			)
+			.then(({ rows }) => rows);
+	const old = await stage({
+		kind: "website_preview",
+		slug,
+		content_base64: Buffer.from("<h1>Private example</h1>").toString("base64"),
+	});
+	assert.equal(old.proposal.kind, "website_preview");
+	assert.equal(await (await old.preview()).text(), "<h1>Private example</h1>");
+	await old.confirm(approvalFor(old.proposal.sha256), 409);
+	assert.deepEqual(await released(), []);
+
+	const properties = [
+		{
+			property_id: property,
+			name: "First <script>example</script>",
+			address: "1 Example Avenue",
+			rate: "12.00",
+			size_sf: 1500,
+			photo: {
+				type: "image/png",
+				content_base64:
+					"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cWZkAAAAASUVORK5CYII=",
+			},
+		},
+	];
+	const first = await stage({ kind: "website_revision", slug, properties });
+	assert.equal(first.proposal.kind, "website_publish");
+	const staged = objects.get(
+		`doc-skills/${first.turn.id}/${first.proposal.sha256}`,
 	);
-	const preview = await docClientRequest(
-		"joe",
-		connectionString,
-		baseBindings,
-	)(previewPath);
+	assert.ok(staged);
+	assert.equal(
+		first.proposal.sha256,
+		createHash("sha256").update(staged).digest("hex"),
+	);
+	const preview = await first.preview();
 	assert.equal(preview.status, 200);
-	assert.equal(await preview.text(), "<h1>Private example</h1>");
+	assert.match(
+		await preview.text(),
+		/First &lt;script&gt;example&lt;\/script&gt;/,
+	);
 	assert.match(
 		preview.headers.get("Content-Security-Policy") ?? "",
 		/^sandbox;/,
 	);
-	assert.equal(
-		(
-			await docClientRequest(
-				"dell",
-				connectionString,
-				baseBindings,
-			)(previewPath)
-		).status,
-		404,
-	);
-
-	const approvalFor = (sha256: string) => ({
-		idempotency_key: randomUUID(),
-		edits: {
-			kind: "website_publish",
-			deal_id: deal,
-			sha256,
-			slug,
-			password: "synthetic-password",
-		},
-	});
-	await client("joe", connectionString, publishing)(
-		`/turns/${privateOnly.turn.id}/confirmation`,
-		409,
-		approvalFor(privateOnly.proposal.sha256),
-	);
-	assert.equal(publishCalls, 0);
-	assert.equal(await portal(), null);
-
-	const first = await stage("<h1>First example</h1>", true);
-	const events = () =>
-		db
-			.query(
-				"select kind from home_update join doc_skill_push_event using (user_id, event_key) where doc_turn_id = $1",
-				[first.turn.id],
-			)
-			.then(({ rows }) => rows);
-	assert.deepEqual(await events(), []);
-	const confirm = (body: object, status: number) =>
-		first.send(`/turns/${first.turn.id}/confirmation`, status, body);
+	assert.equal((await first.otherPreview()).status, 404);
 	const approval = approvalFor(first.proposal.sha256);
-	assert.equal(await portal(), null);
-	await confirm(
-		{ ...approval, edits: { ...approval.edits, deal_id: randomUUID() } },
-		409,
+	await first.confirm(
+		{ ...approval, edits: { ...approval.edits, password: "unused" } },
+		400,
 	);
-	await confirm(
+	await first.confirm(
 		{ ...approval, edits: { ...approval.edits, sha256: "e".repeat(64) } },
 		409,
 	);
-	await confirm(
-		{ ...approval, edits: { ...approval.edits, slug: "foreign-slug" } },
+	await first.confirm(
+		{ ...approval, edits: { ...approval.edits, slug: "other-example" } },
 		409,
 	);
-	assert.equal(publishCalls, 0);
-	for (const mode of ["publish", "receipt", "served"] as const) {
-		failure = mode;
-		const readsBefore = servedReads;
-		await confirm(approval, 503);
-		if (mode === "receipt") assert.equal(servedReads, readsBefore);
-		assert.equal(await portal(), null);
-		assert.equal(deployments.size, 0);
-	}
-	failure = "lost";
-	await confirm(approval, 503);
-	assert.equal(await portal(), null);
-	assert.equal(deployments.size, 1);
-	assert.deepEqual(await events(), []);
-	const committed = await confirm(approval, 200);
-	assert.partialDeepStrictEqual(committed.result, {
-		kind: "website_publish",
-		deal_id: deal,
-		client_portal_url: canonical_url,
-		open_href: `/api/engine/deals/${deal}/client-website/open`,
-	});
-	assert.equal(await portal(), canonical_url);
-	const opened = await first.send(
-		`/deals/${deal}/client-website/open`,
-		200,
-		{},
+	assert.deepEqual(await released(), []);
+
+	const saved = await first.confirm(approval, 200);
+	const receipt = z
+		.object({ kind: z.string(), deal_id: z.uuid(), client_portal_url: z.url() })
+		.parse(saved.result);
+	assert.equal(receipt.kind, "website_publish");
+	assert.equal(receipt.deal_id, deal);
+	assert.match(
+		receipt.client_portal_url,
+		/^https:\/\/client\.example\.test\/w\/[\da-f-]{36}$/,
 	);
-	assert.equal(
-		new URL(z.object({ url: z.string() }).parse(opened).url).pathname,
-		`/${slug}/`,
-	);
-	assert.equal(deployments.size, 1);
-	const attempts = publishCalls;
-	assert.deepEqual(await confirm(approval, 200), {
-		...committed,
+	assert.deepEqual(await first.confirm(approval, 200), {
+		...saved,
 		replayed: true,
 	});
-	assert.equal(publishCalls, attempts);
-	assert.deepEqual(await events(), [{ kind: "doc_skill_result" }]);
-	const registrations = () =>
-		db
-			.query("select slug from deal_client_website where deal_id = $1", [deal])
-			.then(({ rows }) => rows);
-	assert.deepEqual(await registrations(), [{ slug }]);
-
-	const update = await stage("<h1>Updated example</h1>", true);
-	const updateApproval = approvalFor(update.proposal.sha256);
-	const updatePath = `/turns/${update.turn.id}/confirmation` as const;
-	failure = "publish";
-	const prior = current;
-	await update.send(updatePath, 503, updateApproval);
-	assert.equal(await portal(), canonical_url);
-	assert.deepEqual(current, prior);
-	assert.equal(deployments.size, 1);
-	await t.test(
-		"resume from the verified receipt and replay a lost registration response",
-		async () => {
-			failure = "register";
-			servedReads = 0;
-			await update.send(updatePath, 503, updateApproval);
-			assert.equal(deployments.size, 2);
-			const beforeReplay = publishCalls;
-			failure = undefined;
-			const transport = async () => {
-				const saved = await docClientRequest(
-					"joe",
-					connectionString,
-					publishing,
-				)(updatePath, updateApproval);
-				assert.equal(saved.status, 200);
-				throw new Error("Example lost registration response");
-			};
-			await assert.rejects(transport(), /lost registration response/);
-			const replay = await update.send(updatePath, 200, updateApproval);
-			assert.partialDeepStrictEqual(replay, {
-				replayed: true,
-				result: { deal_id: deal, client_portal_url: canonical_url },
-			});
-			assert.equal(publishCalls, beforeReplay);
-			assert.equal(deployments.size, 2);
-			assert.deepEqual(await registrations(), [{ slug }]);
-		},
+	assert.deepEqual(await released(), [
+		{ revision: 1, name: properties[0]?.name },
+	]);
+	const {
+		rows: [registration],
+	} = await db.query(
+		"select disabled_at is not null as disabled, password_hash <> public.crypt('test', password_hash) as unmatchable from deal_client_website where slug = $1",
+		[slug],
 	);
+	assert.deepEqual(registration, { disabled: true, unmatchable: true });
+	assert.equal(
+		[...objects.keys()].filter((object) => object.startsWith("website-assets/"))
+			.length,
+		1,
+	);
+
+	const second = await stage({
+		kind: "website_revision",
+		slug,
+		properties: properties.map((row) => ({ ...row, name: "New example" })),
+	});
+	const replace = approvalFor(second.proposal.sha256);
+	failPhoto = true;
+	await second.confirm(replace, 503);
+	assert.deepEqual(await released(), [
+		{ revision: 1, name: properties[0]?.name },
+	]);
+	failPhoto = false;
+	const replaced = await second.confirm(replace, 200);
+	assert.deepEqual(replaced.result, saved.result);
+	assert.deepEqual(await released(), [{ revision: 2, name: "New example" }]);
 });
 
 test("both record skills file the edited D-D3 email only on the exact named record", async () => {

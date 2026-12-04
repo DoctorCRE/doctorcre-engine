@@ -87,7 +87,7 @@ test('lost deals have a searchable view and open the shared snapshot',async t=>{
  const {page}=await open(t);
  await page.evaluate(async()=>{const {state}=await import('/js/pipeline.js');const read=state.client.getDeal;state.client.getDeal=async id=>{const detail=await read(id);return {...detail,deal:{...detail.deal,outcome:'lost'}};};state.lostDeals=[{id:'d14',name:'Demo Lost Practice',client_name:'Demo Lost Client',type:'Relocation',outcome:'lost',phase:'Closed'}];});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
- await page.getByRole('button',{name:'Lost deals',exact:true}).click();
+ await page.locator('#dealView').selectOption('Lost deals');
  assert.equal(await page.locator('#closedCount').textContent(),'1 lost deal');
  await page.getByLabel('Search lost deals').fill('Demo Lost Client');
  await page.locator('#closedDealsList [data-open-deal="d14"]').click();
@@ -106,7 +106,7 @@ test('archive-only snapshots hide board mutation controls',async t=>{
   state.client.getDeal=async()=>({deal,thread:[],history:[],participants:[],critical_dates:[]});
  });
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
- await page.getByRole('button',{name:'Closed deals',exact:true}).click();
+ await page.locator('#dealView').selectOption('Closed deals');
  await page.locator('[data-open-deal="demo-archived"]').click();
  await page.locator('#detailUpdateForm').waitFor();
  assert.equal(await page.locator('button[data-path-phase]').count(),0,'archived phase cannot use the board-only move path');
@@ -261,9 +261,9 @@ test('empty legacy next steps preserve existing structured items',async t=>{
 test('a recorded close date keeps an imported deal in history without open-board controls',async t=>{
  const {page,errors}=await open(t,1280,{showDetail:false,closedOn:'2026-10-01'});
  assert.equal(await page.locator('.kanban-column [data-id="d14"]').count(),0);
- await page.getByRole('button',{name:'List',exact:true}).click();
+ await page.locator('#dealView').selectOption('List');
  assert.equal(await page.locator('#kanban [data-id="d14"]').count(),0);
- await page.getByRole('button',{name:'Closed deals',exact:true}).click();
+ await page.locator('#dealView').selectOption('Closed deals');
  await page.locator('#closedDealsList [data-open-deal="d14"]').click();
  await page.locator('#detailUpdateForm').waitFor();
  assert.equal(await page.locator('button[data-path-phase],#detailOwner,#detailParkForm').count(),0);
@@ -426,7 +426,7 @@ for (const width of [390,1280]) for (const theme of ['light','dark']) test(`100-
   return r.top>=board.top-1&&r.bottom<=innerHeight&&h.contains(hit);
  }),true,'collapse keeps its focused heading in view');
  await capture('collapsed');
- await page.locator('#listView').click();await page.locator('#boardView').click();
+ await page.locator('#dealView').selectOption('list');await page.locator('#dealView').selectOption('board');
  await lane.getByRole('button',{name:'Expand Research',exact:true}).click();
  assert.equal(await lane.locator('.kanban-card').count(),100);
  await mkdir(new URL('out/test-artifacts/d02-stages/',root),{recursive:true});
@@ -456,13 +456,13 @@ for (const width of [390, 1440]) for (const theme of ['light','dark']) test(`dea
  await mkdir('out/test-artifacts/WR572.S6.J1',{recursive:true});
  await page.screenshot({path:`out/test-artifacts/WR572.S6.J1/deals-${width}-${theme}.png`});
  if(width===390) { const note=page.locator('.stages-hidden'); await note.scrollIntoViewIfNeeded(); await page.screenshot({path:`out/test-artifacts/WR572.S6.J1/stages-hidden-deals-390-${theme}.png`}); }
- await page.getByRole('button',{name:'List',exact:true}).click();
+ await page.locator('#dealView').selectOption('List');
  await page.screenshot({path:`out/test-artifacts/WR572.S6.J1/deals-list-${width}-${theme}.png`});
 });
 
 test('deal list shows overdue age in its rows', async t => {
  const {page}=await open(t,390,{showDetail:false});
- await page.getByRole('button',{name:'List',exact:true}).click();
+ await page.locator('#dealView').selectOption('List');
  const row=page.locator('.deal-row[data-id="d14"]');
  assert.match(await row.textContent(), /\d+ days overdue/);
 });
@@ -470,7 +470,7 @@ test('deal list shows overdue age in its rows', async t => {
 test('only the list shows overdue age as a tappable flag', async t => {
  const {page}=await open(t,390,{showDetail:false});
  assert.equal(await page.locator('.kanban-card .attention-flag').count(), 0);
- await page.getByRole('button',{name:'List',exact:true}).click();
+ await page.locator('#dealView').selectOption('List');
  const rowFlag=page.locator('.deal-row .attention-flag').first();
  assert.match(await rowFlag.innerText(), /^\d+ days? overdue$/);
  assert.equal(await rowFlag.evaluate(n=>n.tagName), 'BUTTON');

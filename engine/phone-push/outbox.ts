@@ -1,5 +1,9 @@
 import { sql, type Transaction } from "kysely";
 import {
+	type PortalNoticeKind,
+	portalNoticeBody,
+} from "../../shared/client-portal-notices.ts";
+import {
 	attentionQuietAt,
 	currentDocPushSource,
 	lockAttentionPreferences,
@@ -27,6 +31,7 @@ export type PhoneDelivery = {
 	p256dh: string;
 	auth: string;
 	target_ref: string | null;
+	portal_notice?: PortalNoticeKind | null;
 };
 export type PushOutcome =
 	| { kind: "accepted" | "failed" | "gone" | "unknown" }
@@ -137,6 +142,10 @@ async function claim(tx: Transaction<DB>, target: PushTarget, now: Date) {
 		with due as (
 			select q.event_id, q.device_id, q.state, q.attempts,
 				d.endpoint, d.p256dh, d.auth, e.target_ref,
+				case u.what
+					when ${portalNoticeBody.message} then 'message'
+					when ${portalNoticeBody.upload} then 'upload'
+				end as portal_notice,
 				case when q.state = 'sending' then 'unknown'
 					when not coalesce(${deliveryEligibility(target, at)}, false) then 'skipped'
 					when ${attentionQuietAt(sql`local.stamp::time`)} then 'pending'
@@ -146,6 +155,7 @@ async function claim(tx: Transaction<DB>, target: PushTarget, now: Date) {
 			from partner_push_delivery q
 			join partner_push_device d on d.id = q.device_id
 			join partner_push_event e on (e.id,e.user_id) = (q.event_id,q.user_id)
+			left join home_update u on (u.id,u.user_id) = (e.update_id,e.user_id)
 			left join partner_push_session s on s.session_id = d.session_id
 			left join user_preference p on p.user_id = q.user_id
 			cross join lateral (select ${local} as stamp) local
@@ -162,7 +172,7 @@ async function claim(tx: Transaction<DB>, target: PushTarget, now: Date) {
 			end
 		from due where (q.event_id,q.device_id) = (due.event_id,due.device_id)
 		returning q.event_id as id, q.device_id, q.user_id, q.generation, q.attempts, q.state,
-			due.endpoint, due.p256dh, due.auth, due.target_ref
+			due.endpoint, due.p256dh, due.auth, due.target_ref, due.portal_notice
 	`.execute(tx);
 	return job;
 }

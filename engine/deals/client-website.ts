@@ -41,7 +41,7 @@ export const matchesPassword = (
 ) =>
 	sql<boolean>`${verifier} = public.crypt(${passwordDigest(password)}, ${verifier})`;
 
-export async function checkWebsiteRegistration(
+async function checkWebsiteRegistration(
 	tx: Transaction<DB>,
 	{
 		deal_id,
@@ -89,7 +89,7 @@ export async function checkWebsiteRegistration(
 	return { client, registered: false };
 }
 
-export async function registerWebsite(
+async function registerWebsite(
 	tx: Transaction<DB>,
 	args: { deal_id: string; slug: string; password: string },
 ) {

@@ -8,7 +8,7 @@ import { createInvoiceFixture, invoiceTrackerFixture } from "../js/invoice-track
 import { isRetiredPage } from "../js/routes.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium, WAIT_MS } from "./browser-harness.mjs";
+import { chromium, returnToTab, WAIT_MS } from "./browser-harness.mjs";
 import carrReply from "./fixtures/action-link-reply.v2.json" with { type: "json" };
 import anniversaries from "./fixtures/client-anniversary-panel/recordings.json" with { type: "json" };
 import carrDocumentText from "./fixtures/deal-document-text/produced.json" with { type: "json" };
@@ -795,7 +795,8 @@ for (const lookup of ["stalled", "unknown", "on"]) {
     assert.equal(await page.getByText("A LITTLE LOOK AHEAD", { exact: true }).count(), 0);
     if (lookup === "on") {
       unavailable = true;
-      await page.clock.fastForward(60_001);
+      await page.clock.fastForward(1000);
+      await returnToTab(page);
       const failure = page.getByRole("status").filter({ hasText: "Reminders and Inbox unavailable" });
       await failure.waitFor({ timeout: 5000 });
       assert.ok(await page.getByText(filingTitle, { exact: true }).isVisible());
@@ -846,7 +847,7 @@ test("Closing anniversaries shows all 21 engine matches and opens records with b
   await page.goto(server.origin + "/leases?mode=live");
   const panel = page.getByRole("region", { name: "Closing anniversaries" });
   await panel.getByRole("link", { name: "Demo closing 21" }).or(panel.getByRole("alert")).waitFor({ timeout: 5000 });
-  assert.equal(await panel.getByRole("listitem").count(), 21);
+  assert.equal(await panel.locator("tbody tr").count(), 21);
   assert.equal(await panel.getByText(/covers deals closed before|showing the next 20|first slice/i).count(), 0);
   assert.equal(partnerReads.get(closingAnniversaries), `${cookieName}=first`);
   await page.getByRole("button", { name: "More", exact: true }).click();
@@ -1398,7 +1399,11 @@ test("the engine deal page makes no legacy requests", async (t) => {
   const room = page.getByRole("main", { name: "Deal Workspace" });
   await page.getByRole("heading", { name: dealName }).waitFor({ timeout: 4000 });
   await room.getByRole("region", { name: "Communication" }).waitFor({ timeout: 4000 });
-  await room.getByRole("tab", { name: "Tours", exact: true }).click();
+  await room
+    .getByRole("tab", { name: "Tours", exact: true })
+    .or(room.getByRole("button", { name: "Plan a tour" }))
+    .filter({ visible: true })
+    .click();
   await room
     .getByRole("tabpanel", { name: "Tours" })
     .getByText("Not available yet", { exact: true })
@@ -1429,7 +1434,11 @@ for (const [scenario, documentText, message] of [
     await page.goto(server.origin + "/deals?mode=live");
     const dealCard = page.getByRole("button", { name: dealName, exact: true });
     await dealCard.click();
-    await page.getByRole("tab", { name: "Documents", exact: true }).click();
+    await page
+      .getByRole("tab", { name: "Documents", exact: true })
+      .or(page.getByRole("button", { name: "Add a document" }))
+      .filter({ visible: true })
+      .click();
     const panel = page.getByRole("tabpanel", { name: "Documents" });
     assert.equal(
       await panel.getByRole("link", { name: `${filedDocument.name}, Version 1` }).getAttribute("href"),
@@ -1476,7 +1485,11 @@ for (const signIn of partnerModes) {
     const { server, context } = await app(t, { signIn, switchDay: true, documentText: [text], documents: [] });
     const page = await context.newPage();
     await page.goto(server.origin + dealPage);
-    await page.getByRole("tab", { name: "Documents", exact: true }).click();
+    await page
+      .getByRole("tab", { name: "Documents", exact: true })
+      .or(page.getByRole("button", { name: "Add a document" }))
+      .filter({ visible: true })
+      .click();
     const panel = page.getByRole("tabpanel", { name: "Documents" });
     await panel.getByText("No documents filed for this deal.").waitFor();
     await panel.getByLabel("File", { exact: true }).setInputFiles({
@@ -1555,7 +1568,11 @@ test("the engine document text close icon leaves Back ready to return to the boa
   await page.goto(server.origin + "/deals?mode=live");
   const dealCard = page.getByRole("button", { name: dealName, exact: true });
   await dealCard.click();
-  await page.getByRole("tab", { name: "Documents", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Documents", exact: true })
+    .or(page.getByRole("button", { name: "Add a document" }))
+    .filter({ visible: true })
+    .click();
   await page.getByRole("button", { name: `Open text for ${filedDocument.name}, Version 1` }).click();
   const viewer = page.getByRole("dialog", { name: filedDocument.name });
   const close = viewer.getByRole("button", { name: "Close document text" });
@@ -1651,7 +1668,7 @@ for (const engineTours of [true, false]) {
 }
 
 type Stop = { property_id: string } | { address: string; name: string | null };
-type Plan = { planned_on: string; notes: string | null; stops: Stop[] };
+type Plan = { planned_on: string; planned_start_time?: string | null; notes: string | null; stops: Stop[] };
 type Draft = Plan & { idempotency_key: string; revision?: number };
 type Completion = { revision: number; happened_at: string; visited_stops: Stop[]; idempotency_key: string };
 
@@ -1767,8 +1784,11 @@ function tourFixture(t: TestContext, planned = false, cancellationGates?: Readon
         return route.fulfill({ status: path === tours ? 201 : 200, json: { id: tour, revision: ++revision } });
       }
       if (path === tours) {
-        const plans = saved && !meeting ? [{ id: tour, planned_on: saved.planned_on }] : [];
-        if (cancellationGates) plans.push({ id: laterTour, planned_on: "2026-11-25" });
+        const plans =
+          saved && !meeting
+            ? [{ id: tour, planned_on: saved.planned_on, planned_start_time: saved.planned_start_time ?? null }]
+            : [];
+        if (cancellationGates) plans.push({ id: laterTour, planned_on: "2026-11-25", planned_start_time: null });
         return route.fulfill({ json: { tours: plans.filter(({ id }) => !cancelledTours.has(id)), past_tours: [] } });
       }
       if (path === `${tours}/${tour}/stop-list`) return route.fulfill({ json: { text: preview } });
@@ -1835,7 +1855,11 @@ for (const { width, height, touch } of [
         },
       }),
     );
-    await page.getByRole("tab", { name: "Tours", exact: true }).click();
+    await page
+      .getByRole("tab", { name: "Tours", exact: true })
+      .or(page.getByRole("button", { name: "Plan a tour" }))
+      .filter({ visible: true })
+      .click();
     await tourButton(page, "Plan tour").click();
     const cards = page.getByRole("list", { name: "On the client's website" });
     const card = cards.getByRole("button", { name: /Example Clinic/ });
@@ -1869,13 +1893,61 @@ for (const width of [390, 1440])
   test(`Tour notes continue dash bullets at ${width}px`, async (t) => {
     const fixture = tourFixture(t);
     const page = await fixture.open("joe", { width });
-    await page.getByRole("tab", { name: "Tours", exact: true }).click();
+    await page
+      .getByRole("tab", { name: "Tours", exact: true })
+      .or(page.getByRole("button", { name: "Plan a tour" }))
+      .filter({ visible: true })
+      .click();
     await page.getByRole("button", { name: "Plan tour", exact: true }).click();
     const note = page.getByLabel("Tour notes (optional)");
     await note.fill("- Bring a floor plan");
     await note.press("End");
     await note.press("Enter");
     assert.equal(await note.inputValue(), "- Bring a floor plan\n- ");
+  });
+
+test("empty Tours and Documents fold into Overview, and a tour's start time saves and clears", async (t) => {
+  const fixture = tourFixture(t);
+  const page = await fixture.open("joe", { width: 1440, linked: [clinic] });
+  await expect(page.locator(".deal-empty-tab")).toHaveText([
+    "No files · Add a document",
+    "No tours planned · Plan a tour",
+  ]);
+  for (const name of ["Tours", "Documents"]) await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
+  await page.getByRole("button", { name: "Plan a tour" }).click();
+  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await tourButton(page, "Plan tour").click();
+  await page.getByLabel("Tour date").fill("2026-11-24");
+  await page.getByLabel("Start time (optional)").fill("14:30");
+  await tourButton(page, "Add Example Clinic, 10 Example Way").click({ timeout: 5000 });
+  await tourButton(page, "Save tour").click();
+  const row = page.locator("#workspace-tours summary", { hasText: "November 24, 2026 at 2:30 PM" });
+  await row.waitFor();
+  assert.equal(fixture.writes[0]?.planned_start_time, "14:30");
+  // The saved tour's row opens on its own.
+  await tourButton(page, "Edit tour").click({ timeout: 5000 });
+  const start = page.getByLabel("Start time (optional)");
+  assert.equal(await start.inputValue(), "14:30");
+  await start.fill("");
+  await tourButton(page, "Save tour").click();
+  await page.locator("#workspace-tours summary", { hasText: /^November 24, 2026$/ }).waitFor();
+  assert.equal(fixture.writes[1]?.planned_start_time, null);
+});
+
+for (const width of [390, 1440])
+  test(`an empty Tours or Documents tab folds back into Overview when left unsaved at ${width}px`, async (t) => {
+    const fixture = tourFixture(t);
+    const page = await fixture.open("joe", { width, linked: [clinic] });
+    for (const [action, name] of [
+      ["Add a document", "Documents"],
+      ["Plan a tour", "Tours"],
+    ] as const) {
+      await page.getByRole("button", { name: action }).click();
+      await expect(page.getByRole("tab", { name, selected: true })).toBeVisible();
+      await page.getByRole("tab", { name: "Overview", exact: true }).click();
+      await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
+      await expect(page.getByRole("button", { name: action })).toBeVisible();
+    }
   });
 
 test("partners plan, open, and copy a tour using a linked property at phone width", async (t) => {
@@ -1931,7 +2003,11 @@ test("partners plan, open, and copy a tour using a linked property at phone widt
   assert.equal(await joe.getByRole("navigation", { name: "Primary" }).getByText("Tours", { exact: true }).count(), 0);
 
   const dell = await fixture.open("dell");
-  await dell.getByRole("tab", { name: "Tours" }).click();
+  await dell
+    .getByRole("tab", { name: "Tours", exact: true })
+    .or(dell.getByRole("button", { name: "Plan a tour" }))
+    .filter({ visible: true })
+    .click();
   const listed = dell.locator("#workspace-tours summary", { hasText: "November 24, 2026" });
   await listed.waitFor();
   assert.equal(await listed.count(), 1);
@@ -1957,7 +2033,11 @@ test("tour planner keeps Search and the main actions in view on desktop and phon
   for (const width of [1440, 390]) {
     const page = await fixture.open("joe", { width, linked });
     await page.setViewportSize({ width, height: 700 });
-    await page.getByRole("tab", { name: "Tours" }).click();
+    await page
+      .getByRole("tab", { name: "Tours", exact: true })
+      .or(page.getByRole("button", { name: "Plan a tour" }))
+      .filter({ visible: true })
+      .click();
     await tourButton(page, "Plan tour").click();
     await page.screenshot({ path: `${artifacts}/tour-planner-${width}.png` });
     for (const name of ["Add Example Clinic, 10 Example Way", ...tourActions]) await assertTourActionInView(page, name);
@@ -2004,7 +2084,11 @@ for (const { height, ...options } of [
   test(`tour actions stay in view after a no-match search at ${width} × ${height}`, async (t) => {
     const page = await tourFixture(t).open("joe", options);
     await page.setViewportSize({ width, height });
-    await page.getByRole("tab", { name: "Tours" }).click();
+    await page
+      .getByRole("tab", { name: "Tours", exact: true })
+      .or(page.getByRole("button", { name: "Plan a tour" }))
+      .filter({ visible: true })
+      .click();
     await tourButton(page, "Plan tour").click();
     await page.getByLabel("Property name or address").fill("30 Example Way");
     await tourButton(page, "Search properties").click();
@@ -2023,7 +2107,11 @@ for (const { height, ...options } of [
 test("double-tapping a linked property and picking it in search saves one stop", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open("joe", { linked: [clinic] });
-  await page.getByRole("tab", { name: "Tours" }).click();
+  await page
+    .getByRole("tab", { name: "Tours", exact: true })
+    .or(page.getByRole("button", { name: "Plan a tour" }))
+    .filter({ visible: true })
+    .click();
   await tourButton(page, "Plan tour").click();
   await page.getByLabel("Tour date").fill("2026-11-24");
 
@@ -2053,7 +2141,11 @@ test("double-tapping a linked property and picking it in search saves one stop",
 test("removing and re-adding a stop preserves the other stops' order", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open("joe", { linked: [clinic, annex] });
-  await page.getByRole("tab", { name: "Tours" }).click();
+  await page
+    .getByRole("tab", { name: "Tours", exact: true })
+    .or(page.getByRole("button", { name: "Plan a tour" }))
+    .filter({ visible: true })
+    .click();
   await tourButton(page, "Plan tour").click();
   await page.getByLabel("Tour date").fill("2026-11-24");
   await tourButton(page, "Add Example Clinic, 10 Example Way").click();
@@ -2084,7 +2176,11 @@ test("removing and re-adding a stop preserves the other stops' order", async (t)
 test("tour planner can search and save when the deal read omits properties", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open();
-  await page.getByRole("tab", { name: "Tours" }).click();
+  await page
+    .getByRole("tab", { name: "Tours", exact: true })
+    .or(page.getByRole("button", { name: "Plan a tour" }))
+    .filter({ visible: true })
+    .click();
   await tourButton(page, "Plan tour").click();
   assert.equal(await page.getByRole("list", { name: "Deal properties" }).count(), 0);
   await page.getByLabel("Property name or address").fill(annex.address);
@@ -2100,7 +2196,11 @@ test("an unavailable tour stop is named and the remaining draft can be saved", a
   const fixture = tourFixture(t);
   const page = await fixture.open();
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  await page.getByRole("tab", { name: "Tours" }).click();
+  await page
+    .getByRole("tab", { name: "Tours", exact: true })
+    .or(page.getByRole("button", { name: "Plan a tour" }))
+    .filter({ visible: true })
+    .click();
   await button("Plan tour").click();
   await page.getByLabel("Tour date").fill("2026-11-24");
   await page.getByLabel("Tour notes (optional)").fill("Bring the floor plan");
@@ -2127,7 +2227,11 @@ test("an unavailable tour stop is named and the remaining draft can be saved", a
 });
 
 async function openPlannedTour(page: Page, day = 24) {
-  await page.getByRole("tab", { name: "Tours", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Tours", exact: true })
+    .or(page.getByRole("button", { name: "Plan a tour" }))
+    .filter({ visible: true })
+    .click();
   await page.locator("#workspace-tours summary", { hasText: `November ${day}, 2026` }).click({ timeout: 5000 });
 }
 const tourButton = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -3053,96 +3157,16 @@ test("Deal Call Mode refreshes Activity after a pre-save deal read finishes", as
   assert.equal(await row.count(), 1);
 });
 
-test("engine phone capture bookmark recovers the partner's recordings without calling the old service", async (t) => {
+test("an engine phone capture bookmark lands on Deals without calling the old service", async (t) => {
   const { server, context, carrChecks } = await app(t, { width: 390 });
   const page = await context.newPage();
-  const bookmark = "/calls?mode=live&session=11111111-1111-4111-8111-111111111111";
   const sessionRequests: string[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.startsWith("/api/v1/call-sessions")) sessionRequests.push(request.url());
   });
-  await page.goto(server.origin + "/deals?mode=live");
+  await page.goto(`${server.origin}/calls?mode=live&session=11111111-1111-4111-8111-111111111111`);
   await page.getByRole("heading", { name: dealName, exact: true }).waitFor();
-  await page.evaluate(async () => {
-    const store = await new Promise<IDBDatabase>((resolve, reject) => {
-      const request = indexedDB.open("doctorcre-call-audio-v1", 1);
-      request.onupgradeneeded = () => {
-        request.result.createObjectStore("notes", { keyPath: ["scope", "id"] });
-        request.result.createObjectStore("tours", { keyPath: ["scope", "id"] });
-      };
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    await new Promise<void>((resolve, reject) => {
-      const tx = store.transaction("notes", "readwrite");
-      for (const [actor, status, bytes] of [
-        ["joe", "queued", "queued audio"],
-        ["joe", "recording", "interrupted audio"],
-        ["dell", "local", "other partner audio"],
-      ] as const) {
-        tx.objectStore("notes").put({
-          scope: JSON.stringify([location.origin, actor]),
-          tour_id: "calls",
-          id: status,
-          status,
-          audio: new Blob([bytes], { type: "audio/wav" }),
-        });
-      }
-      tx.oncomplete = () => resolve();
-      tx.onabort = () => reject(tx.error);
-    });
-    store.close();
-  });
-
-  assert.equal((await page.goto(server.origin + bookmark))?.status(), 200);
-  await page.getByRole("heading", { name: "Phone capture has retired" }).waitFor({ timeout: 5_000 });
-  const recordings = page.getByText(/^Download recording \d+$/);
-  await recordings.nth(1).waitFor();
-  assert.equal(await recordings.count(), 2);
-  assert.equal(await page.getByRole("button", { name: "Record microphone" }).count(), 0);
-  const recovered = [];
-  for (const control of await recordings.all()) {
-    const [download] = await Promise.all([page.waitForEvent("download"), control.click()]);
-    assert.match(download.suggestedFilename(), /^phone-recording-\d+\.wav$/);
-    recovered.push(await readFile(await download.path(), "utf8"));
-  }
-  assert.deepEqual(recovered.sort(), ["interrupted audio", "queued audio"]);
-  await page.reload();
-  await recordings.nth(1).waitFor();
-  assert.equal(await recordings.count(), 2);
-
-  const otherTab = await context.newPage();
-  const switchTo = (fixture: string, returnTo: string) =>
-    otherTab.goto(`${server.origin}/auth/callback/google?fixture=${fixture}&return_to=${encodeURIComponent(returnTo)}`);
-  // A plain response changes the cookie before any app page can publish a session change.
-  const newSession = await switchTo("second", "/auth/session");
-  assert.ok(newSession);
-  assert.equal(newSession.status(), 200);
-  assert.equal((await newSession.json()).actor.slug, "dell");
-  const outcome = Promise.race([
-    page.waitForEvent("download", { timeout: 5_000 }).then(() => "stale recording downloaded"),
-    page.waitForURL("**/public-shell/session-ended.html", { timeout: 5_000 }).then(() => "access closed"),
-  ]);
-  await recordings.first().evaluate((control) => {
-    if (control instanceof HTMLElement) control.click();
-  });
-  assert.equal(await outcome, "access closed");
-
-  await page.goto(server.origin + bookmark);
-  await recordings.first().waitFor();
-  assert.equal(await recordings.count(), 1);
-  const [download] = await Promise.all([page.waitForEvent("download"), recordings.first().click()]);
-  assert.equal(await readFile(await download.path(), "utf8"), "other partner audio");
-
-  await switchTo("first", "/deals?mode=live");
-  await otherTab.locator('#selfAvatar[aria-label*="account and settings"]').waitFor();
-  await page.waitForURL("**/public-shell/session-ended.html", { timeout: 5_000 });
-  assert.equal(await recordings.count(), 0);
-
-  await page.goto(server.origin + bookmark);
-  await recordings.nth(1).waitFor();
-  const [saved] = await Promise.all([page.waitForEvent("download"), recordings.first().click()]);
-  assert.ok(recovered.includes(await readFile(await saved.path(), "utf8")));
+  assert.equal(new URL(page.url()).pathname, "/deals");
   assert.deepEqual(sessionRequests, []);
   assert.equal(carrChecks(), 0);
 });
@@ -3160,7 +3184,8 @@ for (const signIn of partnerModes) {
     );
     await page.getByRole("button", { name: "Search and quick switcher" }).click();
     const switcher = page.getByRole("dialog", { name: "Quick switcher" });
-    await switcher.getByText("Client portal", { exact: true }).waitFor();
+    await switcher.getByText("Settings", { exact: true }).waitFor();
+    assert.equal(await switcher.getByText(/^(Tours|Client portal)$/).count(), 0);
     assert.equal(await switcher.getByText("Phone capture", { exact: true }).count(), signIn === "carr" ? 1 : 0);
   });
 }
@@ -3169,11 +3194,6 @@ test("the Call Mode report opens review for its captured activity on the selecte
   const { server, context } = await app(t, { callReview: () => callOutcomes("pending", null, true) });
   const page = await context.newPage();
   await routeRecorder(page, () => ({ status: "filed", report: { engine_call: recorderReceipt } }));
-  await page.goto(server.origin + "/calls?mode=live");
-  await page.getByRole("heading", { name: "Phone capture has retired" }).waitFor({ timeout: 5_000 });
-  await page.getByText("No saved recordings were found for this account in this browser.").waitFor();
-  await page.getByRole("link", { name: "Open Deals" }).click();
-  assert.equal(new URL(page.url()).pathname, "/deals");
   await page.goto(server.origin + dealPage);
   await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
   const dialog = await openRecorder(page);
@@ -3391,7 +3411,11 @@ for (const [signIn, width] of [
       assert.deepEqual(missingAssets, [], path);
     }
     assert.equal((await page.goto(server.origin + dealPage))?.status(), 200);
-    await page.getByRole("tab", { name: "Tours", exact: true }).click();
+    await page
+      .getByRole("tab", { name: "Tours", exact: true })
+      .or(page.getByRole("button", { name: "Plan a tour" }))
+      .filter({ visible: true })
+      .click();
     const panel = page.getByRole("tabpanel", { name: "Tours", exact: true });
     await panel.getByText("November 24, 2026", { exact: true }).waitFor();
     assert.deepEqual(errors, [], "Tours");

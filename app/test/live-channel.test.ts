@@ -234,7 +234,37 @@ test("tab topics refresh the views that read their records", (t) => {
   const page = tab(t);
   const examples = [
     ["lead", "home-leads"],
+    ["client", "home-leads"],
+    ["deal", "home-leads"],
+    ["do_not_contact", "home-leads"],
+    ["activity", "home-leads"],
+    ["next_step", "home-leads"],
+    ["deal", "leads"],
+    ["client", "leads"],
+    ["do_not_contact", "leads"],
+    ["activity", "leads"],
+    ["party_company", "leads"],
+    ["party_email", "leads"],
+    ["party_phone", "leads"],
+    ["party_specialty", "leads"],
+    ["specialty", "leads"],
+    ["outside_id", "leads"],
     ["party", "relationships"],
+    ["deal", "relationships"],
+    ["client", "relationships"],
+    ["lead", "relationships"],
+    ["party", "home-meetings"],
+    ["party_company", "home-meetings"],
+    ["party_email", "home-meetings"],
+    ["deal", "home-meetings"],
+    ["commission_payment", "home-meetings"],
+    ["party", "home-inbox"],
+    ["party", "pipeline"],
+    ["client", "pipeline"],
+    ["activity", "pipeline"],
+    ["email", "pipeline"],
+    ["proposal", "pipeline"],
+    ["document", "pipeline"],
     ["party", "calendar"],
     ["party_company", "calendar"],
     ["party_email", "calendar"],
@@ -289,7 +319,7 @@ test("tab topics refresh the views that read their records", (t) => {
     const read = t.mock.fn();
     const leave = mountLiveRefresh(page.document, [key], read);
     socket.receive({ ...deal, seq: index + 4, topic });
-    assert.equal(read.mock.callCount(), 1, topic);
+    assert.equal(read.mock.callCount(), 1, `${topic} refreshes ${key}`);
     leave();
   }
 });

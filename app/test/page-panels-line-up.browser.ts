@@ -122,15 +122,21 @@ const clipped = (page: Page) =>
     const rows = [...document.querySelectorAll<HTMLElement>("#appTopbar, .app-layout-tabbar")];
     const controls = rows.flatMap((row) => {
       const edge = row.getBoundingClientRect();
-      return [...row.querySelectorAll<HTMLElement>("a, button")]
-        .filter((node) => node.getClientRects().length)
-        .flatMap((node) => {
-          const box = node.getBoundingClientRect();
-          const whole = box.top >= edge.top - 1 && box.bottom <= edge.bottom + 1 && box.right <= edge.right + 1;
-          return whole ? [] : [node.textContent?.trim()];
-        });
+      return (
+        [...row.querySelectorAll<HTMLElement>("a, button")]
+          .filter((node) => node.getClientRects().length)
+          // The phone Deals toolbar is one row that scrolls sideways within itself (flows B2), so its controls are reached by scrolling.
+          .filter((node) => !node.closest(".app-layout-tabs:has(> .board-toolbar)"))
+          .flatMap((node) => {
+            const box = node.getBoundingClientRect();
+            const whole = box.top >= edge.top - 1 && box.bottom <= edge.bottom + 1 && box.right <= edge.right + 1;
+            return whole ? [] : [node.textContent?.trim()];
+          })
+      );
     });
-    const strips = [...document.querySelectorAll<HTMLElement>(".app-layout-title, #appTabsSlot")]
+    const strips = [
+      ...document.querySelectorAll<HTMLElement>(".app-layout-title, #appTabsSlot:not(:has(> .board-toolbar))"),
+    ]
       .filter((node) => node.scrollWidth > node.clientWidth + 1)
       .map((node) => node.textContent?.trim().slice(0, 30));
     return [...controls, ...strips];

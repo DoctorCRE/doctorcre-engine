@@ -34,28 +34,43 @@ def ubuntu_sources(apt, directory):
     return f'Dir::Etc::SourceParts "{parts}";\nDir::Etc::SourceList "{main}";\n'
 
 
+def install_dependencies(browsers):
+    archives = Path.home() / '.cache' / 'playwright-apt'
+    packages = sorted(archives.glob('*.deb'))
+    if packages:
+        installed = subprocess.run([
+            'sudo', '-n', 'timeout', '--kill-after=5s', '90s',
+            'env', 'DEBIAN_FRONTEND=noninteractive',
+            'apt-get', '-o', f'Dir::Cache::archives={archives}',
+            'install', '--no-download', '--no-install-recommends', '-y', *packages,
+        ], check=False)
+        if installed.returncode == 0 and subprocess.run([
+            'node', CLI, 'install-deps', '--dry-run', *browsers,
+        ], check=False).returncode == 0:
+            return 0
+
+    archives.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='playwright-apt-') as directory:
+        config = Path(directory, 'apt.conf')
+        config.write_text(
+            f'Dir::Cache::archives "{archives}";\n'
+            'Acquire::Retries "1";\n'
+            'Acquire::http::Timeout "10";\n'
+            'Acquire::https::Timeout "10";\n'
+            'APT::Update::Error-Mode "any";\n'
+            + ubuntu_sources(Path('/etc/apt'), Path(directory))
+        )
+        return subprocess.run([
+            'sudo', '-n', 'timeout', '--kill-after=5s', '10m',
+            'env', f'APT_CONFIG={config}', 'DEBIAN_FRONTEND=noninteractive',
+            'node', CLI, 'install-deps', *browsers,
+        ], check=False).returncode
+
+
 def setup(browsers):
-    if sys.platform == 'linux':
-        archives = Path.home() / '.cache' / 'playwright-apt'
-        archives.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix='playwright-apt-') as directory:
-            config = Path(directory, 'apt.conf')
-            config.write_text(
-                f'Dir::Cache::archives "{archives}";\n'
-                'Acquire::Retries "1";\n'
-                'Acquire::http::Timeout "10";\n'
-                'Acquire::https::Timeout "10";\n'
-                'APT::Update::Error-Mode "any";\n'
-                + ubuntu_sources(Path('/etc/apt'), Path(directory))
-            )
-            result = subprocess.run([
-                'sudo', '-n', 'timeout', '--kill-after=5s', '10m',
-                'env', f'APT_CONFIG={config}', 'DEBIAN_FRONTEND=noninteractive',
-                'node', CLI, 'install-deps', *browsers,
-            ], check=False)
-        if result.returncode:
-            print('::error::Playwright OS dependencies unavailable. Ubuntu package installation failed or reached its 10-minute deadline.', flush=True)
-            return 1
+    if sys.platform == 'linux' and install_dependencies(browsers):
+        print('::error::Playwright OS dependencies unavailable. Ubuntu package installation failed or reached its 10-minute deadline.', flush=True)
+        return 1
     try:
         return run_group(['node', CLI, 'install', *browsers], timeout=180)
     except subprocess.TimeoutExpired:

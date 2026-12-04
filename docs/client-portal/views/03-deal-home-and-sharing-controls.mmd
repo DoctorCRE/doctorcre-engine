@@ -1,0 +1,24 @@
+flowchart TD
+	s1(["Broker adds a contact to the deal portal"])
+	s2["Everything starts private"]
+	s3{{"Broker shares an item?"}}
+	s4["Deal summary, dates and next step follow live updates"]
+	s5["Files, tours, websites and client copy stay on the approved version"]
+	s6(["Client sees Your next step first"])
+	s7(["Broker stops sharing and it disappears right away"])
+	s1 -->|Contact is enrolled| s2
+	s2 -->|Broker reviews| s3
+	s3 -->|Progress| s4
+	s3 -->|Versioned item| s5
+	s4 -->|Shown live| s6
+	s5 -->|Shown until replaced| s6
+	s6 -->|Broker unshares| s7
+	class s1,s6,s7 terminal
+	class s2 stage
+	class s4,s5 step
+	class s3 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

@@ -609,7 +609,7 @@ test('detail polling keeps keyboard focus on the same expanded original entry',a
   await s.app.refresh();assert.equal(s.d.activeElement,s.d.querySelector(`[data-entry-key="${key}"] summary`));assert.equal(s.d.querySelector(`[data-entry-key="${key}"]`).open,true);
  }finally{s.close()}
 });
-test('a failed first read backs off before reconnecting',async(t)=>{
+test('a failed first read waits for reconnection without polling',async(t)=>{
  t.mock.timers.enable({apis:['Date']});
  let reads=0,next=0;const pending=new Map();
  const s=await setup({getWorkspace:async()=>{if(++reads===1)throw Object.assign(new Error('offline'),{code:'network_error'});return structuredClone(workspace())}},undefined,w=>{
@@ -619,10 +619,15 @@ test('a failed first read backs off before reconnecting',async(t)=>{
  try{
   assert.equal(s.d.querySelectorAll('.lead-card').length,0);
   assert.match(s.d.getElementById('leadBoardError').textContent,/Connection interrupted/);
-  const retry=[...pending.values()].find(timer=>timer.ms===120_000);
-  assert.ok(retry,'a failed first read doubles the one-minute cadence');
-  assert.equal(reads,1);
-  t.mock.timers.tick(120_000);retry.fn();await tick();
+  t.mock.timers.tick(120_000);
+  for (const [timerId, timer] of [...pending]) {
+   if (timer.ms > 120_000) continue;
+   pending.delete(timerId);
+   timer.fn();
+  }
+  await tick();
+  assert.equal(reads,1,'elapsed time alone does not retry a failed read');
+  s.w.dispatchEvent(new s.w.Event('online'));await tick();
   assert.equal(reads,2);assert.equal(s.d.querySelectorAll('.lead-card').length,10);
   assert.equal(s.d.getElementById('leadBoardError').hidden,true);assert.equal(s.writes.length,0);
  }finally{s.close()}

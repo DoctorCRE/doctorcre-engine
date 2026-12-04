@@ -110,11 +110,12 @@ export function mountAppLayout(root, host, pathname) {
   const placeTabs = () => {
     const home = phone.matches && !slots.title.querySelector('h1.repeats-page') ? pageViews : slots.title;
     for (const node of phoneTabs) if (node.parentNode !== home) home.prepend(node);
+    // Re-inserting the row would drop focus from a control inside it, so it moves only when misplaced.
     if (!phone.matches) {
-      slots.title.after(pageViews);
+      if (slots.title.nextElementSibling !== pageViews) slots.title.after(pageViews);
       if (!crowded(slots.title) && !crowded(pageViews)) return;
     }
-    tabbar.prepend(pageViews);
+    if (tabbar.firstElementChild !== pageViews) tabbar.prepend(pageViews);
   };
   placeTabs();
   phone.addEventListener('change', placeTabs);

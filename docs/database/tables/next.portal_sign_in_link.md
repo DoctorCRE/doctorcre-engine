@@ -1,0 +1,47 @@
+# next.portal_sign_in_link
+
+## Columns
+
+| Name             | Type                     | Default                                        | Nullable | Children | Parents                                                           | Comment |
+| ---------------- | ------------------------ | ---------------------------------------------- | -------- | -------- | ----------------------------------------------------------------- | ------- |
+| challenge_digest | text                     |                                                | false    |          | [next.portal_sign_in_challenge](next.portal_sign_in_challenge.md) |         |
+| destination      | uuid                     |                                                | true     |          |                                                                   |         |
+| email_id         | uuid                     |                                                | false    |          | [next.party_email](next.party_email.md)                           |         |
+| expires_at       | timestamp with time zone | (statement_timestamp() + '00:15:00'::interval) | false    |          |                                                                   |         |
+| party_id         | uuid                     |                                                | false    |          | [next.portal_contact](next.portal_contact.md)                     |         |
+| token_digest     | text                     |                                                | false    |          |                                                                   |         |
+| used_at          | timestamp with time zone |                                                | true     |          |                                                                   |         |
+
+## Viewpoints
+
+| Name                                        | Definition                                      |
+| ------------------------------------------- | ----------------------------------------------- |
+| [Client portal](viewpoint-client-portal.md) | Enrollment, shared records and client activity. |
+
+## Constraints
+
+| Name                                          | Type        | Definition                                                                           |
+| --------------------------------------------- | ----------- | ------------------------------------------------------------------------------------ |
+| portal_sign_in_link_challenge_digest_fkey     | FOREIGN KEY | FOREIGN KEY (challenge_digest) REFERENCES portal_sign_in_challenge(challenge_digest) |
+| portal_sign_in_link_challenge_digest_key      | UNIQUE      | UNIQUE (challenge_digest)                                                            |
+| portal_sign_in_link_challenge_digest_not_null | n           | NOT NULL challenge_digest                                                            |
+| portal_sign_in_link_email_id_fkey             | FOREIGN KEY | FOREIGN KEY (email_id) REFERENCES party_email(id) ON DELETE CASCADE                  |
+| portal_sign_in_link_email_id_not_null         | n           | NOT NULL email_id                                                                    |
+| portal_sign_in_link_expires_at_not_null       | n           | NOT NULL expires_at                                                                  |
+| portal_sign_in_link_party_id_fkey             | FOREIGN KEY | FOREIGN KEY (party_id) REFERENCES portal_contact(party_id) ON DELETE CASCADE         |
+| portal_sign_in_link_party_id_not_null         | n           | NOT NULL party_id                                                                    |
+| portal_sign_in_link_pkey                      | PRIMARY KEY | PRIMARY KEY (token_digest)                                                           |
+| portal_sign_in_link_token_digest_check        | CHECK       | CHECK ((token_digest ~ '^[0-9a-f]{64}$'::text))                                      |
+| portal_sign_in_link_token_digest_not_null     | n           | NOT NULL token_digest                                                                |
+
+## Indexes
+
+| Name                                     | Definition                                                                                                               |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| portal_sign_in_link_challenge_digest_key | CREATE UNIQUE INDEX portal_sign_in_link_challenge_digest_key ON next.portal_sign_in_link USING btree (challenge_digest)  |
+| portal_sign_in_link_live_contact         | CREATE INDEX portal_sign_in_link_live_contact ON next.portal_sign_in_link USING btree (party_id) WHERE (used_at IS NULL) |
+| portal_sign_in_link_pkey                 | CREATE UNIQUE INDEX portal_sign_in_link_pkey ON next.portal_sign_in_link USING btree (token_digest)                      |
+
+---
+
+> Generated by [tbls](https://github.com/k1LoW/tbls)

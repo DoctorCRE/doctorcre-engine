@@ -1,4 +1,4 @@
-export {};
+import { portalNoticeBody } from "../../../../shared/client-portal-notices.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
@@ -76,20 +76,20 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
       let destination = "/notifications.html";
+      let body = "Open DoctorCRE to review.";
       try {
         const value: unknown = event.data?.json();
-        if (
-          object(value) &&
-          value.schema_version === "web-push.v1" &&
-          typeof value.target_ref === "string" &&
-          /^al1_[A-Za-z0-9_-]{1,120}$/.test(value.target_ref)
-        )
-          destination = `/a/${value.target_ref}`;
+        if (object(value) && value.schema_version === "web-push.v1") {
+          if (typeof value.target_ref === "string" && /^al1_[A-Za-z0-9_-]{1,120}$/.test(value.target_ref))
+            destination = `/a/${value.target_ref}`;
+          const notice = value.portal_notice;
+          if (notice === "message" || notice === "upload") body = portalNoticeBody[notice];
+        }
       } catch {
         /* Invalid payloads still produce a generic visible notification. */
       }
       await self.registration.showNotification("DoctorCRE", {
-        body: "Open DoctorCRE to review.",
+        body,
         data: { destination },
       });
     })(),

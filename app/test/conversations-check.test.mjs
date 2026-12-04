@@ -526,14 +526,12 @@ test("the page is the shared shell, carries no composer in the transcript, and h
   assert.equal(COMPOSER_ABSENT, "Conversation history");
   assert.equal(DOC_REPLY_PENDING, "");
 
-  // Private versus shared carries a word and a glyph, never a hue alone.
+  // Private versus shared reads as a word, never a hue or an emoji.
   const shared = identityHeader({ identity: { id: SHARED, title: "t", visibility: "shared", pinned_at: null, archived_at: null, version: 1, created_by: "joe" }, turns: [], effective_grants: [{ grantee_actor: "dell", granted_at: "2026-09-11T08:46:00.000Z", granted_by_actor: "joe" }], visible_conversation_count: 1 });
   assert.equal(shared.word, "Shared — dell");
-  assert.equal(shared.glyph, "🔓");
   const joe = await fixture();
   const priv = identityHeader(await joe.readDocConversation({ conversation_id: PRIVATE }));
   assert.equal(priv.word, "Private — only you");
-  assert.equal(priv.glyph, "🔒");
 
   // Mobile first: one column, full-width targets, the 44px floor, no scrollbar.
 
@@ -683,7 +681,6 @@ test("clause 3b: a shared create writes one header row and NO grant, so the part
   const header = identityHeader(mine);
   assert.equal(header.visibility, "shared");
   assert.equal(header.word, "Shared — no one right now");
-  assert.equal(header.glyph, "🔓");
   assert.deepEqual(shareCandidates(mine, PARTNER_SLUGS), [{ slug: "dell", granted: false }]);
 
   // An explicit share is what actually lets him in, and it is the only thing that does.

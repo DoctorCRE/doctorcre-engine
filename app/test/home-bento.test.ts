@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  attentionBreakdown,
   type BentoInboxItem,
-  dealsKpiSubtext,
   filterMoves,
   formatFullCentralDate,
   groupFilingRows,
   isReplyQueueItem,
-  movesKpiSubtext,
   movesSummary,
-  queueBreakdown,
   queueTagForItem,
 } from "../src/ui/home/bento.ts";
 
@@ -123,15 +119,6 @@ test("queueTagForItem classifies replies, partner asks, failed deliveries, filin
   });
 });
 
-test("queueBreakdown omits zero counts and includes meeting outcomes under Doc", () => {
-  const items = [
-    baseItem({ kind_label: "Reply draft" }),
-    baseItem({ kind_label: "Suggestion", title: "Confirm deal for Sam" }),
-  ];
-  assert.equal(queueBreakdown(items, "Dell", 1), "1 reply ready · 1 file email · 1 Doc");
-  assert.equal(queueBreakdown([], "Joe", 0), "");
-});
-
 test("movesSummary and filterMoves separate late, today, no date, and >14d folded items", () => {
   const items = [
     baseItem({ item_id: "a", days_late: 3, due_on: "2026-11-27" }),
@@ -142,7 +129,6 @@ test("movesSummary and filterMoves separate late, today, no date, and >14d folde
   ];
   const summary = movesSummary(items);
   assert.deepEqual(summary, { total: 5, late: 2, today: 1, undated: 1, folded: 1 });
-  assert.equal(movesKpiSubtext(summary), "2 late · 1 no date · 1 >2w late");
   assert.deepEqual(
     filterMoves(items, "all", false).map((item) => item.item_id),
     ["a", "b", "d", "e"],
@@ -163,14 +149,4 @@ test("movesSummary and filterMoves separate late, today, no date, and >14d folde
     filterMoves(items, "no_date", false).map((item) => item.item_id),
     ["e"],
   );
-});
-
-test("attentionBreakdown and dealsKpiSubtext omit zeroes cleanly", () => {
-  assert.equal(attentionBreakdown(6, 2), "2 missing next step · 4 need attention");
-  assert.equal(attentionBreakdown(2, 1), "1 missing next step · 1 needs attention");
-  assert.equal(attentionBreakdown(1, 0), "1 needs attention");
-  assert.equal(attentionBreakdown(0, 0), "");
-  assert.equal(dealsKpiSubtext(4, 3), "4 parked · 3 need attention");
-  assert.equal(dealsKpiSubtext(0, 1), "1 needs attention");
-  assert.equal(dealsKpiSubtext(0, 0), "Open Deals board");
 });

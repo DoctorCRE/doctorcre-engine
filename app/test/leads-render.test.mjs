@@ -1,5 +1,5 @@
 import { CHROMIUM_SAFETY_ARGS } from '../scripts/chromium-safety-args.mjs';
-import test from 'node:test';import assert from 'node:assert/strict';import {mkdir} from 'node:fs/promises';import { chromium } from './browser-harness.mjs';
+import test from 'node:test';import assert from 'node:assert/strict';import {mkdir} from 'node:fs/promises';import { chromium, returnToTab } from './browser-harness.mjs';
 import {workspace,id} from './leads-workspace-fixture.mjs';
 import {routeLeads} from './leads-browser-fixture.mjs';
 for(const width of [1440,390]) test(`Leads rendered board, map and wide popup fit ${width}px with automatic freshness`,async t=>{
@@ -10,7 +10,7 @@ for(const width of [1440,390]) test(`Leads rendered board, map and wide popup fi
  assert.equal(await page.locator('.stage-column').count(),6);assert.equal(await page.locator('.hot-row').count(),0);
  if(width===1440){assert.equal(await page.locator('#appLayout').getAttribute('data-today'),'closed');const lanes=await page.locator('.stage-column').evaluateAll(nodes=>nodes.map(n=>[n.dataset.stage,Math.round(n.getBoundingClientRect().width)]));assert.ok(lanes.every(([,laneWidth])=>laneWidth>=204),`populated stages share the width at 204px or more: ${JSON.stringify(lanes)}`);}
  const layout=await page.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth,cards:[...document.querySelectorAll('.lead-card')].map(e=>e.getBoundingClientRect().right)}));assert.ok(layout.scroll<=layout.width,JSON.stringify(layout));if(width===390)assert.ok(layout.cards.every(r=>r<=width));
- const before=reads;board.leads[0].doctor_name='Dr. Example Updated';await page.clock.fastForward(31_000);await page.getByRole('heading',{name:'Dr. Example Updated',exact:true}).last().waitFor();assert.ok(reads>before);assert.equal(writes.length,0,'polling has no outward effects');
+ const before=reads;board.leads[0].doctor_name='Dr. Example Updated';await returnToTab(page);await page.getByRole('heading',{name:'Dr. Example Updated',exact:true}).last().waitFor();assert.ok(reads>before);assert.equal(writes.length,0,'refresh never writes');
  assert.equal(await page.locator('.lead-card').first().evaluate(e=>getComputedStyle(e).animationName),'none');
  if(process.env.W3_SCREENSHOT_DIR){await mkdir(process.env.W3_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:`${process.env.W3_SCREENSHOT_DIR}/leads-${width}.png`,fullPage:true});}
  const cluster=page.getByRole('button',{name:/Zoom to markets/});assert.equal(await cluster.innerText(),'13');

@@ -18,12 +18,14 @@ type TourProperty = TourPropertySearch["properties"][number];
 type TourPlace = Pick<TourProperty, "address" | "name">;
 const place = z.object({ address: z.string(), name: z.string().nullable() }) satisfies z.ZodType<TourPlace>;
 const plans = z.object({
-  tours: z.array(z.object({ id: z.uuid(), planned_on: z.iso.date() })),
+  tours: z.array(
+    z.object({ id: z.uuid(), planned_on: z.iso.date(), planned_start_time: z.string().nullable().default(null) }),
+  ),
   past_tours: z.array(
     z.object({ id: z.uuid(), happened_at: z.iso.datetime({ offset: true }), properties: z.array(place) }),
   ),
 }) satisfies z.ZodType<{
-  tours: Pick<DealTours["tours"][number], "id" | "planned_on">[];
+  tours: Pick<DealTours["tours"][number], "id" | "planned_on" | "planned_start_time">[];
   past_tours: (Pick<DealTours["past_tours"][number], "id" | "happened_at"> & { properties: TourPlace[] })[];
 }>;
 const planReceipt = z.object({ id: z.uuid(), revision: z.int().positive() }) satisfies z.ZodType<
@@ -31,12 +33,13 @@ const planReceipt = z.object({ id: z.uuid(), revision: z.int().positive() }) sat
 >;
 const tour = planReceipt.extend({
   planned_on: z.iso.date(),
+  planned_start_time: z.string().nullable().default(null),
   notes: z.string().nullable(),
   stops: z.array(place.extend({ property_id: z.uuid() })),
   completed_activity_id: z.uuid().nullable(),
   cancelled_at: z.string().nullable(),
 }) satisfies z.ZodType<
-  Omit<TourPlanDetail, "deal_id" | "planned_start_time" | "stops"> & {
+  Omit<TourPlanDetail, "deal_id" | "stops"> & {
     stops: Pick<TourPlanDetail["stops"][number], "property_id" | "name" | "address">[];
   }
 >;
@@ -73,6 +76,10 @@ const refusal = z.object({
   fields: z.array(z.string()).optional(),
 });
 const date = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "UTC" });
+const clock = new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit", timeZone: "UTC" });
+/** "December 3, 2026 at 2:30 PM", or the date alone when the tour has no start time. */
+const tourWhen = (day: string, start: string | null) =>
+  `${date.format(new Date(day))}${start ? ` at ${clock.format(new Date(`1970-01-01T${start}Z`))}` : ""}`;
 const happened = new Intl.DateTimeFormat("en-US", { dateStyle: "long", timeZone: "America/Chicago" });
 
 type Tour = z.infer<typeof tour>;
@@ -232,7 +239,7 @@ function planForm(
       <div data-tour-destination>
         <div class="tour-fields">
           <label>${complete ? "Visit date" : "Tour date"}<input type="date" name="date" required></label>
-          ${complete ? visitTime : notesField}
+          ${complete ? visitTime : `<label>Start time (optional)<input type="time" name="start"></label>${notesField}`}
         </div>
         <ol class="tour-stops" aria-label="${complete ? "Visited properties" : "Tour stops"}"></ol>
       </div>
@@ -265,6 +272,7 @@ function planForm(
   const dateInput = control<HTMLInputElement>(form, "[name=date]");
   dateInput.value = saved?.planned_on ?? "";
   if (!complete) {
+    control<HTMLInputElement>(form, "[name=start]").value = saved?.planned_start_time ?? "";
     const note = control<HTMLTextAreaElement>(form, "[name=notes]");
     note.value = saved?.notes ?? "";
     bindNoteBullets(note);
@@ -445,7 +453,13 @@ function planForm(
       }
       body = { revision: editor.saved.revision, happened_at: visit.toISOString(), visited_stops: selected };
     } else {
-      const plan = { planned_on, notes: notes.trim() ? notes : null, stops: selected };
+      const start = String(values.get("start") ?? "");
+      const plan = {
+        planned_on,
+        planned_start_time: start || null,
+        notes: notes.trim() ? notes : null,
+        stops: selected,
+      };
       body =
         editor.mode === "edit"
           ? ({ revision: editor.saved.revision, ...plan } satisfies Omit<EditTourPlan, "idempotency_key">)
@@ -553,7 +567,7 @@ function tourRow(
     try {
       const saved = await read(tour, path);
       if (!row.isConnected) return;
-      title.textContent = date.format(new Date(saved.planned_on));
+      title.textContent = tourWhen(saved.planned_on, saved.planned_start_time);
       if (saved.completed_activity_id || saved.cancelled_at) return reconcile();
       const { stops, notes } = saved;
       const list = element("ol", ...stops.map((stop) => element("li", label(stop))));
@@ -620,6 +634,16 @@ function pastTours(tours: z.infer<typeof plans>["past_tours"]) {
 }
 
 type Request = (path: string, init?: RequestInit) => Promise<Response>;
+
+/** How many planned and past tours a deal has, so an empty Tours tab can fold into Overview. */
+export async function dealTourCount(dealId: string, request: Request) {
+  const response = await request(`/api/engine/deals/${encodeURIComponent(dealId)}/tours`, {
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw Error("Tours unavailable");
+  const { tours, past_tours } = plans.parse(await response.json());
+  return tours.length + past_tours.length;
+}
 export function mountDealTourPlans(
   host: Element,
   options: {
@@ -628,6 +652,8 @@ export function mountDealTourPlans(
     request: Request;
     initialTourId?: string | null;
     tourSaved: () => void;
+    /** Each landed list read reports how many planned and past tours the deal has. */
+    counted: (count: number) => void;
   },
 ) {
   const lifetime = new AbortController();
@@ -691,9 +717,10 @@ export function mountDealTourPlans(
     try {
       const { tours, past_tours } = await read(plans, path);
       if (!loading.isConnected) return;
+      options.counted(tours.length + past_tours.length);
       body.replaceChildren(action("Plan tour", () => open({ mode: "plan" })));
-      for (const { id, planned_on } of tours) {
-        const title = date.format(new Date(planned_on));
+      for (const { id, planned_on, planned_start_time } of tours) {
+        const title = tourWhen(planned_on, planned_start_time);
         const row = tourRow(read, `${path}/${id}`, title, open, reconcile);
         body.append(row);
         row.open = id === saved;

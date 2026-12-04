@@ -27,30 +27,23 @@ function useHomeLeads(enabled: boolean) {
     queryKey: ["home-leads"],
     queryFn: ({ signal }) => readLeadCounts(signal),
     enabled,
-    // eslint-disable-next-line no-restricted-syntax -- The Leads counts read once a minute while visible and online.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
   });
 }
 
-export function NewLeadsKpiTile({ enabled }: { enabled: boolean }) {
+/** New leads beside Home's date: hidden at zero, never a bare dash. */
+export function NewLeadsLine({ enabled }: { enabled: boolean }) {
   const leads = useHomeLeads(enabled);
-  const late = leads.data?.followUpsLate ?? 0;
-  const newCount = leads.data?.newFromEmail ?? null;
-  const subtext = leads.isError
-    ? "Lead counts unavailable"
-    : late > 0
-      ? `${late} ${late === 1 ? "follow-up" : "follow-ups"} late`
-      : "Open Leads";
+  if (leads.isError) return <span className="home-leads-line">Lead counts unavailable</span>;
+  if (!leads.data) return null;
+  const { newFromEmail, followUpsLate } = leads.data;
+  if (!newFromEmail && !followUpsLate) return null;
+  const parts = [
+    newFromEmail ? `${newFromEmail} new ${newFromEmail === 1 ? "lead" : "leads"}` : "",
+    followUpsLate ? `${followUpsLate} ${followUpsLate === 1 ? "follow-up" : "follow-ups"} late` : "",
+  ].filter(Boolean);
   return (
-    <a className="home-kpi-tile" href="/leads">
-      <div className="home-kpi-top">
-        <span className="home-kpi-label">New Leads</span>
-        {late > 0 && <span className="home-kpi-badge warn">{late} late</span>}
-      </div>
-      <strong className="home-kpi-num" title={newCount === null ? "New Leads unavailable" : undefined}>
-        {newCount ?? "—"}
-      </strong>
-      <span className="home-kpi-sub">{subtext}</span>
+    <a className="home-leads-line" href="/leads">
+      {parts.join(" · ")}
     </a>
   );
 }

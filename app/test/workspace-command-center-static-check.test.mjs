@@ -12,13 +12,8 @@ test("workspace surfaces share navigation and standalone pages use dedicated rea
   for (const [route, file] of Object.entries(routes.routes)) {
     const html = await readFile(`${ROOT}/${file}`, "utf8");
     if (route === "/client-portal") {
-      assert.match(html, /id="portalForm"/);
+      assert.match(html, /<h1>Client websites<\/h1>/);
       assert.doesNotMatch(html, /appShell|app-shell|aria-label="Primary navigation"/);
-      continue;
-    }
-    if (route === "/deal-workflow") {
-      assert.match(html, /id="dealPlaybook"/);
-      assert.doesNotMatch(html, /id="appShell"/);
       continue;
     }
     assert.match(html, /id="appShell"/, `${route}: shared shell mount`);

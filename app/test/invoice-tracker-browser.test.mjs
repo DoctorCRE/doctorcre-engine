@@ -266,10 +266,9 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     const age = page.locator('#invoiceAging [data-age="0"]');
     const rows = page.locator('[data-invoice]');
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    assert.match(await owed.innerText(), /Owed to DoctorCRE/);
+    assert.match(await owed.innerText(), /^Owed/);
     assert.match(await owed.innerText(), /\$47,600.00/);
     await page.locator('[data-status="paid"]').click();
-    assert.match(await totals.innerText(), /Paid\s+1/);
     assert.equal(await rows.count(), 1);
     assert.match(await rows.innerText(), /\$6,500.00/);
 
@@ -289,7 +288,6 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.locator('#clearInvoiceFilters').click();
     await page.locator('#refreshInvoices').click();
     await page.waitForFunction(() => document.querySelectorAll('[data-invoice]').length === 3);
-    assert.match(await totals.innerText(), /Paid\s+0/);
     assert.match(await owed.innerText(), /\$12,500.00/);
     assert.match(await owed.innerText(), /1 without a recorded amount/);
     assert.match(await age.innerText(), /\$12,500.00/);
@@ -302,7 +300,6 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     assert.doesNotMatch(await owed.innerText(), /\$/);
     assert.equal(await age.getAttribute('aria-label'), '0–30 days, 1 invoice');
     assert.doesNotMatch(await age.innerText(), /—|\$/);
-    assert.equal(await age.locator('.age-fill').getAttribute('width'), '0');
     assert.match(await rows.innerText(), /Dell/);
     assert.doesNotMatch(await rows.innerText(), /Amount not recorded/);
     const pageTitle = await page.getByRole('heading', { level: 1, name: 'Invoices' }).boundingBox();

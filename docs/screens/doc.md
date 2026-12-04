@@ -2,6 +2,8 @@
 
 Ask Doc is a private place to work with brokerage records, the partner's own mailbox and attached evidence. The partner chooses when to send, share or confirm a business effect. Show enough provenance to let them assess the answer. [Doc conversations and turns](../new-database.md#doc-conversations-and-turns)
 
+The page stays fixed while the conversation and chat list scroll independently; a chat opens at its latest turn. Turns label the speakers You and Doc. One toolbar holds the source context, model choice and applicable lead-job and sharing actions.
+
 ## On a computer
 
 Keep the question, answer and composer available as the partner reads the conversation. Conversation selection stays in the surrounding workspace. Long answers and artifacts scroll in their own context. Keep record context visible without filling the answer with system steps.
@@ -13,6 +15,8 @@ Keep chat and record context reachable without losing a drafted question. Preser
 ## A new chat
 
 Start with the partner's question and the exact active record when one was intentionally selected. Make that context visible. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
+
+An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question its hint reads “Ask Doc”. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
 
 ## Ask a question
 

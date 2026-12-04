@@ -10,6 +10,8 @@ Owners of the account manage the brand relationship. A franchisee keeps the loca
 
 Keep the shared relationship, affiliated contacts and the client's work visible in the context of one party. Show the current roles and source of work. Contact details identify the relevant person or office. On return, keep the directory scope and selected record.
 
+Closing anniversaries, available from More on Engine sign-in, lists closed-won deals with an anniversary in the next 30 Chicago days as hairline rows with client, deal, date, years and time remaining. Names open their records; missing names are labeled. An empty result gives the next anniversary if known, and a failed read offers retry.
+
 ## The deal diagram
 
 The deal diagram shows how parties came together. Keep the client who introduced a vendor distinct from a partner who introduced that vendor and a vendor whose maker was not recorded. A recorded introduction, a vendor who was chosen and a vendor who worked on the deal are separate facts. Use the exact deal and introduction evidence without inferring a maker from the assignment. [Introductions](../new-database.md#who-knows-whom)

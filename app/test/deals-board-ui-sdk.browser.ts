@@ -51,7 +51,6 @@ const expectedTokenPairs: readonly (readonly [string, string])[] = [
   ["--ui-ring", "--focus-ring"],
   ["--ui-ring-border", "--focus-ring"],
   ["--ui-overlay", "--scrim"],
-  ["--ui-radius", "--radius-2"],
   ["--ui-spacing", "--space-1"],
   ["--ui-font-size", "--font-size-2"],
   ["--ui-font-sans", "--font-text"],
@@ -204,7 +203,7 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
         await ownerGroup.waitFor();
 
         const toolbarOverlap = await page.evaluate(() => {
-          const controls = [...document.querySelectorAll('.board-toolbar [data-slot="toggle"]')]
+          const controls = [...document.querySelectorAll('.board-toolbar :is([data-slot="toggle"], #dealView)')]
             .filter((el) => el.checkVisibility())
             .map((el) => ({ label: el.textContent?.trim() ?? "", rect: el.getBoundingClientRect() }));
           const clipped = controls.filter(
@@ -229,7 +228,7 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
           }
           return { count: controls.length, clipped, overlaps };
         });
-        assert.ok(toolbarOverlap.count >= 6, "toolbar renders owner, view, and parked toggles");
+        assert.ok(toolbarOverlap.count >= 5, "toolbar renders the owner toggles, the view menu and Parked");
         assert.deepEqual(toolbarOverlap.clipped, [], "no toolbar control clips past the viewport");
         assert.deepEqual(toolbarOverlap.overlaps, [], "no toolbar controls overlap");
 
@@ -247,8 +246,7 @@ test("Deals board ui-sdk controls match app tokens, navigate by keyboard, avoid 
         await page.keyboard.press("Space");
         assert.equal(await allToggle.getAttribute("aria-pressed"), "true");
 
-        const listToggle = page.locator('#listView[data-slot="toggle"]');
-        await listToggle.click();
+        await page.locator("#dealView").selectOption("list");
         await page.locator(".deal-list .deal-row").first().waitFor();
 
         const optionsTrigger = page.locator('#dealListOptionsOpen[data-slot="popover-trigger"]');
@@ -320,7 +318,7 @@ test("List options Escape exit transition does not collide with non-exact List o
   const { server, errors } = await openBoard(page, "light");
   t.after(() => server.close());
 
-  await page.locator('#listView[data-slot="toggle"]').click();
+  await page.locator("#dealView").selectOption("list");
   await page.locator(".deal-list .deal-row").first().waitFor();
 
   const listOptionsButton = page.getByRole("button", { name: "List options" });

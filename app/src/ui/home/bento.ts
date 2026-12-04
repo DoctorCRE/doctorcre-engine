@@ -42,8 +42,8 @@ export function groupFilingRows<Item extends BentoInboxItem>(items: readonly Ite
 }
 
 export const QUEUE_PREVIEW_LIMIT = 4;
-export const MOVES_PREVIEW_LIMIT = 4;
-export const ATTENTION_PREVIEW_LIMIT = 4;
+export const MOVES_PREVIEW_LIMIT = 5;
+export const ATTENTION_PREVIEW_LIMIT = 5;
 export const DATES_PREVIEW_LIMIT = 4;
 
 const fullCentralDate = new Intl.DateTimeFormat("en-US", {
@@ -53,10 +53,17 @@ const fullCentralDate = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-export function formatFullCentralDate(today: string): string {
+const shortCentralDate = new Intl.DateTimeFormat("en-US", {
+  timeZone: "UTC",
+  weekday: "short",
+  month: "short",
+  day: "numeric",
+});
+export function formatFullCentralDate(today: string, format = fullCentralDate): string {
   const parsed = Date.parse(today);
-  return Number.isFinite(parsed) ? fullCentralDate.format(new Date(parsed)) : today;
+  return Number.isFinite(parsed) ? format.format(new Date(parsed)) : today;
 }
+export const formatShortCentralDate = (today: string) => formatFullCentralDate(today, shortCentralDate);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -108,26 +115,6 @@ export function queueTagForItem(item: BentoInboxItem, partner: string): QueueTag
   return { label: "Doc", tone: "doc" };
 }
 
-export function queueBreakdown(items: readonly BentoInboxItem[], partner: string, meetingOutcomeCount = 0): string {
-  let replies = 0;
-  let partnerAsks = 0;
-  let filing = 0;
-  let doc = meetingOutcomeCount;
-  for (const item of items) {
-    const tag = queueTagForItem(item, partner);
-    if (tag.tone === "reply" || tag.tone === "danger") replies++;
-    else if (tag.tone === "partner") partnerAsks++;
-    else if (tag.tone === "file") filing++;
-    else doc++;
-  }
-  const parts: string[] = [];
-  if (replies) parts.push(`${replies} ${replies === 1 ? "reply" : "replies"} ready`);
-  if (filing) parts.push(`${filing} file email`);
-  if (partnerAsks) parts.push(`${partnerAsks} from ${partner}`);
-  if (doc) parts.push(`${doc} Doc`);
-  return parts.join(" · ");
-}
-
 export type ReminderBucket = "late" | "today" | "no_date" | "folded";
 
 export function reminderBucket(item: BentoInboxItem): ReminderBucket {
@@ -163,29 +150,4 @@ export function filterMoves<T extends BentoInboxItem>(
     if (filter === "all") return true;
     return bucket === filter;
   });
-}
-
-export function movesKpiSubtext(summary: ReturnType<typeof movesSummary>): string {
-  const parts: string[] = [];
-  if (summary.late) parts.push(`${summary.late} late`);
-  if (summary.undated) parts.push(`${summary.undated} no date`);
-  if (summary.folded) parts.push(`${summary.folded} >2w late`);
-  if (!parts.length) return summary.today ? `${summary.today} due today` : "No steps due";
-  return parts.join(" · ");
-}
-
-export function attentionBreakdown(attentionCount: number, missingNextStep: number): string {
-  const missing = Math.min(missingNextStep, attentionCount);
-  const other = Math.max(0, attentionCount - missing);
-  const parts: string[] = [];
-  if (missing) parts.push(`${missing} missing next step`);
-  if (other) parts.push(`${other} ${other === 1 ? "needs" : "need"} attention`);
-  return parts.join(" · ");
-}
-
-export function dealsKpiSubtext(parked: number, attentionCount: number): string {
-  const parts: string[] = [];
-  if (parked) parts.push(`${parked} parked`);
-  if (attentionCount) parts.push(`${attentionCount} ${attentionCount === 1 ? "needs" : "need"} attention`);
-  return parts.length ? parts.join(" · ") : "Open Deals board";
 }

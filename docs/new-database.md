@@ -72,7 +72,7 @@ The plan separates historical phase dates, partner-confirmed dates and computed 
 
 ### Open a client website
 
-The partner approves the exact content proposed for an external client preview. Keep the published revision and private source material distinct. A newer working edit is not automatically a new public version. [Client website on Deals](screens/deals.md#client-website)
+The partner approves the exact structured website revision before it appears in the signed-in client portal. An HTML-only Doc preview stays private. A later working edit requires fresh approval to publish. [Client website on Deals](screens/deals.md#client-website)
 
 ## Markets and territories
 

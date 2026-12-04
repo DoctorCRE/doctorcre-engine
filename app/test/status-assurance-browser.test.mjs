@@ -53,8 +53,7 @@ test('390px and iPad Status render server scoped state and evidence age with dar
     for (const control of await page.locator('#assuranceScope input, #assuranceScope button, #retryRead, #providerLinks a').all()) {
       const box = await control.boundingBox(); assert.ok(box.height >= 44 && box.width >= 44);
     }
-    const glass = await covered.evaluate(el => getComputedStyle(el.closest('.glass')).backdropFilter);
-    assert.equal(glass, 'none'); // V2 S0: panels are solid surfaces, no backdrop blur assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+    assert.equal(await covered.evaluate(el => getComputedStyle(el).borderLeftStyle), 'none', 'a health row is a hairline row, not a nested box'); assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await covered.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
     assert.deepEqual(errors, []);
@@ -209,7 +208,7 @@ test('assurance health uses status tokens in both themes and Color Assist', asyn
         probe.remove();
         return color;
       }, state === 'degraded' ? '--status-warn' : '--status-danger');
-      assert.equal(await covered.evaluate(node => getComputedStyle(node).borderTopColor), expected);
+      assert.equal(await covered.locator('.orb').evaluate(node => getComputedStyle(node).borderTopColor), expected);
       assert.match(await covered.textContent(), new RegExp(state));
       assert.deepEqual(errors, []);
     });

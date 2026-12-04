@@ -58,8 +58,8 @@ export async function card(page: Page, number?: number): Promise<Locator> {
     const check = await page.context().newPage();
     try {
       await check.goto("/deals");
-      await visible(check.locator("#listView"));
-      await check.locator("#listView").click();
+      await visible(check.locator("#dealView"));
+      await check.locator("#dealView").selectOption("list");
       await expect
         .poll(() =>
           check
@@ -97,8 +97,8 @@ export async function card(page: Page, number?: number): Promise<Locator> {
 }
 export async function deal(page: Page, number?: number): Promise<string> {
   await page.goto("/deals");
-  await visible(page.locator("#listView"));
-  await page.locator("#listView").click();
+  await visible(page.locator("#dealView"));
+  await page.locator("#dealView").selectOption("list");
   await expect
     .poll(() =>
       page

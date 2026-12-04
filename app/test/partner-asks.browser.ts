@@ -211,12 +211,16 @@ for (const width of [390, 1440]) {
           await page.goto(`${server.origin}/vendors?mode=live&all=true&record=${vendorId}`);
         }
         const note = page.getByRole("textbox", { name: "Note", exact: true });
+        const saveNote = page.getByRole("button", {
+          name: kind === "deal" ? "Add internal note" : "Add note",
+          exact: true,
+        });
         await expect(note).toBeEnabled();
         await note.pressSequentially(`@${name}`);
         await page.getByRole("button", { name: `Ask ${name}`, exact: true }).click();
         await note.pressSequentially(" please check the floor plan");
         const confirm = page.waitForResponse("**/api/engine/activities");
-        await page.getByRole("button", { name: "Add note", exact: true }).click();
+        await saveNote.click();
         await confirm;
         await expect(note).toHaveValue(`@${name} please check the floor plan`);
         await expect(note.locator("xpath=ancestor::form").getByRole("status")).toHaveText(
@@ -232,7 +236,7 @@ for (const width of [390, 1440]) {
           );
         }
         const replay = page.waitForResponse("**/api/engine/activities");
-        await page.getByRole("button", { name: "Add note", exact: true }).click();
+        await saveNote.click();
         await replay;
         assert.deepEqual(writes[0], writes[1], "an uncertain save retries the same request and key");
         await expect(note).toHaveValue("");
@@ -240,7 +244,7 @@ for (const width of [390, 1440]) {
         await note.press(process.platform === "darwin" ? "Meta+v" : "Control+v");
         await expect(note).toHaveValue(`@${name} see the other plan`);
         const plain = page.waitForResponse("**/api/engine/activities");
-        await page.getByRole("button", { name: "Add note", exact: true }).click();
+        await saveNote.click();
         await plain;
         assert.deepEqual(
           writes.slice(1).map((value) => {

@@ -8,6 +8,8 @@
 		"skipLibCheck": true,
 		"strict": true,
 		"noEmit": true,
+		"incremental": true,
+		"tsBuildInfoFile": "./out/engine.tsbuildinfo",
 		"noUncheckedIndexedAccess": true,
 		"exactOptionalPropertyTypes": true,
 		"verbatimModuleSyntax": true,

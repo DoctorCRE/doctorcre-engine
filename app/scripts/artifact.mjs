@@ -5,7 +5,7 @@ import { init, parse } from "es-module-lexer";
 import { offlineTourShell } from "./offline-tour-shell.mjs";
 import tarStream from "tar-stream";
 import { Readable } from "node:stream";
-import { isSharedSource, isUiAsset, SHARED_SOURCE, UI_SOURCE, uiAssets } from "./ui-bundle.mjs";
+import { isSharedSource, isUiAsset, SHARED_SOURCE, UI_SOURCE, UI_SOURCE_EXTRAS, uiAssets } from "./ui-bundle.mjs";
 import { transform } from "esbuild";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -217,7 +217,7 @@ async function artifactSourcePaths(root) {
   ]);
   return {
     paths,
-    sourcePaths: [...new Set([...paths, ...uiPaths, ...sharedPaths.filter(isSharedSource)])].filter(path => !isGenerated(path)).sort(),
+    sourcePaths: [...new Set([...paths, ...uiPaths, ...sharedPaths.filter(isSharedSource), ...UI_SOURCE_EXTRAS])].filter(path => !isGenerated(path)).sort(),
   };
 }
 
@@ -276,7 +276,7 @@ async function verifyCommittedSource(root, archive, result = null) {
   const { paths, sourcePaths } = await artifactSourcePaths(root);
   const committedPaths = execFileSync("git", ["ls-tree", "-r", "--name-only", "-z", commit, "--", ".", SHARED_SOURCE],
     { cwd: root, encoding: "utf8" }).split("\0").filter(path => path && !isGenerated(path) && (
-      ROOT_FILES.includes(path) || isSharedSource(path) || path.startsWith(UI_SOURCE + "/") || ROOT_DIRECTORIES.some(directory => path.startsWith(directory + "/"))
+      ROOT_FILES.includes(path) || UI_SOURCE_EXTRAS.has(path) || isSharedSource(path) || path.startsWith(UI_SOURCE + "/") || ROOT_DIRECTORIES.some(directory => path.startsWith(directory + "/"))
       || (!path.includes("/") && path.endsWith(".html"))
     )).sort();
   if (JSON.stringify(sourcePaths) !== JSON.stringify(committedPaths)) throw new Error("artifact source input set mismatch");

@@ -160,7 +160,7 @@ test('QA-008 Deals freshness says unavailable after failed reads and recovers to
   await page.goto(origin + '/deals', { waitUntil: 'domcontentloaded' });
   await settles(async () => assert.equal(await page.locator('#boardAsOf').textContent(), 'Unavailable'));
   assert.doesNotMatch(await page.locator('#boardAsOf').textContent(), /Updating/);
-  await page.locator('#listView').click();
+  await page.locator('#dealView').selectOption('list');
   assert.equal(await page.locator('#boardAsOf').textContent(), 'Unavailable');
   await page.evaluate(() => { window.refuseBoard = false; });
   await page.evaluate(async () => (await import('/js/pipeline.js')).state.boardSync.refreshBoard({ reason: 'test' }));

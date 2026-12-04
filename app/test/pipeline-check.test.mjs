@@ -21,7 +21,7 @@ import { localDeals } from "../js/deal-review-model.js";
 import { readFile } from "node:fs/promises";
 
 import { createFixtureClient } from "../js/fixture-client.js";
-import { PHASES, PHICON, phaseLabel } from "../js/client.js";
+import { PHASES, phaseLabel } from "../js/client.js";
 import {
   CLOSED_SLUG, COLUMNS, DEAL_OUTCOMES, closedColumnCaption,
   columnBySlug, columnByValue, columnLabel, completionPlan,
@@ -82,7 +82,6 @@ test("every phase slug round-trips through the map that defect 5e355b84 made los
   for (const column of COLUMNS) {
     assert.equal(columnByValue(column.value).slug, column.slug, `${column.slug} does not round-trip`);
     assert.ok(PHASES.includes(column.value), `${column.value} is not an interface phase`);
-    assert.ok(PHICON[column.value], `${column.value} has no icon`);
   }
   assert.equal(PHASES.length, 8);
   assert.equal(columnByValue("Site selection").slug, "site_selection");
