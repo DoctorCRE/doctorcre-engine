@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Client portal drawing</title>
+	<script>
+		(() => {
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939;
+			--muted-ink: #435d6f;
+			--line: #cbd9e2;
+			--page: #ffffff;
+			--panel: #f4f8fb;
+			--card: #f8fbfd;
+			--canvas-dot: #d9e4eb;
+			--diagram: #ffffff;
+			--diagram-filter: none;
+			--button: #ffffff;
+			--hover: #e7f1f7;
+			--link: #184f68;
+			--focus: #196482;
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5;
+			--muted-ink: #b5c7d3;
+			--line: #3b4f60;
+			--page: #141d27;
+			--panel: #1b2733;
+			--card: #1b2733;
+			--canvas-dot: #2a3a48;
+			--diagram: #141d27;
+			--diagram-filter: invert(0.9) hue-rotate(180deg);
+			--button: #22313f;
+			--hover: #2b3e4f;
+			--link: #a7d8f1;
+			--focus: #a7d8f1;
+		}
+
+		* { box-sizing: border-box; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1120px; margin: 0 auto; }
+		header { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 65ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; }
+		nav { align-self: start; position: sticky; top: 16px; display: grid; gap: 8px; }
+		nav a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav a[aria-current="location"], nav a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 500px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; }
+		.decisions li { margin-top: 6px; }
+		.decisions p { margin-top: 10px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; }
+		footer a + a { margin-left: 12px; }
+
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav a { border: 1px solid var(--line); }
+			.canvas { height: 420px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<h1>Client portal</h1>
+			<p>Clients sign in to their own portal to follow their deals, share files, react to properties, confirm tours and message their broker. Partners see exactly what a client sees in one click.</p>
+		</header>
+		<div class="layout">
+			<nav aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">Who can see what</a>
+				<a href="#sign-in">Sign-in and preview</a>
+				<a href="#home">Deal home and sharing</a>
+				<a href="#files">Files, properties, tours</a>
+				<a href="#messages">Messages and alerts</a>
+				<a href="#decisions">Key decisions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>Who can see what</h2>
+					<p>Clients and partners come through one front door. Each sees a client's deals only as the broker chose to share them.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Who can see what diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Who can see what diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-system-and-trust-boundaries.svg" alt="A client signing in by email and a partner opening a preview both reach the portal. Only items the broker shared on deals the client is part of are shown. Everything else stays private.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>A client signs in with an email link. A partner clicks once in the App. Both land on the client's own deals.</p></article>
+						<article><h3>Why it matters</h3><p>Clients see only what their broker shared, on deals they are part of. Nothing about other clients or the team's internal notes.</p></article>
+						<article><h3>How edge cases are protected</h3><p>The database checks every row itself, so a mistake on one page cannot show another client's records. A broker preview can look but never change anything.</p></article>
+					</div>
+				</section>
+				<section class="view" id="sign-in" hidden>
+					<h2>Sign-in and preview</h2>
+					<p>No passwords. Clients use a short-lived email link. Partners skip email and the human check entirely.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Sign-in and preview diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Sign-in and preview diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-client-sign-in-and-partner-preview.svg" alt="The client enters an email and passes a human check. Every address gets the same reply. Enrolled contacts get a link that opens a Continue page. Tapping Continue within 15 minutes signs them in for up to 7 days. A signed-in partner opens a read-only preview for up to an hour.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>The client types their email, passes a quick human check and gets a link good for 15 minutes. The link opens a Continue button. Partners open a preview in one click.</p></article>
+						<article><h3>Why it matters</h3><p>Nothing to remember or share. Email security scanners at clinics can open the link without using it up.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Every address gets the same reply, so nobody can test who is a client. Used, late or doubled links ask for a new one. A preview ends when the partner signs out of the App.</p></article>
+					</div>
+				</section>
+				<section class="view" id="home" hidden>
+					<h2>Deal home and sharing</h2>
+					<p>Brokers add each person to a deal and choose what to share. The client's home opens on one clear next step.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Deal home and sharing diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Deal home and sharing diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-deal-home-and-sharing-controls.svg" alt="A broker adds a contact and everything starts private. Shared progress follows live updates. Shared files, tours, websites and client copy stay on the approved version. The client sees Your next step first. Unsharing hides an item right away.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>A broker enrolls a contact, then shares progress, dates, the next step, files, tours and the deal website one item at a time.</p></article>
+						<article><h3>Why it matters</h3><p>Clients always know what is needed from them and when, without calling. Brokers stay in control of every word and file.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Nothing shows until shared. Files and tours stay exactly as approved even if edited privately later. Stop sharing hides an item on the next page load.</p></article>
+					</div>
+				</section>
+				<section class="view" id="files" hidden>
+					<h2>Files, properties, tours and websites</h2>
+					<p>Clients send requested files, react to properties and answer tours from their phone. Old website links move over one site at a time.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Files, properties, tours and websites diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Files, properties, tours and websites diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/04-documents-shortlist-tours-websites.svg" alt="A requested file is uploaded, checked and reviewed, then accepted or returned with a note. A shared property gets a Love, Maybe or Pass. A published tour is confirmed or sent back for rescheduling, and an edited tour asks again. An old website link goes to the portal once that site has moved.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>The client uploads a PDF or photo to a named request, taps Love, Maybe or Pass on properties, and confirms the whole tour or asks to reschedule.</p></article>
+						<article><h3>Why it matters</h3><p>Everything a deal needs from the client lives in one place on their phone, with costs shown the same way on every property.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Uploads wait in a locked area until checked. Other contacts never see a financial upload. A changed tour asks to confirm again. Old website links keep working until that site has moved.</p></article>
+					</div>
+				</section>
+				<section class="view" id="messages" hidden>
+					<h2>Messages and alerts</h2>
+					<p>Client messages land in the deal history and reach the owning partner. Partners choose between a team note and a client message.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Messages and alerts diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Messages and alerts diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/05-messages-activity-and-notifications.svg" alt="A client message or finished upload is saved once in the deal history and gives the owning partner a Home update and a phone alert outside quiet hours. A partner writing on a deal chooses an internal note that stays with the team or a client message that sends the client a plain email notice.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>A client message or finished upload is saved with the deal and tells the owning partner on Home and by phone. Partners pick Add internal note or Send client message.</p></article>
+						<article><h3>Why it matters</h3><p>No client message gets lost in someone's inbox, and team-only notes can never reach a client by accident.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A message sent twice is saved once. Alerts go out only after it is saved, show no private details and wait for quiet hours to end. A preview never marks anything read.</p></article>
+					</div>
+				</section>
+				<section class="decisions" id="decisions" hidden>
+					<h2>Key decisions</h2>
+					<p>The owner approved the product direction and all eight defaults on December 3, 2026.</p>
+					<ul>
+						<li>A dedicated client portal address, with the database checking every row a client can see.</li>
+						<li>Email-link sign-in with a human check, safe from email scanners. Partners preview any client in one click, read only.</li>
+						<li>Brokers add each person to each deal. Co-contacts share progress, tours, properties and messages. Financial uploads stay private.</li>
+						<li>Links last 15 minutes, sign-ins 7 days, previews an hour, and closed deals stay readable for 90 days.</li>
+						<li>Everything starts private. Progress follows live updates. Files, tours and client copy stay as approved.</li>
+						<li>PDF, JPEG or PNG uploads up to 25 MB, checked before review.</li>
+						<li>Love, Maybe or Pass on properties, and one answer for the whole tour.</li>
+						<li>Partners get Home updates and quiet-hours phone alerts. Clients get plain email notices.</li>
+						<li>Doc-built websites move inside the portal one site at a time.</li>
+					</ul>
+					<p>One choice remains for the coordinator: which file scanner checks uploads before review. Until it is chosen, uploads wait and partners cannot open them.</p>
+				</section>
+				<footer>
+					<a href="README.md">Drawing packet</a>
+					<a href="questions.md">Owner decisions</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(
+					1,
+					(canvas.clientWidth - 24) / diagram.naturalWidth,
+					(canvas.clientHeight - 24) / diagram.naturalHeight,
+				);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+
+		for (const view of document.querySelectorAll(".view")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) {
+					link.setAttribute("aria-current", "location");
+				} else {
+					link.removeAttribute("aria-current");
+				}
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+</body>
+</html>
