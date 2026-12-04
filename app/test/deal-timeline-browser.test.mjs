@@ -93,7 +93,7 @@ test('W9 board/list use the same addressable popup and Home href opens it direct
  assert.equal(new URL(page.url()).searchParams.get('deal'),'d14');
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  assert.equal(new URL(page.url()).searchParams.has('deal'),false);
- await page.locator('#listView').click();await page.locator('.deal-row[data-id="d14"] .card-open').click();
+ await page.locator('#dealView').selectOption('list');await page.locator('.deal-row[data-id="d14"] .card-open').click();
  assert.equal(await page.locator('#recordPanel').evaluate(e => !e.hidden),true);
  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
  await page.locator('#homeDealFlag').click();
@@ -619,10 +619,14 @@ for (const {width,height,dismiss} of [
   assert.ok(await node.evaluate(el=>{
    const r=el.getBoundingClientRect();
    const top=el.closest('.workspace-header') ? document.getElementById('appTopbar').getBoundingClientRect().bottom : 0;
-   if (r.left<0 || r.right>innerWidth || r.top<top-1 || r.bottom>innerHeight) return false;
+   // A control in a row that scrolls sideways, such as the phone tab strip, is reached by scrolling that row.
+   let sideways=false;
+   for (let parent=el.parentElement;parent;parent=parent.parentElement) sideways||=/auto|scroll/.test(getComputedStyle(parent).overflowX);
+   if (!sideways && (r.left<0 || r.right>innerWidth)) return false;
+   if (r.top<top-1 || r.bottom>innerHeight) return false;
    for (let parent=el.parentElement;parent;parent=parent.parentElement) {
     const b=parent.getBoundingClientRect(), css=getComputedStyle(parent);
-    if (css.overflowX!=='visible' && (r.left<b.left-1 || r.right>b.right+1)) return false;
+    if (!sideways && css.overflowX!=='visible' && (r.left<b.left-1 || r.right>b.right+1)) return false;
     if (css.overflowY!=='visible' && (r.top<b.top-1 || r.bottom>b.bottom+1)) return false;
    }
    return true;
@@ -773,11 +777,10 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  },{planPhase,planRows,longDealName});
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  await page.getByRole('button',{name:'Refresh',exact:true}).click();
- await page.getByRole('button',{name:'Timeline',exact:true}).click();
+ await page.locator('#dealView').selectOption('Timeline');
  const picker=page.getByRole('combobox',{name:'Deal view'});
  for(const name of ['Closed deals','Lost deals']) {
-  if(width===1280) assert.equal(await picker.getByRole('option',{name,exact:true}).count(),1);
-  else assert.ok(await page.getByRole('button',{name,exact:true}).isVisible());
+  assert.equal(await picker.getByRole('option',{name,exact:true}).count(),1);
  }
  const chart=page.locator('#boardTimeline');
  assert.equal(await chart.getByRole('link',{name:longDealName,exact:true}).count(),1);
@@ -840,7 +843,7 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  }
  if(width===1280) {
   await picker.selectOption('closed');
-  assert.equal(await page.getByRole('button',{name:'Closed deals',exact:true}).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('#dealView').inputValue(),'closed');
  }
 });
 

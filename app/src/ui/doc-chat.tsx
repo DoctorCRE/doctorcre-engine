@@ -5867,53 +5867,67 @@ function DocChat() {
     return (
       <>
         <section aria-label="Conversation">
-          {ready && id && (
+          {/* Source, model and visibility share one toolbar row above the conversation (flows B4). */}
+          {ready && (
             <div className="doc-chat__actions">
-              {childParent && (
+              {draftId && (
+                <a className="doc-chat__action" href={draftReviewHref(draftId)}>
+                  {reviewReason ? "Open fresh review" : "Open reply review"}
+                </a>
+              )}
+              {initialInvoice && (
+                <a className="doc-chat__action" href={`/invoices?invoice=${encodeURIComponent(initialInvoice.key)}`}>
+                  Open invoice
+                </a>
+              )}
+              {forkedFrom && (
+                <a className="doc-chat__action doc-chat__previous" href={chatHref(forkedFrom.conversation_id)}>
+                  Open previous version
+                </a>
+              )}
+              {outreachKind && outreachId && (
+                <span className="doc-chat__origin">
+                  <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
+                    Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
+                  </a>
+                  {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
+                </span>
+              )}
+              {modelPicker && (
                 <button
-                  className="btn"
+                  className="btn doc-chat__model-trigger"
+                  ref={modelPickerButton}
                   type="button"
-                  aria-expanded={!!addingJobsFor}
-                  onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
+                  aria-label="Choose Doc model"
+                  aria-haspopup="dialog"
+                  onClick={() => setModelPickerOpen(true)}
                 >
-                  {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
+                  {chosenModel?.label ??
+                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model")}
                 </button>
               )}
-              <button className="btn" type="button" aria-haspopup="dialog" onClick={() => setSharing(true)}>
-                Share read-only copy
-              </button>
+              {id && (
+                <>
+                  {childParent && (
+                    <button
+                      className="btn"
+                      type="button"
+                      aria-expanded={!!addingJobsFor}
+                      onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
+                    >
+                      {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
+                    </button>
+                  )}
+                  <button className="btn" type="button" aria-haspopup="dialog" onClick={() => setSharing(true)}>
+                    Share read-only copy
+                  </button>
+                </>
+              )}
             </div>
           )}
           {ready && id && sharing && <ShareChatDialog key={id} chatId={id} onClose={() => setSharing(false)} />}
           {ready && draftId && (
-            <>
-              <p>
-                <a className="doc-chat__action" href={draftReviewHref(draftId)}>
-                  {reviewReason ? "Open fresh review" : "Open reply review"}
-                </a>
-              </p>
-              <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
-            </>
-          )}
-          {ready && initialInvoice && (
-            <p>
-              <a className="doc-chat__action" href={`/invoices?invoice=${encodeURIComponent(initialInvoice.key)}`}>
-                Open invoice
-              </a>
-            </p>
-          )}
-          {ready && forkedFrom && (
-            <a className="doc-chat__action doc-chat__previous" href={chatHref(forkedFrom.conversation_id)}>
-              Open previous version
-            </a>
-          )}
-          {ready && outreachKind && outreachId && (
-            <p>
-              <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
-                Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
-              </a>
-              {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
-            </p>
+            <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
           )}
           <div className="doc-chat__scroll" ref={conversationPane}>
             {newEmptyChat && <p className="doc-chat__empty">What do you need?</p>}
@@ -6025,6 +6039,9 @@ function DocChat() {
                             <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
                           </div>
                         )}
+                        <p className="doc-chat__speaker" data-speaker="partner">
+                          You
+                        </p>
                         <p className="doc-chat__question" id={questionId}>
                           {turn.question}
                         </p>
@@ -6044,6 +6061,9 @@ function DocChat() {
                     )}
                     {turn.answer ? (
                       <>
+                        <p className="doc-chat__speaker" data-speaker="doc">
+                          Doc
+                        </p>
                         <DocReply text={turn.answer.text} />
                         {turn.evidence_unavailable && (
                           <p role="status">
@@ -6511,19 +6531,6 @@ function DocChat() {
                   onClick={() => setPickerOpen(true)}
                 >
                   <Icon path={icons.at} />
-                </button>
-              )}
-              {ready && modelPicker && (
-                <button
-                  className="btn doc-chat__model-trigger"
-                  ref={modelPickerButton}
-                  type="button"
-                  aria-label="Choose Doc model"
-                  aria-haspopup="dialog"
-                  onClick={() => setModelPickerOpen(true)}
-                >
-                  {chosenModel?.label ??
-                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model")}
                 </button>
               )}
               {showCount && (

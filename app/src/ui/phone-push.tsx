@@ -18,7 +18,7 @@ const messages: Record<PushState["kind"], string> = {
 };
 function notice(element: Element, text: string) {
   const card = document.createElement("section");
-  card.className = "card glass";
+  card.className = "card";
   card.setAttribute("aria-label", "Phone notifications");
   const title = document.createElement("h2");
   title.textContent = "Phone alerts";
@@ -40,7 +40,7 @@ export function mountPhonePush(element: Element, options: Parameters<typeof crea
     const busy = ["pending", "revoking", "retired", "unsupported"].includes(state.kind);
     const disabling = ["enabled", "revoking", "revoke-unknown", "local-cleanup"].includes(state.kind);
     root.render(
-      <section aria-label="Phone notifications" className="card glass">
+      <section aria-label="Phone notifications" className="card">
         <h2>Phone alerts</h2>
         <p role="status" aria-live="polite">
           {messages[state.kind]}

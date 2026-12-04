@@ -257,7 +257,7 @@ for (const width of viewports)
         } else {
           await page.goto(`${server.origin}/leases?mode=live&lease=old&quarter=2027-Q1`);
         }
-        await page.locator("#clientAnniversaries ol li").first().waitFor();
+        await page.locator("#clientAnniversaries tbody tr").first().waitFor();
         assert.equal(new URL(page.url()).pathname, "/leases");
         assert.equal(await page.title(), "Closing anniversaries · DoctorCRE");
         assert.equal(await page.getByRole("heading", { level: 1 }).textContent(), "Closing anniversaries");
@@ -559,9 +559,9 @@ test("Updates groups rows by day, marks unread with a dot and keeps row controls
 
   const row = (title: string) =>
     page.locator("#feedList > .update-row").filter({ has: page.getByRole("heading", { name: title, exact: true }) });
-  const edge = (title: string) => row(title).evaluate((node) => getComputedStyle(node).borderLeftColor);
+  const edge = (title: string) => row(title).evaluate((node) => getComputedStyle(node).borderLeftWidth);
   const dot = (title: string) => row(title).locator(".row-meta .unread-dot");
-  assert.equal(await edge("Update 0"), "rgba(0, 0, 0, 0)", "unread is not a warning edge");
+  assert.equal(await edge("Update 0"), "0px", "unread is not a warning edge");
   assert.notEqual(
     await dot("Update 0").evaluate((node) => getComputedStyle(node).backgroundColor),
     "rgba(0, 0, 0, 0)",

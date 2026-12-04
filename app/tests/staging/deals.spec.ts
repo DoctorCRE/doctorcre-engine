@@ -15,9 +15,9 @@ test("Deals switches board and list views and opens the rehearsal deal", async (
   await page.goto("/deals");
   await expect(card).toBeVisible();
   await page.getByRole("button", { name: "List", exact: true }).click();
-  await expect(page.locator("#listView")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#dealView")).toHaveValue("list");
   await page.getByRole("button", { name: "Board", exact: true }).click();
-  await expect(page.locator("#boardView")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator("#dealView")).toHaveValue("board");
   await card.click();
   await expect(page.locator("#recordPanel")).toBeVisible();
   await expect(page.locator("#panelTitle")).toHaveText(rehearsal.deal_name);

@@ -54,7 +54,7 @@
 .home-meeting time { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 .home-meeting strong { min-width: 0; font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.35; overflow-wrap: anywhere; }
 .home-meeting > span { grid-column: 2; color: var(--fg-muted); font-size: var(--font-size-1); overflow-wrap: anywhere; }
-.home-meeting-warning { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border-left: 3px solid var(--status-warn); background: color-mix(in srgb, var(--status-warn) 10%, transparent); color: var(--status-warn-ink); font-size: var(--font-size-1); }
+.home-meeting-warning { margin: 0 0 var(--space-2); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, transparent); background: color-mix(in srgb, var(--status-warn) 10%, transparent); color: var(--status-warn-ink); font-size: var(--font-size-1); }
 .home-meeting-failure { margin: 0; padding: var(--space-3) 0; color: var(--status-danger-ink); font-size: var(--font-size-1); }
 .home-empty { margin: 0; padding: var(--space-3) 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 .home-call-tasks { margin-bottom: var(--space-4); }
@@ -209,7 +209,7 @@
 .email-home-actions { display: flex; flex-wrap: wrap; gap: .5rem; min-width: 0; }
 .email-action-form { display: grid; gap: .75rem; width: 100%; min-width: 0; }
 .email-action-form label { display: grid; gap: .25rem; min-width: 0; }
-.email-action-form input, .email-action-form select, .email-action-form textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: .5rem; padding: .6rem; }
+.email-action-form input, .email-action-form select, .email-action-form textarea { width: 100%; min-width: 0; max-width: 100%; box-sizing: border-box; font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius-2); padding: .6rem; }
 .email-proposal p, .email-proposal q, .email-home-actions a { overflow-wrap: anywhere; }
 
 #homeEmailFollowups { scroll-margin-top: calc(var(--tabbar-height) + var(--space-4)); }

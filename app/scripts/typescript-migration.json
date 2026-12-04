@@ -682,7 +682,6 @@
     "tests/walks/44-WR586-S7.spec.ts": "a6aaede5200ca0be75e4ed7028cabf994babec367fb93601fb2b36d506524a27",
     "tests/walks/45-WR591-S7.spec.ts": "f260dd766cc322e1512f168ee87db4239abf1746aa7cdcda942594e10a7ec4e2",
     "tests/walks/46-WR591-S35.spec.ts": "21dd8532992217aa2bb785d4c85bed7c47e69eaf98928ab716af51a6294eb630",
-    "tests/walks/47-WR591-S36.spec.ts": "e8e50be92a1766e424532af520e80bb8b14d10f1072d16445deff614291c2ede",
     "tests/walks/48-unit-client-fit-charts.spec.ts": "422a7dfc87c73eaee65e0bbadf5c0c491a39dfb21ceedf98fb48454aec18e93f",
     "tests/walks/52-unit-qa-fixture-signout.spec.ts": "5b1f1e23671d7667d595743456d3876cfd50d3fa012eac8984346123db1d30c7",
     "tests/walks/auth.setup.ts": "2ac19665b7acb00c38b54f9158355cbff461b8359e9561062058457075424648",

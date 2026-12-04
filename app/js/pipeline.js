@@ -435,6 +435,20 @@ function renderHistoryStatus(status) {
   readStatus.hidden = !message;
 }
 
+// The board has one header band (flows B2). Status, refresh, Recent changes, Monday review and Add deal sit in
+// the top bar on every screen; on a computer the open count and What counts? join the owner and view toolbar.
+const phoneWidth = matchMedia('(max-width: 760px)');
+function placeBoardHeading() {
+  const topbar = $('appTopbar');
+  const heading = $('boardHeading');
+  if (topbar && heading.parentElement !== topbar) topbar.append(heading);
+  const toolbar = document.querySelector('.board-toolbar');
+  const summary = $('boardSummary');
+  const summaryHome = phoneWidth.matches ? document.querySelector('.board-header') : toolbar;
+  if (summaryHome && summary.parentElement !== summaryHome) summaryHome.append(summary);
+}
+phoneWidth.addEventListener('change', placeBoardHeading);
+
 function visibleBoardDeals() {
   return localDeals([...state.deals.values()], state.personalScope ? state.selfActor : state.filter)
     .filter(d => state.scopeFilter !== 'flagged' || attentionReason(d) !== null)
@@ -530,6 +544,7 @@ function dealListHtml(grouped) {
 
 // Until the first snapshot lands the board shows its shape; a failed or offline first read leaves it empty.
 function renderBoardPlaceholder() {
+  placeBoardHeading();
   const board = $('kanban');
   if (state.boardRead || ['closed','lost'].includes(state.view)) return;
   const status = state.boardSync.status();
@@ -582,17 +597,10 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   const board = $('kanban');
   if (!board) return;
   const timeline = state.view === 'timeline';
-  $('compactDealView').value = state.view;
   $('boardTimeline').hidden = !timeline;
   $('boardTimelineTools').hidden = !timeline;
-  const heading = $('boardHeading');
   const summary = $('boardSummary');
-  if (timeline) {
-    const topbar = $('appTopbar');
-    if (topbar && heading.parentElement !== topbar) topbar.append(heading);
-  } else if (heading.parentElement !== summary.parentElement) {
-    summary.before(heading);
-  }
+  placeBoardHeading();
   board.hidden = timeline || ['closed','lost'].includes(state.view);
   summary.hidden = timeline || ['closed','lost'].includes(state.view);
   $('closedDealsView').hidden = !['closed','lost'].includes(state.view);
@@ -1992,7 +2000,7 @@ function placeFreshness(id) {
   const line = $('panelBody').querySelector('.deal-freshness');
   if (!line) return;
   const status = $('detailReadStatus');
-  const heading = $(`workspace-${id}`).querySelector(':scope > .workspace-tab-heading');
+  const heading = $(`workspace-${id}`).querySelector('.workspace-tab-heading');
   line.hidden = id === 'plan';
   const playbook = line.querySelector('[data-deal-playbook]');
   if (playbook) playbook.hidden = id !== 'overview';
@@ -2001,6 +2009,28 @@ function placeFreshness(id) {
     heading.append(line);
     heading.after(status);
   } else $('panelBody').prepend(line, status);
+}
+// An empty Tours or Documents tab leaves the strip for one Overview row; a link straight to it still opens it.
+// Only the engine's Overview has that row, so other deal reads keep both tabs.
+const emptyDealTabs = new Set();
+let toursEmpty = null;
+function foldEmptyTabs(detail = state.panelDetail) {
+  if (!detail) return;
+  if (!isEngineDealDetail(detail)) return void ($('tab-tours').hidden = $('tab-documents').hidden = false);
+  foldEmptyTab('documents', !detail.documents?.length && !detail.offers?.length);
+  // Tours and Documents wait out of the strip until their reads land, so a tab never shows and then folds.
+  if (toursEmpty === null) $('tab-tours').hidden = (pendingWorkspaceTab ?? workspaceTab) !== 'tours';
+  else foldEmptyTab('tours', toursEmpty);
+}
+const emptyTabCopy = { tours: ['No tours planned', 'Plan a tour'], documents: ['No files', 'Add a document'] };
+const emptyTabRowsHtml = () => [...emptyDealTabs].filter(id => $(`tab-${id}`)?.hidden)
+  .map(id => `<p class="deal-empty-tab">${emptyTabCopy[id][0]} · <button type="button" class="btn btn-quiet" data-open-tab="${id}">${emptyTabCopy[id][1]}</button></p>`).join('');
+function foldEmptyTab(id, empty) {
+  if (empty) emptyDealTabs.add(id);
+  else emptyDealTabs.delete(id);
+  $(`tab-${id}`).hidden = empty && (pendingWorkspaceTab ?? workspaceTab) !== id;
+  const rows = document.querySelector('#workspace-overview [data-empty-tabs]');
+  if (rows) rows.innerHTML = emptyTabRowsHtml();
 }
 function selectWorkspaceTab(id) {
   pendingWorkspaceTab = null;
@@ -2014,6 +2044,8 @@ function selectWorkspaceTab(id) {
     if ($(`workspace-${tab.id}`)) $(`workspace-${tab.id}`).hidden = !selected;
   }
   placeFreshness(id);
+  // Leaving a tab that is known to be empty folds it back into its Overview row.
+  foldEmptyTabs();
   dealSinceLastVisitPanel?.setVisible(!$('recordPanel').hidden && id === 'overview');
   if (id === 'overview') void dealCatchUpPanel?.refresh();
   if (['overview', 'client-portal', 'tours'].includes(id)) void dealSkillsPanel?.refresh();
@@ -2043,7 +2075,7 @@ function legacyTimelineEntries(detail, nextItem) {
 function workspaceEventsHtml(detail, nextItem) {
   const events = legacyTimelineEntries(detail, nextItem).filter(event => event.text.trim());
   if (!events.some(event => event.type === timelineType)) timelineType = '';
-  return `<h2>Dated events</h2><label for="timelineType">Filter by kind</label><select id="timelineType"><option value="">All types</option>${[...new Set(events.map(e => e.type))].map(type => `<option${type === timelineType ? ' selected' : ''}>${esc(type)}</option>`).join('')}</select><ol class="workspace-events">${events.map(e => `<li data-event-type="${esc(e.type)}"${timelineType && e.type !== timelineType ? ' hidden' : ''}>${e.actor ? `<b>${esc(e.actor)}</b> ` : ''}<time datetime="${esc(e.when)}">${esc(e.caption)}</time><small>${esc(e.type)}</small><p class="note-original">${linkRecordNames(e.text, detail.record_links)}</p></li>`).join('')}</ol>${events.length ? '' : '<p>No dated events recorded.</p>'}`;
+  return `<div class="workspace-tab-heading"><h2>Dated events</h2><label class="sr-only" for="timelineType">Filter by kind</label><select id="timelineType"><option value="">All types</option>${[...new Set(events.map(e => e.type))].map(type => `<option${type === timelineType ? ' selected' : ''}>${esc(type)}</option>`).join('')}</select></div><ol class="workspace-events">${events.map(e => `<li data-event-type="${esc(e.type)}"${timelineType && e.type !== timelineType ? ' hidden' : ''}>${e.actor ? `<b>${esc(e.actor)}</b> ` : ''}<time datetime="${esc(e.when)}">${esc(e.caption)}</time><small>${esc(e.type)}</small><p class="note-original">${linkRecordNames(e.text, detail.record_links)}</p></li>`).join('')}</ol>${events.length ? '' : '<p>No dated events recorded.</p>'}`;
 }
 let dealToursPanel, dealDocumentsPanel;
 let checklistPanel, dealCatchUpPanel, dealSkillsPanel, dealFieldHistoryPanel, dealSinceLastVisitPanel;
@@ -2830,11 +2862,12 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const prospectHtml = `<div data-detail-read="prospect">${!engineSaves && controlsAvailable && prospect?.client_status === 'prospect' ? `<form id="detailInactiveForm"><p>Inactive prospects return to Leads.</p><label>Reason<input name="reason" maxlength="1000" required value="${esc(pendingProspect?.request.reason || '')}"${pendingProspect ? ' readonly' : ''}></label><button class="btn" type="submit">${pendingProspect ? 'Check outcome' : 'Mark inactive'}</button><p role="status" data-prospect-status>${pendingProspect ? 'Confirmation pending for this prospect. Check outcome to retry the same request.' : ''}</p></form>` : ''}</div>`;
   return `<section id="workspace-overview" role="tabpanel" aria-labelledby="tab-overview">${renderCriticalDates(detail, Date.now(), state.nextDealSaves && Number.isSafeInteger(d.seen), canAddCriticalDate)}
     <div data-detail-read="add-critical-date" data-available="${canAddCriticalDate}">${canAddCriticalDate ? criticalDateFormHtml() : ''}</div>
-    <div class="deal-freshness">${fromEngine ? `<a class="btn btn-quiet" data-deal-playbook href="/deal-workflow?deal=${encodeURIComponent(d.id)}">Deal workflow playbook</a>` : ''}<time id="detailUpdated" title="Last updated"></time><button class="btn icon-btn" type="button" data-refresh-detail aria-label="Refresh deal" title="Refresh">↻</button></div><p id="detailReadStatus" role="status"></p>
-    ${fromEngine ? `<p id="detailStepStatus" role="status"></p><div class="deal-parked-line" data-detail-read="parked" data-slv-field="operating_state">${parked ? `${parkingSummary}${controlsAvailable ? `<button type="button" class="btn" data-revive="${esc(d.id)}">Revive</button>` : ''}` : ''}</div>` : ''}
+    <div class="deal-freshness">${fromEngine ? `<a class="btn btn-quiet" data-deal-playbook href="/knowledge?tab=playbook&deal=${encodeURIComponent(d.id)}">Deal workflow playbook</a>` : ''}<time id="detailUpdated" title="Last updated"></time><button class="btn icon-btn" type="button" data-refresh-detail aria-label="Refresh deal" title="Refresh">↻</button></div><p id="detailReadStatus" role="status"></p>
+    ${fromEngine ? `<p id="detailStepStatus" role="status"></p><div class="deal-parked-line notice" data-tone="hold" data-detail-read="parked" data-slv-field="operating_state">${parked ? `${parkingSummary}${controlsAvailable ? `<button type="button" class="btn" data-revive="${esc(d.id)}">Revive</button>` : ''}` : ''}</div>` : ''}
     <div data-detail-read="path" data-slv-field="phase">${dealPathHtml({ phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) })}</div>${fromEngine ? `<div class="deal-overview-grid"><div class="deal-overview-primary">${engineMode ? '<div id="dealSinceLastVisit"></div>' : ''}${stepsHtml(`${snapshotHtml}${ownStep ? '' : dealUpdateFormHtml(false)}`)}
       <div data-detail-read="overview-note" data-can-note="${Boolean(state.selfActor)}">${renderOverviewNoteForm({ note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor), ports: activityPorts })}</div></div>
       <div class="deal-overview-side">
+        <div data-empty-tabs>${emptyTabRowsHtml()}</div>
         <div data-detail-read="latest">${renderLatestActivity(detail, { planTours, ports: activityPorts })}</div>
         ${dealOverviewCatchUpSlotHtml({ id: d.id, name: dealTitle(d) }, Boolean(engineMode))}
       </div>
@@ -2852,7 +2885,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     ${engineMode ? `${callReviewHtml}\n    ` : ''}${requirementEmailHtml(d)}
     <div data-detail-read="vendors">${renderDealVendors(d.vendors)}</div>${ownerHtml}${prospectHtml}
     <div data-detail-read="updates">${renderDealUpdates(detail, Date.now(), { engineSignIn: engineMode, noteHtml: text => linkRecordNames(text, detail.record_links) })}</div>`}</section>
-    <section id="workspace-documents" role="tabpanel" aria-labelledby="tab-documents" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Documents</h2></div>${detail.next_deal_saves ? '<div id="deal-document-upload"></div>' : ''}<div data-detail-read="filed-documents">${filedDocumentsHtml(detail.documents)}</div><div id="dealOfferRounds"></div>` : ''}</section>
+    <section id="workspace-documents" role="tabpanel" aria-labelledby="tab-documents" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Documents</h2></div><div data-detail-read="filed-documents">${filedDocumentsHtml(detail.documents)}</div>${detail.next_deal_saves ? '<div id="deal-document-upload"></div>' : ''}<div id="dealOfferRounds"></div>` : ''}</section>
     <section id="workspace-client-portal" role="tabpanel" aria-labelledby="tab-client-portal" hidden>${fromEngine ? `<div data-detail-read="client-website">${clientPortalHtml({ deal: d.id, url: d.client_portal_url, clientName: d.client_name })}</div>${engineMode ? '<div id="dealPortalWebsiteSkill"></div>' : ''}<div id="deal-client-copy"></div>` : ''}</section>
     <section id="workspace-tours" role="tabpanel" aria-labelledby="tab-tours" hidden>${fromEngine && engineMode && planTours ? '<div id="dealToursWebsiteSkill" hidden></div>' : ''}<div id="dealToursContent">${engineMode ? '<p>Not available yet</p>' : ''}</div></section>
     <section id="workspace-plan" role="tabpanel" aria-labelledby="tab-plan" hidden></section>
@@ -3133,6 +3166,7 @@ async function readPanel(id) {
     updateDetailTimestamp();
     $('tab-client-portal').hidden = !isEngineDealDetail(detail);
     $('tab-plan').hidden = !detail.plan;
+    foldEmptyTabs(detail);
     if (!$('panelBody').querySelector('.deal-opening-snapshot') || wasEngineDetail !== isEngineDealDetail(detail) || savesChanged) paintPanel(detail);
     else {
       if ($('detailUpdateForm')?.elements.cadence && updateDraft && !updateDraft.sending &&
@@ -3477,6 +3511,7 @@ function paintPanel(detail) {
             dealId: detail.deal.id, properties: state.panelDetail?.properties, request: sessionFetch,
             initialTourId: new URLSearchParams(location.search).get('tour'),
             tourSaved: () => void refreshPanel({ changed: true }),
+            counted: (count) => { toursEmpty = count === 0; foldEmptyTabs(); },
           });
           return;
         }
@@ -3650,6 +3685,16 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   delete $('workspacePhaseMove').dataset.receipt;
   $('workspaceSigning').replaceChildren();
   $('workspaceTabs').innerHTML = dealTabsHtml(linkedTab);
+  emptyDealTabs.clear();
+  if (linkedTab !== 'documents') $('tab-documents').hidden = true;
+  toursEmpty = dealToursFromEngine() ? null : false;
+  if (toursEmpty === null) {
+    if (linkedTab !== 'tours') $('tab-tours').hidden = true;
+    void import('./ui-deal-tour-plans.generated.js')
+      .then(({ dealTourCount }) => dealTourCount(dealId, sessionFetch))
+      .then(count => count === 0, () => false)
+      .then(empty => { if (state.panelDeal === dealId) { toursEmpty = empty; foldEmptyTabs(); } });
+  }
   workspaceTab = $('workspaceTabs').querySelector('[aria-selected="true"]').dataset.workspaceTab;
   pendingWorkspaceTab = linkedTab;
   pendingActivityFocus = Boolean(activityOpen);
@@ -3894,7 +3939,13 @@ function wireBoard() {
     if (state.paintDeferred) setTimeout(renderBoard);
   });
 
-  const dragColumn = (target) => (target instanceof Element ? target.closest('.kanban-column[data-column]') : null);
+  // Columns end after their cards, so the board's empty space below a column still drops into that column.
+  const dragColumn = ({ target, clientX }) => {
+    if (!(target instanceof Element)) return null;
+    if (target !== board) return target.closest('.kanban-column[data-column]');
+    return [...board.querySelectorAll(':scope > .kanban-column[data-column]')]
+      .find(column => { const box = column.getBoundingClientRect(); return clientX >= box.left && clientX <= box.right; }) ?? null;
+  };
   const markDropColumn = (active) => {
     for (const column of board.querySelectorAll('.kanban-column[data-drop]')) {
       if (column !== active) column.removeAttribute('data-drop');
@@ -3915,25 +3966,25 @@ function wireBoard() {
     renderBoard();
   });
   board.addEventListener('dragenter', (event) => {
-    const column = dragColumn(event.target);
+    const column = dragColumn(event);
     if (!column) return;
     event.preventDefault();
     markDropColumn(column);
   });
   board.addEventListener('dragover', (event) => {
-    const column = dragColumn(event.target);
+    const column = dragColumn(event);
     if (!column) return;
     event.preventDefault();
     if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
     markDropColumn(column);
   });
   board.addEventListener('dragleave', (event) => {
-    const column = dragColumn(event.target);
+    const column = dragColumn(event);
     if (!column || (event.relatedTarget instanceof Node && column.contains(event.relatedTarget))) return;
     column.removeAttribute('data-drop');
   });
   board.addEventListener('drop', (event) => {
-    const column = dragColumn(event.target);
+    const column = dragColumn(event);
     if (!column) return;
     event.preventDefault();
     markDropColumn(null);
@@ -4277,11 +4328,6 @@ function wire() {
     try { await state.boardSync.refreshBoard({ reason: 'retry-history' }); }
     finally { button.disabled = false; }
   });
-  $('compactDealView').addEventListener('change', event => {
-    const view = event.currentTarget.value;
-    changeView(view);
-    $(`${view}View`)?.focus();
-  });
   $('kanban').addEventListener('toggle', e => { if (state.view === 'board' && e.target.classList.contains('parked-lane')) {
     state.parkedOpen = e.target.open;
     syncBoardControls();
@@ -4296,6 +4342,8 @@ function wire() {
   showScrollThumbs(document.body, '#appMainSlot:has(#workspace-overview:not([hidden]) > .deal-overview-grid)');
   $('panelBody').addEventListener('click', async e => {
     if (e.target.closest('[data-activity-find]')) return showActivityFind();
+    const emptyTab = e.target.closest('[data-open-tab]')?.dataset.openTab;
+    if (emptyTab) { $(`tab-${emptyTab}`).hidden = false; selectWorkspaceTab(emptyTab); return $(`tab-${emptyTab}`).focus(); }
     const chip = e.target.closest('[data-activity-filter]');
     if (chip && $('workspace-activity')?.contains(chip)) {
       activityFilter = showActivityFilter($('workspace-activity'), chip.dataset.activityFilter);

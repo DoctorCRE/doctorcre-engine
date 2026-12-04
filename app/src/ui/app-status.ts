@@ -1,0 +1,76 @@
+// Settings' App status: the same release read and headline the ungated Status page uses.
+type Release = { state: "read"; payload: unknown; observed_at: string } | { state: "unknown"; reason: string };
+type Formatters = { formatClock(iso: string): string; formatCalendarDate(iso: string): string };
+type StatusModel = {
+  REFUSAL_SENTENCE: string;
+  statusHeadline(reads: { release: Release }): { headline: string };
+};
+
+const sibling = (path: string) => import(new URL(path, import.meta.url).href);
+
+async function readRelease(refusal: string): Promise<Release> {
+  const { fetchRead } = await sibling("./auto-refresh.mjs");
+  try {
+    const response: Response = await fetchRead("/app-release", {
+      headers: { accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) throw Error(`app-release -> ${response.status}`);
+    const payload: unknown = await response.json();
+    return { state: "read", payload, observed_at: new Date().toISOString() };
+  } catch {
+    return { state: "unknown", reason: refusal };
+  }
+}
+
+type ReleaseFacts = { build: string | null; environment: string | null; updatedAt: string | null };
+
+const text = (payload: object, key: string) => {
+  const value: unknown = Reflect.get(payload, key);
+  return typeof value === "string" ? value : null;
+};
+
+/** The release's own identity and update time, when the Worker reports them. */
+function releaseFacts(payload: unknown): ReleaseFacts {
+  if (typeof payload !== "object" || payload === null) return { build: null, environment: null, updatedAt: null };
+  const commit = text(payload, "source_commit");
+  return {
+    build: text(payload, "provider_version_tag") ?? text(payload, "provider_version_id") ?? commit?.slice(0, 7) ?? null,
+    environment: text(payload, "environment"),
+    updatedAt: text(payload, "provider_version_created_at"),
+  };
+}
+
+function mountAppStatus(section: HTMLElement) {
+  const headline = section.querySelector<HTMLElement>("#appStatusHeadline");
+  const detail = section.querySelector<HTMLElement>("#appStatusDetail");
+  const button = section.querySelector<HTMLButtonElement>("#appStatusRefresh");
+  if (!headline || !detail || !button) return;
+  const refresh = async () => {
+    button.disabled = true;
+    headline.textContent = "Updating…";
+    const [model, { formatClock, formatCalendarDate }]: [StatusModel, Formatters] = await Promise.all([
+      sibling("./status-model.js"),
+      sibling("./visual-system.js"),
+    ]);
+    const release = await readRelease(model.REFUSAL_SENTENCE);
+    headline.textContent = model.statusHeadline({ release }).headline;
+    if (release.state !== "read") {
+      detail.textContent = "App build unknown";
+    } else {
+      const { build, environment, updatedAt } = releaseFacts(release.payload);
+      const stamp = (iso: string) => `${formatCalendarDate(iso)}, ${formatClock(iso)}`;
+      detail.textContent = [
+        build && environment ? `App build ${build} · ${environment}` : "App build unknown",
+        updatedAt ? `Updated ${stamp(updatedAt)}` : "Update time unknown",
+        `Checked ${formatClock(release.observed_at)}`,
+      ].join(" · ");
+    }
+    button.disabled = false;
+  };
+  button.addEventListener("click", () => void refresh());
+  void refresh();
+}
+
+const section = typeof document === "undefined" ? null : document.getElementById("app-status");
+if (section) mountAppStatus(section);

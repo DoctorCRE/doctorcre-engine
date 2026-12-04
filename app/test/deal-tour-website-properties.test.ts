@@ -71,6 +71,7 @@ for (const hasSite of [true, false]) {
       dealId: deal,
       properties: [{ id: other, name: "Deal-only property", address: "9 Example Way" }],
       tourSaved() {},
+      counted() {},
       async request(path, init) {
         if (path === plans && init?.method === "POST") {
           assert.ok(typeof init.body === "string");

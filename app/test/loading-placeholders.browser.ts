@@ -440,7 +440,8 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
       const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" });
       const tabLabels = () => tabs.getByRole("tab").allTextContents();
       const selection = () => tabs.getByRole("tab", { selected: true }).allTextContents();
-      const always = ["Overview", "Activity", "Tours", "Documents"];
+      // The deal has no documents: Documents waits for the deal read, then folds into Overview.
+      const always = ["Overview", "Activity", "Tours"];
       await page.goto(`${server.origin}/deals?mode=live&deal=${deal.id}&tab=${requested}`, { waitUntil: "commit" });
       await page.waitForFunction(() => performance.getEntriesByName("first-contentful-paint").length > 0);
       assert.deepEqual(await tabLabels(), []);
@@ -455,9 +456,7 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
       await tabs.getByRole("tab", { name: "Client website" }).waitFor();
       assert.deepEqual(
         await tabLabels(),
-        hasPlan
-          ? ["Overview", "Plan", "Activity", "Tours", "Documents", "Client website"]
-          : [...always, "Client website"],
+        hasPlan ? ["Overview", "Plan", "Activity", "Tours", "Client website"] : [...always, "Client website"],
       );
       await page.getByRole("tabpanel", { name: selected }).waitFor();
       assert.deepEqual(await selection(), [selected]);

@@ -26,7 +26,6 @@ type Row = {
   title: string;
   parked: boolean;
   attention: boolean;
-  icon: string;
   phase: string;
   due: string;
   dueClass: string;
@@ -98,9 +97,9 @@ function DealRoomBoard({ rows, phases, nationalAccountRows }: Props) {
         >
           <td>
             <div className="deal-cell">
-              {!nationalAccountRows && (
-                <span className="deal-icon" data-attention={row.attention} aria-hidden="true">
-                  {row.icon}
+              {!nationalAccountRows && row.attention && (
+                <span className="deal-icon" data-attention aria-hidden="true">
+                  ⚠
                 </span>
               )}
               <div>

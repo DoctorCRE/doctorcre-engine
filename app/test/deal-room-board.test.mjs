@@ -18,7 +18,7 @@ test('board rows keep focus and native command values across snapshot renders', 
     table.append(rows);
     document.body.append(table);
     const row = { id: 'synthetic', name: '<Sample>', classes: '', meta: [['market', 'Austin']], title: '', parked: false,
-      attention: false, icon: '○', phase: 'Research', due: 'Not set', dueClass: '', retries: [],
+      attention: false, phase: 'Research', due: 'Not set', dueClass: '', retries: [],
       step: { kind: 'local', text: 'Call broker', empty: false, owner: 'joe' } };
     const view = mountDealRoomBoard(rows);
     const phases = [{ value: 'Research', label: 'Research' }, { value: 'Closing', label: 'Closing' }];

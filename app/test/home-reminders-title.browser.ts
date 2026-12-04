@@ -276,7 +276,7 @@ test("a click on the right of a Reminders title opens it, and the sticky header 
     true,
     "preview tile has no inner scroll",
   );
-  await region.getByRole("button", { name: /View all 30/ }).click();
+  await region.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Your Moves" });
   await dialog.waitFor();
   const list = dialog.locator(".home-focus-list");

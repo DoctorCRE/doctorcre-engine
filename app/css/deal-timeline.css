@@ -28,7 +28,7 @@
 .critical-date > p time { font-weight:var(--font-weight-strong); font-variant-numeric:tabular-nums; }
 .critical-date > p > span { display:flex; align-items:baseline; gap:var(--space-2); }
 .critical-date > p :is(strong,small) { font-size:var(--font-size-1); font-weight:var(--font-weight-regular); color:var(--fg-muted); font-variant-numeric:tabular-nums; }
-.critical-date[data-state='unknown'] { border-left:3px dashed var(--status-warn); }
+.critical-date[data-state='unknown'] { border: var(--hairline-width) dashed color-mix(in srgb, var(--status-warn) 45%, transparent); background: color-mix(in srgb, var(--status-warn) 8%, var(--surface-1)); }
 .critical-date[data-state='unknown'] strong { color:var(--status-warn-ink); }
 .critical-date[data-state='overdue'] strong { color:var(--status-danger-ink); }
 .critical-date[data-state='today'] strong,.critical-date[data-state='soon'] strong { color:var(--status-warn-ink); }
@@ -37,7 +37,9 @@
 .critical-date .date-confirm { position:relative; z-index:1; min-height:0; height:24px; padding:0 var(--space-2); font-size:var(--font-size-1); }
 @media (pointer:coarse) { .critical-date .date-confirm { height:var(--touch); } }
 .critical-date-add { flex:0 0 56px; border:0; border-radius:var(--radius-3); background:var(--surface-2); color:var(--fg-muted); font-size:var(--font-size-3); cursor:pointer; }
-.critical-dates-empty { flex:1; display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); min-height:44px; margin:0; padding:0 var(--space-2) 0 var(--space-3); border-radius:var(--radius-3); background:var(--surface-2); color:var(--fg-muted); font-size:var(--font-size-1); }
+/* No dates is one quiet line with its action, not a banner. */
+.critical-dates-empty { display:flex; align-items:center; gap:var(--space-2); margin:0; color:var(--fg-muted); font-size:var(--font-size-1); }
+.critical-dates-empty .btn { border-color:transparent; background:transparent; color:var(--accent-ink); padding-inline:var(--space-1); }
 /* A date opens in a panel under its tile; the top layer escapes the row's sideways scroll. */
 .date-panel { width:min(24rem, calc(100vw - 2 * var(--space-4))); padding:var(--space-4); border:var(--hairline-width) solid var(--hairline-strong); border-radius:var(--radius-3); background:var(--surface-1); color:var(--fg); box-shadow:var(--shadow-overlay); }
 @supports (position-area:block-end) { .date-panel { inset:auto; margin:var(--space-1) 0; position-area:block-end span-inline-end; position-try-fallbacks:flip-inline, flip-block; } }
@@ -95,6 +97,14 @@
 .deal-checklist li details { grid-column: 1 / -1; font-size: var(--font-size-1); }
 .deal-checklist li[data-state="due"] strong, .deal-checklist li[data-state="overdue"] strong { color: var(--status-danger-ink); }
 
-.deal-checklist .checklist-next { display: grid; gap: var(--space-1); margin-block-start: var(--space-2); padding: var(--space-3); border-inline-start: 3px solid var(--status-danger-ink); background: var(--surface-1); }
+.deal-checklist .checklist-next { display: grid; gap: var(--space-1); margin-block-start: var(--space-2); padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
 .deal-checklist .checklist-next strong { font-size: var(--font-size-3); }
 .deal-checklist .checklist-next > span { color: var(--status-danger-ink); font-size: var(--font-size-1); font-weight: normal; }
+/* Phone: with no critical dates, that one line and the update time share a row when both fit. */
+@media (max-width: 760px) {
+  #workspace-overview:has(> .critical-dates > .critical-dates-empty) { display: flex; flex-wrap: wrap; align-items: center; column-gap: var(--space-2); }
+  #workspace-overview:has(> .critical-dates > .critical-dates-empty) > * { flex: 1 1 100%; min-width: 0; }
+  #workspace-overview:has(> .critical-dates > .critical-dates-empty) > .critical-dates { flex: 1 0 auto; margin-block: 0; }
+  #workspace-overview:has(> .critical-dates > .critical-dates-empty) > .deal-freshness { flex: 0 1 auto; margin-block: 0; }
+  #workspace-overview:has(> .critical-dates > .critical-dates-empty) > [data-detail-read="add-critical-date"] { display: contents; }
+}
