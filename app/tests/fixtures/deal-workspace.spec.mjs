@@ -207,16 +207,19 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test.des
       if (width === 390) {
         const facts = page.locator('#workspaceFacts');
         expect(await facts.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(48);
+        // The facts keep one line and scroll sideways; each fact scrolls into view whole inside the header.
         const clip = await header.boundingBox();
+        expect(await facts.locator('.workspace-facts').evaluate(el => getComputedStyle(el).overflowX)).toBe('auto');
         for (const fact of await facts.locator('.workspace-facts > div').all()) {
+          await fact.evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
           const box = await fact.boundingBox();
-          expect(box.x).toBeGreaterThanOrEqual(clip.x);
-          expect(box.x + box.width).toBeLessThanOrEqual(clip.x + clip.width);
+          expect(box.x).toBeGreaterThanOrEqual(clip.x - 1);
+          expect(box.x + box.width).toBeLessThanOrEqual(clip.x + clip.width + 1);
         }
         const client = facts.locator('dd').first();
         await expect(client).toHaveAttribute('title', 'Demo Long Client Name Medical Practice Associates');
         expect(await client.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true);
-        expect(await facts.locator('.workspace-facts').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
       }
       if (tab === 'timeline') {
         await expect(page.locator('.phase-rail')).toBeVisible();

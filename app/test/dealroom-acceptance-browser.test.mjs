@@ -740,7 +740,9 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) test(`si
     return {scrollTop: scrollY + document.getElementById('appMainSlot').scrollTop, text: text.toJSON(), hits};
   });
   await writeFile(join(evidence, `${width}-${theme}-hit-test.json`), JSON.stringify({...titleHitTest, header}, null, 2));
-  assert.ok(titleHitTest.scrollTop > 100, 'exercise the sticky header after scrolling');
+  // A computer's Overview never scrolls; its panes do. A phone's page scrolls under the pinned header.
+  if (width < 761) assert.ok(titleHitTest.scrollTop > 100, 'exercise the sticky header after scrolling');
+  else assert.equal(titleHitTest.scrollTop, 0, 'the computer Overview holds still');
   assert.ok(titleHitTest.hits.length > 0 && titleHitTest.hits.every(hit => hit.visible), JSON.stringify(titleHitTest));
   assert.deepEqual(errors, []);
 });

@@ -42,7 +42,7 @@ With fewer than four national accounts, show hairline rows with the same metrics
 
 The deal page is the working record. Its header identifies one deal and makes its place in the board or review clear. Use the record name once and preserve where the partner came from.
 
-Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone facts and tabs scroll horizontally, and Quick add is in the deal top bar or the board bottom menu.
+Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, facts and tabs each keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
 
 <a name="L201"></a>
 
@@ -50,7 +50,7 @@ Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty To
 
 Overview answers which dates matter, where the work stands, who should act and what Doc can help with. Distinguish proposed critical dates from commitments. A source-backed to-do shows why it applies, where it came from and when it was checked. Phase and date decisions require the partner's action. One partner's ability to see a proposal does not establish that they hold it.
 
-An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines; a phase with no to-dos says Nothing listed.
+On a computer Overview is one flush surface that never scrolls the page: the dates band ends with the update time, then the phase path, then panes for the work, the deal's details and Communication, each scrolling itself. On a phone it reads top to bottom: dates, path, the work, Communication, then the details. An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines; a phase with no to-dos says Nothing listed.
 
 #### Next steps
 

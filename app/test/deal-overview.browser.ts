@@ -86,7 +86,7 @@ async function openDeal(
     rejectNote?: () => Promise<Response | undefined>;
     [fact: string]: unknown;
   } = {},
-  { theme }: { theme?: "light" | "dark" } = {},
+  { theme, touch = false }: { theme?: "light" | "dark"; touch?: boolean } = {},
   tourFixture?: { actor(): string; respond(request: Request): Promise<Response | undefined> },
 ) {
   const server = await startWorkerFixture({
@@ -98,7 +98,8 @@ async function openDeal(
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width, height } });
+  // A touch phone reports no hover and a coarse pointer, which the shell's phone layout keys on.
+  const page = await browser.newPage({ viewport: { width, height }, ...(touch && { isMobile: true, hasTouch: true }) });
   t.after(async () => {
     try {
       await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -619,10 +620,12 @@ for (const [width, height] of laptops) {
       "the dates are the Overview tab's first content",
     );
     assert.ok((await box(row)).y < (await box(page.locator(".deal-opening-snapshot"))).y, "dates come first");
-    const rowBox = await box(row);
+    const [rowBox, freshness] = [await box(row), await box(overview.locator(".deal-freshness"))];
     assert.ok(
-      (await box(overview.locator(".deal-freshness"))).y >= rowBox.y + rowBox.height,
-      "freshness sits inside Overview under the row",
+      freshness.x >= rowBox.x + rowBox.width - 1 &&
+        freshness.y < rowBox.y + rowBox.height &&
+        rowBox.y < freshness.y + freshness.height,
+      "the update time ends the dates row instead of taking a row of its own",
     );
 
     await row.getByRole("button", { name: "Lease expiration" }).click();
@@ -1174,7 +1177,9 @@ for (const [width, height] of [
         const required = "#appTopbar, .workspace-header, .timeline-filters, .timeline-tools";
         const beyondInline = (rect: DOMRect) => rect.left < -1 || rect.right > innerWidth + 1;
         const chartPane = (node: Element) =>
-          node.closest(".timeline-scroll, .deal-plan-list, .deal-plan-mobile .timeline-filters");
+          node.closest(
+            ".timeline-scroll, .deal-plan-list, .deal-plan-mobile .timeline-filters, #workspaceTabs, .workspace-facts",
+          );
         const clipAncestor = (node: Element, rect: DOMRect) => {
           for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
             const style = getComputedStyle(ancestor);
@@ -1579,15 +1584,19 @@ for (const [width, height] of [
   });
 }
 
-test("narrow Overview uses only one scrollbar", async (t) => {
+test("narrow Overview is one screen whose panes scroll without a bar", async (t) => {
   const { page } = await openDeal(t, 1000, 700, [], fourDates(), { ...sideFacts, checklist: longChecklist });
   const scroller = page.locator("#appMainSlot");
-  await scroller.evaluate((n) => {
-    n.scrollTop = 100;
-  });
   await page.screenshot({ path: `${shots}/polish-1000x700.png` });
-  assert.equal(await scroller.evaluate((n) => getComputedStyle(n).scrollbarWidth), "none", "native bar is hidden");
-  assert.equal(await page.locator(".scroll-thumb").count(), 1, "the custom thumb is visible");
+  assert.equal(await scroller.evaluate((n) => n.scrollHeight <= n.clientHeight), true, "the page does not scroll");
+  const panes = page.locator(".deal-overview-grid > *");
+  assert.deepEqual(
+    await panes.evaluateAll((all) => all.map((n) => getComputedStyle(n).scrollbarWidth)),
+    ["none", "none", "none"],
+    "no pane shows a native bar",
+  );
+  const steps = panes.first();
+  assert.equal(await steps.evaluate((n) => n.scrollHeight > n.clientHeight), true, "the work pane scrolls itself");
 });
 
 test("on a phone Overview is one column in the design's order with 16px text", async (t) => {
@@ -2080,6 +2089,71 @@ test("Overview Communication enforces partner-scoped summaries, deduplication, e
   await comm.getByText("Dell summary: Sam confirmed tour time.", { exact: true }).waitFor();
   assert.ok(detailReads > readsBeforeFailRetry, "initial failure Retry performed a new read");
 });
+
+for (const [width, height] of [
+  [390, 844],
+  [320, 568],
+] as const)
+  test(`a phone opened on Client website at ${width}x${height} shows that tab in the strip`, async (t) => {
+    const { page, origin } = await openDeal(t, width, height, [], fourDates(), { ...sideFacts, plan: signingPlan });
+    await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=client-portal`);
+    await page.waitForLoadState("networkidle");
+    const strip = page.locator("#workspaceTabs");
+    const tab = strip.getByRole("tab", { name: "Client website", exact: true });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    assert.deepEqual(
+      await strip.getByRole("tab").allTextContents(),
+      ["Overview", "Plan", "Activity", "Tours", "Documents", "Client website"],
+      "all six tabs are offered",
+    );
+    const [tabBox, stripBox] = [await tab.boundingBox(), await strip.boundingBox()];
+    assert.ok(tabBox && stripBox);
+    assert.ok(
+      tabBox.x >= stripBox.x - 1 && tabBox.x + tabBox.width <= stripBox.x + stripBox.width + 1,
+      `the open tab shows whole without scrolling the strip: ${JSON.stringify({ tabBox, stripBox })}`,
+    );
+  });
+
+// A landscape touch phone reads the deal header like a portrait one: one line of facts that scrolls sideways.
+for (const [width, height] of [
+  [390, 844],
+  [700, 390],
+  [740, 360],
+  [844, 390],
+] as const)
+  test(`a touch screen at ${width}x${height} reaches a long client name and taps it`, async (t) => {
+    const client = "Example Exceptionally Long Dental Practice and Medical Group of the Greater Example Valley";
+    const { page } = await openDeal(t, width, height, [], fourDates(), { client_name: client }, { touch: true });
+    const strip = page.locator("#workspaceFacts .workspace-facts");
+    const name = strip.getByRole("link", { name: client });
+    await name.waitFor();
+    const rows = await strip.evaluate((node) => {
+      const tops = [...node.children].map((fact) => Math.round(fact.getBoundingClientRect().top));
+      return { rows: new Set(tops).size, overflow: getComputedStyle(node).overflowX };
+    });
+    assert.deepEqual(rows, { rows: 1, overflow: "auto" }, "the facts keep one line and scroll sideways");
+    // The name may be wider than the screen, so each end in turn scrolls into the strip.
+    for (const inline of ["end", "start"] as const) {
+      const ends = await name.evaluate((node, inline) => {
+        node.scrollIntoView({ block: "nearest", inline });
+        const [box, strip] = [node.getBoundingClientRect(), node.closest(".workspace-facts")?.getBoundingClientRect()];
+        return strip ? { start: box.left - strip.left, end: strip.right - box.right } : null;
+      }, inline);
+      assert.ok(ends && ends[inline] >= -1, `the client name's ${inline} scrolls into view: ${JSON.stringify(ends)}`);
+    }
+    const nameBox = await name.boundingBox();
+    assert.ok(nameBox);
+    assert.ok(nameBox.height >= 44, `the client link is a ${nameBox.height}px touch target`);
+    const hit = await name.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return [box.top + 2, box.bottom - 2].every((y) => {
+        const top = document.elementFromPoint(box.left + box.width / 2, y);
+        return top !== null && node.contains(top);
+      });
+    });
+    assert.equal(hit, true, "taps across the link's full height reach it");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  });
 
 test("a long client name fits a 360px screen", async (t) => {
   const client = "Example Exceptionally Long Dental Practice and Medical Group";

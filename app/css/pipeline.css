@@ -660,10 +660,6 @@ button.client-portal-link:disabled { cursor: wait; }
   #panelClose { font-size: 0; }
   .deal-crumb h1::before { content: none; }
   #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
-  /* Keep hidden fact labels inside the header. */
-  .workspace-facts { position: relative; justify-content: flex-start; }
-  .workspace-facts > .workspace-client { flex: 0 1 auto; }
-  .workspace-facts .workspace-client dd { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
   /* A signing date shares the facts line; a phase move or the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
@@ -672,6 +668,16 @@ button.client-portal-link:disabled { cursor: wait; }
   #workspaceStatus:has(#workspacePhaseMove:not(:empty), #workspacePlanStatus:not(:empty)) { order: 1; flex-basis: 100%; max-inline-size: none; }
   #workspaceTabs { flex: 1 1 100%; gap: 0; min-width: 0; }
   .workspace-tab { padding-inline: var(--space-2); }
+}
+/* On a phone, upright or turned, facts and tabs each keep one line and scroll sideways; the facts keep their hidden labels inside the header. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .workspace-facts { position: relative; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .workspace-facts > .workspace-client { flex: none; }
+  .workspace-facts .workspace-client dd { max-inline-size: none; overflow: visible; }
+  #workspaceTabs { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
+}
+@media (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .workspace-facts a { display: inline-flex; align-items: center; min-height: max(44px, var(--touch)); }
 }
 
 .tour-editor [data-tour-layout].field-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }

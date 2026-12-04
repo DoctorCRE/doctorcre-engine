@@ -2071,11 +2071,15 @@ const emptyDealTabs = new Set();
 let toursEmpty = null;
 function foldEmptyTabs(detail = state.panelDetail) {
   if (!detail) return;
-  if (!isEngineDealDetail(detail)) return void ($('tab-tours').hidden = $('tab-documents').hidden = false);
-  foldEmptyTab('documents', !detail.documents?.length && !detail.offers?.length);
-  // Tours and Documents wait out of the strip until their reads land, so a tab never shows and then folds.
-  if (toursEmpty === null) $('tab-tours').hidden = (pendingWorkspaceTab ?? workspaceTab) !== 'tours';
-  else foldEmptyTab('tours', toursEmpty);
+  if (!isEngineDealDetail(detail)) $('tab-tours').hidden = $('tab-documents').hidden = false;
+  else {
+    foldEmptyTab('documents', !detail.documents?.length && !detail.offers?.length);
+    // Tours and Documents wait out of the strip until their reads land, so a tab never shows and then folds.
+    if (toursEmpty === null) $('tab-tours').hidden = (pendingWorkspaceTab ?? workspaceTab) !== 'tours';
+    else foldEmptyTab('tours', toursEmpty);
+  }
+  // A tab that joins the strip can push the open tab out of view.
+  revealSelectedTab();
 }
 const emptyTabCopy = { tours: ['No tours planned', 'Plan a tour'], documents: ['No files', 'Add a document'] };
 const emptyTabRowsHtml = () => [...emptyDealTabs].filter(id => $(`tab-${id}`)?.hidden)
@@ -2102,6 +2106,7 @@ function selectWorkspaceTab(id) {
     $(`tab-${tab.id}`).tabIndex = selected ? 0 : -1;
     if ($(`workspace-${tab.id}`)) $(`workspace-${tab.id}`).hidden = !selected;
   }
+  revealSelectedTab();
   placeFreshness(id);
   // Leaving a tab that is known to be empty folds it back into its Overview row.
   foldEmptyTabs();
@@ -2170,6 +2175,14 @@ function mountChecklist(detail) {
   }).catch(() => { if (!retired) host.textContent = 'Checklist unavailable. Reopen the deal to try again.'; });
 }
 
+// A phone's sideways tab strip shows the open tab; scrollIntoView would also move the page.
+function revealSelectedTab() {
+  const strip = $('workspaceTabs');
+  const tab = strip.querySelector('[aria-selected="true"]');
+  if (!tab) return;
+  const [box, edge] = [tab.getBoundingClientRect(), strip.getBoundingClientRect()];
+  strip.scrollLeft += Math.min(0, box.left - edge.left) + Math.max(0, box.right - edge.right);
+}
 // A phone's path opens on the current phase; scrollIntoView would also move the page.
 function revealCurrentPhase() {
   const path = $('panelBody').querySelector('.deal-path');
@@ -2943,13 +2956,13 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
         ${ownerHtml}${prospectHtml}${requirementEmailHtml(d)}
         ${detail.next_deal_saves ? '<details class="deal-side-tile deal-field-history-disclosure" id="dealFieldHistoryDetails"><summary>Earlier values &amp; restore</summary><div id="dealFieldHistory"></div></details>' : ''}
         <div class="deal-park-line" data-detail-read="parking" data-parked="${parked}" data-next-parking="${nextParking}" data-available="${controlsAvailable}">${controlsAvailable && !parked ? parkFormHtml(nextParking) : ''}</div>
-      </div></div>` : `${stepsHtml(snapshotHtml)}
-    <div data-detail-read="checklist"></div>
-    ${ownStep ? '' : dealUpdateFormHtml(false)}
-    <section id="panelEmailFollowups" aria-label="Email follow-ups"><p role="status">Updating email follow-ups…</p></section>
-    ${engineMode ? `${callReviewHtml}\n    ` : ''}${requirementEmailHtml(d)}
-    <div data-detail-read="vendors">${renderDealVendors(d.vendors)}</div>${ownerHtml}${prospectHtml}
-    <div data-detail-read="updates">${renderDealUpdates(detail, Date.now(), { engineSignIn: engineMode, noteHtml: text => linkRecordNames(text, detail.record_links) })}</div>`}</section>
+      </div></div>` : `<div class="deal-overview-grid"><div class="deal-overview-primary">${stepsHtml(snapshotHtml)}
+      <div data-detail-read="checklist"></div>
+      ${ownStep ? '' : dealUpdateFormHtml(false)}</div>
+      <div class="deal-overview-side"><div data-detail-read="updates">${renderDealUpdates(detail, Date.now(), { engineSignIn: engineMode, noteHtml: text => linkRecordNames(text, detail.record_links) })}</div></div>
+      <div class="deal-overview-details"><section id="panelEmailFollowups" aria-label="Email follow-ups"><p role="status">Updating email follow-ups…</p></section>
+      ${engineMode ? `${callReviewHtml}\n      ` : ''}${requirementEmailHtml(d)}
+      <div data-detail-read="vendors">${renderDealVendors(d.vendors)}</div>${ownerHtml}${prospectHtml}</div></div>`}</section>
     <section id="workspace-documents" role="tabpanel" aria-labelledby="tab-documents" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Documents</h2></div><div data-detail-read="filed-documents">${filedDocumentsHtml(detail.documents)}</div>${detail.next_deal_saves ? '<div id="deal-document-upload"></div>' : ''}<div id="dealOfferRounds"></div>` : ''}</section>
     <section id="workspace-client-portal" role="tabpanel" aria-labelledby="tab-client-portal" hidden>${fromEngine ? `<div data-detail-read="client-website"><template>${clientPortalHtml({ deal: d.id, url: d.client_portal_url, clientName: d.client_name })}</template></div>${engineMode ? '<div id="dealPortalWebsiteSkill"></div>' : ''}<div id="deal-client-copy"></div>` : ''}</section>
     <section id="workspace-tours" role="tabpanel" aria-labelledby="tab-tours" hidden>${fromEngine && engineMode && planTours ? '<div id="dealToursWebsiteSkill" hidden></div>' : ''}<div id="dealToursContent">${engineMode ? '<p>Not available yet</p>' : ''}</div></section>
