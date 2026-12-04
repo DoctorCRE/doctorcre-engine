@@ -30,6 +30,7 @@ export function startWorkerFixture(options?: {
     PARTNER_APP?: ServiceBinding;
     PARTNER_SIGN_IN?: "carr" | "engine";
     WORKSPACE_COMMAND_CENTER_READ_ENABLED?: "true" | "false";
+    CLIENT_PORTAL_ORIGIN?: string;
   };
   limits?: Partial<
     Record<"bytes" | "entries" | "body" | "requests" | "observations" | "connections" | "delayMs", number>
