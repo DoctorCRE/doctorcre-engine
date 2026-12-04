@@ -1,7 +1,5 @@
 import { portalNoticeBody } from "../../../../shared/client-portal-notices.ts";
 
-export {};
-
 declare const self: ServiceWorkerGlobalScope;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
 const SHELL_CACHE = "dealroom-shell-v8";

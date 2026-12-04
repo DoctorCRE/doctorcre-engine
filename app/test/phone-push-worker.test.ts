@@ -140,8 +140,8 @@ test("MS-4 portal notifications show the fixed upload and message wording", asyn
   for (const portal_notice of ["upload", "message"]) {
     await w.event("push", { data: { json: () => ({ schema_version: "web-push.v1", portal_notice }) } });
   }
-  assert.deepEqual(w.shown.map(({ options }) => options.body), [
-    "A client uploaded a requested file",
-    "New client portal message",
-  ]);
+  assert.deepEqual(
+    w.shown.map(({ options }) => options.body),
+    ["A client uploaded a requested file", "New client portal message"],
+  );
 });

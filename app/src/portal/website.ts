@@ -1,5 +1,5 @@
-import { esc, portalPath, viewerOf } from "./home.ts";
 import { z } from "zod";
+import { esc, portalPath, viewerOf } from "./home.ts";
 
 const id = z.guid();
 const property = z.object({

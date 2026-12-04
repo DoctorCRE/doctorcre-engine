@@ -4,43 +4,51 @@ import { defineSection, esc, fields, portalRequest } from "./sharing.ts";
 
 const draftSchema = z.object({
   revision: z.number().int().positive(),
-  properties: z.array(z.object({
-    property_id: z.guid(),
-    name: z.string().nullable(),
-    address: z.string(),
-    size_sf: z.number().int().nullable(),
-    rate: z.string().nullable(),
-    photo_href: z.string().nullable(),
-  })),
-  reactions: z.array(z.object({
-    property_id: z.guid(),
-    author: z.string().nullable(),
-    reaction: z.string(),
-    note: z.string().nullable(),
-    tags: z.array(z.string()),
-  })),
+  properties: z.array(
+    z.object({
+      property_id: z.guid(),
+      name: z.string().nullable(),
+      address: z.string(),
+      size_sf: z.number().int().nullable(),
+      rate: z.string().nullable(),
+      photo_href: z.string().nullable(),
+    }),
+  ),
+  reactions: z.array(
+    z.object({
+      property_id: z.guid(),
+      author: z.string().nullable(),
+      reaction: z.string(),
+      note: z.string().nullable(),
+      tags: z.array(z.string()),
+    }),
+  ),
 });
 
 function reviewHtml(draft: z.infer<typeof draftSchema>, path: string) {
-  const properties = draft.properties.map((property) => {
-    const title = property.name ?? property.address;
-    const photo = `${path}/photos/${property.property_id}`;
-    const details = [
-      property.name ? property.address : null,
-      property.size_sf === null ? null : `${property.size_sf.toLocaleString("en-US")} sq ft`,
-      property.rate,
-    ].filter(Boolean);
-    const reactions = draft.reactions
-      .filter(({ property_id }) => property_id === property.property_id)
-      .map(({ author, reaction, note, tags }) =>
-        `<li>${[author, reaction, note, ...tags].filter(Boolean).map(esc).join(" · ")}</li>`)
-      .join("");
-    return `<li><h4>${esc(title)}</h4>
+  const properties = draft.properties
+    .map((property) => {
+      const title = property.name ?? property.address;
+      const photo = `${path}/photos/${property.property_id}`;
+      const details = [
+        property.name ? property.address : null,
+        property.size_sf === null ? null : `${property.size_sf.toLocaleString("en-US")} sq ft`,
+        property.rate,
+      ].filter(Boolean);
+      const reactions = draft.reactions
+        .filter(({ property_id }) => property_id === property.property_id)
+        .map(
+          ({ author, reaction, note, tags }) =>
+            `<li>${[author, reaction, note, ...tags].filter(Boolean).map(esc).join(" · ")}</li>`,
+        )
+        .join("");
+      return `<li><h4>${esc(title)}</h4>
       ${property.photo_href === photo ? `<img src="${esc(photo)}" alt="${esc(title)}" loading="lazy">` : ""}
       ${details.length ? `<p>${details.map(esc).join(" · ")}</p>` : ""}
       ${reactions ? `<ul>${reactions}</ul>` : ""}
     </li>`;
-  }).join("");
+    })
+    .join("");
   return `<ol>${properties}</ol>
     <button class="btn btn-primary" type="button" data-website-matches>Matches</button>`;
 }
