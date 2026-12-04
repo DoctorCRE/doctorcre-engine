@@ -322,10 +322,15 @@ export function mountHeldInvoices(
           const result = await ports.apply(invoice.invoice_id, { payment_id, base_version });
           if (signal.aborted) return;
           applied = result.ok;
+          const changed = !result.ok && result.problem?.error === "version_conflict";
+          if (changed) {
+            data = undefined;
+            render();
+          }
           notice(
             result.ok
               ? "Invoice date applied."
-              : result.problem?.error === "version_conflict"
+              : changed
                 ? "The installment changed. Review it again before applying the invoice date."
                 : result.pending
                   ? "The save result could not be confirmed. Check the current invoice before trying again."

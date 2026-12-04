@@ -13,9 +13,9 @@ const client = "00000000-0000-4000-8000-000000002052";
 const deal = "00000000-0000-4000-8000-000000002054";
 const invoice = "00000000-0000-4000-8000-000000002055";
 const smaller = "00000000-0000-4000-8000-000000002056";
-const larger = "00000000-0000-4000-8000-000000002057";
+const larger = "00000000-0000-4000-8000-00000000205a";
 const purchase = "00000000-0000-4000-8000-000000002058";
-const purchasePayment = "00000000-0000-4000-8000-000000002059";
+const purchasePayment = "00000000-0000-4000-8000-00000000205b";
 const purchaseInvoice = "00000000-0000-4000-8000-000000002060";
 const dealName = "Juniper Dental Lease";
 const mailName = " JUNIPER  DENTAL LEASE ";
@@ -186,6 +186,7 @@ async function fixture(t: TestContext, installments = true) {
 	return {
 		db,
 		read,
+		request,
 		save,
 		version,
 		capture,
@@ -247,6 +248,29 @@ const dated = (sent: string, paid: string | null = null) => ({
 	...undated(larger),
 	invoiced_on: sent,
 	received_on: paid,
+});
+
+test("a held-invoice read requires a provisioned partner", async (t) => {
+	const { request } = await fixture(t);
+	const response = await request({ user: "unprovisioned" }, heldPath, {
+		method: "GET",
+	});
+	assert.equal(response.status, 422);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "unauthenticated",
+	});
+});
+
+test("a held-invoice read rejects undeclared query parameters", async (t) => {
+	const { request } = await fixture(t);
+	const response = await request(dell, `${heldPath}?limit=1`, {
+		method: "GET",
+	});
+	assert.equal(response.status, 400);
+	assert.partialDeepStrictEqual(await response.json(), {
+		error: "unregistered_operation_fields",
+		fields: ["limit"],
+	});
 });
 
 test("both partners see only captured matching mail and current deal installments", async (t) => {
@@ -507,6 +531,34 @@ test("missing, foreign and stale installment selections and unrelated mail leave
 	assert.deepEqual([status, refusal.error], [409, "version_conflict"]);
 	assert.deepEqual(await f.snapshot(), before);
 	await assertActive(f.read);
+});
+
+test("uppercase payment IDs require the current installment version", async (t) => {
+	const f = await fixture(t);
+	const { base_version: current } = await f.requestBody();
+	const payment_id = larger.toUpperCase();
+	assert.notEqual(payment_id, larger);
+	const before = await f.snapshot();
+	for (const base_version of [null, current - 1]) {
+		const [status, refusal] = await f.save(dell, applyPath(), {
+			...key(),
+			payment_id,
+			base_version,
+		});
+		assert.deepEqual(
+			[status, refusal.error, refusal.current_version],
+			[409, "version_conflict", current],
+		);
+		assert.deepEqual(await f.snapshot(), before);
+	}
+	assert.deepEqual(
+		await f.save(dell, applyPath(), {
+			...key(),
+			payment_id,
+			base_version: current,
+		}),
+		[200, applied],
+	);
 });
 
 test("a replay and a second email for the same installment and day record only one close", async (t) => {

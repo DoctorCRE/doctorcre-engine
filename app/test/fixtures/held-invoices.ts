@@ -9,7 +9,7 @@ export const heldPath = `${dealPath}/held-invoices`;
 export const applyPath = `${heldPath}/${invoice}/apply`;
 
 export const selectedPayment = {
-  payment_id: "00000000-0000-4000-8000-000000002057",
+  payment_id: "00000000-0000-4000-8000-00000000205a",
   amount: "600.00",
   base_version: 6001,
 };
@@ -112,7 +112,7 @@ export function heldInvoiceRecording(count: 0 | 1 | 2, refuse: boolean) {
         });
       }
       if (method === "POST" && path === applyPath) {
-        if (refuse) {
+        if (refuse && !refused) {
           refused = true;
           return Response.json(
             { error: "version_conflict", current_version: selectedPayment.base_version + 1 },

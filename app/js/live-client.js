@@ -79,8 +79,8 @@ export function createLiveClient(opts = {}) {
     if (selfActor && selfActor !== session.actor.slug) throw Object.assign(new Error('Session changed. Reopen the record before writing.'), { code: 'session_changed' });
     return `${session.actor.slug}:${session.csrf_token}`;
   };
-  const postPartnerRecord = async (path, receipt, body, binding, send = fetchReadImpl) => {
-    const response = await send(path, { method: 'POST',
+  const postPartnerRecord = async (path, receipt, body, binding) => {
+    const response = await fetchReadImpl(path, { method: 'POST',
       headers: { 'content-type': 'application/json', 'x-carr-csrf': binding.slice(binding.indexOf(':') + 1) },
       body: JSON.stringify(body) });
     const data = await response.json();
@@ -315,7 +315,7 @@ export function createLiveClient(opts = {}) {
     },
     async applyHeldInvoice(deal, invoice, selection) {
       const path = `/api/engine/deals/${encodeURIComponent(deal)}/held-invoices/${encodeURIComponent(invoice)}/apply`;
-      return this.savePartnerRecordOnce(path, 'invoice_id', selection);
+      return this.savePartnerRecord(path, path, 'invoice_id', selection);
     },
     async getInvoiceTracker({ signal } = {}) { return rpc('read-invoice-tracker', {}, signal); },
     async markInvoicePaid(args) { return write('record-commission-receipt', args, opts.writeTimeoutMs || 10_000); },
@@ -328,21 +328,6 @@ export function createLiveClient(opts = {}) {
       return { ...agenda, deals: Array.isArray(agenda.deals) ? agenda.deals.map(dealToUi) : agenda.deals };
     },
     async getPostCallFollowups({ signal } = {}) { return rpc('read-post-call-followups', {}, signal); },
-
-    async savePartnerRecordOnce(path, receipt, args) {
-      let binding;
-      try {
-        binding = await commandSession();
-      } catch (error) {
-        return { ok: false, problem: error.payload ?? { error: error.code } };
-      }
-      try {
-        return await postPartnerRecord(path, receipt, { ...args, idempotency_key: uuidv4() }, binding, fetchImpl);
-      } catch (error) {
-        return { ok: false, problem: error.payload ?? { error: error.code },
-          pending: classifyCommandOutcome({ error }).status === 'unknown' };
-      }
-    },
 
     async savePartnerRecord(path, key, receipt, args) {
       try {

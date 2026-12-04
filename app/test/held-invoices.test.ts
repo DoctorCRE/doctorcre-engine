@@ -23,7 +23,7 @@ import {
 const warning = "Applying this invoice date will close this deal and move it to Invoiced.";
 const savedDay = /\b(?:2020-04-01|Apr(?:il)?\s+1\b)/i;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-type Scenario = "success" | "conflict" | "single" | "empty";
+type Scenario = "success" | "conflict" | "timeout" | "single" | "empty";
 
 const words = (node: Element | null) => node?.textContent?.replace(/\s+/g, " ").trim() ?? "";
 const visible = (element: Element) => !element.closest("[hidden], dialog:not([open]), [aria-hidden=true]");
@@ -117,13 +117,23 @@ async function runScenario(scenario: Scenario) {
 
   const pageUrl = new URL(`/deals?mode=live&deal=${deal}`, server.origin);
   const browserRequests: { method: string; url: URL }[] = [];
+  const applyBodies: string[] = [];
   const replies: { status: number; body: unknown }[] = [];
+  const refreshedInstallment = Promise.withResolvers<void>();
   const inFlight = new Set<Promise<Response>>();
   function browserFetch(path: string, init?: RequestInit) {
     const url = new URL(path, pageUrl);
     assert.equal(url.origin, pageUrl.origin, "The live deal page uses the App origin");
     const method = init?.method ?? "GET";
     browserRequests.push({ method, url });
+    if (method === "POST" && url.pathname === applyPath) {
+      const body = init?.body;
+      assert.ok(typeof body === "string");
+      applyBodies.push(body);
+      if (scenario === "timeout" && applyBodies.length === 1) {
+        return new Promise<Response>(() => {});
+      }
+    }
     const headers = new Headers(init?.headers);
     headers.set("cookie", cookie);
     headers.set("sec-fetch-site", "same-origin");
@@ -134,6 +144,8 @@ async function runScenario(scenario: Scenario) {
     const response = fetch(url, { ...init, headers, signal: signal.signal }).then(async (reply) => {
       if (method === "POST" && url.pathname === applyPath)
         replies.push({ status: reply.status, body: await reply.clone().json() });
+      if (method === "GET" && url.pathname === heldPath && replies.some(({ status }) => status === 409))
+        await refreshedInstallment.promise;
       return reply;
     });
     inFlight.add(response);
@@ -155,6 +167,20 @@ async function runScenario(scenario: Scenario) {
     dom = new JSDOM(await page.text(), { url: pageUrl.href, runScripts: "outside-only", virtualConsole: console });
     const win = dom.window;
     const doc = win.document;
+    const deadlines = new Map<number, () => void>();
+    if (scenario === "timeout") {
+      const setTimeout = win.setTimeout.bind(win);
+      const clearTimeout = win.clearTimeout.bind(win);
+      win.setTimeout = (callback, ms, ...args) => {
+        const id = setTimeout(callback, ms, ...args);
+        if (ms === 10_000 && typeof callback === "function") deadlines.set(id, () => callback(...args));
+        return id;
+      };
+      win.clearTimeout = (id) => {
+        if (id !== undefined) deadlines.delete(id);
+        clearTimeout(id);
+      };
+    }
     Object.assign(win, {
       fetch: browserFetch,
       Headers,
@@ -163,6 +189,7 @@ async function runScenario(scenario: Scenario) {
       TextEncoder,
       TextDecoder,
       structuredClone,
+      matchMedia: (media: string) => Object.assign(new win.EventTarget(), { media, matches: false }),
       reportError: (error: Error) => errors.push(error),
     });
     Object.defineProperty(win.crypto, "subtle", { value: webcrypto.subtle });
@@ -297,6 +324,21 @@ async function runScenario(scenario: Scenario) {
     const beforeSave = new Set(noticeText());
     button(confirmationControls(), confirmAction).click();
 
+    if (scenario === "timeout") {
+      await ready(() => applyBodies.length === 1, "The first apply was not sent");
+      assert.equal(buttons(confirmationControls(), confirmAction).filter(enabled).length, 0);
+      for (const expire of deadlines.values()) expire();
+      await ready(
+        () => noticeText().some((text) => /save result could not be confirmed/i.test(text)),
+        "The request deadline did not release the confirmation",
+      );
+      openReview();
+      choose(confirmationControls(), "$600.00");
+      button(confirmationControls(), confirmAction).click();
+      await ready(() => applyBodies.length === 2, "The same installment could not be retried");
+      assert.equal(applyBodies[1], applyBodies[0], "Retry resends the original body and idempotency key");
+    }
+
     const fresh = (path: string) => {
       const saved = record.requests.findIndex((entry) => entry.method === "POST" && entry.path === applyPath);
       return (
@@ -306,7 +348,7 @@ async function runScenario(scenario: Scenario) {
     await ready(() => fresh(heldPath), "The apply reply was not followed by a fresh held-invoice read");
     assert.deepEqual(
       sends().map(({ method, url }) => [method, url.href]),
-      [["POST", new URL(applyPath, pageUrl).href]],
+      Array.from({ length: scenario === "timeout" ? 2 : 1 }, () => ["POST", new URL(applyPath, pageUrl).href]),
     );
     assert.equal(writes().length, 1);
     const [write] = writes();
@@ -337,14 +379,34 @@ async function runScenario(scenario: Scenario) {
         "A stale payment version did not show a visible refusal",
       );
       assert.ok(panel && !panel.hidden && card(), "The refused save leaves the deal open and on the active board");
-      assert.match(visibleWords(overview()), savedDay);
-      if (!confirmation()) openReview();
+      const section = overview();
+      assert.ok(section);
+      assert.equal(buttons(section, reviewAction).filter(enabled).length, 0);
+      refreshedInstallment.resolve();
+      await ready(
+        () => buttons(section, reviewAction).some(enabled),
+        "The still-captured email could not be reviewed after the fresh read",
+      );
+      assert.match(visibleWords(section), savedDay);
+      openReview();
       await ready(confirmation, "The still-captured email is available for review after the refusal");
       assert.equal(sends().length, 1);
-      return;
+      choose(confirmationControls(), "$600.00");
+      button(confirmationControls(), confirmAction).click();
+      await ready(() => replies.length === 2, "The refreshed installment could not be applied");
+      assert.deepEqual(replies[1], { status: 200, body: receipt });
+      const retry = writes()[1]?.body;
+      assert.ok(retry && typeof retry === "object" && "idempotency_key" in retry);
+      assert.ok(typeof retry.idempotency_key === "string" && uuid.test(retry.idempotency_key));
+      assert.notEqual(retry.idempotency_key, idempotency_key);
+      assert.deepEqual(retry, {
+        idempotency_key: retry.idempotency_key,
+        payment_id: receipt.payment_id,
+        base_version: selectedPayment.base_version + 1,
+      });
     }
 
-    assert.deepEqual(replies, [{ status: 200, body: receipt }]);
+    assert.deepEqual(replies.at(-1), { status: 200, body: receipt });
     const mark = (label: string) =>
       [...doc.querySelectorAll(".deal-invoice dt")].find((element) => words(element) === label)?.nextElementSibling ??
       null;
@@ -356,8 +418,8 @@ async function runScenario(scenario: Scenario) {
     const section = overview();
     assert.ok(section);
     assert.equal(buttons(section, reviewAction).length, 0, "The handled invoice is no longer available for review");
-    assert.equal(sends().length, 1);
-    assert.equal(writes().length, 1);
+    assert.equal(sends().length, scenario === "timeout" || scenario === "conflict" ? 2 : 1);
+    assert.equal(writes().length, scenario === "conflict" ? 2 : 1);
   } finally {
     dom?.window.close();
     await server.close();
@@ -381,11 +443,19 @@ function isolatedPage(scenario: Scenario) {
 
 if (isMainThread) {
   test("Deal Overview confirms the selected $600 invoice before the App forwards it", () => isolatedPage("success"));
-  test("a refused apply leaves the captured invoice available to review", () => isolatedPage("conflict"));
+  test("a version conflict refreshes the installment and the next confirmation uses a new key", () =>
+    isolatedPage("conflict"));
+  test("an apply deadline releases confirmation and retry uses the original request", () => isolatedPage("timeout"));
   test("a single installment still needs partner confirmation", () => isolatedPage("single"));
   test("an email with no installment has no enabled apply action", () => isolatedPage("empty"));
 } else {
   const scenario: unknown = workerData;
-  assert.ok(scenario === "success" || scenario === "conflict" || scenario === "single" || scenario === "empty");
+  assert.ok(
+    scenario === "success" ||
+      scenario === "conflict" ||
+      scenario === "timeout" ||
+      scenario === "single" ||
+      scenario === "empty",
+  );
   await runScenario(scenario);
 }

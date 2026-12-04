@@ -5,8 +5,13 @@ import type {
 	HeldInvoices,
 	InvoiceApplicationReceipt,
 } from "../shared/invoices.ts";
-import { isoMillis, Refusal, refuse } from "./answer.ts";
-import { nextTransaction } from "./next-connection.ts";
+import {
+	answerNextRead,
+	checkFields,
+	isoMillis,
+	Refusal,
+	refuse,
+} from "./answer.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
 import { fit, isChangeId, isUuid, orNull } from "./request-shape.ts";
@@ -149,18 +154,11 @@ export const heldInvoices = new Hono<NextSaveEnv>()
 	.get("/deals/:deal/held-invoices", async (c) => {
 		const deal = c.req.param("deal");
 		if (!isUuid(deal)) return refuse(c, new Refusal(404, "not_found"));
-		const reader = c.env.DATABASE;
-		if (!reader) return refuse(c, new Refusal(503, "database_unavailable"));
-		try {
-			const result = await nextTransaction(
-				reader.connectionString,
-				"read",
-				(tx) => readHeldInvoices(tx, deal),
-			);
-			return result instanceof Refusal ? refuse(c, result) : c.json(result);
-		} catch {
-			return refuse(c, new Refusal(503, "database_unavailable"));
-		}
+		const refused = checkFields(new URL(c.req.url).searchParams, []);
+		if (refused) return refuse(c, refused);
+		return answerNextRead(c, "read-held-invoices", (tx) =>
+			readHeldInvoices(tx, deal),
+		);
 	})
 	.post("/deals/:deal/held-invoices/:invoice/apply", async (c) => {
 		const deal_id = c.req.param("deal");
@@ -212,7 +210,7 @@ export const heldInvoices = new Hono<NextSaveEnv>()
 				const current = await latestChange(
 					tx,
 					"commission_payment",
-					payment_id,
+					payment.id,
 				);
 				if (base_version !== current)
 					throw new SaveRefusal(
