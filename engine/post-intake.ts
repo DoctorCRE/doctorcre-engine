@@ -5,6 +5,7 @@ import pg from "pg";
 import { z } from "zod";
 import { isInstant } from "./calendar-date.ts";
 import { scanPostIdentifiers } from "./marketing/identifier-scan.ts";
+import { mintPostLinks, postLinks } from "./marketing/links.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { storeMedia } from "./post-media.ts";
@@ -14,6 +15,7 @@ import { isUuid } from "./uuid.ts";
 export type IntakeEnv = {
 	Bindings: {
 		NEXT_DATABASE?: { connectionString: string };
+		DATABASE_WRITER?: { connectionString: string };
 		POST_MEDIA: R2Bucket;
 	};
 };
@@ -84,8 +86,15 @@ const postInput = z
 		rotation_override_note: z.string().nullish(),
 		external_publisher: z.literal("blotato").nullish(),
 		quality_checks: z.array(qualityCheck).default([]),
+		links: postLinks,
 	})
-	.refine(({ format, media }) => (format === "text") === (media.length === 0));
+	.refine(({ format, media }) => (format === "text") === (media.length === 0))
+	.refine(
+		({ text, links }) =>
+			new Set(links.map(({ placeholder }) => placeholder)).size ===
+				links.length &&
+			links.every(({ placeholder }) => text.includes(placeholder)),
+	);
 
 // What each database refusal means to the batch.
 const REFUSALS: Record<string, string> = {
@@ -237,12 +246,15 @@ function isMonday(week: string | undefined): week is string {
 // A refusal that undoes the whole save.
 class Refused extends Error {}
 
+const intakeDatabase = (c: Context<IntakeEnv>) =>
+	c.env.NEXT_DATABASE ?? c.env.DATABASE_WRITER;
+
 async function inTransaction<T>(
 	c: Context<IntakeEnv>,
 	mode: "job" | "save",
 	run: (db: Transaction<DB>) => Promise<T>,
 ): Promise<T | Response> {
-	const database = c.env.NEXT_DATABASE;
+	const database = intakeDatabase(c);
 	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
 	try {
 		return await nextTransaction(
@@ -286,7 +298,7 @@ intake.post("/media", async (c) => {
 		return c.json({ error: "length_required" }, 411);
 	const name = c.req.query("name")?.trim();
 	if (!name) return c.json({ error: "name_required" }, 400);
-	if (!c.env.NEXT_DATABASE) return c.json(DATABASE_UNAVAILABLE, 503);
+	if (!intakeDatabase(c)) return c.json(DATABASE_UNAVAILABLE, 503);
 	const id = crypto.randomUUID();
 	const stored = await storeMedia(
 		{
@@ -388,7 +400,13 @@ intake.post("/posts", async (c) => {
 			.values({
 				post_id: post.id,
 				version: 1,
-				body: post.text,
+				body: await mintPostLinks(
+					db,
+					post.id,
+					post.text,
+					new URL(c.req.url).host,
+					post.links,
+				),
 				changed_at: sql<string>`now()`,
 			})
 			.execute();

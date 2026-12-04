@@ -286,6 +286,9 @@ viewpoints:
       - next.idea_scope
       - next.idea_source
       - next.metric_sync
+      - next.tracked_link
+      - next.link_click
+      - next.marketing_attribution
       - next.platform_metric
       - next.post_quality_check
       - next.post_review

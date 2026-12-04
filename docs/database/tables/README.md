@@ -171,9 +171,11 @@
 | [next.lease_option](next.lease_option.md)                                                   | 10      |         | BASE TABLE |
 | [next.lease_suite](next.lease_suite.md)                                                     | 9       |         | BASE TABLE |
 | [next.lease_version](next.lease_version.md)                                                 | 24      |         | BASE TABLE |
+| [next.link_click](next.link_click.md)                                                       | 3       |         | BASE TABLE |
 | [next.market](next.market.md)                                                               | 7       |         | BASE TABLE |
 | [next.market_city](next.market_city.md)                                                     | 8       |         | BASE TABLE |
 | [next.market_county](next.market_county.md)                                                 | 7       |         | BASE TABLE |
+| [next.marketing_attribution](next.marketing_attribution.md)                                 | 4       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                     | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                   | 7       |         | BASE TABLE |
 | [next.metric_sync](next.metric_sync.md)                                                     | 7       |         | BASE TABLE |
@@ -251,6 +253,7 @@
 | [next.todo](next.todo.md)                                                                   | 6       |         | BASE TABLE |
 | [next.tour_plan](next.tour_plan.md)                                                         | 14      |         | BASE TABLE |
 | [next.tour_stop](next.tour_stop.md)                                                         | 9       |         | BASE TABLE |
+| [next.tracked_link](next.tracked_link.md)                                                   | 3       |         | BASE TABLE |
 | [next.typical_length](next.typical_length.md)                                               | 7       |         | BASE TABLE |
 | [next.updates_filing_check](next.updates_filing_check.md)                                   | 3       |         | BASE TABLE |
 | [next.user_preference](next.user_preference.md)                                             | 11      |         | BASE TABLE |
@@ -605,6 +608,9 @@
 | next.mail_sender_vendors                         | uuid                | email_id uuid                                                                                                                                                                                                               | FUNCTION |
 | next.market_county_required                      | bool                | wanted_market uuid                                                                                                                                                                                                          | FUNCTION |
 | next.market_town_current                         | bool                | wanted_market uuid, wanted_city text                                                                                                                                                                                        | FUNCTION |
+| next.marketing_attribution_party_found_by_post   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.marketing_day_7_averages                    | jsonb               | as_of timestamp with time zone                                                                                                                                                                                              | FUNCTION |
+| next.marketing_week                              | jsonb               | owner_user_id uuid, week_start date                                                                                                                                                                                         | FUNCTION |
 | next.measurement_after_publishing                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.merge_deal_town_agent                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.merge_knowledge_client                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -633,6 +639,7 @@
 | next.post_approval_reasons                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_approved_before_scheduled              | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_checked_before_auto                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_day_7                                  | record              | as_of timestamp with time zone                                                                                                                                                                                              | FUNCTION |
 | next.post_engine_publishes_from                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_final                                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_latest_quality_checks                  | post_quality_check  | wanted uuid                                                                                                                                                                                                                 | FUNCTION |

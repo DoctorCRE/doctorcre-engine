@@ -6240,6 +6240,7 @@ const MERGE_KEYS = [
 	"lead_email_attention_pkey",
 	"lead_email_source_activity_id_party_id_key",
 	"lead_stage_move_party_id_from_stage_to_stage_activity_id_key",
+	"marketing_attribution_pkey",
 	"national_account_pkey",
 	"next_step_id_party_id",
 	"next_step_one_open_per_owner",
