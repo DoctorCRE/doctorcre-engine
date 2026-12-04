@@ -1,0 +1,138 @@
+# Flows
+
+Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved fields name `next` tables and columns. A refusal lists its HTTP status and body `error`, or the database constraint name the route maps. Partner routes live under `/api/engine/marketing` behind the existing signed-in partner stamp. Studio routes live under the Access-protected `/intake` door with the `intake` job stamp. The public link route is `/go/:code` with no sign-in.
+
+## Shared state
+
+| State                         | Owner step  | Readers                   | Rule                                                                                                                           |
+| ----------------------------- | ----------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Marketing knowledge revisions | MK-1, MK-14 | MK-3, MK-5, MK-6          | Only `approved` revisions feed drafting. `private_to_user_id` rows reach only that partner's drafts.                           |
+| Campaign Book templates       | MK-2        | MK-5, MK-8, MK-9          | An unapproved template forces explicit approval. A retired template is refused at intake.                                      |
+| Post and its text versions    | MK-9, MK-10 | MK-3, MK-11, MK-12, MK-13 | The latest `post_text.version` is the one sent. Edits create a version; nothing is overwritten.                                |
+| Post status                   | MK-9..MK-11 | all                       | `drafted`, `scheduled`, `publishing`, `published`, `failed`, `cancelled`. Final statuses never change (existing `post_final`). |
+| Quality receipts              | MK-6..MK-9  | MK-3, MK-14               | One row per check attempt on the submitted text version. A flagged latest attempt forces explicit approval.                    |
+| Readings                      | MK-12       | MK-3                      | Missing is never zero (`measurement_value_or_reason`). A reading is never rewritten.                                           |
+| Sync log                      | MK-12       | MK-3                      | A source with no finished `ok` or `partial` run in 48 hours is stale.                                                          |
+| Links, clicks, attribution    | MK-13       | MK-3                      | No IP address or user agent is stored. Attribution names a party whose `how_found` is `marketing_post`.                        |
+
+## Access boundaries
+
+- A partner may edit, approve or cancel a post on a social account whose `owner_party_id` is that partner's person, or on a company-owned social account. A post on the other partner's personal account is read-only for them: `403 not_your_account`.
+- Both partners read the combined weekly brief, scorecard and readings.
+- Personal knowledge (`private_to_user_id` set) is read only by its owner, including in drafting context. Shared knowledge has `private_to_user_id is null`.
+- The Studio workflow acts as the `intake` job for the partner it works for. It never approves a post or a knowledge revision; approval rows must be stamped by an account partner.
+- The spike read returns generalized, typed fields only. Names, addresses, emails, phones, free text and record IDs never leave the Engine in it.
+
+## Steps
+
+### MK-1 Marketing knowledge is seeded and kept
+
+- **Trigger.** Offline import by the coordinator (#2094); later, proposals from MK-14.
+- **Input.** A private, dated manifest of marketing items. Each has `kind` (`playbook`, `company_rule`, `rubric`, `lesson`, `doctrine`), title, notes, topic slugs, sources, and an optional owner partner slug for personal rows.
+- **Output.** `knowledge_item` and `knowledge_revision` rows with status `draft`, `import_key` prefixed `marketing:`, `knowledge_revision_topic` rows, and optional `knowledge_scope` rows (practice type, practice stage or market) for audience-specific rules.
+- **Saved fields.** `knowledge_topic` gains `marketing_voice`, `marketing_playbook`, `marketing_claims`, `marketing_visuals`, `marketing_learning`. `knowledge_revision.gate_on` may include `marketing_post` on `company_rule` items.
+- **Refusals.** Existing: `knowledge_revision_gate_on_check`, "Only company rules may set gate_on", `knowledge_revision_one_proposal`. Import refuses a reused `import_key` with different content.
+- **Access.** Personal voice rows carry `private_to_user_id`. A shared row never copies a personal row's notes.
+
+### MK-2 Campaign Book templates are registered
+
+- **Trigger.** Offline load (#2094).
+- **Input.** A manifest of coded templates: name, format (`text`, `photo`, `photo_set`, `document`, `video`), the HTML/CSS source file, introduced date.
+- **Output.** The template file is stored as a `document` in R2 and a `design_template` row points to it.
+- **Saved fields.** `design_template.format`, `document_id`, `introduced_on`, `retired_on`, `is_approved` (default `false`).
+- **Refusals.** `design_template_retired_after_introduced` when `retired_on < introduced_on`. Duplicate `name` is the existing unique violation.
+
+### MK-3 Weekly brief is read
+
+- **Trigger.** The Studio workflow before drafting (MK-5), and the app Scorecard tab.
+- **Input.** `GET /intake/marketing-week?owner=<partner slug>&week=<Monday>` (Studio) or `GET /api/engine/marketing/week?week=<Monday>` (partner, owner is the signed-in partner).
+- **Output.** `marketing_week(owner_user_id, week_start)` JSON with seven sections: `posts` (last week's posts, status, day-7 reading or not-measured reasons), `day_7` (best and worst per social account plus idea and template averages with per-platform post counts), `rotation` (locks per rule and fatigued templates), `cold` (practice types, practice stages and markets with no post in 4 weeks), `fuel` (unused approved marketing revisions), `lessons` (recent edit diffs, cancel reasons, recurring detector findings), `demand` (30-day clicks per link and attributed parties), plus `stale_sources`.
+- **Refusals.** `400 invalid_week` when not a Monday; `400 unknown_owner`.
+- **Access.** Reads only. Personal `fuel` and `lessons` include only the owner's private rows.
+
+### MK-4 Zero-chore fuel is gathered
+
+- **Trigger.** Weekly Studio workflow (#2095).
+- **Input.** `GET /intake/marketing-spikes?since=<date>` (14 days back) and the external signal pass (public news and trend sources the workflow cites).
+- **Output.** Spikes: `{ spike_key, kind, practice_type, practice_stage, market, size_band, money_band, month, signal }`, where `spike_key` is a one-way hash of the source row IDs. External findings become `draft` `knowledge_revision` rows with `knowledge_source.locator` set to the cited public URL and topic `marketing_learning`.
+- **Refusals.** `400 invalid_since` when the date is more than 31 days back or in the future.
+- **Access.** The spike read is the hard firewall on the way out. It selects typed columns only and bands every number. No party, property, email, phone, free text or record ID is in the response.
+
+### MK-5 A draft is written
+
+- **Trigger.** Studio workflow, once per planned slot.
+- **Input.** MK-3 brief, MK-4 spikes, approved shared revisions and the owner's approved personal revisions on the five marketing topics.
+- **Output.** An idea (angle, hook, pillar, lineage, scope, sources), caption and slide copy, and rendered media from a Campaign Book template.
+- **Saved fields (at MK-9).** `idea.builds_on_idea_id`, `idea.what_changed`, `idea.is_exploration`; `idea_scope` (practice type, practice stage or market); `idea_source` (an approved knowledge item or a `spike_key`).
+- **Refusals.** `idea_lineage` when a non-exploration idea has no `builds_on_idea_id` and `what_changed`.
+
+### MK-6 Deterministic checks run
+
+- **Trigger.** Studio, on every draft before the detector.
+- **Input.** Draft text package and media.
+- **Output.** `writing_lint` and `compliance_firewall` receipts. The rotation preview comes from MK-3 locks.
+- **Checks.** Citation present on each number; voice lint (banned openers and patterns from approved `marketing_voice` rows); link lint that does not treat `sq.ft.` or `Dr.CRE` as URLs; platform media bounds (Instagram JPEG only, LinkedIn PDF under 100 MB, safe zones).
+- **Loop.** A deterministic failure returns the draft to MK-5 with the finding. It counts toward the same attempt limit as MK-7.
+
+### MK-7 The local AI writing detector runs
+
+- **Trigger.** Studio, after MK-6 passes.
+- **Input.** The combined text package (caption plus all slide copy).
+- **Output.** An `ai_writing_detector` receipt with provider `desklib/ai-text-detector-v1.01`, `score`, `threshold`, `word_count` and flagged spans in `findings`.
+- **Rules.** Fewer than 40 words records `not_scored_short` with no score. A package over 768 tokens is scored in windows of at most 768 tokens and the highest window score counts. A score above the threshold is `flagged`. The workflow rewrites the flagged spans with the owner's voice rules at most twice. After the second rewrite a flagged result goes to intake as is; MK-9 then requires explicit approval with reason `ai_detector_warning`.
+- **Access.** The model runs on the Mac Studio. No draft text is sent to a hosted detector.
+
+### MK-8 Visual checks run
+
+- **Trigger.** Studio, for every post with media.
+- **Input.** Rendered slides, images or the PDF.
+- **Output.** `visual_layout` (DOM geometry: no overflow or clipping, safe-zone clearance of at least 25 px, contrast), `ai_image_detector` (only for images not rendered from a template or taken locally; free tier of the image API, 2,000 operations a month), and `visual_critic` (independent vision model against the Campaign Book rubric) receipts.
+- **Loop.** Layout and critic failures share the MK-7 limit of two automatic revisions. A failure left after the limit goes to intake and MK-9 requires reason `quality_warning`.
+
+### MK-9 The post enters the database
+
+- **Trigger.** `POST /intake/posts` (existing route, extended).
+- **Input.** Existing fields `id`, `social_account_id`, `format`, `scheduled_at`, `text`, `media`, plus `idea` (`id`, `angle`, `hook`, `pillar`, lineage, `scope[]`, `sources[]`), `design_template_id`, `approval_reasons[]`, `rotation_override_note`, `external_publisher`, `quality_checks[]` and `links[]` (see MK-13).
+- **Output.** `201` with the post as stored, including `status`, `approval_mode` and `approval_reasons`.
+- **Saved fields.** `post.status` is `drafted` when `approval_mode` is `explicit_required`, else `scheduled`. `post.approval_reasons text[]`; `post.approval_mode` is generated: `auto_window` when there are no reasons, else `explicit_required`. `post.rotation_override_note`, `post.external_publisher` (`blotato` in Phase 1). `post_quality_check` rows on text version 1.
+- **Database rules.** A deferred check at commit requires these reasons when the facts hold: `video` for format `video`; `new_template` when the template is not approved; `rotation_override` when any intake rotation rule (1-6) is broken, with a note; `ai_detector_warning` when the latest detector attempt is flagged; `quality_warning` when any other latest check is flagged. An `auto_window` post must carry passing (or `not_scored_short`) receipts for `writing_lint`, `compliance_firewall` and `ai_writing_detector`, plus `visual_layout` and `visual_critic` when it has media. A post with `external_publisher` is exempt from `post_engine_publishes_from`; the Phase 2 publisher never claims it.
+- **Refusals.** Existing codes stay. New: `422 approval_reason_missing` (`post_approval_reasons`), `422 rotation_conflict` with `rules[]` (`post_rotation`), `422 checks_missing` (`post_checked_before_auto`), `422 identifier_found` with `matches[]` (Engine scan of the text against party names, emails, phones and property addresses, excluding the partners and the brokerage), `422 template_retired`, `422 idea_lineage`, `400 invalid_post` for an unknown field.
+- **Shared state.** Rotation checks take a transaction advisory lock per social account and per idea, so two intakes for the same account cannot both pass a weekly limit.
+
+### MK-10 A partner reviews the post
+
+- **Trigger.** App Marketing screen (#2097) calling routes from #2096.
+- **Routes and inputs.**
+  - `POST /api/engine/marketing/posts/:id/text` with `idempotency_key`, `base_version`, `body`. Saves `post_text` version `base_version + 1` and `post_review(outcome 'edited', text_version)`. On a `scheduled` post with `explicit_required`, the post returns to `drafted` in the same save.
+  - `POST /api/engine/marketing/posts/:id/approval` with `idempotency_key`, `text_version`. Saves `post_review(outcome 'approved', text_version)` and moves `drafted` to `scheduled`. When the reasons include `new_template`, the template's `is_approved` becomes `true` in the same save.
+  - `POST /api/engine/marketing/posts/:id/cancellation` with `idempotency_key`, `reason`. Moves the post to `cancelled` with `post.reason` and saves `post_review(outcome 'cancelled')`.
+- **Window close.** A new close sweep in the minute cron, stamped as the existing `review_close` job, runs at `scheduled_at - 1 hour`. No code writes `no_response` at the pin; only the database rule exists. A `scheduled` post gets `no_response` when nobody edited or cancelled it. A post still `drafted` becomes `cancelled` with reason `approval_missing`; it never publishes.
+- **Database rules.** `post_approved_before_scheduled` (deferred): a `scheduled` `explicit_required` post has an `approved` review on its latest text version. `post_review_approved_by_partner`: an approval row is stamped by an account partner, never a job. `post_text_before_review_closes` now allows `drafted` and `scheduled`. One approval per version: unique `(post_id, outcome, text_version)`.
+- **Refusals.** `403 not_your_account`; `404 not_found`; `409 version_conflict` when `base_version` or `text_version` is not the latest; `409 review_closed` (`post_text_before_review_closes`, `post_review_in_window`); `409 already_final`; `422 identifier_found` on edited text; `422 blank_text`; `400 reason_required` on cancel. A repeated idempotency key returns the first response.
+
+### MK-11 The bridge hands the post over and confirms delivery
+
+- **Trigger.** The minute cron, as the existing `publisher` job, for posts with `external_publisher = 'blotato'`.
+- **Behavior.** When a post becomes `scheduled`, the bridge submits its latest text and media to the external scheduler and saves `post_handoff(action 'submit', text_version, external_id)`. A newer text version is resubmitted before the window closes. A cancel sends a cancel and saves `post_handoff(action 'cancel')`. After `scheduled_at + 15 minutes` the bridge reads delivery: on success it moves `scheduled` to `publishing` to `published` in one transaction with `platform_post_id` and `published_at`; on failure, to `failed` with `reason`.
+- **Refusals and retries.** A scheduler error leaves the post `scheduled` and retries next minute. A post with no confirmed handoff of its latest version by window close is cancelled with reason `handoff_missing`. No delivery result two hours after `scheduled_at` marks it `failed` with reason `delivery_unconfirmed`.
+- **Access.** The scheduler API key is a Worker secret.
+
+### MK-12 Readings are recorded
+
+- **Meta daily sync (#2093).** The minute cron runs once at 06:00 America/Chicago as the existing `readings` job. It reads Graph Insights for every published Facebook and Instagram post up to 28 days old and saves `measurement(source 'meta_insights', taken_at = run time)` per metric in `platform_metric`. A metric the platform withholds saves `not_measured_reason`. Each run saves one `metric_sync` row: `source`, `run_on`, `started_at`, `finished_at`, `outcome` (`ok`, `partial`, `failed`), `posts_read`, `error`. A second run for the same `source` and `run_on` is refused by the unique key.
+- **LinkedIn hand entry (#2092).** `POST /api/engine/marketing/posts/:id/day-7-readings` with `idempotency_key` and `readings` mapping each LinkedIn metric to a whole number or `{ not_measured_reason }`. Saves `measurement(source 'entered_by_hand', taken_at = published_at + 168 hours)`.
+- **Refusals.** `422 not_linkedin`, `422 not_published`, `422 before_day_7`, `422 metrics_incomplete` (every reported metric is required), `409 already_entered`. Existing `measurement_value_or_reason` and `measurement_after_publishing` stay.
+
+### MK-13 Clicks and leads are attributed
+
+- **Link minting.** Intake `links[]` items `{ placeholder, destination }` mint a `tracked_link(code, post_id, destination)` each and replace the placeholder in the text with `https://<engine host>/go/<code>`. `code` matches `^[a-z0-9]{7}$`. `destination` must be `https://`.
+- **Click.** `GET /go/:code` saves `link_click(code, clicked_at, is_bot)` and answers `302` to the destination. An unknown code answers `404` with a plain page. Nothing about the visitor is stored except `is_bot`, decided at request time from the user agent (link-preview fetchers such as platform unfurlers, and crawlers). The user agent itself is not saved.
+- **Attribution.** `POST /api/engine/marketing/attributions` with `idempotency_key`, `party_id`, `post_id`, `how` (`tracked_link`, `lead_said`, `partner_judgment`) and `link_code` when `how` is `tracked_link`. Saves `marketing_attribution`.
+- **Refusals.** `422 how_found_not_marketing` (`marketing_attribution_party_found_by_post`) when the party's `how_found` is not `marketing_post`; `422 link_not_for_post`; `409 already_attributed`.
+
+### MK-14 Lessons flow back to the brain
+
+- **Edit diffs (#2096).** After each `edited` review the Engine proposes a `marketing_voice` lesson for the editing partner: a `knowledge_revision` with status `proposed`, `private_to_user_id` the partner, notes holding the before and after sentences and the transferable rule, and `knowledge_source.locator` `post:<id>/v<n>`. When a proposal already exists for that item, the new diff is appended to it rather than opening another (existing `knowledge_revision_one_proposal`).
+- **Detector patterns (#2096).** Weekly, recurring flagged spans across `post_quality_check` rows are proposed as a `marketing_learning` revision (shared) or `marketing_voice` revision (personal, when every finding came from one partner's posts).
+- **Day-7 interpretations.** A partner may propose a shared `marketing_learning` lesson from the scorecard. Raw numbers stay in `measurement`; the lesson text cites the brief.
+- **Approval.** The app uses the existing `POST /api/engine/knowledge/:item/:version/decision` route. Only an approved revision reaches MK-5.
