@@ -685,7 +685,11 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) test(`si
   const ids = await page.locator('.kanban-column .kanban-card').evaluateAll(nodes => nodes.map(node => node.dataset.id).sort());
   assert.deepEqual(ids, board.deals.map(deal => deal.id).sort());
   assert.equal(await page.locator('.kanban-column').count(), 7);
-  assert.equal(await page.locator('[data-column="closed"]').count(), 0);
+  const closed = page.locator('[data-column="closed"][data-collapsed="true"]');
+  assert.equal(await closed.count(), 1);
+  assert.equal(await closed.getByRole('button', { name: 'Closed · 0' }).count(), 1);
+  assert.equal(await closed.locator('button').innerText(), 'Closed\n0');
+  assert.equal(await closed.locator('#closedCards .kanban-card').count(), 0);
   assert.doesNotMatch(await page.locator('body').innerText(), /Nothing needs you/i);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ path: join(evidence, `${width}-${theme}-board.png`), animations: 'disabled' });

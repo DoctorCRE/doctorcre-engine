@@ -28,7 +28,9 @@ const interactive =
   "a[href], button, select, summary, input:not([type=checkbox], [type=radio], [type=hidden]), [role=button], [role=tab]";
 // Not controls: deal cards and Today reminder rows are rows, a heading's link is its title, a critical date's name
 // is its tile's title and the whole tile is the target, calendar days are a grid, map pins mark places.
-const notControls = ".card-open, a.app-layout-item, :is(h1, h2, h3, h4) a, .date-open, [class^=cal-], .market-marker";
+// The collapsed Closed rail is vertical, so its width is the control dimension; expanded headers remain checked.
+const notControls =
+  '.card-open, a.app-layout-item, :is(h1, h2, h3, h4) a, .date-open, [class^=cal-], .market-marker, .closed-column[data-collapsed="true"] [data-collapse-stage="closed"]';
 
 test("body text and controls take their size from the pointer on every screen", async (t) => {
   const server = await startWorkerFixture({
