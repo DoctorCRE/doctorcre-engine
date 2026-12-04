@@ -62,7 +62,7 @@ Activity and context support the decision without competing with the next work. 
 
 ### Plan
 
-Plan answers when and whether the deal is on pace. Recorded work is solid and computed expectations are dashed. A partner can set a confirmed working date without changing the general typical length. A missing input interrupts the applicable forecast and explains why. Expected dates stay on the plan and out of Home and Calendar. A confirmed critical date follows its own review. A partner changing a step keeps Undo tied to the exact version created by that move. [Deal plan](../new-database.md#deal-plan)
+Plan answers when and whether the deal is on pace. Recorded work is solid and estimated dates are dashed. A confirmed working date can anchor the main forecast even when the step has no typical length. Alongside work and partner checks keep their own dates. The Plan names the main step that first blocks estimates. Expected dates stay on the Plan and out of Home and Calendar. A phase imported without a recorded entry day shows an unknown age. A confirmed critical date follows its own review. A partner changing a step keeps Undo tied to the exact version created by that move. [Deal plan](../new-database.md#deal-plan)
 
 Plan filters sit below the chart and scroll horizontally on a phone.
 
