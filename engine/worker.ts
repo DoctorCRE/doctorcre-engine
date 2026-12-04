@@ -88,6 +88,7 @@ import {
 } from "./marketing/links.ts";
 import { marketingReadings } from "./marketing/readings.ts";
 import { postReview } from "./marketing/review.ts";
+import { marketingSpikes } from "./marketing/spikes.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
 import { partnerMarketingWeek, studioMarketingWeek } from "./marketing/week.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
@@ -370,6 +371,7 @@ app.use(
 app.route("/intake", intake);
 app.route("/intake", linkedinSync);
 app.route("/intake", studioMarketingWeek);
+app.route("/intake", marketingSpikes);
 app.route("/", trackedLinkRedirects);
 
 // The old system's Studio jobs save here, each naming itself and the partner it works for.
