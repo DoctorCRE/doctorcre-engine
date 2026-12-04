@@ -2,11 +2,11 @@
 
 ## Columns
 
-| Name       | Type    | Default | Nullable | Children                                                                                        | Parents | Comment |
-| ---------- | ------- | ------- | -------- | ----------------------------------------------------------------------------------------------- | ------- | ------- |
-| healthcare | boolean |         | false    |                                                                                                 |         |         |
-| label      | text    |         | false    | [next.client_vertical](next.client_vertical.md)                                                 |         |         |
-| slug       | text    |         | false    | [next.knowledge_scope](next.knowledge_scope.md) [next.vendor_vertical](next.vendor_vertical.md) |         |         |
+| Name       | Type    | Default | Nullable | Children                                                                                                                              | Parents | Comment |
+| ---------- | ------- | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------- | ------- |
+| healthcare | boolean |         | false    |                                                                                                                                       |         |         |
+| label      | text    |         | false    | [next.client_vertical](next.client_vertical.md)                                                                                       |         |         |
+| slug       | text    |         | false    | [next.idea_scope](next.idea_scope.md) [next.knowledge_scope](next.knowledge_scope.md) [next.vendor_vertical](next.vendor_vertical.md) |         |         |
 
 ## Viewpoints
 

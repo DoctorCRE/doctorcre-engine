@@ -2,7 +2,9 @@ import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import pg from "pg";
+import { z } from "zod";
 import { isInstant } from "./calendar-date.ts";
+import { scanPostIdentifiers } from "./marketing/identifier-scan.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { storeMedia } from "./post-media.ts";
@@ -16,14 +18,74 @@ export type IntakeEnv = {
 	};
 };
 
-type NewPost = {
-	id: string;
-	social_account_id: string;
-	format: string;
-	scheduled_at: string;
-	text: string;
-	media: string[];
-};
+const uuid = z
+	.string()
+	.refine(isUuid)
+	.transform((id) => id.toLowerCase());
+const nonblank = z.string().refine((value) => /\S/.test(value));
+const scope = z.union([
+	z.strictObject({ practice_type: nonblank }),
+	z.strictObject({ practice_stage: nonblank }),
+	z.strictObject({ market_id: uuid }),
+]);
+const source = z.union([
+	z.strictObject({ item_id: uuid }),
+	z.strictObject({ spike_key: nonblank }),
+]);
+const ideaInput = z.strictObject({
+	id: uuid,
+	angle: nonblank,
+	hook: nonblank,
+	pillar: nonblank,
+	builds_on_idea_id: uuid.nullish(),
+	what_changed: z.string().nullish(),
+	is_exploration: z.boolean().default(false),
+	scope: z.array(scope).default([]),
+	sources: z.array(source).default([]),
+});
+const qualityCheck = z.strictObject({
+	check_kind: z.enum([
+		"writing_lint",
+		"compliance_firewall",
+		"ai_writing_detector",
+		"visual_layout",
+		"ai_image_detector",
+		"visual_critic",
+	]),
+	provider: nonblank,
+	attempt: z.int().min(1).max(3),
+	result: z.enum(["passed", "flagged", "not_scored_short"]),
+	score: z.number().min(0).max(1).nullish(),
+	threshold: z.number().min(0).max(1).nullish(),
+	word_count: z.int().min(0).max(2147483647).nullish(),
+	findings: z.json().optional(),
+});
+const postInput = z
+	.strictObject({
+		id: uuid,
+		social_account_id: uuid,
+		format: z.string(),
+		scheduled_at: z.string().refine(isInstant),
+		text: z.string(),
+		media: z.array(uuid),
+		idea: ideaInput.optional(),
+		design_template_id: uuid.nullish(),
+		approval_reasons: z
+			.array(
+				z.enum([
+					"new_template",
+					"video",
+					"rotation_override",
+					"quality_warning",
+					"ai_detector_warning",
+				]),
+			)
+			.default([]),
+		rotation_override_note: z.string().nullish(),
+		external_publisher: z.literal("blotato").nullish(),
+		quality_checks: z.array(qualityCheck).default([]),
+	})
+	.refine(({ format, media }) => (format === "text") === (media.length === 0));
 
 // What each database refusal means to the batch.
 const REFUSALS: Record<string, string> = {
@@ -34,6 +96,22 @@ const REFUSALS: Record<string, string> = {
 	post_media_fits_format: "media_do_not_fit_format",
 	post_media_position_check: "media_do_not_fit_format",
 	post_media_type_fits_format: "media_type_does_not_fit_format",
+	post_media_instagram_jpeg: "media_type_does_not_fit_format",
+	post_approval_reasons: "approval_reason_missing",
+	post_rotation: "rotation_conflict",
+	post_rotation_override_note: "rotation_conflict",
+	post_checked_before_auto: "checks_missing",
+	post_template_retired: "template_retired",
+	idea_lineage: "idea_lineage",
+	idea_builds_on_idea_id_fkey: "idea_lineage",
+	post_design_template_id_fkey: "invalid_post",
+	idea_scope_practice_type_fkey: "invalid_post",
+	idea_scope_practice_stage_fkey: "invalid_post",
+	idea_scope_market_id_fkey: "invalid_post",
+	idea_source_item_id_fkey: "invalid_post",
+	idea_source_approved: "invalid_post",
+	post_quality_check_pkey: "invalid_post",
+	post_quality_check_result: "invalid_post",
 };
 
 function selectPosts(db: Transaction<DB>) {
@@ -47,6 +125,10 @@ function selectPosts(db: Transaction<DB>) {
 			"status",
 			"reason",
 			"platform_post_id",
+			"approval_mode",
+			"approval_reasons",
+			"external_publisher",
+			"idea_id",
 		])
 		.select((eb) => [
 			asText(eb.ref("scheduled_at")).$notNull().as("scheduled_at"),
@@ -79,24 +161,72 @@ function calendarDay(date: string) {
 		: undefined;
 }
 
-function parsePost(body: unknown): NewPost | undefined {
-	if (typeof body !== "object" || body === null) return undefined;
-	const { id, social_account_id, format, scheduled_at, text, media, ...rest } =
-		body as Record<string, unknown>;
-	if (
-		Object.keys(rest).length > 0 ||
-		!isUuid(id) ||
-		!isUuid(social_account_id) ||
-		typeof format !== "string" ||
-		!isInstant(scheduled_at) ||
-		typeof text !== "string" ||
-		!Array.isArray(media) ||
-		!media.every(isUuid) ||
-		// A text post carries no file, and every other post at least one.
-		(format === "text") !== (media.length === 0)
-	)
-		return undefined;
-	return { id, social_account_id, format, scheduled_at, text, media };
+async function saveIdea(db: Transaction<DB>, input: z.infer<typeof ideaInput>) {
+	const { scope, sources, builds_on_idea_id, what_changed, ...fields } = input;
+	const idea = {
+		...fields,
+		builds_on_idea_id: builds_on_idea_id ?? null,
+		what_changed: what_changed ?? null,
+	};
+	const saved = await db
+		.insertInto("idea")
+		.values({ ...idea, changed_at: sql<string>`now()` })
+		.onConflict((conflict) => conflict.column("id").doNothing())
+		.returning("id")
+		.executeTakeFirst();
+	if (!saved) {
+		const known = await db
+			.selectFrom("idea")
+			.select([
+				"id",
+				"angle",
+				"hook",
+				"pillar",
+				"is_exploration",
+				"builds_on_idea_id",
+				"what_changed",
+			])
+			.where("id", "=", input.id)
+			.executeTakeFirstOrThrow();
+		if (
+			known.angle !== idea.angle ||
+			known.hook !== idea.hook ||
+			known.pillar !== idea.pillar ||
+			known.is_exploration !== idea.is_exploration ||
+			known.builds_on_idea_id !== idea.builds_on_idea_id ||
+			known.what_changed !== idea.what_changed
+		)
+			throw new Refused("invalid_post");
+		const {
+			rows: [selectors],
+		} = await sql<{ same: boolean }>`
+			select (select coalesce(jsonb_agg(selector order by selector), '[]') from (
+				select jsonb_strip_nulls(to_jsonb(s) - 'idea_id') as selector
+				from idea_scope s where idea_id = ${idea.id}
+			) stored_scope) = (select coalesce(jsonb_agg(distinct value order by value), '[]')
+				from jsonb_array_elements(${JSON.stringify(scope)}::jsonb))
+			and (select coalesce(jsonb_agg(selector order by selector), '[]') from (
+				select jsonb_strip_nulls(to_jsonb(s) - 'idea_id') as selector
+				from idea_source s where idea_id = ${idea.id}
+			) stored_sources) = (select coalesce(jsonb_agg(distinct value order by value), '[]')
+				from jsonb_array_elements(${JSON.stringify(sources)}::jsonb)) as same
+		`.execute(db);
+		if (!selectors?.same) throw new Refused("invalid_post");
+		return;
+	}
+
+	if (scope.length)
+		await db
+			.insertInto("idea_scope")
+			.values(scope.map((selector) => ({ idea_id: idea.id, ...selector })))
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
+	if (sources.length)
+		await db
+			.insertInto("idea_source")
+			.values(sources.map((selector) => ({ idea_id: idea.id, ...selector })))
+			.onConflict((conflict) => conflict.doNothing())
+			.execute();
 }
 
 // The batch's weeks start on Monday in Central time.
@@ -132,7 +262,18 @@ async function inTransaction<T>(
 				? error.message
 				: error instanceof pg.DatabaseError && REFUSALS[error.constraint ?? ""];
 		if (!refusal) throw error;
-		return c.json({ error: refusal }, refusal === "post_exists" ? 409 : 422);
+		if (refusal === "rotation_conflict") {
+			const rules =
+				error instanceof pg.DatabaseError &&
+				error.constraint === "post_rotation" &&
+				error.detail
+					? z.array(z.int()).parse(JSON.parse(error.detail))
+					: [];
+			return c.json({ error: refusal, rules }, 422);
+		}
+		const status =
+			refusal === "post_exists" ? 409 : refusal === "invalid_post" ? 400 : 422;
+		return c.json({ error: refusal }, status);
 	}
 }
 
@@ -185,9 +326,21 @@ intake.post("/media", async (c) => {
 });
 
 intake.post("/posts", async (c) => {
-	const post = parsePost(await c.req.json().catch(() => undefined));
-	if (!post) return c.json({ error: "invalid_post" }, 400);
+	const parsed = postInput.safeParse(await c.req.json().catch(() => undefined));
+	if (!parsed.success) return c.json({ error: "invalid_post" }, 400);
+	const post = parsed.data;
 	return inTransaction(c, "save", async (db) => {
+		const matches = await scanPostIdentifiers(db, [
+			post.text,
+			post.idea?.angle ?? "",
+			post.idea?.hook ?? "",
+			post.idea?.what_changed ?? "",
+			post.rotation_override_note ?? "",
+		]);
+		if (matches.length)
+			return c.json({ error: "identifier_found", matches }, 422);
+		if (post.idea) await saveIdea(db, post.idea);
+
 		const created = await db
 			.insertInto("post")
 			.columns([
@@ -196,6 +349,12 @@ intake.post("/posts", async (c) => {
 				"platform",
 				"format",
 				"scheduled_at",
+				"status",
+				"idea_id",
+				"design_template_id",
+				"approval_reasons",
+				"rotation_override_note",
+				"external_publisher",
 			])
 			.expression((eb) =>
 				eb
@@ -206,6 +365,18 @@ intake.post("/posts", async (c) => {
 						"platform",
 						eb.val(post.format).as("format"),
 						eb.val(post.scheduled_at).as("scheduled_at"),
+						eb
+							.val(post.approval_reasons.length ? "drafted" : "scheduled")
+							.as("status"),
+						eb.val(post.idea?.id ?? null).as("idea_id"),
+						eb.val(post.design_template_id ?? null).as("design_template_id"),
+						sql<string[]>`${post.approval_reasons}::text[]`.as(
+							"approval_reasons",
+						),
+						eb
+							.val(post.rotation_override_note ?? null)
+							.as("rotation_override_note"),
+						eb.val(post.external_publisher ?? null).as("external_publisher"),
 					])
 					.where("id", "=", post.social_account_id),
 			)
@@ -221,6 +392,19 @@ intake.post("/posts", async (c) => {
 				changed_at: sql<string>`now()`,
 			})
 			.execute();
+		if (post.quality_checks.length) {
+			await db
+				.insertInto("post_quality_check")
+				.values(
+					post.quality_checks.map(({ findings, ...receipt }) => ({
+						...receipt,
+						post_id: post.id,
+						text_version: 1,
+						findings: sql`${JSON.stringify(findings === undefined ? [] : findings)}::jsonb`,
+					})),
+				)
+				.execute();
+		}
 		const requested = sql<{ document_id: string; position: string }>`
 			unnest(${post.media}::uuid[]) with ordinality
 		`.as<"requested">(sql`requested(document_id, position)`);

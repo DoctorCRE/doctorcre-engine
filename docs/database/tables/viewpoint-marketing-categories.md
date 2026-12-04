@@ -13,10 +13,12 @@ config:
 ---
 flowchart LR
   center["Design template"]
-  n0["Marketing posts (area)"]
+  n0["Documents (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Marketing posts (area)"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Idea
@@ -30,10 +32,13 @@ config:
 ---
 flowchart LR
   center["Idea"]
-  n0["Marketing posts (area)"]
-  center --- n0
-  n1["Users and jobs (area)"]
+  center --- center
+  n1["Marketing posts (area)"]
   center --- n1
+  n2["Marketing review (area)"]
+  center --- n2
+  n3["Users and jobs (area)"]
+  center --- n3
 ```
 
 ### Platform format
@@ -57,10 +62,14 @@ flowchart LR
 | ------------------------------------------------------------------ | ----------------------------------------------------------------- |
 | [design_template](next.design_template.md) (`changed_by_user_id`)  | [app_user](next.app_user.md) (`id`)                               |
 | [design_template](next.design_template.md) (`changed_for_user_id`) | [app_user](next.app_user.md) (`id`)                               |
+| [design_template](next.design_template.md) (`document_id`)         | [document](next.document.md) (`id`)                               |
 | [design_template](next.design_template.md) (`changed_by_job`)      | [job](next.job.md) (`slug`)                                       |
 | [idea](next.idea.md) (`changed_by_user_id`)                        | [app_user](next.app_user.md) (`id`)                               |
 | [idea](next.idea.md) (`changed_for_user_id`)                       | [app_user](next.app_user.md) (`id`)                               |
+| [idea](next.idea.md) (`builds_on_idea_id`)                         | [idea](next.idea.md) (`id`)                                       |
 | [idea](next.idea.md) (`changed_by_job`)                            | [job](next.job.md) (`slug`)                                       |
+| [idea_scope](next.idea_scope.md) (`idea_id`)                       | [idea](next.idea.md) (`id`)                                       |
+| [idea_source](next.idea_source.md) (`idea_id`)                     | [idea](next.idea.md) (`id`)                                       |
 | [post](next.post.md) (`design_template_id`)                        | [design_template](next.design_template.md) (`id`)                 |
 | [post](next.post.md) (`idea_id`)                                   | [idea](next.idea.md) (`id`)                                       |
 | [post](next.post.md) (`platform`, `format`)                        | [platform_format](next.platform_format.md) (`platform`, `format`) |
@@ -69,7 +78,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Marketing posts](viewpoint-marketing-posts.md) (3) · [Users and jobs](viewpoint-users-jobs.md) (6)
+[Documents](viewpoint-documents.md) (1) · [Marketing posts](viewpoint-marketing-posts.md) (3) · [Marketing review](viewpoint-marketing-review.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (6)
 
 ## Tables
 

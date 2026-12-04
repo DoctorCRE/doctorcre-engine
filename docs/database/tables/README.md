@@ -92,7 +92,7 @@
 | [next.deal_todo_progress](next.deal_todo_progress.md)                                       | 9       |         | BASE TABLE |
 | [next.deal_town_history](next.deal_town_history.md)                                         | 18      |         | BASE TABLE |
 | [next.deal_town_history_agent](next.deal_town_history_agent.md)                             | 7       |         | BASE TABLE |
-| [next.design_template](next.design_template.md)                                             | 7       |         | BASE TABLE |
+| [next.design_template](next.design_template.md)                                             | 12      |         | BASE TABLE |
 | [next.do_not_contact](next.do_not_contact.md)                                               | 8       |         | BASE TABLE |
 | [next.doc_action_policy](next.doc_action_policy.md)                                         | 2       |         | BASE TABLE |
 | [next.doc_action_preference](next.doc_action_preference.md)                                 | 4       |         | BASE TABLE |
@@ -133,7 +133,9 @@
 | [next.home_next_step](next.home_next_step.md)                                               | 24      |         | VIEW       |
 | [next.home_update](next.home_update.md)                                                     | 23      |         | BASE TABLE |
 | [next.how_found](next.how_found.md)                                                         | 6       |         | BASE TABLE |
-| [next.idea](next.idea.md)                                                                   | 9       |         | BASE TABLE |
+| [next.idea](next.idea.md)                                                                   | 12      |         | BASE TABLE |
+| [next.idea_scope](next.idea_scope.md)                                                       | 4       |         | BASE TABLE |
+| [next.idea_source](next.idea_source.md)                                                     | 3       |         | BASE TABLE |
 | [next.imported_automatic_phase_move](next.imported_automatic_phase_move.md)                 | 5       |         | BASE TABLE |
 | [next.imported_change](next.imported_change.md)                                             | 12      |         | BASE TABLE |
 | [next.imported_deal_board](next.imported_deal_board.md)                                     | 11      |         | BASE TABLE |
@@ -214,8 +216,9 @@
 | [next.playbook_snapshot](next.playbook_snapshot.md)                                         | 8       |         | BASE TABLE |
 | [next.playbook_snapshot_revision](next.playbook_snapshot_revision.md)                       | 3       |         | BASE TABLE |
 | [next.playbook_step](next.playbook_step.md)                                                 | 17      |         | BASE TABLE |
-| [next.post](next.post.md)                                                                   | 15      |         | BASE TABLE |
+| [next.post](next.post.md)                                                                   | 19      |         | BASE TABLE |
 | [next.post_media](next.post_media.md)                                                       | 10      |         | BASE TABLE |
+| [next.post_quality_check](next.post_quality_check.md)                                       | 10      |         | BASE TABLE |
 | [next.post_review](next.post_review.md)                                                     | 7       |         | BASE TABLE |
 | [next.post_text](next.post_text.md)                                                         | 8       |         | BASE TABLE |
 | [next.practice_stage](next.practice_stage.md)                                               | 6       |         | BASE TABLE |
@@ -234,6 +237,7 @@
 | [next.reply_draft_review_basis](next.reply_draft_review_basis.md)                           | 3       |         | BASE TABLE |
 | [next.reply_draft_sent_capture](next.reply_draft_sent_capture.md)                           | 6       |         | BASE TABLE |
 | [next.role](next.role.md)                                                                   | 7       |         | BASE TABLE |
+| [next.rotation_rule](next.rotation_rule.md)                                                 | 2       |         | BASE TABLE |
 | [next.save_receipt](next.save_receipt.md)                                                   | 7       |         | BASE TABLE |
 | [next.social_account](next.social_account.md)                                               | 11      |         | BASE TABLE |
 | [next.social_sign_in](next.social_sign_in.md)                                               | 6       |         | BASE TABLE |
@@ -548,6 +552,7 @@
 | next.home_mark_dropped_final                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.home_mark_drops_failed_reply                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.how_found_not_recorded_only_imported        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.idea_source_approved                        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.int2_dist                                   | int2                | smallint, smallint                                                                                                                                                                                                          | FUNCTION |
 | next.int4_dist                                   | int4                | integer, integer                                                                                                                                                                                                            | FUNCTION |
 | next.int8_dist                                   | int8                | bigint, bigint                                                                                                                                                                                                              | FUNCTION |
@@ -624,9 +629,17 @@
 | next.party_name_saved_nonblank                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.party_never_merged                          | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.party_role_category_of_a_vendor             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_approval_reasons                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_approved_before_scheduled              | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_checked_before_auto                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_engine_publishes_from                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_final                                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_latest_quality_checks                  | post_quality_check  | wanted uuid                                                                                                                                                                                                                 | FUNCTION |
+| next.post_media_instagram_jpeg                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_review_approved_by_partner             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_review_in_window                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_rotation                               | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_rotation_conflicts                     | int2                | post_id uuid                                                                                                                                                                                                                | FUNCTION |
 | next.post_status_moves                           | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_text_before_review_closes              | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.posts_at_day_7                              | jsonb               | as_of timestamp with time zone                                                                                                                                                                                              | FUNCTION |
