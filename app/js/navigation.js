@@ -19,6 +19,13 @@ const destinationIcons = {
   "/updates": "M18 8a6 6 0 0 0-12 0c0 6-1 7-3 9h18c-2-2-3-3-3-9m-8 12a2 2 0 0 0 4 0",
 };
 
+const calendarDigits = [
+  "m0 0h3v5h-3z", "m0 1 1.5-1v5m-1.5 0h3", "m0 0h3v2.5h-3v2.5h3",
+  "m0 0h3v5h-3m0-2.5h3", "m0 0v2.5h3m0-2.5v5", "m3 0h-3v2.5h3v2.5h-3",
+  "m3 0h-3v5h3v-2.5h-3", "m0 0h3l-2 5", "m0 0h3v5h-3z m0 2.5h3",
+  "m3 2.5h-3v-2.5h3v5h-3",
+];
+
 function icon(path, content = "") {
   return `<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/>${content}</svg>`;
 }
@@ -26,7 +33,7 @@ function icon(path, content = "") {
 function link({ label, href }, current) {
   const active = href === current;
   const badge = label === "Updates" ? '<span class="nav-badge" id="navUnreadBadge" hidden></span>' : "";
-  const calendarDay = href === "/calendar" ? '<text class="app-shell-calendar-day" data-calendar-day x="12" y="15.5"></text>' : "";
+  const calendarDay = href === "/calendar" ? '<path class="app-shell-calendar-day" data-calendar-day="" d=""/>' : "";
   return `<a data-app-nav-item aria-label="${label}" title="${label}" href="${href}"${active ? ' aria-current="page"' : ""}>${icon(destinationIcons[href], calendarDay)}<span class="app-shell-nav-label">${label}</span>${badge}</a>`;
 }
 
@@ -86,7 +93,9 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
   if (!root.documentElement.hasAttribute("data-first-paint") || !host.firstElementChild) {
     host.innerHTML = appShellMarkup(pathname, location?.search || "");
   }
-  host.querySelectorAll("[data-calendar-day]").forEach(day => { day.textContent = String(new Date().getDate()); });
+  const today = String(new Date().getDate());
+  const digits = [...today].map((digit, index) => `M${today.length === 1 ? 10.5 : 8 + index * 5} 13.2${calendarDigits[Number(digit)]}`).join(" ");
+  host.querySelectorAll("[data-calendar-day]").forEach(day => { day.setAttribute("data-calendar-day", today); day.setAttribute("d", digits); });
   const moreButton = host.querySelector(".app-shell-more-toggle");
   const moreList = host.querySelector(".app-shell-more-list");
   moreButton.addEventListener("click", () => {

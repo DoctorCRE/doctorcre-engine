@@ -17,10 +17,20 @@ test("Calendar icon shows the local day when navigation mounts", async (t) => {
     const shell = firstPaint ? appShellMarkup("/") : "";
     const dom = new JSDOM(`<html${firstPaint ? " data-first-paint" : ""}><body><div id="appShell">${shell}</div></body></html>`, { url: "https://example.test/" });
     mountNavigation(dom.window.document);
-    assert.equal(dom.window.document.querySelector('[href="/calendar"] svg text')?.textContent, "3");
+    const link = dom.window.document.querySelector('[href="/calendar"]');
+    const day = link.querySelector('[data-calendar-day]');
+    assert.equal(day.getAttribute('data-calendar-day'), "3");
+    const firstPath = day.getAttribute('d');
+    assert.ok(firstPath);
+    assert.equal(link.textContent.trim(), "Calendar");
     t.mock.timers.setTime(new Date(2026, 0, 24).getTime());
     mountNavigation(dom.window.document);
-    assert.equal(dom.window.document.querySelector('[href="/calendar"] svg text')?.textContent, "24");
+    const updatedLink = dom.window.document.querySelector('[href="/calendar"]');
+    const updatedDay = updatedLink.querySelector('[data-calendar-day]');
+    assert.equal(updatedDay.getAttribute('data-calendar-day'), "24");
+    assert.ok(updatedDay.getAttribute('d'));
+    assert.notEqual(updatedDay.getAttribute('d'), firstPath);
+    assert.equal(updatedLink.textContent.trim(), "Calendar");
     t.mock.timers.setTime(new Date(2026, 0, 3).getTime());
     dom.window.close();
   }
