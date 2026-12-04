@@ -17,9 +17,11 @@ def windows(length, capacity):
 
 def main():
     import torch
-    from transformers import AutoModel, AutoTokenizer, PreTrainedModel
+    from transformers import AutoConfig, AutoModel, AutoTokenizer, PreTrainedModel
 
     class Desklib(PreTrainedModel):
+        config_class = AutoConfig
+
         def __init__(self, config):
             super().__init__(config)
             self.model = AutoModel.from_config(config)
@@ -43,9 +45,15 @@ def main():
     with torch.inference_mode():
         for start, end in windows(len(tokens), capacity):
             encoded = tokenizer.prepare_for_model(tokens[start:end], return_tensors="pt")
-            logits = model(encoded["input_ids"], encoded["attention_mask"])
+            input_ids = encoded["input_ids"]
+            attention_mask = encoded["attention_mask"]
+            if input_ids.ndim == 1:
+                input_ids = input_ids.unsqueeze(0)
+            if attention_mask.ndim == 1:
+                attention_mask = attention_mask.unsqueeze(0)
+            logits = model(input_ids, attention_mask)
             results.append({
-                "start": start, "end": end, "tokens": encoded["input_ids"].shape[-1],
+                "start": start, "end": end, "tokens": input_ids.shape[-1],
                 "score": torch.sigmoid(logits).item(),
             })
     json.dump(results, sys.stdout)
