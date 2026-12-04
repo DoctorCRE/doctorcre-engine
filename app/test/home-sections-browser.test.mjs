@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { context as buildContext } from 'esbuild';
+import { returnToTab } from './browser-harness.mjs';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
 import { controlFloor } from "./control-floor.ts";
@@ -21,6 +22,10 @@ const snoozeSaved = (page, click) => Promise.all([
   page.waitForResponse(response => response.url().endsWith('/mcp') && JSON.parse(response.request().postData()).params?.arguments?.action === 'snooze'),
   click(),
 ]);
+async function refreshOnReturn(page) {
+  await page.clock.fastForward(1000);
+  await returnToTab(page);
+}
 const NOW = new Date('2026-11-03T10:00:00-06:00');
 let outDir;
 before(async () => { outDir = temporaryDirectory('home-sections-'); await buildArtifact({ root: process.cwd(), outDir }); });
@@ -363,7 +368,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     evidence: 'Asked about leasing a suite.', evidence_quote: 'I am looking to lease a suite.',
     source_activity: { kind: 'email', id: null, sender: 'new@example.test', sender_name: 'New Example',
       happened_at: '2026-01-08T12:00:00Z', subject: null, body: null, summary: null } });
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await inbox.getByRole('region', { name: 'Action Queue', exact: true }).locator('.home-tile-title-btn').click();
   const queueModal = page.getByRole('dialog', { name: 'Action Queue' });
   await queueModal.waitFor();
@@ -558,7 +563,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeModalReview();
   Object.assign(draftRecord, { version: 3, body: 'Saved again from another tab.' });
   Object.assign(draftCard, { source_version: '3', title: 'Reply to the sample email (updated)' });
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await ensureModalOpen();
   await reply.getByRole('link', { name: `Reply to the sample email (updated) (${reader})`, exact: true }).waitFor();
   await openModalRow(reply);
@@ -584,7 +589,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const fallbackCard = state.items.find(row => row.item_id === `suggestion:${remaining}`);
   Object.assign(draftRecord, { status: 'failed', failure_reason: 'submission_recipients_invalid' });
   Object.assign(fallbackCard.fallback_reply_draft, { status: 'failed', failure_reason: draftRecord.failure_reason });
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await ensureModalOpen();
   await fallback.locator('.inbox-why').getByText(/Didn't send/).waitFor();
   await openModalRow(fallback);
@@ -609,7 +614,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeModalReview();
   Object.assign(draftRecord, { status: 'failed', failure_reason: 'mailbox_rejected' });
   Object.assign(fallbackCard.fallback_reply_draft, { status: 'failed', failure_reason: draftRecord.failure_reason });
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await ensureModalOpen();
   await fallback.locator('.inbox-why').getByText(/Didn't send/).waitFor();
   await openModalRow(fallback);
@@ -619,12 +624,11 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeModalReview();
   Object.assign(draftRecord, { status: 'failed', failure_reason: 'aborted_before_dispatch' });
   Object.assign(fallbackCard.fallback_reply_draft, { status: 'failed', failure_reason: draftRecord.failure_reason });
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await ensureModalOpen();
   await fallback.getByText(/Sending stopped before delivery/).waitFor();
   await openModalRow(fallback);
   await detail.getByRole('button', { name: 'Send reply', exact: true }).click();
-  // Home pauses polling while the reply is saving.
   // The card keeps its suggestion, so it stays open.
   await detail.getByRole('status').filter({ hasText: 'Sending' }).waitFor();
   await closeModalReview();
@@ -634,7 +638,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   details.set(decline, { ...details.get(draft), draft_id: decline, version: 1, status: 'pending' });
   state.items.push({ ...notice, title: 'Another sample draft', item_id: `reply_draft:${decline}`, source_id: decline,
     source_type: 'email_proposal', deal_id: null, kind_label: 'Reply draft', source_version: '1', reply_draft_id: decline, reply_draft_status: 'pending' });
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   const declined = cardFor(/Another sample draft/);
   await openModalRow(declined);
   await detail.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -1464,7 +1468,7 @@ for (const inModal of [false, true]) test(`Home refresh moves focus from a stand
   assert.equal(await standalone.evaluate(link => link === document.activeElement), true);
 
   state.items = [fridayEmail, parkingEmail];
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   const replacement = inModal ? queue.getByRole('link', { name: 'Friday tour', exact: true })
     : queue.locator('summary').filter({ hasText: 'Choose deals for Maya Example 2 emails' });
   await replacement.waitFor();
@@ -1474,7 +1478,7 @@ for (const inModal of [false, true]) test(`Home refresh moves focus from a stand
     const openQueue = tile.locator('.home-tile-title-btn');
     await openQueue.focus();
     state.items = [fridayEmail];
-    await page.clock.fastForward(60_000);
+    await refreshOnReturn(page);
     await standalone.waitFor();
     assert.equal(await openQueue.evaluate(button => button === document.activeElement), true);
   }
@@ -1493,13 +1497,13 @@ for (const focus of ['summary', 'email link']) test(`Home refresh moves focus fr
     await page.keyboard.press('Space');
     await focused.focus();
     state.items = [{ ...fridayEmail, why: 'Friday afternoon works.' }, parkingEmail];
-    await page.clock.fastForward(60_000);
+    await refreshOnReturn(page);
     await queue.getByText(/Friday afternoon works/).waitFor();
   }
   assert.equal(await focused.evaluate(node => node === document.activeElement), true);
 
   state.items = [parkingEmail];
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   const surviving = queue.getByRole('link', { name: parkingEmail.title, exact: true });
   await surviving.waitFor();
   assert.equal(await surviving.evaluate(link => link === document.activeElement), true);
@@ -2018,7 +2022,7 @@ for (const [width, height] of [[1280, 800], [1440, 900]]) test(`Home keeps other
   assert.equal(state.items.find(item => item.item_id === snoozed.item_id).section, 'snoozed');
 });
 
-test('Home pauses its minute refresh exactly while a review save runs', async t => {
+test('Home refreshes on return around a review save and stays quiet during the save', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light');
   const draft = { ...draftCard(), suggestions: [{ id: id(42) }] };
   state.items = [draft, step(30, 'Call the practice manager', { card_id: 'other' })];
@@ -2044,16 +2048,14 @@ test('Home pauses its minute refresh exactly while a review save runs', async t 
   // The counting route runs after the request event, so wait for the answer.
   const dashboardRead = () => page.waitForResponse('**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6');
   const read = dashboardRead();
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await read;
-  assert.equal(state.dashboardReads, reads + 1, 'an uncertain review keeps the minute refresh');
+  assert.equal(state.dashboardReads, reads + 1, 'returning still reads after an uncertain review');
 
-  // The save gives up after 10 seconds on this clock, so the minute mark is crossed inside that window.
-  await page.clock.fastForward(55_000);
   await retry.click();
   await review.getByText('Waiting for server confirmation…', { exact: true }).waitFor();
-  await page.clock.fastForward(9_000);
-  assert.equal(state.dashboardReads, reads + 1, 'no minute refresh while the review saves');
+  await refreshOnReturn(page);
+  assert.equal(state.dashboardReads, reads + 1, 'returning during a save does not start a competing read');
   const ownRead = dashboardRead();
   decide();
   await ownRead;
@@ -2062,9 +2064,9 @@ test('Home pauses its minute refresh exactly while a review save runs', async t 
   assert.deepEqual(state.filingWrites.map(({ decision }) => decision), ['accept'], 'the retry saved');
   assert.equal(state.dashboardReads, reads + 2, 'only the save\'s own read lands while the review saves');
   const resumed = dashboardRead();
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await resumed;
-  assert.equal(state.dashboardReads, reads + 3, 'the minute refresh resumes once after the save');
+  assert.equal(state.dashboardReads, reads + 3, 'returning after the save reads again');
 });
 
 test('Home moves a snoozed card while the open review saves', async t => {
@@ -2352,13 +2354,13 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await reminders.getByRole('heading', { name: 'Overdue', exact: true }).waitFor({ state: 'detached' });
   await reminders.getByRole('heading', { name: 'Your Moves 5' }).waitFor();
   state.unavailable = true;
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await page.getByText('Reminders and Inbox unavailable.', { exact: true }).waitFor();
   assert.equal(await reminders.getByRole('heading', { name: 'Your Moves 5' }).count(), 1);
   state.unavailable = false;
   state.items = [];
   meetingItems = [];
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   // A confirmed-empty section hides (owner, 2026-11-20).
   await reminders.waitFor({ state: 'detached' });
   await waiting.waitFor({ state: 'detached' });
@@ -3369,7 +3371,7 @@ for (const save of ['single', 'review']) test(`Home keeps grouped cards after a 
   await unchanged.waitFor();
 });
 
-for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) test(`Home polls in place at ${width}px in ${theme}`, async t => {
+for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) test(`Home refreshes in place on return at ${width}px in ${theme}`, async t => {
   const { page, open, state } = await dashboard(t, width, theme);
   if (width === 900) await page.setViewportSize({ width, height: 599 });
   // Safari has no scroll anchoring, so Home keeps the page's place itself.
@@ -3397,7 +3399,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   const reads = state.dashboardReads;
   const added = { ...step(32, 'Confirm the site visit'), card_id: 'suite:new' };
   state.items = [added, ...state.items.filter(item => item !== tasks[0]).reverse()];
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await page.locator(`.home-moves-tile [data-inbox-row="${tasks[0].item_id}"]`).waitFor({ state: 'detached' });
   assert.equal(state.dashboardReads, reads + 1);
   assert.equal(await message.inputValue(), 'Unsaved edit for the floor plan.');
@@ -3406,7 +3408,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   assert.ok(Math.abs(after.top - before.top) <= 2, JSON.stringify({ before, after }));
 
   state.items = state.items.filter(item => item !== draft);
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await review.getByText('This card was finished elsewhere.').waitFor();
   assert.equal(await message.inputValue(), 'Unsaved edit for the floor plan.');
   await review.getByRole('button', { name: closeReview }).click();
@@ -3485,7 +3487,7 @@ test('Home meetings rolls over at Central midnight even when the refresh fails, 
   calendar.unavailable = true;
   await page.clock.fastForward(20_000);
   await meetings.locator('summary').first().waitFor({ state: 'detached' });
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
   assert.equal(await page.getByText(/Last synced/).count(), 0);
 });
@@ -3529,7 +3531,7 @@ test('Home reviews a review-only meeting in Inbox and keeps its row after the an
   await review.waitFor({ state: 'detached' });
   calendar.state = 'partial';
   calendar.observed_at = '2026-11-03T14:01:00Z';
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await row.waitFor();
   assert.equal(await page.getByText(/Last synced/).count(), 0);
 });
@@ -3554,7 +3556,7 @@ test('Home replaces meeting details with the newest row for the same key and rev
   calendar.follow_up_reviews = [{
     key, title, start, end, state: 'needs_review', prompt: 'Confirm whether this meeting happened.',
   }];
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
 
   const updated = meetings.locator('details[open]').filter({ has: page.locator('summary').filter({ hasText: title }) });
   await updated.waitFor();
@@ -3587,7 +3589,7 @@ test('Home keeps same-time Outlook invites separate when attendees and outcomes 
 
   calendar.items = [pat, { ...lee, attendees: [{ name: 'Sam Example' }] }];
   calendar.follow_up_reviews = [meetingOutcome];
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await meetings.getByText('Sam Example', { exact: true }).waitFor();
   await inboxReview(page, lee.key).waitFor();
   assert.equal(await inboxReview(page, pat.key).count(), 0);
@@ -3621,7 +3623,7 @@ test('Home keeps the meeting deal picker focused when earlier meetings arrive an
   }));
   calendar.items = [...earlier, scheduledMeeting];
   deal.next_step = 'Confirm the site visit';
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await meetings.getByRole('heading', { name: "Today's Schedule 4" }).waitFor();
   assert.deepEqual(await choice.evaluate(pickerOptions), options);
   assert.equal(await choice.inputValue(), deal.id);
@@ -3711,7 +3713,7 @@ test('Home keeps an unanswered moved meeting in Inbox through Central midnight',
   assert.equal(await review.locator('time').getAttribute('datetime'), movedMeeting.start);
   calendar.items = [];
   await page.clock.fastForward(20_000);
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await meetings.locator('summary').first().waitFor({ state: 'detached' });
   assert.equal(await page.locator(`[data-review="${key}"]`).count(), 1);
   assert.equal(await review.locator('time').getAttribute('datetime'), movedReview.start);
@@ -3810,7 +3812,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await choose.focus();
   const focusedPicker = await choose.elementHandle();
   meetingError = true;
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
   assert.equal(await choose.inputValue(), deal.id);
   assert.equal(await choose.evaluate(node => node === document.activeElement), true);
@@ -3828,7 +3830,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await earlierReview.waitFor({ state: 'detached' });
   meetingError = false;
   items = [laterDay];
-  await page.clock.fastForward(60_000);
+  await refreshOnReturn(page);
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor({ state: 'detached' });
   await meetings.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
   await rows.filter({ hasText: current.title }).waitFor();

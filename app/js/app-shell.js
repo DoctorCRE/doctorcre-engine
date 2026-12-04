@@ -378,7 +378,7 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
     }
   };
   readIdentity();
-  mountAutoRefresh({ document: root, window: globalThis.window, refresh: readIdentity });
+  mountAutoRefresh({ document: root, window: globalThis.window, refresh: readIdentity, periodic: false });
   panel.querySelector("#accountSignOut").onclick = async (event) => {
     if (boot.mode === "fixture") { panel.querySelector("#accountStatus").textContent = "Demo account"; return; }
     if (!session?.csrf_token) { panel.querySelector("#accountStatus").textContent = "Sign-in unavailable"; return; }

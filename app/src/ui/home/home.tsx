@@ -579,16 +579,14 @@ function Inbox({
   const query = useQuery({
     queryKey,
     queryFn: async ({ signal }) => (home && engineHome ? readDashboard(signal) : client.read(signal)),
-    // eslint-disable-next-line no-restricted-syntax -- One read per 60000ms while visible and online; paused during writes and cleared on unmount by Query.
+    // eslint-disable-next-line no-restricted-syntax -- The standalone Inbox has no live subscription. Query clears its minute clock on unmount.
     refetchInterval: () =>
-      navigator.onLine && document.visibilityState === "visible" && !saving.size ? 60_000 : false,
+      !redesigned && navigator.onLine && document.visibilityState === "visible" && !saving.size ? 60_000 : false,
   });
   const meetings = useQuery({
     queryKey: ["home-meetings"],
     queryFn: ({ signal }) => readMeetings(signal),
     enabled: home && engineHome,
-    // eslint-disable-next-line no-restricted-syntax -- The calendar reads once a minute while visible and online.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
   });
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
   const deals = useHomeDeals(redesigned, meetingDay);
@@ -868,7 +866,10 @@ function Inbox({
         return;
       lastRefresh = Date.now();
       void query.refetch({ cancelRefetch: false });
-      if (home && engineHome) void meetings.refetch({ cancelRefetch: false });
+      if (redesigned) {
+        void meetings.refetch({ cancelRefetch: false });
+        void cache.refetchQueries({ queryKey: ["home-leads"], exact: true, type: "active" }, { cancelRefetch: false });
+      }
     };
     const update = () => {
       setOnline(navigator.onLine);
@@ -888,7 +889,7 @@ function Inbox({
       removeEventListener("online", update);
       removeEventListener("offline", update);
     };
-  }, [cache, engineHome, home, meetings.refetch, query.refetch]);
+  }, [cache, engineHome, home, meetings.refetch, query.refetch, redesigned]);
   const undoNotice = useRef("");
   const toastUndo = useRef<(entry: Undo) => void>(() => {});
   const toast = useRef<HTMLElement | null>(null);

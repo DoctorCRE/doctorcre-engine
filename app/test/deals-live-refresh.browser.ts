@@ -4,7 +4,7 @@ import { expect } from "@playwright/test";
 import type { Locator, WebSocketRoute } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.mjs";
 
 const dealId = "00000000-0000-4000-8000-000000000021";
 const stepId = "00000000-0000-4000-8000-000000000022";
@@ -51,7 +51,7 @@ async function scrollBoard(scroller: Locator) {
 async function openDeals(
   t: TestContext,
   query = "",
-  { viewport = { width: 1440, height: 800 }, suggestFromEmail = false } = {},
+  { viewport = { width: 1440, height: 800 }, suggestFromEmail = false, simulatedClock = false } = {},
 ) {
   const data = { phase: "research", step: initialStep, date: "", attention: "", pendingAsk: false };
   const counts = { board: 0, detail: 0, concurrentBoard: 0 };
@@ -164,6 +164,7 @@ async function openDeals(
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport });
+  if (simulatedClock) await page.clock.install();
   const connected = Promise.withResolvers<WebSocketRoute>();
   const sockets: WebSocketRoute[] = [];
   const closed = new Set<WebSocketRoute>();
@@ -208,6 +209,36 @@ async function openDeals(
     },
   };
 }
+
+test("live Deals rereads its board and open deal on return without an idle clock", async (t) => {
+  const { page, data, counts, notice } = await openDeals(t, "", { simulatedClock: true });
+  await expect.poll(() => counts.board).toBe(2);
+  await page.locator(`.kanban-card[data-id="${dealId}"] .card-open`).click();
+  const steps = page.getByRole("list", { name: "Open steps" });
+  await expect(steps).toContainText(initialStep);
+
+  const before = { ...counts };
+  await page.clock.runFor(61_000);
+  assert.deepEqual(counts, before, "a quiet minute reads neither the board nor the open deal");
+
+  data.step = nextStep;
+  notice("next_step", stepId);
+  await expect(steps).toContainText(nextStep, immediate);
+  await expect.poll(() => counts.board).toBe(before.board + 1);
+
+  for (const event of ["visibilitychange", "focus", "online"]) {
+    const board = counts.board;
+    data.step = `Example step after ${event}`;
+    if (event === "visibilitychange") await returnToTab(page);
+    else await page.evaluate((event) => window.dispatchEvent(new Event(event)), event);
+    await expect(steps).toContainText(data.step, immediate);
+    await expect.poll(() => counts.board).toBe(board + 1);
+  }
+
+  data.step = "Example step after manual refresh";
+  await page.getByRole("button", { name: "Refresh deal" }).click();
+  await expect(steps).toContainText(data.step, immediate);
+});
 
 test("Deals board moves a card and refreshes attention from live notices while a dialog is open", async (t) => {
   const { page, data, notice } = await openDeals(t);

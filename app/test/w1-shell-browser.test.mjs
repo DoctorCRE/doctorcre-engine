@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
-import { chromium, settles, waitForAsync } from './browser-harness.mjs';
+import { chromium, returnToTab, settles, waitForAsync } from './browser-harness.mjs';
 import { controlFloor } from "./control-floor.ts";
 const root = new URL('../', import.meta.url);
 const contract = (await import("../js/routes.js")).routeContract;
@@ -63,6 +63,37 @@ async function connectRecorder(page) {
   await page.evaluate(async () => (await (await import('/js/global-call-mode.js')).mountGlobalCallMode(document)).checkEligibility());
   await page.waitForFunction(() => !document.getElementById('callModeButton').hidden);
 }
+
+test('the live shell verifies identity on boot and return without an idle clock', async t => {
+  const { page } = await open(t, { live: true, minimal: true, engineSignIn: true, simulatedClock: true });
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch;
+    window.fetch = (input, init) => {
+      if (new URL(input instanceof Request ? input.url : input, location.href).pathname === '/auth/session') {
+        const data = document.documentElement.dataset;
+        data.sessionReads = String(Number(data.sessionReads ?? '0') + 1);
+      }
+      return fetchOriginal(input, init);
+    };
+  });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J');
+  const sessionReads = () => page.locator('html').getAttribute('data-session-reads');
+  assert.equal(await sessionReads(), '1');
+  for (const event of ['visibilitychange', 'focus', 'online']) {
+    const before = await sessionReads();
+    await page.clock.runFor(181_000);
+    assert.equal(await sessionReads(), before, 'an idle shell does not renew the session after cached verification expires');
+    const verified = page.waitForResponse('**/auth/session');
+    if (event === 'visibilitychange') await returnToTab(page);
+    else await page.evaluate(event => window.dispatchEvent(new Event(event)), event);
+    assert.equal((await verified).ok(), true);
+  }
+  const verified = page.waitForResponse('**/auth/session');
+  await page.reload();
+  assert.equal((await verified).ok(), true);
+});
+
 for (const width of [390, 1440]) test(`Ask Doc replaces the old shell controls at ${width}px in both themes`, async t => {
   const { page, errors, consoleErrors, calls } = await open(t, { width, live: true, minimal: true, engineSignIn: true });
   const askDoc = page.getByRole('link', { name: 'Ask Doc', exact: true });

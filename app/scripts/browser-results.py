@@ -14,7 +14,7 @@ CRITICAL = (
     *(f'test/calendar-rail-fit-browser.test.mjs::Calendar rail fits {count} meetings in {theme}'
       for theme in ('light', 'dark') for count in (0, 1, 2, 3, 6)),
     *(f'test/home-sections-browser.test.mjs::{scenario} at {width}px in {theme}'
-      for scenario in ('Home dashboard', 'Home polls in place')
+      for scenario in ('Home dashboard', 'Home refreshes in place on return')
       for width in (390, 1440) for theme in ('light', 'dark')),
 )
 

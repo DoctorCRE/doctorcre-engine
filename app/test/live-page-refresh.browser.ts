@@ -45,6 +45,7 @@ type Surface = {
   topic: string;
   endpoint: string;
   tool?: string;
+  refreshButton?: string;
   payload: (name: string) => object;
 };
 
@@ -60,6 +61,7 @@ const surfaces: Record<string, Surface> = {
     topic: "deal",
     endpoint: "/mcp",
     tool: "find",
+    refreshButton: "Search",
     payload: (name) => {
       const payload = searchFixture.captures[0]?.payload;
       const party = payload?.parties[0];
@@ -72,6 +74,7 @@ const surfaces: Record<string, Surface> = {
     topic: "lead",
     endpoint: "/mcp",
     tool: "lead-board",
+    refreshButton: "Refresh leads",
     payload: (name) => {
       const board = workspace();
       const lead = board.leads[0];
@@ -83,6 +86,7 @@ const surfaces: Record<string, Surface> = {
     path: "/relationships",
     topic: "introduction",
     endpoint: "/api/v1/business/relationships",
+    refreshButton: "Refresh relationships",
     payload: (name) => {
       const network = relationshipNetworkFixture("2026-10-20T15:00:00Z");
       const node = network.nodes[0];
@@ -95,6 +99,7 @@ const surfaces: Record<string, Surface> = {
     topic: "deal",
     endpoint: "/mcp",
     tool: "read-invoice-tracker",
+    refreshButton: "Refresh invoices",
     payload: (name) => {
       const tracker = invoiceTrackerFixture("2026-10-20");
       const entry = tracker.entries[0];
@@ -388,7 +393,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
       }
       assert.equal(await reads(), "3");
 
-      if (label === "Search" || label === "Invoices") {
+      if (surface.refreshButton) {
         await page.clock.runFor(61_000);
         assert.equal(await reads(), "3", "a quiet minute does not read in the background");
 
@@ -398,9 +403,7 @@ test("signed-in pages reread their own records on live notices", async (t) => {
           await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
         }
         name = "Example Manually Refreshed Practice";
-        await page
-          .getByRole("button", { name: label === "Invoices" ? "Refresh invoices" : "Search", exact: true })
-          .click();
+        await page.getByRole("button", { name: surface.refreshButton, exact: true }).click();
         await expect(page.getByText(name, { exact: true }).first()).toBeVisible();
       }
 

@@ -1,8 +1,9 @@
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page, test, type WebSocketRoute } from "@playwright/test";
 import { routeLeads } from "../../test/leads-browser-fixture.mjs";
 import { detail, id, lead, workspace } from "../../test/leads-workspace-fixture.mjs";
 
 const name = "Dr. Example 1";
+const liveFixture = { engineSignIn: true };
 const correspondence = [0, 1, 2, 3, 4].map((index) => ({
   id: id(700 + index),
   kind: "email_in",
@@ -30,14 +31,29 @@ function detailPage(row: Parameters<typeof detail>[0], notes: string, from: numb
 }
 
 async function openLead(page: Page) {
-  const time = Date.UTC(2026, 10, 21, 12);
-  await page.clock.install({ time });
-  await page.clock.pauseAt(time + 1000);
-  await page.goto("http://localhost/leads");
-  await page.getByRole("button", { name, exact: true }).click();
+  const connected = Promise.withResolvers<WebSocketRoute>();
+  await page.routeWebSocket("**/api/engine/live", connected.resolve);
+  await page.goto("http://localhost/leads?mode=live");
+  const card = page.getByRole("button", { name, exact: true });
+  await expect(card).toBeVisible();
+  const socket = await connected.promise;
+  const initialLiveRead = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/mcp" && response.request().postDataJSON()?.params?.name === "lead-board",
+  );
+  socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+  await initialLiveRead;
+  await expect(page.locator("#leadBoard")).toHaveAttribute("aria-busy", "false");
+  await card.click();
   const drawer = page.getByRole("dialog", { name });
   await expect(drawer.getByText(/Showing 2 of 4 captured entries/)).toBeVisible();
-  return { drawer, more: drawer.getByRole("button", { name: "Load older correspondence" }) };
+  return {
+    drawer,
+    more: drawer.getByRole("button", { name: "Load older correspondence" }),
+    refresh() {
+      socket.send(JSON.stringify({ type: "notice", topic: "lead", id: id(1), version: 1, seq: 1 }));
+    },
+  };
 }
 
 test("refresh keeps the older rows when new correspondence shifts the pages", async ({ page }) => {
@@ -47,6 +63,7 @@ test("refresh keeps the older rows when new correspondence shifts the pages", as
   const requested = Promise.withResolvers<void>();
   const release = Promise.withResolvers<void>();
   await routeLeads(page, {
+    ...liveFixture,
     getBoard: () => board,
     getDetail: async (row, args) => {
       const result = detailPage(row, notes, from, args.correspondence_cursor);
@@ -58,8 +75,7 @@ test("refresh keeps the older rows when new correspondence shifts the pages", as
     },
   });
 
-  const { drawer, more } = await openLead(page);
-  await page.clock.fastForward(59_000);
+  const { drawer, more, refresh } = await openLead(page);
 
   try {
     await more.click();
@@ -67,7 +83,7 @@ test("refresh keeps the older rows when new correspondence shifts the pages", as
     from = 0;
     notes = "Synthetic refreshed lead plans";
     board.leads.push(lead(2));
-    await page.clock.fastForward(1_000);
+    refresh();
     await expect(page.getByRole("button", { name: "Dr. Example 2", exact: true })).toHaveCount(1);
   } finally {
     release.resolve();
@@ -89,6 +105,7 @@ for (const fullHistory of [false, true]) {
     const requested = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     await routeLeads(page, {
+      ...liveFixture,
       getBoard: () => board,
       getDetail: async (row, args) => {
         if (args.correspondence_cursor) {
@@ -101,11 +118,11 @@ for (const fullHistory of [false, true]) {
       },
     });
 
-    const { drawer, more } = await openLead(page);
+    const { drawer, more, refresh } = await openLead(page);
     const unavailable = drawer.getByText("Older entries unavailable. Try again.");
     refreshing = true;
     try {
-      await page.clock.fastForward(60_000);
+      refresh();
       await requested.promise;
       await more.click();
       await expect(unavailable).toBeVisible();

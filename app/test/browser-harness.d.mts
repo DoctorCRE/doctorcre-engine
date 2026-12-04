@@ -21,6 +21,8 @@ export function settles<T>(check: () => T | Promise<T>, budgetMs?: number): Prom
 
 export function quietLiveSocket(page: Page): Promise<void>;
 
+export function returnToTab(page: Page): Promise<void>;
+
 export declare const WAIT_MS: number;
 
 export function pausedClock(page: Page, time: number | Date): Promise<void>;

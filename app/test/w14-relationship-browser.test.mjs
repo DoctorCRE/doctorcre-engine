@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile, mkdir } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import { componentDocument, animationsSettled, chromium, waitForAsync } from "./browser-harness.mjs";
+import { componentDocument, animationsSettled, chromium, returnToTab, waitForAsync } from "./browser-harness.mjs";
 import { isUiAsset, uiAssets } from "../scripts/ui-bundle.mjs";
 import { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import axe from "axe-core";
@@ -308,7 +308,7 @@ test("W14 autonomous refresh retains filters and expanded evidence, recovers fai
   await page.locator("#networkNodes button").click();
   await page.locator(".relationship-dialog summary").first().click();
   h.setVersion(1);
-  await page.clock.fastForward(61000);
+  await returnToTab(page);
   await page.waitForFunction(() =>
     document
       .querySelector(".relationship-dialog")
@@ -323,7 +323,7 @@ test("W14 autonomous refresh retains filters and expanded evidence, recovers fai
   );
   assert.equal(await page.locator("#networkSearch").inputValue(), "Lending");
   h.setMode("fail");
-  await page.clock.fastForward(121000);
+  await page.clock.fastForward(121_000);
   await page.waitForFunction(() =>
     document
       .querySelector("#networkNotice")
@@ -332,7 +332,7 @@ test("W14 autonomous refresh retains filters and expanded evidence, recovers fai
   assert.equal(await page.locator(".relationship-node").count(), 0);
   assert.equal(await page.locator(".relationship-dialog").isVisible(), false);
   h.setMode("ok");
-  await page.clock.fastForward(61000);
+  await returnToTab(page);
   await page.waitForSelector(".relationship-node");
   assert.equal(await page.locator("#networkSearch").inputValue(), "Lending");
   h.setMode("auth");
@@ -341,6 +341,59 @@ test("W14 autonomous refresh retains filters and expanded evidence, recovers fai
   assert.equal(await page.locator(".relationship-node").count(), 0);
   assert.deepEqual(h.errors, []);
 });
+
+test("A successful expiry revalidation keeps the open relationship populated", async (t) => {
+  const { page, setVersion } = await open(t);
+  await page.goto("http://localhost/relationships?mode=live");
+  await page.locator("#networkNodes").getByRole("button", { name: /Demo Healthcare Lending/ }).click();
+  const dialog = page.getByRole("dialog");
+  const heading = dialog.getByRole("heading", { name: "Demo Healthcare Lending", exact: true });
+  await heading.waitFor();
+  const nodes = await page.locator(".relationship-node").count();
+  const reading = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  await page.route("**/api/v1/business/relationships*", async (route) => {
+    reading.resolve();
+    await release.promise;
+    await route.fallback();
+  });
+  setVersion(1);
+  try {
+    await page.clock.runFor(125_000);
+    await reading.promise;
+    assert.equal(await heading.isVisible(), true, "the open relationship stays visible during revalidation");
+    assert.equal(await page.locator(".relationship-node").count(), nodes);
+  } finally {
+    release.resolve();
+  }
+  await dialog.getByText("Demo refreshed summary", { exact: true }).waitFor();
+  assert.equal(await heading.isVisible(), true);
+});
+
+test("Expiry clears a relationship when the idle poller cannot revalidate on return", async (t) => {
+  const { page } = await open(t);
+  await page.goto("http://localhost/relationships?mode=live");
+  await page.locator("#networkNodes").getByRole("button", { name: /Demo Healthcare Lending/ }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.waitFor();
+  await page.evaluate(() => {
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await page.clock.fastForward(31 * 60_000);
+  let reads = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/v1/business/relationships") reads++;
+  });
+  await page.evaluate(() => {
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+  await dialog.waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".relationship-node").count(), 0);
+  assert.equal(reads, 0);
+});
+
 test("W14 malformed data, zoom fit and measured reduced motion", async (t) => {
   const h = await open(t),
     { page } = h;
@@ -385,17 +438,19 @@ test("W14 malformed data, zoom fit and measured reduced motion", async (t) => {
   assert.equal(await page.locator(".relationship-node").count(), 8);
   assert.deepEqual(h.errors, []);
 });
-test('R2 relationship URL filters survive boot and intentional reset survives polling and reload',async t=>{
+test('R2 relationship URL filters survive boot and intentional reset survives tab return and reload',async t=>{
  const h=await open(t),{page}=h;await page.goto('http://localhost/relationships?mode=live&territory=Demo+Coast&vertical=dental');await page.waitForSelector('.relationship-node');
  assert.equal(new URL(page.url()).searchParams.get('territory'),'Demo Coast');assert.equal(new URL(page.url()).searchParams.get('vertical'),'dental');
- assert.equal(await page.locator('#networkTerritory').inputValue(),'Demo Coast');const polled=page.waitForResponse('**/api/v1/business/relationships*');await page.locator('#networkReset').click();await page.clock.fastForward(61000);
- await polled;await page.waitForFunction(()=>document.querySelector('#networkRefresh').getAttribute('aria-busy')==='false');
+ assert.equal(await page.locator('#networkTerritory').inputValue(),'Demo Coast');const refreshed=page.waitForResponse('**/api/v1/business/relationships*');await page.locator('#networkReset').click();await returnToTab(page);
+ await refreshed;await page.waitForFunction(()=>document.querySelector('#networkRefresh').getAttribute('aria-busy')==='false');
  assert.equal(await page.locator('#networkTerritory').inputValue(),'');assert.equal(await page.locator('#networkVertical').inputValue(),'');assert.equal(new URL(page.url()).searchParams.has('territory'),false);
  await page.reload();await page.waitForSelector('.relationship-node');assert.equal(await page.locator('#networkTerritory').inputValue(),'');assert.equal(await page.locator('.relationship-node').count(),8);assert.deepEqual(h.errors,[]);
 });
 for(const failure of ['auth','expiry']) test(`R6 ${failure} invalidates relationship detail DOM facets counts and controls`,async t=>{
  const h=await open(t),{page}=h;await page.goto('http://localhost/relationships?mode=live');await page.waitForSelector('.relationship-node');await page.locator('.relationship-node').first().click();
- h.setMode(failure==='auth'?'auth':'fail');await page.clock.fastForward(121000);
+ h.setMode(failure==='auth'?'auth':'fail');
+ if(failure==='auth') await returnToTab(page);
+ else await page.clock.fastForward(121_000);
  if(failure==='auth'){await page.waitForURL('**/public-shell/session-ended.html');assert.equal(await page.locator('.relationship-dialog,#networkCanvas,#networkTerritory').count(),0);assert.deepEqual(h.errors,[]);return;}
  await page.waitForFunction(()=>document.querySelector('#networkNotice').textContent.includes('Sign in')||document.querySelector('#networkNotice').textContent.includes('unavailable'));
  assert.equal(await page.locator('.relationship-dialog').textContent(),'');assert.equal(await page.locator('#networkTerritory option').count(),1);assert.equal(await page.locator('#networkVertical option').count(),1);
@@ -474,7 +529,7 @@ test("Tied connections keep the same first 20 when a refresh reverses the links"
   const expected = Array.from({ length: 20 }, (_, i) => `party:demo-tied-${String(i + 1).padStart(2, "0")}`);
   assert.deepEqual(await linkedIds(), expected);
   setVersion(1);
-  await page.clock.fastForward(61000);
+  await returnToTab(page);
   await dialog.getByText("Demo contact refreshed", { exact: true }).waitFor();
   assert.deepEqual(await linkedIds(), expected);
   await dialog.getByRole("button", { name: "Show more", exact: true }).click();
@@ -496,7 +551,7 @@ test("A failed Connections read shows Retry even while an empty contact is open"
   const empty = dialog.getByText("No connections recorded", { exact: true });
   await empty.waitFor();
   h.setMode("fail");
-  await page.clock.fastForward(61000);
+  await returnToTab(page);
   await page.waitForFunction(() => !document.querySelector("#networkNotice").hidden);
   assert.equal(await empty.count(), 0);
   h.setMode("connections");
@@ -507,7 +562,7 @@ test("A failed Connections read shows Retry even while an empty contact is open"
 
 test('R7 malformed optional field is rejected without poisoning retained snapshot or later interactions',async t=>{
  const h=await open(t),{page}=h;await page.goto('http://localhost/relationships?mode=live');await page.waitForSelector('.relationship-node');
- const before=await page.locator('#networkCanvas').textContent();h.setMode('territory');await page.clock.fastForward(61000);await page.waitForFunction(()=>!document.querySelector('#networkNotice').hidden);
+ const before=await page.locator('#networkCanvas').textContent();h.setMode('territory');await returnToTab(page);await page.waitForFunction(()=>!document.querySelector('#networkNotice').hidden);
  assert.equal(await page.locator('#networkCanvas').textContent(),before);await page.locator('#networkReset').click();await page.setViewportSize({width:1000,height:900});await page.locator('#networkZoomIn').click();assert.deepEqual(h.errors,[]);
  assert.equal(await page.locator('.relationship-node').count(),8);assert.equal(await page.locator('#networkUpdated').isVisible(),true);
 });
@@ -608,7 +663,7 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark'])
     assert.deepEqual(audit.incomplete, []);
     await path.screenshot({ path: `out/test-artifacts/w14/h05-path-Relationships-${width}-${theme}.png`, animations: 'disabled' });
     setMode('ok');
-    await page.clock.fastForward(61000);
+    await returnToTab(page);
     await page.waitForFunction(region => document.querySelector(`${region} .intro-route`)?.textContent === 'Demo Healthcare Lending → Demo Dental Expansion', region);
     assert.deepEqual(errors, []);
   });
@@ -703,7 +758,7 @@ for (const surface of ['graph', 'directory']) for (const [refresh, removed, expe
     await release.promise;
     await route.fallback();
   });
-  await page.clock.fastForward(61000);
+  await returnToTab(page);
   await pending.promise;
   if (removesOpenRecord && action !== 'none') await dismiss();
   release.resolve();
@@ -744,7 +799,7 @@ test('A drawer connection hidden by the filters stays open through a refresh', a
   await dialog.locator('[data-open-node="party:demo-client"]').click();
   const title = await dialog.locator('h2').textContent();
   const refreshed = page.waitForResponse('**/api/v1/business/relationships*');
-  await page.clock.fastForward(61000);
+  await returnToTab(page);
   await refreshed;
   await page.waitForFunction(() => document.querySelector('#networkUpdated')?.textContent !== 'Updating…');
   assert.equal(await dialog.isVisible(), true, 'The drawer stays open');

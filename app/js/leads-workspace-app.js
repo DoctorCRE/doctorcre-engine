@@ -1625,7 +1625,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     refresh: async () => { if (shouldRefresh() && await refresh() === false) throw new Error("Lead board read failed"); },
   });
   const auto = mountAutoRefresh({
-    document: doc, window: win, refresh: liveRefresh.refresh, shouldRefresh,
+    document: doc, window: win, refresh: liveRefresh.refresh, shouldRefresh, periodic: false,
     onResume: () => { suspendPrivateView(); liveRefresh.invalidate(); },
   });
   const resume = () => { if (doc.visibilityState === "hidden") { clearQuiet(); clearResearch(); pageDocContext?.clear(); stopTouch(); state.identityReady = false; ++state.epoch; ++state.detailEpoch; ++state.reviewEpoch; render(); } };

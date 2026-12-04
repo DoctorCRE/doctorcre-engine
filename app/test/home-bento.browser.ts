@@ -5,7 +5,7 @@ import { expect } from "@playwright/test";
 import type { Page, Request, WebSocketRoute } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -623,10 +623,11 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   await expect(editor).toBeFocused();
 
   for (const [seq, topic, expected] of [
-    [5, "deal", [dashboard, board, review, dates, tours]],
+    [5, "deal", [dashboard, meetings, board, review, dates, tours, leads]],
     [6, "calendar_agenda", [dashboard, meetings]],
     [7, "tour_plan", [tours]],
     [8, "lead", [dashboard, leads, board, review]],
+    [9, "candidate", [leads]],
   ] as const) {
     reads.length = 0;
     const responses = expected.map(readResponse);
@@ -636,7 +637,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   }
   await page.keyboard.press("Escape");
   steps.push(stepCard(102, "Send updated tour plan"));
-  sendNotice(9, "next_step");
+  sendNotice(10, "next_step");
   await page
     .getByRole("region", { name: "Your Moves", exact: true })
     .getByRole("link", { name: "Send updated tour plan" })
@@ -644,10 +645,18 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
 
   reads.length = 0;
   await page.clock.runFor(61_000);
-  for (const tile of [board, review, dates, tours]) {
-    assert.equal(reads.includes(tile), false, `a quiet minute does not read ${tile}`);
+  assert.deepEqual(reads, [], "a quiet minute reads no Home tiles");
+
+  for (const event of ["visibilitychange", "focus"]) {
+    await page.clock.runFor(1000);
+    const wakeReads = [dashboard, meetings, leads].map(readResponse);
+    if (event === "visibilitychange") await returnToTab(page);
+    else await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await Promise.all((await Promise.all(wakeReads)).map((response) => response.finished()));
   }
 
+  await page.clock.runFor(1000);
+  const onlineReads = [dashboard, meetings, leads].map(readResponse);
   await page.evaluate(() => {
     Object.defineProperty(navigator, "onLine", { configurable: true, value: false });
     window.dispatchEvent(new Event("offline"));
@@ -656,10 +665,11 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   });
   await expect.poll(() => connections).toBe(2);
   socket = await reconnected;
-  assert.equal(new URL(socket.url()).searchParams.get("after"), "test:9");
+  assert.equal(new URL(socket.url()).searchParams.get("after"), "test:10");
+  await Promise.all(onlineReads);
   const replayReads = [board, review, dates, tours].map(readResponse);
-  sendNotice(10, "deal");
-  socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 10 }));
+  sendNotice(11, "deal");
+  socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 11 }));
   await Promise.all(replayReads);
 
   await page.evaluate(() => {
@@ -673,7 +683,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   await page.locator("#homeRoot [data-inbox-row]").first().waitFor();
   const readsAfterUnmount = inboxReads;
   assert.ok(readsAfterUnmount > 0);
-  sendNotice(11, "home_update");
+  sendNotice(12, "home_update");
   await page.clock.runFor(1000);
   assert.equal(inboxReads, readsAfterUnmount);
 });
@@ -848,12 +858,13 @@ test("Focus Modal opens with full scrollable list, filters, inline actions, live
   await dialog.getByRole("button", { name: "All", exact: true }).click();
   assert.equal(await dialog.locator("[data-inbox-row]").count(), 6);
 
-  // Select a reply draft, start editing, trigger 1-minute refresh -> modal, selection, and unsaved draft survive!
+  // Returning to Home preserves the open draft.
   await dialog.getByRole("link", { name: "Send reply to Maya Example on tour times" }).click();
   await dialog.getByRole("button", { name: "Edit", exact: true }).click();
   const editor = dialog.getByRole("textbox", { name: "Message", exact: true });
   await editor.fill("Unsaved edit survives refresh");
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await dialog.waitFor();
   assert.equal(await editor.inputValue(), "Unsaved edit survives refresh");
 
@@ -1298,10 +1309,12 @@ test("Schedule Focus Modal retains answered ended meetings after Outlook drops t
     });
   });
 
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const scheduleTile = page.getByRole("region", { name: "Today's Schedule", exact: true });
   await scheduleTile.locator(".home-today-title", { hasText: "Answered Morning Sync" }).waitFor();
-  await page.clock.fastForward(61_000);
+  await page.clock.fastForward(1000);
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await scheduleTile.locator(".home-today-title", { hasText: "Afternoon Site Walk" }).waitFor();
   await scheduleTile.locator(".home-today-title", { hasText: "Answered Morning Sync" }).waitFor();
 
