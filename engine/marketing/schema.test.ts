@@ -530,3 +530,24 @@ test(
 		});
 	}),
 );
+
+test("sync dates are unique per owner, including the global scope", async () => {
+	const insert = (owner: string | null) =>
+		db.query<{ id: string }>(
+			`
+			insert into metric_sync (source, run_on, started_at, finished_at, outcome, posts_read, owner_party_id)
+			values ('linkedin_chrome', '2027-01-07', now(), now(), 'ok', 0, $1)
+			returning id
+		`,
+			[owner],
+		);
+	const sameDayOwners = [null, partner, otherPartner];
+	const runs = await Promise.all(sameDayOwners.map(insert));
+	assert.equal(
+		new Set(runs.flatMap(({ rows }) => rows.map(({ id }) => id))).size,
+		3,
+	);
+	for (const owner of sameDayOwners)
+		await assert.rejects(insert(owner), { code: "23505" });
+	await assert.rejects(insert(id(999)), { code: "23503" });
+});

@@ -5,9 +5,12 @@ import type { DB } from "../next-database.d.ts";
 import { stampNextSave } from "../next-save.ts";
 import { type MediaSigner, signedMediaUrl } from "../post-media.ts";
 
+import { credentialMap } from "./credential-map.ts";
+
 type BridgeBindings = Partial<MediaSigner> & {
 	DATABASE_WRITER?: { connectionString: string };
 	BLOTATO_API_KEY?: string;
+	BLOTATO_API_KEYS?: string;
 };
 
 const minute = 60_000;
@@ -92,6 +95,7 @@ async function lockPost(tx: Transaction<DB>, id: string) {
 		.selectFrom("post as p")
 		.innerJoin("social_account as a", "a.id", "p.social_account_id")
 		.innerJoin("party as owner", "owner.id", "a.owner_party_id")
+		.leftJoin("app_user as owner_user", "owner_user.id", "owner.id")
 		.select([
 			"p.id",
 			"p.status",
@@ -99,6 +103,7 @@ async function lockPost(tx: Transaction<DB>, id: string) {
 			"a.handle",
 			"a.platform_account_id",
 			"owner.kind as owner_kind",
+			"owner_user.slug as owner_slug",
 		])
 		.select(sql<string>`p.scheduled_at::text`.as("scheduled_at"))
 		.where("p.external_publisher", "=", "blotato")
@@ -359,14 +364,23 @@ async function checkDelivery(
 
 async function bridgePost(
 	tx: Transaction<DB>,
-	send: ReturnType<typeof scheduler>,
 	env: BridgeBindings,
+	keys: Map<string, string> | undefined,
+	fetcher: typeof fetch,
 	id: string,
 	clock: () => Date,
 ) {
 	const post = await lockPost(tx, id);
 	if (!post || (post.status !== "scheduled" && post.status !== "cancelled"))
 		return;
+	const apiKey =
+		keys === undefined
+			? ""
+			: (keys.get(post.owner_slug ?? "") ??
+				keys.get("default") ??
+				env.BLOTATO_API_KEY ??
+				"");
+	const send = scheduler(apiKey, fetcher);
 	const submitted = await tx
 		.selectFrom("post_handoff")
 		.select(["post_id", "text_version", "external_id"])
@@ -453,7 +467,10 @@ export async function runPublisher(
 ) {
 	const connection = env.DATABASE_WRITER?.connectionString;
 	if (!connection) return;
-	const send = scheduler(env.BLOTATO_API_KEY ?? "", fetcher);
+	const keys =
+		env.BLOTATO_API_KEYS === undefined
+			? new Map<string, string>()
+			: credentialMap(env.BLOTATO_API_KEYS);
 	const clock = () => at ?? new Date();
 	const { rows } = await nextTransaction(connection, "job", (tx) =>
 		sql<{ id: string }>`
@@ -479,7 +496,7 @@ export async function runPublisher(
 		await nextTransaction(connection, "save", async (tx) => {
 			await stampNextSave(tx, { job: "publisher" });
 			try {
-				await bridgePost(tx, send, env, id, clock);
+				await bridgePost(tx, env, keys, fetcher, id, clock);
 			} catch (error) {
 				if (!(error instanceof SchedulerError)) throw error;
 				console.warn("Marketing scheduler request failed", {

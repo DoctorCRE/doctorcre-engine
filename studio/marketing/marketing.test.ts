@@ -6,7 +6,7 @@ import { z } from "zod";
 import { intakeClient } from "./intake.ts";
 import { collectLinkedIn, linkedInSnapshot } from "./linkedin.ts";
 import { linkFindings, writingDetector, writingFindings } from "./quality.ts";
-import "./runtime.ts";
+import { runWeeklyPlan } from "./runtime.ts";
 import { draft, slot, weeklyContent } from "./weekly.ts";
 
 const origin = "https://example.invalid";
@@ -637,4 +637,163 @@ test("LinkedIn reads a metric only from its own value field", () => {
 	);
 	assert.equal(page.summary, true);
 	assert.deepEqual(page.values, { reactions: "5", comments: "—" });
+});
+
+test("the LinkedIn collector sends its partner through both intake requests", async () => {
+	await collectLinkedIn(
+		intakeClient(env, async (input, request) => {
+			const url = new URL(String(input));
+			if (url.pathname === "/intake/linkedin-due") {
+				assert.equal(url.searchParams.get("owner"), "fixture+partner");
+				return Response.json({ run_on: "2026-12-03", posts: [] });
+			}
+			assert.equal(url.pathname, "/intake/linkedin-readings");
+			assert.equal(body(request).owner, "fixture+partner");
+			return Response.json({ outcome: "ok", posts_read: 0 });
+		}),
+		{ load: async () => session },
+		() => instant,
+		"fixture+partner",
+	);
+});
+
+test("a weekly roster drafts with isolated knowledge and reports all failed partners", async () => {
+	const knowledge = (n: number, owner?: string) => ({
+		item_id: id(n),
+		title: `Fixture ${n}`,
+		version: 1,
+		notes: null,
+		status: "approved",
+		topic: "marketing_playbook",
+		owner,
+	});
+	const settings = {
+		python: "python",
+		model_directory: "example-model",
+		chromium: "chromium",
+		doc: { provider: "codex", binary: "codex" },
+		external_signals: ["fixture-signals"],
+		visual_critic: ["fixture-critic"],
+	};
+	const configs = {
+		...settings,
+		week: "auto",
+		knowledge: [knowledge(30), knowledge(31, "partner_a")],
+		partners: [
+			{ owner: "partner_a", slots: [planned], knowledge: [knowledge(32)] },
+			{
+				owner: "partner_b",
+				slots: [planned],
+				knowledge: [knowledge(33), knowledge(34, "partner_a")],
+			},
+			{ owner: "partner_c", slots: [planned], knowledge: [knowledge(35)] },
+		],
+	};
+	const weekCalls: string[] = [];
+	const submissions: unknown[] = [];
+	const intake = intakeClient(env, async (input, request) => {
+		const url = new URL(String(input));
+		switch (url.pathname) {
+			case "/intake/marketing-week":
+				weekCalls.push(url.search);
+				return Response.json(brief);
+			case "/intake/marketing-spikes":
+				return Response.json({ spikes: [spike] });
+			case "/intake/posts":
+				submissions.push(body(request));
+				return Response.json(
+					{
+						id: planned.id,
+						status: "drafted",
+						approval_mode: "explicit_required",
+					},
+					{ status: 201 },
+				);
+			default:
+				throw new Error(url.pathname);
+		}
+	});
+	const bySlot = new Map([
+		[id(41), [id(30), id(31), id(32)]],
+		[id(42), [id(30), id(33)]],
+		[id(43), [id(30), id(35)]],
+	]);
+	const roster = {
+		...configs,
+		partners: configs.partners.map((partner, index) => ({
+			...partner,
+			slots: [
+				{ ...planned, id: id(41 + index), format: "text", template: undefined },
+			],
+		})),
+	};
+	const seen: string[] = [];
+	const makeAdapters = (): Parameters<typeof weeklyContent>[2] => ({
+		signals: async () => [],
+		doc: async ({ slot, context }) => {
+			seen.push(slot.id);
+			assert.deepEqual(
+				context.knowledge.map(({ item_id }) => item_id),
+				bySlot.get(slot.id),
+			);
+			if (slot.id !== id(42)) throw new Error("Fixture drafting unavailable");
+			return {
+				...copy,
+				slides: [],
+				caption: { text: "Read the renewal clause.", citations: [] },
+			};
+		},
+		render: async () => ({ files: [], slides: [] }),
+		detect: async () => [],
+		imageDetect: async () => ({ score: 0, threshold: 0.5 }),
+		critic: async () => ({ provider: "fixture", findings: [] }),
+	});
+	await assert.rejects(
+		() =>
+			runWeeklyPlan(
+				intake,
+				roster,
+				new Date("2027-03-15T04:59:00Z"),
+				makeAdapters,
+			),
+		(error: unknown) => {
+			assert.ok(error instanceof AggregateError);
+			assert.match(error.message, /partner_a.*partner_c/);
+			assert.equal(error.errors.length, 2);
+			return true;
+		},
+	);
+	assert.deepEqual(seen.sort(), [id(41), id(42), id(43)]);
+	assert.equal(submissions.length, 1);
+	assert.deepEqual(
+		weekCalls.sort(),
+		["partner_a", "partner_b", "partner_c"].map(
+			(owner) => `?owner=${owner}&week=2027-03-15`,
+		),
+	);
+	weekCalls.length = 0;
+	const single = { ...settings, owner: "partner_a", slots: [], knowledge: [] };
+	await runWeeklyPlan(
+		intake,
+		{ ...single, week: "auto" },
+		new Date("2027-03-15T05:00:00Z"),
+		makeAdapters,
+	);
+	await runWeeklyPlan(
+		intake,
+		{ ...single, week: "auto" },
+		new Date("2027-03-16T05:00:00Z"),
+		makeAdapters,
+	);
+	await runWeeklyPlan(
+		intake,
+		{ ...single, week: "2027-03-29" },
+		instant,
+		makeAdapters,
+	);
+	assert.deepEqual(weekCalls, [
+		"?owner=partner_a&week=2027-03-15",
+		"?owner=partner_a&week=2027-03-22",
+		"?owner=partner_a&week=2027-03-29",
+	]);
 });

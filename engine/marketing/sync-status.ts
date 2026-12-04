@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { sql } from "kysely";
 import { nextPartnerRead } from "../next-connection.ts";
 import { asText, DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
 
@@ -12,15 +13,29 @@ syncStatus.get("/marketing/syncs", async (c) => {
 		(db, userId) =>
 			userId
 				? db
-						.selectFrom("metric_sync")
-						.distinctOn("source")
-						.select(["source", "run_on", "outcome", "posts_read", "error"])
-						.select(({ ref }) => [
-							asText(ref("started_at")).$notNull().as("started_at"),
-							asText(ref("finished_at")).$notNull().as("finished_at"),
+						.selectFrom("metric_sync as m")
+						.leftJoin("party as p", "p.id", "m.owner_party_id")
+						.leftJoin("app_user as u", "u.id", "p.id")
+						.distinctOn(["m.source", "m.owner_party_id"])
+						.select([
+							"m.source",
+							"m.run_on",
+							"m.outcome",
+							"m.posts_read",
+							"m.error",
 						])
-						.orderBy("source")
-						.orderBy("run_on", "desc")
+						.select(({ ref }) => [
+							asText(ref("m.started_at")).$notNull().as("started_at"),
+							asText(ref("m.finished_at")).$notNull().as("finished_at"),
+							sql<{ id: string; slug: string; name: string } | null>`
+								case when u.id is not null
+									then jsonb_build_object('id', u.id, 'slug', u.slug, 'name', p.name)
+								end
+							`.as("owner"),
+						])
+						.orderBy("m.source")
+						.orderBy("m.owner_party_id")
+						.orderBy("m.run_on", "desc")
 						.execute()
 				: Promise.resolve(undefined),
 	);

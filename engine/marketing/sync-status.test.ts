@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
+import { z } from "zod";
 import type { DatabaseEnv } from "../reader.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
@@ -8,6 +9,17 @@ import app, { partnerApi } from "../worker.ts";
 const { db, setup, cleanup, connectionString } = copyTest();
 const bindings = { DATABASE: { connectionString } };
 const path = "/api/engine/marketing/syncs";
+const statusShape = z.object({
+	syncs: z.array(
+		z.looseObject({
+			source: z.string(),
+			run_on: z.iso.date(),
+			owner: z
+				.object({ id: z.uuid(), slug: z.string(), name: z.string() })
+				.nullable(),
+		}),
+	),
+});
 const authenticated = new Hono<DatabaseEnv>();
 authenticated.use("*", async (c, next) => {
 	c.set("partner", { slug: "partner_a", display: "Example Partner" });
@@ -33,6 +45,18 @@ before(async () => {
 			('meta_insights', '2027-01-01', '2027-01-01T12:00Z', '2027-01-01T12:01Z', 'failed', 0, 'graph_http_503'),
 			('linkedin_chrome', '2027-01-03', '2027-01-03T12:30Z', '2027-01-03T12:31Z', 'needs_sign_in', 0, null);
 	`);
+	await db.query("reset role");
+	await db.query(await readSchema("add-metric-sync-owner.sql"));
+	await db.query(`
+		insert into party (id, kind, name) values
+			('00000000-0000-4000-8000-000000000002', 'person', 'Example Second Partner');
+		insert into app_user (id, slug) values
+			('00000000-0000-4000-8000-000000000002', 'partner_b');
+		insert into metric_sync (source, owner_party_id, run_on, started_at, finished_at, outcome, posts_read)
+		select 'linkedin_chrome', u.id, d::date, d::date, d::date, 'ok', 1
+		from app_user u cross join (values ('2027-01-04'), ('2027-01-05')) dates(d);
+	`);
+	await db.query("set role engine");
 });
 after(cleanup);
 
@@ -40,8 +64,10 @@ test("the partner read orders latest syncs by source and includes failed or sign
 	assert.equal((await app.request(path, {}, bindings)).status, 401);
 	const response = await authenticated.request(path, {}, bindings);
 	assert.equal(response.status, 200);
-	assert.deepEqual(await response.json(), {
-		syncs: [
+	const { syncs } = statusShape.parse(await response.json());
+	assert.deepEqual(
+		syncs.filter(({ owner }) => owner === null),
+		[
 			{
 				source: "linkedin_chrome",
 				run_on: "2027-01-03",
@@ -50,6 +76,7 @@ test("the partner read orders latest syncs by source and includes failed or sign
 				outcome: "needs_sign_in",
 				posts_read: 0,
 				error: null,
+				owner: null,
 			},
 			{
 				source: "meta_insights",
@@ -59,9 +86,10 @@ test("the partner read orders latest syncs by source and includes failed or sign
 				outcome: "partial",
 				posts_read: 2,
 				error: null,
+				owner: null,
 			},
 		],
-	});
+	);
 });
 
 test("the migration refuses an unknown outcome and duplicate source/date", async () => {
@@ -77,6 +105,37 @@ test("the migration refuses an unknown outcome and duplicate source/date", async
 		constraint: "metric_sync_outcome_check",
 	});
 	await assert.rejects(insert("2027-01-03", "ok"), {
-		constraint: "metric_sync_pkey",
+		code: "23505",
 	});
+});
+
+test("sync status returns the latest run and name for each partner", async () => {
+	const response = await authenticated.request(path, {}, bindings);
+	assert.equal(response.status, 200);
+	const { syncs } = statusShape.parse(await response.json());
+	assert.deepEqual(
+		syncs.map(({ source, owner, run_on }) => [source, owner, run_on]),
+		[
+			[
+				"linkedin_chrome",
+				{
+					id: "00000000-0000-4000-8000-000000000001",
+					slug: "partner_a",
+					name: "Example Partner",
+				},
+				"2027-01-05",
+			],
+			[
+				"linkedin_chrome",
+				{
+					id: "00000000-0000-4000-8000-000000000002",
+					slug: "partner_b",
+					name: "Example Second Partner",
+				},
+				"2027-01-05",
+			],
+			["linkedin_chrome", null, "2027-01-03"],
+			["meta_insights", null, "2027-01-03"],
+		],
+	);
 });

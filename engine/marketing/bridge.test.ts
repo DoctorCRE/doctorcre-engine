@@ -384,3 +384,65 @@ test("an accepted post survives a failed schedule lookup and can still be cancel
 		],
 	);
 });
+
+test("the bridge uses each partner's workspace for scheduling and delivery", async (t) => {
+	const first = await post("workspace-a");
+	const second = await post("workspace-b");
+	const fallback = await post("workspace-c");
+	const posts = [first, second, fallback];
+	const ownersByKey = new Map([
+		["fixture-a", first.handle],
+		["fixture-b", second.handle],
+		["fixture-default", fallback.handle],
+	]);
+	const requests: string[] = [];
+	const fetcher: typeof fetch = async (input, init) => {
+		assert.ok(input instanceof URL);
+		const key = new Headers(init?.headers).get("blotato-api-key");
+		const owner = key && ownersByKey.get(key);
+		assert.ok(owner);
+		requests.push(`${owner} ${input.pathname}`);
+		if (input.pathname.endsWith("/accounts"))
+			return Response.json({ items: [{ id: owner, username: owner }] });
+		if (input.pathname === "/v2/posts") {
+			assert.equal(JSON.parse(String(init?.body)).post.accountId, owner);
+			return Response.json({ postSubmissionId: owner });
+		}
+		assert.equal(input.pathname, `/v2/posts/${owner}`);
+		return Response.json({ status: "published", platform_post_id: owner });
+	};
+	const before = new Date(first.time - 120 * 60_000);
+	const warning = t.mock.method(console, "warn", () => {});
+	await runPublisher({ ...bindings, BLOTATO_API_KEYS: "{" }, before, fetcher);
+	assert.equal(requests.length, 0);
+	assert.equal(
+		warning.mock.calls.filter(
+			({ arguments: [, details] }) =>
+				details.error === "blotato_key_unavailable",
+		).length,
+		posts.length,
+	);
+	const env = {
+		...bindings,
+		BLOTATO_API_KEYS: JSON.stringify({
+			[first.handle]: "fixture-a",
+			[second.handle]: "fixture-b",
+			default: "fixture-default",
+		}),
+	};
+	await runPublisher(env, before, fetcher);
+	await runPublisher(env, new Date(fallback.time + 16 * 60_000), fetcher);
+	for (const { id, handle } of posts) {
+		assert.ok(requests.includes(`${handle} /v2/users/me/accounts`));
+		assert.ok(requests.includes(`${handle} /v2/posts/${handle}`));
+		assert.deepEqual(
+			(
+				await db.query(
+					"select status, platform_post_id from post where id = $1",
+					[id],
+				)
+			).rows,
+			[{ status: "published", platform_post_id: handle }],
+		);
+	}
+});

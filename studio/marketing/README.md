@@ -6,13 +6,13 @@ Run both jobs under the partner’s macOS login. Install the Engine’s Node dep
 
 Use a normal window in the partner’s signed-in Chrome. In that Chrome, enable **View → Developer → Allow JavaScript from Apple Events** and grant Chrome Automation to the job’s launcher. The collector opens one temporary tab in that window and reads the English-language feed and analytics pages there.
 
-Replace the path placeholders in the [LinkedIn LaunchAgent](launchd/com.doctorcre.marketing-linkedin.plist) before installing it into the partner’s GUI launchd domain. macOS must use the America/Chicago system time zone for the 06:30 schedule. The job derives the Engine run date in America/Chicago, including across daylight saving changes.
+Replace the path placeholders in the [LinkedIn LaunchAgent](launchd/com.doctorcre.marketing-linkedin.plist) before installing it into the partner’s GUI launchd domain. macOS must use the America/Chicago system time zone for the 06:30 schedule. The job derives the Engine run date in America/Chicago, including across daylight saving changes. Run `runtime.ts linkedin <owner>` in that partner’s Chrome session, or add the slug after `linkedin` in the LaunchAgent arguments. Omitting the slug keeps the original collector behavior across all due LinkedIn posts.
 
 ## Weekly drafts
 
 Install Python Playwright for local Chromium rendering and PyTorch, Transformers, SentencePiece, and safetensors for the local Desklib model. Point the plan at the Python interpreter, Chromium executable, and an already downloaded model snapshot. The model process loads its tokenizer and weights from that directory in offline mode. [Desklib model card](https://huggingface.co/desklib/ai-text-detector-v1.01) · [Playwright for Python](https://playwright.dev/python/docs/intro)
 
-Give the [weekly LaunchAgent](launchd/com.doctorcre.marketing-weekly.plist) the current private weekly plan. The plan supplies the partner slug, Monday date, approved owner-scoped knowledge, and planned slots. Each slot names the social account, publication time, post format, and Campaign Book template when it uses one. Use the same post ID if the operator needs to re-run a planned slot. The Engine refuses a second post with that ID. The LaunchAgent template runs Mondays at 07:00 in the system time zone.
+Give the [weekly LaunchAgent](launchd/com.doctorcre.marketing-weekly.plist) the current private weekly plan. Use an explicit Monday date for `week`, or set it to `"auto"` for the upcoming Monday in America/Chicago, including today if it is Monday. A single-partner plan puts `owner`, `slots`, and `knowledge` at the top level. A roster keeps `week` and runtime settings at the top level and supplies one `{ owner, slots, knowledge }` entry per partner in `partners`. Top-level `knowledge` is optional in a roster. Each run receives the shared entries and its own knowledge. The job waits for every partner and reports any failures together. Each slot names the social account, publication time, post format, and Campaign Book template when it uses one. Use the same post ID if the operator needs to re-run a planned slot. The Engine refuses a second post with that ID. The LaunchAgent template runs Mondays at 07:00 in the system time zone.
 
 Choose the partner’s installed Doc Link driver in `doc.provider` and `doc.binary`. Supply the slot plan and the following local commands in the [runtime configuration](runtime.ts) as arrays containing an executable followed by any arguments. Each command reads one JSON value from standard input and writes one JSON value to standard output.
 
@@ -22,3 +22,7 @@ Choose the partner’s installed Doc Link driver in `doc.provider` and `doc.bina
 For HTML templates, mark slide panels with `data-marketing-slide` and copy fields with `data-marketing-copy`. Existing Campaign Book templates can also use the `main` panel, its direct `section` children, and their headings and paragraphs. Put one draft copy field per line.
 
 The weekly runtime uses external signals during drafting. Saving them as draft knowledge revisions requires an Engine intake contract. The integrated Engine currently provides the offline marketing knowledge loader for that write. [Marketing drawing](../../docs/marketing-engine/flows.md#mk-4-zero-chore-fuel-is-gathered) · [Offline loader](../../scripts/load-marketing-knowledge.ts)
+
+## Publisher and Meta credentials
+
+The Engine accepts `BLOTATO_API_KEYS` as a JSON object keyed by partner slug and `META_INSIGHTS_TOKENS` as a JSON object keyed by platform account ID or partner slug. Meta checks the account ID first. Both bindings accept a `default` entry and fall back to the existing `BLOTATO_API_KEY` or `META_INSIGHTS_TOKEN` when a valid map has no matching entry.
