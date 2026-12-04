@@ -1,128 +1,121 @@
 # Current behavior at the pinned base
 
-The source pin is `ff2a593d39182ce0bcfa1b6e9cafa4935dc3dff9` on `origin/main`. The projection below checks committed code only. It cannot attest to deployed Workers, production rows, Outlook archives or R2 objects. The private December 4 audit supplied the production coverage findings. Its counts and identifiers stay in the private plans repository.
+The source pin is `af2290ab15e3dc30acda5e54b1eabacdacb3e5c5` on `origin/main`, the merge of Wave 1 ([#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138)), which is live on production. The projection below checks committed code only. It cannot attest to deployed Workers, production rows, Outlook archives or R2 objects. The private December 4 audit supplied the production coverage findings. Its counts and identifiers stay in the private plans repository.
 
-## Keep-or-drop reconciliation
+## Keep-or-drop reconciliation for Wave 2
 
-| Unit                                                                               | Starting behavior and evidence at the pin                                                                                                                                                                       | Recommended disposition                                                                                                                                            |
-| ---------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Board state expressions (`engine/deals/shared.ts`)                                 | `boardPhase`, `isLostDeal`, `boardOutcome`, `boardClosedOn` and `openBoardDeal` are SQL fragments each reader joins on its own. The imported overlay wins when its phase instant equals the latest native move. | **Keep** the meaning row for row. **Move** it into the `deal_state` view (DC-1) and point every reader at the view. Delete the fragments once no reader uses them. |
-| Seed test (`seededWithoutMove` in `engine/deals/plan-read.ts`)                     | Treats an `old_system` phase row whose two clocks match and that has no earlier row as having no known entry day.                                                                                               | **Keep** as the `seeded_unknown` basis in DC-1. Delete the inline copy after the view owns it.                                                                     |
-| Four automatic proofs (`evidenceOf` in `engine/deals/checklist.ts`)                | Only executed lease, expiration, invoiced date and all-received installments can finish a step.                                                                                                                 | **Drop.** Replace with the DC-2 read and the DC-3 rule table, which keep those four rules and add the other Wave 1 sources.                                        |
-| Proof overriding a skip (`settle` in `engine/deals/checklist.ts`)                  | `const complete = evidence && ...` is spread over the item, so automatic proof replaces a partner skip.                                                                                                         | **Drop.** DC-4 puts an explicit skip first.                                                                                                                        |
-| Empty request list (`requests: []` in `planChecklist`)                             | The next-schema Plan never passes document requests.                                                                                                                                                            | **Keep** empty in Wave 1. Portal request receipts become a DC-2 source in Wave 2.                                                                                  |
-| Partner checks (`deal_todo_progress`, `playbook_completion`, `complete_deal_todo`) | A direct check writes progress and the journal in one transaction. Reopen updates progress. Some evidence-mode progress rows were written outside this door.                                                    | **Keep** unchanged. DC-4 reads them. Rows saved outside the door show as legacy attestations. No journal rows are invented.                                        |
-| Workflow plan JSON (`workflow_plan_for_deal`)                                      | Step objects omit `track`, so Plan serializes `alongside` steps into the main chain.                                                                                                                            | **Change.** Add `track` and `forecast_kind` (DC-2).                                                                                                                |
-| Timing lookup (`lengths: typicalLengthsOf(kind)`)                                  | Reads lengths by the nullable `deal.kind`. A Lease workflow selected from a legacy reason finds no lengths and shows `kind_not_recorded`.                                                                       | **Change** to `forecast_kind` (DC-2, DC-6).                                                                                                                        |
-| Forecast loop (`planOf` in `engine/deals/plan.ts`)                                 | One serial cursor through every unskipped row. Two named rows are off-chain. The first untimed row nulls the cursor, and a target date counts only where a length exists.                                       | **Change** to DC-7 with a pure `forecastChain` that `planOf` calls. Keep display states and the off-chain rows.                                                    |
-| Late-work rule (`sat > 2 * typical_days`)                                          | Uses the same chain. Ages a seed-only phase from its import day.                                                                                                                                                | **Keep** the two-times threshold. **Change** its inputs per DC-8.                                                                                                  |
-| Commission sum check (`commission_adds_up`)                                        | `sum(amount) > coalesce(min(gross), 0)` refuses every positive installment while the gross is unknown.                                                                                                          | **Change** to check only a known gross (DC-9).                                                                                                                     |
-| Ladder rule (`commission_ladder_holds`)                                            | A saved gross needs the owner's ladder.                                                                                                                                                                         | **Keep.** It never blocks an installment with an unknown gross.                                                                                                    |
-| Allocation view (`commission_split`)                                               | Inner join to the owner's ladder, so no ladder gives no rows.                                                                                                                                                   | **Keep.** No rows reads as "split pending" (DC-11).                                                                                                                |
-| Invoiced view (`deal_invoiced`)                                                    | Earliest of installment dates and imported markers. Feeds the board, the open-name reservation and invoice matching.                                                                                            | **Keep** the name and columns as a compatibility view over `deal_invoice` (DC-10).                                                                                 |
-| Imported invoice markers (`imported_deal_invoiced`)                                | Date-only markers with no amount or installment.                                                                                                                                                                | **Keep** as import source. Copy each into `deal_invoice` with its provenance (DC-10).                                                                              |
-| Earliest-date veto (`invoice_email_target`)                                        | Refuses any invoice mail whose date differs from the deal's first invoice date, which blocks a second installment.                                                                                              | **Drop** the veto. Match at installment grain (DC-10).                                                                                                             |
-| Invoice capture, held review and mark-paid doors                                   | `/invoice-emails`, `/deals/:deal/held-invoices/:invoice/apply` and `/invoices/mark-paid` exist with guarded versions.                                                                                           | **Keep** unchanged. Wave 2 adds the Studio sender (DC-20).                                                                                                         |
-| Installment creation                                                               | No partner door creates a commission header or installment. Copies and tests insert them directly.                                                                                                              | **Add** the DC-9 partner door.                                                                                                                                     |
-| Attachment door (`/jobs/attachments`, `/jobs/files/:sha256`)                       | Verifies R2 metadata, deduplicates by hash and links a stored email. Studio uploads only from one folder for one open deal.                                                                                     | **Keep.** Wave 2 adds accepted-link replay (DC-14).                                                                                                                |
-| Lease records and `propose_critical_dates()`                                       | Versioned lease tables exist. The generator proposes lease end, rent start, option notices and offer expiry, with no normal intake caller and no commencement.                                                  | **Keep.** Wave 2 adds the save path and commencement (DC-16, DC-17).                                                                                               |
-| Calendar agenda                                                                    | A rolling per-mailbox snapshot replaced on each upload.                                                                                                                                                         | **Keep** the snapshot. Wave 2 adds durable occurrences (DC-18).                                                                                                    |
-| Hydration script (`scripts/deal-data-hydration.ts`)                                | Repeatable-read preview, per-deal locks and resume, scoped to open deals by `countsAsOpenDeal`.                                                                                                                 | **Keep.** Wave 3 widens it to every `deal_state` cohort (DC-21).                                                                                                   |
+| Unit                                                                                                     | Starting behavior and evidence at the pin                                                                                                                                                      | Recommended disposition                                                                                                                   |
+| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Wave 1 shared reads (`deal_state`, `deal_step_evidence`, `settleSteps`, `forecastChain`, `deal_invoice`) | Shipped and live. Every screen, Doc and Ontology read one deal state and one set of step proof.                                                                                                | **Keep** unchanged. DC-19 adds one source to the evidence read and one rule to the rule table.                                            |
+| Message identity (`email.message_id` unique, `email_mailbox (activity_id, user_id)`)                     | One email row per message. Each mailbox that holds it adds its own `email_mailbox` row. A repeat changes nothing.                                                                              | **Keep** as the DC-12 mail identity.                                                                                                      |
+| Conversation inheritance (`knownMailDestination` in `engine/activity/filing-evidence.ts`)                | Links new mail to the one deal its `conversation_id` is filed to, across every mailbox, with no time window or participant check, and only for deals not closed or dead.                       | **Drop.** Replace with DC-13 step 4: same mailbox, 180 days, no new outside address.                                                      |
+| Open-deal-only comparison (`not in ('closed', 'dead')`)                                                  | Closed and lost deals are invisible to linking, so one open deal can hide a conflicting ended deal of the same client.                                                                         | **Drop.** DC-13 compares every `deal_state` cohort.                                                                                       |
+| First-delivery vendor link (`sender_vendors` in `knownMailDestination`)                                  | A first delivery from one known vendor links that vendor party.                                                                                                                                | **Keep.** It links a vendor, not a deal.                                                                                                  |
+| Remembered partner decisions (`partnerUnlinked`, dismissed `file_to_deal`)                               | A partner unlink or dismissal blocks relinking the same deal.                                                                                                                                  | **Keep** as DC-13 step 3, widened to block both inferred rungs for that message.                                                          |
+| Filing judgment saves (`saveFilingJudgment` in `engine/activity/filing-judgment.ts`)                     | When the partners' Doc filing preference does not ask, a model judgment with quoted facts saves the deal link itself (`linkActivity`), and `EMAIL_FILING_JUDGMENT` is on in `wrangler.jsonc`.  | **Change** per ruling Q4: a judged deal becomes a `file_to_deal` proposal for partner review. Verified vendor filing stays.               |
+| Model router proposals (`studio/mail/router.py`)                                                         | The local model proposes `file_to_deal` through `/jobs/proposals`. It never links.                                                                                                             | **Keep.**                                                                                                                                 |
+| Job link door (`POST /jobs/activities/:activity_id/about`)                                               | A job can add a deal link beside a partner's reviewed link to another deal.                                                                                                                    | **Change.** Refuse with `409 link_conflict` (DC-13).                                                                                      |
+| Attachment filing door (`POST /jobs/attachments`)                                                        | Requires the caller to name `deal_id`. Finds the message by `message_id` in any mailbox.                                                                                                       | **Change.** Without `deal_id`, file to the one accepted link or wait. Resolve the message through the acting mailbox only (DC-12, DC-14). |
+| Studio folder rule (`linked_deal` in `studio/mail/intake.py`)                                            | Uploads attachments only from one `Active Deals` folder whose name matches one open deal of one client.                                                                                        | **Drop.** Studio posts by message and keeps waiting items (DC-14).                                                                        |
+| Verified upload and hash dedupe (`PUT /jobs/files/:sha256`, `document_deal_hash`)                        | Bytes are checked and stored content-addressed. One document per deal and SHA-256.                                                                                                             | **Keep.**                                                                                                                                 |
+| Document text (`document_extraction`)                                                                    | Filled only by the old-system copy (`schema/copy-deal-file-text.sql`). No live reader exists. The unique key already caches by method, version and model.                                      | **Keep** the table and key. **Add** the DC-15 job door and Studio reader.                                                                 |
+| Lease records (`lease`, `lease_version`, `lease_suite`, `lease_option`)                                  | Versioned tables and constraints exist. No live door saves them. Copies and tests insert directly.                                                                                             | **Keep.** **Add** the DC-16 partner save.                                                                                                 |
+| Date proposals (`propose_critical_dates`)                                                                | Proposes lease end, rent start, option notices and LOI expiry. `lease_commencement` is an allowed kind with no generator and no normal caller.                                                 | **Change** to propose commencement and call it from DC-16 (DC-17).                                                                        |
+| Rolling agenda (`calendar_agenda`, `PUT /jobs/calendar/agenda`)                                          | One snapshot per mailbox, replaced on each upload. Studio hides cancelled meetings.                                                                                                            | **Keep** the snapshot and its display. **Add** durable occurrences beside it (DC-18).                                                     |
+| Attendance (`activity.calendar_review_key`, unique per user and key)                                     | A partner confirms a meeting once through the calendar review.                                                                                                                                 | **Keep.** It is the only attendance record.                                                                                               |
+| Call capture (`call_capture_*` in `schema/add-call-capture-sessions.sql`)                                | Scoped sessions, per-deal rosters and a report that files one call activity to its deals. The tables live only in that migration, not in `schema/next.sql`. No consent or purpose is recorded. | **Keep.** **Add** `consent`, `purposes` and the `call_purpose` table in `schema/next.sql`, keyed by the call activity (DC-19).            |
+| Invoice capture door (`POST /jobs/invoice-emails`) and nightly dispatch                                  | The door exists for `mail_capture`, and the dispatch matches at installment grain since Wave 1. Nothing posts to the door.                                                                     | **Keep** both. **Add** the senders read and the Studio sender (DC-20).                                                                    |
+| Hydration script (`scripts/deal-data-hydration.ts`)                                                      | Repeatable-read preview, scoped to open deals.                                                                                                                                                 | **Keep** for Wave 3.                                                                                                                      |
 
 ## Mounted routes and entry points at the pin
 
-| Entry point                                                                                             | Baseline behavior                                                                                                  |
-| ------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| `GET /deals`, `GET /deals/:deal` (`engine/deals/routes.ts`)                                             | Board and deal detail, including the Plan timeline from `planForRead` and `boardTimeline`.                         |
-| `POST /deals/:deal/workflow/todos/:todo/skip`, check and reopen (`engine/knowledge/workflow-routes.ts`) | Direct partner skip, check and reopen through `write_deal_todo_skip`, `complete_deal_todo` and `reopen_deal_todo`. |
-| `POST /deals/:deal/plan-dates` (`engine/deals/plan-dates.ts`)                                           | Partner confirmed working dates.                                                                                   |
-| `POST /jobs/deals/workflow-suggestions` (`engine/deals/workflow-suggestions.ts`)                        | Deterministic next-task proposals from the checklist.                                                              |
-| `GET /invoices`, `POST /invoices/mark-paid`                                                             | Invoice tracker and guarded receipt save.                                                                          |
-| `POST /jobs/invoice-emails`, `GET /jobs/invoice-emails`                                                 | Invoice mail capture and the nightly dispatch read.                                                                |
-| `GET /deals/:deal/held-invoices`, `POST /deals/:deal/held-invoices/:invoice/apply`                      | Partner review of held invoice evidence.                                                                           |
-| `POST /jobs/activities`, `POST /jobs/activities/:activity_id/about`                                     | Mail and activity capture with mailbox bindings.                                                                   |
-| `PUT /jobs/files/:sha256`, `POST /jobs/attachments`                                                     | Verified attachment upload and filing.                                                                             |
-| `PUT /jobs/calendar/agenda`                                                                             | Rolling agenda snapshot.                                                                                           |
-| `POST /call-captures/:source/report`                                                                    | Scoped call filing.                                                                                                |
-| `studio/nightly/dispatch.py` `invoices`                                                                 | Applies eligible captured invoice evidence.                                                                        |
-| `POST /deals/:deal/commission-installments`                                                             | Not mounted. Added by DC-9.                                                                                        |
+| Entry point                                                                                  | Baseline behavior                                                         |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `POST /jobs/activities`, `POST /jobs/activities/:activity_id/about`                          | Mail and activity capture with mailbox rows and conversation inheritance. |
+| `PUT /jobs/files/:sha256`, `POST /jobs/attachments`                                          | Verified upload, then filing to a named deal.                             |
+| `GET /deals/:deal/documents/:document/text` (`read-deal-document-text`)                      | Partner read of stored document text.                                     |
+| `PUT /jobs/calendar/agenda`, `GET /calendar/agenda`, `POST /calendar/reviews/:key/dismissal` | Rolling snapshot, its read and review dismissal.                          |
+| `POST /jobs/call-captures/:source`, `/candidates`, `/report`                                 | Scoped call capture and filing.                                           |
+| `POST /jobs/invoice-emails`, `GET /jobs/invoice-emails`                                      | Invoice mail capture and the nightly dispatch read.                       |
+| `studio/mail/intake.py` `capture`                                                            | Mail, folder-gated attachments and the agenda upload.                     |
+| `studio/nightly/dispatch.py` `invoices`                                                      | Applies eligible captured invoice evidence.                               |
+| `POST /jobs/deals/:deal/documents/:document/extractions`                                     | Not mounted. Added by DC-15.                                              |
+| `GET /deals/:deal/documents/:document/lease-candidate`, `POST /deals/:deal/leases`           | Not mounted. Added by DC-15 and DC-16.                                    |
+| `GET /jobs/invoice-emails/senders`                                                           | Not mounted. Added by DC-20.                                              |
 
 ## Executable source inventory
 
 Each row is `id|repo|expected|path|extended regex`. Run the Bash block from the repository root. The verifier reads this drawing and the pinned Git objects. It never queries a database.
 
 ```text
-STATE-BOARD-PHASE|engine|present|engine/deals/shared.ts|export const boardPhase = sql
-STATE-BOARD-LOST|engine|present|engine/deals/shared.ts|export const isLostDeal =
-STATE-OPEN-TEST|engine|present|engine/deals/shared.ts|export const openBoardDeal =
-STATE-VIEW|engine|absent|schema/next.sql|create view deal_state
-STATE-SEED-TEST|engine|present|engine/deals/plan-read.ts|export const seededWithoutMove
-STATE-BOARD-TIMELINE|engine|present|engine/deals/next-board.ts|boardTimeline
-STATE-DETAIL-PLAN|engine|present|engine/deals/next-detail.ts|planForRead
-STATE-ATTENTION-PLAN|engine|present|engine/deals/attention-alerts.ts|planForRead|planFactsOf
-EVID-FOUR-RULES|engine|present|engine/deals/checklist.ts|function evidenceOf\(\{ deal, lease, commissions \}: Facts\)
-EVID-PROOF-OVER-SKIP|engine|present|engine/deals/checklist.ts|const complete = evidence && \{ status: "complete" as const, \.\.\.evidence \}
-EVID-NO-REQUESTS|engine|present|engine/deals/plan-read.ts|requests: \[\],
-EVID-PLAN-FACTS|engine|present|engine/deals/plan-read.ts|export const planFactsOf =
-EVID-BATCH-READ|engine|absent|engine/deals/plan-read.ts|step_evidence|stepEvidence|settleSteps
-EVID-SUGGESTIONS|engine|present|engine/deals/workflow-suggestion-read.ts|planChecklist
-EVID-PROGRESS|engine|present|schema/next.sql|create table deal_todo_progress \(
-EVID-JOURNAL|engine|present|schema/next.sql|create table playbook_completion \(
-EVID-CHECK-DOOR|engine|present|schema/next.sql|create function complete_deal_todo\(wanted_deal uuid
-EVID-COMPLETION-MODES|engine|present|schema/next.sql|completion_mode in \('evidence', 'partner_checked', 'timing_only'\)
-EVID-TODO-ROUTE|engine|present|engine/knowledge/workflow-routes.ts|const todoPath = "/deals/:deal/workflow/todos/:todo"
-EVID-ONTOLOGY-PATHS|engine|present|engine/ontology/connections.ts|open_next_steps|next_step
-FC-PLAN-JSON|engine|present|schema/next.sql|'completion_mode', todo\.completion_mode,
-FC-TRACK-COLUMN|engine|present|schema/next.sql|add column track text not null default 'main'
-FC-TRACK-IN-PLAN|engine|absent|schema/next.sql|'track', s\.track
-FC-PROFILE-IN-PLAN|engine|absent|schema/next.sql|'forecast_kind'
-FC-LENGTHS-BY-KIND|engine|present|engine/deals/plan-read.ts|lengths: typicalLengthsOf\(kind\)
-FC-KIND-GAP|engine|present|engine/deals/plan.ts|if \(kind === null\) gap = \{ reason: "kind_not_recorded" \}
-FC-OFF-CHAIN|engine|present|engine/deals/plan.ts|const OFF_CHAIN = new Set\(\["move_in", "check_in_90_day"\]\)
-FC-CURSOR-NULL|engine|present|engine/deals/plan.ts|reason: "missing_todo_length"
-FC-STALE-RULE|engine|present|engine/deals/plan.ts|sat > 2 \* typical_days
-FC-CHAIN-EXPORT|engine|absent|engine/deals/plan.ts|export function forecastChain
-FC-TARGETS|engine|present|engine/deals/plan-read.ts|from deal_plan_date
-FC-TARGET-DOOR|engine|present|engine/deals/plan-dates.ts|"/deals/:deal/plan-dates"
-FC-LENGTH-SEED|engine|present|schema/seed-typical-lengths.sql|'lease'
-MONEY-GROSS-VETO|engine|present|schema/next.sql|sum\(p\.amount\) > coalesce\(min\(m\.gross\), 0\)
-MONEY-LADDER-RULE|engine|present|schema/next.sql|constraint = 'commission_split_names_both_users'
-MONEY-SPLIT-VIEW|engine|present|schema/next.sql|create view commission_split as
-MONEY-INVOICED-VIEW|engine|present|schema/next.sql|create view deal_invoiced as
-MONEY-IMPORTED|engine|present|schema/next.sql|create table imported_deal_invoiced \(
-MONEY-EARLIEST-VETO|engine|present|schema/next.sql|di\.invoiced_on <> evidence\.email_date
-MONEY-OCCURRENCE|engine|absent|schema/next.sql|create table deal_invoice \(
-MONEY-RECEIVED-RULE|engine|present|engine/deals/checklist.ts|commissions\.every\(\(c\) => c\.status === "received"\)
-MONEY-INSTALLMENT-DOOR|engine|absent|engine/invoice-payment.ts|commission-installments
-MONEY-PAID-DOOR|engine|present|engine/invoice-payment.ts|"/invoices/mark-paid"
-MONEY-CAPTURE-DOOR|engine|present|engine/invoice-evidence.ts|\.post\("/invoice-emails"
-MONEY-HELD-DOOR|engine|present|engine/invoice-application.ts|/deals/:deal/held-invoices/:invoice/apply
-MONEY-INVOICE-READ|engine|present|engine/deals/invoice.ts|export function invoiceOf
-LIVE-ACTIVITY-DOOR|engine|present|engine/activity/next-record.ts|\.post\("/activities"
-LIVE-ATTACH-DOOR|engine|present|engine/attachments.ts|export const attachments = new Hono
-LIVE-ATTACH-FILES|engine|present|engine/attachments.ts|attachmentFiles\.put\("/files/:sha256"
-LIVE-ATTACH-REPLAY|engine|absent|engine/attachments.ts|replay
-LIVE-EMAIL-DOCUMENT|engine|present|schema/next.sql|create table email_document \(
-LIVE-MAILBOX|engine|present|schema/next.sql|create table email_mailbox
-LIVE-LEASE-VERSION|engine|present|schema/next.sql|create table lease_version \(
-LIVE-EXTRACTION|engine|present|schema/next.sql|create table document_extraction
-LIVE-PROPOSE-DATES|engine|present|schema/next.sql|create function propose_critical_dates\(wanted uuid\)
-LIVE-COMMENCEMENT|engine|absent|schema/next.sql|'lease_commencement', l\.commencement_on
-LIVE-AGENDA-DOOR|engine|present|engine/calendar/next-agenda.ts|nextAgenda\.put\("/calendar/agenda"
-LIVE-OCCURRENCE|engine|absent|schema/next.sql|create table calendar_occurrence
-LIVE-CALL-REPORT|engine|present|engine/deals/call-capture.ts|\.post\("/call-captures/:source/report"
-LIVE-NIGHTLY-INVOICES|engine|present|studio/nightly/dispatch.py|def invoices\(engine
-LIVE-INTAKE-INVOICES|engine|absent|studio/mail/intake.py|invoice-emails|invoice_email
-BACKFILL-OPEN-ONLY|engine|present|scripts/deal-data-hydration.ts|\.where\(countsAsOpenDeal\)
-BACKFILL-REPEATABLE|engine|present|scripts/deal-data-hydration.ts|setIsolationLevel\("repeatable read"\)
-BACKFILL-PORTFOLIO|engine|absent|scripts/deal-data-hydration.ts|portfolio
+SHIPPED-STATE-VIEW|engine|present|schema/next.sql|create view deal_state
+SHIPPED-EVIDENCE-READ|engine|present|schema/next.sql|create function deal_step_evidence\(wanted_deal uuid\)
+SHIPPED-SETTLE|engine|present|engine/deals/step-evidence.ts|export function settleSteps
+SHIPPED-FORECAST|engine|present|engine/deals/plan.ts|export function forecastChain
+SHIPPED-INVOICE-OCCURRENCE|engine|present|schema/next.sql|create table deal_invoice \(
+SHIPPED-INSTALLMENT-DOOR|engine|present|engine/invoice-payment.ts|/deals/:deal/commission-installments
+SHIPPED-NO-DATE-VETO|engine|absent|schema/next.sql|di\.invoiced_on <> evidence\.email_date
+ID-MESSAGE-KEY|engine|present|schema/next.sql|message_id text unique check \(message_id = btrim\(message_id\)\)
+ID-MAILBOX-TABLE|engine|present|schema/next.sql|create table email_mailbox \(
+ID-CAPTURE-DOOR|engine|present|engine/activity/next-record.ts|\.post\("/activities", async
+ID-MAILBOX-ROW|engine|present|engine/activity/next-record.ts|insert into email_mailbox \(activity_id, user_id\)
+ID-MESSAGE-LOCK|engine|present|engine/activity/next-record.ts|export async function lockEmail
+LINK-KNOWN-DESTINATION|engine|present|engine/activity/filing-evidence.ts|export async function knownMailDestination
+LINK-THREAD-ANY-MAILBOX|engine|present|engine/activity/filing-evidence.ts|where email\.conversation_id = \$\{conversation_id\}
+LINK-OPEN-DEALS-ONLY|engine|present|engine/activity/filing-evidence.ts|not in \('closed', 'dead'\)
+LINK-FIRST-DELIVERY-VENDOR|engine|present|engine/activity/filing-evidence.ts|sender_vendors as \(
+LINK-UNLINK-MEMORY|engine|present|engine/activity/filing-evidence.ts|function partnerUnlinked\(
+LINK-DISMISS-MEMORY|engine|present|engine/activity/filing-evidence.ts|p\.kind = 'file_to_deal' and p\.status = 'dismissed'
+LINK-ABOUT-DOOR|engine|present|engine/activity/next-record.ts|\.post\("/activities/:activity_id/about"
+LINK-LADDER|engine|absent|engine/activity/next-record.ts|linkLadder|link_conflict
+LINK-MODEL-PROPOSES|engine|present|studio/mail/router.py|endpoint = "/jobs/proposals"
+LINK-FOLDER-RULE|engine|present|studio/mail/intake.py|def linked_deal\(mail, routed\)
+ATT-FILES-DOOR|engine|present|engine/attachments.ts|attachmentFiles\.put\("/files/:sha256"
+ATT-FILING-DOOR|engine|present|engine/attachments.ts|export const attachments = new Hono
+ATT-CALLER-NAMES-DEAL|engine|present|engine/attachments.ts|const \{ sha256, name, deal_id, kind, message_id \} = request;
+ATT-ANY-MAILBOX-MESSAGE|engine|present|engine/attachments.ts|\.where\("message_id", "=", message_id\)
+ATT-OBJECT-CHECK|engine|present|engine/attachments.ts|"file_not_uploaded"
+ATT-DEAL-HASH|engine|present|schema/next.sql|create unique index document_deal_hash on document \(deal_id, sha256\)
+ATT-EMAIL-DOCUMENT|engine|present|schema/next.sql|create table email_document \(
+ATT-WAITING|engine|absent|engine/attachments.ts|waiting_for_link
+ATT-STUDIO-FOLDER-DEAL|engine|present|studio/mail/intake.py|deal = linked_deal\(mail, routing\.get\(mid\)\)
+LEASE-VERSION|engine|present|schema/next.sql|create table lease_version \(
+LEASE-SUITE|engine|present|schema/next.sql|create table lease_suite \(
+LEASE-OPTION|engine|present|schema/next.sql|create table lease_option \(
+LEASE-ACCEPTED-OFFER|engine|present|schema/next.sql|create function lease_from_accepted_offer\(\)
+LEASE-EXTRACTION|engine|present|schema/next.sql|create table document_extraction \(
+LEASE-EXTRACTION-KEY|engine|present|schema/next.sql|unique nulls not distinct \(document_id, method, extractor_version, model, text_format_version\)
+LEASE-EXTRACTION-COPY|engine|present|schema/copy-deal-file-text.sql|insert into document_extraction
+LEASE-PROPOSE|engine|present|schema/next.sql|create function propose_critical_dates\(wanted uuid\)
+LEASE-COMMENCEMENT|engine|absent|schema/next.sql|'lease_commencement', l\.commencement_on
+LEASE-COMMENCEMENT-KIND|engine|present|schema/next.sql|'option_notice', 'lease_commencement', 'rent_start', 'lease_end'
+LEASE-GENERATED-ONCE|engine|present|schema/next.sql|create unique index critical_date_generated_once
+LEASE-INTAKE-MOUNT|engine|absent|engine/worker.ts|leaseIntake|lease-intake
+LEASE-PDF-READER|engine|absent|studio/mail/requirements.txt|pypdf
+LEASE-DOC-DATES|engine|present|engine/doc-reads.ts|critical_dates: deal\.critical_dates\.map
+CAL-AGENDA-TABLE|engine|present|schema/next.sql|create table calendar_agenda \(
+CAL-AGENDA-DOOR|engine|present|engine/calendar/next-agenda.ts|nextAgenda\.put\("/calendar/agenda"
+CAL-ATTENDANCE-KEY|engine|present|schema/next.sql|unique \(calendar_review_user_id, calendar_review_key\)
+CAL-CANCELLED-HIDDEN|engine|present|studio/mail/agenda.py|warnings\["canceled_hidden"\] \+= 1
+CAL-OCCURRENCE|engine|absent|schema/next.sql|create table calendar_occurrence
+CALL-REPORT-DOOR|engine|present|engine/deals/call-capture.ts|\.post\("/call-captures/:source/report"
+CALL-REPORT-INPUT|engine|present|engine/deals/call-capture.ts|const reportInput = z\.strictObject
+CALL-PER-DEAL|engine|present|schema/add-call-capture-sessions.sql|create table if not exists call_capture_deal \(
+CALL-OUTSIDE-NEXT|engine|absent|schema/next.sql|create table (if not exists )?call_capture_session
+CALL-PURPOSE|engine|absent|schema/next.sql|create table call_purpose
+CALL-RULE|engine|absent|engine/deals/step-evidence.ts|call_report
+INV-CAPTURE-DOOR|engine|present|engine/invoice-evidence.ts|\.post\("/invoice-emails"
+INV-CAPTURE-JOB|engine|present|engine/invoice-evidence.ts|stamp\.job !== "mail_capture"
+INV-TRUSTED-SENDERS|engine|present|schema/next.sql|create table invoice_mailbox \(
+INV-NIGHTLY|engine|present|studio/nightly/dispatch.py|def invoices\(engine
+INV-STUDIO-SENDER|engine|absent|studio/mail/intake.py|invoice-emails|invoice_email
 ```
 
 ````bash
 set -euo pipefail
 root=$(git -C "${1:-.}" rev-parse --show-toplevel)
 drawing=${2:-"$root/docs/deal-capture-plan-linking/current-state.md"}
-pin=ff2a593d39182ce0bcfa1b6e9cafa4935dc3dff9
+pin=af2290ab15e3dc30acda5e54b1eabacdacb3e5c5
 
 if ! rows=$(awk '
 	$0 == "```text" { count++; open = 1; next }
@@ -133,7 +126,7 @@ if ! rows=$(awk '
 	echo "FAIL probe fence: expected one closed text fence" >&2
 	exit 1
 fi
-expected_ids="STATE-BOARD-PHASE STATE-BOARD-LOST STATE-OPEN-TEST STATE-VIEW STATE-SEED-TEST STATE-BOARD-TIMELINE STATE-DETAIL-PLAN STATE-ATTENTION-PLAN EVID-FOUR-RULES EVID-PROOF-OVER-SKIP EVID-NO-REQUESTS EVID-PLAN-FACTS EVID-BATCH-READ EVID-SUGGESTIONS EVID-PROGRESS EVID-JOURNAL EVID-CHECK-DOOR EVID-COMPLETION-MODES EVID-TODO-ROUTE EVID-ONTOLOGY-PATHS FC-PLAN-JSON FC-TRACK-COLUMN FC-TRACK-IN-PLAN FC-PROFILE-IN-PLAN FC-LENGTHS-BY-KIND FC-KIND-GAP FC-OFF-CHAIN FC-CURSOR-NULL FC-STALE-RULE FC-CHAIN-EXPORT FC-TARGETS FC-TARGET-DOOR FC-LENGTH-SEED MONEY-GROSS-VETO MONEY-LADDER-RULE MONEY-SPLIT-VIEW MONEY-INVOICED-VIEW MONEY-IMPORTED MONEY-EARLIEST-VETO MONEY-OCCURRENCE MONEY-RECEIVED-RULE MONEY-INSTALLMENT-DOOR MONEY-PAID-DOOR MONEY-CAPTURE-DOOR MONEY-HELD-DOOR MONEY-INVOICE-READ LIVE-ACTIVITY-DOOR LIVE-ATTACH-DOOR LIVE-ATTACH-FILES LIVE-ATTACH-REPLAY LIVE-EMAIL-DOCUMENT LIVE-MAILBOX LIVE-LEASE-VERSION LIVE-EXTRACTION LIVE-PROPOSE-DATES LIVE-COMMENCEMENT LIVE-AGENDA-DOOR LIVE-OCCURRENCE LIVE-CALL-REPORT LIVE-NIGHTLY-INVOICES LIVE-INTAKE-INVOICES BACKFILL-OPEN-ONLY BACKFILL-REPEATABLE BACKFILL-PORTFOLIO"
+expected_ids="SHIPPED-STATE-VIEW SHIPPED-EVIDENCE-READ SHIPPED-SETTLE SHIPPED-FORECAST SHIPPED-INVOICE-OCCURRENCE SHIPPED-INSTALLMENT-DOOR SHIPPED-NO-DATE-VETO ID-MESSAGE-KEY ID-MAILBOX-TABLE ID-CAPTURE-DOOR ID-MAILBOX-ROW ID-MESSAGE-LOCK LINK-KNOWN-DESTINATION LINK-THREAD-ANY-MAILBOX LINK-OPEN-DEALS-ONLY LINK-FIRST-DELIVERY-VENDOR LINK-UNLINK-MEMORY LINK-DISMISS-MEMORY LINK-ABOUT-DOOR LINK-LADDER LINK-MODEL-PROPOSES LINK-FOLDER-RULE ATT-FILES-DOOR ATT-FILING-DOOR ATT-CALLER-NAMES-DEAL ATT-ANY-MAILBOX-MESSAGE ATT-OBJECT-CHECK ATT-DEAL-HASH ATT-EMAIL-DOCUMENT ATT-WAITING ATT-STUDIO-FOLDER-DEAL LEASE-VERSION LEASE-SUITE LEASE-OPTION LEASE-ACCEPTED-OFFER LEASE-EXTRACTION LEASE-EXTRACTION-KEY LEASE-EXTRACTION-COPY LEASE-PROPOSE LEASE-COMMENCEMENT LEASE-COMMENCEMENT-KIND LEASE-GENERATED-ONCE LEASE-INTAKE-MOUNT LEASE-PDF-READER LEASE-DOC-DATES CAL-AGENDA-TABLE CAL-AGENDA-DOOR CAL-ATTENDANCE-KEY CAL-CANCELLED-HIDDEN CAL-OCCURRENCE CALL-REPORT-DOOR CALL-REPORT-INPUT CALL-PER-DEAL CALL-OUTSIDE-NEXT CALL-PURPOSE CALL-RULE INV-CAPTURE-DOOR INV-CAPTURE-JOB INV-TRUSTED-SENDERS INV-NIGHTLY INV-STUDIO-SENDER"
 ids=$(printf '%s\n' "$rows" | cut -d '|' -f 1 | paste -sd ' ' -)
 if [[ "$ids" != "$expected_ids" ]]; then
 	echo "FAIL ordered probe IDs" >&2
@@ -166,9 +159,9 @@ printf 'PASS %s: %d/%d source probes\n' "$pin" "$count" "$count"
 
 Each control runs the verifier extracted from the unmodified drawing against a modified copy. Each must exit 1.
 
-1. **Inverted expectation.** Flip `STATE-VIEW` from `absent` to `present`. The verifier fails on `STATE-VIEW`.
+1. **Inverted expectation.** Flip `CAL-OCCURRENCE` from `absent` to `present`. The verifier fails on `CAL-OCCURRENCE`.
 2. **Missing fence.** Remove the whole `text` fence. The verifier fails before any probe runs.
-3. **Dropped row.** Delete the `BACKFILL-PORTFOLIO` row and keep the fence. The verifier fails the ordered ID check.
+3. **Dropped row.** Delete the `INV-STUDIO-SENDER` row and keep the fence. The verifier fails the ordered ID check.
 
 `````sh
 set -eu
@@ -176,9 +169,9 @@ drawing=docs/deal-capture-plan-linking/current-state.md
 scratch=$(mktemp -d "$PWD/.scratch.XXXXXX")
 awk '$0 == "````bash" { run = 1; next } run && $0 == "````" { exit } run' "$drawing" > "$scratch/probe"
 bash "$scratch/probe" . "$drawing"
-sed 's/^STATE-VIEW|engine|absent|/STATE-VIEW|engine|present|/' "$drawing" > "$scratch/inverted"
+sed 's/^CAL-OCCURRENCE|engine|absent|/CAL-OCCURRENCE|engine|present|/' "$drawing" > "$scratch/inverted"
 awk '$0 == "```text" { skip = 1; next } skip && $0 == "```" { skip = 0; next } !skip' "$drawing" > "$scratch/missing-fence"
-sed '/^BACKFILL-PORTFOLIO|/d' "$drawing" > "$scratch/dropped-row"
+sed '/^INV-STUDIO-SENDER|/d' "$drawing" > "$scratch/dropped-row"
 for control in inverted missing-fence dropped-row; do
 	status=0
 	result=$(bash "$scratch/probe" . "$scratch/$control" 2>&1) || status=$?

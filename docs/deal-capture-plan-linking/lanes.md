@@ -2,36 +2,42 @@
 
 - **Drawing.** This folder at the drawing commit recorded in the Gate 1 packet. Brief: [README](README.md). Plan index: [foreman-plan.yaml](foreman-plan.yaml).
 - **Human Gate 1 approval.** Blank until the owner approves the drawing commit, the keep-or-drop table and the runner. No builder starts while blank.
-- **Base.** `389798629070adb81430f9de7e9f7a2b39c6e5a4`. 64 of 64 source probes pass. 3 of 3 negative controls fail as expected ([results](verification.md#gate-1-results)).
-- **Agent cap.** Two builders at once. W1-A runs alone first, then W1-B and W1-C run in parallel.
-- **Integration.** One batch branch combining both lanes, then `npm run check` as the repository check.
+- **Base.** `af2290ab15e3dc30acda5e54b1eabacdacb3e5c5`. 61 of 61 source probes pass. 3 of 3 negative controls fail as expected ([results](verification.md#gate-1-results)).
+- **Agent cap.** Three builders at once, one per lane. W2-B starts on its lane after W2-A finishes.
+- **Integration.** One batch branch combining the three lanes, then `npm run check` as the repository check and the Studio unit tests.
 
-## Why two lanes
+## Why three lanes
 
-Every schema change in this repository edits `schema/next.sql` as well as its migration file. W1-A and W1-C both change the schema, so they share one lane and run in order. The forecast work is pure TypeScript and gets its own lane. No file appears in both lanes.
+Every new refusal code is typed in `engine/answer.ts`, and both W2-A and W2-B add codes, so they share one lane and run in order. Every schema change edits `schema/next.sql`, the grants test and the database docs, so all Wave 2 schema work sits in W2-C on its own lane. The Studio adapters touch only Python and the invoice capture door, so they get the third lane. No file appears in two lanes.
 
 ## Lanes
 
-| Lane            | Starts from            | Slices in order | Exclusive write files                                                                                                                                         |
-| --------------- | ---------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `lane-records`  | The base               | W1-A, then W1-C | Every file listed for W1-A and W1-C in [slices](slices.md). This includes the only edits to `schema/next.sql`, `docs/database/**` and `docs/new-database.md`. |
-| `lane-forecast` | W1-A's finished commit | W1-B            | `engine/deals/plan.ts`, `engine/deals/plan.test.ts`, `engine/deals/calendar-plans.test.ts`, `docs/screens/deals.md`                                           |
+| Lane                  | Starts from | Slices in order | Exclusive write files                                                                                                              |
+| --------------------- | ----------- | --------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `lane-mail-and-lease` | The base    | W2-A, then W2-B | Every file listed for W2-A and W2-B in [slices](slices.md), including the only edits to `engine/answer.ts` and `engine/worker.ts`. |
+| `lane-records`        | The base    | W2-C            | Every file listed for W2-C, including the only edits to `schema/next.sql`, `engine/next-database.test.ts` and `docs/database/**`.  |
+| `lane-studio-capture` | The base    | W2-D            | Every file listed for W2-D, including the only edits to `studio/mail/**` and `engine/invoice-evidence.ts`.                         |
 
 ## Serialized shared files
 
-| File                                                                                | Owner          | Order                                                                                       |
-| ----------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------- |
-| `schema/next.sql`                                                                   | `lane-records` | W1-A, then W1-C                                                                             |
-| `engine/deals/step-evidence.ts`, `engine/deals/step-evidence.test.ts`               | `lane-records` | W1-A creates them. W1-C adds the invoice and receipt rules.                                 |
-| `engine/deals/next-read.ts`                                                         | `lane-records` | W1-A moves the imported invoice read to the shared state. W1-C points it at `deal_invoice`. |
-| `docs/database/.tbls.yml`, `docs/database/tables/README.md`, `docs/new-database.md` | `lane-records` | W1-A, then W1-C                                                                             |
+| File               | Owner                 | Order                                                                                 |
+| ------------------ | --------------------- | ------------------------------------------------------------------------------------- |
+| `engine/answer.ts` | `lane-mail-and-lease` | W2-A adds `link_conflict` and `object_mismatch`. W2-B adds its lease codes and verbs. |
 
-## Cross-lane contract
+## Cross-lane contracts
 
-W1-B depends on the Plan input that W1-A produces. W1-A passes these fields to `planOf` and must keep their names: `cohort`, `parked`, `phase_entered_on`, `phase_entry_basis`, each checklist item's `track` and `completion_mode`, and `lengths` read by `forecast_kind`. W1-B declares them in its own `PlanFacts` type. Integration checks that the declared names match.
+The lanes meet only at drawn HTTP and SQL contracts, so each lane builds and tests against the drawing.
+
+| Producer | Consumer | Contract that must match at integration                                                                                                                            |
+| -------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| W2-A     | W2-D     | `POST /jobs/attachments` without `deal_id`: `201 { status: "filed", document_id, existing }`, `202 { status: "waiting_for_link" }` and the drawn refusals (DC-14). |
+| W2-B     | W2-D     | `POST /jobs/deals/:deal/documents/:document/extractions` body and `201 { extraction_id, existing, candidate }` (DC-15).                                            |
+| W2-C     | W2-D     | `occurrences` in `PUT /jobs/calendar/agenda` (DC-18).                                                                                                              |
+| W2-C     | W2-B     | `propose_critical_dates(deal)` keeps its signature. W2-B's save calls it. Commencement rows appear once W2-C is merged.                                            |
+| W2-D     | Engine   | `GET /jobs/invoice-emails/senders` returns `{ senders: string[] }` (DC-20).                                                                                        |
 
 ## Integration order
 
-1. Start the batch branch at W1-C's head, which contains W1-A.
-2. Merge W1-B's head. The lanes share no file, so a textual conflict means a lane wrote outside its list. Stop and report it.
-3. Run `npm run check`, the base projection and the Foreman replay on the combined head.
+1. Start the batch branch at W2-B's head, which contains W2-A.
+2. Merge W2-C's head, then W2-D's head. The lanes share no file, so a textual conflict means a lane wrote outside its list. Stop and report it.
+3. Run `npm run check`, `python3 -m unittest discover -s studio/mail/tests`, the base projection, the integrated-head projection in [verification](verification.md) and the Foreman replay on the combined head.

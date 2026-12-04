@@ -1,4 +1,4 @@
-base: "ff2a593d39182ce0bcfa1b6e9cafa4935dc3dff9"
+base: "af2290ab15e3dc30acda5e54b1eabacdacb3e5c5"
 brief: "docs/deal-capture-plan-linking/README.md"
 drawing: "docs/deal-capture-plan-linking/flows.md"
 glossary: "docs/deal-capture-plan-linking/glossary.md"
@@ -9,12 +9,15 @@ slices: "docs/deal-capture-plan-linking/slices.yaml"
 fixture: "docs/deal-capture-plan-linking/replay-fixture.json"
 starting_state: "docs/deal-capture-plan-linking/replay-starting-state.json"
 lanes:
+  - id: "lane-mail-and-lease"
+    slices:
+      - "Mail links to the right deal by fixed rules and files its attachments from its own mailbox"
+      - "A signed lease is read with page citations and saved by a partner as a lease version"
   - id: "lane-records"
     slices:
-      - "Every deal screen, Doc and the suggestion job read one deal state and one set of step proof"
-      - "Real invoices and receipts record before commission splits exist"
-  - id: "lane-forecast"
+      - "Lease dates, calendar changes and per-deal calls become records the Plan can trust"
+  - id: "lane-studio-capture"
     slices:
-      - "Plan forecasts follow the workflow's main path and never go blank"
+      - "Studio sends attachments, lease text, calendar changes and invoice mail through the Engine doors"
 integration:
   projection_check: "repository_check"
