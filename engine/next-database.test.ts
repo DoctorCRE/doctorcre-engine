@@ -4888,6 +4888,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"census_county",
 				"corporate_vendor",
 				"corporate_vendor_category",
+				"deal_invoice",
 				"deal_open_name",
 				"deal_plan_date",
 				"deal_todo_progress",
@@ -7879,7 +7880,6 @@ const COMMISSION_REFUSALS: Record<string, Case[]> = {
 	],
 	"payments never add up to more than the gross, checked when the change is saved": [
 		[`${COMMISSION}; ${payment({ amount: 6000 })}; ${payment({})}; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
-		[`insert into commission (deal_id, expected) values ('${DEAL}', 10000); ${payment({})}; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
 		[`${COMMISSION}; ${payment({})}; update commission set gross = 4000; ${CHECK_AT_COMMIT}`, "commission_payments_within_gross"],
 	],
 	"others' shares go to a person or company, by kind, and never add up to more than the whole": [
@@ -9588,7 +9588,6 @@ const INVOICE_REFUSALS: Case[] = [
 	[`${INVOICE_SETUP}; ${invoiceEmail({email_date: '2026-03-01'})}`, 'invoice_email_date_matches_time'],
 	[`${INVOICE_SETUP}; ${invoiceEmail({occurred_at: '-infinity'})}`, 'invoice_email_date_matches_time'],
 	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${payment({id: id(983)})}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, 'invoice_email_needs_user'],
-	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${payment({id: id(983), invoiced_on: '2026-03-01'})}; ${asJob("lead_stage")}; ${APPLY_INVOICE}`, 'invoice_email_needs_user'],
 	[`${payment({id: INVOICE_PAYMENT, deal_id: LENDER_DEAL, amount: 500})}; ${invoiceEmail({deal_id: LENDER_DEAL})}; ${APPLY_INVOICE}`, 'invoice_email_needs_prior_phase'],
 	[`${INVOICE_SETUP}; insert into invoice_email (status) values ('applied')`, notGranted('invoice_email')],
 	[`${INVOICE_SETUP}; ${invoiceEmail()}; ${invoiceEmail({id: id(982)})}`, "invoice_email_evidence_ref_key"],
@@ -9700,11 +9699,11 @@ test("a direct user resolves doubtful evidence and undo restores the payment's p
 	});
 });
 
-test("a user dates a later payment and the deal reads its earliest invoice", async () => {
+test("a job dates a later payment and the deal reads its earliest invoice", async () => {
 	await rolledBack(async () => {
 		await db.query(`${INVOICE_SETUP}; ${payment({ id: id(983), invoiced_on: "2026-03-01" })};
 			${invoiceEmail({ client_name: null, property_address: "  100 EXAMPLE Way,   Springfield ", deal_name: " example DENTAL Springfield deal " })};
-			${asUser(USER)}; ${APPLY_INVOICE}; ${CHECK_AT_COMMIT}`);
+			${asJob("lead_stage")}; ${APPLY_INVOICE}; ${CHECK_AT_COMMIT}`);
 		assert.equal(
 			(
 				await db.query(
@@ -9925,7 +9924,7 @@ test("invoice matching and payment checks cannot straddle a user's transaction",
 			insert into deal_party (deal_id, party_id, role) values ('${deal}', '${client}', 'client');
 			insert into commission (deal_id, gross) values ('${deal}', 1000);
 			${payment({ id: selected, deal_id: deal, amount: 500 })};
-			${payment({ id: other, deal_id: deal, amount: 500, invoiced_on: "2026-03-01" })};
+			${payment({ id: other, deal_id: deal, amount: 500 })};
 			insert into deal_phase_change values ('${deal}', '2026-03-01', 'legal', 'Example prior phase');
 			${invoiceEmail({ deal_id: deal, payment_id: selected, deal_name: "Example Snapshot Deal", client_name: "Example Invoice Client" })};
 			create function pause_mailbox_test() returns boolean language plpgsql as $$

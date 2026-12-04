@@ -1,5 +1,7 @@
 # next.commission
 
+An installment can be recorded while the gross and the owner’s ladder are still unknown.
+
 ## Columns
 
 | Name                | Type                     | Default | Nullable | Children                                                                                                | Parents                           | Comment |

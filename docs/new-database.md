@@ -150,11 +150,11 @@ Compare post observations at seven days after publication so older posts do not 
 
 ## Commissions
 
-Record a commission's gross once. Each partner's share follows their own commission ladder and any applicable approved arrangement. A split of expected commission and a received payment are distinct. Preserve the terms that establish entitlement and the invoice or receipt that establishes what happened.
+Record installment invoices and receipts as they occur. Record the commission gross once it is known. Each partner's share follows their own commission ladder and any applicable approved arrangement. A fee counts as fully received once the recorded installments cover the gross and each has a receipt. Preserve the terms that establish entitlement and the invoice or receipt that establishes what happened.
 
 ### Invoices found in email
 
-An email or attachment is evidence of an invoice; that evidence does not prove payment. File it against the exact deal and payment only when identifiable. Let a partner settle ambiguity and keep the source visible. Keep missing amounts distinct from zero, and show known partial totals as partial. Close dates, invoice trigger dates, sent dates and received dates describe different events. [Invoices screen](screens/invoices.md)
+An email or attachment is evidence of an invoice; that evidence does not prove payment. File it against the exact deal and payment only when identifiable. Automatic matching requires exactly one installment with the mail date or with no invoice day. Let a partner settle ambiguity and keep the source visible. Keep missing amounts distinct from zero, and show known partial totals as partial. Close dates, invoice trigger dates, sent dates and received dates describe different events. [Invoices screen](screens/invoices.md) · [Invoice occurrence migration](../schema/add-deal-invoice-occurrence.sql)
 
 ## Activity, emails and next steps
 

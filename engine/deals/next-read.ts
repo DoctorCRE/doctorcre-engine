@@ -1,5 +1,6 @@
 import { type Expression, sql, type Transaction } from "kysely";
 import type { DB } from "../next-database.d.ts";
+import type { invoiceStatusOf } from "./invoice-occurrence.ts";
 
 // Local Deals counts only deals placed in a column; keep in step with countsAsOpenDeal.
 const LOCAL_BOARD_PHASES = [
@@ -76,3 +77,14 @@ export function selectDealClosedOn(db: Transaction<DB>) {
 			sql<string | null>`state.closed_on::text`.as("closed_on"),
 		]);
 }
+
+export const invoiceFactsOf = (deal: Expression<string>) =>
+	sql<Parameters<typeof invoiceStatusOf>[0]>`jsonb_build_object(
+		'gross', (select gross::text from commission where deal_id = ${deal}),
+		'ladder', exists (select from commission_tier t join deal d on d.owner_user_id = t.user_id where d.id = ${deal}),
+		'occurrences', coalesce((select jsonb_agg(jsonb_build_object('invoiced_on', i.invoiced_on::text))
+			from deal_invoice i where i.deal_id = ${deal}), '[]'::jsonb),
+		'installments', coalesce((select jsonb_agg(jsonb_build_object('amount', p.amount::text,
+			'received_on', case when isfinite(p.received_on) then p.received_on::text end))
+			from commission_payment p where p.deal_id = ${deal}), '[]'::jsonb)
+	)`;

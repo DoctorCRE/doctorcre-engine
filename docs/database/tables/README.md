@@ -85,6 +85,7 @@
 | [next.deal_document_comment](next.deal_document_comment.md)                                   | 18      |         | BASE TABLE |
 | [next.deal_field_restore](next.deal_field_restore.md)                                         | 13      |         | BASE TABLE |
 | [next.deal_imported_history](next.deal_imported_history.md)                                   | 2       |         | VIEW       |
+| [next.deal_invoice](next.deal_invoice.md)                                                      | 7       |         | BASE TABLE |
 | [next.deal_invoiced](next.deal_invoiced.md)                                                   | 2       |         | VIEW       |
 | [next.deal_kind](next.deal_kind.md)                                                           | 6       |         | BASE TABLE |
 | [next.deal_next_date](next.deal_next_date.md)                                                 | 2       |         | VIEW       |

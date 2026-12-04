@@ -39,7 +39,7 @@ const rules: ReadonlyMap<string, EvidenceRule> = new Map([
 	[
 		"invoice_recorded",
 		{
-			sourceKinds: ["deal_invoice", "imported_deal_invoiced"],
+			sourceKinds: ["deal_invoice"],
 			conflicts: invoiceDaysConflict,
 		},
 	],
@@ -80,10 +80,8 @@ function daysConflict(sources: SourceRef[]) {
 }
 
 function invoiceDaysConflict(sources: SourceRef[]) {
-	const imported = sources.find(
-		(source) =>
-			source.source_kind === "imported_deal_invoiced" ||
-			source.source_id.startsWith("imported:"),
+	const imported = sources.find((source) =>
+		source.source_id.startsWith("imported:"),
 	);
 	return (
 		imported?.occurred_on != null &&

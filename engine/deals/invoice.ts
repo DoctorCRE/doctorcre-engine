@@ -1,4 +1,5 @@
 import { type DealType, dealTypeOf } from "./checklist.ts";
+import { invoiceStatusOf } from "./invoice-occurrence.ts";
 
 const LEASE_SIGNED = {
 	trigger: "lease_signed",
@@ -42,4 +43,13 @@ export function invoiceOf({ type, payments, ...facts }: Facts) {
 			paid_on: received_on,
 		})),
 	};
+}
+
+export function trackerInvoiceStatus(
+	facts: Parameters<typeof invoiceStatusOf>[0],
+) {
+	const invoice_status = invoiceStatusOf(facts);
+	const allocation_label =
+		invoice_status.allocation === "pending" ? "split pending" : null;
+	return { ...invoice_status, allocation_label } as const;
 }
