@@ -8,6 +8,7 @@ const DRAWN_NO_TODAY_PATHS = new Set([
   '/deals',
   '/clients',
   '/leads',
+  '/marketing',
   '/vendors',
   '/updates',
   '/notifications',
