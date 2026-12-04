@@ -46,6 +46,7 @@ try {
 writeFileSync(Number(process.argv[1]), JSON.stringify({
   result: outcome.result, saved_fields: outcome.saved_fields ?? {}, effects: outcome.effects ?? {},
 }));
+process.exit(0);
 """
 
 
