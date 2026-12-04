@@ -1,73 +1,89 @@
 # Slices
 
-Wave 1 is one executable batch for [#2133](https://github.com/DoctorCRE/doctorcre-engine/issues/2133). [slices.yaml](slices.yaml) is the machine copy Foreman reads. This page adds the drawn steps, ordering and proofs for people. File lists are exact. Lanes are in [lanes](lanes.md).
+Wave 2 is one executable batch for [#2140](https://github.com/DoctorCRE/doctorcre-engine/issues/2140). [slices.yaml](slices.yaml) is the machine copy Foreman reads, with the exact criteria. This page adds the drawn steps, ordering and proofs for people. File lists are exact. A builder that needs a file outside its list stops and reports it. Lanes are in [lanes](lanes.md).
 
 Every builder brief carries the filled Gate 1 Proof block from the time-warp slice template. A builder whose checkout does not descend from the approved drawing commit stops with `BLOCKED: Gate 1 unverified` before editing.
 
-## Wave 1. Executable batch
+## Wave 1. Shipped
 
-### W1-A. Every deal screen, Doc and the suggestion job read one deal state and one set of step proof
+| Slice | Drawn steps   | Outcome                                                                                      | Delivered                                                              |
+| ----- | ------------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| W1-A  | DC-1 to DC-5  | Every deal screen, Doc and the suggestion job read one deal state and one set of step proof. | [#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138), live |
+| W1-B  | DC-6 to DC-8  | Plan forecasts follow the workflow's main path and never go blank.                           | [#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138), live |
+| W1-C  | DC-9 to DC-11 | Real invoices and receipts record before commission splits exist.                            | [#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138), live |
 
-- **Drawn steps.** DC-1 to DC-5, and the read half of DC-6 (track, forecast kind and lengths by forecast kind).
-- **Lane.** `lane-records`, first.
+## Wave 2. Executable batch
+
+### W2-A. Mail links to the right deal by fixed rules and files its attachments from its own mailbox
+
+- **Drawn steps.** DC-12 and DC-13, and the Engine half of DC-14.
+- **Lane.** `lane-mail-and-lease`, first.
 - **depends_on.** None.
-- **Makes real.** The `deal_state` view, the `deal_step_evidence` read, `track` and `forecast_kind` in the workflow plan, `engine/deals/step-evidence.ts` with `settleSteps`, and every listed consumer on that one result. Deletes `evidenceOf`, the proof-over-skip merge and the per-reader board fragments once unused.
-- **Files.** `schema/next.sql`, `schema/add-deal-state-and-step-evidence.sql` (new), `engine/deals/shared.ts`, `engine/deals/next-read.ts`, `engine/deals/next-board.ts`, `engine/deals/next-detail.ts`, `engine/deals/plan-read.ts`, `engine/deals/plan-read.test.ts`, `engine/deals/checklist.ts`, `engine/deals/checklist.test.ts`, `engine/deals/step-evidence.ts` (new), `engine/deals/step-evidence.test.ts` (new), `engine/deals/deal-state.test.ts` (new), `engine/deals/attention-alerts.ts`, `engine/deals/workflow-suggestion-read.ts`, `engine/deals/workflow-suggestions.ts`, `engine/deals/workflow-suggestions.test.ts`, `engine/deals/next-detail-plans.test.ts`, `engine/deals/open-deal-plans.test.ts`, `engine/doc-reads.ts`, `engine/doc-knowledge.ts`, `engine/workflow/playbook-graph.ts`, `engine/ontology/connections.ts`, `docs/database/.tbls.yml`, `docs/database/tables/README.md`, `docs/database/tables/next.deal_state.md` (new), `docs/database/tables/viewpoint-deals.md`, `docs/database/tables/viewpoint-workflows.md`, `docs/new-database.md`.
+- **Makes real.** `linkLadder` and its fact read, the ladder in `recordEmail` in place of `knownMailDestination`, judged deals as proposals, `409 link_conflict`, mailbox-scoped message lookup and `attachmentDispositions` behind `POST /jobs/attachments`.
+- **Files.** `engine/activity/link-ladder.ts` (new), `engine/activity/link-ladder.test.ts` (new), `engine/activity/filing-evidence.ts`, `engine/activity/filing-judgment.ts`, `engine/activity/next-record.ts`, `engine/activity/next-record.test.ts`, `engine/activity/automatic-filing.test.ts`, `engine/attachment-filing.ts` (new), `engine/attachment-filing.test.ts` (new), `engine/attachments.ts`, `engine/attachments.test.ts`, `engine/doc-link.test.ts`, `engine/doc-link-mac.test.ts`, `engine/doc-link-mac-workflows.test.ts`, `engine/doc-mcp-workflows.test.ts`, `engine/answer.ts`.
 
-| Criterion | Observable result                                                                                                                                       | Proof                                                                                   |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| A1        | Board, detail, attention and Ontology paths return the pin's phase, outcome, closed day and invoiced day for open, parked, won, lost and overlay deals. | Database test over a synthetic portfolio comparing the view with the pin's expressions. |
-| A2        | A seed-only phase reads `seeded_unknown` with no entry day. A native move reads `recorded_move`.                                                        | Database test.                                                                          |
-| A3        | Steps carry `track`. A reason-selected Lease with null kind reads lease lengths.                                                                        | Database test on `workflow_plan_for_deal` and `planFactsOf`.                            |
-| A4        | The Wave 1 sources prove their steps with source and day. Note, inactive portal, unknown offer and unconfirmed invitation leave steps open.             | `step-evidence.test.ts` and a database test of `deal_step_evidence`.                    |
-| A5        | Skip beats proof. A check stays. Different days give one conflict. Reopen leaves proof visible.                                                         | `step-evidence.test.ts`.                                                                |
-| A6        | No read writes progress, journal, plan dates, critical dates or phase rows.                                                                             | Database test comparing `change` rows before and after each read.                       |
-| A7        | Suggestions skip settled steps. Plan, board, detail and suggestions agree per step.                                                                     | `workflow-suggestions.test.ts` and `next-detail-plans.test.ts`.                         |
-| A8        | Migration is idempotent. `evidence.cedar_settle` returns the drawn states.                                                                              | Migration test and the Foreman replay.                                                  |
+| Criterion | Observable result                                                                                                  | Proof                                                  |
+| --------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------ |
+| A1        | Same-mailbox conversation within 180 days with the same outside people links. Another mailbox's filing does not.   | `link-ladder.test.ts` and `next-record.test.ts`.       |
+| A2        | A new outside address, an open and a closed match, and no match each wait for review with their reason.            | `link-ladder.test.ts` and `automatic-filing.test.ts`.  |
+| A3        | A partner unlink or dismissal blocks both inferred rungs for that message.                                         | `automatic-filing.test.ts`.                            |
+| A4        | A job link beside another reviewed deal is refused with `409 link_conflict`.                                       | `next-record.test.ts`.                                 |
+| A5        | A judged deal becomes a review proposal and never a saved link. Verified vendor filing is unchanged.               | `automatic-filing.test.ts`.                            |
+| A6        | Attachments file once on one accepted link, wait otherwise, file after the link is accepted and reuse equal bytes. | `attachments.test.ts` and `attachment-filing.test.ts`. |
+| A7        | Wrong mailbox, missing object and mismatched object refuse as drawn with no write.                                 | `attachments.test.ts`.                                 |
+| A8        | The `links.*` and `attachments.*` replay events return the drawn results.                                          | Foreman replay.                                        |
 
-### W1-B. Plan forecasts follow the workflow's main path and never go blank
+### W2-B. A signed lease is read with page citations and saved by a partner as a lease version
 
-- **Drawn steps.** DC-6 (forecast half), DC-7, DC-8.
-- **Lane.** `lane-forecast`. Starts from W1-A's finished commit.
-- **depends_on.** W1-A, which supplies `track`, `forecast_kind`, lengths by forecast kind and the DC-1 entry fields in the Plan input.
-- **Makes real.** The pure exported `forecastChain` in `engine/deals/plan.ts`, called by `planOf`, and the DC-8 alert inputs in `forecastAttention`.
-- **Files.** `engine/deals/plan.ts`, `engine/deals/plan.test.ts`, `engine/deals/calendar-plans.test.ts`, `docs/screens/deals.md`.
+- **Drawn steps.** The Engine half of DC-15, and DC-16.
+- **Lane.** `lane-mail-and-lease`, after W2-A.
+- **depends_on.** W2-A, which owns `engine/answer.ts` first and makes the acting mailbox's `email_document` path the extraction door checks.
+- **Makes real.** `leaseReadingsOf`, `leaseCandidateOf` and `leaseTargetOf`, the extraction job door, the partner candidate read and the partner lease save that calls `propose_critical_dates`.
+- **Files.** `engine/deals/lease-candidate.ts` (new), `engine/deals/lease-candidate.test.ts` (new), `engine/deals/lease-intake.ts` (new), `engine/deals/lease-intake.test.ts` (new), `engine/worker.ts`, `engine/answer.ts`.
 
-| Criterion | Observable result                                                                                                | Proof                                                        |
-| --------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| B1        | Reason-selected Lease shows an expected signing day.                                                             | `plan.test.ts`.                                              |
-| B2        | An untimed alongside or partner-checked step moves no downstream day.                                            | `plan.test.ts`.                                              |
-| B3        | A confirmed target with no length appears and anchors what follows.                                              | `plan.test.ts`.                                              |
-| B4        | A main step with no length and no target ends only later estimates and is named in the gap.                      | `plan.test.ts`.                                              |
-| B5        | Seed-only entry has unknown age and no alert. Lost, closed and parked deals raise no new alert.                  | `plan.test.ts`.                                              |
-| B6        | Move-in and check-in keep their own dates. Recorded, confirmed and estimated bars stay distinct on the Plan tab. | Drive the Plan tab on the offline App with a synthetic deal. |
-| B7        | `forecast.reason_selected_lease` and `forecast.seed_only_entry` return the drawn chains.                         | Foreman replay.                                              |
+| Criterion | Observable result                                                                                                     | Proof                      |
+| --------- | --------------------------------------------------------------------------------------------------------------------- | -------------------------- |
+| B1        | An executed synthetic lease yields cited readings for every drawn field.                                              | `lease-candidate.test.ts`. |
+| B2        | A draft is never savable. Contradictions keep both citations. Out-of-range readings drop. Confidence changes nothing. | `lease-candidate.test.ts`. |
+| B3        | Extraction saves once per cache key and the structured attempt is bounded as drawn. A foreign mailbox reads 404.      | `lease-intake.test.ts`.    |
+| B4        | A partner save writes the lease version, suites and options once, runs the date proposals and refuses a stale base.   | `lease-intake.test.ts`.    |
+| B5        | Draft, LOI, unknown property and foreign suite refuse as drawn. A job is refused.                                     | `lease-intake.test.ts`.    |
+| B6        | The `lease.*` replay events return the drawn results.                                                                 | Foreman replay.            |
 
-### W1-C. Real invoices and receipts record before commission splits exist
+### W2-C. Lease dates, calendar changes and per-deal calls become records the Plan can trust
 
-- **Drawn steps.** DC-9, DC-10, DC-11.
-- **Lane.** `lane-records`, after W1-A.
-- **depends_on.** W1-A, which owns the shared schema file and the evidence rule table that gains the invoice and receipt rules.
-- **Makes real.** The installment door on the existing `invoicePayment` router, the `deal_invoice` table and compatibility `deal_invoiced` view, installment-grain matching, and `engine/deals/invoice-occurrence.ts` with `invoiceStatusOf`.
-- **Files.** `schema/next.sql`, `schema/add-deal-invoice-occurrence.sql` (new), `engine/deals/invoice-occurrence.ts` (new), `engine/deals/invoice-occurrence.test.ts` (new), `engine/deals/invoice.ts`, `engine/deals/invoice.test.ts`, `engine/deals/step-evidence.ts`, `engine/deals/step-evidence.test.ts`, `engine/deals/next-read.ts`, `engine/invoice-payment.ts`, `engine/invoice-installment.test.ts` (new), `engine/invoices.ts`, `engine/invoice-application.test.ts`, `engine/held-invoices.test.ts`, `shared/invoices.ts`, `docs/database/.tbls.yml`, `docs/database/tables/README.md`, `docs/database/tables/next.deal_invoice.md` (new), `docs/database/tables/next.deal_invoiced.md`, `docs/database/tables/next.commission.md`, `docs/database/tables/next.commission_payment.md`, `docs/database/tables/viewpoint-commissions.md`, `docs/database/tables/viewpoint-invoices.md`, `docs/new-database.md`, `docs/screens/invoices.md`.
+- **Drawn steps.** DC-17, the Engine half of DC-18, and DC-19.
+- **Lane.** `lane-records`.
+- **depends_on.** None.
+- **Makes real.** The commencement proposal, the `calendar_occurrence` table with `occurrenceChange` behind the agenda door, the `call_purpose` table with the report's consent and purposes, the `call_report` evidence row and its `requirements` rule, and one migration for all three.
+- **Files.** `schema/next.sql`, `schema/add-live-capture-records.sql` (new), `engine/calendar/occurrences.ts` (new), `engine/calendar/occurrences.test.ts` (new), `engine/calendar/next-agenda.ts`, `engine/calendar/next-agenda.test.ts`, `shared/calendar.ts`, `engine/deals/call-capture.ts`, `engine/deals/call-context.test.ts`, `engine/deals/call-outcomes.test.ts`, `engine/deals/step-evidence.ts`, `engine/deals/step-evidence.test.ts`, `engine/doc-link-lease.test.ts`, `engine/next-database.test.ts`, `engine/ontology/catalog.test.ts`, `docs/database/.tbls.yml`, `docs/database/README.md`, `docs/database/tables/README.md`, `docs/database/tables/next.calendar_occurrence.md` (new), `docs/database/tables/next.call_purpose.md` (new), `docs/database/tables/viewpoint-activity.md`, `docs/database/tables/viewpoint-deals.md`, `docs/database/tables/viewpoint-home-calendar.md`, `docs/database/tables/viewpoint-users-jobs.md`, `docs/database/tables/viewpoint-workflows.md`, `docs/new-database.md`.
 
-| Criterion | Observable result                                                                                                                                            | Proof                                      |
-| --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------ |
-| C1        | No ladder, no gross: an installment saves with an invoice day and is later marked paid. Invoices shows the known amount, the rest unknown and split pending. | `invoice-installment.test.ts`.             |
-| C2        | With a gross saved, an over-total installment is refused with `payments_exceed_gross` and nothing saves.                                                     | `invoice-installment.test.ts`.             |
-| C3        | Imported markers become imported occurrences. Invoiced day, board column and open-name reservation match the pin.                                            | Database test.                             |
-| C4        | Two installments on different days each match their own mail once. A repeat changes nothing.                                                                 | `invoice-application.test.ts`.             |
-| C5        | Same-day native installment links the imported occurrence and keeps provenance. Different day keeps both and shows a conflict.                               | Database test and `step-evidence.test.ts`. |
-| C6        | Fee receipt is proved only for a complete, fully received schedule.                                                                                          | `invoice-occurrence.test.ts`.              |
-| C7        | Migration is idempotent on the W1-A schema. `money.schedule_without_tiers` returns the drawn status.                                                         | Migration test and the Foreman replay.     |
+| Criterion | Observable result                                                                                                   | Proof                                                       |
+| --------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| C1        | Commencement is proposed once per lease version for the negotiated lease, never for a renewed one.                  | `next-database.test.ts`.                                    |
+| C2        | A new version proposes successors and keeps confirmed history. Doc shows the proposal and the cited lease document. | `next-database.test.ts` and `doc-link-lease.test.ts`.       |
+| C3        | Occurrences move, cancel and ignore stale or superseded uploads as drawn.                                           | `occurrences.test.ts` and `next-agenda.test.ts`.            |
+| C4        | A moved attended meeting keeps one activity. An unconfirmed occurrence proves nothing.                              | `next-agenda.test.ts`.                                      |
+| C5        | Consent and a purpose prove `requirements` for that deal only. No consent saves nothing. Bad purposes refuse.       | `call-outcomes.test.ts` and `step-evidence.test.ts`.        |
+| C6        | The migration is idempotent, grants are as drawn, and the `calendar.*` and `calls.*` replay events match.           | `next-database.test.ts`, migration test and Foreman replay. |
 
-## Wave 2. Roadmap slices (not in this batch)
+### W2-D. Studio sends attachments, lease text, calendar changes and invoice mail through the Engine doors
 
-| Slice | Drawn steps         | Outcome                                                                                                         | Main files at the pin                                                                                                                                  |
-| ----- | ------------------- | --------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| W2-A  | DC-12, DC-13, DC-14 | Mail links to the right deal by fixed rules and accepted links file their attachments from that mailbox only.   | `engine/activity/next-record.ts`, `engine/activity/filing-evidence.ts`, `engine/attachments.ts`, `studio/mail/intake.py`, `studio/mail/router.py`      |
-| W2-B  | DC-15, DC-16, DC-17 | A signed lease or LOI files once, resolves its property and deal, saves a lease version and proposes its dates. | `engine/attachments.ts`, `schema/next.sql`, `engine/doc-ontology.ts`, `engine/ontology/connections.ts`                                                 |
-| W2-C  | DC-18, DC-19, DC-20 | Calendar occurrences, per-deal call proof and invoice mail capture feed the same evidence read.                 | `engine/calendar/next-agenda.ts`, `engine/calendar/meetings.ts`, `engine/deals/call-capture.ts`, `studio/mail/agenda.py`, `studio/nightly/dispatch.py` |
+- **Drawn steps.** The Studio halves of DC-14, DC-15 and DC-18, and DC-20.
+- **Lane.** `lane-studio-capture`.
+- **depends_on.** None. It builds against the drawn door contracts in [flows](flows.md), and its Python tests fake the Engine doors. Integration proves the pairing.
+- **Makes real.** Attachment posting by message with waiting retries, the local PDF text reader and its single bounded structured attempt, cancelled and moved occurrences in the agenda upload, the invoice senders read and invoice mail capture.
+- **Reader choice.** `pypdf` reads page text. It is a maintained pure-Python package with a documented `PdfReader(...).pages[i].extract_text()` entry point. The builder imports it only at the reader boundary, as `live.py` does for `websockets`, so the tests stay hermetic. macOS PDFKit through a Swift helper was the other option checked and needs a compiled helper.
+- **Files.** `studio/mail/intake.py`, `studio/mail/agenda.py`, `studio/mail/lease_text.py` (new), `studio/mail/__main__.py`, `studio/mail/requirements.txt`, `studio/mail/README.md`, `studio/mail/tests/test_ports.py`, `studio/mail/tests/test_lease_text.py` (new), `engine/invoice-evidence.ts`, `engine/invoice-evidence.test.ts`.
+
+| Criterion | Observable result                                                                                               | Proof                                           |
+| --------- | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| D1        | Attachments post by message, wait and retry on later scans, with no folder rule.                                | `test_ports.py`.                                |
+| D2        | Page text posts once and one structured attempt runs only when the Engine reports the candidate is not savable. | `test_lease_text.py`.                           |
+| D3        | Cancelled and moved occurrences are sent while agenda items still hide cancelled meetings.                      | `test_ports.py`.                                |
+| D4        | Trusted-sender invoice mail posts once with the drawn reference. The senders read answers only `mail_capture`.  | `test_ports.py` and `invoice-evidence.test.ts`. |
+
+The Studio tests run with `python3 -m unittest discover -s studio/mail/tests`. They are not part of `npm run check` at the pin, so the batch records that run in its PR.
 
 ## Wave 3. Roadmap slices (not in this batch)
 
@@ -76,4 +92,4 @@ Every builder brief carries the filled Gate 1 Proof block from the time-warp sli
 | W3-A  | DC-21, DC-22, DC-23 | A full-portfolio manifest rehearses on staging and groups exceptions for one partner pass.     | `scripts/deal-data-hydration.ts`, `scripts/deal-data-hydration/evidence.ts` |
 | W3-B  | DC-24               | Approved bundles apply one deal at a time with no client effects, and a rerun changes nothing. | `scripts/deal-data-hydration.ts`                                            |
 
-Wave 2 and Wave 3 each need their own Gate 1 approval on a revision of this drawing. Their file lists are recorded again against that later base.
+Wave 3 needs its own Gate 1 approval on a revision of this drawing. Its file list is recorded again against that later base.
