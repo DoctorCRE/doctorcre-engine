@@ -97,13 +97,13 @@
 	<main>
 		<header>
 			<h1>Deal capture and plan linking</h1>
-			<p>Everything a deal already has, and everything that arrives later, becomes checked facts on that deal. Every screen, Ask Doc and the Ontology read the same facts, so the Plan shows what is done, what is missing and when signing is expected.</p>
+			<p>Everything a deal already has, and everything that arrives later, becomes checked facts on that deal. Every screen, Ask Doc and the Ontology read the same facts, so the Plan shows what is done, what is missing and when signing is expected. Wave 1 is live. Wave 2, live capture, is the batch being approved now.</p>
 		</header>
 		<div class="layout">
 			<nav aria-label="Drawing sections">
 				<a href="#overview" aria-current="location">The whole picture</a>
-				<a href="#wave1">Wave 1: plan and money</a>
-				<a href="#wave2">Wave 2: live capture</a>
+				<a href="#wave1">Wave 1: live now</a>
+				<a href="#wave2">Wave 2: building next</a>
 				<a href="#wave3">Wave 3: past deals</a>
 				<a href="#decisions">Key decisions</a>
 			</nav>
@@ -129,8 +129,8 @@
 					</div>
 				</section>
 				<section class="view" id="wave1" hidden>
-					<h2>Wave 1: plan and money</h2>
-					<p>The first build uses facts already saved. Steps show done with their source, the forecast follows the main path, and real money records before the splits are set up.</p>
+					<h2>Wave 1: plan and money, live now</h2>
+					<p>Live since December 4. Steps show done with their source, the forecast follows the main path, and real money records before the splits are set up.</p>
 					<div class="frame">
 						<div class="diagram-tools" role="toolbar" aria-label="Wave 1: plan and money diagram controls">
 							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
@@ -149,8 +149,8 @@
 					</div>
 				</section>
 				<section class="view" id="wave2" hidden>
-					<h2>Wave 2: live capture</h2>
-					<p>New mail, files, meetings, calls and invoice mail reach the right deal by fixed rules, or wait for a partner.</p>
+					<h2>Wave 2: live capture, building next</h2>
+					<p>New mail, files, signed leases, meetings, calls and invoice mail reach the right deal by fixed rules, or wait for a partner. A partner confirms every lease before it is saved.</p>
 					<div class="frame">
 						<div class="diagram-tools" role="toolbar" aria-label="Wave 2: live capture diagram controls">
 							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
@@ -159,13 +159,13 @@
 							<output aria-label="Zoom level">100%</output>
 						</div>
 						<div class="canvas" role="application" aria-label="Wave 2: live capture diagram. Arrow keys pan, plus and minus zoom, zero fits.">
-							<img src="views/wave2-live-capture.svg" alt="New mail links to a deal when the same conversation and people already belong to one deal, or when exactly one deal matches the people and property. Otherwise a partner reviews it. Linked attachments are filed. A signed lease or LOI is read with page references, and once the property is certain a lease version is saved and its key dates are proposed. Meetings count once a partner confirms they happened, calls count only for the deal they were about, and invoice mail is matched to one installment overnight.">
+							<img src="views/wave2-live-capture.svg" alt="New mail waits for a partner when a partner already rejected a deal for it. Otherwise it links when the same conversation in that mailbox, with the same people, belongs to one deal, or when exactly one deal, open or ended, matches the people and the property. New people or several deals send it to a partner, and its files wait too. Linked mail files its attachments from that mailbox only. A lease or LOI is read with a page for each term. A signed one with no conflicting terms goes to a partner to confirm the terms and property, then a lease version is saved and its key dates are proposed. Anything else stays a deal file. Meetings keep every move or cancellation and count once a partner confirms they happened. Calls count only for the deal they named, with consent. Invoice mail from a trusted sender is captured once and matched to one installment overnight.">
 						</div>
 					</div>
 					<div class="cards">
-						<article><h3>What happens</h3><p>Mail joins a deal only by fixed rules. Its files follow. A signed lease is read, saved as a version and proposes its key dates. Meetings, calls and invoice mail add proof the same way.</p></article>
+						<article><h3>What happens</h3><p>Mail joins a deal only by fixed rules. Its files follow. A signed lease is read with page references, confirmed by a partner, saved as a version and proposes its key dates. Meetings, calls and invoice mail add proof the same way.</p></article>
 						<article><h3>Why it matters</h3><p>Signed leases, LOIs and invoices stop sitting unread in an inbox. Lease dates appear for confirmation without retyping.</p></article>
-						<article><h3>How edge cases are protected</h3><p>One mailbox never sees another's mail. An unlink is remembered. Drafts never become final terms. Calendar invitations never count as meetings held.</p></article>
+						<article><h3>How edge cases are protected</h3><p>One mailbox never sees another's mail. An unlink is remembered. Doc suggests a deal but never files it alone. Drafts never become final terms, and a model's confidence never saves anything. Calendar invitations never count as meetings held.</p></article>
 					</div>
 				</section>
 				<section class="view" id="wave3" hidden>
@@ -190,13 +190,13 @@
 				</section>
 				<section class="decisions" id="decisions" hidden>
 					<h2>Key decisions</h2>
-					<p>Five choices are open for the owner. Wave 1 is drawn on each recommendation and keeps today's partner check rules, so it can be built while the rest is decided.</p>
+					<p>The owner approved all five recommendations on December 4. Wave 2 follows them and adds no new open question.</p>
 					<ul>
-						<li><strong>Who decides a step is done.</strong> Recommended: a partner's check or skip comes first, then saved proof. New proof sources are added one at a time. Lease term review becomes an explicit partner check.</li>
-						<li><strong>What holds up signing.</strong> Recommended: only main steps set the expected signing day. Side tasks and partner checks run alongside. A Renewal uses its own timing, then the Lease timing. Land stays a reviewed fallback.</li>
-						<li><strong>Money before splits.</strong> Recommended: record real invoices and payments now, show the unknown part of the fee, and calculate splits once the fee and the partners' splits are set up. Today's invoice rule for moving a deal stays as it is.</li>
-						<li><strong>Automatic linking.</strong> Recommended: link only by fixed rules. Anything new, shared or uncertain waits for a partner. Finance, signed legal facts and recorded calls stay in partner review.</li>
-						<li><strong>Filling in past deals.</strong> Recommended: rehearse on staging, review grouped exceptions once, then apply deal by deal. Newer partner work wins and missing facts stay marked as unknown.</li>
+						<li><strong>Who decides a step is done.</strong> Approved: a partner's check or skip comes first, then saved proof. New proof sources are added one at a time. Lease term review becomes an explicit partner check.</li>
+						<li><strong>What holds up signing.</strong> Approved: only main steps set the expected signing day. Side tasks and partner checks run alongside. A Renewal uses its own timing, then the Lease timing. Land stays a reviewed fallback.</li>
+						<li><strong>Money before splits.</strong> Approved: record real invoices and payments now, show the unknown part of the fee, and calculate splits once the fee and the partners' splits are set up. Today's invoice rule for moving a deal stays as it is.</li>
+						<li><strong>Automatic linking.</strong> Approved: link only by fixed rules. Anything new, shared or uncertain waits for a partner. Finance, signed legal facts and recorded calls stay in partner review.</li>
+						<li><strong>Filling in past deals.</strong> Approved: rehearse on staging, review grouped exceptions once, then apply deal by deal. Newer partner work wins and missing facts stay marked as unknown.</li>
 					</ul>
 					<p>Already settled: commissions are recorded once with the split kept separate, expected dates are computed and never saved as commitments, workflow gates advise rather than block, and everything in this drawing uses made-up examples.</p>
 				</section>
