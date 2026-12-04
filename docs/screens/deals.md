@@ -295,6 +295,8 @@ See [Planned tours on a deal](../new-database.md#planned-tours-on-a-deal).
 
 ### Client website
 
+The [interactive client portal](../client-portal/README.md) has a separate sign-in host. Enrollment, partner preview and sharing controls are part of the portal batch.
+
 - [ ] From the **Client website** tab, partners can open the site as the client sees it. A line at the top shows the site's name, **Copy client link** and **Open as client**. Open as client opens the site already unlocked in a new tab and never asks for a password. Copy client link copies the client's own address, which asks for their password, and the button says Copied. Under the line, a large link with the site's address opens it the same way as Open as client. The share site refuses to be shown inside another page, so the site always opens in its own tab.
 - [ ] A deal with no website shows one line and **Build client website**.
 - [ ] The new database keeps each deal's client website registration (owner, 2026-11-18, #728).

@@ -6,25 +6,25 @@
   "compatibility_flags": ["global_fetch_strictly_public"],
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [],
+  "routes": [{ "pattern": "client.doctorcre.com", "custom_domain": true }],
   "assets": { "directory": "./dist/site", "binding": "ASSETS", "run_worker_first": true },
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
-  "vars": { "APP_ENV": "production", "WORKSPACE_COMMAND_CENTER_READ_ENABLED": "true", "CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com" },
-  "services": [{ "binding": "ENGINE", "service": "doctorcre-engine" }, { "binding": "PARTNER_APP", "service": "doctorcre-engine", "entrypoint": "PartnerApp" }],
+  "vars": { "APP_ENV": "production", "WORKSPACE_COMMAND_CENTER_READ_ENABLED": "true", "CLIENT_PORTAL_ORIGIN": "https://client.doctorcre.com", "CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com" },
+  "services": [{ "binding": "ENGINE", "service": "doctorcre-engine" }, { "binding": "PARTNER_APP", "service": "doctorcre-engine", "entrypoint": "PartnerApp" }, { "binding": "CLIENT_PORTAL", "service": "doctorcre-engine", "entrypoint": "ClientPortal" }],
   "kv_namespaces": [{ "binding": "ENGINE_ROUTING", "id": "1b69f9569abb4f33b22356bd621349d4" }],
-  "observability": { "enabled": true, "head_sampling_rate": 0.1 },
+  "observability": { "enabled": true, "head_sampling_rate": 0.1, "logs": { "enabled": true, "invocation_logs": false } },
   "limits": { "cpu_ms": 200 },
   "env": {
     "staging": {
       "name": "doctorcre-app-staging",
-      "observability": { "enabled": true, "head_sampling_rate": 0.01 },
+      "observability": { "enabled": true, "head_sampling_rate": 0.01, "logs": { "enabled": true, "invocation_logs": false } },
       "workers_dev": true,
       "preview_urls": false,
-      "routes": [],
+      "routes": [{ "pattern": "client-staging.doctorcre.com", "custom_domain": true }],
       "assets": { "directory": "./dist/site", "binding": "ASSETS", "run_worker_first": true },
       "version_metadata": { "binding": "CF_VERSION_METADATA" },
-      "vars": { "APP_ENV": "staging", "WORKSPACE_COMMAND_CENTER_READ_ENABLED": "true", "CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev" },
-      "services": [{ "binding": "ENGINE", "service": "doctorcre-engine-staging" }, { "binding": "PARTNER_APP", "service": "doctorcre-engine-staging", "entrypoint": "PartnerApp" }],
+      "vars": { "APP_ENV": "staging", "WORKSPACE_COMMAND_CENTER_READ_ENABLED": "true", "CLIENT_PORTAL_ORIGIN": "https://client-staging.doctorcre.com", "CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev" },
+      "services": [{ "binding": "ENGINE", "service": "doctorcre-engine-staging" }, { "binding": "PARTNER_APP", "service": "doctorcre-engine-staging", "entrypoint": "PartnerApp" }, { "binding": "CLIENT_PORTAL", "service": "doctorcre-engine-staging", "entrypoint": "ClientPortal" }],
       "kv_namespaces": [{ "binding": "ENGINE_ROUTING", "id": "fc20a119f7644a268fc5878248a07bf7" }]
     }
   }

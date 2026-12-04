@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · DoctorCRE Client Portal</title>
+  <link rel="stylesheet" href="/css/tokens.css">
+  <link rel="stylesheet" href="/css/portal.css">
+  <script src="/js/ui-client-portal-sign-in.generated.js" type="module"></script>
+</head>
+<body>
+  <main class="portal-card">
+    <p class="portal-brand">DoctorCRE</p>
+    <h1>Sign in to your client portal</h1>
+    <form id="portal-sign-in" action="/sign-in" method="post">
+      <label for="portal-email">Email address</label>
+      <input id="portal-email" type="email" name="email" autocomplete="email" maxlength="254" required>
+      <input type="hidden" name="nonce" value="<!--portal:nonce-->">
+      <input type="hidden" name="next" value="<!--portal:next-->">
+      <div id="portal-turnstile" data-sitekey="<!--portal:sitekey-->" data-action="<!--portal:action-->"></div>
+      <button class="portal-primary" type="submit" disabled>Send sign-in link</button>
+    </form>
+    <p id="portal-status" role="status"></p>
+    <div id="portal-retry" hidden>
+      <p>If verification is blocked on clinic Wi-Fi, try switching to cellular data.</p>
+      <button type="button">Retry verification</button>
+    </div>
+    <noscript><p>Enable JavaScript to verify your sign-in request.</p></noscript>
+  </main>
+</body>
+</html>

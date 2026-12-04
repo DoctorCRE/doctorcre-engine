@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { JSDOM } from "jsdom";
+import type { TurnstileOptions } from "../src/ui/client-portal/sign-in.ts";
+import worker from "../src/worker.js";
+
+const handleDoctorcreRequest = worker.fetch;
+
+const portal = "https://client.example.test";
+const partner = "https://partner.example.test";
+const noCookie = "__Host-doctorcre_session=partner; __Host-dealroom_session=old; unrelated=other";
+const portalCookies =
+  "__Host-doctorcre_portal=client; __Host-doctorcre_preview=preview; __Host-doctorcre_portal_form=form; __Host-doctorcre_portal_handoff=handoff";
+
+function request(path: string, init?: RequestInit, origin = portal) {
+  return new Request(origin + path, init);
+}
+
+function environment() {
+  const calls: { portal: Request[]; assets: string[]; partners: Request[] } = { portal: [], assets: [], partners: [] };
+  const env = {
+    APP_ENV: "staging",
+    GIT_SHA: "",
+    CLIENT_PORTAL_ORIGIN: portal,
+    PARTNER_APP: {
+      fetch: async (request: Request) => {
+        calls.partners.push(request);
+        return Response.json({ partner: true });
+      },
+    },
+    ENGINE: { fetch: async () => assert.fail("portal reached public Engine") },
+    ASSETS: {
+      fetch: async (request: Request) => {
+        const { pathname } = new URL(request.url);
+        calls.assets.push(pathname);
+        const file = pathname.includes(".") ? pathname : `${pathname}.html`;
+        return new Response(await readFile(new URL(`..${file}`, import.meta.url), "utf8"));
+      },
+    },
+    CLIENT_PORTAL: {
+      fetch: async (request: Request) => {
+        calls.portal.push(request);
+        const { pathname } = new URL(request.url);
+        if (pathname === "/sign-in")
+          return Response.json(
+            {
+              nonce: "form-nonce",
+              siteKey: "fixture-widget",
+              action: "portal_magic_link",
+              next: "",
+            },
+            {
+              headers: {
+                "set-cookie": "__Host-doctorcre_portal_form=fixture; Path=/; Secure; HttpOnly; SameSite=Strict",
+              },
+            },
+          );
+        if (pathname.startsWith("/l/"))
+          return new Response(null, {
+            status: 303,
+            headers: {
+              location: "/confirm",
+              "set-cookie": "__Host-doctorcre_portal_handoff=fixture; Path=/; Secure; HttpOnly; SameSite=Lax",
+            },
+          });
+        if (pathname === "/confirm" && request.method === "GET") return Response.json({ nonce: "confirm-nonce" });
+        if (pathname === "/confirm" && request.method === "POST")
+          return Response.json({ error: "link_expired" }, { status: 410 });
+        if (pathname === "/preview")
+          return Response.json({ error: "not_found", message: "This preview ended" }, { status: 404 });
+        return Response.json({}, { headers: { "x-portal-csrf": "session-proof" } });
+      },
+    },
+  };
+  return { env, calls };
+}
+
+test("portal host refuses routes outside its allowlist before any partner, public or asset fallback", async () => {
+  const { env, calls } = environment();
+  for (const path of [
+    "/api/engine/deals",
+    "/mcp",
+    "/auth/signout",
+    "/api/auth/sign-in",
+    "/doc-link",
+    "/api/engine/doc/link",
+    "/intake",
+    "/jobs",
+    "/pipeline.html",
+    "/sw.js",
+    "/portal/sign-in.html",
+    "/css/deal-client-portal.css",
+  ]) {
+    const response = await handleDoctorcreRequest(request(path, { headers: { cookie: noCookie } }), env);
+    assert.equal(response.status, 404, path);
+    assert.deepEqual(await response.json(), { error: "not_found" }, path);
+    assert.equal(response.headers.get("cache-control"), "private, no-store", path);
+    assert.equal(response.headers.get("x-content-type-options"), "nosniff", path);
+    assert.deepEqual(response.headers.getSetCookie(), [], path);
+  }
+  assert.deepEqual(calls, { portal: [], assets: [], partners: [] });
+});
+
+test("only the exact origin can reach the named portal binding", async () => {
+  const { env, calls } = environment();
+  for (const other of [
+    partner,
+    "http://client.example.test",
+    "https://client.example.test:444",
+    "https://not-client.example.test",
+  ]) {
+    await handleDoctorcreRequest(request("/sign-in", undefined, other), env);
+  }
+  assert.equal(calls.portal.length, 0);
+  const response = await handleDoctorcreRequest(request("/api/engine/deals", undefined, partner), env);
+  assert.equal(response.status, 200);
+  assert.equal(calls.partners.length, 1);
+});
+
+test("portal binding receives only portal cookies and allowlisted headers", async () => {
+  const { env, calls } = environment();
+  const response = await handleDoctorcreRequest(
+    request("/sign-in", {
+      headers: {
+        cookie: `${noCookie}; ${portalCookies}`,
+        authorization: "Bearer fixture",
+        origin: portal,
+        "x-carr-csrf": "partner-proof",
+        "x-portal-csrf": "portal-proof",
+        "cf-connecting-ip": "192.0.2.17",
+        "x-forwarded-for": "192.0.2.18",
+      },
+    }),
+    env,
+  );
+  assert.equal(response.status, 200);
+  const forwarded = calls.portal[0];
+  assert.ok(forwarded);
+  assert.equal(forwarded.redirect, "manual");
+  assert.equal(forwarded.headers.get("cookie"), portalCookies);
+  for (const header of ["authorization", "x-carr-csrf", "x-forwarded-for"]) {
+    assert.equal(forwarded.headers.get(header), null, header);
+  }
+  assert.equal(forwarded.headers.get("x-portal-csrf"), "portal-proof");
+  assert.equal(forwarded.headers.get("cf-connecting-ip"), "192.0.2.17");
+  assert.equal(forwarded.headers.get("origin"), portal);
+});
+
+test("portal renders the Managed Turnstile form and the script-free, token-free confirm form", async () => {
+  const { env, calls } = environment();
+  const browser = { headers: { accept: "text/html" } };
+  const signIn = await handleDoctorcreRequest(request("/sign-in", browser), env);
+  assert.match(
+    signIn.headers.get("content-security-policy") ?? "",
+    /script-src 'self' https:\/\/challenges\.cloudflare\.com/,
+  );
+  assert.match(signIn.headers.getSetCookie()[0] ?? "", /^__Host-doctorcre_portal_form=/);
+  const form = await signIn.text();
+  assert.match(form, /name="email"/);
+  assert.match(form, /name="nonce" value="form-nonce"/);
+  assert.match(form, /data-sitekey="fixture-widget" data-action="portal_magic_link"/);
+  assert.match(form, /Retry verification/);
+  assert.match(form, /src="\/js\/ui-client-portal-sign-in\.generated\.js" type="module"/);
+
+  for (const method of ["GET", "HEAD"]) {
+    const landing = await handleDoctorcreRequest(request("/l/fixture-link-token", { ...browser, method }), env);
+    assert.equal(landing.status, 303);
+    assert.equal(landing.headers.get("location"), "/confirm");
+    assert.equal(landing.headers.get("referrer-policy"), "no-referrer");
+    assert.equal(landing.headers.get("cache-control"), "no-store");
+    assert.match(landing.headers.getSetCookie()[0] ?? "", /__Host-doctorcre_portal_handoff=.*; Path=\//);
+    assert.equal(await landing.text(), "");
+  }
+  const confirm = await handleDoctorcreRequest(request("/confirm", browser), env);
+  assert.equal(confirm.headers.get("referrer-policy"), "strict-origin");
+  const markup = await confirm.text();
+  assert.match(markup, /<form action="\/confirm" method="post">/);
+  assert.match(markup, /name="nonce" value="confirm-nonce"/);
+  assert.match(markup, /Continue to your portal<\/button>/);
+  assert.doesNotMatch(markup, /<script|fixture-link-token/);
+  const expired = await handleDoctorcreRequest(
+    request("/confirm", {
+      ...browser,
+      method: "POST",
+      body: new URLSearchParams({ nonce: "confirm-nonce" }),
+    }),
+    env,
+  );
+  assert.equal(expired.status, 410);
+  assert.match(await expired.text(), /href="\/sign-in">Request a new link/);
+  assert.deepEqual(calls.assets, ["/portal/sign-in", "/portal/confirm", "/portal/confirm"]);
+});
+
+test("the portal shell exposes sign out with the session token and renders an ended preview", async () => {
+  const { env } = environment();
+  const browser = { headers: { accept: "text/html" } };
+  const home = await handleDoctorcreRequest(request("/", browser), env);
+  const html = await home.text();
+  assert.match(html, /<form action="\/sign-out" method="post">/);
+  assert.match(html, /name="csrf" value="session-proof"/);
+  const preview = await handleDoctorcreRequest(request("/preview", browser), env);
+  assert.equal(preview.status, 404);
+  assert.match(await preview.text(), /This preview ended/);
+});
+
+test("verification retry refreshes the nonce and keeps the typed email after a script failure or expiry", async (t) => {
+  const { env } = environment();
+  const browser = { headers: { accept: "text/html" } };
+  const response = await handleDoctorcreRequest(request("/sign-in", browser), env);
+  const { window } = new JSDOM(await response.text(), { url: `${portal}/sign-in` });
+  const challenges: TurnstileOptions[] = [];
+  for (const [name, value] of Object.entries({
+    window,
+    document: window.document,
+    HTMLElement: window.HTMLElement,
+    HTMLFormElement: window.HTMLFormElement,
+    HTMLInputElement: window.HTMLInputElement,
+    location: window.location,
+    matchMedia: () => ({ matches: false }),
+    fetch: async () => Response.json({ nonce: "fresh-nonce" }),
+  })) {
+    const original = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { value, configurable: true });
+    t.after(() => {
+      if (original) Object.defineProperty(globalThis, name, original);
+      else Reflect.deleteProperty(globalThis, name);
+    });
+  }
+  t.after(() => window.close());
+  const address = window.document.querySelector<HTMLInputElement>("#portal-email");
+  const retry = window.document.querySelector<HTMLElement>("#portal-retry");
+  const submit = window.document.querySelector<HTMLButtonElement>('button[type="submit"]');
+  const retryButton = retry?.querySelector("button");
+  assert.ok(address && retry && submit && retryButton);
+  address.value = "contact@example.test";
+
+  await import("../src/ui/client-portal/sign-in.ts");
+  const script = window.document.querySelector('script[src^="https://challenges.cloudflare.com/"]');
+  assert.ok(script);
+  script.dispatchEvent(new window.Event("error"));
+  await new Promise(setImmediate);
+  assert.equal(retry.hidden, false);
+  assert.equal(submit.disabled, true);
+
+  window.turnstile = {
+    remove() {},
+    render(_target: HTMLElement, options: TurnstileOptions) {
+      challenges.push(options);
+      return "widget";
+    },
+  };
+  retryButton.click();
+  await new Promise(setImmediate);
+  const [challengeOptions] = challenges;
+  assert.ok(challengeOptions);
+  assert.equal(challengeOptions.action, "portal_magic_link");
+  assert.equal(challengeOptions.cData, "fresh-nonce");
+  assert.equal(address.value, "contact@example.test");
+  challengeOptions.callback();
+  assert.equal(submit.disabled, false);
+  challengeOptions["expired-callback"]();
+  assert.equal(submit.disabled, true);
+  assert.equal(retry.hidden, false);
+  assert.equal(address.value, "contact@example.test");
+});
+
+test("the partner Deals document permits a top-level form to the exact portal origin", async () => {
+  const { env, calls } = environment();
+  const response = await handleDoctorcreRequest(request("/deals", { method: "HEAD" }, partner), env);
+  assert.equal(response.status, 200);
+  assert.match(
+    response.headers.get("content-security-policy") ?? "",
+    /form-action 'self' https:\/\/client\.example\.test;/,
+  );
+  assert.equal(response.headers.get("referrer-policy"), "strict-origin");
+  assert.equal(calls.portal.length, 0);
+});

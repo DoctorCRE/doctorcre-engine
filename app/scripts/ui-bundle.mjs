@@ -88,6 +88,7 @@ export const UI_ENTRIES = {
   'ui-client-deals': 'client-deals',
   'ui-vendor-relationships': 'vendor-relationships',
   'ui-deal-client-portal': 'deal-client-portal',
+  'ui-client-portal-sign-in': 'client-portal/sign-in',
   'ui-timeline': 'timeline',
   'ui-deal-plan': 'deal-plan',
   'ui-page-placeholders': 'page-placeholders',

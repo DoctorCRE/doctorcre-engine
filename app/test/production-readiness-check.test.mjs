@@ -4,14 +4,17 @@ import test from "node:test";
 
 const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 
-test("production uses both Engine entrypoints and keeps its existing route settings", () => {
+test("production binds the named portal entrypoint and exact portal host", () => {
   assert.equal(config.name, "doctorcre-app");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
-  assert.deepEqual(config.routes, []);
+  assert.deepEqual(config.routes, [{ pattern: "client.doctorcre.com", custom_domain: true }]);
+  assert.equal(config.vars.CLIENT_PORTAL_ORIGIN, "https://client.doctorcre.com");
+  assert.equal(config.vars.CLIENT_WEBSITE_ORIGIN, "https://share.doctorcre.com");
   assert.deepEqual(config.services, [
     { binding: "ENGINE", service: "doctorcre-engine" },
     { binding: "PARTNER_APP", service: "doctorcre-engine", entrypoint: "PartnerApp" },
+    { binding: "CLIENT_PORTAL", service: "doctorcre-engine", entrypoint: "ClientPortal" },
   ]);
   assert.deepEqual(config.kv_namespaces, [{ binding: "ENGINE_ROUTING", id: "1b69f9569abb4f33b22356bd621349d4" }]);
   assert.equal(config.vars.APP_ENV, "production");
@@ -22,10 +25,12 @@ test("staging points only to staging Engine entrypoints", () => {
   const staging = config.env.staging;
   assert.equal(staging.name, "doctorcre-app-staging");
   assert.equal(staging.workers_dev, true);
-  assert.deepEqual(staging.routes, []);
+  assert.deepEqual(staging.routes, [{ pattern: "client-staging.doctorcre.com", custom_domain: true }]);
+  assert.equal(staging.vars.CLIENT_PORTAL_ORIGIN, "https://client-staging.doctorcre.com");
   assert.deepEqual(staging.services, [
     { binding: "ENGINE", service: "doctorcre-engine-staging" },
     { binding: "PARTNER_APP", service: "doctorcre-engine-staging", entrypoint: "PartnerApp" },
+    { binding: "CLIENT_PORTAL", service: "doctorcre-engine-staging", entrypoint: "ClientPortal" },
   ]);
   assert.deepEqual(staging.kv_namespaces.map(({ binding }) => binding), ["ENGINE_ROUTING"]);
   assert.notEqual(staging.kv_namespaces[0].id, config.kv_namespaces[0].id, "staging read switches must not flip production");
@@ -55,7 +60,7 @@ test("only the Access-gated staging Worker enables workers.dev and no environmen
   for (const [name, environment] of [['production', config], ...Object.entries(config.env)]) {
     assert.equal("account_id" in environment, false, `${name} account comes from the environment`);
     assert.equal(environment.preview_urls, false, `${name} must explicitly disable preview_urls`);
-    assert.deepEqual(environment.routes, [], `${name} must not add routes`);
+    assert.equal(environment.observability.logs.invocation_logs, false);
     assert.equal(environment.workers_dev, name === 'staging', `${name} workers_dev must match the staging exception`);
     if (name === 'staging') {
       assert.equal(environment.name, 'doctorcre-app-staging');

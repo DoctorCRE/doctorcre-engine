@@ -1,0 +1,109 @@
+body {
+  margin: 0;
+  background: var(--ground);
+  color: var(--fg);
+  font: var(--font-weight-regular) 1rem / 1.55 var(--font-text);
+}
+
+.portal-card,
+.portal-content {
+  box-sizing: border-box;
+  padding: clamp(1rem, 5vw, 2rem);
+  margin-inline: auto;
+}
+
+.portal-card {
+  max-width: 30rem;
+  margin-block: clamp(1rem, 9vh, 6rem);
+  background: var(--surface-1);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 1rem;
+}
+
+.portal-content {
+  max-width: 64rem;
+}
+
+.portal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: .75rem clamp(1rem, 5vw, 2rem);
+  gap: 1rem;
+  background: var(--surface-1);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.portal-brand {
+  color: var(--fg);
+  font-weight: var(--font-weight-strong);
+  margin-block: 0;
+}
+
+h1 {
+  font-size: var(--font-size-4);
+  line-height: 1.2;
+  margin: .5rem 0 1.25rem;
+}
+
+.portal-card form:not([hidden]) {
+  display: grid;
+  gap: .75rem;
+}
+
+input, button, a {
+  box-sizing: border-box;
+  font: inherit;
+}
+
+input[type="email"], button, .portal-primary, .portal-header a {
+  min-height: 44px;
+}
+
+input[type="email"], button, .portal-primary {
+  padding: .5rem .75rem;
+  border: 1px solid var(--hairline-strong);
+  border-radius: .45rem;
+  background: var(--surface-2);
+  color: var(--fg);
+}
+
+button, .portal-primary {
+  cursor: pointer;
+  font-weight: var(--font-weight-strong);
+}
+
+.portal-primary, .portal-header a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.portal-primary {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  text-decoration: none;
+}
+
+.portal-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
+}
+
+button:disabled {
+  opacity: .55;
+  cursor: default;
+}
+
+#portal-status:empty {
+  display: none;
+}
+
+#portal-retry p {
+  color: var(--fg-muted);
+}

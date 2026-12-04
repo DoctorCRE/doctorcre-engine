@@ -55,3 +55,11 @@ The owner locked the v1 product direction and approved all eight Gate 1 defaults
 - Property releases store `base_rent_psf_year`, `estimated_opex_psf_year`, `rentable_sq_ft`, `cost_as_of_on`, `build_out_contribution`, `parking_summary` and `space_notes`. A missing cost input renders “Ask your broker”.
 - A standalone property release can store a partner-selected `suite_label` and an approved `photo_object_key`.
 - A party merge does not transfer its portal enrollment. A partner explicitly enrolls the surviving contact.
+
+## CP2 sign-in and upload decisions
+
+- DQ1 and DQ2. The client and preview session cookies are `__Host-doctorcre_portal` and `__Host-doctorcre_preview`. The sealed form and handoff cookies also use `Path=/` to satisfy the `__Host-` prefix rules. The sign-in and confirm handlers verify the cookie's purpose and nonce.
+- DQ11. Sign-in, confirm and preview exchange establish credentials using their own nonce or grant and an exact Origin check. Authenticated mutations also require same-origin Fetch Metadata and a per-session CSRF token.
+- DQ6. Sign out and Exit preview call `portal_revoke_session` under the client role. Content reads in preview use the SELECT-only preview role, and preview content mutations return `403 preview_read_only`.
+- The Worker generates 32 random bytes for each sign-in and session credential, passes only their SHA-256 digests to the database, and uses the normalized email solely for recipient lookup and delivery.
+- Q09. The owner approved strict format, magic-byte and parser checks for v1 on 2026-12-03 at 21:07 CT. Keep the `scan_verdict` quarantine hook for a future ClamAV add-on.

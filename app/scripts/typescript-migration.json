@@ -199,6 +199,7 @@
     "scripts/verify-app-release.mjs",
     "smoke/production/release-identity.mjs",
     "src/preview-worker.js",
+    "src/share-host.js",
     "src/worker.js",
     "test/accounts-clarity-browser.test.mjs",
     "test/accounts-fixture-urgency-check.test.mjs",

@@ -43,6 +43,7 @@ A failed App release restores that App Worker's prior version when the attempted
 ```text
 partner ─▶ App ─▶ PartnerApp ─▶ next schema
 Studio programs ─▶ Engine /jobs ─▶ next schema
+client portal ─▶ App portal origin ─▶ Engine ClientPortal ─▶ next schema
 client website ─▶ share Worker ─▶ Engine ClientWebsiteAccess ─▶ next schema
 Doc Link and Own Claude ─▶ their authenticated public Engine routes
 Engine ─▶ R2

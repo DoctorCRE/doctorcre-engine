@@ -1,3 +1,8 @@
+import { messagesSection } from "./client-portal/messages.ts";
+import { requestsSection } from "./client-portal/requests.ts";
+import { sharingSection } from "./client-portal/sharing.ts";
+import { toursSection } from "./client-portal/tours.ts";
+
 export type ClientPortalView = { deal: string; url: unknown; clientName: unknown };
 
 const COPY_LABEL = "Copy client link";
@@ -8,7 +13,17 @@ const esc = (value: unknown) =>
   );
 
 /** The partners' view of the client's site. The share site refuses framing, so the site opens in its own tab. */
-export function clientPortalHtml({ deal, url, clientName }: ClientPortalView): string {
+export function clientPortalHtml(view: ClientPortalView): string {
+  return [
+    clientWebsiteHtml(view),
+    sharingSection(view),
+    requestsSection(view),
+    toursSection(view),
+    messagesSection(view),
+  ].join("");
+}
+
+function clientWebsiteHtml({ deal, url, clientName }: ClientPortalView): string {
   if (typeof url !== "string" || !/^https:\/\/[^/]/i.test(url))
     return '<p class="deal-client-portal-none">No client website yet.</p>';
   const title = typeof clientName === "string" && clientName ? `Website for ${esc(clientName)}` : "Client website";
