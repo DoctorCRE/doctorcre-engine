@@ -175,8 +175,14 @@ export const withBusyBoard = (board: Board): Board => ({
   ],
 });
 
-/** The board seed down to two open deals: a quiet week with most phases empty. */
-export const withSparseBoard = (board: Board): Board => ({ ...board, deals: board.deals.slice(1, 3) });
+/**
+ * The board seed down to two open local deals: a quiet week with most phases empty.
+ * The fixture client files the seed's first five deals under National Accounts, so they stay off the local board.
+ */
+export const withSparseBoard = (board: Board): Board => ({
+  ...board,
+  deals: [...board.deals.slice(0, 5), ...board.deals.filter((deal) => ["d14", "d20"].includes(String(deal.id)))],
+});
 
 /** A busy board with a long Closed history and a long Parked list, to open both at once. */
 export const withFullBoard = (board: Board): Board => {

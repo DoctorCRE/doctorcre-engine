@@ -273,6 +273,43 @@ test("the Deals board keeps deals in reach on a phone and fits one screen on lap
       });
 });
 
+test("narrow computer screens slide the board sideways before a phase heading or badge clips", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height] of [
+    [1024, 768],
+    [1280, 720],
+    [1440, 900],
+  ] as const)
+    for (const closed of ["collapsed", "expanded"] as const)
+      await t.test(`${width}x${height} Closed ${closed}`, async (t) => {
+        const page = await browser.newPage({ viewport: { width, height } });
+        t.after(() => page.close());
+        const server = await openBoard(page);
+        t.after(() => server.close());
+        if (closed === "expanded") {
+          await page.locator('[data-collapse-stage="closed"]').click();
+          await page.locator('.closed-column[data-collapsed="false"] .closed-cards').waitFor();
+          await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+        }
+        const fit = await page.evaluate(() => {
+          const slot = document.getElementById("appMainSlot");
+          return {
+            clippedHeadings: [...document.querySelectorAll(".kanban-column > h3 button > span")]
+              .filter((name) => name.scrollWidth > name.clientWidth)
+              .map((name) => name.textContent),
+            overflowingBadges: [...document.querySelectorAll(".kanban-column .deal-board-badge")].filter((badge) => {
+              const column = badge.closest(".kanban-column")?.getBoundingClientRect();
+              return column && badge.getBoundingClientRect().right > column.right + 0.5;
+            }).length,
+            page: document.documentElement.scrollHeight - innerHeight,
+            main: slot ? slot.scrollHeight - slot.clientHeight : 0,
+          };
+        });
+        assert.deepEqual(fit, { clippedHeadings: [], overflowingBadges: 0, page: 0, main: 0 }, JSON.stringify(fit));
+      });
+});
+
 test("the board scrolls with no visible bar and a faint thumb shows only while a column scrolls", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -567,6 +604,10 @@ test("the Deals board's marks keep WCAG AA contrast in every theme", async (t) =
           cardFocus: worst(".kanban-column .kanban-card", (node) =>
             contrast(token("--focus-ring"), fill(node.parentElement)),
           ),
+          // The hairline fold under a column's last visible card marks more cards below.
+          foldCue: worst(".kanban-column[data-column]", (node) =>
+            contrast(getComputedStyle(node, "::after").borderTopColor, fill(node)),
+          ),
           // A column under a dragged card fills with surface-2 inside its dashed outline.
           dropOutline: contrast(token("--fg-muted"), token("--surface-2")),
           // Text: 4.5:1.
@@ -580,7 +621,7 @@ test("the Deals board's marks keep WCAG AA contrast in every theme", async (t) =
         };
       });
       const short = Object.entries(ratios).filter(
-        ([mark, ratio]) => ratio < (["ownerRing", "cardFocus", "dropOutline"].includes(mark) ? 3 : 4.5),
+        ([mark, ratio]) => ratio < (["ownerRing", "cardFocus", "dropOutline", "foldCue"].includes(mark) ? 3 : 4.5),
       );
       assert.deepEqual(short, [], JSON.stringify(ratios));
     });

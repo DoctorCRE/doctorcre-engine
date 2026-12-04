@@ -492,6 +492,8 @@ for (const [state, board] of [
       await app.open("/deals");
       await expect(browser.locator(".kanban-column .column-add").first()).toBeVisible();
       await settled(browser);
+      // The sparse board must hold two local deals, or it measures an empty board.
+      if (state === "sparse") expect(await browser.locator("#kanban .kanban-column .kanban-card").count()).toBe(2);
       const fit = await boardFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
       expectBoardFits(fit, report);
