@@ -73,6 +73,8 @@
 }
 
 .home-utility-controls { flex-wrap: wrap; gap: var(--space-2); }
+/* A flex item drops its edge spaces; keep the one between "Ask Doc:" and "Catch me up". */
+.home-utility-controls > :is(button, a) > .home-phone-hide { white-space: pre; }
 :is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a),
 .inbox-shell .home-queue-filters button,
 .inbox-shell .home-fold-toggle {

@@ -617,6 +617,7 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
   background: var(--surface-2);
   color: var(--fg);
   font-size: var(--font-size-5);
+  line-height: 1;
   cursor: pointer;
 }
 @media (max-width: 760px) {
