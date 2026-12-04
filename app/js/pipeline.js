@@ -115,6 +115,7 @@ const state = {
   closedDeals: null,
   lostDeals: null,
   parkedOpen: false,
+  closedOpen: false,
   boardFolds: new Set(),
   list: { groupBy: 'phase', folds: new Set(), columns: new Set(), parkedOpen: false },
   /** Ids, never rows: a lifted card, a chosen column, an open panel, a move in hand. */
@@ -259,6 +260,23 @@ function cardHtml(deal) {
     title: `<button class="card-open" type="button" data-open="${esc(deal.id)}" data-shortcut-open>${esc(dealTitle(deal))}</button>`,
     meta: `${badge}${ownerMarkHtml(actorName(deal.owner))}` });
 }
+const closedDate = deal => deal.closed_on || deal.invoiced_on || deal.phase_at || '';
+
+function closedCardHtml(deal, variant) {
+  const row = variant === 'row';
+  const label = deal.invoiced_on || deal.phase?.toLowerCase() === 'invoiced' ? 'Invoiced' : 'Closed';
+  const day = calendarDay(deal.invoiced_on || closedDate(deal));
+  const date = day ? ` · <time datetime="${day}">${dateCaption(day)}</time>` : '';
+  return workCard({ variant, className: `kanban-card closed-card${row ? ' deal-row' : ''}`, heading: 'h4',
+    attributes: `data-id="${esc(deal.id)}" ${row ? 'data-shortcut-card tabindex="0"' : 'tabindex="-1"'}`,
+    title: `<button class="card-open" type="button" data-open="${esc(deal.id)}"${row ? ' data-shortcut-open' : ''}>${esc(dealTitle(deal))}</button>`,
+    meta: `<span class="deal-board-badge">${label}${date}</span>${ownerMarkHtml(actorName(deal.owner))}` });
+}
+
+function closedCardsHtml(deals) {
+  return deals.map(deal => closedCardHtml(deal, 'tile')).join('');
+}
+
 function rowHtml(deal) {
   const parked = deal.operating_state === 'parked';
   const attention = attentionReason(deal) !== null;
@@ -454,6 +472,37 @@ function visibleBoardDeals() {
     .filter(d => state.scopeFilter !== 'flagged' || attentionReason(d) !== null)
     .filter(d => state.scopeFilter !== 'no-next-step' || missingNextStep(d));
 }
+function visibleClosedDeals() {
+  const owner = state.personalScope ? state.selfActor : state.filter;
+  const local = (state.closedDeals ?? (state.boardFromEngine ? [] : [...state.deals.values()])).filter(deal => {
+    const phase = deal.phase?.toLowerCase();
+    return deal.workspace_kind !== 'national_account' && !deal.account_client_id
+      && deal.outcome !== 'lost' && phase !== 'dead' && phase !== 'lost'
+      && (deal.outcome === 'won' || phase === 'closed' || phase === 'invoiced' || deal.closed_on || deal.invoiced_on);
+  });
+  if (!state.boardFromEngine && state.closedDeals === null && !local.length) return null;
+  return local.filter(deal => owner === 'all' || deal.owner === owner)
+    .sort((a, b) => closedDate(b).localeCompare(closedDate(a)) || dealTitle(a).localeCompare(dealTitle(b)));
+}
+
+function closedColumnHtml(deals) {
+  return `<section class="closed-column" data-column="closed" data-collapsed="${!state.closedOpen}" aria-label="Closed deals">
+    <h3><button type="button" data-collapse-stage="closed" aria-expanded="${state.closedOpen}" aria-controls="closedCards" aria-label="Closed · ${deals.length}">
+      <span>Closed</span><small>${deals.length}</small>
+    </button></h3>
+    <div id="closedCards" class="closed-cards"${state.closedOpen ? '' : ' inert'}>${state.closedOpen ? closedCardsHtml(deals) : ''}</div>
+  </section>`;
+}
+
+function toggleClosedColumn(button) {
+  const column = button.closest('.closed-column');
+  const cards = column.querySelector('.closed-cards');
+  if (state.closedOpen && !cards.hasChildNodes()) cards.innerHTML = closedCardsHtml(visibleClosedDeals() ?? []);
+  cards.inert = !state.closedOpen;
+  column.dataset.collapsed = String(!state.closedOpen);
+  button.setAttribute('aria-expanded', String(state.closedOpen));
+}
+
 function renderBoardMessage(status = state.boardSync?.status()) {
   const failed = status && (!status.online || [HEALTH.FAILED,HEALTH.RENDER_FAILED].includes(status.board_health));
   $('openDealsDefinitionOpen').hidden = failed || !state.boardRead;
@@ -526,16 +575,20 @@ function dealListGroups({ columns, unplaced }) {
 function dealListGroupHtml({ slug, label, deals }, expanded, index) {
   const headingId = `deal-list-group-${index}`;
   const region = slug === 'parked' ? `aria-label="${label} · ${deals.length}"` : `aria-labelledby="${headingId}"`;
+  const rows = !expanded ? [] : slug === 'closed'
+    ? deals.map(deal => closedCardHtml(deal, 'row'))
+    : urgencyOrder(deals).map(rowHtml);
   return `<section class="deal-list-phase" data-column="${esc(slug)}" ${region}>
     <h3 id="${headingId}"><button type="button" data-collapse-stage="${esc(slug)}" aria-expanded="${expanded}">${esc(label)} <small>${deals.length}</small></button></h3>
-    ${expanded ? urgencyOrder(deals).map(rowHtml).join('') : ''}
+    ${rows.join('')}
   </section>`;
 }
 
-function dealListHtml(grouped) {
+function dealListHtml(grouped, closed) {
   const groups = dealListGroups(grouped).map((group, index) =>
     dealListGroupHtml(group, !state.list.folds.has(group.slug), index));
   groups.push(dealListGroupHtml({ slug: 'parked', label: 'Parked', deals: grouped.parked }, state.list.parkedOpen, groups.length));
+  if (closed) groups.push(dealListGroupHtml({ slug: 'closed', label: 'Closed', deals: closed }, state.closedOpen, groups.length));
   const columns = Object.entries(listColumns).filter(([key]) => state.list.columns.has(key));
   const layout = columns.length ? ` data-facts="${columns.length}"` : '';
   const headers = columns.map(([, label]) => `<span>${label}</span>`).join('');
@@ -629,6 +682,7 @@ function renderBoard({ revealFocusedStage = false } = {}) {
     return;
   }
   const grouped = groupByColumn(rows);
+  const closed = visibleClosedDeals();
   state.unplaced = grouped.unplaced.length;
   const focusedStage = board.contains(document.activeElement) ? document.activeElement?.dataset?.collapseStage : null;
   const lane = $('prospectsLane');
@@ -641,7 +695,7 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   preserveBoardFocus({ board, document, announce, paint() {
     for (const child of [...board.children]) if (child !== lane) child.remove();
     const insert = list ? 'beforebegin' : 'afterend';
-    (lane ?? board).insertAdjacentHTML(lane ? insert : 'afterbegin', list ? dealListHtml(grouped) : grouped.columns.map((column) => {
+    (lane ?? board).insertAdjacentHTML(lane ? insert : 'afterbegin', list ? dealListHtml(grouped, closed) : grouped.columns.map((column) => {
       const cards = urgencyOrder(column.deals);
       const collapsed = state.boardFolds.has(column.slug);
       const chosen = state.lifted && state.target === column.slug;
@@ -650,7 +704,8 @@ function renderBoard({ revealFocusedStage = false } = {}) {
         <h3 title="${esc(PHASE_TRIGGERS[column.slug])}"><button type="button" data-collapse-stage="${esc(column.slug)}" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand' : 'Collapse'} ${esc(column.label)}"><span>${esc(column.label)}</span><small>${cards.length}</small></button></h3>
         ${collapsed ? '' : `${cards.map(cardHtml).join('')}<button class="column-add" type="button" data-add-to="${esc(column.value)}" aria-label="Add deal to ${esc(column.label)}">+ Add deal</button>`}
       </section>`;
-    }).join('') + (state.boardFromEngine ? '' : emptyStagesNote(grouped.columns.filter(c => !c.deals.length).length)) + `<details class="parked-lane"${state.parkedOpen ? ' open' : ''}><summary>Parked · ${grouped.parked.length}</summary><div class="parked-cards">${grouped.parked.map(cardHtml).join('')}</div></details>`);
+    }).join('') + (closed ? closedColumnHtml(closed) : '')
+      + (state.boardFromEngine ? '' : emptyStagesNote(grouped.columns.filter(c => !c.deals.length).length)) + `<details class="parked-lane"${state.parkedOpen ? ' open' : ''}><summary>Parked · ${grouped.parked.length}</summary><div class="parked-cards">${grouped.parked.map(cardHtml).join('')}</div></details>`);
   } });
   const note = $('boardNote');
   if (note) {
@@ -3920,6 +3975,12 @@ function wireBoard() {
     if (!toggle) return;
     const slug = toggle.dataset.collapseStage;
     if (slug === 'parked') { toggleParked(); return; }
+    if (slug === 'closed') {
+      state.closedOpen = !state.closedOpen;
+      if (state.view === 'board') toggleClosedColumn(toggle);
+      else renderBoard({ revealFocusedStage: true });
+      return;
+    }
     const list = state.view === 'list';
     const folds = list ? state.list.folds : state.boardFolds;
     const folded = !folds.has(slug);
@@ -4029,7 +4090,7 @@ function wireBoard() {
     // A lifted card keeps focus, even from its own controls: j/k would leave the lift and its target column behind.
     if ((event.key === 'j' || event.key === 'k') && state.lifted && state.lifted === card.dataset.id) { event.preventDefault(); return; }
     if (event.target.closest('button,input,select,a,summary,.deal-vendors')) return;
-    if (state.view === 'list' || card.classList.contains('parked-card')) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openWorkspace(card.dataset.id, card); } return; }
+    if (!card.draggable) { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openWorkspace(card.dataset.id, card); } return; }
     const id = card.dataset.id;
     const deal = state.deals.get(id);
     if (!deal) return;

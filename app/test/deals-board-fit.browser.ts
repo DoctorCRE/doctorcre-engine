@@ -298,7 +298,10 @@ test("the board scrolls with no visible bar and a faint thumb shows only while a
   assert.ok(await column.evaluate((c) => c.scrollTop > 0), "the wheel scrolls the column");
   const shown = await thumb.boundingBox();
   assert.ok(shown && shown.width <= 4, "the thumb is thin");
-  assert.ok(shown.x >= box.x && shown.x + shown.width <= box.x + box.width, "the thumb sits on its column");
+  assert.ok(
+    shown.x >= box.x && shown.x + shown.width <= box.x + box.width + 0.5,
+    "the thumb sits on its column within clientWidth rounding",
+  );
   assert.ok(shown.y >= box.y && shown.y + shown.height <= box.y + box.height + 1, "the thumb stays inside its column");
   const alpha = await thumb.evaluate((t) =>
     Number(/[\d.]+(?=\)$)/.exec(getComputedStyle(t).backgroundColor)?.[0] ?? 1),

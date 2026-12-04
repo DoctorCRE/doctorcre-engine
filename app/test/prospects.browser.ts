@@ -336,7 +336,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         await page
           .locator("#kanban")
           .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length),
-        width === 390 ? 1 : 8,
+        width === 390 ? 1 : 9,
       );
       if (width === 1440) {
         await page.setViewportSize({ width: 1280, height: 900 });
