@@ -414,6 +414,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeModalReview();
   assert.equal(writes.at(-1)[1].item_id, state.items[2].item_id);
   await undo.click();
+  await page.getByText('Undone.', { exact: true }).waitFor();
   await ensureModalOpen();
   await review.waitFor();
   await openModalRow(review);
@@ -438,6 +439,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     assert.equal(writes.at(-1)[1].item_id, id);
     assert.equal(writes.at(-1)[1].base_version, base_version);
     await undo.click();
+    await page.getByText('Undone.', { exact: true }).waitFor();
     await ensureModalOpen();
     await row.waitFor();
   }
@@ -2428,8 +2430,10 @@ for (const [width, height, withMeeting] of [[1280, 800, false], [1440, 900, fals
   const meeting = page.getByRole('region', { name: "Today's Schedule", exact: true });
   if (meetings.length) await meeting.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
   if (meetings.length) {
-    const last = await meeting.boundingBox();
-    const [heading, row] = await Promise.all([meeting.getByRole('heading', { name: /^Today's Schedule/ }), meeting.locator('.home-today-row')].map(node => node.boundingBox()));
+    const { last, heading, row } = await meeting.evaluate(tile => {
+      const box = node => { const { y, height } = node.getBoundingClientRect(); return { y, height }; };
+      return { last: box(tile), heading: box(tile.querySelector('h2')), row: box(tile.querySelector('.home-today-row')) };
+    });
     assert.ok(row.y + row.height <= last.y + last.height, 'the meetings tile shows its heading and its meeting');
     assert.ok(heading.y >= last.y, 'the meetings heading is not cut off');
   }
