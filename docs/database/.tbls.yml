@@ -285,6 +285,7 @@ viewpoints:
     tables:
       - next.idea_scope
       - next.idea_source
+      - next.metric_sync
       - next.platform_metric
       - next.post_quality_check
       - next.post_review

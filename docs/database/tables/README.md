@@ -176,6 +176,7 @@
 | [next.market_county](next.market_county.md)                                                 | 7       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                     | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                   | 7       |         | BASE TABLE |
+| [next.metric_sync](next.metric_sync.md)                                                     | 7       |         | BASE TABLE |
 | [next.morning_digest_delivery](next.morning_digest_delivery.md)                             | 14      |         | BASE TABLE |
 | [next.morning_digest_preference](next.morning_digest_preference.md)                         | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                           | 8       |         | BASE TABLE |
@@ -702,6 +703,7 @@
 | next.valid_knowledge_amounts                     | bool                | metric text, quantity numeric, upper_quantity numeric, base_quantity numeric                                                                                                                                                | FUNCTION |
 | next.valid_playbook_gates                        | bool                | gates jsonb                                                                                                                                                                                                                 | FUNCTION |
 | next.valid_playbook_proofs                       | bool                | proofs jsonb                                                                                                                                                                                                                | FUNCTION |
+| next.valid_playbook_resources                    | bool                | resources jsonb                                                                                                                                                                                                             | FUNCTION |
 | next.valid_sweep_times                           | bool                | times time without time zone[]                                                                                                                                                                                              | FUNCTION |
 | next.valid_warning_offsets                       | bool                | offsets smallint[]                                                                                                                                                                                                          | FUNCTION |
 | next.validate_workflow_placements                | void                | wanted uuid, wanted_version integer                                                                                                                                                                                         | FUNCTION |

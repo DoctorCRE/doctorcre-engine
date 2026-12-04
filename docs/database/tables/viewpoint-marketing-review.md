@@ -40,6 +40,19 @@ flowchart LR
   center --- n1
 ```
 
+### Metric sync
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Metric sync"]
+```
+
 ### Platform metric
 
 ```mermaid
@@ -157,6 +170,7 @@ Numbers count foreign keys between the two areas.
 
 - [Idea scope](next.idea_scope.md)
 - [Idea source](next.idea_source.md)
+- [Metric sync](next.metric_sync.md)
 - [Platform metric](next.platform_metric.md)
 - [Post quality check](next.post_quality_check.md)
 - [Post review](next.post_review.md)
