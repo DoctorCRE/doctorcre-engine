@@ -1,2 +1,271 @@
-export const partnerPortalRequests = () =>
-	Response.json({ error: "not_found" }, { status: 404 });
+import type { Context } from "hono";
+import { sql, type Transaction } from "kysely";
+import { z } from "zod";
+import { isCalendarDate } from "../../calendar-date.ts";
+import { streamPortalObject } from "../../client-portal/documents.ts";
+import { fileTypes, isFileType } from "../../client-portal/file-check.ts";
+import { portalNotFound } from "../../client-portal/session.ts";
+import { nextTransaction } from "../../next-connection.ts";
+import type { DB } from "../../next-database.d.ts";
+import { stampNextSave } from "../../next-save.ts";
+import type { PartnerSessionEnv } from "../../partner-session.ts";
+import { isUuid } from "../../uuid.ts";
+
+type PartnerRequestsEnv = PartnerSessionEnv & {
+	Bindings: {
+		DATABASE_WRITER?: { connectionString: string };
+		DEAL_DOCUMENTS?: R2Bucket;
+	};
+};
+type Db = Transaction<DB>;
+
+const createRequest = z
+	.object({
+		party_id: z.string().refine(isUuid),
+		label: z.string().trim().min(1),
+		due_on: z.string().refine(isCalendarDate).nullish(),
+		accepted_types: z.array(z.string().refine(isFileType)).min(1).optional(),
+	})
+	.strict();
+
+const reviewRequest = z.discriminatedUnion("decision", [
+	z.object({ decision: z.literal("accepted") }).strict(),
+	z
+		.object({
+			decision: z.literal("needs_reupload"),
+			note: z.string().trim().min(1),
+		})
+		.strict(),
+]);
+
+async function listRequests(db: Db, deal: string) {
+	const contacts = await db
+		.selectFrom("portal_enrollment as e")
+		.innerJoin("portal_contact as c", "c.party_id", "e.party_id")
+		.innerJoin("party as p", "p.id", "e.party_id")
+		.where("e.deal_id", "=", deal)
+		.where("e.revoked_at", "is", null)
+		.where("c.revoked_at", "is", null)
+		.select(["e.party_id", "p.name"])
+		.orderBy("p.name")
+		.execute();
+	const requests = await db
+		.selectFrom("portal_document_request as r")
+		.innerJoin("party as contact", "contact.id", "r.party_id")
+		.select([
+			"r.id",
+			"r.label",
+			"r.due_on",
+			"r.state",
+			"r.review_note",
+			"contact.name as contact",
+		])
+		.where("r.deal_id", "=", deal)
+		.orderBy("r.due_on")
+		.orderBy("r.id")
+		.execute();
+	const uploads = await db
+		.selectFrom("portal_upload")
+		.select(["id", "request_id", "state", "created_at", "review_note"])
+		.where("deal_id", "=", deal)
+		.where("state", "!=", "checking")
+		.orderBy("created_at", "desc")
+		.orderBy("id", "desc")
+		.execute();
+	const byRequest = new Map<string, typeof uploads>();
+	for (const upload of uploads) {
+		const prior = byRequest.get(upload.request_id) ?? [];
+		prior.push(upload);
+		byRequest.set(upload.request_id, prior);
+	}
+	return Response.json({
+		contacts,
+		requests: requests.map((request) => ({
+			...request,
+			uploads: byRequest.get(request.id) ?? [],
+		})),
+	});
+}
+
+async function requestDocument(db: Db, request: Request, deal: string) {
+	const input = createRequest.safeParse(
+		await request.json().catch(() => undefined),
+	);
+	if (!input.success)
+		return Response.json({ error: "invalid_request" }, { status: 400 });
+	const { party_id, label, due_on, accepted_types } = input.data;
+	const enrollment = await db
+		.selectFrom("portal_enrollment as e")
+		.innerJoin("portal_contact as c", "c.party_id", "e.party_id")
+		.select("e.id")
+		.where("e.deal_id", "=", deal)
+		.where("e.party_id", "=", party_id)
+		.where("e.revoked_at", "is", null)
+		.where("c.revoked_at", "is", null)
+		.forShare()
+		.executeTakeFirst();
+	if (!enrollment) return portalNotFound();
+	const created = await db
+		.insertInto("portal_document_request")
+		.values({
+			deal_id: deal,
+			party_id,
+			label,
+			due_on: due_on ?? null,
+			requested_by: sql<string>`current_setting('engine.user_id')::uuid`,
+			accepted_types: accepted_types ? [...new Set(accepted_types)] : fileTypes,
+		})
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	return Response.json(created, { status: 201 });
+}
+
+async function reviewUpload(
+	db: Db,
+	request: Request,
+	deal: string,
+	id: string,
+) {
+	const result = reviewRequest.safeParse(
+		await request.json().catch(() => undefined),
+	);
+	if (!result.success)
+		return Response.json({ error: "invalid_request" }, { status: 400 });
+	const review = result.data;
+	const scope = await db
+		.selectFrom("portal_upload")
+		.select("request_id")
+		.where("deal_id", "=", deal)
+		.where("id", "=", id)
+		.executeTakeFirst();
+	if (!scope) return portalNotFound();
+	const target = await db
+		.selectFrom("portal_document_request")
+		.select(["id", "label", "state"])
+		.where("id", "=", scope.request_id)
+		.forUpdate()
+		.executeTakeFirstOrThrow();
+	const upload = await db
+		.selectFrom("portal_upload")
+		.select([
+			"id",
+			"state",
+			"document_id",
+			"quarantine_key",
+			"bytes",
+			"mime",
+			"sha256",
+			"review_note",
+		])
+		.where("id", "=", id)
+		.executeTakeFirstOrThrow();
+	if (upload.state === review.decision)
+		return Response.json({
+			state: upload.state,
+			document_id: upload.document_id,
+		});
+	if (upload.state !== "in_review" || target.state !== "in_review")
+		return portalNotFound();
+
+	const note = review.decision === "needs_reupload" ? review.note : null;
+	const document =
+		review.decision === "accepted"
+			? await db
+					.insertInto("document")
+					.values({
+						deal_id: deal,
+						name: target.label,
+						kind: "other",
+						r2_bucket: "deal_documents",
+						r2_key: upload.quarantine_key,
+						changed_at: sql<string>`statement_timestamp()`,
+						bytes: String(upload.bytes),
+						content_type: upload.mime,
+						sha256: upload.sha256,
+					})
+					.returning("id")
+					.executeTakeFirstOrThrow()
+			: null;
+	await db
+		.updateTable("portal_upload")
+		.set({
+			state: review.decision,
+			review_note: note,
+			document_id: document?.id ?? null,
+		})
+		.where("id", "=", id)
+		.execute();
+	await db
+		.updateTable("portal_document_request")
+		.set({ state: document ? "accepted" : "requested", review_note: note })
+		.where("id", "=", target.id)
+		.execute();
+	return Response.json({
+		state: review.decision,
+		document_id: document?.id ?? null,
+	});
+}
+
+async function downloadUpload(
+	db: Db,
+	request: Request,
+	deal: string,
+	id: string,
+	bucket?: R2Bucket,
+) {
+	const file = await db
+		.selectFrom("portal_upload as u")
+		.innerJoin("portal_document_request as r", "r.id", "u.request_id")
+		.select(["u.quarantine_key", "u.mime", "r.label"])
+		.where("u.deal_id", "=", deal)
+		.where("u.id", "=", id)
+		.where("u.state", "in", ["in_review", "accepted", "needs_reupload"])
+		.executeTakeFirst();
+	return file && bucket
+		? streamPortalObject(request, bucket, file.quarantine_key, {
+				label: file.label,
+				mime: file.mime,
+			})
+		: portalNotFound();
+}
+
+export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
+	const deal = c.req.param("deal");
+	if (!isUuid(deal)) return portalNotFound();
+	const suffix = c.req.path.split("/").slice(7);
+	const [id, action] = suffix;
+	const request = c.req.raw;
+	const connection = c.env.DATABASE_WRITER?.connectionString;
+	if (!connection)
+		return Response.json({ error: "portal_unavailable" }, { status: 503 });
+	return nextTransaction(connection, "save", async (db) => {
+		if (
+			!(await db
+				.selectFrom("deal")
+				.select("id")
+				.where("id", "=", deal)
+				.executeTakeFirst())
+		)
+			return portalNotFound();
+		if (
+			request.method === "GET" &&
+			(!id || id === "list") &&
+			suffix.length <= 1
+		)
+			return listRequests(db, deal);
+		if (
+			(request.method === "GET" || request.method === "HEAD") &&
+			isUuid(id) &&
+			action === "file" &&
+			suffix.length === 2
+		)
+			return downloadUpload(db, request, deal, id, c.env.DEAL_DOCUMENTS);
+		if (request.method !== "POST") return portalNotFound();
+		await stampNextSave(db, { user: c.get("partner").slug });
+		if ((!id || id === "create") && suffix.length <= 1)
+			return requestDocument(db, request, deal);
+		if (isUuid(id) && action === "review" && suffix.length === 2)
+			return reviewUpload(db, request, deal, id);
+		return portalNotFound();
+	});
+}
