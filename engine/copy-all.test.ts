@@ -5,7 +5,7 @@ import { copyTest, readSchema } from "./test-copy.ts";
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
-// The order "Running the copies" in docs/new-database.md names, with the inputs the owner supplies to each.
+// Run the retired copy SQL in dependency order with synthetic owner inputs.
 const order: [file: string, input?: string][] = [
 	["copy-parties.sql"],
 	[
