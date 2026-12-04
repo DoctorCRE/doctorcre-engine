@@ -330,3 +330,22 @@ test('a job author says plainly who wrote it, never a partner', async () => {
   assert.deepEqual(['agent', 'old_system', 'mail_capture'].map(authorLabel),
     ['Written by the assistant', 'Copied from the old system', 'Mail filing']);
 });
+
+test('one-time partner record saves send a keyed request and return its receipt', async () => {
+  const calls = [];
+  const client = createLiveClient({ selfActor: 'joe', fetchImpl: async (path, init) => {
+    calls.push({ path, init });
+    return Response.json(path === '/auth/session'
+      ? { actor: { slug: 'joe' }, csrf_token: 'test-csrf' }
+      : { party_id: 'party-1' });
+  } });
+  const result = await client.savePartnerRecordOnce('/api/engine/deals/demo/parties', 'party_id', { role: 'buyer' });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].path, '/api/engine/deals/demo/parties');
+  assert.equal(calls[1].init.method, 'POST');
+  assert.equal(calls[1].init.headers['x-carr-csrf'], 'test-csrf');
+  const body = JSON.parse(calls[1].init.body);
+  assert.match(body.idempotency_key, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+  assert.deepEqual(body, { role: 'buyer', idempotency_key: body.idempotency_key });
+  assert.deepEqual(result, { ok: true, data: { party_id: 'party-1' }, sent: body });
+});
