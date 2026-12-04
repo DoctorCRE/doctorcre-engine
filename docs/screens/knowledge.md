@@ -1,16 +1,9 @@
 # Knowledge
 
-Knowledge has two tabs: **Revisions** and **Workflow playbook**. Arrow keys, Home and End move between them. On the Workflow playbook tab its filters share the tab row, so the board starts right under it. The old `/deal-workflow` address opens the Workflow playbook tab, keeping any `deal`.
+Review a revision with its exact evidence, dates and attribution. Stale evidence should show when it was checked and why review is due. Approval, decline and retirement apply to the revision the partner reviewed. Shared knowledge requires sources available to both partners. [Knowledge review](../knowledge/reads.md#knowledge-review)
 
-- [ ] Revisions are hairline rows showing each revision's name, kind, status and when it was last checked. The filters stay on one row, which scrolls sideways on a phone.
-- [ ] Filter revisions by topic, kind, status, workflow, source, deal kind, practice type, or stage.
-- [ ] Open a revision to read its evidence, dates, and attribution. A stale revision shows when it was checked, when review is due, and why.
-- [ ] Edit a draft and submit it. Approve, decline, or retire an exact version. See [Knowledge reads and decisions](../knowledge/reads.md#knowledge-review).
-
-Exact workflow revision review shows step owners, placement, subtasks, coaching, linked resources, and the evidence expected by advisories before the partner makes a decision.
+Revisions and Workflow playbook are tabs with arrow, Home and End navigation. Revisions are hairline rows with name, kind, status and last check; filters stay on one row and scroll on a phone. The playbook filters share its tab row. The old `/deal-workflow` address opens the playbook and preserves `deal`.
 
 ## Deal workflow playbook
 
-Open the **Workflow playbook** tab to see the brokerage workflow. **Deal workflow playbook** on a deal page opens the same tab with that deal's progress and a link back to the deal. The board shows Prospective Client, Research, Site Selection, Negotiating, Legal, Due Diligence, Closing, and Closed in that order. Filter by Lease, Purchase, Renewal, or owner role, or search for a step. Open a step to read its subtasks, coaching notes, and linked templates and tools. Open a diamond between phases to see the advisory for entering the next phase.
-
-**After close · Client / Leases ending** opens the client follow-up drawer. Only current, shared, approved workflow revisions can add steps and advisories to the board. Before a branch has its first approval, the Engine shows its baseline steps.
+Use current shared approved steps and advisories to explain the expected work and evidence. Show the baseline before the first approved revision for a branch. A phase gate advises the partner, who can proceed with a reason while proof is open. After close is follow-up work outside the deal phases. [Deal playbook on a live deal](deals.md#deal-workflow-playbook)

@@ -29,7 +29,48 @@
       },
       "style": {
         "noInferrableTypes": "error"
+      },
+      "suspicious": {
+        "noSkippedTests": "error",
+        "noFocusedTests": "error",
+        "noExplicitAny": "error"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "includes": [
+        "tests/staging/doc-chats.spec.ts",
+        "tests/walks/04-WR617-S2.spec.ts",
+        "tests/walks/05-WR617-S5.spec.ts",
+        "tests/walks/06-WR617-S7.spec.ts",
+        "tests/walks/22-WR39-S8.spec.ts",
+        "tests/walks/26-WR441-S10.spec.ts",
+        "tests/walks/27-WR441-S16.spec.ts",
+        "tests/walks/28-WR588-S2.spec.ts",
+        "tests/walks/29-unit-email-action-semantics.spec.ts",
+        "tests/walks/30-unit-email-communicated-summary.spec.ts",
+        "tests/walks/31-unit-email-file-defer-u1.spec.ts",
+        "tests/walks/36-unit-calendar-open-deal.spec.ts",
+        "tests/walks/37-WR572-S11.spec.ts",
+        "tests/walks/38-unit-call-review-labels.spec.ts",
+        "tests/walks/39-unit-transcript-recovery-call-budget.spec.ts",
+        "tests/walks/40-WR227-S1.spec.ts",
+        "tests/walks/41-WR227-S7.spec.ts",
+        "tests/walks/42-WR227-S10.spec.ts",
+        "tests/walks/44-WR586-S7.spec.ts",
+        "tests/walks/45-WR591-S7.spec.ts",
+        "tests/walks/48-unit-client-fit-charts.spec.ts",
+        "tests/walks/52-unit-qa-fixture-signout.spec.ts",
+        "tests/walks/ui.ts"
+      ],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noSkippedTests": "off"
+          }
+        }
+      }
+    }
+  ]
 }
