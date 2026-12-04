@@ -237,6 +237,15 @@ async function openDeal(
             actor: "joe",
             deals: rejectNote ? [deal(), otherDeal()] : [deal()],
           });
+        if (request.method === "GET" && /\/client-portal\/(requests|tours)\/list$/.test(path))
+          return new Response(null, { status: 404 });
+        if (path === `/api/engine/deals/${dealId}/client-portal/sharing/state`)
+          return Response.json({
+            portal_url: `https://client.example.test/deals/${dealId}`,
+            contacts: [],
+            releases: [],
+            shareable: [],
+          });
         return Response.json({ error: "not_found" }, { status: 404 });
       },
     },
@@ -319,7 +328,7 @@ for (const width of [390, 1440]) {
         (response) =>
           new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Add note", exact: true }).click();
+      await page.getByRole("button", { name: "Add internal note", exact: true }).click();
       await saved;
       assert.deepEqual(writes.at(-1), ["/api/engine/activities", revised]);
       assert.equal(displayed, revised);

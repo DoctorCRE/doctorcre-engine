@@ -40,6 +40,14 @@ test("Charts and Deals run under the Worker CSP", async (t) => {
                   { id: "example-call", kind: "call", summary: activity, occurred_at: "2026-11-20T12:00:00Z" },
                 ],
               });
+            case `/api/engine/deals/${deal.id}/client-portal/sharing/state`:
+              return Response.json({ website_parity_revision: 1 });
+            case `/api/engine/deals/${deal.id}/client-portal/websites/1`:
+              return Response.json({ revision: 1, properties: [], reactions: [] });
+            case `/api/engine/deals/${deal.id}/client-portal/requests/list`:
+              return Response.json({ contacts: [], requests: [] });
+            case `/api/engine/deals/${deal.id}/client-portal/tours/list`:
+              return Response.json({ contacts: [], tours: [], reactions: [] });
             case "/api/engine/client-fit":
               return Response.json({
                 schema_version: "ideal-client-profile.v1",
@@ -111,6 +119,11 @@ test("Charts and Deals run under the Worker CSP", async (t) => {
             .getByRole("tabpanel", { name: "Activity" })
             .getByRole("button", { name: new RegExp(activity) })
             .waitFor();
+          await page.getByRole("tab", { name: "Client website", exact: true }).click();
+          const website = page.getByRole("tabpanel", { name: "Client website" });
+          await website.getByRole("heading", { name: "Review imported website" }).waitFor();
+          await website.getByText("Add a contact to the portal to request a file.").waitFor();
+          await website.getByText("No planned tours.").waitFor();
         }
       });
     }

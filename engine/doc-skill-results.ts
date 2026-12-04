@@ -7,15 +7,14 @@ import {
 	documentDisposition,
 	fileDealVersion,
 } from "./attachments.ts";
-import type { JsonObject } from "./database.d.ts";
 import {
-	CLIENT_WEBSITE_ORIGIN,
-	checkWebsiteRegistration,
-	isWebsitePassword,
-	isWebsiteSlug,
-	registerWebsite,
-} from "./deals/client-website.ts";
-import { clientWebsiteOf } from "./deals/next-board.ts";
+	createWebsiteRevision,
+	lockWebsiteDeal,
+	registerPortalWebsite,
+	releaseWebsiteRevision,
+	websiteProperties,
+} from "./client-portal/websites.ts";
+import { isWebsiteSlug } from "./deals/client-website.ts";
 import { docFileBytes, docPreviewBase64 } from "./doc-file-binding.ts";
 import {
 	documentTemplateArtifact,
@@ -80,6 +79,11 @@ export const stageSkillInput = z.discriminatedUnion("kind", [
 		content_base64: docPreviewBase64,
 	}),
 	z.strictObject({
+		kind: z.literal("website_revision"),
+		slug,
+		properties: websiteProperties,
+	}),
+	z.strictObject({
 		kind: z.literal("loi_comparison"),
 		...sheetMetadata,
 		content_base64: docPreviewBase64,
@@ -126,29 +130,10 @@ export const skillEdits = z.discriminatedUnion("kind", [
 		kind: z.literal("website_publish"),
 		...binding,
 		slug,
-		password: z.string().refine(isWebsitePassword),
 	}),
 ]);
 type SkillEdits = z.infer<typeof skillEdits>;
 type WebsiteEdits = Extract<SkillEdits, { kind: "website_publish" }>;
-
-const publishTarget = z.strictObject({
-	...binding,
-	slug,
-	confirmation_key: uuid,
-});
-const publishReceipt = publishTarget.extend({
-	canonical_url: z.string(),
-	version_id: z.string().min(1).max(200),
-});
-type PublishTarget = z.infer<typeof publishTarget>;
-type PublishReceipt = z.infer<typeof publishReceipt>;
-type WebsitePublisher = {
-	allows(target: PublishTarget): Promise<boolean>;
-	// The publisher verifies the candidate before switching the slug and replays by confirmation key.
-	publish(target: PublishTarget, bytes: Uint8Array): Promise<unknown>;
-	read(target: PublishTarget): Promise<unknown>;
-};
 
 type Bucket = NonNullable<AttachmentEnv["Bindings"]["DEAL_DOCUMENTS"]> & {
 	put(
@@ -163,8 +148,7 @@ type Bucket = NonNullable<AttachmentEnv["Bindings"]["DEAL_DOCUMENTS"]> & {
 };
 export type DocSkillBindings = {
 	DEAL_DOCUMENTS?: Bucket;
-	CLIENT_WEBSITE_PUBLISHER?: WebsitePublisher;
-	CLIENT_WEBSITE_ORIGIN?: string;
+	CLIENT_PORTAL_ORIGIN?: string;
 };
 type SkillSaveEnv = NextSaveEnv & { Bindings: DocSkillBindings };
 
@@ -180,8 +164,8 @@ export async function stageSkillResult(
 	input: StageInput,
 	prior: SkillArtifact | undefined,
 ): Promise<SkillArtifact> {
-	const { DEAL_DOCUMENTS: bucket, CLIENT_WEBSITE_PUBLISHER: publisher } = env;
-	const { kind, content_base64 } = input;
+	const { DEAL_DOCUMENTS: bucket } = env;
+	const { kind } = input;
 	if (
 		!bucket ||
 		(kind === "loi_comparison"
@@ -189,7 +173,12 @@ export async function stageSkillResult(
 			: context.skill !== "client_website")
 	)
 		throw new Error("This skill result cannot be staged");
-	const bytes = Buffer.from(content_base64, "base64");
+	const bytes =
+		kind === "website_revision"
+			? Buffer.from(JSON.stringify(input.properties))
+			: Buffer.from(input.content_base64, "base64");
+	if (kind === "website_revision" && bytes.length > 256 * 1024)
+		throw new Error("Use up to 256 KiB for the website revision");
 	const { sha256 } = docFileBytes(bytes);
 	const fields = {
 		deal_id: context.id,
@@ -208,6 +197,8 @@ export async function stageSkillResult(
 			document_kind,
 			...(supersedes_id && { supersedes_id }),
 		};
+	} else if (input.kind === "website_revision") {
+		result = { kind: "website_publish", ...fields, slug: input.slug };
 	} else {
 		const html = new TextDecoder("utf-8", {
 			fatal: true,
@@ -215,12 +206,7 @@ export async function stageSkillResult(
 		}).decode(bytes);
 		if (!html.trimStart().startsWith("<") || html.includes("\0"))
 			throw new Error("Use a UTF-8 HTML document for the website preview");
-		result =
-			publisher &&
-			env.CLIENT_WEBSITE_ORIGIN === CLIENT_WEBSITE_ORIGIN &&
-			input.slug
-				? { kind: "website_publish", ...fields, slug: input.slug }
-				: { kind: "website_preview", ...fields };
+		result = { kind: "website_preview", ...fields };
 	}
 	if (prior) {
 		if (sortedHash(prior) !== sortedHash(result))
@@ -232,7 +218,9 @@ export async function stageSkillResult(
 			contentType:
 				input.kind === "loi_comparison"
 					? sheetType
-					: "text/html; charset=utf-8",
+					: input.kind === "website_revision"
+						? "application/json"
+						: "text/html; charset=utf-8",
 		},
 		onlyIf: { etagDoesNotMatch: "*" },
 		sha256,
@@ -292,7 +280,9 @@ export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 			: file
 				? sheetType
 				: "text/html; charset=utf-8";
-	return new Response(bytes, {
+	const preview =
+		artifact.kind === "website_publish" ? parseWebsiteBytes(bytes) : undefined;
+	return new Response(preview ? renderWebsitePreview(preview) : bytes, {
 		headers: {
 			"Content-Type": type,
 			...(file && {
@@ -319,12 +309,13 @@ async function requireApproval(
 				.onRef("s.conversation_id", "=", "t.conversation_id")
 				.onRef("s.owner_user_id", "=", "t.owner_user_id"),
 		)
-		.select(["t.answer", "t.confirmation_key", "s.deal_id", "s.skill"])
-		.select(
-			sql<string | null>`t.answer ->> 'website_approval_key'`.as(
-				"website_approval_key",
-			),
-		)
+		.select([
+			"t.answer",
+			"t.confirmation_key",
+			"t.owner_user_id",
+			"s.deal_id",
+			"s.skill",
+		])
 		.where("t.id", "=", turnId)
 		.where("t.owner_user_id", "=", ACTING_USER)
 		.where("t.state", "=", "answered")
@@ -347,7 +338,7 @@ async function requireApproval(
 	return {
 		proposal,
 		confirmationKey: turn.confirmation_key,
-		approvalKey: turn.website_approval_key,
+		owner: turn.owner_user_id,
 	};
 }
 
@@ -448,44 +439,33 @@ async function fileSkillDocument(
 	};
 }
 
-// One key per turn and phase, even if the response that reserves the approval is lost.
-function phaseKey(turn: string, phase: string) {
-	const hex = docFileBytes(
-		new TextEncoder().encode(`doc-website:${phase}:${turn}`),
-	).sha256;
-	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-8${hex.slice(13, 16)}-a${hex.slice(17, 20)}-${hex.slice(20, 32)}`;
+function parseWebsiteBytes(bytes: Uint8Array) {
+	try {
+		return websiteProperties.safeParse(
+			JSON.parse(new TextDecoder().decode(bytes)),
+		).data;
+	} catch {
+		return undefined;
+	}
 }
 
-function websitePublisher(env: DocSkillBindings) {
-	if (
-		!env.CLIENT_WEBSITE_PUBLISHER ||
-		env.CLIENT_WEBSITE_ORIGIN !== CLIENT_WEBSITE_ORIGIN
-	)
-		return fail(503, "database_unavailable");
-	return env.CLIENT_WEBSITE_PUBLISHER;
-}
-
-function checkedReceipt(value: unknown, target: PublishTarget) {
-	const receipt = publishReceipt.safeParse(value).data;
-	if (
-		!receipt ||
-		receipt.confirmation_key !== target.confirmation_key ||
-		receipt.deal_id !== target.deal_id ||
-		receipt.slug !== target.slug ||
-		receipt.sha256 !== target.sha256 ||
-		receipt.canonical_url !== `${CLIENT_WEBSITE_ORIGIN}/${target.slug}`
-	)
-		return fail(503, "database_unavailable");
-	return receipt;
-}
-
-async function requireServed(
-	publisher: WebsitePublisher,
-	receipt: PublishReceipt,
-) {
-	const current = checkedReceipt(await publisher.read(receipt), receipt);
-	if (current.version_id !== receipt.version_id)
-		return fail(503, "database_unavailable");
+function renderWebsitePreview(properties: z.infer<typeof websiteProperties>) {
+	const escapeHtml = (text: string) =>
+		text
+			.replaceAll("&", "&amp;")
+			.replaceAll("<", "&lt;")
+			.replaceAll(">", "&gt;")
+			.replaceAll('"', "&quot;");
+	return `<!doctype html><h1>Deal website</h1><ol>${properties
+		.map((property) => {
+			const { name, address, size_sf, rate, photo } = property;
+			return `<li><h2>${escapeHtml(name ?? address)}</h2>
+			${photo ? `<img alt="" src="data:${photo.type};base64,${photo.content_base64}">` : ""}
+			${name ? `<p>${escapeHtml(address)}</p>` : ""}
+			${size_sf === null ? "" : `<p>${size_sf.toLocaleString("en-US")} sq ft</p>`}
+			${rate ? `<p>${escapeHtml(rate)}</p>` : ""}</li>`;
+		})
+		.join("")}</ol>`;
 }
 
 export async function publishDocSkillWebsite(
@@ -495,109 +475,75 @@ export async function publishDocSkillWebsite(
 	edits: WebsiteEdits,
 ) {
 	const writer = c.env.DATABASE_WRITER ?? fail(503, "database_unavailable");
-	const { deal_id, slug, sha256, password } = edits;
-	const target = { deal_id, slug, sha256, confirmation_key: key };
-	const savePhase = (
-		phase: string,
-		idempotency_key: string,
-		change: (tx: Transaction<DB>) => Promise<JsonObject>,
-	) =>
-		runNextSave(
-			writer.connectionString,
-			{
-				stamp: c.get("stamp"),
-				verb: `doc-website-${phase}`,
-				partnerReceipt: true,
-				// Website passwords are verified by registration and omitted from save hashes.
-				args: { idempotency_key, turn, ...target },
-			},
-			change,
-		);
-
-	const admission = await savePhase("approval", key, async (tx) => {
-		const approved = await requireApproval(tx, turn, edits);
-		if (approved.confirmationKey || approved.approvalKey)
-			return fail(409, "already_confirmed");
-		const publisher = websitePublisher(c.env);
-		if (!(await publisher.allows(target))) return fail(409, "target_changed");
-		await readDocSkillBytes(c.env, turn, sha256);
-		const { client } = await checkWebsiteRegistration(tx, {
-			deal_id,
-			slug,
-			password,
-		});
-		await tx
-			.updateTable("doc_turn")
-			.set({
-				answer: sql<JsonObject>`answer || jsonb_build_object('website_approval_key', ${key}::text)`,
-			})
-			.where("id", "=", turn)
-			.where("owner_user_id", "=", ACTING_USER)
-			.execute();
-		return { client_party_id: client.party_id };
-	});
-	const verified = await savePhase(
-		"verified",
-		phaseKey(turn, "verified"),
+	const origin = URL.parse(c.env.CLIENT_PORTAL_ORIGIN ?? "");
+	if (origin?.protocol !== "https:" || origin.href !== `${origin.origin}/`)
+		return fail(503, "database_unavailable");
+	const { deal_id: deal, slug, sha256 } = edits;
+	const saved = await runNextSave(
+		writer.connectionString,
+		{
+			stamp: c.get("stamp"),
+			verb: "doc-website-release",
+			partnerReceipt: true,
+			args: { idempotency_key: key, turn, ...edits },
+		},
 		async (tx) => {
-			const publisher = websitePublisher(c.env);
-			const { client } = await checkWebsiteRegistration(tx, {
-				deal_id,
-				slug,
-				password,
-			});
-			if (
-				client.party_id !== admission.client_party_id ||
-				!(await publisher.allows(target))
-			)
+			const { confirmationKey, owner } = await requireApproval(tx, turn, edits);
+			if (confirmationKey) return fail(409, "already_confirmed");
+			const { bucket, bytes } = await readDocSkillBytes(c.env, turn, sha256);
+			const properties = parseWebsiteBytes(bytes);
+			if (!properties || !(await lockWebsiteDeal(tx, deal)))
 				return fail(409, "target_changed");
-			const { bytes } = await readDocSkillBytes(c.env, turn, sha256);
-			const receipt = checkedReceipt(
-				await publisher.publish(target, bytes),
-				target,
-			);
-			await requireServed(publisher, receipt);
-			return { receipt };
+			const propertyIds = properties.map(({ property_id }) => property_id);
+			const members = await tx
+				.selectFrom("deal_property")
+				.select("property_id")
+				.where("deal_id", "=", deal)
+				.where("property_id", "in", propertyIds)
+				.execute();
+			if (members.length !== propertyIds.length)
+				return fail(409, "target_changed");
+
+			await registerPortalWebsite(tx, deal, slug);
+			const revision = await createWebsiteRevision(tx, {
+				slug,
+				properties,
+				storePhoto: async (path, photo) => {
+					const bytes = Buffer.from(photo.content_base64, "base64");
+					await bucket.put(path, bytes, {
+						httpMetadata: { contentType: photo.type },
+						onlyIf: { etagDoesNotMatch: "*" },
+						sha256: docFileBytes(bytes).sha256,
+					});
+				},
+			});
+			await releaseWebsiteRevision(tx, { deal, slug, revision, broker: owner });
+			await tx
+				.insertInto("portal_website_redirect")
+				.values({ deal_id: deal })
+				.onConflict((conflict) => conflict.column("deal_id").doNothing())
+				.execute();
+			const { id } = await tx
+				.selectFrom("portal_website_redirect")
+				.select("id")
+				.where("deal_id", "=", deal)
+				.where("disabled_at", "is", null)
+				.executeTakeFirstOrThrow();
+			await tx
+				.updateTable("doc_turn")
+				.set({ confirmation_key: key })
+				.where("id", "=", turn)
+				.where("owner_user_id", "=", ACTING_USER)
+				.execute();
+			await completeDocArtifact(tx, turn);
+			return {
+				result: {
+					kind: edits.kind,
+					deal_id: deal,
+					client_portal_url: new URL(`/w/${id}`, origin).href,
+				},
+			};
 		},
 	);
-	const receipt = checkedReceipt(verified.receipt, target);
-	const finalKey = phaseKey(turn, "registered");
-	const saved = await savePhase("registered", finalKey, async (tx) => {
-		await requireApproval(tx, turn, edits);
-		const args = { deal_id, slug, password };
-		const { client } = await checkWebsiteRegistration(tx, args);
-		if (client.party_id !== admission.client_party_id)
-			return fail(409, "target_changed");
-		const publisher = websitePublisher(c.env);
-		if (!(await publisher.allows(target))) return fail(409, "target_changed");
-		await requireServed(publisher, receipt);
-		await registerWebsite(tx, args);
-		const opened = await clientWebsiteOf(
-			tx,
-			sql<string>`${deal_id}::uuid`,
-			sql<string>`${client.party_id}::uuid`,
-		).executeTakeFirst();
-		const client_portal_url = opened?.url;
-		if (client_portal_url !== receipt.canonical_url)
-			return fail(503, "database_unavailable");
-		await tx
-			.updateTable("doc_turn")
-			.set({
-				confirmation_key: finalKey,
-				answer: sql<JsonObject>`answer - 'website_approval_key'`,
-			})
-			.where("id", "=", turn)
-			.where("owner_user_id", "=", ACTING_USER)
-			.execute();
-		await completeDocArtifact(tx, turn);
-		return {
-			result: {
-				kind: edits.kind,
-				deal_id,
-				client_portal_url,
-				open_href: `/api/engine/deals/${deal_id}/client-website/open`,
-			},
-		};
-	});
 	return c.json(saved);
 }

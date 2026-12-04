@@ -8,12 +8,30 @@
 .deal-client-portal-preview:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .deal-client-portal button:disabled { cursor: wait; }
 .deal-client-portal-none { margin-block: var(--space-4); color: var(--fg-muted); }
-/* Room for the longest label, so Copied does not move Open as client. */
+/* Room for the longest label, so Copied does not move the preview controls. */
 .deal-client-portal-line > [data-copy-client-link] { min-width: calc(16ch + 2 * var(--space-4)); }
+deal-client-portal-access, deal-client-portal-sharing, deal-client-portal-messages { display: block; }
+.deal-client-portal-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
+.deal-client-portal-list > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding-block: var(--space-2); border-bottom: 1px solid var(--hairline); }
+.deal-client-portal-list > li > p { flex-basis: 100%; margin: 0; }
+.deal-client-portal-list form { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.deal-client-portal form[data-client-message] { display: grid; gap: var(--space-2); }
+.deal-client-portal form[data-client-message] > button { justify-self: start; }
+.deal-client-portal textarea { font: inherit; min-height: 5rem; padding: var(--space-2); border-radius: var(--radius-2); }
+.deal-client-portal-message { white-space: pre-wrap; overflow-wrap: anywhere; }
+.deal-client-portal-audience { margin: 0; color: var(--fg-muted); }
+.deal-client-portal-warning { color: var(--fg-muted); }
+.deal-client-portal-status:empty { display: none; }
+deal-client-portal-website-parity { display: block; }
+deal-client-portal-website-parity img { max-width: 100%; height: auto; }
+deal-client-portal-website-parity .btn { justify-self: start; }
 /* Phone: the tab names the client's website, so the heading is for screen readers and the preview starts near the top (flows B3). */
 @media (max-width: 650px) {
   .deal-client-portal { gap: var(--space-2); margin-block-start: 0; }
   .deal-client-portal-line { padding-inline-end: calc(var(--touch) + var(--space-2)); }
   .deal-client-portal-line > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .deal-client-portal-line > [data-copy-client-link] { min-width: 0; }
+  .deal-client-portal:has(> .deal-client-portal-preview) > .deal-client-portal-line { display: contents; }
+  deal-client-portal-access > .deal-client-portal { margin-block-end: var(--space-1); }
+  deal-client-portal-access > .deal-client-portal-none { margin-block: 0; }
 }

@@ -89,6 +89,7 @@ function encryptPush(job: PhoneDelivery) {
 			schema_version: "web-push.v1",
 			notification_id: job.id,
 			target_ref: job.target_ref,
+			...(job.portal_notice && { portal_notice: job.portal_notice }),
 		}),
 	);
 	// RFC 8291 uses one RFC 8188 record with a 4,096-byte record size.

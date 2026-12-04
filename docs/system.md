@@ -4,7 +4,7 @@ DoctorCRE serves a two-partner brokerage. The partners use the App for shared wo
 
 ## How they connect
 
-The App sends signed-in partner work through the Engine's named PartnerApp binding. The App origin owns the browser experience and the Engine owns [partner sign-in](sign-in.md) and the decision to serve a record. Installed Doc links, Own Claude, intake and Studio jobs have their own authenticated entry points and authority. The client website gets only its approved publication through the share Worker. [Own Claude](own-claude.md), [Studio mail](../studio/mail/README.md), [Live channel](live-channel.md), [mail summary migration](../schema/add-queue-email-summary.sql)
+The App sends signed-in partner work through the Engine's named PartnerApp binding. The App origin owns the browser experience and the Engine owns [partner sign-in](sign-in.md) and the decision to serve a record. Installed Doc links, Own Claude, intake and Studio jobs have their own authenticated entry points and authority. The [client portal](client-portal/README.md) has its own sign-in origin and serves approved content through the Engine’s ClientPortal binding. The share Worker handles legacy website links. [Own Claude](own-claude.md), [Studio mail](../studio/mail/README.md), [Live channel](live-channel.md), [mail summary migration](../schema/add-queue-email-summary.sql)
 
 ## Who owns which records
 

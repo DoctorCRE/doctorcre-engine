@@ -4,7 +4,7 @@ export const routeEntries = [
   ["/","workspace.html","/"],
   ["/a/:ref","action-link.html","/"],
   ["/calendar","calendar.html","/business"],
-  ["/client-portal","client-portal.html","/business"],
+  ["/client-portal","client-website-moved.html","/business"],
   ["/clients","business.html","/clients"],
   ["/deals","pipeline.html","/deals"],
   ["/doc-chats","conversations.html","/conversations"],

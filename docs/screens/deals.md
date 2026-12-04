@@ -84,7 +84,7 @@ Filed documents precede the drop zone.
 
 ### Client website
 
-A partner approves the exact client-facing preview before it is published. A draft in Doc or unpublished portal work stays private. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
+The **Client portal** bar offers **Copy client link** and **View as [contact]**. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
 
 On a phone the website starts with the site line; the tab strip names it.
 

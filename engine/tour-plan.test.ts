@@ -30,7 +30,11 @@ for (const migrated of [false, true]) {
 			await setup();
 			t.after(cleanup);
 			if (migrated) {
-				await db.query("drop table tour_stop, tour_plan");
+				await db.query(`
+					drop view portal_tours;
+					alter table portal_tour_revision drop constraint portal_tour_revision_tour_plan_id_fkey;
+					drop table tour_stop, tour_plan;
+				`);
 			}
 			await db.query(`begin; set local engine.job = 'old_system';
 			insert into party (id, kind, name) values

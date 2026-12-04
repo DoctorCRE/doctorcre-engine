@@ -2332,6 +2332,7 @@ async function routeClientWebsiteWorker(page, env) {
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
   };
   await page.route('**/api/engine/deals/**/client-website**', throughWorker);
+  await page.route('**/api/engine/deals/**/client-portal/sharing/state', throughWorker);
   await page.route('**/mcp', route => ['deal-room-board', 'get-deal-room', 'register-client-portal'].includes(route.request().postDataJSON()?.params?.name)
     ? throughWorker(route) : route.continue());
 }
@@ -2357,6 +2358,11 @@ async function clientWebsitePage(fixture, { readsOn = true, savesOn = true, clos
       enginePaths.push(path);
       if (path === '/api/engine/deals') return Response.json(board);
       if (path === `/api/engine/deals/${deal}`) return Response.json({ ...row, next_actions: nextActions, items: nextActions.filter(step => step.title), email_follow_ups: [] });
+      if (path === `/api/engine/deals/${deal}/client-portal/sharing/state`) return Response.json({
+        portal_url: `https://client.example.test/deals/${deal}`,
+        contacts: [{ party_id: row.client_id, name: 'Example Contact', enrolled: true }],
+        releases: [], shareable: [],
+      });
       assert.equal(path, `/api/engine/deals/${deal}/client-website/open`);
       return Response.json({ url: `${website}/?grant=${grant}` });
     } },
@@ -2371,12 +2377,16 @@ async function clientWebsitePage(fixture, { readsOn = true, savesOn = true, clos
   return { page, deal, row, website, grant, enginePaths };
 }
 
+const websitePreview = (view, website) => view.getByRole('button', {
+  name: `${website.slice('https://'.length)} (opens in a new tab)`, exact: true,
+});
+
 for (const [blocked, toast] of [
   [true, 'Allow pop-ups for DoctorCRE and try again.'],
   [false, 'Could not open the client website. Refresh the deal and try again.'],
 ]) {
   test(`client website reports a ${blocked ? 'blocked popup' : 'refused grant'} and leaves no extra tab`, async t => {
-    const { page, deal } = await clientWebsitePage(dealPages(t));
+    const { page, deal, website } = await clientWebsitePage(dealPages(t));
     const requests = [];
     if (blocked) await page.addInitScript(() => { window.open = () => null; });
     await page.route('**/client-website/open', route => {
@@ -2384,7 +2394,7 @@ for (const [blocked, toast] of [
       return route.fulfill({ status: 404, json: { error: 'not_found' } });
     });
     await page.goto(`${origin}/deals?deal=${deal}&tab=client-portal&mode=live`);
-    await page.getByRole('tabpanel', { name: 'Client website' }).getByRole('button', { name: /^Open as client/ }).click();
+    await websitePreview(page.getByRole('tabpanel', { name: 'Client website' }), website).click();
     await page.getByText(toast, { exact: true }).waitFor();
     assert.deepEqual(requests, blocked ? [] : ['POST']);
     assert.equal(page.context().pages().length, 1);
@@ -2405,7 +2415,7 @@ for (const width of [1440, 390]) {
     assert.deepEqual(grants(), []);
     await card.click();
     await page.getByRole('tab', { name: 'Client website', exact: true }).click();
-    const open = page.getByRole('tabpanel', { name: 'Client website' }).getByRole('button', { name: /^Open as client/ });
+    const open = websitePreview(page.getByRole('tabpanel', { name: 'Client website' }), website);
     await open.focus();
     const popupOpened = page.waitForEvent('popup');
     await page.keyboard.press('Enter');
@@ -3635,9 +3645,10 @@ for (const width of [1440, 390]) {
       route.fulfill({ body: '<h1>Example client website</h1>', contentType: 'text/html' }));
     await page.goto(`${fixture.origin}/deals?deal=${deal}&tab=client-portal&mode=live`);
     const view = page.getByRole('tabpanel', { name: 'Client website' });
-    const open = view.getByRole('button', { name: /^Open as client/ });
+    const open = websitePreview(view, website);
     await open.waitFor();
-    assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 2), ['Copy client link', 'Open as client (opens in a new tab)']);
+    await view.getByRole('button', { name: 'View as Example Contact (opens in a new tab)', exact: true }).waitFor();
+    assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 2), ['Copy client link', 'View as Example Contact (opens in a new tab)']);
     await page.route('http://127.0.0.1:4682/api/state', route => route.fulfill({ json: { state: 'idle' } }));
     await page.getByRole('button', { name: /account and settings/i }).click();
     await page.getByRole('button', { name: 'Check call recorder status' }).click();

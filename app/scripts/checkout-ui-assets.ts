@@ -3,7 +3,15 @@ import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
-import { isSharedSource, SHARED_SOURCE, UI_ENTRIES, UI_SOURCE, UI_SOURCE_EXTRAS, uiAssets } from "./ui-bundle.mjs";
+import {
+  isSharedSource,
+  PORTAL_DEAL_ASSET,
+  SHARED_SOURCE,
+  UI_ENTRIES,
+  UI_SOURCE,
+  UI_SOURCE_EXTRAS,
+  uiAssets,
+} from "./ui-bundle.mjs";
 
 const root = new URL("../", import.meta.url);
 const cache = new URL("node_modules/.cache/", root);
@@ -62,7 +70,7 @@ function fingerprint(files: ReadonlyMap<string, Buffer>) {
 }
 
 async function publishedAssets() {
-  const paths = new Set([...entries, "public-shell/sw.js"]);
+  const paths = new Set([...entries, PORTAL_DEAL_ASSET, "public-shell/sw.js"]);
   const assets = new Map<string, Buffer>();
   for (const path of paths) {
     const bytes = await readOptional(new URL(path, root));

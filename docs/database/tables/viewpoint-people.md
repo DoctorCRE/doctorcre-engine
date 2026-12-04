@@ -89,17 +89,17 @@ flowchart LR
   center --- n0
   n1["Census county"]
   center --- n1
-  n2["Client websites (area)"]
+  n2["Client portal (area)"]
   center --- n2
-  n3["Clients (area)"]
+  n3["Client websites (area)"]
   center --- n3
-  n4["Commissions (area)"]
+  n4["Clients (area)"]
   center --- n4
-  n5["Deals (area)"]
+  n5["Commissions (area)"]
   center --- n5
-  n6["Do not contact"]
+  n6["Deals (area)"]
   center --- n6
-  n7["Doc (area)"]
+  n7["Do not contact"]
   center --- n7
 ```
 
@@ -112,21 +112,21 @@ config:
 ---
 flowchart LR
   center["Party"]
-  n0["Documents (area)"]
+  n0["Doc (area)"]
   center --- n0
-  n1["Home and calendar (area)"]
+  n1["Documents (area)"]
   center --- n1
-  n2["Imported deals (area)"]
+  n2["Home and calendar (area)"]
   center --- n2
-  n3["Leads (area)"]
+  n3["Imported deals (area)"]
   center --- n3
-  n4["Leases (area)"]
+  n4["Leads (area)"]
   center --- n4
-  n5["Merged party"]
+  n5["Leases (area)"]
   center --- n5
-  n6["Offers (area)"]
+  n6["Merged party"]
   center --- n6
-  n7["Outside ID"]
+  n7["Offers (area)"]
   center --- n7
 ```
 
@@ -139,22 +139,35 @@ config:
 ---
 flowchart LR
   center["Party"]
-  n0["Party company"]
+  n0["Outside ID"]
   center --- n0
-  n1["Party email"]
+  n1["Party company"]
   center --- n1
-  n2["Party phone"]
+  n2["Party email"]
   center --- n2
-  n3["Property (area)"]
+  n3["Party phone"]
   center --- n3
-  n4["Relationships (area)"]
+  n4["Property (area)"]
   center --- n4
-  n5["Social accounts (area)"]
+  n5["Relationships (area)"]
   center --- n5
-  n6["Users and jobs (area)"]
+  n6["Social accounts (area)"]
   center --- n6
-  n7["Vendors and territories (area)"]
+  n7["Users and jobs (area)"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Party"]
+  n0["Vendors and territories (area)"]
+  center --- n0
 ```
 
 ### Party company
@@ -185,10 +198,12 @@ config:
 ---
 flowchart LR
   center["Party email"]
-  n0["Party"]
+  n0["Client portal (area)"]
   center --- n0
-  n1["Users and jobs (area)"]
+  n1["Party"]
   center --- n1
+  n2["Users and jobs (area)"]
+  center --- n2
 ```
 
 ### Party phone
@@ -278,6 +293,16 @@ flowchart LR
 | [party_role](next.party_role.md) (`party_id`)                              | [party](next.party.md) (`id`)                          |
 | [party_specialty](next.party_specialty.md) (`person_id`, `person_kind`)    | [party](next.party.md) (`id`, `kind`)                  |
 | [party_territory](next.party_territory.md) (`party_id`)                    | [party](next.party.md) (`id`)                          |
+| [portal_contact](next.portal_contact.md) (`party_id`)                      | [party](next.party.md) (`id`)                          |
+| [portal_contact](next.portal_contact.md) (`email_id`, `party_id`)          | [party_email](next.party_email.md) (`id`, `party_id`)  |
+| [portal_document_request](next.portal_document_request.md) (`party_id`)    | [party](next.party.md) (`id`)                          |
+| [portal_message](next.portal_message.md) (`author_party_id`)               | [party](next.party.md) (`id`)                          |
+| [portal_message_notice](next.portal_message_notice.md) (`party_id`)        | [party](next.party.md) (`id`)                          |
+| [portal_message_seen](next.portal_message_seen.md) (`party_id`)            | [party](next.party.md) (`id`)                          |
+| [portal_property_reaction](next.portal_property_reaction.md) (`party_id`)  | [party](next.party.md) (`id`)                          |
+| [portal_session](next.portal_session.md) (`email_id`)                      | [party_email](next.party_email.md) (`id`)              |
+| [portal_sign_in_link](next.portal_sign_in_link.md) (`email_id`)            | [party_email](next.party_email.md) (`id`)              |
+| [portal_tour_response](next.portal_tour_response.md) (`party_id`)          | [party](next.party.md) (`id`)                          |
 | [proposal](next.proposal.md) (`filed_vendor_id`)                           | [party](next.party.md) (`id`)                          |
 | [proposal](next.proposal.md) (`owner_party_id`)                            | [party](next.party.md) (`id`)                          |
 | [proposal](next.proposal.md) (`party_id`)                                  | [party](next.party.md) (`id`)                          |
@@ -287,7 +312,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client websites](viewpoint-website.md) (1) · [Clients](viewpoint-clients.md) (2) · [Commissions](viewpoint-commissions.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (2) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (1) · [Leads](viewpoint-leads.md) (5) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (3) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (6) · [Social accounts](viewpoint-social-accounts.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
+[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (10) · [Client websites](viewpoint-website.md) (1) · [Clients](viewpoint-clients.md) (2) · [Commissions](viewpoint-commissions.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (2) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (1) · [Leads](viewpoint-leads.md) (5) · [Leases](viewpoint-leases.md) (1) · [Offers](viewpoint-offers.md) (3) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (6) · [Social accounts](viewpoint-social-accounts.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
 
 ## Tables
 

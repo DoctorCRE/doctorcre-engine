@@ -38,12 +38,8 @@ test("Calendar icon shows the local day when navigation mounts", async (t) => {
 
 test("workspace routes share navigation and standalone pages have their own controls", () => {
   for (const page of pages) {
+    if (page === "client-website-moved.html") continue;
     const html = readFileSync(new URL(page, root), "utf8");
-    if (page === "client-portal.html") {
-      assert.doesNotMatch(html, /appShell|app-shell|navigation\.js|doc-context|doc-panel/, "client portal has no broker workspace shell");
-      assert.match(html, /src="\/js\/client-portal\.js"/, "client portal mounts its dedicated reader");
-      continue;
-    }
     assert.match(html, /<link rel="stylesheet" href="\/css\/app-shell\.css">/, `${page}: shared shell styles`);
     assert.match(html, /<div id="appShell"><\/div>\s*<script type="module" src="\/js\/app-shell\.js"><\/script>/, `${page}: shared shell mount`);
     assert.equal((html.match(/id="appShell"/g) || []).length, 1, `${page}: exactly one shell`);

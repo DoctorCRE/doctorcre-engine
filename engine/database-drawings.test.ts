@@ -170,6 +170,17 @@ test("committed drawings include every schema foreign key and area count", async
 				(m) => m[1],
 			),
 		}));
+		const portal = await db.query<{ name: string }>(`
+			select relname as name from pg_class
+			where relnamespace = 'next'::regnamespace and relkind = 'r'
+				and starts_with(relname, 'portal_')
+			order by relname
+		`);
+		assert.ok(portal.rows.length > 0);
+		assert.deepEqual(
+			areas.find((area) => area.id === "client-portal")?.tables,
+			portal.rows.map(({ name }) => name),
+		);
 		const owner = (table: string) => {
 			const area = areas.find((candidate) => candidate.tables.includes(table));
 			assert(area, `Missing area for ${table}`);

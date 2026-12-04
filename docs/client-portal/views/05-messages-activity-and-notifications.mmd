@@ -1,0 +1,31 @@
+flowchart TD
+	m1(["Client sends a message"])
+	u1(["Client finishes an upload"])
+	m2["Saved once in the deal history"]
+	m3["Owning partner gets a Home update"]
+	m4{{"Quiet hours?"}}
+	m5(["Phone alert with no private details"])
+	m6(["Alert waits until quiet hours end"])
+	k1(["Broker writes on the deal"])
+	k2{{"Which button?"}}
+	k3(["Add internal note stays with the team"])
+	k4["Send client message"]
+	k5(["Client gets a plain email notice and reads it in the portal"])
+	m1 --> m2
+	u1 --> m2
+	m2 --> m3
+	m3 --> m4
+	m4 -->|No| m5
+	m4 -->|Yes| m6
+	k1 --> k2
+	k2 -->|Internal| k3
+	k2 -->|Client| k4
+	k4 -->|Saved in the deal history| k5
+	class m1,u1,m5,m6,k1,k3,k5 terminal
+	class m2,m3,k4 step
+	class m4,k2 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

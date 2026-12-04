@@ -1,0 +1,122 @@
+import { sql } from "kysely";
+import { isUuid } from "../uuid.ts";
+import type { PortalRouteContext } from "./router.ts";
+import { portalNotFound, redirectPortal } from "./session.ts";
+
+export type PortalViewer = {
+	name: string;
+	preview: boolean;
+	app_origin: string | null;
+	deals: { id: string; name: string }[];
+};
+
+/** Who is looking and which deals they can switch between. A preview session sees only its one deal. */
+export async function portalViewer({
+	db,
+	session,
+	env,
+}: PortalRouteContext): Promise<PortalViewer> {
+	const identity = await db
+		.selectFrom("portal_identity")
+		.select("name")
+		.executeTakeFirst();
+	const deals = await db
+		.selectFrom("portal_deals")
+		.select(["deal_id", "name"])
+		.orderBy("name")
+		.orderBy("deal_id")
+		.execute();
+	const preview = session.kind === "preview";
+	return {
+		name: identity?.name ?? "",
+		preview,
+		app_origin: preview ? env.PARTNER_APP_ORIGIN : null,
+		deals: deals.flatMap(({ deal_id, name }) =>
+			deal_id ? [{ id: deal_id, name: name ?? "" }] : [],
+		),
+	};
+}
+
+export const portalBase = ({ session }: Pick<PortalRouteContext, "session">) =>
+	session.kind === "preview" ? "/preview" : "";
+
+/** A sign-in destination resolves only to something this contact can still read. */
+async function destination(
+	{ db }: PortalRouteContext,
+	deals: PortalViewer["deals"],
+	wanted: string,
+) {
+	if (deals.some(({ id }) => id === wanted)) return `/deals/${wanted}`;
+	const { rows } = await sql<{ path: string }>`
+		select '/deals/' || deal_id || '/messages' as path from portal_messages where id = ${wanted}
+		union all select '/deals/' || deal_id || '/documents' from portal_documents where release_id = ${wanted}
+		union all select '/deals/' || deal_id || '/properties' from portal_properties where release_id = ${wanted}
+		union all select '/deals/' || deal_id || '/website' from portal_websites where release_id = ${wanted}
+		union all select '/deals/' || deal_id || '/website' from portal_website_destinations where id = ${wanted}
+		limit 1`.execute(db);
+	return rows[0]?.path;
+}
+
+/** SH-6. The deal home, or the deal switcher when the contact has more than one deal. */
+export async function portalHome(ctx: PortalRouteContext) {
+	const viewer = await portalViewer(ctx);
+	const next = ctx.url.searchParams.get("next");
+	if (!ctx.deal && isUuid(next)) {
+		const path = await destination(ctx, viewer.deals, next);
+		if (path) return redirectPortal(`${portalBase(ctx)}${path}`);
+	}
+	// A contact with one deal lands on it directly.
+	const deal = ctx.deal
+		? viewer.deals.find(({ id }) => id === ctx.deal)
+		: viewer.deals.length === 1
+			? viewer.deals[0]
+			: undefined;
+	if (deal)
+		return Response.json({ viewer, deal, ...(await dealHome(ctx, deal.id)) });
+	return ctx.deal ? portalNotFound() : Response.json({ viewer });
+}
+
+async function dealHome({ db }: PortalRouteContext, deal: string) {
+	const nextStep = await db
+		.selectFrom("portal_next_steps")
+		.select(["what", "due_on", "owner"])
+		.where("deal_id", "=", deal)
+		.orderBy(sql`due_on nulls last`)
+		.orderBy("released_at")
+		.orderBy("release_id")
+		.executeTakeFirst();
+	const summary = await db
+		.selectFrom("portal_deal_summaries")
+		.select("phase_label")
+		.where("deal_id", "=", deal)
+		.executeTakeFirst();
+	const dates = await db
+		.selectFrom("portal_critical_dates")
+		.select(["label", "due_on"])
+		.where("deal_id", "=", deal)
+		.where("due_on", ">=", sql<string>`current_date`)
+		.orderBy("due_on")
+		.orderBy("release_id")
+		.execute();
+	// Release and publish times only, so a partner's private edit never moves "Updated".
+	const { rows } = await sql<{ updated_at: string | null; unread: number }>`
+		select (
+			select max(at) from (
+				select released_at as at from portal_deal_summaries where deal_id = ${deal}
+				union all select released_at from portal_next_steps where deal_id = ${deal}
+				union all select released_at from portal_critical_dates where deal_id = ${deal}
+				union all select released_at from portal_client_copies where deal_id = ${deal}
+				union all select published_at from portal_websites where deal_id = ${deal}
+			) released
+		) as updated_at,
+		coalesce((select unread from portal_unread where deal_id = ${deal}), 0)::int as unread`.execute(
+		db,
+	);
+	return {
+		next_step: nextStep ?? null,
+		phase_label: summary?.phase_label ?? null,
+		dates,
+		updated_at: rows[0]?.updated_at ?? null,
+		unread: rows[0]?.unread ?? 0,
+	};
+}
