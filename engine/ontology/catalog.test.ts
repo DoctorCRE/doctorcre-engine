@@ -11,6 +11,9 @@ before(async () => {
 	await db.query(`
 		drop view next.deal_state;
 		drop function next.deal_step_evidence(uuid);
+		drop table next.call_purpose, next.calendar_occurrence;
+		drop policy call_capture_todo_read on next.todo;
+		revoke execute on function next.propose_critical_dates(uuid) from engine;
 		create or replace view next.deal_invoiced as
 		select deal_id, min(invoiced_on) as invoiced_on
 		from (select deal_id, invoiced_on from next.commission_payment where invoiced_on is not null

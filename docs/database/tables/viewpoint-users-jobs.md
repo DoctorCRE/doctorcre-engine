@@ -228,6 +228,7 @@ flowchart LR
 | [calendar_agenda](next.calendar_agenda.md) (`changed_for_user_id`)                                             | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_agenda](next.calendar_agenda.md) (`user_id`)                                                         | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_agenda](next.calendar_agenda.md) (`changed_by_job`)                                                  | [job](next.job.md) (`slug`)                               |
+| [calendar_occurrence](next.calendar_occurrence.md) (`user_id`)                                                 | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_by_user_id`)                          | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_for_user_id`)                         | [app_user](next.app_user.md) (`id`)                       |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`user_id`)                                     | [app_user](next.app_user.md) (`id`)                       |

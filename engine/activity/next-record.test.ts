@@ -1307,6 +1307,7 @@ test("an email links its contacts, never the partners, and lists unknown address
 				existing: false,
 				about: [...about, { party_id: CASEY }],
 				unmatched: ["pat@example.net"],
+				link: { outcome: "linked", rule: "explicit", deal_id: DEAL },
 			},
 		],
 	);
@@ -1321,7 +1322,7 @@ test("an email links its contacts, never the partners, and lists unknown address
 	]);
 });
 
-test("the other mailbox's copy adds its links to the stored email", async () => {
+test("a recapture reports its binding and leaves the stored email and links intact", async () => {
 	const copy = () => viaJob(mail("made-up-2@example.com"));
 	const copies = await Promise.all([copy(), copy()]);
 	const existing = copies.map(({ body }) => body.existing).sort();
@@ -1332,8 +1333,9 @@ test("the other mailbox's copy adds its links to the stored email", async () => 
 	assert.deepEqual(answer.body, {
 		activity_id: copies[0]?.body.activity_id,
 		existing: true,
-		about: [{ party_id: CASEY }, ...about],
+		about: [{ party_id: CASEY }],
 		unmatched: ["pat@example.net"],
+		link: { outcome: "linked", rule: "explicit", deal_id: DEAL },
 	});
 	const kept = (await stored("made-up-2@example.com")).map((row) => row.body);
 	assert.deepEqual(kept, ["Example body"]);
@@ -1472,6 +1474,100 @@ test("a job names itself and a partner the engine knows", async () => {
 });
 
 const otherMailbox = { ...MAIL_CAPTURE, "Engine-For-User": "dell" };
+
+test("a conversation link requires an earlier message from the acting mailbox", async () => {
+	const conversation_id = "mailbox-scoped-thread";
+	const parent = await viaJob(
+		mail(
+			"mailbox-scoped-parent",
+			{ conversation_id },
+			{ about: [{ deal_id: DEAL }] },
+		),
+	);
+	assert.equal(parent.status, 201);
+	const same = await viaJob(mail("mailbox-scoped-own", { conversation_id }));
+	const foreign = await viaJob(
+		mail("mailbox-scoped-foreign", { conversation_id }),
+		otherMailbox,
+	);
+	assert.deepEqual(same.body.link, {
+		outcome: "linked",
+		deal_id: DEAL,
+		rule: "conversation",
+	});
+	assert.deepEqual(same.body.about, [{ deal_id: DEAL }, { party_id: CASEY }]);
+	assert.deepEqual(foreign.body.link, {
+		outcome: "review",
+		reason: "no_match",
+	});
+	assert.deepEqual(foreign.body.about, [{ party_id: CASEY }]);
+});
+
+test("a reviewed deal defeats a conflicting job link and leaves partner saves available", async () => {
+	const other = randomUUID();
+	await db.query("begin");
+	await db.query("set local engine.job = 'old_system'");
+	await db.query(
+		"insert into deal (id, name, owner_user_id) values ($1, 'Example reviewed conflict', $2)",
+		[other, JOE],
+	);
+	await db.query("commit");
+	const message = mail("reviewed-conflict");
+	const captured = await viaJob(message);
+	assert.equal(captured.status, 201);
+	const activity = captured.body.activity_id;
+	const path = `activities/${activity}/about`;
+	assert.equal(
+		(
+			await appRequest(path, {
+				idempotency_key: randomUUID(),
+				about: [{ deal_id: DEAL }],
+			})
+		).status,
+		200,
+	);
+	const conflict = {
+		idempotency_key: randomUUID(),
+		about: [{ deal_id: other }],
+	};
+	await refused(
+		viaJob(conflict, MAIL_CAPTURE, `/${activity}/about`),
+		409,
+		"link_conflict",
+		{ reviewed_deal_id: DEAL },
+	);
+	const repeat = await viaJob({ ...message, ...conflict });
+	assert.equal(repeat.status, 201);
+	assert.deepEqual(repeat.body.link, {
+		outcome: "conflict",
+		code: "link_conflict",
+		reviewed_deal_id: DEAL,
+	});
+	assert.deepEqual(repeat.body.about, [{ party_id: CASEY }, { deal_id: DEAL }]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select deal_id from activity_about where activity_id = $1 and deal_id is not null",
+				[activity],
+			)
+		).rows,
+		[{ deal_id: DEAL }],
+	);
+	await refused(
+		viaJob(
+			{ ...conflict, idempotency_key: randomUUID() },
+			otherMailbox,
+			`/${activity}/about`,
+		),
+		409,
+		"email_not_stored",
+	);
+	assert.equal(
+		(await appRequest(path, { ...conflict, idempotency_key: randomUUID() }))
+			.status,
+		200,
+	);
+});
 
 const { sent_item_id, binding_id, sent_at } = sendOutcomes.capture;
 const exactSent = { sent_item_id, binding_id, sent_at };
@@ -1857,9 +1953,8 @@ test("Sent capture is refused outside a mailbox-stamped mail capture email", asy
 	);
 	await refused(
 		viaJob(request, { "Engine-Job": "mail_capture" }),
-		400,
-		"invalid_field_value",
-		{ fields: invalid },
+		422,
+		"actor_not_provisioned",
 	);
 	await refused(viaJob({ ...request, ...note() }), 400, "invalid_field_value", {
 		fields: invalid,

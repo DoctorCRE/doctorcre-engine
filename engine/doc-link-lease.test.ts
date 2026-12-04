@@ -7,8 +7,10 @@ import { type CompiledQuery, PostgresDriver } from "kysely";
 import { runDocLink } from "../scripts/doc-link.ts";
 import { backends } from "../scripts/doc-link-backends.ts";
 import { claimDocLink, completeDocLink } from "./doc-link-routes.ts";
+import { readDocRecord } from "./doc-reads.ts";
 import { connectLiveMac } from "./live/mac.ts";
 import { channelTest } from "./live/test-channel.ts";
+import { nextTransaction } from "./next-connection.ts";
 import {
 	askDoc,
 	backupEnv,
@@ -16,7 +18,9 @@ import {
 	claim,
 	client,
 	complete,
+	connectionString,
 	db,
+	exampleClient,
 	expire,
 	issue,
 	owner,
@@ -285,3 +289,88 @@ for (const readiness of [
 		assert.equal((await chatTurn(conversation_id))?.answered_by, "backup");
 	});
 }
+
+test("Doc's ordinary exact-deal read cites lease dates and the executed version's document", async () => {
+	const deal = randomUUID();
+	const property = randomUUID();
+	const lease = randomUUID();
+	const first = randomUUID();
+	const current = randomUUID();
+	const original = randomUUID();
+	const signed = randomUUID();
+	const earlier = randomUUID();
+	const successor = randomUUID();
+	const tenant = await exampleClient("Example Tenant");
+	await db.query(`begin;
+		set local engine.user_id = '${owner}';
+		insert into deal_reason values ('relocation', 'Relocation');
+		insert into deal (id, owner_user_id, name, reason)
+			values ('${deal}', '${owner}', 'Example deal with a signed lease', 'relocation');
+		insert into deal_party (deal_id, party_id, role) values ('${deal}', '${tenant}', 'client');
+		insert into property (id, address) values ('${property}', '100 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${property}');
+		insert into document (id, name, r2_key) values
+			('${original}', 'Example original lease.pdf', 'example-original'),
+			('${signed}', 'Example executed amendment.pdf', 'example-signed');
+		insert into lease (id, party_id, property_id, deal_id)
+			values ('${lease}', '${tenant}', '${property}', '${deal}');
+		insert into lease_version (id, lease_id, version, document_id, executed_on, commencement_on, expiration_on) values
+			('${first}', '${lease}', 1, '${original}', '2026-10-01', '2026-12-01', '2036-12-01'),
+			('${current}', '${lease}', 2, '${signed}', '2026-10-15', '2027-01-01', '2037-01-01');
+		insert into critical_date (id, deal_id, kind, due_on, source, lease_version_id) values
+			('${earlier}', '${deal}', 'lease_commencement', '2026-12-01', 'Signed lease', '${first}'),
+			('${successor}', '${deal}', 'lease_commencement', '2027-01-01', 'Signed lease', '${current}');
+		update critical_date set status = 'open' where id = '${earlier}';
+		commit;`);
+	const result = await nextTransaction(connectionString, "read", (tx) =>
+		readDocRecord(
+			tx,
+			{
+				ref: { kind: "deal", id: deal },
+				label: "Example deal with a signed lease",
+				href: `/deals?deal=${deal}`,
+			},
+			"joe",
+		),
+	);
+	assert.partialDeepStrictEqual(result, {
+		critical_dates: [
+			{
+				kind: "lease_commencement",
+				status: "open",
+				due_on: "2026-12-01",
+				document: { id: original, name: "Example original lease.pdf" },
+			},
+			{
+				kind: "lease_commencement",
+				status: "proposed",
+				due_on: "2027-01-01",
+				document: { id: signed, name: "Example executed amendment.pdf" },
+			},
+		],
+	});
+	assert.ok(result && "workflow_steps" in result);
+	assert.partialDeepStrictEqual(
+		result.workflow_steps?.find(
+			({ todo_key }) => todo_key === "executed_lease",
+		),
+		{
+			state: "proved_on_day",
+			source: {
+				source_kind: "current_lease",
+				source_id: current,
+				occurred_on: "2026-10-15",
+			},
+			evidence_ref: "Example executed amendment.pdf",
+		},
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select status, confirmed_by_user_id from critical_date where id = $1",
+				[earlier],
+			)
+		).rows,
+		[{ status: "open", confirmed_by_user_id: owner }],
+	);
+});

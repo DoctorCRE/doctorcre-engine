@@ -1,139 +1,154 @@
-- title: "Every deal screen, Doc and the suggestion job read one deal state and one set of step proof"
+- title: "Mail links to the right deal by fixed rules and files its attachments from its own mailbox"
   kind: feature
   stateful: true
   criteria:
-    - text: "For a synthetic portfolio of open, parked, won, lost and imported-overlay deals, the board columns, open counts, deal detail phase and outcome, attention and Ontology deal paths return the same phase, outcome, closed day and invoiced day as at the pinned base (DC-1, DC-5)."
+    - text: "A message whose conversation was filed to exactly one deal from the same mailbox within 180 days, with no new outside address, links to that deal with rule conversation; the same conversation filed only from another mailbox does not link (DC-12, DC-13)."
       proof: { kind: test }
-    - text: "A deal whose only phase row is an old-system seed with equal clocks and no earlier row reads phase entry basis seeded_unknown with no entry day, while a native move reads recorded_move with its day (DC-1)."
+    - text: "A reply that adds a new outside address, a message matching an open and a closed deal of the same client, and a message with no qualifying deal each stay unlinked and keep the filing review, with reasons participants_expanded, several_deals and no_match (DC-13)."
       proof: { kind: test }
-    - text: "Each selected workflow step carries its track and the workflow carries its forecast kind; a Lease workflow chosen from a legacy reason on a deal with no kind reads the lease typical lengths (DC-2)."
+    - text: "After a partner unlinks or dismisses a deal for a message, a later capture of that message links no deal by conversation or compound match (DC-13)."
       proof: { kind: test }
-    - text: "A filed executed lease, an imported invoice date, a noncancelled ordered tour route, a completed tour with its activity, a confirmed lender introduction and an accepted offer round each prove their step on the Plan with source and day, while a generic note, an inactive portal, an offer with status unknown and an unconfirmed calendar item leave their steps open (DC-2, DC-3)."
+    - text: "A job adding a deal link to a message that already carries a partner-saved link to another deal is refused with 409 link_conflict naming the reviewed deal, and nothing is saved (DC-13)."
       proof: { kind: test }
-    - text: "An explicit partner skip stays skipped and attributed even when proof exists; a partner check stays checked; two sources with different days for one step show one conflict; reopening a check leaves independent proof visible (DC-4)."
+    - text: "A filing judgment that names a deal creates a partner review proposal and never saves the deal link itself, while a verified vendor filing is unchanged (DC-13)."
       proof: { kind: test }
-    - text: "Reading Plan, board, detail, attention, suggestions or Doc never inserts or updates deal_todo_progress, playbook_completion, deal_plan_date, critical_date or deal_phase_change (DC-4)."
+    - text: "An attachment posted without a deal files once when its message has exactly one accepted deal link, returns waiting_for_link otherwise, files on the next post after a partner accepts the link, and reuses the same document for the same bytes (DC-14)."
       proof: { kind: test }
-    - text: "The workflow suggestion job proposes no step whose state is proved, partner checked or partner skipped, and Plan, board timeline, detail and suggestions report the same state for every step of the same synthetic deal (DC-5)."
+    - text: "A mailbox that does not hold the message is refused with 409 email_not_stored, a missing object with 409 file_not_uploaded and a mismatched object with 422 object_mismatch, each with no document or email_document row (DC-12, DC-14)."
       proof: { kind: test }
-    - text: "The migration applies to the pinned schema, a second application changes nothing, and the synthetic replay event evidence.cedar_settle returns the drawn states (DC-1, DC-2, DC-3, DC-4)."
+    - text: "The synthetic replay events links.same_mailbox_conversation, links.closed_deal_ambiguity, links.reviewed_conflict, attachments.accepted_link and attachments.other_mailbox return the drawn results (DC-13, DC-14)."
       proof: { kind: test }
   non_goals:
-    - "Forecast chain and late-work alert changes, which belong to the forecast slice."
-    - "Invoice occurrence, installment matching and money capture, which belong to the money slice."
-    - "Wave 2 capture sources and Wave 3 backfill."
-    - "Changing any workflow step's approved completion mode or saving a conflict."
+    - "Changing partner link saves, partner unlink or the proposal review screens."
+    - "Lease reading, calendar occurrences, call purposes and invoice mail."
+    - "Studio changes, which belong to the Studio slice."
+    - "Any model output that saves a deal link."
+  removed_tests: []
+  files:
+    - "engine/activity/link-ladder.ts"
+    - "engine/activity/link-ladder.test.ts"
+    - "engine/activity/filing-evidence.ts"
+    - "engine/activity/filing-judgment.ts"
+    - "engine/activity/next-record.ts"
+    - "engine/activity/next-record.test.ts"
+    - "engine/activity/automatic-filing.test.ts"
+    - "engine/attachment-filing.ts"
+    - "engine/attachment-filing.test.ts"
+    - "engine/attachments.ts"
+    - "engine/attachments.test.ts"
+    - "engine/doc-link.test.ts"
+    - "engine/doc-link-mac.test.ts"
+    - "engine/doc-link-mac-workflows.test.ts"
+    - "engine/doc-mcp-workflows.test.ts"
+    - "engine/answer.ts"
+  depends_on: []
+- title: "A signed lease is read with page citations and saved by a partner as a lease version"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "Page text of an executed synthetic lease yields cited readings for type, signatures, execution, commencement, expiration, rent, premises and suite, and every value carries its page and character range (DC-15)."
+      proof: { kind: test }
+    - text: "An unsigned draft is never savable and names document_not_executed; two different values for one field are contradictory with both citations; a reading outside the page text is dropped; a model confidence never changes the result (DC-15)."
+      proof: { kind: test }
+    - text: "The extraction door saves a pdf_text row once per cache key, refuses a structured attempt with pdf_text_missing, parsing_sufficient or extraction_attempted as drawn, and refuses a mailbox with no path to the document with 404 not_found (DC-12, DC-15)."
+      proof: { kind: test }
+    - text: "A partner saves an executed lease once: lease, lease version with its document, suites and options save in one transaction, the existing date proposals run, a repeat with the same key changes nothing, and a stale base version is refused with 409 version_conflict and its current version (DC-16, DC-17)."
+      proof: { kind: test }
+    - text: "A draft, an LOI, an unknown property and a suite on another property are refused with document_not_executed, document_not_lease and property_unresolved with choices, each with no partial write, and a job caller is refused with 403 unknown_job (DC-16)."
+      proof: { kind: test }
+    - text: "The synthetic replay events lease.executed_candidate, lease.unsigned_draft and lease.target return the drawn results (DC-15, DC-16)."
+      proof: { kind: test }
+  non_goals:
+    - "The commencement proposal SQL, which belongs to the records slice."
+    - "An App screen for reviewing a lease candidate."
+    - "Saving final terms from an LOI or a draft."
+    - "Hosted document reading."
+  removed_tests: []
+  files:
+    - "engine/deals/lease-candidate.ts"
+    - "engine/deals/lease-candidate.test.ts"
+    - "engine/deals/lease-intake.ts"
+    - "engine/deals/lease-intake.test.ts"
+    - "engine/worker.ts"
+    - "engine/answer.ts"
+  depends_on:
+    - "Mail links to the right deal by fixed rules and files its attachments from its own mailbox"
+- title: "Lease dates, calendar changes and per-deal calls become records the Plan can trust"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "propose_critical_dates proposes lease_commencement for the lease a deal negotiated, once per lease version, beside lease_end, rent_start and option notices, and a renewal deal gets no commencement from the lease it renews (DC-17)."
+      proof: { kind: test }
+    - text: "A new lease version proposes successor dates while an earlier confirmed date keeps its status and history, and Doc's exact-deal read lists the commencement proposal and cites the executed lease's document (DC-17)."
+      proof: { kind: test }
+    - text: "Agenda uploads keep one occurrence per mailbox and key: a new time is moved with a higher revision, a cancellation is stored as cancelled, an older observation changes nothing and a superseded snapshot writes no occurrence (DC-18)."
+      proof: { kind: test }
+    - text: "A moved occurrence that a partner already confirmed as attended still has exactly one meeting activity, and an unconfirmed occurrence proves no step (DC-18)."
+      proof: { kind: test }
+    - text: "A call report with consent and a purpose for one of two deals saves one call_purpose row; the requirements step reads proved for that deal only; a report without consent saves none; an unknown deal, participant or step is refused with 422 invalid_field_value (DC-19)."
+      proof: { kind: test }
+    - text: "The migration applies to the pinned schema, a second application changes nothing, the engine can only insert call_purpose and update the drawn calendar_occurrence columns, and the synthetic replay events calendar.moved, calendar.stale, calls.cedar_purpose and calls.birch_no_purpose return the drawn results (DC-17, DC-18, DC-19)."
+      proof: { kind: test }
+  non_goals:
+    - "The lease save door, which belongs to the lease slice."
+    - "Linking an unconfirmed occurrence to a deal."
+    - "Changing the calendar review or attendance confirmation."
+    - "Any call proof for a step other than requirements."
   removed_tests: []
   files:
     - "schema/next.sql"
-    - "schema/add-deal-state-and-step-evidence.sql"
-    - "engine/deals/shared.ts"
-    - "engine/deals/next-read.ts"
-    - "engine/deals/next-board.ts"
-    - "engine/deals/next-detail.ts"
-    - "engine/deals/plan-read.ts"
-    - "engine/deals/plan-read.test.ts"
-    - "engine/deals/checklist.ts"
-    - "engine/deals/checklist.test.ts"
+    - "schema/add-live-capture-records.sql"
+    - "engine/calendar/occurrences.ts"
+    - "engine/calendar/occurrences.test.ts"
+    - "engine/calendar/next-agenda.ts"
+    - "engine/calendar/next-agenda.test.ts"
+    - "shared/calendar.ts"
+    - "engine/deals/call-capture.ts"
+    - "engine/deals/call-context.test.ts"
+    - "engine/deals/call-outcomes.test.ts"
     - "engine/deals/step-evidence.ts"
     - "engine/deals/step-evidence.test.ts"
-    - "engine/deals/deal-state.test.ts"
-    - "engine/deals/attention-alerts.ts"
-    - "engine/deals/workflow-suggestion-read.ts"
-    - "engine/deals/workflow-suggestions.ts"
-    - "engine/deals/workflow-suggestions.test.ts"
-    - "engine/deals/next-detail-plans.test.ts"
-    - "engine/deals/open-deal-plans.test.ts"
-    - "engine/doc-reads.ts"
-    - "engine/doc-knowledge.ts"
-    - "engine/workflow/playbook-graph.ts"
-    - "engine/ontology/connections.ts"
+    - "engine/doc-link-lease.test.ts"
+    - "engine/next-database.test.ts"
+    - "engine/ontology/catalog.test.ts"
     - "docs/database/.tbls.yml"
+    - "docs/database/README.md"
     - "docs/database/tables/README.md"
-    - "docs/database/tables/next.deal_state.md"
+    - "docs/database/tables/next.calendar_occurrence.md"
+    - "docs/database/tables/next.call_purpose.md"
+    - "docs/database/tables/viewpoint-activity.md"
     - "docs/database/tables/viewpoint-deals.md"
+    - "docs/database/tables/viewpoint-home-calendar.md"
+    - "docs/database/tables/viewpoint-users-jobs.md"
     - "docs/database/tables/viewpoint-workflows.md"
     - "docs/new-database.md"
   depends_on: []
-- title: "Plan forecasts follow the workflow's main path and never go blank"
+- title: "Studio sends attachments, lease text, calendar changes and invoice mail through the Engine doors"
   kind: feature
   stateful: true
   criteria:
-    - text: "A reason-selected Lease deal with no recorded kind shows an expected signing day instead of kind_not_recorded (DC-6, DC-7)."
+    - text: "Studio posts each verified attachment by message without a deal, keeps a waiting attachment and posts it again on the next scan within the retention window, and no longer derives a deal from Outlook folder names (DC-14)."
       proof: { kind: test }
-    - text: "Adding an untimed alongside or partner-checked step leaves every downstream expected day unchanged (DC-7)."
+    - text: "Studio reads the page text of a filed lease or LOI PDF, posts it once as pdf_text, and makes at most one structured extraction attempt only when the Engine reports the candidate is not savable (DC-15)."
       proof: { kind: test }
-    - text: "A confirmed target on a main step with no typical length still appears and anchors the expected days after it (DC-7)."
+    - text: "Studio sends every observed occurrence in its window with status scheduled or cancelled while the agenda items still hide cancelled meetings (DC-18)."
       proof: { kind: test }
-    - text: "A main step with neither a typical length nor a target ends only the estimates after it, and the gap names that step (DC-7)."
-      proof: { kind: test }
-    - text: "A seeded_unknown phase entry shows an unknown current-step age and raises no late-work alert, and lost, closed and parked deals raise no new late-work alert (DC-6, DC-8)."
-      proof: { kind: test }
-    - text: "Move-in and the 90-day check-in keep their own dates, and recorded, confirmed and estimated dates keep their distinct Plan display (DC-7)."
-      proof: { kind: drive, not_drivable: null }
-    - text: "The synthetic replay events forecast.reason_selected_lease and forecast.seed_only_entry return the drawn chains (DC-6, DC-7, DC-8)."
+    - text: "Studio posts mail from a trusted invoice sender once per message to the invoice capture door with the drawn evidence reference, and the senders read answers only the mail capture job (DC-20)."
       proof: { kind: test }
   non_goals:
-    - "New typical lengths, a Land workflow or a renewal timing profile."
-    - "Changing which critical date kinds wait on a step."
-    - "Reading evidence or deal state directly; the forecast takes them from the shared read."
+    - "Engine link, filing, lease or calendar rules, which the other slices own."
+    - "Changing the nightly invoice dispatch."
+    - "Sending mail or publishing to a client website."
   removed_tests: []
   files:
-    - "engine/deals/plan.ts"
-    - "engine/deals/plan.test.ts"
-    - "engine/deals/calendar-plans.test.ts"
-    - "docs/screens/deals.md"
-  depends_on:
-    - "Every deal screen, Doc and the suggestion job read one deal state and one set of step proof"
-- title: "Real invoices and receipts record before commission splits exist"
-  kind: feature
-  stateful: true
-  criteria:
-    - text: "With no commission ladder and no known gross, a partner records a positive installment with an invoice day and later marks it paid; Invoices shows the known amount, the rest unknown and the split pending (DC-9, DC-11)."
-      proof: { kind: test }
-    - text: "Once a gross is saved, an installment total above it is refused with payments_exceed_gross and nothing is saved (DC-9)."
-      proof: { kind: test }
-    - text: "Every imported invoice marker appears as an imported invoice occurrence with its day, and the deal's invoiced day, board column and open-name reservation are unchanged from the pinned base (DC-10)."
-      proof: { kind: test }
-    - text: "Two installments invoiced on different days each match their own invoice mail once, and a repeat of either mail changes nothing (DC-10)."
-      proof: { kind: test }
-    - text: "A native installment invoiced on the same day as an imported marker links to that occurrence and keeps its imported provenance; a different day keeps both and the invoice step shows a conflict (DC-10, DC-3)."
-      proof: { kind: test }
-    - text: "Fee receipt is proved only when the gross is known, the installments add up to it and every installment is received; one paid installment of an unknown schedule stays partial (DC-11)."
-      proof: { kind: test }
-    - text: "The migration applies to the schema after the shared-read slice, a second application changes nothing, and the synthetic replay event money.schedule_without_tiers returns the drawn status (DC-9, DC-10, DC-11)."
-      proof: { kind: test }
-  non_goals:
-    - "Loading real commission ladders or partner splits."
-    - "Changing whether invoice mail can move a deal's phase."
-    - "Studio invoice mail capture, which is Wave 2."
-    - "An App screen for recording installments."
-  removed_tests: []
-  files:
-    - "schema/next.sql"
-    - "schema/add-deal-invoice-occurrence.sql"
-    - "engine/deals/invoice-occurrence.ts"
-    - "engine/deals/invoice-occurrence.test.ts"
-    - "engine/deals/invoice.ts"
-    - "engine/deals/invoice.test.ts"
-    - "engine/deals/step-evidence.ts"
-    - "engine/deals/step-evidence.test.ts"
-    - "engine/deals/next-read.ts"
-    - "engine/invoice-payment.ts"
-    - "engine/invoice-installment.test.ts"
-    - "engine/invoices.ts"
-    - "engine/invoice-application.test.ts"
-    - "engine/held-invoices.test.ts"
-    - "shared/invoices.ts"
-    - "docs/database/.tbls.yml"
-    - "docs/database/tables/README.md"
-    - "docs/database/tables/next.deal_invoice.md"
-    - "docs/database/tables/next.deal_invoiced.md"
-    - "docs/database/tables/next.commission.md"
-    - "docs/database/tables/next.commission_payment.md"
-    - "docs/database/tables/viewpoint-commissions.md"
-    - "docs/database/tables/viewpoint-invoices.md"
-    - "docs/new-database.md"
-    - "docs/screens/invoices.md"
-  depends_on:
-    - "Every deal screen, Doc and the suggestion job read one deal state and one set of step proof"
+    - "studio/mail/intake.py"
+    - "studio/mail/agenda.py"
+    - "studio/mail/lease_text.py"
+    - "studio/mail/__main__.py"
+    - "studio/mail/requirements.txt"
+    - "studio/mail/README.md"
+    - "studio/mail/tests/test_ports.py"
+    - "studio/mail/tests/test_lease_text.py"
+    - "engine/invoice-evidence.ts"
+    - "engine/invoice-evidence.test.ts"
+  depends_on: []

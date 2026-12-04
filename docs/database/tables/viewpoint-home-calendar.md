@@ -64,6 +64,21 @@ flowchart LR
   center --- n0
 ```
 
+### Calendar occurrence
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Calendar occurrence"]
+  n0["Users and jobs (area)"]
+  center --- n0
+```
+
 ### Calendar review dismissal
 
 ```mermaid
@@ -241,6 +256,7 @@ flowchart LR
 | [calendar_agenda](next.calendar_agenda.md) (`changed_for_user_id`)                                                  | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_agenda](next.calendar_agenda.md) (`user_id`)                                                              | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_agenda](next.calendar_agenda.md) (`changed_by_job`)                                                       | [job](next.job.md) (`slug`)                                                                                    |
+| [calendar_occurrence](next.calendar_occurrence.md) (`user_id`)                                                      | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_by_user_id`)                               | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`changed_for_user_id`)                              | [app_user](next.app_user.md) (`id`)                                                                            |
 | [calendar_review_dismissal](next.calendar_review_dismissal.md) (`user_id`)                                          | [app_user](next.app_user.md) (`id`)                                                                            |

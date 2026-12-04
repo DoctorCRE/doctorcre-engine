@@ -192,3 +192,114 @@ test("one meeting per partner and review key is enforced and reported as confirm
 	assert.deepEqual(restored.dismissed, [key]);
 	assert.deepEqual(restored.confirmed, [key]);
 });
+
+test("occurrences follow their mailbox, move once, and preserve confirmed attendance", async () => {
+	const observation = {
+		key,
+		start: "2026-12-08T21:00:00Z",
+		end: "2026-12-08T22:00:00Z",
+		status: "scheduled",
+	};
+	const move = {
+		...observation,
+		start: "2026-12-09T21:00:00Z",
+		end: "2026-12-09T22:00:00Z",
+	};
+	const deal = randomUUID();
+	await db.query(`begin; set local engine.user_id = '${alex}';
+		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example meeting deal', '${alex}');
+		commit;`);
+	const upload = (at: string, occurrences: object[], caller = job) =>
+		put(
+			{
+				...agenda(`2026-12-${at}T14:00:00Z`),
+				items: [{ title: "Example meeting", possible_deals: [{ id: deal }] }],
+				occurrences,
+			},
+			caller,
+		);
+	const rows = async () =>
+		(
+			await db.query(`select user_id, key, revision, status,
+		extract(day from starts_at)::int as day, extract(day from observed_at)::int as observed
+		from calendar_occurrence order by user_id, key`)
+		).rows;
+	assert.equal((await upload("03", [observation]))[0], 200);
+	assert.equal(
+		(await upload("03", [observation], { ...job, for_user: "blair" }))[0],
+		200,
+	);
+	const meeting = randomUUID();
+	await db.query(`begin; select set_config('engine.user_id', '${alex}', true);
+		insert into activity (id, kind, happened_at, calendar_review_user_id, calendar_review_key)
+		values ('${meeting}', 'meeting', '2026-12-08T21:00:00Z', '${alex}', '${key}');
+		insert into activity_about (activity_id, deal_id) values ('${meeting}', '${deal}');
+		commit;`);
+	assert.equal((await upload("04", [move]))[0], 200);
+	assert.equal((await upload("04", [move]))[0], 200);
+	assert.equal(
+		(
+			await upload("02", [
+				{ ...observation, status: "cancelled" },
+				{ ...observation, key: "abcd1234abcd1234" },
+			])
+		)[0],
+		409,
+	);
+	assert.deepEqual(await rows(), [
+		{ user_id: alex, key, revision: 2, status: "moved", day: 9, observed: 4 },
+		{
+			user_id: blair,
+			key,
+			revision: 1,
+			status: "scheduled",
+			day: 8,
+			observed: 3,
+		},
+	]);
+	assert.deepEqual((await get())[1].confirmed, [key]);
+	assert.deepEqual((await get({ user: "blair" }))[1].confirmed, []);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select activity_id from activity_about where deal_id = $1",
+				[deal],
+			)
+		).rows,
+		[{ activity_id: meeting }],
+	);
+	assert.deepEqual(
+		(await db.query("select * from deal_step_evidence($1)", [deal])).rows,
+		[],
+	);
+	assert.deepEqual(
+		(
+			await db.query(`select id from activity where calendar_review_key = $1`, [
+				key,
+			])
+		).rows,
+		[{ id: meeting }],
+	);
+	assert.equal(
+		(await upload("05", [{ ...observation, status: "cancelled" }]))[0],
+		200,
+	);
+	assert.deepEqual((await rows())[0], {
+		user_id: alex,
+		key,
+		revision: 3,
+		status: "cancelled",
+		day: 9,
+		observed: 5,
+	});
+	for (const invalid of [
+		[{ ...observation, key: "bad" }],
+		[{ ...observation, end: "2026-12-08T20:00:00Z" }],
+		[{ ...observation, status: "tentative" }],
+		Array.from({ length: 501 }, () => observation),
+	]) {
+		const [status, body] = await upload("06", invalid);
+		assert.equal(status, 422);
+		assert.equal(body.error, "invalid_field_value");
+	}
+});

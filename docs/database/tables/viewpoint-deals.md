@@ -365,6 +365,7 @@ flowchart LR
 | From table and columns                                                                            | To table and columns                                                       |
 | ------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | [activity_about](next.activity_about.md) (`deal_id`)                                              | [deal](next.deal.md) (`id`)                                                |
+| [call_purpose](next.call_purpose.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                |
 | [commission](next.commission.md) (`deal_id`)                                                      | [deal](next.deal.md) (`id`)                                                |
 | [company_document_template](next.company_document_template.md) (`deal_kind`)                      | [deal_kind](next.deal_kind.md) (`slug`)                                    |
 | [company_document_template](next.company_document_template.md) (`phase`)                          | [phase](next.phase.md) (`slug`)                                            |

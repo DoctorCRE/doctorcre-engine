@@ -8,13 +8,105 @@ import { copyTest } from "../test-copy.ts";
 import { type EvidenceRow, settleSteps } from "./step-evidence.ts";
 
 test("Cedar replay settles partner choices, proof and conflict in workflow order", () => {
-	const {
-		today,
-		cedar_steps: steps,
-		cedar_progress: progress,
-		cedar_evidence: evidence,
-	} = fixture;
-	const input = { today, steps, progress, evidence };
+	const input = {
+		today: "2026-12-04",
+		steps: [
+			{
+				todo_key: "intro_call",
+				phase: "pending",
+				track: "main",
+				completion_mode: "evidence",
+			},
+			{
+				todo_key: "plan_tour_route",
+				phase: "site_selection",
+				track: "main",
+				completion_mode: "evidence",
+			},
+			{
+				todo_key: "loi_submission",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "evidence",
+			},
+			{
+				todo_key: "executed_lease",
+				phase: "legal",
+				track: "main",
+				completion_mode: "evidence",
+			},
+			{
+				todo_key: "send_benefit_summary",
+				phase: "closing",
+				track: "alongside",
+				completion_mode: "partner_checked",
+			},
+			{
+				todo_key: "invoice_recorded",
+				phase: "closed",
+				track: "main",
+				completion_mode: "evidence",
+			},
+		],
+		progress: [
+			{
+				todo_key: "plan_tour_route",
+				completed_on: null,
+				skip_reason: "Client toured on their own",
+				by: "dell",
+			},
+			{
+				todo_key: "send_benefit_summary",
+				completed_on: "2026-11-20",
+				skip_reason: null,
+				by: "joe",
+			},
+		],
+		evidence: [
+			{
+				todo_key: "intro_call",
+				source_kind: "calendar_invitation",
+				source_id: "synthetic-invite-1",
+				occurred_on: "2026-08-03",
+				detail: "Invitation not confirmed as held",
+			},
+			{
+				todo_key: "plan_tour_route",
+				source_kind: "tour_plan",
+				source_id: "00000000-0000-4000-8000-0000000000t1",
+				occurred_on: "2026-09-10",
+				detail: "Three ordered stops",
+			},
+			{
+				todo_key: "loi_submission",
+				source_kind: "offer_round",
+				source_id: "00000000-0000-4000-8000-0000000000o1",
+				occurred_on: null,
+				detail: "Offer status unknown",
+			},
+			{
+				todo_key: "executed_lease",
+				source_kind: "current_lease",
+				source_id: "00000000-0000-4000-8000-0000000000l1",
+				occurred_on: "2026-10-15",
+				detail: "Example Executed Lease.pdf",
+			},
+			{
+				todo_key: "invoice_recorded",
+				source_kind: "deal_invoice",
+				source_id: "imported:00000000-0000-4000-8000-0000000000c1",
+				occurred_on: "2026-11-02",
+				detail: "Imported invoice date",
+			},
+			{
+				todo_key: "invoice_recorded",
+				source_kind: "deal_invoice",
+				source_id: "00000000-0000-4000-8000-0000000000p1",
+				occurred_on: "2026-11-09",
+				detail: "Installment invoice",
+			},
+		],
+	};
 	const snapshot = structuredClone(input);
 	assert.deepEqual(settleSteps(input), [
 		{ todo_key: "intro_call", state: "open" },
@@ -267,4 +359,34 @@ test("an imported invoice conflicts with later installments only while unlinked"
 			corroborating: [source(laterPayment, laterDay)],
 		},
 	]);
+});
+
+test("the Wave 2 Cedar call proves requirements and Birch has no proof", () => {
+	const { today, call_steps: steps, cedar_call_evidence: evidence } = fixture;
+	const progress = [] as const;
+	assert.deepEqual(settleSteps({ today, steps, evidence, progress }), [
+		{
+			todo_key: "requirements",
+			state: "proved_on_day",
+			source: {
+				source_kind: "call_report",
+				source_id: "00000000-0000-4000-8000-0000000000a9",
+				occurred_on: "2026-11-18",
+			},
+			corroborating: [],
+		},
+		{ todo_key: "market_survey", state: "open" },
+	]);
+	for (const unproved of [
+		[],
+		evidence.map((row) => ({ ...row, todo_key: "market_survey" })),
+	]) {
+		assert.deepEqual(
+			settleSteps({ today, steps, evidence: unproved, progress }),
+			[
+				{ todo_key: "requirements", state: "open" },
+				{ todo_key: "market_survey", state: "open" },
+			],
+		);
+	}
 });

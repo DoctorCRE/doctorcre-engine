@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
 import pg from "pg";
 import type {
 	CalendarAgenda,
@@ -14,15 +14,83 @@ import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
-import { fit, isInstant, isText, isUuid, optional } from "../request-shape.ts";
+import {
+	fit,
+	fitting,
+	isInstant,
+	isText,
+	isUuid,
+	optional,
+} from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
+
+import { occurrenceChange, type StoredOccurrence } from "./occurrences.ts";
 
 export const nextAgenda = new Hono<NextSaveEnv>();
 const isKey = (key: unknown): key is string =>
 	typeof key === "string" && /^[a-f0-9]{16}$/.test(key);
 const list = (value: unknown): value is JsonObject[] =>
 	Array.isArray(value) && value.every(isArguments);
+
+const isOccurrence = fitting({
+	key: isKey,
+	start: isInstant,
+	end: isInstant,
+	status: (value): value is "scheduled" | "cancelled" =>
+		value === "scheduled" || value === "cancelled",
+});
+
+type AgendaOccurrences = NonNullable<CalendarAgenda["occurrences"]>;
+
+function isOccurrences(value: unknown): value is AgendaOccurrences {
+	return (
+		Array.isArray(value) &&
+		value.length <= 500 &&
+		value.every(
+			(item) =>
+				isOccurrence(item) && Date.parse(item.start) <= Date.parse(item.end),
+		)
+	);
+}
+
+async function saveOccurrences(
+	tx: Transaction<DB>,
+	user: RawBuilder<string>,
+	observed_at: string,
+	occurrences: AgendaOccurrences,
+) {
+	if (!occurrences.length) return;
+	// The accepted agenda upsert holds the mailbox row lock until this transaction ends.
+	const { rows } = await sql<StoredOccurrence & { key: string }>`
+		select key, revision, status, starts_at, ends_at, observed_at
+		from calendar_occurrence where user_id = ${user}
+			and key = any(${occurrences.map(({ key }) => key)}::text[])
+	`.execute(tx);
+	const stored = new Map(rows.map(({ key, ...row }) => [key, row]));
+	const changes = new Map<string, StoredOccurrence>();
+	for (const { key, start, end, status } of occurrences) {
+		const { action, row } = occurrenceChange({
+			stored: stored.get(key) ?? null,
+			observed: { starts_at: start, ends_at: end, status, observed_at },
+		});
+		if (action === "stale") continue;
+		stored.set(key, row);
+		changes.set(key, row);
+	}
+	if (!changes.size) return;
+	await sql`
+		insert into calendar_occurrence (user_id, key, revision, status, starts_at, ends_at, observed_at)
+		select ${user}, key, revision, status, starts_at, ends_at, observed_at
+		from jsonb_to_recordset(${JSON.stringify(
+			Array.from(changes, ([key, row]) => ({ key, ...row })),
+		)}::jsonb) as changed(key text, revision integer, status text,
+			starts_at timestamptz, ends_at timestamptz, observed_at timestamptz)
+		on conflict (user_id, key) do update set revision = excluded.revision,
+			status = excluded.status, starts_at = excluded.starts_at, ends_at = excluded.ends_at,
+			observed_at = excluded.observed_at
+	`.execute(tx);
+}
 
 nextAgenda.onError((error, c) => {
 	if (error instanceof SaveRefusal) return refuse(c, error.refusal);
@@ -65,11 +133,22 @@ nextAgenda.put("/calendar/agenda", async (c) => {
 			follow_up_reviews: (v): v is CalendarAgenda["follow_up_reviews"] =>
 				list(v) && v.every((r) => isKey(r.key)),
 			warnings: list,
+			occurrences: optional(isOccurrences),
 		},
 		["schema", "observed_at", "items", "follow_up_reviews", "warnings"],
 	);
-	if (request instanceof Refusal) return refuse(c, request);
-	const snapshot = JSON.stringify(request satisfies CalendarAgenda);
+	if (request instanceof Refusal)
+		return refuse(
+			c,
+			request.error === "invalid_field_value" &&
+				!optional(isOccurrences)(body.occurrences)
+				? new Refusal(422, "invalid_field_value", { fields: ["occurrences"] })
+				: request,
+		);
+	const { occurrences = [], ...agenda } = request;
+	const snapshot = JSON.stringify(
+		agenda satisfies Omit<CalendarAgenda, "occurrences">,
+	);
 	if (snapshot.length > 262144)
 		return refuse(c, new Refusal(422, "agenda_too_large"));
 	const writer = c.env.DATABASE_WRITER;
@@ -83,7 +162,10 @@ nextAgenda.put("/calendar/agenda", async (c) => {
 			on conflict (user_id) do update set observed_at = excluded.observed_at, snapshot = excluded.snapshot
 			where calendar_agenda.observed_at <= excluded.observed_at
 			returning observed_at`.execute(tx);
-		if (saved.rows[0]) return c.json(saved.rows[0]);
+		if (saved.rows[0]) {
+			await saveOccurrences(tx, user, request.observed_at, occurrences);
+			return c.json(saved.rows[0]);
+		}
 		const current = await tx
 			.selectFrom("calendar_agenda")
 			.select("observed_at")

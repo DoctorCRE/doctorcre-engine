@@ -53,17 +53,21 @@ export async function saveFilingJudgment(
 	`.execute(tx);
 	if (!email) return;
 
-	const records = facts.map(({ destination }) => about(destination));
-	const allowed = await eligibleMailLinks(tx, source, records, true);
+	const allowed = await eligibleMailLinks(
+		tx,
+		source,
+		facts.map(({ destination }) => about(destination)),
+		true,
+	);
 	if (allowed.length !== facts.length) return;
-	const links = await eligibleMailLinks(tx, source, records);
 	const deal = facts.find(({ destination }) => destination.kind === "deal");
+	const vendors = facts.filter(
+		({ destination }) => destination.kind === "vendor",
+	);
+
+	const links = allowed.filter((destination) => "party_id" in destination);
 	const vendorIds = [
-		...new Set(
-			facts.flatMap(({ destination }) =>
-				destination.kind === "vendor" ? [destination.id] : [],
-			),
-		),
+		...new Set(vendors.map(({ destination }) => destination.id)),
 	];
 	const verifiedVendors =
 		!vendorIds.length ||
@@ -71,21 +75,29 @@ export async function saveFilingJudgment(
 			await sql`select id from mail_sender_vendors(${source}) as vendor(id)
 			where id = any(${vendorIds}::uuid[])`.execute(tx)
 		).rows.length === vendorIds.length;
-	const activeDeal =
-		deal &&
-		(await sql`select d.id from deal d where d.id = ${deal.destination.id}
-		and coalesce((select phase from deal_phase_change where deal_id = d.id
-			order by happened_at desc limit 1), '') not in ('closed', 'dead')
-	`.execute(tx));
-	if (
-		!facts.length ||
-		links.length !== facts.length ||
-		!verifiedVendors ||
-		activeDeal?.rows.length === 0 ||
-		(await docActionAsks(tx, "filing", false))
-	) {
+	const autoFileVendors =
+		vendors.length > 0 &&
+		verifiedVendors &&
+		!(await docActionAsks(tx, "filing", false));
+	if (deal) {
+		await stampMailFiling(tx);
+		const {
+			rows: [proposal],
+		} = await sql<{
+			id: string;
+			ball_user_id: string | null;
+			created_at: string;
+		}>`insert into proposal (kind, activity_id, activity_kind, deal_id, evidence, proposed_by_job)
+			values ('file_to_deal', ${source}, 'email', ${deal.destination.id}, ${deal.quote}, 'mail_capture')
+			on conflict do nothing returning id, ball_user_id, created_at`.execute(
+			tx,
+		);
+		if (proposal) await assignProposalRelease(tx, proposal);
+		if (!vendors.length) return;
+	}
+	if (!autoFileVendors) {
 		const destinations = facts.length
-			? allowed
+			? links
 			: await eligibleMailLinks(tx, source, job.destinations.map(about), true);
 		if (!destinations.length) return;
 		const offersDeal = destinations.some(
@@ -119,12 +131,12 @@ export async function saveFilingJudgment(
 	await linkActivity(tx, source, links);
 	const key = filingReceiptKey(sourceId);
 	const saved = [];
-	for (const { destination, text, quote } of facts) {
+	for (const { destination, text, quote } of vendors) {
 		const { activity_id } = await recordActivity(tx, {
 			idempotency_key: job.id,
 			kind: "note",
 			happened_at: email.happened_at,
-			about: [about(destination)],
+			about: [{ party_id: destination.id }],
 			summary: text,
 			from_party_id: null,
 			reached: null,
@@ -137,11 +149,11 @@ export async function saveFilingJudgment(
 		.values({
 			idempotency_key: key,
 			verb: "file-email-facts",
-			request_hash: sortedHash({ job_id: job.id, facts }),
+			request_hash: sortedHash({ job_id: job.id, facts: vendors }),
 			answer: {
 				source_activity_id: source,
 				job_id: job.id,
-				deal_id: deal?.destination.id ?? null,
+				deal_id: null,
 				facts: saved,
 			},
 		})

@@ -31,8 +31,14 @@ import { ACTING_USER, type Stamp } from "../next-save.ts";
 import { SaveRefusal } from "../save.ts";
 import { isArguments } from "../save-door.ts";
 import { isUuid } from "../uuid.ts";
-import { eligibleMailLinks, knownMailDestination } from "./filing-evidence.ts";
+import {
+	eligibleMailLinks,
+	firstDeliveryVendor,
+	linkFacts,
+	reviewedDeal,
+} from "./filing-evidence.ts";
 import { introductionMail } from "./introduction-judgment.ts";
+import { type LinkResult, linkLadder } from "./link-ladder.ts";
 
 type Email = Omit<
 	CapturedActivityEmail,
@@ -402,10 +408,12 @@ export async function recordEmailCapture(
 
 class UnfiledEmail extends SaveRefusal {
 	readonly unmatched: string[];
+	readonly link: LinkResult | undefined;
 
-	constructor(unmatched: string[]) {
+	constructor(unmatched: string[], link: LinkResult | undefined) {
 		super(new Refusal(422, "about_nothing"));
 		this.unmatched = unmatched;
+		this.link = link;
 	}
 }
 
@@ -436,29 +444,35 @@ export async function recordEmail(
 		...owners.flatMap(({ party_id, user_id }) =>
 			user_id ? [] : [{ party_id }],
 		),
-		...records,
+		...records.filter((record) => !autoFile || !("deal_id" in record)),
 	];
 	// Queues the other mailbox's copy of this email behind this one.
 	await lockEmail(tx, message_id);
 	const stored = await tx
 		.selectFrom("email")
-		.select(["activity_id", "conversation_id", "sender"])
+		.select("activity_id")
 		.where("email.message_id", "=", message_id)
 		.executeTakeFirst();
-	if (autoFile && !records.some((record) => "deal_id" in record)) {
-		const destination = await knownMailDestination(
-			tx,
-			stored ?? email,
-			!stored,
-		);
-		if (destination) about.push(destination);
+	let link: LinkResult | undefined;
+	if (autoFile) {
+		const explicit = records.find((record) => "deal_id" in record);
+		const facts = await linkFacts(tx, {
+			...email,
+			addresses,
+			activity_id: stored?.activity_id ?? null,
+			happened_at: activity.happened_at,
+			explicit_deal_id: explicit?.deal_id.toLowerCase() ?? null,
+		});
+		link = linkLadder(facts);
+		if (link.outcome === "linked") about.push({ deal_id: link.deal_id });
+		if (!stored && !explicit && facts.conversation.length === 0) {
+			const vendor = await firstDeliveryVendor(tx, sender);
+			if (vendor) about.push(vendor);
+		}
 	}
-	const links =
-		autoFile && stored
-			? await eligibleMailLinks(tx, stored.activity_id, about)
-			: about;
+	const links = autoFile && stored ? [] : about;
 	if (!stored && !links.length && !(await keepUnfiledDocSentCopy(tx, email)))
-		throw new UnfiledEmail(unmatched);
+		throw new UnfiledEmail(unmatched, link);
 	const [from, another] = owners.filter((owner) => owner.address === sender);
 	const from_party_id =
 		activity.from_party_id ?? (another ? null : (from?.party_id ?? null));
@@ -525,6 +539,7 @@ export async function recordEmail(
 		existing: stored !== undefined,
 		about: filedAbout,
 		unmatched,
+		...(link && { link }),
 	};
 }
 
@@ -608,7 +623,7 @@ export async function recordActivity(
 	}: NewActivity,
 	autoFile = false,
 	queueFiling = false,
-): Promise<RecordActivityReceipt> {
+): Promise<RecordActivityReceipt & { link?: LinkResult }> {
 	if (addressed_partner_id) await requireAskRecipient(tx, addressed_partner_id);
 	if (target) await requireAskTarget(tx, target);
 	await requireRecords(tx, about);
@@ -661,7 +676,7 @@ async function requireAskRecipient(tx: Transaction<DB>, recipient: string) {
 async function addLinks(
 	tx: Transaction<DB>,
 	{ activity_id, about }: ActivityLinksReceipt,
-	mailCapture: boolean,
+	stamp: Stamp,
 ): Promise<ActivityLinksReceipt> {
 	const stored = await tx
 		.selectFrom("activity")
@@ -670,10 +685,34 @@ async function addLinks(
 		.where("id", "=", activity_id)
 		.executeTakeFirst();
 	if (!stored) throw new SaveRefusal(new Refusal(404, "not_found"));
-	await requireRecords(tx, about);
 	if (stored.message_id) await lockEmail(tx, stored.message_id);
+	if (stamp.job !== undefined && stored.kind === "email") {
+		if (stamp.job !== "mail_capture")
+			throw new SaveRefusal(new Refusal(403, "unknown_job"));
+		if (stamp.for_user === undefined)
+			throw new SaveRefusal(new Refusal(422, "actor_not_provisioned"));
+		const mailbox = await tx
+			.selectFrom("email_mailbox")
+			.select("user_id")
+			.where("activity_id", "=", activity_id)
+			.where("user_id", "=", ACTING_USER)
+			.executeTakeFirst();
+		if (!mailbox) throw new SaveRefusal(new Refusal(409, "email_not_stored"));
+		const reviewed_deal_id = await reviewedDeal(tx, activity_id);
+		if (
+			reviewed_deal_id &&
+			about.some(
+				(link) =>
+					"deal_id" in link && link.deal_id.toLowerCase() !== reviewed_deal_id,
+			)
+		)
+			throw new SaveRefusal(
+				new Refusal(409, "link_conflict", { reviewed_deal_id }),
+			);
+	}
+	await requireRecords(tx, about);
 	const links =
-		mailCapture && stored.kind === "email"
+		stamp.job === "mail_capture" && stored.kind === "email"
 			? await eligibleMailLinks(tx, activity_id, about)
 			: about;
 	return { activity_id, about: await linkActivity(tx, activity_id, links) };
@@ -692,7 +731,16 @@ export const activityDoor = new Hono<
 		const response = await answerNextSave(
 			c,
 			"record-activity",
-			(body) => parseActivity(body, c.get("stamp")),
+			(body) => {
+				const stamp = c.get("stamp");
+				if (
+					body.kind === "email" &&
+					stamp.job === "mail_capture" &&
+					stamp.for_user === undefined
+				)
+					return new Refusal(422, "actor_not_provisioned");
+				return parseActivity(body, stamp);
+			},
 			live.watch(async (tx, activity) => {
 				try {
 					return await recordActivity(
@@ -714,7 +762,8 @@ export const activityDoor = new Hono<
 						existing: false,
 						about: [],
 						unmatched: error.unmatched,
-					} satisfies RecordActivityReceipt<null>;
+						...(error.link && { link: error.link }),
+					} satisfies RecordActivityReceipt<null> & { link?: LinkResult };
 				}
 			}),
 			201,
@@ -727,6 +776,6 @@ export const activityDoor = new Hono<
 			c,
 			"add-activity-about",
 			(body) => parseLinks(c.req.param("activity_id"), body),
-			(tx, args) => addLinks(tx, args, c.get("stamp").job === "mail_capture"),
+			(tx, args) => addLinks(tx, args, c.get("stamp")),
 		),
 	);

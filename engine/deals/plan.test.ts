@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { URL } from "node:url";
 import { nextPartnerRead } from "../next-connection.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
@@ -105,24 +103,126 @@ const date = (kind: string, due_on: string, status = "open") => ({
 test("the replay forecasts Cedar signing and leaves Birch signing and age unknown", () => {
 	type Input = Parameters<typeof forecastChain>[0];
 	type Fixture = Omit<Input, "today">;
-	const {
-		today,
-		cedar_forecast,
-		birch_forecast,
-	}: {
-		today: string;
-		cedar_forecast: Fixture;
-		birch_forecast: Fixture;
-	} = JSON.parse(
-		readFileSync(
-			new URL(
-				"../../docs/deal-capture-plan-linking/replay-starting-state.json",
-				import.meta.url,
-			),
-			"utf8",
-		),
-	);
-	const cedar = forecastChain({ ...cedar_forecast, today });
+	const today = "2026-12-04";
+	const cedarForecast: Fixture = {
+		cohort: "open",
+		parked: false,
+		phase: "negotiation",
+		phase_entered_on: "2026-11-20",
+		phase_entry_basis: "recorded_move",
+		steps: [
+			{
+				todo_key: "offer_strategy",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "partner_checked",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: null,
+			},
+			{
+				todo_key: "loi_submission",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 10,
+				target_on: null,
+			},
+			{
+				todo_key: "loi_grid",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 5,
+				target_on: null,
+			},
+			{
+				todo_key: "business_terms",
+				phase: "negotiation",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: "2027-01-08",
+			},
+			{
+				todo_key: "contract_draft",
+				phase: "legal",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 5,
+				target_on: null,
+			},
+			{
+				todo_key: "legal_readiness",
+				phase: "legal",
+				track: "main",
+				completion_mode: "partner_checked",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: null,
+			},
+			{
+				todo_key: "executed_lease",
+				phase: "legal",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 14,
+				target_on: null,
+			},
+			{
+				todo_key: "send_benefit_summary",
+				phase: "closing",
+				track: "alongside",
+				completion_mode: "partner_checked",
+				state: "open",
+				finished_on: null,
+				typical_days: null,
+				target_on: null,
+			},
+		],
+	};
+	const birchForecast: Fixture = {
+		cohort: "open",
+		parked: true,
+		phase: "research",
+		phase_entered_on: null,
+		phase_entry_basis: "seeded_unknown",
+		steps: [
+			{
+				todo_key: "requirements",
+				phase: "research",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 7,
+				target_on: null,
+			},
+			{
+				todo_key: "market_survey",
+				phase: "research",
+				track: "main",
+				completion_mode: "evidence",
+				state: "open",
+				finished_on: null,
+				typical_days: 10,
+				target_on: null,
+			},
+		],
+	};
+	const cedar = forecastChain({ ...cedarForecast, today });
 	assert.deepEqual(cedar, {
 		expected_signing_on: "2027-01-27",
 		gap: null,
@@ -142,7 +242,7 @@ test("the replay forecasts Cedar signing and leaves Birch signing and age unknow
 			},
 		],
 	});
-	assert.deepEqual(forecastChain({ ...birch_forecast, today }), {
+	assert.deepEqual(forecastChain({ ...birchForecast, today }), {
 		expected_signing_on: null,
 		gap: null,
 		stale: null,
