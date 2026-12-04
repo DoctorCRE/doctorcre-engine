@@ -68,6 +68,21 @@ flowchart LR
   center --- n0
 ```
 
+### Post handoff
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Post handoff"]
+  n0["Post text"]
+  center --- n0
+```
+
 ### Post quality check
 
 ```mermaid
@@ -115,13 +130,15 @@ flowchart LR
   center["Post text"]
   n0["Marketing posts (area)"]
   center --- n0
-  n1["Post quality check"]
+  n1["Post handoff"]
   center --- n1
-  n2["Post review"]
+  n2["Post quality check"]
   center --- n2
+  n3["Post review"]
+  center --- n3
   center --- center
-  n4["Users and jobs (area)"]
-  center --- n4
+  n5["Users and jobs (area)"]
+  center --- n5
 ```
 
 ### Rotation rule
@@ -148,6 +165,7 @@ flowchart LR
 | [idea_source](next.idea_source.md) (`idea_id`)                               | [idea](next.idea.md) (`id`)                                       |
 | [idea_source](next.idea_source.md) (`item_id`)                               | [knowledge_item](next.knowledge_item.md) (`id`)                   |
 | [measurement](next.measurement.md) (`platform`, `metric`)                    | [platform_metric](next.platform_metric.md) (`platform`, `metric`) |
+| [post_handoff](next.post_handoff.md) (`post_id`, `text_version`)             | [post_text](next.post_text.md) (`post_id`, `version`)             |
 | [post_quality_check](next.post_quality_check.md) (`post_id`, `text_version`) | [post_text](next.post_text.md) (`post_id`, `version`)             |
 | [post_review](next.post_review.md) (`changed_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                               |
 | [post_review](next.post_review.md) (`changed_for_user_id`)                   | [app_user](next.app_user.md) (`id`)                               |
@@ -172,6 +190,7 @@ Numbers count foreign keys between the two areas.
 - [Idea source](next.idea_source.md)
 - [Metric sync](next.metric_sync.md)
 - [Platform metric](next.platform_metric.md)
+- [Post handoff](next.post_handoff.md)
 - [Post quality check](next.post_quality_check.md)
 - [Post review](next.post_review.md)
 - [Post text](next.post_text.md)

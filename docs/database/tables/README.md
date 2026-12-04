@@ -218,6 +218,7 @@
 | [next.playbook_snapshot_revision](next.playbook_snapshot_revision.md)                       | 3       |         | BASE TABLE |
 | [next.playbook_step](next.playbook_step.md)                                                 | 17      |         | BASE TABLE |
 | [next.post](next.post.md)                                                                   | 19      |         | BASE TABLE |
+| [next.post_handoff](next.post_handoff.md)                                                   | 4       |         | BASE TABLE |
 | [next.post_media](next.post_media.md)                                                       | 10      |         | BASE TABLE |
 | [next.post_quality_check](next.post_quality_check.md)                                       | 10      |         | BASE TABLE |
 | [next.post_review](next.post_review.md)                                                     | 7       |         | BASE TABLE |

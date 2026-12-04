@@ -3464,6 +3464,15 @@ create table metric_sync (
 	primary key (source, run_on)
 );
 
+create table post_handoff (
+	post_id uuid not null,
+	action text not null check (action in ('submit', 'cancel')),
+	text_version smallint not null,
+	external_id text not null check (external_id ~ '\S'),
+	primary key (post_id, action, text_version),
+	foreign key (post_id, text_version) references post_text
+);
+
 -- Commissions (walkthrough 4, topic E). Real shares and thresholds are the partners' rows, never in this repo.
 -- A deal's commission, once: what it is expected to bring while open, and the gross the brokerage collects.
 create table commission (
@@ -4818,7 +4827,7 @@ end $$;
 
 grant update (observed_at, snapshot) on calendar_agenda to engine;
 
-grant select on metric_sync to engine_reader;
+grant select on metric_sync, post_handoff to engine_reader;
 
 revoke select on deal_client_website from engine_reader;
 grant select (slug, deal_id, client_party_id, disabled_at) on deal_client_website to engine_reader;
@@ -5952,6 +5961,9 @@ language plpgsql security definer as $$
 declare
 	partner uuid := knowledge_partner();
 	copying boolean := new.import_key is not null and knowledge_owner_copy();
+	marketing boolean := coalesce(new.import_key like 'marketing:generated:%', false);
+	detector_job boolean := marketing and new.import_key like 'marketing:generated:detector:%'
+		and current_setting('engine.job', true) is not distinct from 'review_close';
 	item knowledge_item;
 	latest integer;
 begin
@@ -5963,7 +5975,7 @@ begin
 		return new;
 	end if;
 	if not found or (item.private_to_user_id is not null and item.private_to_user_id is distinct from partner
-		and not copying) then
+		and not copying and not detector_job) then
 		raise exception 'Knowledge item unavailable' using errcode = 'no_data_found';
 	end if;
 	if cardinality(new.gate_on) > 0 and item.kind <> 'company_rule' then
@@ -5996,6 +6008,15 @@ begin
 	if (new.item_id, new.version, new.import_key) is distinct from (old.item_id, old.version, old.import_key)
 		or old.status not in ('draft', 'proposed') then
 		raise exception 'Knowledge revision is sealed or stale' using errcode = 'check_violation';
+	end if;
+	if old.status = 'proposed' and new.status = 'proposed' and partner is not null
+		and new.import_key like 'marketing:generated:edit:%' and starts_with(new.notes, old.notes || E'\n\n')
+		and to_jsonb(new) - array['notes', 'search_vector', 'approver_is_partner'] =
+			to_jsonb(old) - array['notes', 'search_vector', 'approver_is_partner'] then
+		return new;
+	end if;
+	if marketing and old.status = 'draft' and new.status = 'proposed' and (partner is not null or detector_job) then
+		return new;
 	end if;
 	if old.status = 'proposed' and (new.title, new.notes, new.measure, new.unit, new.amount, new.upper_amount, new.denominator,
 		new.denominator_unit, new.age_band, new.vendor_party_id, new.loan_program, new.expires_on, new.gate_on)
@@ -6041,7 +6062,7 @@ begin
 		raise exception 'Company rule needs a scope' using errcode = 'check_violation';
 	end if;
 	if new.status in ('approved', 'retired') then
-		if item_kind = 'lesson' then
+		if item_kind = 'lesson' and not coalesce(new.import_key like 'marketing:generated:%', false) then
 			raise exception 'Knowledge kind cannot be approved' using errcode = 'check_violation';
 		end if;
 		if not exists (select from knowledge_revision_topic where (item_id, version) = (new.item_id, new.version)) then
@@ -6657,10 +6678,15 @@ begin
 		end if;
 	end if;
 	if not exists (
-		select from knowledge_revision where (item_id, version, status) = (parent_id, parent_version, 'draft')
+		select from knowledge_revision where (item_id, version) = (parent_id, parent_version)
+		and (status = 'draft'
+			or status = 'proposed' and import_key like 'marketing:generated:edit:%'
+				and tg_table_name = 'knowledge_source' and tg_op = 'INSERT')
 		and version = (select max(r.version) from knowledge_revision r where r.item_id = parent_id)
 		and (item.private_to_user_id is null or item.private_to_user_id = knowledge_partner()
-			or import_key is not null and knowledge_owner_copy())
+			or import_key is not null and knowledge_owner_copy()
+			or import_key like 'marketing:generated:detector:%'
+				and current_setting('engine.job', true) is not distinct from 'review_close')
 	) then
 		raise exception 'Knowledge draft unavailable' using errcode = 'no_data_found';
 	end if;
@@ -7097,6 +7123,72 @@ grant update (observed_on, locator, document_id, activity_id, deal_id) on knowle
 grant insert, delete on knowledge_revision_topic to engine;
 grant insert (item_id, version, supersedes_item_id) on knowledge_supersession to engine;
 grant delete on knowledge_source, knowledge_supersession to engine;
+
+create function propose_marketing_lesson(owner_id uuid, lesson_key text, lesson_title text, lesson_notes text, locators text[])
+returns void language plpgsql security definer as $$
+declare
+	partner uuid := knowledge_partner();
+	item_key text := 'marketing:generated:' || lesson_key || ':' || coalesce(owner_id::text, 'shared');
+	item uuid;
+	prior knowledge_revision;
+	proposal integer;
+begin
+	if lesson_key = 'edit' then
+		if partner is null or owner_id is distinct from partner or cardinality(locators) <> 1
+			or not exists (
+				select from post_review r
+				where r.outcome = 'edited' and r.changed_by_user_id = partner
+					and locators[1] = 'post:' || r.post_id || '/v' || r.text_version
+			) then
+			raise exception 'Marketing edit lesson requires its partner review' using errcode = 'insufficient_privilege';
+		end if;
+	elsif lesson_key ~ '^detector:[0-9]{4}-[0-9]{2}-[0-9]{2}:[a-f0-9]{64}$' then
+		if current_setting('engine.job', true) is distinct from 'review_close' or cardinality(locators) < 2 then
+			raise exception 'Marketing detector lesson requires the weekly sweep' using errcode = 'insufficient_privilege';
+		end if;
+	else
+		raise exception 'Unknown marketing lesson key' using errcode = 'invalid_parameter_value';
+	end if;
+
+	perform pg_advisory_xact_lock(hashtextextended(item_key, 0));
+	select item_id into item from knowledge_revision where import_key = item_key || ':1';
+	if item is not null then
+		if lesson_key <> 'edit' or exists (
+			select from knowledge_source where item_id = item and locator = any(locators)
+		) then
+			return;
+		end if;
+		select * into prior from knowledge_revision where item_id = item order by version desc limit 1 for update;
+	else
+		insert into knowledge_item (kind, private_to_user_id) values ('lesson', owner_id) returning id into item;
+	end if;
+
+	if prior.status = 'proposed' then
+		update knowledge_revision set notes = notes || E'\n\n' || lesson_notes
+		where (item_id, version) = (item, prior.version);
+		proposal := prior.version;
+	else
+		proposal := coalesce(prior.version, 0) + 1;
+		insert into knowledge_revision (item_id, version, title, notes, import_key)
+		values (item, proposal, lesson_title, lesson_notes, item_key || ':' || proposal);
+		insert into knowledge_revision_topic (item_id, version, topic)
+		values (item, proposal, case when owner_id is null then 'marketing_learning' else 'marketing_voice' end);
+	end if;
+	insert into knowledge_source (item_id, version, locator)
+	select item, proposal, locator from unnest(locators) source(locator);
+	if prior.status is distinct from 'proposed' then
+		update knowledge_revision set status = 'proposed' where (item_id, version) = (item, proposal);
+	end if;
+end $$;
+
+do $$ begin
+	execute format(
+		'alter function propose_marketing_lesson(uuid,text,text,text,text[]) set search_path = pg_catalog, %I, pg_temp',
+		current_schema()
+	);
+end $$;
+revoke execute on function propose_marketing_lesson(uuid,text,text,text,text[]) from public;
+grant execute on function propose_marketing_lesson(uuid,text,text,text,text[]) to engine;
 
 create policy knowledge_workflow_seeded on knowledge_item as restrictive for insert to engine with check (kind <> 'workflow');
 create policy knowledge_partner_access on todo for select to engine, engine_reader using (knowledge_partner() is not null);

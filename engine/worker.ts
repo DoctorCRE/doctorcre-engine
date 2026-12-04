@@ -82,6 +82,7 @@ import { leadSourceSenders } from "./leads/source-senders.ts";
 import { livePublishContext } from "./live/publish.ts";
 import { jobLive, partnerLive } from "./live/routes.ts";
 import { linkedinSync } from "./marketing/linkedin-sync.ts";
+import { postReview } from "./marketing/review.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
@@ -292,6 +293,7 @@ partnerApi.route("/api/engine", knowledgeReview);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);
+partnerApi.route("/api/engine/marketing", postReview);
 
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 512 * 1024,
