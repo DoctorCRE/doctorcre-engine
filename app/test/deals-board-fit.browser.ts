@@ -317,14 +317,12 @@ test("a sideways board scroll shows no thumb", async (t) => {
   const server = await openBoard(page);
   t.after(() => server.close());
   const board = page.locator("#kanban");
-  // A short window leaves the board itself scrolling both ways; a fixed height stands in for it.
+  // A narrow window slides the board sideways; its columns still scroll up and down.
   await board.evaluate((k) => {
-    k.style.flex = "none";
-    k.style.minHeight = "0";
-    k.style.height = "240px";
+    k.style.width = "720px";
   });
-  const scroll = (axis: "scrollLeft" | "scrollTop") =>
-    board.evaluate(
+  const scroll = (target: string, axis: "scrollLeft" | "scrollTop") =>
+    page.locator(target).evaluate(
       (k, axis) =>
         new Promise<number>((resolve) => {
           k.addEventListener("scroll", () => resolve(k[axis]), { once: true });
@@ -332,9 +330,9 @@ test("a sideways board scroll shows no thumb", async (t) => {
         }),
       axis,
     );
-  assert.ok((await scroll("scrollLeft")) > 0, "the board moved sideways");
+  assert.ok((await scroll("#kanban", "scrollLeft")) > 0, "the board moved sideways");
   assert.equal(await page.locator(".scroll-thumb").count(), 0, "no up-and-down thumb for a sideways scroll");
-  assert.ok((await scroll("scrollTop")) > 0, "the board moved down");
+  assert.ok((await scroll('.kanban-column[data-column="research"]', "scrollTop")) > 0, "a column moved down");
   assert.equal(await page.locator(".scroll-thumb").count(), 1, "moving down still shows the thumb");
 });
 
@@ -478,4 +476,112 @@ test("on a phone National Accounts names itself once and every tap target is ful
   await page.locator(".account-card").first().click();
   await page.locator("#dealFilter").waitFor();
   assert.deepEqual(await shortTargets(page), [], "an account's Show label is a full touch target");
+});
+
+test("a phone or touch screen offers one add control on the Deals board", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height, touch] of [
+    [390, 844, true],
+    [740, 390, true],
+    [844, 390, true],
+    [700, 900, false],
+  ] as const)
+    await t.test(`${width}x${height}${touch ? " touch" : ""}`, async (t) => {
+      const context = await browser.newContext({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
+      t.after(() => context.close());
+      const page = await context.newPage();
+      const server = await openBoard(page);
+      t.after(() => server.close());
+      const adds = () =>
+        page
+          .locator("#addDealOpen, .quick-add-trigger")
+          .evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility()).map((node) => node.id || "Quick add"));
+      assert.deepEqual(await adds(), ["addDealOpen"], "the board's Add is the only add control");
+      await page.locator(".kanban-column[data-column] .kanban-card .card-open").first().click();
+      await page.locator("#recordPanel:not([hidden])").waitFor();
+      assert.deepEqual(await adds(), ["Quick add"], "an open deal offers Quick add instead");
+    });
+});
+
+test("the Deals board's marks keep WCAG AA contrast in every theme", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [theme, assist] of [
+    ["dark", false],
+    ["light", false],
+    ["dark", true],
+    ["light", true],
+  ] as const)
+    await t.test(`${theme}${assist ? " Color Assist" : ""}`, async (t) => {
+      const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+      t.after(() => context.close());
+      await context.addInitScript(
+        ([theme, assist]) => {
+          localStorage.setItem("dealroom-theme", theme);
+          if (assist) localStorage.setItem("dealroom-color-assist", "on");
+        },
+        [theme, assist] as const,
+      );
+      const page = await context.newPage();
+      const server = await openBoard(page);
+      t.after(() => server.close());
+      await page.locator("#openDealsDefinitionOpen:not([hidden])").waitFor();
+      const ratios = await page.evaluate(() => {
+        const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+        if (!canvas) throw Error("No canvas");
+        const rgba = (color: string) => {
+          canvas.clearRect(0, 0, 1, 1);
+          canvas.fillStyle = color;
+          canvas.fillRect(0, 0, 1, 1);
+          return [...canvas.getImageData(0, 0, 1, 1).data];
+        };
+        const luminance = (color: string) => {
+          const [r = 0, g = 0, b = 0] = rgba(color).map((part) => {
+            const c = part / 255;
+            return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+          });
+          return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+        };
+        const contrast = (a: string, b: string) => {
+          const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+          return ((light ?? 0) + 0.05) / ((dark ?? 0) + 0.05);
+        };
+        // The first opaque fill behind a node.
+        const fill = (node: Element | null): string => {
+          for (let at = node; at; at = at.parentElement) {
+            const color = getComputedStyle(at).backgroundColor;
+            if (rgba(color)[3] === 255) return color;
+          }
+          return getComputedStyle(document.body).backgroundColor;
+        };
+        const worst = (selector: string, measure: (node: Element) => number) =>
+          Math.min(...[...document.querySelectorAll(selector)].filter((node) => node.checkVisibility()).map(measure));
+        const text = (node: Element) => contrast(getComputedStyle(node).color, fill(node));
+        const token = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name);
+        return {
+          // Non-text: 3:1 for the marks that carry meaning.
+          ownerRing: worst(".kanban-card .owner", (node) =>
+            contrast(getComputedStyle(node).borderTopColor, fill(node)),
+          ),
+          cardFocus: worst(".kanban-column .kanban-card", (node) =>
+            contrast(token("--focus-ring"), fill(node.parentElement)),
+          ),
+          // A column under a dragged card fills with surface-2 inside its dashed outline.
+          dropOutline: contrast(token("--fg-muted"), token("--surface-2")),
+          // Text: 4.5:1.
+          ownerLetter: worst(".kanban-card .owner", text),
+          attention: worst(".kanban-card .deal-board-badge", text),
+          counts: worst(":is(.kanban-column, .closed-column) > h3 small", text),
+          phaseNames: worst(".kanban-column > h3 button > span", text),
+          addDeal: worst(".kanban-column > .column-add", text),
+          parkedDock: worst(".parked-lane > summary", text),
+          whatCounts: worst("#openDealsDefinitionOpen", text),
+        };
+      });
+      const short = Object.entries(ratios).filter(
+        ([mark, ratio]) => ratio < (["ownerRing", "cardFocus", "dropOutline"].includes(mark) ? 3 : 4.5),
+      );
+      assert.deepEqual(short, [], JSON.stringify(ratios));
+    });
 });

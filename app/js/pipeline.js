@@ -255,7 +255,7 @@ function cardHtml(deal) {
   const moveAttrs = parked ? 'tabindex="-1"' : `draggable="true" tabindex="0" data-phase="${esc(deal.phase)}"${pending ? ' data-pending="true"' : ''}${state.lifted === deal.id ? ' data-lifted="true"' : ''}`;
   const parkingLabel = deal.parking_reason === 'other' ? 'Parked' : PARKING_REASONS.get(deal.parking_reason) || 'Parked';
   const badge = parked ? `<span class="deal-board-badge">${parkingLabel}</span>` : cardAttentionHtml(deal);
-  return workCard({ variant: 'tile', className: `kanban-card${parked ? ' parked-card' : ''}`, heading: 'h4',
+  return workCard({ variant: 'tile', className: `kanban-card deal-card${parked ? ' parked-card' : ''}`, heading: 'h4',
     attributes: `data-id="${esc(deal.id)}" data-shortcut-card ${moveAttrs} aria-label="${esc(dealTitle(deal))}, ${esc(parked ? 'Parked' : columnLabel(deal.phase))}"`,
     title: `<button class="card-open" type="button" data-open="${esc(deal.id)}" data-shortcut-open>${esc(dealTitle(deal))}</button>`,
     meta: `${badge}${ownerMarkHtml(actorName(deal.owner))}` });
@@ -267,7 +267,7 @@ function closedCardHtml(deal, variant) {
   const label = deal.invoiced_on || deal.phase?.toLowerCase() === 'invoiced' ? 'Invoiced' : 'Closed';
   const day = calendarDay(deal.invoiced_on || closedDate(deal));
   const date = day ? ` · <time datetime="${day}">${dateCaption(day)}</time>` : '';
-  return workCard({ variant, className: `kanban-card closed-card${row ? ' deal-row' : ''}`, heading: 'h4',
+  return workCard({ variant, className: `kanban-card closed-card${row ? ' deal-row' : ' deal-card'}`, heading: 'h4',
     attributes: `data-id="${esc(deal.id)}" ${row ? 'data-shortcut-card tabindex="0"' : 'tabindex="-1"'}`,
     title: `<button class="card-open" type="button" data-open="${esc(deal.id)}"${row ? ' data-shortcut-open' : ''}>${esc(dealTitle(deal))}</button>`,
     meta: `<span class="deal-board-badge">${label}${date}</span>${ownerMarkHtml(actorName(deal.owner))}` });

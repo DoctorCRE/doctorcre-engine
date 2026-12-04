@@ -58,7 +58,7 @@ Each budget is measured at the stated size with the synthetic fixture. "First re
 | ID  | Screen                  | First record, desktop | Data, desktop | Phone chrome | Main change                                             |
 | --- | ----------------------- | --------------------: | ------------: | -----------: | ------------------------------------------------------- |
 | B1  | Home                    |               ≤ 112px |         ≥ 35% |        ≤ 25% | Remove the summary strip. One link per tile.            |
-| B2  | Deals board             |               ≤ 112px |         ≥ 30% |        ≤ 25% | One header band. Columns end after their cards.         |
+| B2  | Deals board             |               ≤ 112px |         ≥ 25% |        ≤ 25% | One header band. Full-height flush columns.             |
 | B3  | Deal page tabs          |               ≤ 200px |         ≥ 30% |        ≤ 30% | Empty Tours and Documents fold into Overview.           |
 | B4  | Ask Doc                 |               ≤ 160px |         ≥ 30% |        ≤ 30% | Conversation first. Composer pinned to the bottom.      |
 | B5  | Knowledge with Playbook |               ≤ 112px |         ≥ 35% |        ≤ 25% | Revisions as hairline rows. Playbook is a tab.          |
@@ -79,7 +79,7 @@ Every screen keeps 0px horizontal overflow at both sizes. Every computer page fi
 ### B2. Deals board
 
 - The deployment badge, Updated time and refresh join the top bar's status slot. **Add deal** is the top bar's primary action. The second 56px row is removed.
-- An empty column is as tall as its heading and **+ Add deal**, as the Deals screen file already says. A column with cards is as tall as its cards and scrolls inside itself when the board is full.
+- On a computer the board never scrolls the page (owner, 2026-12-04). Columns meet at hairline seams from edge to edge and run down to the Parked dock, and each scrolls its own cards. An open Parked takes at most 30% of the screen. Cards are one 40px line with a pointer, so the same deals cover less of the screen; the data floor is 25%.
 - Scope, owner, view and status controls keep their current meaning. Owner choices and view choices group into one segmented control each, so the toolbar is one row at 1440 with Today closed.
 - **What counts?** stays beside the open count. **Monday review** stays in the top bar.
 

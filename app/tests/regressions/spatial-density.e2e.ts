@@ -18,8 +18,10 @@ import {
   populatedDealRoom,
   populatedTours,
   withBusyBoard,
+  withFullBoard,
   withManyAccounts,
   withManySteps,
+  withSparseBoard,
 } from "../fixtures/spatial-records.ts";
 import { isPhone, type Layout, measure, seed, settled, spatialTest, stubJson } from "./spatial.ts";
 
@@ -71,7 +73,7 @@ const budgets: Budget[] = [
     first: ".kanban-card",
     records: ".kanban-card",
     firstRecord: 112,
-    data: 30,
+    data: 25,
     phoneChrome: 25,
     prepare: busyBoard,
   },
@@ -254,9 +256,7 @@ async function stubHeavyHome(app: App, browser: Browser) {
   await stubJson(app, browser, /\/api\/engine\/calendar\/critical-dates/, homeCriticalDates);
 }
 async function busyBoard(app: App, browser: Browser) {
-  const seedUrl = new URL("/data/board-seed.json", app.baseUrl);
-  const busy = withBusyBoard(await (await fetch(seedUrl)).json());
-  await browser.route(seedUrl.href, (route) => route.fulfill({ json: busy }));
+  await stubBoard(app, browser, withBusyBoard);
 }
 async function stubChat(app: App, browser: Browser) {
   await stubJson(app, browser, /\/api\/engine\/doc\/conversations(\?.*)?$/, {
@@ -469,21 +469,113 @@ test("B7 National Accounts shows fewer than four accounts as rows", {
   for (const width of accounts) expect(width, `account ${width}px of ${main}px`).toBeGreaterThanOrEqual(main - 2);
 });
 
-test("B2 an empty board column ends after its heading and Add deal", {
+// The owner's rule for the Deals board (2026-12-04): on a computer the page never scrolls, however many deals it holds.
+// Phase columns meet flush from edge to edge, run down to the Parked dock and scroll their own cards.
+for (const [state, board] of [
+  ["sparse", withSparseBoard],
+  ["populated", undefined],
+  ["heavy", withBusyBoard],
+] as const)
+  test(`B2 Deals board fills a computer screen without scrolling when ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    if (board) await stubBoard(app, browser, board);
+    for (const viewport of [
+      { width: 1280, height: 720 },
+      { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await browser.setViewport(viewport);
+      await app.open("/deals");
+      await expect(browser.locator(".kanban-column .column-add").first()).toBeVisible();
+      await settled(browser);
+      const fit = await boardFit(browser);
+      const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expectBoardFits(fit, report);
+      // An empty phase still offers its heading and Add deal.
+      expect(fit.emptyWithoutAdd, report).toBe(0);
+    }
+  });
+
+test("B2 Deals board keeps an open Closed and Parked inside a computer screen", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
 }, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubBoard(app, browser, withFullBoard);
+  const viewport = { width: 1280, height: 720 };
+  await browser.setViewport(viewport);
   await app.open("/deals");
-  await expect(browser.locator(".kanban-card").first()).toBeVisible();
-  const empty = await browser.evaluate(() =>
-    [...document.querySelectorAll(".kanban-column")]
-      .filter((column) => !column.querySelector(".kanban-card"))
-      .map((column) => Math.round(column.getBoundingClientRect().height)),
-  );
-  expect(empty.length).toBeGreaterThan(0);
-  for (const height of empty) expect(height, `empty column ${height}px`).toBeLessThanOrEqual(96);
+  await expect(browser.locator(".kanban-column .kanban-card").first()).toBeVisible();
+  await browser.locator('[data-collapse-stage="closed"]').click();
+  await browser.locator("#parkedToggle").click();
+  await expect(browser.locator('.closed-column[data-collapsed="false"] .kanban-card').first()).toBeVisible();
+  await expect(browser.locator(".parked-lane[open] .kanban-card").first()).toBeVisible();
+  await settled(browser);
+  const fit = await boardFit(browser);
+  const report = `open Closed and Parked ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+  expectBoardFits(fit, report);
+  // Parked keeps at most a third of the screen and scrolls inside; the phase columns keep the rest.
+  expect(fit.parkedHeight, report).toBeLessThanOrEqual(viewport.height * 0.35);
+  expect(fit.columnHeight, report).toBeGreaterThanOrEqual(viewport.height * 0.4);
 });
+
+async function stubBoard(app: App, browser: Browser, board: (seed: Parameters<typeof withBusyBoard>[0]) => JsonValue) {
+  const seedUrl = new URL("/data/board-seed.json", app.baseUrl);
+  const reshaped = board(await (await fetch(seedUrl)).json());
+  await browser.route(seedUrl.href, (route) => route.fulfill({ json: reshaped }));
+}
+
+type BoardFit = Awaited<ReturnType<typeof boardFit>>;
+function boardFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const board = document.getElementById("kanban")?.getBoundingClientRect();
+    const columns = [...document.querySelectorAll("#kanban > :is(.kanban-column, .closed-column)")].map((column) =>
+      column.getBoundingClientRect(),
+    );
+    const dock = document.querySelector("#kanban > .parked-lane")?.getBoundingClientRect();
+    const box = slot?.getBoundingClientRect();
+    const style = slot && getComputedStyle(slot);
+    const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
+    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    const top = Math.min(...columns.map((column) => column.top));
+    const bottom = dock?.top ?? board?.bottom ?? 0;
+    const heights = columns.map((column) => column.height);
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      boardBottom: board ? board.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      gutter: board ? Math.max(board.left - left, right - board.right) : Number.POSITIVE_INFINITY,
+      // Every column runs the full height, down to the seam above the Parked dock.
+      ragged: Math.max(...heights) - Math.min(...heights),
+      dockGap: bottom - Math.max(...columns.map((column) => column.bottom)),
+      // Columns and their 1px seams cover the board above the dock, with no empty space beside them.
+      cover: board
+        ? columns.reduce((sum, column) => sum + column.width * column.height, 0) /
+          ((board.width - 2) * Math.max(1, bottom - top - 1))
+        : 0,
+      columnHeight: Math.min(...heights),
+      parkedHeight: dock?.height ?? 0,
+      emptyWithoutAdd: [...document.querySelectorAll("#kanban > .kanban-column")].filter(
+        (column) => !column.querySelector(".kanban-card") && !column.querySelector(".column-add")?.checkVisibility(),
+      ).length,
+    };
+  });
+}
+function expectBoardFits(fit: BoardFit, report: string) {
+  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.boardBottom, report).toBeLessThanOrEqual(0);
+  expect(fit.gutter, report).toBeLessThanOrEqual(1);
+  expect(fit.ragged, report).toBeLessThanOrEqual(1);
+  expect(fit.dockGap, report).toBeLessThanOrEqual(1);
+  expect(fit.cover, report).toBeGreaterThanOrEqual(0.97);
+}
 
 test("B4 a new Ask Doc chat shows one line under the top bar and the composer at the bottom", {
   tags: ["regression", "spatial"],
