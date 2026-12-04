@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import fixture from "../../docs/deal-capture-plan-linking/replay-starting-state.json" with {
 	type: "json",
 };
-import { settleSteps } from "./step-evidence.ts";
+import { copyTest } from "../test-copy.ts";
+import { type EvidenceRow, settleSteps } from "./step-evidence.ts";
 
 test("Cedar replay settles partner choices, proof and conflict in workflow order", () => {
 	const {
@@ -190,4 +192,79 @@ test("separate installment dates prove invoicing at the first date", () => {
 			},
 		],
 	);
+});
+
+test("an imported invoice conflicts with later installments only while unlinked", async (t) => {
+	const { db, setup, cleanup } = copyTest();
+	await setup();
+	t.after(cleanup);
+	const owner = randomUUID();
+	const linkedDeal = randomUUID();
+	const unlinkedDeal = randomUUID();
+	const firstPayment = randomUUID();
+	const laterPayment = randomUUID();
+	const unmatchedPayment = randomUUID();
+	const firstDay = "2026-11-02";
+	const laterDay = "2026-11-09";
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Broker');
+		insert into app_user (id, slug) values ('${owner}', 'joe');
+		insert into deal (id, name, owner_user_id) values
+			('${linkedDeal}', 'Example linked invoice', '${owner}'),
+			('${unlinkedDeal}', 'Example unlinked invoice', '${owner}');
+		insert into commission (deal_id) values ('${linkedDeal}'), ('${unlinkedDeal}');
+		insert into imported_deal_invoiced (deal_id, invoiced_on) values
+			('${linkedDeal}', '${firstDay}'), ('${unlinkedDeal}', '${firstDay}');
+		insert into commission_payment (id, deal_id, amount, invoiced_on) values
+			('${firstPayment}', '${linkedDeal}', 500, '${firstDay}');
+		insert into commission_payment (id, deal_id, amount, invoiced_on) values
+			('${laterPayment}', '${linkedDeal}', 500, '${laterDay}'),
+			('${unmatchedPayment}', '${unlinkedDeal}', 500, '${laterDay}');
+		commit;`);
+
+	const todo_key = "invoice_recorded";
+	const settle = async (deal: string) => {
+		const { rows: evidence } = await db.query<EvidenceRow>(
+			`select todo_key, source_kind, source_id, occurred_on::text, detail
+			from deal_step_evidence($1) where todo_key = 'invoice_recorded'`,
+			[deal],
+		);
+		return settleSteps({
+			today: fixture.today,
+			steps: [
+				{
+					todo_key,
+					phase: "closed",
+					track: "main",
+					completion_mode: "evidence",
+				},
+			],
+			evidence,
+			progress: [],
+		});
+	};
+	const source = (source_id: string, occurred_on: string) => ({
+		source_kind: "deal_invoice",
+		source_id,
+		occurred_on,
+	});
+	assert.deepEqual(await settle(unlinkedDeal), [
+		{
+			todo_key,
+			state: "conflict",
+			sources: [
+				source(`imported:${unlinkedDeal}`, firstDay),
+				source(unmatchedPayment, laterDay),
+			],
+		},
+	]);
+	assert.deepEqual(await settle(linkedDeal), [
+		{
+			todo_key,
+			state: "proved_on_day",
+			source: source(firstPayment, firstDay),
+			corroborating: [source(laterPayment, laterDay)],
+		},
+	]);
 });

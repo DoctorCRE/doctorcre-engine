@@ -239,7 +239,7 @@ test("a matching installment keeps the import and a different day remains separa
 		invoiced_on: "2020-03-01",
 	});
 	assert.deepEqual(await evidence(), [
-		{ source_id: source_ref, occurred_on: "2020-03-01" },
+		{ source_id: payment, occurred_on: "2020-03-01" },
 	]);
 	assert.deepEqual(
 		(

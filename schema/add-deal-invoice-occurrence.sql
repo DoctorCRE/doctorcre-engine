@@ -222,7 +222,8 @@ begin atomic
 			l.name
 		from leases l where isfinite(l.expiration_on)
 		union all
-		select 'invoice_recorded', 'deal_invoice', i.source_ref, i.invoiced_on,
+		select 'invoice_recorded', 'deal_invoice',
+			case when i.payment_id is not null then i.payment_id::text else i.source_ref end, i.invoiced_on,
 			case i.source_kind when 'imported' then 'Imported invoice date' else 'Installment invoice' end
 		from deal_invoice i where i.deal_id = wanted_deal and isfinite(i.invoiced_on)
 		union all
