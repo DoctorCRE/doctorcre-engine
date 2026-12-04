@@ -1,5 +1,5 @@
-.deal-overview-grid { display: grid; gap: var(--space-3); align-items: start; margin-block: var(--space-3); }
-.deal-overview-primary, .deal-overview-details, .deal-overview-side { display: grid; gap: var(--space-3); min-width: 0; align-content: start; }
+.deal-overview-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-items: start; margin-block: var(--space-3); }
+.deal-overview-primary, .deal-overview-details, .deal-overview-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; align-content: start; }
 .deal-overview-primary > .deal-opening-snapshot > .deal-next-steps { margin-block: 0; }
 .deal-latest, .deal-side-tile, .deal-overview-note { min-width: 0; padding: var(--space-2) var(--space-4) var(--space-3); border-radius: var(--radius-3); background: var(--surface-1); }
 .deal-latest > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }

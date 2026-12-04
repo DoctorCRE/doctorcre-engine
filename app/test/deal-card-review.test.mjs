@@ -43,7 +43,8 @@ test('every deal snapshot opens with an empty Update above a concise overview an
   assert.equal(await page.locator('#detailUpdateForm').count(),1);
   assert.equal(await page.getByLabel('Update',{exact:true}).inputValue(),'');
   const form=await page.locator('#detailUpdateForm').boundingBox(),notes=await page.locator('.deal-updates').boundingBox();
-  assert.ok(form.y+form.height<notes.y);
+  // The update form leads the work pane; the update history has its own pane beside it.
+  assert.ok(width===390?form.y+form.height<notes.y:form.x+form.width<=notes.x);
   await page.locator('#detailUpdateForm button[type="submit"]').scrollIntoViewIfNeeded();
   assert.equal(await page.locator('#detailUpdateForm button[type="submit"]').isVisible(),true);
   await page.locator('.updates-history > summary').click();
