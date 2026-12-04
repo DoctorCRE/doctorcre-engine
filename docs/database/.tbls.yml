@@ -290,6 +290,7 @@ viewpoints:
       - next.link_click
       - next.marketing_attribution
       - next.platform_metric
+      - next.post_handoff
       - next.post_quality_check
       - next.post_review
       - next.post_text

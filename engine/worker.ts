@@ -87,6 +87,7 @@ import {
 	trackedLinkRedirects,
 } from "./marketing/links.ts";
 import { marketingReadings } from "./marketing/readings.ts";
+import { postReview } from "./marketing/review.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
 import { partnerMarketingWeek, studioMarketingWeek } from "./marketing/week.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
@@ -301,6 +302,7 @@ partnerApi.route("/api/engine", syncStatus);
 partnerApi.route("/api/engine", partnerMarketingWeek);
 partnerApi.route("/api/engine", marketingReadings);
 partnerApi.route("/api/engine", marketingAttributions);
+partnerApi.route("/api/engine/marketing", postReview);
 
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 512 * 1024,
