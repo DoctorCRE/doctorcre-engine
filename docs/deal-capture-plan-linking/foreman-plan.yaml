@@ -1,4 +1,4 @@
-base: "af2290ab15e3dc30acda5e54b1eabacdacb3e5c5"
+base: "5090759c1abb229dc03869fe76bc09b3171d476d"
 brief: "docs/deal-capture-plan-linking/README.md"
 drawing: "docs/deal-capture-plan-linking/flows.md"
 glossary: "docs/deal-capture-plan-linking/glossary.md"
@@ -9,15 +9,11 @@ slices: "docs/deal-capture-plan-linking/slices.yaml"
 fixture: "docs/deal-capture-plan-linking/replay-fixture.json"
 starting_state: "docs/deal-capture-plan-linking/replay-starting-state.json"
 lanes:
-  - id: "lane-mail-and-lease"
+  - id: "lane-portfolio-report"
     slices:
-      - "Mail links to the right deal by fixed rules and files its attachments from its own mailbox"
-      - "A signed lease is read with page citations and saved by a partner as a lease version"
-  - id: "lane-records"
+      - "The backfill report pins its rules, counts every cohort and groups exceptions without identifiers"
+  - id: "lane-portfolio-run"
     slices:
-      - "Lease dates, calendar changes and per-deal calls become records the Plan can trust"
-  - id: "lane-studio-capture"
-    slices:
-      - "Studio sends attachments, lease text, calendar changes and invoice mail through the Engine doors"
+      - "Every open, closed and lost deal rehearses, groups its exceptions and applies one deal at a time"
 integration:
   projection_check: "repository_check"

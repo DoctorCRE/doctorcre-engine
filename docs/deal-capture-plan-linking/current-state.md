@@ -1,121 +1,109 @@
 # Current behavior at the pinned base
 
-The source pin is `af2290ab15e3dc30acda5e54b1eabacdacb3e5c5` on `origin/main`, the merge of Wave 1 ([#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138)), which is live on production. The projection below checks committed code only. It cannot attest to deployed Workers, production rows, Outlook archives or R2 objects. The private December 4 audit supplied the production coverage findings. Its counts and identifiers stay in the private plans repository.
+The source pin is `5090759c1abb229dc03869fe76bc09b3171d476d` on `origin/main`, the merge of Wave 2 ([#2145](https://github.com/DoctorCRE/doctorcre-engine/pull/2145)). Wave 1 ([#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138)) and Wave 2 are both live on production. The projection below checks committed code only. It cannot attest to deployed Workers, production rows, Outlook archives, R2 objects or the private extraction. Production counts and identifiers stay in the private plans repository.
 
-## Keep-or-drop reconciliation for Wave 2
+## Keep-or-drop reconciliation for Wave 3
 
-| Unit                                                                                                     | Starting behavior and evidence at the pin                                                                                                                                                      | Recommended disposition                                                                                                                   |
-| -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Wave 1 shared reads (`deal_state`, `deal_step_evidence`, `settleSteps`, `forecastChain`, `deal_invoice`) | Shipped and live. Every screen, Doc and Ontology read one deal state and one set of step proof.                                                                                                | **Keep** unchanged. DC-19 adds one source to the evidence read and one rule to the rule table.                                            |
-| Message identity (`email.message_id` unique, `email_mailbox (activity_id, user_id)`)                     | One email row per message. Each mailbox that holds it adds its own `email_mailbox` row. A repeat changes nothing.                                                                              | **Keep** as the DC-12 mail identity.                                                                                                      |
-| Conversation inheritance (`knownMailDestination` in `engine/activity/filing-evidence.ts`)                | Links new mail to the one deal its `conversation_id` is filed to, across every mailbox, with no time window or participant check, and only for deals not closed or dead.                       | **Drop.** Replace with DC-13 step 4: same mailbox, 180 days, no new outside address.                                                      |
-| Open-deal-only comparison (`not in ('closed', 'dead')`)                                                  | Closed and lost deals are invisible to linking, so one open deal can hide a conflicting ended deal of the same client.                                                                         | **Drop.** DC-13 compares every `deal_state` cohort.                                                                                       |
-| First-delivery vendor link (`sender_vendors` in `knownMailDestination`)                                  | A first delivery from one known vendor links that vendor party.                                                                                                                                | **Keep.** It links a vendor, not a deal.                                                                                                  |
-| Remembered partner decisions (`partnerUnlinked`, dismissed `file_to_deal`)                               | A partner unlink or dismissal blocks relinking the same deal.                                                                                                                                  | **Keep** as DC-13 step 3, widened to block both inferred rungs for that message.                                                          |
-| Filing judgment saves (`saveFilingJudgment` in `engine/activity/filing-judgment.ts`)                     | When the partners' Doc filing preference does not ask, a model judgment with quoted facts saves the deal link itself (`linkActivity`), and `EMAIL_FILING_JUDGMENT` is on in `wrangler.jsonc`.  | **Change** per ruling Q4: a judged deal becomes a `file_to_deal` proposal for partner review. Verified vendor filing stays.               |
-| Model router proposals (`studio/mail/router.py`)                                                         | The local model proposes `file_to_deal` through `/jobs/proposals`. It never links.                                                                                                             | **Keep.**                                                                                                                                 |
-| Job link door (`POST /jobs/activities/:activity_id/about`)                                               | A job can add a deal link beside a partner's reviewed link to another deal.                                                                                                                    | **Change.** Refuse with `409 link_conflict` (DC-13).                                                                                      |
-| Attachment filing door (`POST /jobs/attachments`)                                                        | Requires the caller to name `deal_id`. Finds the message by `message_id` in any mailbox.                                                                                                       | **Change.** Without `deal_id`, file to the one accepted link or wait. Resolve the message through the acting mailbox only (DC-12, DC-14). |
-| Studio folder rule (`linked_deal` in `studio/mail/intake.py`)                                            | Uploads attachments only from one `Active Deals` folder whose name matches one open deal of one client.                                                                                        | **Drop.** Studio posts by message and keeps waiting items (DC-14).                                                                        |
-| Verified upload and hash dedupe (`PUT /jobs/files/:sha256`, `document_deal_hash`)                        | Bytes are checked and stored content-addressed. One document per deal and SHA-256.                                                                                                             | **Keep.**                                                                                                                                 |
-| Document text (`document_extraction`)                                                                    | Filled only by the old-system copy (`schema/copy-deal-file-text.sql`). No live reader exists. The unique key already caches by method, version and model.                                      | **Keep** the table and key. **Add** the DC-15 job door and Studio reader.                                                                 |
-| Lease records (`lease`, `lease_version`, `lease_suite`, `lease_option`)                                  | Versioned tables and constraints exist. No live door saves them. Copies and tests insert directly.                                                                                             | **Keep.** **Add** the DC-16 partner save.                                                                                                 |
-| Date proposals (`propose_critical_dates`)                                                                | Proposes lease end, rent start, option notices and LOI expiry. `lease_commencement` is an allowed kind with no generator and no normal caller.                                                 | **Change** to propose commencement and call it from DC-16 (DC-17).                                                                        |
-| Rolling agenda (`calendar_agenda`, `PUT /jobs/calendar/agenda`)                                          | One snapshot per mailbox, replaced on each upload. Studio hides cancelled meetings.                                                                                                            | **Keep** the snapshot and its display. **Add** durable occurrences beside it (DC-18).                                                     |
-| Attendance (`activity.calendar_review_key`, unique per user and key)                                     | A partner confirms a meeting once through the calendar review.                                                                                                                                 | **Keep.** It is the only attendance record.                                                                                               |
-| Call capture (`call_capture_*` in `schema/add-call-capture-sessions.sql`)                                | Scoped sessions, per-deal rosters and a report that files one call activity to its deals. The tables live only in that migration, not in `schema/next.sql`. No consent or purpose is recorded. | **Keep.** **Add** `consent`, `purposes` and the `call_purpose` table in `schema/next.sql`, keyed by the call activity (DC-19).            |
-| Invoice capture door (`POST /jobs/invoice-emails`) and nightly dispatch                                  | The door exists for `mail_capture`, and the dispatch matches at installment grain since Wave 1. Nothing posts to the door.                                                                     | **Keep** both. **Add** the senders read and the Studio sender (DC-20).                                                                    |
-| Hydration script (`scripts/deal-data-hydration.ts`)                                                      | Repeatable-read preview, scoped to open deals.                                                                                                                                                 | **Keep** for Wave 3.                                                                                                                      |
+Every Wave 3 unit is in the shipped hydration script, `scripts/deal-data-hydration.ts`, its modules in `scripts/deal-data-hydration/` and their tests in `engine/deal-data-hydration/`. All of it is TypeScript on PostgreSQL 18 and runs in `npm run check:engine` and `.foreman/check.sh`.
+
+| Unit                                                                                                                                              | Starting behavior and evidence at the pin                                                                                                                       | Recommended disposition                                                                                                                                    |
+| ------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Wave 1 and Wave 2 reads and doors (`deal_state`, `deal_step_evidence`, link ladder, lease candidate, occurrences, call purposes, invoice senders) | Shipped and live.                                                                                                                                               | **Keep** unchanged. Wave 3 only reads `deal_state` and pins the digests of the link and lease rule modules.                                                |
+| Manifest (`manifestSchema`)                                                                                                                       | `{ sourceSnapshot, destination, businessDate, deals, facts }`. A reviewed `deals` list sets the scope. No cutoff, rule versions, per-source digests or gaps.    | **Change.** Drop `deals`. Add `cutoff`, `rules`, `sources` and `unavailable` (DC-21).                                                                      |
+| Whole-manifest digest and clean revision (`digest(source)`, `git diff --quiet HEAD`)                                                              | The report pins the manifest bytes and the checked-out commit. Apply refuses a different manifest, build, destination, snapshot or business day.                | **Keep.** The digest now also covers the new pins.                                                                                                         |
+| Open-deal scope (`scopeOf` with `countsAsOpenDeal` and the `local`/`national` cohort)                                                             | Only open board deals are in scope. Closed, lost and many parked deals are `out_of_scope`. The cohort means a local or national client.                         | **Drop.** Scope every `deal_state` row with its `cohort`, `parked` and phase (DC-21).                                                                      |
+| Next-action coverage (`coverage`, the `next_step` lateral join)                                                                                   | Counts open deals with and without an ordinary next action. Meaningless for closed and lost deals.                                                              | **Drop.** Replaced by the portfolio summary (DC-22).                                                                                                       |
+| Preview groups (`groups` keyed `cohort/table/state`)                                                                                              | Counts by the old cohort, table and state.                                                                                                                      | **Drop.** Replaced by `portfolioSummary` with cohort, parked, source, evidence and disposition (DC-22).                                                    |
+| Read-only repeatable-read preview (`dryRun`)                                                                                                      | One read-only, repeatable-read transaction. Writes the private report `0600` create-only and prints counts and a digest.                                        | **Keep.** Add the pin check, summary and exception groups inside the same transaction (DC-22).                                                             |
+| Decision states (`insert`, `already_present`, `protected`, `unresolved`, `out_of_scope`)                                                          | `compareCandidate` protects any slot a partner saved, removed or decided, and inserts only into a vacant slot with independent evidence.                        | **Keep** every state and reason.                                                                                                                           |
+| Refusal owner (`owner: "operator" \| "partner"`)                                                                                                  | `unresolved` is always `operator` and `protected` is always `partner`, whatever the cause.                                                                      | **Change.** Every `unresolved` refusal names an `IssueKind`. `issueOwner` derives the owner (DC-23).                                                       |
+| Candidate writers (`workflow`, `evidence`, `invoices`, `links`, `next-steps`, `plans`)                                                            | Each fact kind parses strictly and checks its target under the deal lock.                                                                                       | **Keep** the fact kinds, schemas and checks. Add the issue kind to each `unresolved` return (DC-23).                                                       |
+| Insert-only writes (`insertCandidate`)                                                                                                            | Inserts one row from the reviewed values. No update, upsert or delete.                                                                                          | **Keep.** This is why newer partner work can never be overwritten.                                                                                         |
+| Per-deal apply (`applyReviewed`, `lockDeal`, `sameEligibility`, `StaleDeal`)                                                                      | One session advisory lock, then one transaction per deal under the deal row lock. Rechecks eligibility, re-prepares, compares and refuses any drift as `stale`. | **Keep** the transaction. Recheck the rule pins per deal. Move the bundle comparison into the pure `bundleOutcome`. Compare the full `ScopeEntry` (DC-24). |
+| Crash recovery (`committedAfter`, `already_committed`)                                                                                            | A target inserted by one `old_system` transaction after its reviewed audit cursor is recognized, so a rerun skips committed deals.                              | **Keep.**                                                                                                                                                  |
+| Authorization (`rehearsal` or `production`, restore point, quiet window)                                                                          | Apply needs a private authorization pinning the report digest. Production also needs a restore point and a quiet window.                                        | **Keep.**                                                                                                                                                  |
+| Job stamp (`engine.job = 'old_system'`, empty user)                                                                                               | Every insert is audited as the old-system job with no partner.                                                                                                  | **Keep.** No partner stamp and no phase or outbound table is ever written.                                                                                 |
+| Schema                                                                                                                                            | `deal_state` and every target table exist.                                                                                                                      | **Keep.** Wave 3 adds no table, column, constraint or grant.                                                                                               |
 
 ## Mounted routes and entry points at the pin
 
-| Entry point                                                                                  | Baseline behavior                                                         |
-| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `POST /jobs/activities`, `POST /jobs/activities/:activity_id/about`                          | Mail and activity capture with mailbox rows and conversation inheritance. |
-| `PUT /jobs/files/:sha256`, `POST /jobs/attachments`                                          | Verified upload, then filing to a named deal.                             |
-| `GET /deals/:deal/documents/:document/text` (`read-deal-document-text`)                      | Partner read of stored document text.                                     |
-| `PUT /jobs/calendar/agenda`, `GET /calendar/agenda`, `POST /calendar/reviews/:key/dismissal` | Rolling snapshot, its read and review dismissal.                          |
-| `POST /jobs/call-captures/:source`, `/candidates`, `/report`                                 | Scoped call capture and filing.                                           |
-| `POST /jobs/invoice-emails`, `GET /jobs/invoice-emails`                                      | Invoice mail capture and the nightly dispatch read.                       |
-| `studio/mail/intake.py` `capture`                                                            | Mail, folder-gated attachments and the agenda upload.                     |
-| `studio/nightly/dispatch.py` `invoices`                                                      | Applies eligible captured invoice evidence.                               |
-| `POST /jobs/deals/:deal/documents/:document/extractions`                                     | Not mounted. Added by DC-15.                                              |
-| `GET /deals/:deal/documents/:document/lease-candidate`, `POST /deals/:deal/leases`           | Not mounted. Added by DC-15 and DC-16.                                    |
-| `GET /jobs/invoice-emails/senders`                                                           | Not mounted. Added by DC-20.                                              |
+| Entry point                                                                       | Baseline behavior                                                                                         |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `node scripts/deal-data-hydration.ts preview MANIFEST REPORT`                     | Read-only preview of open deals. Writes the private report and prints counts and its digest.              |
+| `node scripts/deal-data-hydration.ts apply MANIFEST REPORT OUTCOME AUTHORIZATION` | Per-deal apply of a reviewed report. Writes the private outcome file and prints outcome counts.           |
+| `dryRun`, `applyReviewed`, `prepareHydration` exports                             | Imported only by `engine/deal-data-hydration/*.test.ts`.                                                  |
+| `deal_state` view                                                                 | Read by the board, deal pages, Plan, Doc, Ontology and the link ladder. Not read by the hydration script. |
+| Worker routes                                                                     | None mounts the hydration script. Wave 3 adds no route.                                                   |
+| `scripts/deal-data-hydration/portfolio.ts`                                        | Absent. Added by W3-A.                                                                                    |
 
 ## Executable source inventory
 
 Each row is `id|repo|expected|path|extended regex`. Run the Bash block from the repository root. The verifier reads this drawing and the pinned Git objects. It never queries a database.
 
 ```text
-SHIPPED-STATE-VIEW|engine|present|schema/next.sql|create view deal_state
-SHIPPED-EVIDENCE-READ|engine|present|schema/next.sql|create function deal_step_evidence\(wanted_deal uuid\)
-SHIPPED-SETTLE|engine|present|engine/deals/step-evidence.ts|export function settleSteps
-SHIPPED-FORECAST|engine|present|engine/deals/plan.ts|export function forecastChain
-SHIPPED-INVOICE-OCCURRENCE|engine|present|schema/next.sql|create table deal_invoice \(
-SHIPPED-INSTALLMENT-DOOR|engine|present|engine/invoice-payment.ts|/deals/:deal/commission-installments
-SHIPPED-NO-DATE-VETO|engine|absent|schema/next.sql|di\.invoiced_on <> evidence\.email_date
-ID-MESSAGE-KEY|engine|present|schema/next.sql|message_id text unique check \(message_id = btrim\(message_id\)\)
-ID-MAILBOX-TABLE|engine|present|schema/next.sql|create table email_mailbox \(
-ID-CAPTURE-DOOR|engine|present|engine/activity/next-record.ts|\.post\("/activities", async
-ID-MAILBOX-ROW|engine|present|engine/activity/next-record.ts|insert into email_mailbox \(activity_id, user_id\)
-ID-MESSAGE-LOCK|engine|present|engine/activity/next-record.ts|export async function lockEmail
-LINK-KNOWN-DESTINATION|engine|present|engine/activity/filing-evidence.ts|export async function knownMailDestination
-LINK-THREAD-ANY-MAILBOX|engine|present|engine/activity/filing-evidence.ts|where email\.conversation_id = \$\{conversation_id\}
-LINK-OPEN-DEALS-ONLY|engine|present|engine/activity/filing-evidence.ts|not in \('closed', 'dead'\)
-LINK-FIRST-DELIVERY-VENDOR|engine|present|engine/activity/filing-evidence.ts|sender_vendors as \(
-LINK-UNLINK-MEMORY|engine|present|engine/activity/filing-evidence.ts|function partnerUnlinked\(
-LINK-DISMISS-MEMORY|engine|present|engine/activity/filing-evidence.ts|p\.kind = 'file_to_deal' and p\.status = 'dismissed'
-LINK-ABOUT-DOOR|engine|present|engine/activity/next-record.ts|\.post\("/activities/:activity_id/about"
-LINK-LADDER|engine|absent|engine/activity/next-record.ts|linkLadder|link_conflict
-LINK-MODEL-PROPOSES|engine|present|studio/mail/router.py|endpoint = "/jobs/proposals"
-LINK-FOLDER-RULE|engine|present|studio/mail/intake.py|def linked_deal\(mail, routed\)
-ATT-FILES-DOOR|engine|present|engine/attachments.ts|attachmentFiles\.put\("/files/:sha256"
-ATT-FILING-DOOR|engine|present|engine/attachments.ts|export const attachments = new Hono
-ATT-CALLER-NAMES-DEAL|engine|present|engine/attachments.ts|const \{ sha256, name, deal_id, kind, message_id \} = request;
-ATT-ANY-MAILBOX-MESSAGE|engine|present|engine/attachments.ts|\.where\("message_id", "=", message_id\)
-ATT-OBJECT-CHECK|engine|present|engine/attachments.ts|"file_not_uploaded"
-ATT-DEAL-HASH|engine|present|schema/next.sql|create unique index document_deal_hash on document \(deal_id, sha256\)
-ATT-EMAIL-DOCUMENT|engine|present|schema/next.sql|create table email_document \(
-ATT-WAITING|engine|absent|engine/attachments.ts|waiting_for_link
-ATT-STUDIO-FOLDER-DEAL|engine|present|studio/mail/intake.py|deal = linked_deal\(mail, routing\.get\(mid\)\)
-LEASE-VERSION|engine|present|schema/next.sql|create table lease_version \(
-LEASE-SUITE|engine|present|schema/next.sql|create table lease_suite \(
-LEASE-OPTION|engine|present|schema/next.sql|create table lease_option \(
-LEASE-ACCEPTED-OFFER|engine|present|schema/next.sql|create function lease_from_accepted_offer\(\)
-LEASE-EXTRACTION|engine|present|schema/next.sql|create table document_extraction \(
-LEASE-EXTRACTION-KEY|engine|present|schema/next.sql|unique nulls not distinct \(document_id, method, extractor_version, model, text_format_version\)
-LEASE-EXTRACTION-COPY|engine|present|schema/copy-deal-file-text.sql|insert into document_extraction
-LEASE-PROPOSE|engine|present|schema/next.sql|create function propose_critical_dates\(wanted uuid\)
-LEASE-COMMENCEMENT|engine|absent|schema/next.sql|'lease_commencement', l\.commencement_on
-LEASE-COMMENCEMENT-KIND|engine|present|schema/next.sql|'option_notice', 'lease_commencement', 'rent_start', 'lease_end'
-LEASE-GENERATED-ONCE|engine|present|schema/next.sql|create unique index critical_date_generated_once
-LEASE-INTAKE-MOUNT|engine|absent|engine/worker.ts|leaseIntake|lease-intake
-LEASE-PDF-READER|engine|absent|studio/mail/requirements.txt|pypdf
-LEASE-DOC-DATES|engine|present|engine/doc-reads.ts|critical_dates: deal\.critical_dates\.map
-CAL-AGENDA-TABLE|engine|present|schema/next.sql|create table calendar_agenda \(
-CAL-AGENDA-DOOR|engine|present|engine/calendar/next-agenda.ts|nextAgenda\.put\("/calendar/agenda"
-CAL-ATTENDANCE-KEY|engine|present|schema/next.sql|unique \(calendar_review_user_id, calendar_review_key\)
-CAL-CANCELLED-HIDDEN|engine|present|studio/mail/agenda.py|warnings\["canceled_hidden"\] \+= 1
-CAL-OCCURRENCE|engine|absent|schema/next.sql|create table calendar_occurrence
-CALL-REPORT-DOOR|engine|present|engine/deals/call-capture.ts|\.post\("/call-captures/:source/report"
-CALL-REPORT-INPUT|engine|present|engine/deals/call-capture.ts|const reportInput = z\.strictObject
-CALL-PER-DEAL|engine|present|schema/add-call-capture-sessions.sql|create table if not exists call_capture_deal \(
-CALL-OUTSIDE-NEXT|engine|absent|schema/next.sql|create table (if not exists )?call_capture_session
-CALL-PURPOSE|engine|absent|schema/next.sql|create table call_purpose
-CALL-RULE|engine|absent|engine/deals/step-evidence.ts|call_report
-INV-CAPTURE-DOOR|engine|present|engine/invoice-evidence.ts|\.post\("/invoice-emails"
-INV-CAPTURE-JOB|engine|present|engine/invoice-evidence.ts|stamp\.job !== "mail_capture"
-INV-TRUSTED-SENDERS|engine|present|schema/next.sql|create table invoice_mailbox \(
-INV-NIGHTLY|engine|present|studio/nightly/dispatch.py|def invoices\(engine
-INV-STUDIO-SENDER|engine|absent|studio/mail/intake.py|invoice-emails|invoice_email
+W2-LINK-LADDER|engine|present|engine/activity/link-ladder.ts|export function linkLadder
+W2-LEASE-CANDIDATE|engine|present|engine/deals/lease-candidate.ts|export function leaseCandidateOf
+W2-CAL-OCCURRENCE|engine|present|schema/next.sql|create table calendar_occurrence \(
+W2-CALL-PURPOSE|engine|present|schema/next.sql|create table call_purpose \(
+W2-INV-SENDERS|engine|present|engine/invoice-evidence.ts|/invoice-emails/senders
+STATE-VIEW|engine|present|schema/next.sql|create view deal_state as
+STATE-COHORTS|engine|present|schema/next.sql|else 'closed_won' end as cohort,
+STATE-PARKED|engine|present|schema/next.sql|d\.parking_reason is not null as parked,
+STATE-GRANT|engine|present|schema/next.sql|grant select on deal_state to engine, engine_reader;
+WORKFLOW-REVISION|engine|present|schema/next.sql|create function current_knowledge_revision\(
+BOARD-SELECT|engine|present|engine/deals/next-board.ts|export const selectNextDeals = \(
+BOARD-OPEN-TEST|engine|present|engine/deals/next-board.ts|export const countsAsOpenDeal = sql
+LOCK-DEAL|engine|present|engine/deals/next-change.ts|export async function lockDeal\(tx: Transaction<DB>, deal_id: string\)
+HYD-MANIFEST|engine|present|scripts/deal-data-hydration.ts|const manifestSchema = z\.strictObject\(\{
+HYD-MANIFEST-DEALS|engine|present|scripts/deal-data-hydration.ts|deals: z\.array\(uuid\),
+HYD-NO-CUTOFF|engine|absent|scripts/deal-data-hydration.ts|cutoff
+HYD-NO-RULE-PINS|engine|absent|scripts/deal-data-hydration.ts|pinDifferences|link-ladder|lease-candidate
+HYD-NO-SOURCE-LIST|engine|absent|scripts/deal-data-hydration.ts|unavailable|out_of_retention
+HYD-OPEN-FILTER|engine|present|scripts/deal-data-hydration.ts|\.where\(countsAsOpenDeal\)
+HYD-NEXT-STEP-JOIN|engine|present|scripts/deal-data-hydration.ts|\.selectFrom\("next_step as step"\)
+HYD-LOCAL-NATIONAL|engine|present|scripts/deal-data-hydration.ts|cohort: row\.account_client_id \? "national" : "local"
+HYD-NO-DEAL-STATE|engine|absent|scripts/deal-data-hydration.ts|deal_state
+HYD-SOURCE-DIGEST|engine|present|scripts/deal-data-hydration.ts|sourceDigest: digest\(source\)
+HYD-CLEAN-REVISION|engine|present|scripts/deal-data-hydration.ts|execFileSync\("git", \["diff", "--quiet", "HEAD"\]\)
+HYD-READ-ONLY|engine|present|scripts/deal-data-hydration.ts|\.setAccessMode\("read only"\)
+HYD-REPEATABLE-READ|engine|present|scripts/deal-data-hydration.ts|\.setIsolationLevel\("repeatable read"\)
+HYD-GROUPS|engine|present|scripts/deal-data-hydration.ts|\[row\.cohort \?\? "outside", row\.table, row\.state\]\.join\("/"\)
+HYD-COVERAGE|engine|present|scripts/deal-data-hydration.ts|const coverage = \(\["local", "national"\]
+HYD-NO-SUMMARY|engine|absent|scripts/deal-data-hydration.ts|portfolioSummary|exceptionGroups|bundleOutcome
+HYD-COUNTS-ONLY|engine|present|scripts/deal-data-hydration.ts|stdout carries evidence-free counts only
+HYD-PRIVATE-FILES|engine|present|scripts/deal-data-hydration.ts|mode: 0o600, flag: "wx"
+HYD-RUN-LOCK|engine|present|scripts/deal-data-hydration.ts|pg_advisory_lock\(hashtextextended\('doctorcre deal hydration', 0\)\)
+HYD-DEAL-LOCK|engine|present|scripts/deal-data-hydration.ts|await lockDeal\(tx, deal\);
+HYD-ELIGIBILITY|engine|present|scripts/deal-data-hydration.ts|function sameEligibility\(
+HYD-STALE|engine|present|scripts/deal-data-hydration.ts|class StaleDeal extends Error \{\}
+HYD-RECOVERY|engine|present|scripts/deal-data-hydration.ts|status: "already_committed"
+HYD-JOB-STAMP|engine|present|scripts/deal-data-hydration.ts|set_config\('engine\.job', 'old_system', true\)
+HYD-AUTHORIZATION|engine|present|scripts/deal-data-hydration.ts|environment: z\.enum\(\["rehearsal", "production"\]\)
+HYD-OUTCOME-COUNTS|engine|present|scripts/deal-data-hydration.ts|JSON\.stringify\(\{ outcomes: counts \}\)
+REC-COHORT|engine|present|scripts/deal-data-hydration/reconcile.ts|export type Cohort = "local" \| "national";
+REC-OWNER|engine|present|scripts/deal-data-hydration/reconcile.ts|owner: "operator" \| "partner" \| null;
+REC-NO-ISSUE|engine|absent|scripts/deal-data-hydration/reconcile.ts|IssueKind|issue:
+REC-REFUSAL|engine|present|scripts/deal-data-hydration/reconcile.ts|type Refusal = \{ state: "protected" \| "unresolved"; reason: string \};
+REC-OUT-OF-SCOPE|engine|present|scripts/deal-data-hydration/reconcile.ts|deal is outside the reviewed active cohort
+REC-PARTNER-WINS|engine|present|scripts/deal-data-hydration/reconcile.ts|prior decision in this slot
+REC-INSERT-ONLY|engine|present|scripts/deal-data-hydration/reconcile.ts|insert into \$\{target\} \(\$\{columns\}\)
+REC-NO-UPSERT|engine|absent|scripts/deal-data-hydration/reconcile.ts|on conflict|do update
+REC-NO-PHASE-TABLE|engine|absent|scripts/deal-data-hydration/reconcile.ts|deal_phase_change
+REC-TARGET-IDENTITY|engine|present|scripts/deal-data-hydration/reconcile.ts|export function targetIdentity
+REC-COMMITTED-AFTER|engine|present|scripts/deal-data-hydration/reconcile.ts|export async function committedAfter
+REC-CONSTRAINT|engine|present|scripts/deal-data-hydration/reconcile.ts|export function applyConstraint
+TEST-APPLY|engine|present|engine/deal-data-hydration/reconcile.test.ts|preview, atomic apply, recovery and an independent deal's constraint refusal
+TEST-PROJECTION|engine|present|engine/deal-data-hydration/projection.test.ts|replays with zero inserts
+TEST-LOCAL-COHORT|engine|present|engine/deal-data-hydration/evidence.test.ts|compareCandidate\(tx, good, "local"\)
+CHECK-RUNS-TESTS|engine|present|scripts/database-check.ts|globSync\("engine/\*\*/\*\.test\.ts"\)
+REPLAY-ADAPTER|engine|present|.claude/skills/verify-engine/replay.py|def fixture_events\(root\)
 ```
 
 ````bash
 set -euo pipefail
 root=$(git -C "${1:-.}" rev-parse --show-toplevel)
 drawing=${2:-"$root/docs/deal-capture-plan-linking/current-state.md"}
-pin=af2290ab15e3dc30acda5e54b1eabacdacb3e5c5
+pin=5090759c1abb229dc03869fe76bc09b3171d476d
 
 if ! rows=$(awk '
 	$0 == "```text" { count++; open = 1; next }
@@ -126,7 +114,7 @@ if ! rows=$(awk '
 	echo "FAIL probe fence: expected one closed text fence" >&2
 	exit 1
 fi
-expected_ids="SHIPPED-STATE-VIEW SHIPPED-EVIDENCE-READ SHIPPED-SETTLE SHIPPED-FORECAST SHIPPED-INVOICE-OCCURRENCE SHIPPED-INSTALLMENT-DOOR SHIPPED-NO-DATE-VETO ID-MESSAGE-KEY ID-MAILBOX-TABLE ID-CAPTURE-DOOR ID-MAILBOX-ROW ID-MESSAGE-LOCK LINK-KNOWN-DESTINATION LINK-THREAD-ANY-MAILBOX LINK-OPEN-DEALS-ONLY LINK-FIRST-DELIVERY-VENDOR LINK-UNLINK-MEMORY LINK-DISMISS-MEMORY LINK-ABOUT-DOOR LINK-LADDER LINK-MODEL-PROPOSES LINK-FOLDER-RULE ATT-FILES-DOOR ATT-FILING-DOOR ATT-CALLER-NAMES-DEAL ATT-ANY-MAILBOX-MESSAGE ATT-OBJECT-CHECK ATT-DEAL-HASH ATT-EMAIL-DOCUMENT ATT-WAITING ATT-STUDIO-FOLDER-DEAL LEASE-VERSION LEASE-SUITE LEASE-OPTION LEASE-ACCEPTED-OFFER LEASE-EXTRACTION LEASE-EXTRACTION-KEY LEASE-EXTRACTION-COPY LEASE-PROPOSE LEASE-COMMENCEMENT LEASE-COMMENCEMENT-KIND LEASE-GENERATED-ONCE LEASE-INTAKE-MOUNT LEASE-PDF-READER LEASE-DOC-DATES CAL-AGENDA-TABLE CAL-AGENDA-DOOR CAL-ATTENDANCE-KEY CAL-CANCELLED-HIDDEN CAL-OCCURRENCE CALL-REPORT-DOOR CALL-REPORT-INPUT CALL-PER-DEAL CALL-OUTSIDE-NEXT CALL-PURPOSE CALL-RULE INV-CAPTURE-DOOR INV-CAPTURE-JOB INV-TRUSTED-SENDERS INV-NIGHTLY INV-STUDIO-SENDER"
+expected_ids="W2-LINK-LADDER W2-LEASE-CANDIDATE W2-CAL-OCCURRENCE W2-CALL-PURPOSE W2-INV-SENDERS STATE-VIEW STATE-COHORTS STATE-PARKED STATE-GRANT WORKFLOW-REVISION BOARD-SELECT BOARD-OPEN-TEST LOCK-DEAL HYD-MANIFEST HYD-MANIFEST-DEALS HYD-NO-CUTOFF HYD-NO-RULE-PINS HYD-NO-SOURCE-LIST HYD-OPEN-FILTER HYD-NEXT-STEP-JOIN HYD-LOCAL-NATIONAL HYD-NO-DEAL-STATE HYD-SOURCE-DIGEST HYD-CLEAN-REVISION HYD-READ-ONLY HYD-REPEATABLE-READ HYD-GROUPS HYD-COVERAGE HYD-NO-SUMMARY HYD-COUNTS-ONLY HYD-PRIVATE-FILES HYD-RUN-LOCK HYD-DEAL-LOCK HYD-ELIGIBILITY HYD-STALE HYD-RECOVERY HYD-JOB-STAMP HYD-AUTHORIZATION HYD-OUTCOME-COUNTS REC-COHORT REC-OWNER REC-NO-ISSUE REC-REFUSAL REC-OUT-OF-SCOPE REC-PARTNER-WINS REC-INSERT-ONLY REC-NO-UPSERT REC-NO-PHASE-TABLE REC-TARGET-IDENTITY REC-COMMITTED-AFTER REC-CONSTRAINT TEST-APPLY TEST-PROJECTION TEST-LOCAL-COHORT CHECK-RUNS-TESTS REPLAY-ADAPTER"
 ids=$(printf '%s\n' "$rows" | cut -d '|' -f 1 | paste -sd ' ' -)
 if [[ "$ids" != "$expected_ids" ]]; then
 	echo "FAIL ordered probe IDs" >&2
@@ -159,9 +147,9 @@ printf 'PASS %s: %d/%d source probes\n' "$pin" "$count" "$count"
 
 Each control runs the verifier extracted from the unmodified drawing against a modified copy. Each must exit 1.
 
-1. **Inverted expectation.** Flip `CAL-OCCURRENCE` from `absent` to `present`. The verifier fails on `CAL-OCCURRENCE`.
+1. **Inverted expectation.** Flip `HYD-NO-CUTOFF` from `absent` to `present`. The verifier fails on `HYD-NO-CUTOFF`.
 2. **Missing fence.** Remove the whole `text` fence. The verifier fails before any probe runs.
-3. **Dropped row.** Delete the `INV-STUDIO-SENDER` row and keep the fence. The verifier fails the ordered ID check.
+3. **Dropped row.** Delete the `REPLAY-ADAPTER` row and keep the fence. The verifier fails the ordered ID check.
 
 `````sh
 set -eu
@@ -169,9 +157,9 @@ drawing=docs/deal-capture-plan-linking/current-state.md
 scratch=$(mktemp -d "$PWD/.scratch.XXXXXX")
 awk '$0 == "````bash" { run = 1; next } run && $0 == "````" { exit } run' "$drawing" > "$scratch/probe"
 bash "$scratch/probe" . "$drawing"
-sed 's/^CAL-OCCURRENCE|engine|absent|/CAL-OCCURRENCE|engine|present|/' "$drawing" > "$scratch/inverted"
+sed 's/^HYD-NO-CUTOFF|engine|absent|/HYD-NO-CUTOFF|engine|present|/' "$drawing" > "$scratch/inverted"
 awk '$0 == "```text" { skip = 1; next } skip && $0 == "```" { skip = 0; next } !skip' "$drawing" > "$scratch/missing-fence"
-sed '/^INV-STUDIO-SENDER|/d' "$drawing" > "$scratch/dropped-row"
+sed '/^REPLAY-ADAPTER|/d' "$drawing" > "$scratch/dropped-row"
 for control in inverted missing-fence dropped-row; do
 	status=0
 	result=$(bash "$scratch/probe" . "$scratch/$control" 2>&1) || status=$?

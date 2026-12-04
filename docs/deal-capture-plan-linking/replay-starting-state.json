@@ -1,302 +1,974 @@
 {
-	"scenario": "Synthetic Wave 2 replay for issue 2140. Every name, address, day, digest and amount is made up.",
+	"scenario": "Synthetic Wave 3 replay for issue 2147. Every deal, name, record, locator, digest, day and amount is made up.",
 	"today": "2026-12-04",
-	"partners": {
-		"joe": "00000000-0000-4000-8000-000000000001",
-		"dell": "00000000-0000-4000-8000-000000000002"
-	},
 	"deals": {
 		"cedar": {
 			"deal_id": "00000000-0000-4000-8000-0000000000c1",
 			"name": "Example Cedar Dental",
-			"client": "Dr. Jordan Patel",
-			"cohort": "open"
+			"cohort": "open",
+			"parked": false
 		},
 		"birch": {
 			"deal_id": "00000000-0000-4000-8000-0000000000b1",
 			"name": "Example Birch Orthodontics",
-			"client": "Dr. Avery Lin",
-			"cohort": "open"
+			"cohort": "open",
+			"parked": true
 		},
 		"aspen": {
 			"deal_id": "00000000-0000-4000-8000-0000000000a1",
-			"name": "Example Birch Orthodontics, first office",
-			"client": "Dr. Avery Lin",
-			"cohort": "closed_won"
-		}
-	},
-	"conversation_item": {
-		"mailbox": "00000000-0000-4000-8000-000000000001",
-		"occurred_on": "2026-11-30",
-		"conversation_id": "synthetic-conversation-1",
-		"external_addresses": [
-			"leasing@example-landlord.test",
-			"dr.patel@example-cedar.test"
-		],
-		"explicit_deal_id": null,
-		"corroborators": []
-	},
-	"conversation_rows": [
-		{
-			"mailbox": "00000000-0000-4000-8000-000000000001",
-			"deal_id": "00000000-0000-4000-8000-0000000000c1",
-			"occurred_on": "2026-11-10",
-			"external_addresses": [
-				"leasing@example-landlord.test",
-				"dr.patel@example-cedar.test"
-			]
-		},
-		{
-			"mailbox": "00000000-0000-4000-8000-000000000002",
-			"deal_id": "00000000-0000-4000-8000-0000000000b1",
-			"occurred_on": "2026-11-12",
-			"external_addresses": [
-				"leasing@example-landlord.test",
-				"dr.patel@example-cedar.test"
-			]
-		}
-	],
-	"ambiguity_item": {
-		"mailbox": "00000000-0000-4000-8000-000000000002",
-		"occurred_on": "2026-12-01",
-		"conversation_id": null,
-		"external_addresses": ["dr.lin@example-birch.test"],
-		"explicit_deal_id": null,
-		"corroborators": ["property:00000000-0000-4000-8000-0000000000e2"]
-	},
-	"ambiguity_deals": [
-		{
-			"deal_id": "00000000-0000-4000-8000-0000000000b1",
-			"cohort": "open",
-			"party_addresses": ["dr.lin@example-birch.test"],
-			"corroborators": ["property:00000000-0000-4000-8000-0000000000e2"]
-		},
-		{
-			"deal_id": "00000000-0000-4000-8000-0000000000a1",
+			"name": "Example Aspen Endodontics",
 			"cohort": "closed_won",
-			"party_addresses": ["dr.lin@example-birch.test"],
-			"corroborators": ["property:00000000-0000-4000-8000-0000000000e2"]
+			"parked": false
+		},
+		"willow": {
+			"deal_id": "00000000-0000-4000-8000-0000000000e1",
+			"name": "Example Willow Pediatrics",
+			"cohort": "lost",
+			"parked": false
+		}
+	},
+	"manifest_sources": [
+		{
+			"kind": "old_system",
+			"digest": "3333333333333333333333333333333333333333333333333333333333333333"
+		},
+		{
+			"kind": "document_store",
+			"digest": "4444444444444444444444444444444444444444444444444444444444444444"
+		},
+		{
+			"kind": "mail",
+			"digest": "5555555555555555555555555555555555555555555555555555555555555555"
+		},
+		{
+			"kind": "calendar",
+			"digest": "6666666666666666666666666666666666666666666666666666666666666666"
 		}
 	],
-	"attachment_filed": [
-		{
-			"deal_id": "00000000-0000-4000-8000-0000000000c1",
-			"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			"document_id": "00000000-0000-4000-8000-0000000000d1"
-		}
-	],
-	"attachment_list": [
-		{
-			"attachment_key": "synthetic-attachment-1",
-			"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			"bytes": 48213,
-			"content_type": "application/pdf",
-			"object": {
-				"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-				"bytes": 48213,
-				"content_type": "application/pdf"
+	"manifest_cutoff": "2026-12-01T06:00:00Z",
+	"pins_manifest": {
+		"workflows": [
+			{
+				"workflow": "00000000-0000-4000-8000-000000000071",
+				"version": 3
+			},
+			{
+				"workflow": "00000000-0000-4000-8000-000000000072",
+				"version": 2
 			}
-		},
-		{
-			"attachment_key": "synthetic-attachment-2",
-			"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-			"bytes": 1024,
-			"content_type": "application/pdf",
-			"object": {
-				"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-				"bytes": 1024,
-				"content_type": "application/pdf"
+		],
+		"link": "1111111111111111111111111111111111111111111111111111111111111111",
+		"parse": "2222222222222222222222222222222222222222222222222222222222222222"
+	},
+	"pins_current": {
+		"workflows": [
+			{
+				"workflow": "00000000-0000-4000-8000-000000000071",
+				"version": 3
+			},
+			{
+				"workflow": "00000000-0000-4000-8000-000000000072",
+				"version": 2
 			}
-		},
-		{
-			"attachment_key": "synthetic-attachment-3",
-			"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-			"bytes": 2048,
-			"content_type": "application/pdf",
-			"object": null
-		},
-		{
-			"attachment_key": "synthetic-attachment-4",
-			"sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
-			"bytes": 4096,
-			"content_type": "application/pdf",
-			"object": {
-				"sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
-				"bytes": 4096,
-				"content_type": "application/pdf"
+		],
+		"link": "1111111111111111111111111111111111111111111111111111111111111111",
+		"parse": "2222222222222222222222222222222222222222222222222222222222222222"
+	},
+	"pins_published": {
+		"workflows": [
+			{
+				"workflow": "00000000-0000-4000-8000-000000000071",
+				"version": 4
+			},
+			{
+				"workflow": "00000000-0000-4000-8000-000000000072",
+				"version": 2
 			}
+		],
+		"link": "1111111111111111111111111111111111111111111111111111111111111111",
+		"parse": "2222222222222222222222222222222222222222222222222222222222222222"
+	},
+	"scope": {
+		"00000000-0000-4000-8000-0000000000c1": {
+			"cohort": "open",
+			"parked": false,
+			"phase": "touring",
+			"client": "00000000-0000-4000-8000-000000000c0c",
+			"account": null
+		},
+		"00000000-0000-4000-8000-0000000000b1": {
+			"cohort": "open",
+			"parked": true,
+			"phase": "proposal",
+			"client": "00000000-0000-4000-8000-000000000b0c",
+			"account": "00000000-0000-4000-8000-000000000b0a"
+		},
+		"00000000-0000-4000-8000-0000000000a1": {
+			"cohort": "closed_won",
+			"parked": false,
+			"phase": "closed",
+			"client": "00000000-0000-4000-8000-000000000a0c",
+			"account": null
+		},
+		"00000000-0000-4000-8000-0000000000e1": {
+			"cohort": "lost",
+			"parked": false,
+			"phase": "dead",
+			"client": "00000000-0000-4000-8000-000000000e0c",
+			"account": null
 		}
-	],
-	"lease_pages": [
-		"LEASE AGREEMENT\nLandlord: Example Landlord LLC\nTenant: Example Cedar Dental PLLC\nPremises: 100 Example Way\nSuite: 210\nEffective Date: October 15, 2026",
-		"Commencement Date: January 1, 2027\nExpiration Date: December 31, 2036\nBase Rent: $32.50 per square foot per year",
-		"LANDLORD: Example Landlord LLC\nBy: /s/ Example Signer\nTENANT: Example Cedar Dental PLLC\nBy: /s/ Example Doctor"
-	],
-	"lease_readings": [
+	},
+	"decisions": [
 		{
-			"field": "document_type",
-			"value": "lease",
-			"page": 0,
-			"start": 0,
-			"end": 15,
-			"method": "pdf_text"
-		},
-		{
-			"field": "premises_address",
-			"value": "100 Example Way",
-			"page": 0,
-			"start": 91,
-			"end": 106,
-			"method": "pdf_text"
-		},
-		{
-			"field": "suite_label",
-			"value": "210",
-			"page": 0,
-			"start": 114,
-			"end": 117,
-			"method": "pdf_text"
-		},
-		{
-			"field": "executed_on",
-			"value": "2026-10-15",
-			"page": 0,
-			"start": 134,
-			"end": 150,
-			"method": "pdf_text"
-		},
-		{
-			"field": "commencement_on",
-			"value": "2027-01-01",
-			"page": 1,
-			"start": 19,
-			"end": 34,
-			"method": "pdf_text"
-		},
-		{
-			"field": "expiration_on",
-			"value": "2036-12-31",
-			"page": 1,
-			"start": 52,
-			"end": 69,
-			"method": "pdf_text"
-		},
-		{
-			"field": "rent_per_sf_yr",
-			"value": "32.50",
-			"page": 1,
-			"start": 81,
-			"end": 87,
-			"method": "pdf_text"
-		},
-		{
-			"field": "signature",
-			"value": "landlord",
-			"page": 2,
-			"start": 0,
-			"end": 53,
-			"method": "pdf_text"
-		},
-		{
-			"field": "signature",
-			"value": "tenant",
-			"page": 2,
-			"start": 54,
-			"end": 110,
-			"method": "pdf_text"
-		},
-		{
-			"field": "rent_per_sf_yr",
-			"value": "34.00",
-			"page": 1,
-			"start": 70,
-			"end": 87,
-			"method": "structured_extraction",
-			"confidence": 0.99
-		}
-	],
-	"draft_pages": [
-		"LEASE AGREEMENT\nDRAFT FOR DISCUSSION\nCommencement Date: January 1, 2027\nExpiration Date: December 31, 2036",
-		"TENANT: Example Cedar Dental PLLC\nBy: /s/ Example Doctor"
-	],
-	"draft_readings": [
-		{
-			"field": "document_type",
-			"value": "lease",
-			"page": 0,
-			"start": 0,
-			"end": 15,
-			"method": "pdf_text"
-		},
-		{
-			"field": "commencement_on",
-			"value": "2027-01-01",
-			"page": 0,
-			"start": 56,
-			"end": 71,
-			"method": "pdf_text"
-		},
-		{
-			"field": "expiration_on",
-			"value": "2036-12-31",
-			"page": 0,
-			"start": 89,
-			"end": 106,
-			"method": "pdf_text"
-		},
-		{
-			"field": "signature",
-			"value": "tenant",
-			"page": 1,
-			"start": 0,
-			"end": 56,
-			"method": "pdf_text"
-		}
-	],
-	"cedar_properties": [
-		{
-			"property_id": "00000000-0000-4000-8000-0000000000e1",
-			"address": "100 Example Way",
-			"suites": [
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000c011"
+			},
+			"slots": [
 				{
-					"suite_id": "00000000-0000-4000-8000-0000000000f1",
-					"label": "210"
+					"deal_id": "00000000-0000-4000-8000-0000000000c1",
+					"item_title": null,
+					"call_activity_id": null
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "insert",
+			"issue": null,
+			"reason": "reviewed missing fact",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/deal_plan_date/old_system/target-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "deal_plan_date",
+			"key": {
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"todo": "market_survey"
+			},
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "target-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "protected",
+			"issue": null,
+			"reason": "partner cleared the plan target",
+			"before": {
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"todo": "market_survey",
+				"target_on": null
+			},
+			"after": {
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"todo": "market_survey",
+				"target_on": "2026-12-15"
+			},
+			"lastAudit": "318"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/document/document_store/file-birch-1",
+			"deal": "00000000-0000-4000-8000-0000000000b1",
+			"table": "document",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000b011"
+			},
+			"slots": [
+				{
+					"r2_bucket": "deal_documents",
+					"r2_key": "example/birch-floor-plan"
 				},
 				{
-					"suite_id": "00000000-0000-4000-8000-0000000000f2",
-					"label": "220"
+					"deal_id": "00000000-0000-4000-8000-0000000000b1",
+					"r2_bucket": "deal_documents",
+					"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 				}
-			]
-		}
-	],
-	"occurrence_stored": {
-		"revision": 1,
-		"status": "scheduled",
-		"starts_at": "2026-12-08T21:00:00Z",
-		"ends_at": "2026-12-08T22:00:00Z",
-		"observed_at": "2026-12-03T14:00:00Z"
-	},
-	"call_steps": [
-		{
-			"todo_key": "requirements",
-			"phase": "research",
-			"track": "main",
-			"completion_mode": "evidence"
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "document_store",
+				"record": "file-birch-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "insert",
+			"issue": null,
+			"reason": "reviewed missing fact",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000b011",
+				"deal_id": "00000000-0000-4000-8000-0000000000b1",
+				"r2_bucket": "deal_documents",
+				"r2_key": "example/birch-floor-plan",
+				"kind": "floor_plan",
+				"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"name": "Example Birch floor plan.pdf"
+			},
+			"lastAudit": "0"
 		},
 		{
-			"todo_key": "market_survey",
-			"phase": "site_selection",
-			"track": "main",
-			"completion_mode": "evidence"
+			"id": "urn:doctorcre:deal-hydration:v1/commission_payment/old_system/payment-aspen-2",
+			"deal": "00000000-0000-4000-8000-0000000000a1",
+			"table": "commission_payment",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000a021"
+			},
+			"dependencies": [
+				{
+					"table": "commission",
+					"key": {
+						"deal_id": "00000000-0000-4000-8000-0000000000a1"
+					}
+				}
+			],
+			"source": {
+				"kind": "old_system",
+				"record": "payment-aspen-2",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "needs_partner_save",
+			"reason": "cohort-changing invoice day requires the existing partner invoice action",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000a021",
+				"deal_id": "00000000-0000-4000-8000-0000000000a1",
+				"amount": 12500,
+				"invoiced_on": "2025-03-02",
+				"due_on": null,
+				"received_on": null
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/document/document_store/file-aspen-1",
+			"deal": "00000000-0000-4000-8000-0000000000a1",
+			"table": "document",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000a011"
+			},
+			"slots": [
+				{
+					"r2_bucket": "deal_documents",
+					"r2_key": "example/aspen-lease-1"
+				},
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000a1",
+					"r2_bucket": "deal_documents",
+					"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "document_store",
+				"record": "file-aspen-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "ambiguous_match",
+			"reason": "competing candidate identity or business slot",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000a011",
+				"deal_id": "00000000-0000-4000-8000-0000000000a1",
+				"r2_bucket": "deal_documents",
+				"r2_key": "example/aspen-lease-1",
+				"kind": "lease",
+				"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+				"name": "Example Aspen signed lease.pdf"
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/document/document_store/file-aspen-2",
+			"deal": "00000000-0000-4000-8000-0000000000a1",
+			"table": "document",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000a012"
+			},
+			"slots": [
+				{
+					"r2_bucket": "deal_documents",
+					"r2_key": "example/aspen-lease-2"
+				},
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000a1",
+					"r2_bucket": "deal_documents",
+					"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "document_store",
+				"record": "file-aspen-2",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "ambiguous_match",
+			"reason": "competing candidate identity or business slot",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000a012",
+				"deal_id": "00000000-0000-4000-8000-0000000000a1",
+				"r2_bucket": "deal_documents",
+				"r2_key": "example/aspen-lease-2",
+				"kind": "lease",
+				"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+				"name": "Example Aspen signed lease copy.pdf"
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/lease_version/old_system/lease-willow-1",
+			"deal": "00000000-0000-4000-8000-0000000000e1",
+			"table": "lease_version",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000e021"
+			},
+			"slots": [
+				{
+					"lease_id": "00000000-0000-4000-8000-00000000e020",
+					"version": 1
+				}
+			],
+			"dependencies": [
+				{
+					"table": "lease",
+					"key": {
+						"id": "00000000-0000-4000-8000-00000000e020"
+					}
+				},
+				{
+					"table": "document",
+					"key": {
+						"id": "00000000-0000-4000-8000-00000000e011"
+					}
+				}
+			],
+			"source": {
+				"kind": "old_system",
+				"record": "lease-willow-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "contradictory_fact",
+			"reason": "lease and signed document require the same deal",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000e021",
+				"lease_id": "00000000-0000-4000-8000-00000000e020",
+				"version": 1,
+				"document_id": "00000000-0000-4000-8000-00000000e011",
+				"executed_on": "2019-04-01",
+				"commencement_on": "2019-06-01",
+				"expiration_on": "2029-05-31"
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/critical_date/old_system/date-willow-1",
+			"deal": "00000000-0000-4000-8000-0000000000e1",
+			"table": "critical_date",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000e031"
+			},
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "date-willow-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "already_present",
+			"issue": null,
+			"reason": "exact saved values",
+			"before": {
+				"id": "00000000-0000-4000-8000-00000000e031",
+				"deal_id": "00000000-0000-4000-8000-0000000000e1",
+				"kind": "lease_end",
+				"offer_id": null,
+				"lease_version_id": null,
+				"option_number": null,
+				"due_on": "2029-05-31",
+				"source": "Example signed lease",
+				"document_id": null,
+				"note": null,
+				"status": "proposed"
+			},
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000e031",
+				"deal_id": "00000000-0000-4000-8000-0000000000e1",
+				"kind": "lease_end",
+				"offer_id": null,
+				"lease_version_id": null,
+				"option_number": null,
+				"due_on": "2029-05-31",
+				"source": "Example signed lease",
+				"document_id": null,
+				"note": null,
+				"status": "proposed"
+			},
+			"lastAudit": "402"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-outside-1",
+			"deal": "00000000-0000-4000-8000-0000000000f9",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000f911"
+			},
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-outside-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "out_of_scope",
+			"issue": null,
+			"reason": "deal is not in the portfolio",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000f911",
+				"deal_id": "00000000-0000-4000-8000-0000000000f9",
+				"what": "Call the Example Outside Clinic",
+				"due_on": "2026-12-11"
+			},
+			"lastAudit": "0"
 		}
 	],
-	"cedar_call_evidence": [
+	"unavailable": [
 		{
-			"todo_key": "requirements",
-			"source_kind": "call_report",
-			"source_id": "00000000-0000-4000-8000-0000000000a9",
-			"occurred_on": "2026-11-18",
-			"detail": "Call with consent and a named purpose"
+			"deal": "00000000-0000-4000-8000-0000000000b1",
+			"source": "calendar",
+			"reason": "unsupported",
+			"locator": "calendar/example-birch-2021"
+		},
+		{
+			"deal": "00000000-0000-4000-8000-0000000000a1",
+			"source": "document_store",
+			"reason": "unreadable",
+			"locator": "documents/example-aspen-scan-7"
+		},
+		{
+			"deal": "00000000-0000-4000-8000-0000000000e1",
+			"source": "mail",
+			"reason": "out_of_retention",
+			"locator": "mail/example-willow-2019"
+		}
+	],
+	"cedar_planned": [
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000c011"
+			},
+			"slots": [
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000c1",
+					"item_title": null,
+					"call_activity_id": null
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "insert",
+			"issue": null,
+			"reason": "reviewed missing fact",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"lastAudit": "0"
+		}
+	],
+	"cedar_current_fresh": [
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000c011"
+			},
+			"slots": [
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000c1",
+					"item_title": null,
+					"call_activity_id": null
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "insert",
+			"issue": null,
+			"reason": "reviewed missing fact",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"lastAudit": "0"
+		}
+	],
+	"cedar_current_resumed": [
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000c011"
+			},
+			"slots": [
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000c1",
+					"item_title": null,
+					"call_activity_id": null
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "already_present",
+			"issue": null,
+			"reason": "exact saved values",
+			"before": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"lastAudit": "0"
+		}
+	],
+	"cedar_committed": [
+		"[\"next_step\",[[\"id\",\"00000000-0000-4000-8000-00000000c011\"]]]"
+	],
+	"cedar_current_partner_saved": [
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000c011"
+			},
+			"slots": [
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000c1",
+					"item_title": null,
+					"call_activity_id": null
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "protected",
+			"issue": null,
+			"reason": "prior decision in this slot",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"lastAudit": "611"
+		}
+	],
+	"second_run_decisions": [
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000c011"
+			},
+			"slots": [
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000c1",
+					"item_title": null,
+					"call_activity_id": null
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "already_present",
+			"issue": null,
+			"reason": "exact saved values",
+			"before": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000c011",
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"item_title": null,
+				"call_activity_id": null,
+				"what": "Confirm the Example Cedar Dental layout",
+				"due_on": "2026-12-10"
+			},
+			"lastAudit": "512"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/deal_plan_date/old_system/target-cedar-1",
+			"deal": "00000000-0000-4000-8000-0000000000c1",
+			"table": "deal_plan_date",
+			"key": {
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"todo": "market_survey"
+			},
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "target-cedar-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "protected",
+			"issue": null,
+			"reason": "partner cleared the plan target",
+			"before": {
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"todo": "market_survey",
+				"target_on": null
+			},
+			"after": {
+				"deal_id": "00000000-0000-4000-8000-0000000000c1",
+				"todo": "market_survey",
+				"target_on": "2026-12-15"
+			},
+			"lastAudit": "318"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/document/document_store/file-birch-1",
+			"deal": "00000000-0000-4000-8000-0000000000b1",
+			"table": "document",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000b011"
+			},
+			"slots": [
+				{
+					"r2_bucket": "deal_documents",
+					"r2_key": "example/birch-floor-plan"
+				},
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000b1",
+					"r2_bucket": "deal_documents",
+					"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "document_store",
+				"record": "file-birch-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "already_present",
+			"issue": null,
+			"reason": "exact saved values",
+			"before": {
+				"id": "00000000-0000-4000-8000-00000000b011",
+				"deal_id": "00000000-0000-4000-8000-0000000000b1",
+				"r2_bucket": "deal_documents",
+				"r2_key": "example/birch-floor-plan",
+				"kind": "floor_plan",
+				"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"name": "Example Birch floor plan.pdf"
+			},
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000b011",
+				"deal_id": "00000000-0000-4000-8000-0000000000b1",
+				"r2_bucket": "deal_documents",
+				"r2_key": "example/birch-floor-plan",
+				"kind": "floor_plan",
+				"sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+				"name": "Example Birch floor plan.pdf"
+			},
+			"lastAudit": "512"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/commission_payment/old_system/payment-aspen-2",
+			"deal": "00000000-0000-4000-8000-0000000000a1",
+			"table": "commission_payment",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000a021"
+			},
+			"dependencies": [
+				{
+					"table": "commission",
+					"key": {
+						"deal_id": "00000000-0000-4000-8000-0000000000a1"
+					}
+				}
+			],
+			"source": {
+				"kind": "old_system",
+				"record": "payment-aspen-2",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "needs_partner_save",
+			"reason": "cohort-changing invoice day requires the existing partner invoice action",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000a021",
+				"deal_id": "00000000-0000-4000-8000-0000000000a1",
+				"amount": 12500,
+				"invoiced_on": "2025-03-02",
+				"due_on": null,
+				"received_on": null
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/document/document_store/file-aspen-1",
+			"deal": "00000000-0000-4000-8000-0000000000a1",
+			"table": "document",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000a011"
+			},
+			"slots": [
+				{
+					"r2_bucket": "deal_documents",
+					"r2_key": "example/aspen-lease-1"
+				},
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000a1",
+					"r2_bucket": "deal_documents",
+					"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "document_store",
+				"record": "file-aspen-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "ambiguous_match",
+			"reason": "competing candidate identity or business slot",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000a011",
+				"deal_id": "00000000-0000-4000-8000-0000000000a1",
+				"r2_bucket": "deal_documents",
+				"r2_key": "example/aspen-lease-1",
+				"kind": "lease",
+				"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+				"name": "Example Aspen signed lease.pdf"
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/document/document_store/file-aspen-2",
+			"deal": "00000000-0000-4000-8000-0000000000a1",
+			"table": "document",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000a012"
+			},
+			"slots": [
+				{
+					"r2_bucket": "deal_documents",
+					"r2_key": "example/aspen-lease-2"
+				},
+				{
+					"deal_id": "00000000-0000-4000-8000-0000000000a1",
+					"r2_bucket": "deal_documents",
+					"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+				}
+			],
+			"dependencies": [],
+			"source": {
+				"kind": "document_store",
+				"record": "file-aspen-2",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "ambiguous_match",
+			"reason": "competing candidate identity or business slot",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000a012",
+				"deal_id": "00000000-0000-4000-8000-0000000000a1",
+				"r2_bucket": "deal_documents",
+				"r2_key": "example/aspen-lease-2",
+				"kind": "lease",
+				"sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+				"name": "Example Aspen signed lease copy.pdf"
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/lease_version/old_system/lease-willow-1",
+			"deal": "00000000-0000-4000-8000-0000000000e1",
+			"table": "lease_version",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000e021"
+			},
+			"slots": [
+				{
+					"lease_id": "00000000-0000-4000-8000-00000000e020",
+					"version": 1
+				}
+			],
+			"dependencies": [
+				{
+					"table": "lease",
+					"key": {
+						"id": "00000000-0000-4000-8000-00000000e020"
+					}
+				},
+				{
+					"table": "document",
+					"key": {
+						"id": "00000000-0000-4000-8000-00000000e011"
+					}
+				}
+			],
+			"source": {
+				"kind": "old_system",
+				"record": "lease-willow-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "unresolved",
+			"issue": "contradictory_fact",
+			"reason": "lease and signed document require the same deal",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000e021",
+				"lease_id": "00000000-0000-4000-8000-00000000e020",
+				"version": 1,
+				"document_id": "00000000-0000-4000-8000-00000000e011",
+				"executed_on": "2019-04-01",
+				"commencement_on": "2019-06-01",
+				"expiration_on": "2029-05-31"
+			},
+			"lastAudit": "0"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/critical_date/old_system/date-willow-1",
+			"deal": "00000000-0000-4000-8000-0000000000e1",
+			"table": "critical_date",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000e031"
+			},
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "date-willow-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "already_present",
+			"issue": null,
+			"reason": "exact saved values",
+			"before": {
+				"id": "00000000-0000-4000-8000-00000000e031",
+				"deal_id": "00000000-0000-4000-8000-0000000000e1",
+				"kind": "lease_end",
+				"offer_id": null,
+				"lease_version_id": null,
+				"option_number": null,
+				"due_on": "2029-05-31",
+				"source": "Example signed lease",
+				"document_id": null,
+				"note": null,
+				"status": "proposed"
+			},
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000e031",
+				"deal_id": "00000000-0000-4000-8000-0000000000e1",
+				"kind": "lease_end",
+				"offer_id": null,
+				"lease_version_id": null,
+				"option_number": null,
+				"due_on": "2029-05-31",
+				"source": "Example signed lease",
+				"document_id": null,
+				"note": null,
+				"status": "proposed"
+			},
+			"lastAudit": "402"
+		},
+		{
+			"id": "urn:doctorcre:deal-hydration:v1/next_step/old_system/action-outside-1",
+			"deal": "00000000-0000-4000-8000-0000000000f9",
+			"table": "next_step",
+			"key": {
+				"id": "00000000-0000-4000-8000-00000000f911"
+			},
+			"dependencies": [],
+			"source": {
+				"kind": "old_system",
+				"record": "action-outside-1",
+				"revision": "export-2026-12-01"
+			},
+			"state": "out_of_scope",
+			"issue": null,
+			"reason": "deal is not in the portfolio",
+			"before": null,
+			"after": {
+				"id": "00000000-0000-4000-8000-00000000f911",
+				"deal_id": "00000000-0000-4000-8000-0000000000f9",
+				"what": "Call the Example Outside Clinic",
+				"due_on": "2026-12-11"
+			},
+			"lastAudit": "0"
 		}
 	]
 }

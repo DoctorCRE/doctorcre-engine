@@ -1,235 +1,152 @@
 {
-	"issue": "DoctorCRE/doctorcre-engine#2140",
+	"issue": "DoctorCRE/doctorcre-engine#2147",
 	"replay": ".claude/skills/verify-engine/replay.py",
 	"image": "foreman-doctorcre-replay:1",
 	"timeout_seconds": 120,
 	"observations": [
-		"links.same_mailbox_conversation",
-		"links.closed_deal_ambiguity",
-		"links.reviewed_conflict",
-		"attachments.accepted_link",
-		"attachments.other_mailbox",
-		"lease.executed_candidate",
-		"lease.unsigned_draft",
-		"lease.target",
-		"calendar.moved",
-		"calendar.stale",
-		"calls.cedar_purpose",
-		"calls.birch_no_purpose",
+		"manifest.pins_match",
+		"manifest.workflow_moved",
+		"rehearsal.summary",
+		"exceptions.grouped",
+		"apply.fresh_bundle",
+		"apply.resume_after_crash",
+		"apply.partner_saved_since",
+		"rehearsal.second_run",
 		"snapshot.final"
 	],
 	"events": [
 		{
-			"stage": "links",
-			"step": "same_mailbox_conversation",
+			"stage": "manifest",
+			"step": "pins_match",
 			"kind": "call",
-			"module": "engine/activity/link-ladder.ts",
-			"export": "linkLadder",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "pinDifferences",
 			"inputs": {
-				"item": {
-					"$state": "conversation_item"
+				"pinned": {
+					"$state": "pins_manifest"
 				},
-				"conversation": {
-					"$state": "conversation_rows"
-				},
-				"deals": [],
-				"decisions": [],
-				"reviewed_deal_id": null
-			}
-		},
-		{
-			"stage": "links",
-			"step": "closed_deal_ambiguity",
-			"kind": "call",
-			"module": "engine/activity/link-ladder.ts",
-			"export": "linkLadder",
-			"inputs": {
-				"item": {
-					"$state": "ambiguity_item"
-				},
-				"conversation": [],
-				"deals": {
-					"$state": "ambiguity_deals"
-				},
-				"decisions": [],
-				"reviewed_deal_id": null
-			}
-		},
-		{
-			"stage": "links",
-			"step": "reviewed_conflict",
-			"kind": "call",
-			"module": "engine/activity/link-ladder.ts",
-			"export": "linkLadder",
-			"inputs": {
-				"item": {
-					"mailbox": "00000000-0000-4000-8000-000000000001",
-					"occurred_on": "2026-12-02",
-					"conversation_id": null,
-					"external_addresses": ["dr.patel@example-cedar.test"],
-					"explicit_deal_id": "00000000-0000-4000-8000-0000000000b1",
-					"corroborators": []
-				},
-				"conversation": [],
-				"deals": [],
-				"decisions": [],
-				"reviewed_deal_id": "00000000-0000-4000-8000-0000000000c1"
-			}
-		},
-		{
-			"stage": "attachments",
-			"step": "accepted_link",
-			"kind": "call",
-			"module": "engine/attachment-filing.ts",
-			"export": "attachmentDispositions",
-			"inputs": {
-				"mailbox": "00000000-0000-4000-8000-000000000001",
-				"mailboxes": ["00000000-0000-4000-8000-000000000001"],
-				"linked_deal_ids": ["00000000-0000-4000-8000-0000000000c1"],
-				"filed": {
-					"$state": "attachment_filed"
-				},
-				"attachments": {
-					"$state": "attachment_list"
+				"current": {
+					"$state": "pins_current"
 				}
 			}
 		},
 		{
-			"stage": "attachments",
-			"step": "other_mailbox",
+			"stage": "manifest",
+			"step": "workflow_moved",
 			"kind": "call",
-			"module": "engine/attachment-filing.ts",
-			"export": "attachmentDispositions",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "pinDifferences",
 			"inputs": {
-				"mailbox": "00000000-0000-4000-8000-000000000002",
-				"mailboxes": ["00000000-0000-4000-8000-000000000001"],
-				"linked_deal_ids": ["00000000-0000-4000-8000-0000000000c1"],
-				"filed": {
-					"$state": "attachment_filed"
+				"pinned": {
+					"$state": "pins_manifest"
 				},
-				"attachments": {
-					"$state": "attachment_list"
+				"current": {
+					"$state": "pins_published"
 				}
 			}
 		},
 		{
-			"stage": "lease",
-			"step": "executed_candidate",
+			"stage": "rehearsal",
+			"step": "summary",
 			"kind": "call",
-			"module": "engine/deals/lease-candidate.ts",
-			"export": "leaseCandidateOf",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "portfolioSummary",
 			"inputs": {
-				"document_id": "00000000-0000-4000-8000-0000000000d3",
-				"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-				"pages": {
-					"$state": "lease_pages"
+				"scope": {
+					"$state": "scope"
 				},
-				"readings": {
-					"$state": "lease_readings"
+				"decisions": {
+					"$state": "decisions"
+				},
+				"unavailable": {
+					"$state": "unavailable"
 				}
 			}
 		},
 		{
-			"stage": "lease",
-			"step": "unsigned_draft",
+			"stage": "exceptions",
+			"step": "grouped",
 			"kind": "call",
-			"module": "engine/deals/lease-candidate.ts",
-			"export": "leaseCandidateOf",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "exceptionGroups",
 			"inputs": {
-				"document_id": "00000000-0000-4000-8000-0000000000d2",
-				"sha256": "9999999999999999999999999999999999999999999999999999999999999999",
-				"pages": {
-					"$state": "draft_pages"
+				"scope": {
+					"$state": "scope"
 				},
-				"readings": {
-					"$state": "draft_readings"
+				"decisions": {
+					"$state": "decisions"
+				},
+				"unavailable": {
+					"$state": "unavailable"
 				}
 			}
 		},
 		{
-			"stage": "lease",
-			"step": "target",
+			"stage": "apply",
+			"step": "fresh_bundle",
 			"kind": "call",
-			"module": "engine/deals/lease-candidate.ts",
-			"export": "leaseTargetOf",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "bundleOutcome",
 			"inputs": {
-				"premises_address": "100 Example Way",
-				"suite_label": "210",
-				"deal_properties": {
-					"$state": "cedar_properties"
+				"planned": {
+					"$state": "cedar_planned"
+				},
+				"current": {
+					"$state": "cedar_current_fresh"
+				},
+				"committed": []
+			}
+		},
+		{
+			"stage": "apply",
+			"step": "resume_after_crash",
+			"kind": "call",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "bundleOutcome",
+			"inputs": {
+				"planned": {
+					"$state": "cedar_planned"
+				},
+				"current": {
+					"$state": "cedar_current_resumed"
+				},
+				"committed": {
+					"$state": "cedar_committed"
 				}
 			}
 		},
 		{
-			"stage": "calendar",
-			"step": "moved",
+			"stage": "apply",
+			"step": "partner_saved_since",
 			"kind": "call",
-			"module": "engine/calendar/occurrences.ts",
-			"export": "occurrenceChange",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "bundleOutcome",
 			"inputs": {
-				"stored": {
-					"$state": "occurrence_stored"
+				"planned": {
+					"$state": "cedar_planned"
 				},
-				"observed": {
-					"status": "scheduled",
-					"starts_at": "2026-12-09T21:00:00Z",
-					"ends_at": "2026-12-09T22:00:00Z",
-					"observed_at": "2026-12-04T14:00:00Z"
+				"current": {
+					"$state": "cedar_current_partner_saved"
+				},
+				"committed": []
+			}
+		},
+		{
+			"stage": "rehearsal",
+			"step": "second_run",
+			"kind": "call",
+			"module": "scripts/deal-data-hydration/portfolio.ts",
+			"export": "portfolioSummary",
+			"inputs": {
+				"scope": {
+					"$state": "scope"
+				},
+				"decisions": {
+					"$state": "second_run_decisions"
+				},
+				"unavailable": {
+					"$state": "unavailable"
 				}
-			}
-		},
-		{
-			"stage": "calendar",
-			"step": "stale",
-			"kind": "call",
-			"module": "engine/calendar/occurrences.ts",
-			"export": "occurrenceChange",
-			"inputs": {
-				"stored": {
-					"$state": "occurrence_stored"
-				},
-				"observed": {
-					"status": "cancelled",
-					"starts_at": "2026-12-08T21:00:00Z",
-					"ends_at": "2026-12-08T22:00:00Z",
-					"observed_at": "2026-12-02T14:00:00Z"
-				}
-			}
-		},
-		{
-			"stage": "calls",
-			"step": "cedar_purpose",
-			"kind": "call",
-			"module": "engine/deals/step-evidence.ts",
-			"export": "settleSteps",
-			"inputs": {
-				"today": {
-					"$state": "today"
-				},
-				"steps": {
-					"$state": "call_steps"
-				},
-				"evidence": {
-					"$state": "cedar_call_evidence"
-				},
-				"progress": []
-			}
-		},
-		{
-			"stage": "calls",
-			"step": "birch_no_purpose",
-			"kind": "call",
-			"module": "engine/deals/step-evidence.ts",
-			"export": "settleSteps",
-			"inputs": {
-				"today": {
-					"$state": "today"
-				},
-				"steps": {
-					"$state": "call_steps"
-				},
-				"evidence": [],
-				"progress": []
 			}
 		},
 		{
@@ -239,6 +156,12 @@
 			"inputs": {
 				"deals": {
 					"$state": "deals"
+				},
+				"manifest_sources": {
+					"$state": "manifest_sources"
+				},
+				"manifest_cutoff": {
+					"$state": "manifest_cutoff"
 				}
 			},
 			"next_step": null

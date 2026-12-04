@@ -1,31 +1,34 @@
 # Deal capture and plan linking flows
 
-Every step has a stable ID. Wave 1 (DC-1 to DC-11) shipped in [#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138) and is live. Wave 2 (DC-12 to DC-20) is the executable batch for [#2140](https://github.com/DoctorCRE/doctorcre-engine/issues/2140). Wave 3 (DC-21 to DC-24) is drawn so the Wave 1 and Wave 2 shapes fit it and is built after its own Gate 1. Terms follow [the glossary](glossary.md). Owner rulings are in [decisions](decisions.md).
+Every step has a stable ID. Wave 1 (DC-1 to DC-11) shipped in [#2138](https://github.com/DoctorCRE/doctorcre-engine/pull/2138) and is live. Wave 2 (DC-12 to DC-20) shipped in [#2145](https://github.com/DoctorCRE/doctorcre-engine/pull/2145) and is live. Wave 3 (DC-21 to DC-24) is the executable batch for [#2147](https://github.com/DoctorCRE/doctorcre-engine/issues/2147). Terms follow [the glossary](glossary.md). Owner rulings are in [decisions](decisions.md).
 
-Refusals use the existing `Refusal(status, code)` envelope and `SaveRefusal`. A refusal leaves no partial write. Saves use the existing `answerNextSave` door with an idempotency key. Every new refusal code gets its hint in `HINTS` in `engine/answer.ts`, which types the code.
+Waves 1 and 2 refuse with the existing `Refusal(status, code)` envelope and `SaveRefusal`, save through the existing `answerNextSave` door with an idempotency key, and type every refusal code in `HINTS` in `engine/answer.ts`. A refusal leaves no partial write. Wave 3 is an operator script, not a door. It refuses a whole run by throwing before any write and reports each deal's outcome in its private outcome file.
 
 ## Shared state
 
-| State                                                                 | Owner                                        | Written by                                                       | Read by                                                                                |
-| --------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `deal`, `deal_phase_change`, `imported_deal_board`                    | Existing deal records                        | Existing deal saves and imports                                  | DC-1 only. Every other reader goes through DC-1.                                       |
-| `deal_state` view                                                     | DC-1 (shipped)                               | Never written. Derived on read.                                  | Board, deal detail, Plan, attention, workflow suggestions, Doc, Ontology, DC-13, DC-21 |
-| `deal_todo_progress`, `playbook_completion`                           | Partner checks, skips and approved overrides | `complete_deal_todo`, `reopen_deal_todo`, `write_deal_todo_skip` | DC-4                                                                                   |
-| `deal_step_evidence(deal)` read                                       | DC-2 (shipped), widened by DC-19             | Never written. Derived on read.                                  | DC-3, Doc, Ontology                                                                    |
-| `typical_length`, `deal_plan_date`                                    | Existing timing and partner targets          | Existing saves                                                   | DC-6, DC-7                                                                             |
-| `commission`, `commission_payment`, `deal_invoice`                    | DC-9 and DC-10 (shipped)                     | Existing doors and triggers                                      | DC-11, DC-20, Invoices                                                                 |
-| `email`, `email_mailbox`, `email_recipient`                           | Existing mail capture                        | `POST /jobs/activities`                                          | DC-12, DC-13, DC-14                                                                    |
-| `activity_about` deal links                                           | DC-13                                        | DC-13 on capture, partner link saves and accepted proposals      | DC-14, DC-2, Plan, Doc                                                                 |
-| `change` rows for `activity_about` deletes, dismissed `proposal` rows | Existing partner decisions                   | Partner unlink and dismiss                                       | DC-13 as remembered decisions                                                          |
-| `document`, `email_document`                                          | DC-14                                        | `POST /jobs/attachments`                                         | DC-15, Deal files, reply attachments                                                   |
-| `document_extraction`                                                 | DC-15                                        | `POST /jobs/deals/:deal/documents/:document/extractions`         | DC-15 candidate read, DC-16                                                            |
-| `lease`, `lease_version`, `lease_suite`, `lease_option`               | DC-16                                        | `POST /deals/:deal/leases`                                       | DC-2, DC-17, Doc, client leases                                                        |
-| `critical_date`                                                       | Existing partner review                      | DC-17 proposals, then partner confirm or drop                    | Plan, attention, Doc, client portal                                                    |
-| `calendar_agenda`                                                     | Existing rolling snapshot                    | `PUT /jobs/calendar/agenda`                                      | Home calendar, calendar review                                                         |
-| `calendar_occurrence` table (new)                                     | DC-18                                        | `PUT /jobs/calendar/agenda`                                      | DC-18 attendance relation, Wave 3                                                      |
-| `call_capture_session`, `call_capture_deal`, `call_capture_recipient` | Existing call capture                        | `/jobs/call-captures/:source` doors                              | DC-19                                                                                  |
-| `call_purpose` table (new)                                            | DC-19                                        | `POST /jobs/call-captures/:source/report`                        | DC-2                                                                                   |
-| `invoice_email`, `invoice_mailbox`                                    | Existing invoice capture                     | `POST /jobs/invoice-emails`, nightly dispatch                    | DC-20, held invoice review                                                             |
+| State                                                                 | Owner                                        | Written by                                                             | Read by                                                                                       |
+| --------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `deal`, `deal_phase_change`, `imported_deal_board`                    | Existing deal records                        | Existing deal saves and imports                                        | DC-1 only. Every other reader goes through DC-1.                                              |
+| `deal_state` view                                                     | DC-1 (shipped)                               | Never written. Derived on read.                                        | Board, deal detail, Plan, attention, workflow suggestions, Doc, Ontology, DC-13, DC-21, DC-24 |
+| `deal_todo_progress`, `playbook_completion`                           | Partner checks, skips and approved overrides | `complete_deal_todo`, `reopen_deal_todo`, `write_deal_todo_skip`       | DC-4                                                                                          |
+| `deal_step_evidence(deal)` read                                       | DC-2 (shipped), widened by DC-19             | Never written. Derived on read.                                        | DC-3, Doc, Ontology                                                                           |
+| `typical_length`, `deal_plan_date`                                    | Existing timing and partner targets          | Existing saves                                                         | DC-6, DC-7                                                                                    |
+| `commission`, `commission_payment`, `deal_invoice`                    | DC-9 and DC-10 (shipped)                     | Existing doors and triggers                                            | DC-11, DC-20, Invoices                                                                        |
+| `email`, `email_mailbox`, `email_recipient`                           | Existing mail capture                        | `POST /jobs/activities`                                                | DC-12, DC-13, DC-14                                                                           |
+| `activity_about` deal links                                           | DC-13                                        | DC-13 on capture, partner link saves and accepted proposals            | DC-14, DC-2, Plan, Doc                                                                        |
+| `change` rows for `activity_about` deletes, dismissed `proposal` rows | Existing partner decisions                   | Partner unlink and dismiss                                             | DC-13 as remembered decisions                                                                 |
+| `document`, `email_document`                                          | DC-14                                        | `POST /jobs/attachments`                                               | DC-15, Deal files, reply attachments                                                          |
+| `document_extraction`                                                 | DC-15                                        | `POST /jobs/deals/:deal/documents/:document/extractions`               | DC-15 candidate read, DC-16                                                                   |
+| `lease`, `lease_version`, `lease_suite`, `lease_option`               | DC-16                                        | `POST /deals/:deal/leases`                                             | DC-2, DC-17, Doc, client leases                                                               |
+| `critical_date`                                                       | Existing partner review                      | DC-17 proposals, then partner confirm or drop                          | Plan, attention, Doc, client portal                                                           |
+| `calendar_agenda`                                                     | Existing rolling snapshot                    | `PUT /jobs/calendar/agenda`                                            | Home calendar, calendar review                                                                |
+| `calendar_occurrence` table (new)                                     | DC-18                                        | `PUT /jobs/calendar/agenda`                                            | DC-18 attendance relation, Wave 3                                                             |
+| `call_capture_session`, `call_capture_deal`, `call_capture_recipient` | Existing call capture                        | `/jobs/call-captures/:source` doors                                    | DC-19                                                                                         |
+| `call_purpose` table (new)                                            | DC-19                                        | `POST /jobs/call-captures/:source/report`                              | DC-2                                                                                          |
+| `invoice_email`, `invoice_mailbox`                                    | Existing invoice capture                     | `POST /jobs/invoice-emails`, nightly dispatch                          | DC-20, held invoice review                                                                    |
+| `change` audit log                                                    | Existing audit triggers                      | Every save, including Wave 3 inserts under `engine.job = 'old_system'` | DC-22 partner-save protection, DC-24 crash recovery                                           |
+| Private manifest, report and outcome files                            | Wave 3 operator                              | The hydration script, mode `0600`, create-only                         | DC-21 to DC-24 only. Never the repository, CI or logs.                                        |
+| `workflow` knowledge revisions                                        | Existing workflow publishing                 | Partner workflow publishing                                            | DC-21 pins, DC-24 rechecks                                                                    |
 
 A derived read never writes `deal_todo_progress`, `playbook_completion`, `deal_plan_date`, `critical_date` status, `activity_about` or a phase row. Only an explicit partner save or an approved job save writes them.
 
@@ -115,7 +118,7 @@ A derived read never writes `deal_todo_progress`, `playbook_completion`, `deal_p
 - **Output.** `InvoiceStatus = { invoiced_on: string | null, schedule: "unknown" | "partial" | "complete", received: "none" | "partial" | "all", allocation: "pending" | "ready" }` from the pure `invoiceStatusOf` in `engine/deals/invoice-occurrence.ts`.
 - **Rules.** `schedule` is `complete` only when `gross` is known and the installment amounts equal it. `received` is `all` only when the schedule is complete and every installment has `received_on`. `commission_received` is proved only by `received = "all"`. `allocation` is `ready` only when the gross is known and a ladder exists for the owner.
 
-## Wave 2. Deterministic live capture (executable batch)
+## Wave 2. Deterministic live capture (shipped in #2145)
 
 Studio runs on each partner's Mac under the `mail_capture` job with `for_user` set to that partner. That partner is the acting mailbox below. Every Wave 2 job door refuses a missing `for_user` with the existing `422 actor_not_provisioned`.
 
@@ -374,39 +377,243 @@ type OccurrenceChange = {
 - **Errors.** Existing capture refusals only. The senders read returns `403 unknown_job` for any other job.
 - **Access.** Job `mail_capture`. No message is sent and no phase moves except through the existing approved dispatch rule.
 
-## Wave 3. Portfolio backfill (drawn, later batch)
+## Wave 3. Portfolio backfill (executable batch)
+
+Wave 3 widens the shipped hydration script, `scripts/deal-data-hydration.ts` and its modules, from open deals to the whole portfolio. It keeps the script's fact kinds, candidate writers, per-deal apply and crash recovery. It adds rule pins, portfolio scope, an identifier-free rehearsal summary, typed exception groups and a pure bundle check. It needs no schema change: every write goes to a table that already exists, through the script's insert-only `insertCandidate`, and the scope reads the shipped `deal_state` view.
+
+The pure core is a new module, `scripts/deal-data-hydration/portfolio.ts`. It imports only `targetIdentity` from `reconcile.ts` and `isDeepStrictEqual` from `node:util`. Its types:
+
+```ts
+type DealCohort = "open" | "closed_won" | "lost";
+type SummaryCohort = DealCohort | "outside";
+type ScopeEntry = {
+	cohort: DealCohort;
+	parked: boolean;
+	phase: string | null;
+	client: string | null;
+	account: string | null;
+};
+type Scope = Record<string, ScopeEntry>;
+type IssueKind =
+	| "ambiguous_match"
+	| "contradictory_fact"
+	| "needs_partner_save"
+	| "missing_identity"
+	| "missing_prerequisite"
+	| "unverified_source";
+const issueOwner = {
+	ambiguous_match: "partner",
+	contradictory_fact: "partner",
+	needs_partner_save: "partner",
+	missing_identity: "operator",
+	missing_prerequisite: "operator",
+	unverified_source: "operator",
+} as const satisfies Record<IssueKind, "partner" | "operator">;
+type UnavailableReason = "unreadable" | "out_of_retention" | "unsupported";
+type Unavailable = {
+	deal: string;
+	source: string;
+	reason: UnavailableReason;
+	locator: string;
+};
+type RulePins = {
+	workflows: { workflow: string; version: number }[];
+	link: string;
+	parse: string;
+};
+type Disposition =
+	| "insert"
+	| "already_present"
+	| "protected"
+	| "unresolved"
+	| "out_of_scope";
+type Row = Record<string, unknown>;
+type PortfolioDecision = {
+	id: string;
+	deal: string;
+	table: string;
+	key: Row;
+	slots?: Row[];
+	dependencies?: { table: string; key: Row }[];
+	source: { kind: string; record: string; revision: string };
+	state: Disposition;
+	issue: IssueKind | null;
+	reason: string;
+	before: Row | null;
+	after: Row;
+	lastAudit: string;
+};
+```
+
+`PortfolioDecision` is the structural part of the script's `Decision`, so a `Decision` passes unchanged. `Disposition` is the existing decision state, renamed only in this table and the partner-facing words below.
+
+| Decision state    | Partner-facing word                                    | Meaning                                                                                                  |
+| ----------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `insert`          | Ready                                                  | A reviewed missing fact for a vacant slot. Apply inserts it.                                             |
+| `already_present` | Already present                                        | The exact values are saved. Apply writes nothing.                                                        |
+| `protected`       | Partner work kept                                      | A partner saved, cleared, removed or decided this slot. It always wins (Q5). Never an exception.         |
+| `unresolved`      | Exception                                              | The fact cannot be applied as it stands. It names one issue kind and enters one exception group (DC-23). |
+| `out_of_scope`    | Outside                                                | The fact names a deal that is not in `deal_state`.                                                       |
+| Manifest gap      | Source unavailable                                     | A source the deal should have could not be read, aged out or is not supported. It is never missing work. |
+| Apply outcome     | Committed, Already committed, Stale, Refused by a rule | Per-deal apply outcomes (DC-24).                                                                         |
 
 ### DC-21. Portfolio manifest
 
-`scripts/deal-data-hydration.ts` enumerates every `deal_state` row across `open`, `closed_won` and `lost`, including parked. It pins the workflow revision, link and parse versions, the source cutoff and every source digest. The manifest with real identifiers stays private.
+- **Input.** One private manifest file in restricted storage. `manifestSchema` in `scripts/deal-data-hydration.ts` parses it at the boundary:
+
+```ts
+type Manifest = {
+	sourceSnapshot: string;
+	destination: string;
+	businessDate: string;
+	cutoff: string;
+	rules: RulePins;
+	sources: { kind: string; digest: string }[];
+	unavailable: Unavailable[];
+	facts: unknown[];
+};
+```
+
+- **Fields.** `destination` is `host:port/database` as today. `cutoff` is an ISO timestamp with offset: the instant the private extraction stopped reading sources. `rules.workflows` lists every workflow with its current knowledge revision when the extraction ran. `rules.link` is the SHA-256 of `engine/activity/link-ladder.ts` and `rules.parse` the SHA-256 of `engine/deals/lease-candidate.ts`, the rule modules the extraction ran. `sources` names each source system once with a slug kind matching `^[a-z][a-z0-9_]{0,39}$` and the SHA-256 of that system's private export. `unavailable` lists each deal's source that is `unreadable`, `out_of_retention` or `unsupported`, with a private locator. `facts` keep the shipped per-kind schemas unchanged. The pinned `deals` array is deleted. The scope is the whole portfolio.
+- **Parse rules.** Source kinds are unique. Every fact's `source.kind` and every `unavailable[].source` is a listed kind. A manifest that breaks either fails to parse.
+- **Scope.** `scopeOf(tx, deal?)` reads every `deal_state` row, or one row during apply, joined to the board's `client_id` and `account_client_id` from `selectNextDeals`, ordered by deal ID. Each entry is a `ScopeEntry` with `cohort`, `parked` and `phase` from `deal_state`. The `countsAsOpenDeal` filter, the `local`/`national` cohort and the next-action join are deleted. `compareCandidate(tx, candidate, scoped: boolean, collision)` takes whether the deal is in the scope instead of the old cohort, and `Decision` and the recovery cursor drop `cohort`. Reports join decisions to the scope by deal. A fact or gap naming a deal outside the scope is `out_of_scope` with reason `deal is not in the portfolio`.
+- **Pins.** `sourceDigest` stays the SHA-256 of the manifest bytes, so it covers the cutoff, rules, source digests, gaps and facts. `revision` stays the clean checked-out commit. `main` reads the two rule modules from the clean checkout and passes their digests in `Build.code: { link, parse }`. The workflows are read in the transaction with `select w.id as workflow, r.version from workflow w cross join lateral current_knowledge_revision(w.id) r order by w.id`.
+- **Pure check.** `pinDifferences({ pinned, current }: { pinned: RulePins; current: RulePins }): PinDifference[]` with `PinDifference = { pin: "link" } | { pin: "parse" } | { pin: "workflow"; workflow: string; pinned: number | null; current: number | null }`. It returns `link`, then `parse`, then each workflow whose version differs or that only one side lists, by workflow ID. Equal pins return `[]`.
+- **Saved fields.** None.
+- **Errors.** The whole run throws before any read of facts, and `main` prints only its fixed failure line: a manifest that fails to parse, `Pinned rules differ` when `pinDifferences` is not empty, and the existing `Destination identity mismatch` and `Connection does not identify the reviewed destination`.
+- **Access.** The operator on the Mac, with `DEAL_HYDRATION_DATABASE_URL` naming the destination. The manifest, report and outcome files stay in restricted storage, created with mode `0600` and flag `wx` as today. Real identifiers never enter the repository, CI or a log.
 
 ### DC-22. Staging rehearsal
 
-A repeatable-read, read-only transaction on the staging copy reports aggregates per cohort, source type, evidence type and disposition. No real identifier enters the public repository or CI.
+- **Input.** `node scripts/deal-data-hydration.ts preview MANIFEST REPORT` against the staging database.
+- **Rules.** `dryRun` keeps one `read only`, `repeatable read` transaction. In it: destination identity, `preflight`, the DC-21 pin check, scope, `prepare` and `compare`, then `portfolioSummary` and `exceptionGroups`. Every decision keeps its shipped state and reason, and gains its issue kind (DC-23).
+- **Report.** The private report file is `{ sourceSnapshot, sourceDigest, revision, destination, businessDate, cutoff, rules, scope, candidates, unavailable, exceptions, summary, rawFacts, rawCandidates }`. The shipped `groups` and `coverage` fields are deleted.
+- **Pure summary.** `portfolioSummary({ scope, decisions, unavailable }): PortfolioSummary`:
+
+```ts
+type PortfolioSummary = {
+	deals: { cohort: DealCohort; parked: boolean; count: number }[];
+	decisions: {
+		cohort: SummaryCohort;
+		parked: boolean;
+		source: string;
+		evidence: string;
+		disposition: Disposition;
+		count: number;
+	}[];
+	exceptions: {
+		issue: IssueKind;
+		owner: "partner" | "operator";
+		groups: number;
+		items: number;
+	}[];
+	unavailable: {
+		cohort: SummaryCohort;
+		parked: boolean;
+		source: string;
+		reason: UnavailableReason;
+		count: number;
+	}[];
+};
+```
+
+- **Summary rules.** `deals` counts every scope entry by cohort and parked. `decisions` counts decisions by the deal's cohort and parked (`outside` and `false` for a deal outside the scope), `source.kind`, table as `evidence`, and state as `disposition`. `exceptions` counts `unresolved` decisions by issue, with distinct `(deal, issue)` pairs as `groups`. `unavailable` counts gaps. Rows sort by cohort in the order `open`, `closed_won`, `lost`, `outside`, then `parked` false first, then source and evidence by code point, then disposition, issue and reason in their declared order. Rows with zero count are omitted. The summary holds only these enumerated values, slug source kinds, table names and counts.
+- **Output.** stdout prints exactly `{"summary": PortfolioSummary, "digest": "<SHA-256 of the report text>"}`. stderr prints only the fixed failure line. Nothing else is printed.
+- **Rehearsal sequence.** On the staging branch: preview, read the summary and the private exception groups, let the partners resolve groups through existing doors, preview again on a new manifest, apply with an authorization whose `environment` is `rehearsal`, preview once more and see no `insert` row, then apply the same report and see every deal `already_committed`. Production repeats the sequence with `environment: "production"`, its restore point and its quiet window, as today.
+- **Saved fields.** None. The transaction is read-only.
+- **Errors.** The DC-21 errors. A read-only violation is the database's own refusal.
+- **Access.** No real identifier enters the repository, CI or logs. CI runs only the synthetic tests in [slices](slices.md).
 
 ### DC-23. Exception groups
 
-Ambiguous matches and contradictory facts group by deal and issue with source locators and alternatives. Unreadable, out-of-retention and unsupported sources are separate from missing work. The partner resolves each group once through existing doors.
+- **Issue kinds.** The shipped refusal type becomes `Refusal = { state: "protected"; reason: string } | { state: "unresolved"; issue: IssueKind; reason: string }`, so every unresolved check must name its issue. `Decision` gains `issue: IssueKind | null` and loses `owner`, which `issueOwner` now derives. The shipped reasons keep their wording and map as follows.
 
-### DC-24. Bounded apply
+| Module           | Reason at the pin                                                                                                                                                                                                     | Issue kind             |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `reconcile.ts`   | competing candidate identity or business slot; separate row occupies this slot                                                                                                                                        | `ambiguous_match`      |
+| `reconcile.ts`   | existing target differs (a row no partner saved)                                                                                                                                                                      | `contradictory_fact`   |
+| `reconcile.ts`   | vacancy has no independent evidence                                                                                                                                                                                   | `unverified_source`    |
+| runner `compare` | missing prerequisite `<target>`; cyclic or blocked dependency                                                                                                                                                         | `missing_prerequisite` |
+| `workflow.ts`    | workflow revision is not current and applicable; workflow suggestion requires Wave 0 reconciliation                                                                                                                   | `missing_prerequisite` |
+| `workflow.ts`    | completion requires the authenticated partner save                                                                                                                                                                    | `needs_partner_save`   |
+| `evidence.ts`    | file version and predecessor disagree; document predecessor belongs to another file chain                                                                                                                             | `contradictory_fact`   |
+| `evidence.ts`    | file bytes, size or content type could not be verified; lease signature or dates are unresolved; signed option has no unambiguous notice day                                                                          | `unverified_source`    |
+| `evidence.ts`    | lease has no executed first version                                                                                                                                                                                   | `missing_prerequisite` |
+| `evidence.ts`    | lease and signed document require the same deal; option needs an exact version and notice no later than expiry; date has incompatible evidence anchors; offer is not open on this deal; document is outside this deal | `contradictory_fact`   |
+| `evidence.ts`    | suite has no exact signed lease and property                                                                                                                                                                          | `missing_identity`     |
+| `invoices.ts`    | no exact commission amount                                                                                                                                                                                            | `unverified_source`    |
+| `invoices.ts`    | gross commission needs the closing partner's existing ladder; invoice evidence requires the existing mailbox capture                                                                                                  | `missing_prerequisite` |
+| `invoices.ts`    | installment identity is ambiguous                                                                                                                                                                                     | `ambiguous_match`      |
+| `invoices.ts`    | cohort-changing invoice day requires the existing partner invoice action; payment requires an exact separately recorded invoice and receipt; captured invoice awaits the existing partner invoice action              | `needs_partner_save`   |
+| `invoices.ts`    | invoice evidence needs an exact same-deal installment                                                                                                                                                                 | `missing_identity`     |
+| `invoices.ts`    | captured invoice does not identify this payment and day                                                                                                                                                               | `contradictory_fact`   |
+| `links.ts`       | premises has no exact existing property survivor for this deal; participant or role is unresolved; relationship lacks exact reviewed endpoints                                                                        | `missing_identity`     |
+| `next-steps.ts`  | use the authenticated partner action save                                                                                                                                                                             | `needs_partner_save`   |
+| `next-steps.ts`  | no accessible filed contribution; source does not prove an open ordinary action and its own day                                                                                                                       | `unverified_source`    |
+| `next-steps.ts`  | missing or conflicting deal or partner identity                                                                                                                                                                       | `missing_identity`     |
+| `plans.ts`       | space need requires exactly one applicable deal                                                                                                                                                                       | `ambiguous_match`      |
+| `plans.ts`       | vendor requirement has no mapped vendor                                                                                                                                                                               | `missing_identity`     |
+| `plans.ts`       | a tour requires a reviewed, nonempty itinerary; itinerary time lacks an exact Central time                                                                                                                            | `unverified_source`    |
 
-One deal bundle per transaction under the deal lock, after rechecking digest, destination, source version and deal revision. No messages, phase moves or client effects. A crash resumes at the last committed bundle. A second run makes zero changes. Newer partner saves win.
+- **Pure grouping.** `exceptionGroups({ scope, decisions, unavailable }): { groups: ExceptionGroup[]; unavailable: UnavailableGroup[] }`:
 
-## Replay contract for Wave 2
+```ts
+type ExceptionItem = {
+	id: string;
+	evidence: string;
+	source: { kind: string; record: string; revision: string };
+	reason: string;
+	alternatives: Row[];
+};
+type ExceptionGroup = {
+	deal: string;
+	cohort: SummaryCohort;
+	parked: boolean;
+	issue: IssueKind;
+	owner: "partner" | "operator";
+	items: ExceptionItem[];
+};
+type UnavailableGroup = {
+	deal: string;
+	cohort: SummaryCohort;
+	parked: boolean;
+	sources: { source: string; reason: UnavailableReason; locator: string }[];
+};
+```
 
-The integrated head exports these pure functions. The [replay fixture](replay-fixture.json) calls each with `(input, state)` and records the returned plain object as JSON. Expected results are in [verification](verification.md#synthetic-replay-checkpoints).
+- **Grouping rules.** Only `unresolved` decisions enter a group, one group per `(deal, issue)`. Groups sort by deal ID, then issue in declared order. Items sort by `id`. An item's `alternatives` are its saved `before` row when present, then the `after` row of every unresolved decision in the same group and table that shares its target (`targetIdentity`) or one of its slots, itself included, in `id` order, with deep-equal rows kept once. A `protected` decision never enters a group, because newer partner work always wins. Gaps never enter a group. They group by deal, sources in manifest order, so an unreadable or aged-out source is never shown as missing brokerage work.
+- **Resolution.** A partner resolves each partner-owned group once through the existing doors for that deal: the deal's people, property and files, the Plan step check or skip, the invoice and installment actions, and the filing review. The operator resolves operator-owned groups in the private extraction. The next preview, on a new manifest, re-evaluates every fact. No new door, saved field or status is added.
+- **Saved fields.** None. Groups live only in the private report.
+- **Access.** The private report only. The public summary carries the counts.
 
-| Export                   | Module                            | Step        | Input                                                | Output             |
-| ------------------------ | --------------------------------- | ----------- | ---------------------------------------------------- | ------------------ |
-| `linkLadder`             | `engine/activity/link-ladder.ts`  | DC-13       | `LinkFacts`                                          | `LinkResult`       |
-| `attachmentDispositions` | `engine/attachment-filing.ts`     | DC-14       | `AttachmentInput`                                    | `Disposition[]`    |
-| `leaseCandidateOf`       | `engine/deals/lease-candidate.ts` | DC-15       | `{ document_id, sha256, pages, readings }`           | `LeaseCandidate`   |
-| `leaseTargetOf`          | `engine/deals/lease-candidate.ts` | DC-16       | `{ premises_address, suite_label, deal_properties }` | `LeaseTarget`      |
-| `occurrenceChange`       | `engine/calendar/occurrences.ts`  | DC-18       | `{ stored, observed }`                               | `OccurrenceChange` |
-| `settleSteps` (shipped)  | `engine/deals/step-evidence.ts`   | DC-3, DC-19 | Wave 1 shape                                         | Wave 1 shape       |
+### DC-24. Bounded idempotent apply
 
-The SQL halves stay database tests, not replay events: the `linkFacts` read, the DC-17 proposals, the DC-19 rows in `deal_step_evidence` and the DC-20 installment-grain match. The Studio halves stay Python tests.
+- **Input.** `node scripts/deal-data-hydration.ts apply MANIFEST REPORT OUTCOME AUTHORIZATION`, unchanged. The authorization keeps `reportDigest`, `approval`, `environment`, and for production `restorePoint` and `quietWindow`.
+- **Whole-run checks.** Kept: the report's `sourceDigest`, `revision`, `destination`, `sourceSnapshot` and `businessDate` equal the build's, the authorization pins the exact report bytes, one session advisory lock serializes runs, and a read-only transaction checks the destination and `preflight`. Added: the same read-only transaction runs `pinDifferences` and throws `Pinned rules differ`.
+- **Per-deal bundle.** Deals with a reviewed `insert` apply in deal ID order, one transaction each. In it: the deal still exists, `lockDeal`, `preflight`, `pinDifferences` again (a newly published workflow revision makes the deal `stale`), the deal's `ScopeEntry` still equals the reviewed one (`sameScope` compares cohort, parked, phase, client and account), `prepare`, the shared advisory locks, `prepare` again and `compare`. `committedAfter` then marks each reviewed target that is `already_present` and was inserted by one `old_system` transaction after its reviewed `lastAudit` cursor. The pure `bundleOutcome` decides.
+- **Pure bundle check.** `bundleOutcome({ planned, current, committed }: { planned: PortfolioDecision[]; current: PortfolioDecision[]; committed: string[] }): BundleOutcome` with `BundleOutcome = { status: "write"; keys: string[] } | { status: "already_committed"; keys: string[] } | { status: "stale"; key: string }`. For each planned decision in order, by `targetIdentity`: no current decision, a different `id`, a state other than `insert` or `already_present`, or a different `after`, `source` or `dependencies` returns `stale` with that key. A current `already_present` whose key is in `committed` is recovered. Any other current decision must deep-equal the planned one, including `before` and `lastAudit`, or the result is `stale`. When every planned key is recovered the result is `already_committed` with those keys. When only some are, it is `stale` with the first key not recovered. Otherwise it is `write` with the planned keys in `current` order, which is dependency order.
+- **Writes.** For `write`, the script stamps `engine.user_id = ''` and `engine.job = 'old_system'`, inserts each candidate with `insertCandidate`, then reads the deal's `ScopeEntry` again. A changed cohort, parked flag or phase throws `stale` and rolls the whole bundle back.
+- **Outcomes.** `committed`, `already_committed`, `stale` and `constraint_refusal` with the constraint name, as shipped. The process exits 1 when any deal is `stale` or `constraint_refusal`.
+- **Saved fields.** Inserted rows only, in the tables the shipped `Table` type already names: `deal_plan_date`, `deal_todo_progress`, `next_step`, `deal_property`, `deal_party`, `party_link`, `document`, `lease`, `lease_version`, `lease_suite`, `lease_option`, `critical_date`, `commission`, `commission_payment`, `invoice_email`, `space_need`, `tour_plan` and `tour_stop`. Each insert is audited in `change` with `changed_by_job = 'old_system'` and no user. No row is updated or deleted. No schema change.
+- **No outside effect.** The script calls no Worker door, mail, calendar or client portal. It never writes `deal_phase_change`, never stamps a user and never sends. A bundle that would change a deal's cohort, parking or phase rolls back as `stale`.
+- **Crash and rerun.** Each deal commits alone. A rerun of the same report returns `already_committed` for every committed deal and applies the rest. A fresh preview after a complete apply has no `insert`. A second apply of the same report changes nothing.
+- **Newer partner saves.** A partner save on a reviewed target after the report advances its audit cursor or makes it `protected`, so `bundleOutcome` returns `stale` and nothing is overwritten. The next preview shows it as partner work kept.
+- **Errors.** The whole-run errors above. Per deal, only the four outcomes.
+- **Access.** The operator, as in DC-21. The outcome file holds deal IDs and target keys and stays in restricted storage. stdout prints only `{"outcomes": { <status>: <count> }}`.
+
+## Replay contract for Wave 3
+
+The integrated head exports these pure functions from `scripts/deal-data-hydration/portfolio.ts`. The [replay fixture](replay-fixture.json) calls each with `(input, state)` and records the returned plain object as JSON. Expected results are in [verification](verification.md#synthetic-replay-checkpoints). The Wave 2 fixture shipped with [#2145](https://github.com/DoctorCRE/doctorcre-engine/pull/2145) and stays in history at `5090759c1abb229dc03869fe76bc09b3171d476d`.
+
+| Export             | Step         | Input                               | Output                                                          |
+| ------------------ | ------------ | ----------------------------------- | --------------------------------------------------------------- |
+| `pinDifferences`   | DC-21, DC-24 | `{ pinned, current }`               | `PinDifference[]`                                               |
+| `portfolioSummary` | DC-22        | `{ scope, decisions, unavailable }` | `PortfolioSummary`                                              |
+| `exceptionGroups`  | DC-23        | `{ scope, decisions, unavailable }` | `{ groups: ExceptionGroup[]; unavailable: UnavailableGroup[] }` |
+| `bundleOutcome`    | DC-24        | `{ planned, current, committed }`   | `BundleOutcome`                                                 |
+
+The database halves stay database tests, not replay events: `scopeOf` over `deal_state`, the workflow pin read, `compare`, `committedAfter`, the per-deal transaction and the scope recheck after writes.
 
 ## Forbidden in every wave
 
-Wave 1: no inferred financial facts, fake phase events, automatically completed partner checks or new process gates. Wave 2: no cross-mailbox sharing, final lease terms from a draft, model-decided deal links, a model confidence that writes, a lease save without a partner, or outbound publication. Wave 3: no per-deal agent reconstruction, synthetic progress for missing proof or bulk overwrite of newer partner work. No wave adds a saved field, flag, guard, retry or halt that this drawing does not name.
+Wave 1: no inferred financial facts, fake phase events, automatically completed partner checks or new process gates. Wave 2: no cross-mailbox sharing, final lease terms from a draft, model-decided deal links, a model confidence that writes, a lease save without a partner, or outbound publication. Wave 3: no per-deal agent reconstruction, synthetic progress for missing proof, an update or delete of a saved row, a partner or user stamp, a phase move, an outbound message, a schema change or bulk overwrite of newer partner work. No wave adds a saved field, flag, guard, retry or halt that this drawing does not name.

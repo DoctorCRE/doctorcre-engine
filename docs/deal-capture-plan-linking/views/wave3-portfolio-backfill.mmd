@@ -1,31 +1,39 @@
 flowchart TD
 	g1(["Every deal: open, parked, won and lost"])
-	g2["Gather past mail, files, meetings, calls and invoices"]
-	g3["Rehearse on a staging copy; nothing changes"]
-	g4{{"Do the counts and samples hold up?"}}
-	g5(["Partner resolves grouped exceptions once"])
-	g6["Apply one deal at a time"]
-	g7{{"Did the deal change since the rehearsal?"}}
-	g8["Re-check that deal"]
-	g9["Saved, with no messages to clients"]
-	g10{{"Does a second run change nothing?"}}
-	g11(["Every deal's history is filled in"])
-	g1 --> g2
+	g2["Past records gathered and sealed with the rules they used"]
+	g3{{"Have the rules changed since?"}}
+	g4["Rehearsal on a staging copy; nothing is saved"]
+	g5(["Counts only: deals, results and gaps, no names"])
+	g6{{"Is any fact unclear?"}}
+	g7(["Partner settles each deal's question once"])
+	g8["Unreadable or expired records stay marked unknown"]
+	g9["Apply one deal at a time"]
+	g10{{"Did a partner change this deal since?"}}
+	g11(["Partner's newer work is kept"])
+	g12["Deal history saved, with no messages and no phase moves"]
+	g13{{"Does a second run change nothing?"}}
+	g14(["Every deal's history is filled in"])
+	g1 -->|All deals included| g2
 	g2 --> g3
-	g3 --> g4
-	g4 -->|Not yet| g5
-	g5 -.->|Rehearse again| g3
-	g4 -->|Yes| g6
-	g6 --> g7
-	g7 -->|Yes| g8
-	g8 -.->|Back in line| g6
-	g7 -->|No| g9
+	g3 -.->|Yes: gather again| g2
+	g3 -->|No| g4
+	g4 -->|Only counts leave the copy| g5
+	g5 --> g6
+	g6 -->|Yes| g7
+	g7 -.->|Rehearse again| g4
+	g6 -->|Some records are gone| g8
+	g6 -->|No| g9
+	g8 --> g9
 	g9 --> g10
 	g10 -->|Yes| g11
-	class g1,g5,g11 terminal
-	class g3 stage
-	class g2,g6,g8,g9 step
-	class g4,g7,g10 gate
+	g10 -->|No| g12
+	g12 --> g13
+	g13 -->|Yes| g14
+	class g1,g5,g11,g14 terminal
+	class g4 stage
+	class g2,g8,g9,g12 step
+	class g7 worker
+	class g3,g6,g10,g13 gate
 	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
 	classDef step fill:#edf3f8,stroke:#597187,color:#172939
 	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939

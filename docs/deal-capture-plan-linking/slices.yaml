@@ -1,154 +1,70 @@
-- title: "Mail links to the right deal by fixed rules and files its attachments from its own mailbox"
+- title: "The backfill report pins its rules, counts every cohort and groups exceptions without identifiers"
   kind: feature
-  stateful: true
+  stateful: false
   criteria:
-    - text: "A message whose conversation was filed to exactly one deal from the same mailbox within 180 days, with no new outside address, links to that deal with rule conversation; the same conversation filed only from another mailbox does not link (DC-12, DC-13)."
+    - text: "pinDifferences returns an empty list for equal pins, and otherwise link, then parse, then each workflow whose version differs or that only one side lists, by workflow ID, with its pinned and current versions or null (DC-21)."
       proof: { kind: test }
-    - text: "A reply that adds a new outside address, a message matching an open and a closed deal of the same client, and a message with no qualifying deal each stay unlinked and keep the filing review, with reasons participants_expanded, several_deals and no_match (DC-13)."
+    - text: "portfolioSummary counts every scope entry by cohort and parked flag, counts decisions by cohort, parked flag, source kind, evidence table and disposition with outside for a deal not in the scope, counts unresolved decisions by issue kind with distinct deal and issue pairs as groups, counts source gaps by reason, sorts rows as drawn and omits zero rows (DC-22)."
       proof: { kind: test }
-    - text: "After a partner unlinks or dismisses a deal for a message, a later capture of that message links no deal by conversation or compound match (DC-13)."
+    - text: "The JSON text of a portfolioSummary built from synthetic decisions contains none of their deal IDs, source records, saved or proposed row values, gap locators or names (DC-22)."
       proof: { kind: test }
-    - text: "A job adding a deal link to a message that already carries a partner-saved link to another deal is refused with 409 link_conflict naming the reviewed deal, and nothing is saved (DC-13)."
+    - text: "exceptionGroups returns one group per deal and issue kind from unresolved decisions only, with the owner from issueOwner, items sorted by ID, alternatives holding the saved row and every same-group proposal sharing a target or slot exactly once, no protected decision in any group, and source gaps grouped by deal apart from the exception groups (DC-23)."
       proof: { kind: test }
-    - text: "A filing judgment that names a deal creates a partner review proposal and never saves the deal link itself, while a verified vendor filing is unchanged (DC-13)."
+    - text: "bundleOutcome returns write with the planned keys in current order for an unchanged bundle, already_committed when every planned key is committed and already present, and stale naming the first key for a partial recovery, a missing or differently identified target, a protected or otherwise changed decision, or a changed audit cursor (DC-24)."
       proof: { kind: test }
-    - text: "An attachment posted without a deal files once when its message has exactly one accepted deal link, returns waiting_for_link otherwise, files on the next post after a partner accepts the link, and reuses the same document for the same bytes (DC-14)."
-      proof: { kind: test }
-    - text: "A mailbox that does not hold the message is refused with 409 email_not_stored, a missing object with 409 file_not_uploaded and a mismatched object with 422 object_mismatch, each with no document or email_document row (DC-12, DC-14)."
-      proof: { kind: test }
-    - text: "The synthetic replay events links.same_mailbox_conversation, links.closed_deal_ambiguity, links.reviewed_conflict, attachments.accepted_link and attachments.other_mailbox return the drawn results (DC-13, DC-14)."
+    - text: "The synthetic replay events manifest.pins_match, manifest.workflow_moved, rehearsal.summary, exceptions.grouped, apply.fresh_bundle, apply.resume_after_crash, apply.partner_saved_since and rehearsal.second_run return the drawn results (DC-21 to DC-24)."
       proof: { kind: test }
   non_goals:
-    - "Changing partner link saves, partner unlink or the proposal review screens."
-    - "Lease reading, calendar occurrences, call purposes and invoice mail."
-    - "Studio changes, which belong to the Studio slice."
-    - "Any model output that saves a deal link."
+    - "Database reads, the manifest parser, the hydration runner and its transactions, which belong to the runner slice."
+    - "Any change to the shipped candidate writers or their reasons."
+    - "Any App screen for reviewing exception groups."
   removed_tests: []
   files:
-    - "engine/activity/link-ladder.ts"
-    - "engine/activity/link-ladder.test.ts"
-    - "engine/activity/filing-evidence.ts"
-    - "engine/activity/filing-judgment.ts"
-    - "engine/activity/next-record.ts"
-    - "engine/activity/next-record.test.ts"
-    - "engine/activity/automatic-filing.test.ts"
-    - "engine/attachment-filing.ts"
-    - "engine/attachment-filing.test.ts"
-    - "engine/attachments.ts"
-    - "engine/attachments.test.ts"
-    - "engine/doc-link.test.ts"
-    - "engine/doc-link-mac.test.ts"
-    - "engine/doc-link-mac-workflows.test.ts"
-    - "engine/doc-mcp-workflows.test.ts"
-    - "engine/answer.ts"
+    - "scripts/deal-data-hydration/portfolio.ts"
+    - "engine/deal-data-hydration/portfolio.test.ts"
   depends_on: []
-- title: "A signed lease is read with page citations and saved by a partner as a lease version"
+- title: "Every open, closed and lost deal rehearses, groups its exceptions and applies one deal at a time"
   kind: feature
   stateful: true
   criteria:
-    - text: "Page text of an executed synthetic lease yields cited readings for type, signatures, execution, commencement, expiration, rent, premises and suite, and every value carries its page and character range (DC-15)."
+    - text: "A manifest missing cutoff, rules or sources, naming a source kind twice, carrying a fact or gap whose source kind is not listed, or still carrying the old deals list fails to parse before any database read (DC-21)."
       proof: { kind: test }
-    - text: "An unsigned draft is never savable and names document_not_executed; two different values for one field are contradictory with both citations; a reading outside the page text is dropped; a model confidence never changes the result (DC-15)."
+    - text: "Preview scopes every deal_state row: a synthetic open deal, a parked open deal, a closed won deal and a lost deal are each in scope with their cohort, parked flag and phase, and a fact naming a deal outside deal_state is out_of_scope with reason deal is not in the portfolio (DC-21)."
       proof: { kind: test }
-    - text: "The extraction door saves a pdf_text row once per cache key, refuses a structured attempt with pdf_text_missing, parsing_sufficient or extraction_attempted as drawn, and refuses a mailbox with no path to the document with 404 not_found (DC-12, DC-15)."
+    - text: "Preview and apply throw Pinned rules differ and write nothing when a workflow knowledge revision, the link rule digest or the parse rule digest differs from the manifest, and a workflow revision published after the preview makes the next deal's bundle stale (DC-21, DC-24)."
       proof: { kind: test }
-    - text: "A partner saves an executed lease once: lease, lease version with its document, suites and options save in one transaction, the existing date proposals run, a repeat with the same key changes nothing, and a stale base version is refused with 409 version_conflict and its current version (DC-16, DC-17)."
+    - text: "Preview runs in one read-only repeatable-read transaction, writes the private report with the scope, decisions, gaps, exception groups and summary, and prints only the summary and the report digest; the printed text contains none of the synthetic deal IDs, source records, locators or names (DC-22)."
       proof: { kind: test }
-    - text: "A draft, an LOI, an unknown property and a suite on another property are refused with document_not_executed, document_not_lease and property_unresolved with choices, each with no partial write, and a job caller is refused with 403 unknown_job (DC-16)."
+    - text: "Every unresolved decision from reconcile, the runner and the six candidate modules carries the issue kind drawn for its reason, keeps its shipped reason, and a protected decision carries no issue (DC-23)."
       proof: { kind: test }
-    - text: "The synthetic replay events lease.executed_candidate, lease.unsigned_draft and lease.target return the drawn results (DC-15, DC-16)."
+    - text: "Apply commits one deal bundle per transaction under the deal lock; after a failure between two deals a rerun returns already_committed for the committed deal and committed for the next; a second apply of the same report changes nothing and a fresh preview has no insert (DC-24)."
+      proof: { kind: test }
+    - text: "A partner save on a reviewed target after the preview makes that deal stale on apply, keeps the partner's value, and shows the target as protected on the next preview (DC-24)."
+      proof: { kind: test }
+    - text: "Applying the synthetic portfolio inserts rows only, each audited with changed_by_job old_system and no user, adds no deal_phase_change row, and leaves every deal's deal_state cohort, parked flag and phase unchanged (DC-24)."
       proof: { kind: test }
   non_goals:
-    - "The commencement proposal SQL, which belongs to the records slice."
-    - "An App screen for reviewing a lease candidate."
-    - "Saving final terms from an LOI or a draft."
-    - "Hosted document reading."
+    - "New fact kinds, new candidate tables, schema changes, new grants or new doors."
+    - "Running the backfill on staging or production, which the coordinator does after merge with the private manifest."
+    - "Any App screen for reviewing exception groups."
+    - "Changing the authorization file, the advisory locks or the crash recovery rule."
   removed_tests: []
   files:
-    - "engine/deals/lease-candidate.ts"
-    - "engine/deals/lease-candidate.test.ts"
-    - "engine/deals/lease-intake.ts"
-    - "engine/deals/lease-intake.test.ts"
-    - "engine/worker.ts"
-    - "engine/answer.ts"
+    - "scripts/deal-data-hydration.ts"
+    - "scripts/deal-data-hydration/reconcile.ts"
+    - "scripts/deal-data-hydration/workflow.ts"
+    - "scripts/deal-data-hydration/evidence.ts"
+    - "scripts/deal-data-hydration/invoices.ts"
+    - "scripts/deal-data-hydration/links.ts"
+    - "scripts/deal-data-hydration/next-steps.ts"
+    - "scripts/deal-data-hydration/plans.ts"
+    - "engine/deal-data-hydration/reconcile.test.ts"
+    - "engine/deal-data-hydration/projection.test.ts"
+    - "engine/deal-data-hydration/workflow.test.ts"
+    - "engine/deal-data-hydration/evidence.test.ts"
+    - "engine/deal-data-hydration/invoices.test.ts"
+    - "engine/deal-data-hydration/links.test.ts"
+    - "engine/deal-data-hydration/next-steps.test.ts"
+    - "engine/deal-data-hydration/plans.test.ts"
   depends_on:
-    - "Mail links to the right deal by fixed rules and files its attachments from its own mailbox"
-- title: "Lease dates, calendar changes and per-deal calls become records the Plan can trust"
-  kind: feature
-  stateful: true
-  criteria:
-    - text: "propose_critical_dates proposes lease_commencement for the lease a deal negotiated, once per lease version, beside lease_end, rent_start and option notices, and a renewal deal gets no commencement from the lease it renews (DC-17)."
-      proof: { kind: test }
-    - text: "A new lease version proposes successor dates while an earlier confirmed date keeps its status and history, and Doc's exact-deal read lists the commencement proposal and cites the executed lease's document (DC-17)."
-      proof: { kind: test }
-    - text: "Agenda uploads keep one occurrence per mailbox and key: a new time is moved with a higher revision, a cancellation is stored as cancelled, an older observation changes nothing and a superseded snapshot writes no occurrence (DC-18)."
-      proof: { kind: test }
-    - text: "A moved occurrence that a partner already confirmed as attended still has exactly one meeting activity, and an unconfirmed occurrence proves no step (DC-18)."
-      proof: { kind: test }
-    - text: "A call report with consent and a purpose for one of two deals saves one call_purpose row; the requirements step reads proved for that deal only; a report without consent saves none; an unknown deal, participant or step is refused with 422 invalid_field_value (DC-19)."
-      proof: { kind: test }
-    - text: "The migration applies to the pinned schema, a second application changes nothing, the engine can only insert call_purpose and update the drawn calendar_occurrence columns, and the synthetic replay events calendar.moved, calendar.stale, calls.cedar_purpose and calls.birch_no_purpose return the drawn results (DC-17, DC-18, DC-19)."
-      proof: { kind: test }
-  non_goals:
-    - "The lease save door, which belongs to the lease slice."
-    - "Linking an unconfirmed occurrence to a deal."
-    - "Changing the calendar review or attendance confirmation."
-    - "Any call proof for a step other than requirements."
-  removed_tests: []
-  files:
-    - "schema/next.sql"
-    - "schema/add-live-capture-records.sql"
-    - "engine/calendar/occurrences.ts"
-    - "engine/calendar/occurrences.test.ts"
-    - "engine/calendar/next-agenda.ts"
-    - "engine/calendar/next-agenda.test.ts"
-    - "shared/calendar.ts"
-    - "engine/deals/call-capture.ts"
-    - "engine/deals/call-context.test.ts"
-    - "engine/deals/call-outcomes.test.ts"
-    - "engine/deals/step-evidence.ts"
-    - "engine/deals/step-evidence.test.ts"
-    - "engine/doc-link-lease.test.ts"
-    - "engine/next-database.test.ts"
-    - "engine/ontology/catalog.test.ts"
-    - "docs/database/.tbls.yml"
-    - "docs/database/README.md"
-    - "docs/database/tables/README.md"
-    - "docs/database/tables/next.calendar_occurrence.md"
-    - "docs/database/tables/next.call_purpose.md"
-    - "docs/database/tables/viewpoint-activity.md"
-    - "docs/database/tables/viewpoint-deals.md"
-    - "docs/database/tables/viewpoint-home-calendar.md"
-    - "docs/database/tables/viewpoint-users-jobs.md"
-    - "docs/database/tables/viewpoint-workflows.md"
-    - "docs/new-database.md"
-  depends_on: []
-- title: "Studio sends attachments, lease text, calendar changes and invoice mail through the Engine doors"
-  kind: feature
-  stateful: true
-  criteria:
-    - text: "Studio posts each verified attachment by message without a deal, keeps a waiting attachment and posts it again on the next scan within the retention window, and no longer derives a deal from Outlook folder names (DC-14)."
-      proof: { kind: test }
-    - text: "Studio reads the page text of a filed lease or LOI PDF, posts it once as pdf_text, and makes at most one structured extraction attempt only when the Engine reports the candidate is not savable (DC-15)."
-      proof: { kind: test }
-    - text: "Studio sends every observed occurrence in its window with status scheduled or cancelled while the agenda items still hide cancelled meetings (DC-18)."
-      proof: { kind: test }
-    - text: "Studio posts mail from a trusted invoice sender once per message to the invoice capture door with the drawn evidence reference, and the senders read answers only the mail capture job (DC-20)."
-      proof: { kind: test }
-  non_goals:
-    - "Engine link, filing, lease or calendar rules, which the other slices own."
-    - "Changing the nightly invoice dispatch."
-    - "Sending mail or publishing to a client website."
-  removed_tests: []
-  files:
-    - "studio/mail/intake.py"
-    - "studio/mail/agenda.py"
-    - "studio/mail/lease_text.py"
-    - "studio/mail/__main__.py"
-    - "studio/mail/requirements.txt"
-    - "studio/mail/README.md"
-    - "studio/mail/tests/test_ports.py"
-    - "studio/mail/tests/test_lease_text.py"
-    - "engine/invoice-evidence.ts"
-    - "engine/invoice-evidence.test.ts"
-  depends_on: []
+    - "The backfill report pins its rules, counts every cohort and groups exceptions without identifiers"
