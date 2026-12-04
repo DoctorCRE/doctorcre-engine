@@ -11,6 +11,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from urllib.error import HTTPError
+from uuid import NAMESPACE_URL, uuid5
+from zipfile import ZipFile
 
 from studio.mail.__main__ import policy, run_intake
 from studio.mail.engine import JobError, Reply, http_door
@@ -103,6 +105,7 @@ class BoundaryTests(unittest.TestCase):
                 order.append("copy")
                 yield SimpleNamespace(messages=[], events=[], meta={}, sent=[], attachments=[]), self.fail
             door = Engine(**{"/jobs/leads/sources": {"senders": []},
+                             "/jobs/invoice-emails/senders": {"senders": []},
                              "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {}})
             self.assertTrue(run_intake(config, door, copy=copy, start=lambda: order.append("start"), clock=lambda: NOW))
             self.assertEqual(order, ["start", "copy"])
@@ -157,6 +160,7 @@ class IntakeAgendaTests(unittest.TestCase):
         self.path = self.config.intake_state.with_name("agenda.json")
         self.copied = SimpleNamespace(messages=[], sent=[], events=[], attachments=[], meta={"event_identities": 0})
         self.door = Engine(**{"/jobs/leads/sources": {"senders": []},
+                              "/jobs/invoice-emails/senders": {"senders": []},
                               "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {}})
 
     def intake(self, observed=NOW):
@@ -210,6 +214,43 @@ class IntakeAgendaTests(unittest.TestCase):
         self.assertEqual(self.path.stat().st_mtime_ns, info.st_mtime_ns)
         self.assertFalse(any(path == "/jobs/calendar/agenda" for _, path, _ in self.door.calls))
 
+    def test_moved_and_cancelled_occurrences_use_the_agenda_key(self):
+        start = NOW + timedelta(hours=1)
+        end = start + timedelta(minutes=30)
+        event = dict(goid="one", start_unix=start.timestamp(), end_unix=end.timestamp(),
+                     subject="Example meeting", organizer_email=ACCOUNT, attendees=[])
+        skipped = dict(event, goid="foreign", organizer_email=PARTNER)
+        self.copied.events = [event, skipped]
+        self.assertTrue(self.intake())
+        payload = self.door.calls[-1][2]
+        occurrence = {"key": payload["items"][0]["key"], "start": start.isoformat(),
+                      "end": end.isoformat(), "status": "scheduled"}
+        self.assertEqual(payload.get("occurrences"), [occurrence])
+
+        move = timedelta(hours=2)
+        moved = dict(event, start_unix=(start + move).timestamp(), end_unix=(end + move).timestamp())
+        self.copied.events = [moved]
+        self.assertTrue(self.intake())
+        occurrence.update(start=(start + move).isoformat(), end=(end + move).isoformat())
+        self.assertEqual(self.door.calls[-1][2]["occurrences"], [occurrence])
+
+        self.copied.events = [dict(moved, lifecycle_status="canceled")]
+        self.assertTrue(self.intake())
+        self.assertEqual(self.door.calls[-1][2]["occurrences"], [dict(occurrence, status="cancelled")])
+        self.assertEqual(self.door.calls[-1][2]["items"], [])
+
+    def test_agenda_sends_all_occurrences_within_the_request_limit(self):
+        self.copied.events = [dict(goid=f"event-{i}", start_unix=NOW.timestamp(),
+                                   end_unix=NOW.timestamp() + 60, subject="Example meeting",
+                                   organizer_email=ACCOUNT, attendees=[]) for i in range(501)]
+        self.assertTrue(self.intake())
+        uploads = [payload for method, path, payload in self.door.calls
+                   if (method, path) == ("PUT", "/jobs/calendar/agenda")]
+        self.assertEqual([len(payload["occurrences"]) for payload in uploads], [500, 1])
+        self.assertEqual({event["key"] for payload in uploads for event in payload["occurrences"]},
+                         {sha256(f"event-{i}".encode()).hexdigest()[:16] for i in range(501)})
+        self.assertEqual(uploads[0]["items"], uploads[1]["items"])
+
     def test_rejects_a_link_or_a_public_agenda_file(self):
         self.path.parent.mkdir(mode=0o700)
         target = self.path.parent / "target.json"
@@ -234,30 +275,63 @@ class IntakeAgendaTests(unittest.TestCase):
 
 
 class FilingTests(unittest.TestCase):
-    def test_sha_upload_is_tied_to_the_email_and_exact_deal_once(self):
-        data = b"%PDF-example\n%%EOF"
+    def test_verified_attachment_waits_for_an_engine_link_and_replays_by_message(self):
+        buffer = BytesIO()
+        with ZipFile(buffer, "w") as archive:
+            archive.writestr("[Content_Types].xml", "")
+            archive.writestr("word/document.xml", "")
+        data = buffer.getvalue()
         digest = sha256(data).hexdigest()
         message_id = "attachment@example.net"
         mail = {"id": 1, "message_id": "<" + message_id + ">", "sent_unix": int(NOW.timestamp()),
                 "body": "An example attachment", "body_kind": "full", "sender": SENDER,
-                "folders": ["Inbox/Active Deals/Example Deal"]}
-        item = {"id": 2, "message_id": 1, "name": "example.pdf", "size": len(data),
-                "name_verified": 1, "path": "~/Files/S0/1/Attachments/1/example.pdf"}
+                "folders": ["Inbox"]}
+        item = {"id": 2, "message_id": 1, "name": "example.docx", "size": len(data),
+                "name_verified": 1, "path": "~/Files/S0/1/Attachments/1/example.docx"}
         copy = SimpleNamespace(messages=[mail], attachments=[item], events=[], meta={}, sent=[])
-        routing = {message_id: {"sender": {"client_party_ids": ["client1"]}, "open_deals": [
-            {"client_party_id": "client1", "name": "Example Deal", "deal_id": DEAL},
-            {"client_party_id": "another", "name": "Example Deal", "deal_id": DRAFT},
-        ]}}
+        receipts = iter([Reply(202, {"status": "waiting_for_link"}),
+                         Reply(201, {"status": "filed", "deal_id": DEAL, "document_id": DRAFT, "existing": False})])
         door = Engine(**{"/jobs/leads/sources": {"senders": []}, "/jobs/activities": {"status": "stored"},
+                         "/jobs/invoice-emails/senders": {"senders": []},
                          "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {},
-                         f"/jobs/files/{digest}": {}, "/jobs/attachments": {"status": "stored"}})
+                         f"/jobs/files/{digest}": {}, "/jobs/attachments": lambda _: next(receipts)})
         state = {}
-        for _ in range(2):
-            self.assertTrue(capture(CONFIG, state, lambda: None, door, copy, NOW, lambda _: data, routing))
+        self.assertTrue(capture(CONFIG, state, lambda: None, door, copy, NOW, lambda _: data))
+        self.assertEqual(len([b for _, p, b in door.calls if p == "/jobs/attachments"]), 1)
+        waiting = json.loads(json.dumps(state))
+        copy.attachments = []
+        for day in (1, 2):
+            self.assertTrue(capture(CONFIG, state, lambda: None, door, copy, NOW + timedelta(days=day), self.fail))
         self.assertEqual([(m, b) for m, p, b in door.calls if p == f"/jobs/files/{digest}"], [("PUT", data)])
         links = [b for _, p, b in door.calls if p == "/jobs/attachments"]
-        self.assertEqual(len(links), 1)
-        self.assertEqual((links[0]["sha256"], links[0]["message_id"], links[0]["deal_id"]), (digest, message_id, DEAL))
+        self.assertEqual(links, [links[0]] * 2)
+        self.assertEqual(set(links[0]), {"idempotency_key", "sha256", "name", "kind", "message_id",
+                                         "attachment_key", "bytes"})
+        self.assertEqual((links[0]["sha256"], links[0]["message_id"], links[0]["bytes"]),
+                         (digest, message_id, len(data)))
+        self.assertTrue(capture(CONFIG, waiting, lambda: None, door, copy, NOW + timedelta(days=31), self.fail))
+        self.assertEqual(waiting["engine_mail"]["files"], {})
+
+    def test_invoice_capture_uses_the_allowlist_and_message_reference(self):
+        trusted = {"sender": SENDER.upper(), "subject": " Re: FWD: Example Deal ",
+                   "message_id": "<invoice@example.net>", "sent_unix": NOW.timestamp(),
+                   "body": "Synthetic invoice notice", "body_kind": "full"}
+        untrusted = dict(trusted, sender="other@example.net", message_id="untrusted@example.net")
+        copy = SimpleNamespace(messages=[trusted, dict(trusted), untrusted], attachments=[],
+                               events=[], meta={}, sent=[])
+        door = Engine(**{"/jobs/leads/sources": {"senders": []}, "/jobs/activities": {"status": "stored"},
+                         "/jobs/invoice-emails/senders": {"senders": [SENDER]}, "/jobs/invoice-emails": {},
+                         "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {}})
+        state = {}
+        for _ in range(2):
+            self.assertTrue(capture(CONFIG, state, lambda: None, door, copy, NOW, self.fail))
+            state = json.loads(json.dumps(state))
+        ref = "mail:" + sha256(b"invoice@example.net").hexdigest()
+        self.assertEqual([body for method, path, body in door.calls
+                          if method == "POST" and path == "/jobs/invoice-emails"], [{
+            "idempotency_key": str(uuid5(NAMESPACE_URL, f"invoice-email|{ref}")), "evidence_ref": ref,
+            "sender": SENDER, "deal_name": "Example Deal", "occurred_at": NOW.isoformat(),
+        }])
 
     def test_sent_binding_requires_exact_mailbox_and_becomes_unbound_on_conflicting_items(self):
         mail = {"id": 1, "message_id": "sent@example.test", "sent_unix": NOW.timestamp(), "body": "Example body",
@@ -267,6 +341,7 @@ class FilingTests(unittest.TestCase):
         for rows, expected in [([mail], "binding"), ([mail, competing], None)]:
             copy = SimpleNamespace(messages=rows, sent=rows, events=[], meta={}, attachments=[])
             door = Engine(**{"/jobs/leads/sources": {"senders": []}, "/jobs/activities": {"status": "stored"},
+                             "/jobs/invoice-emails/senders": {"senders": []},
                              "/jobs/filed-emails?limit=200": {"emails": []}, "/jobs/calendar/agenda": {}})
             self.assertTrue(capture(CONFIG, {}, lambda: None, door, copy, NOW, self.fail,
                                     bindings=Counter({(DRAFT, "binding"): 1})))
