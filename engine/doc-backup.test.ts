@@ -139,7 +139,7 @@ test("backup saves the validated summary with its mail capture stamp", async (t)
 	);
 });
 
-test("backup saves a grounded filing fact on the claimed deal with its receipt", async (t) => {
+test("backup proposes a grounded filing on the claimed deal for partner review", async (t) => {
 	const id = randomUUID();
 	await db.query(
 		`with stamp as (select set_config('engine.job', 'old_system', true))
@@ -157,23 +157,32 @@ test("backup saves a grounded filing fact on the claimed deal with its receipt",
 	assert.deepEqual(
 		(
 			await db.query(
-				`select n.summary, n.changed_by_job, a.deal_id, fact->>'quote' as quote
-		from save_receipt r cross join lateral jsonb_array_elements(r.answer->'facts') as fact
-		join activity n on n.id = (fact->>'activity_id')::uuid
-		join activity_about a on a.activity_id = n.id
-		where r.verb = 'file-email-facts' and r.answer->>'job_id' = $1
-			and r.answer->>'source_activity_id' = $2`,
-				[job.id, job.activity],
+				`select kind, status, deal_id, evidence, proposed_by_job
+		from proposal where activity_id = $1`,
+				[job.activity],
 			)
 		).rows,
 		[
 			{
-				summary: text,
-				changed_by_job: "mail_capture",
+				kind: "file_to_deal",
+				status: "pending",
 				deal_id: id,
-				quote: mailQuote,
+				evidence: mailQuote,
+				proposed_by_job: "mail_capture",
 			},
 		],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				`select
+		exists (select from activity_about where activity_id = $1 and deal_id is not null) as linked,
+		exists (select from save_receipt where verb = 'file-email-facts'
+			and answer->>'source_activity_id' = $1::uuid::text) as filed`,
+				[job.activity],
+			)
+		).rows,
+		[{ linked: false, filed: false }],
 	);
 });
 
