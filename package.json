@@ -28,6 +28,7 @@
 		"check": "npm run check:engine && npm --prefix app run check",
 		"check:engine": "npm run lint && npm run dead && node scripts/database-check.ts && npm run build",
 		"fix": "biome check --write",
+		"hooks:install": "git config --local core.hooksPath .githooks",
 		"schema:drift": "node scripts/schema-drift.ts",
 		"compare": "node scripts/compare-deals.ts",
 		"types:db": "kysely-codegen --dialect postgres --include-pattern \"public.*\" --date-parser string --type-mapping '{\"timestamp\":\"string\",\"timestamptz\":\"string\"}' --out-file engine/database.d.ts",
@@ -51,6 +52,7 @@
 		"@types/pg": "8.23.1",
 		"knip": "6.49.0",
 		"kysely-codegen": "0.20.0",
+		"oxc-parser": "0.160.0",
 		"typescript": "7.0.2",
 		"wrangler": "4.169.1"
 	}

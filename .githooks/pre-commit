@@ -1,0 +1,75 @@
+#!/usr/bin/env node
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempDisposableSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+
+const staged = execFileSync(
+	"git",
+	[
+		"diff",
+		"--cached",
+		"--name-only",
+		"--no-renames",
+		"--diff-filter=AM",
+		"-z",
+		"--",
+	],
+	{ encoding: "utf8" },
+)
+	.split("\0")
+	.filter((file) => /\.(?:[cm]?[jt]s|[jt]sx|jsonc?)$/.test(file));
+
+if (staged.length === 0) process.exit(0);
+
+using snapshot = mkdtempDisposableSync(
+	join(tmpdir(), "doctorcre-biome-index-"),
+);
+const files = new Set([
+	...staged,
+	"biome.json",
+	"app/biome.json",
+	".gitignore",
+	"app/.gitignore",
+]);
+execFileSync(
+	"git",
+	["checkout-index", `--prefix=${snapshot.path}/`, "-z", "--stdin"],
+	{
+		input: `${[...files].join("\0")}\0`,
+	},
+);
+
+const env = { ...process.env };
+for (const key of execFileSync("git", ["rev-parse", "--local-env-vars"], {
+	encoding: "utf8",
+})
+	.trim()
+	.split("\n")) {
+	delete env[key];
+}
+execFileSync("git", ["init", "-q", "--template="], { cwd: snapshot.path, env });
+
+for (const directory of [".", "app"]) {
+	const paths = staged
+		.filter((file) => file.startsWith("app/") === (directory === "app"))
+		.map((file) => (directory === "app" ? file.slice("app/".length) : file));
+	if (paths.length === 0) continue;
+
+	const result = spawnSync(
+		resolve(directory, "node_modules/.bin/biome"),
+		[
+			"check",
+			"--config-path=biome.json",
+			"--no-errors-on-unmatched",
+			"--",
+			...paths,
+		],
+		{ cwd: join(snapshot.path, directory), env, stdio: "inherit" },
+	);
+	if (result.error) throw result.error;
+	if (result.status !== 0) {
+		process.exitCode = result.status ?? 1;
+		break;
+	}
+}
