@@ -10,3 +10,10 @@
 .deal-client-portal-none { margin-block: var(--space-4); color: var(--fg-muted); }
 /* Room for the longest label, so Copied does not move Open as client. */
 .deal-client-portal-line > [data-copy-client-link] { min-width: calc(16ch + 2 * var(--space-4)); }
+/* Phone: the tab names the client's website, so the heading is for screen readers and the preview starts near the top (flows B3). */
+@media (max-width: 650px) {
+  .deal-client-portal { gap: var(--space-2); margin-block-start: 0; }
+  .deal-client-portal-line { padding-inline-end: calc(var(--touch) + var(--space-2)); }
+  .deal-client-portal-line > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .deal-client-portal-line > [data-copy-client-link] { min-width: 0; }
+}

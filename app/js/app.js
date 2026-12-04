@@ -15,7 +15,7 @@ import { showToast } from './toast.js';
 import {onDialogClosed} from './dialog-lifecycle.js';
 import { CLOSED_SLUG, columnByValue } from './pipeline-model.js';
 import { selectDocRecord, setDocFilters, publishDocRead } from './doc-context.js';
-import { createClient, PHASES, PHICON, ACTOR_LABEL, phaseLabel } from './client.js';
+import { createClient, PHASES, ACTOR_LABEL, phaseLabel } from './client.js';
 import { dealsSaveToEngine, deploymentIdentity, resolveDealroomBoot } from './boot-mode.js';
 import { uuidv4 } from './uuid.js';
 import { TOUCH_LAYOUT } from './touch-layout.js';
@@ -430,6 +430,8 @@ function accountPriority(deals) {
 
 function renderAccounts() {
   const grid = $('#accountGrid');
+  // A few accounts read better as rows; four or more keep the cards.
+  grid.toggleAttribute('data-rows', state.accounts.length > 0 && state.accounts.length < 4);
   grid.innerHTML = renderAccountCards(state.accounts.map(item => ({ ...item, next_action: accountPriority(
     [...state.deals.values()].filter(deal => deal.account_client_id === item.account_client_id
       && (deal.operating_state || 'active') === 'active' && !deal.invoiced_on)
@@ -583,7 +585,6 @@ function boardRow(deal, accountDetail) {
   return {
     id: deal.id, name: deal.name, parked, attention, phase: deal.phase,
     classes: [parked ? 'parked' : '', attention ? 'attention' : '', days !== null && days < 0 ? 'overdue' : ''].join(' '),
-    icon: attention ? '⚠' : (PHICON[deal.phase] || '○'),
     meta: Object.entries({
       attention: attention ? 'Needs attention' : null,
       market,

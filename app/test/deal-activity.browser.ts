@@ -156,6 +156,8 @@ async function revealActivity(activity: Locator) {
 
 async function chipVisible(activity: Locator, name: string) {
   return activity.getByRole("button", { name, exact: true }).evaluate((node: HTMLElement) => {
+    // On a phone the filters are one row that scrolls sideways.
+    node.scrollIntoView({ block: "nearest", inline: "nearest" });
     const box = node.getBoundingClientRect();
     if (box.width < 8 || box.height < 8 || box.bottom < 0 || box.top > window.innerHeight) return false;
     const hit = document.elementFromPoint(box.x + box.width / 2, box.y + Math.min(box.height / 2, 12));
@@ -250,9 +252,16 @@ test("a deal's Activity is one filtered history, and an empty one says nothing i
       assert.equal(await panel.getByRole("region", { name: "History from the old system" }).count(), 0);
       assert.equal(await panel.getByText("Check the floor plan", { exact: true }).count(), 0);
       assert.equal(await panel.getByText("Due diligence", { exact: false }).count(), 0);
-      const noteTop = await activity.locator("#activityNoteForm").evaluate((node) => node.getBoundingClientRect().top);
-      const filterTop = await activity.locator(".chip-bar").evaluate((node) => node.getBoundingClientRect().top);
-      assert.ok(noteTop < filterTop, `note box sits above filter chips at ${width}`);
+      const noteBox = await activity
+        .locator("#activityNoteForm")
+        .evaluate((node) => node.getBoundingClientRect().toJSON());
+      const filters = await activity.locator(".chip-bar").evaluate((node) => node.getBoundingClientRect().toJSON());
+      if (width > 650)
+        assert.ok(
+          noteBox.top < filters.bottom && filters.top < noteBox.bottom,
+          `note box shares the filters' row at ${width}`,
+        );
+      else assert.ok(noteBox.top > filters.bottom, `note box docks under the filters at ${width}`);
       const titles = () => activity.locator(".activity-row:not([hidden]) .activity-title").allTextContents();
       const shown = await titles();
       for (const title of [

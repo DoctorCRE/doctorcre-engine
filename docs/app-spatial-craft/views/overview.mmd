@@ -1,0 +1,19 @@
+flowchart TD
+	n1(["Partner opens a screen"])
+	n2["Calm surfaces with no colored edges"]
+	n3["Records start near the top"]
+	n4["Empty areas take one line"]
+	n5["Fewer screens to look through"]
+	n6(["Checked on desktop and phone"])
+	n1 -->|Sees first| n2
+	n2 -->|Then| n3
+	n3 -->|When empty| n4
+	n4 -->|Across the app| n5
+	n5 -->|Every change| n6
+	class n1,n6 terminal
+	class n2,n3,n4,n5 stage
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

@@ -25,6 +25,16 @@
 
   <main id="main" class="shell settings">
     <h1 class="sr-only">Settings</h1>
+    <section class="settings-group" id="app-status" aria-labelledby="appStatusTitle">
+      <h2 id="appStatusTitle">App status</h2>
+      <div class="setting-row">
+        <div class="setting-text">
+          <span class="setting-name" id="appStatusHeadline" role="status">Updating…</span>
+          <span class="setting-hint" id="appStatusDetail">App build unknown</span>
+        </div>
+        <button class="btn" type="button" id="appStatusRefresh">Refresh</button>
+      </div>
+    </section>
     <div class="settings-group">
       <div class="setting-row">
         <div class="setting-text">
@@ -81,5 +91,6 @@
   <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>
   <script type="module" src="/js/ui-phone-push.generated.js"></script>
   <script type="module" src="/js/notifications.js"></script>
+  <script type="module" src="/js/ui-app-status.generated.js"></script>
 </body>
 </html>

@@ -231,10 +231,6 @@ test('workspace pages have global controls and the standalone portal fits deskto
         await page.getByRole('heading', { name: 'Your client portal', exact: true }).waitFor();
         assert.equal(await page.getByLabel('Portal password').count(), 1);
         assert.equal(await page.locator('#appShell, #selfAvatar, #callModeButton, #colorAssistButton').count(), 0);
-      } else if (path === '/deal-workflow') {
-        await page.getByRole('heading', { name: 'Deal workflow', exact: true }).waitFor();
-        assert.equal(await page.getByRole('link', { name: 'Back to Knowledge' }).count(), 1);
-        assert.equal(await page.locator('#appShell').count(), 0);
       } else {
         await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
         assert.equal(await page.getByLabel('Dark mode',{exact:true}).count(),1,path); assert.equal(await page.locator('#callModeButton').count(),1,path); assert.equal(await page.locator('#colorAssistButton').count(),1,path);
@@ -640,7 +636,8 @@ test('touch bottom bar retains its controls at 820px', async t => {
   const controls = page.locator('.app-shell-controls');
   assert.equal(await controls.evaluate(node => getComputedStyle(node).flexDirection), 'row');
   const avatar = page.locator('#selfAvatar');
-  assert.equal(await avatar.evaluate(node => getComputedStyle(node).borderRadius), '50%');
+  const round = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--radius-round').trim());
+  assert.equal(await avatar.evaluate(node => getComputedStyle(node).borderRadius), round);
   const box = await avatar.boundingBox();
   assert.ok(box && box.y >= 0 && box.y + box.height <= 600);
 });

@@ -676,7 +676,11 @@ test("Deal Documents mounts Clause comments viewer, preserves session on 403 AUT
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${server.origin}/deals?deal=${DEAL_ID}&mode=live`);
 
-  await page.getByRole("tab", { name: "Documents", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Documents", exact: true })
+    .or(page.getByRole("button", { name: "Add a document" }))
+    .filter({ visible: true })
+    .click();
   await page.getByRole("button", { name: "Open text for Synthetic Lease.pdf, Version 1" }).click();
 
   const dialog = page.getByRole("dialog", { name: "Synthetic Lease.pdf" });
@@ -824,7 +828,11 @@ test("Deal Offer Rounds resolves property labels, mounts late-arriving offers, a
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`${server.origin}/deals?deal=${DEAL_ID}&mode=live`);
 
-  await page.getByRole("tab", { name: "Documents", exact: true }).click();
+  await page
+    .getByRole("tab", { name: "Documents", exact: true })
+    .or(page.getByRole("button", { name: "Add a document" }))
+    .filter({ visible: true })
+    .click();
   // Offers arrive on a subsequent refresh.
   includeOffers = true;
   await page.locator("[data-refresh-detail]").click();

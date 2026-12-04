@@ -6,6 +6,8 @@ Home answers what the partner can do, decide or wait for today. The Dashboard pu
 
 Each tile owns an independent read. If one fails, keep its last successful view visible with a specific retry message. Peers can still update. On a phone, preserve the same exact work and decisions in reading order. An empty tile and unavailable work require different treatments.
 
+The top bar shows the Central date, Cover, Catch me up and Add, plus the quiet critical-date status and a New Leads line when counts are nonzero. Failed lead counts say they are unavailable. On a phone the actions share one row and statuses sit below. There is no summary strip: tile headers carry counts and open the full Focus Window. Your Moves and Deals Needing Attention preview five rows, Action Queue four; a confirmed empty Action Queue or Your Moves is omitted. Deals Needing Attention shows the Monday review open-deal count or that it is unavailable.
+
 ## Your Moves
 
 Your Moves holds work the partner can do. Lead with the instruction. A shortened heading still leaves the full wording accessible, with the record's name as context. A due date, owner and source distinguish tasks with similar words.

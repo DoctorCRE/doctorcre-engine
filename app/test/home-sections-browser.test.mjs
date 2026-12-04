@@ -364,13 +364,13 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     source_activity: { kind: 'email', id: null, sender: 'new@example.test', sender_name: 'New Example',
       happened_at: '2026-01-08T12:00:00Z', subject: null, body: null, summary: null } });
   await page.clock.fastForward(60_000);
-  await inbox.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('button', { name: 'Open all ↗', exact: true }).click();
+  await inbox.getByRole('region', { name: 'Action Queue', exact: true }).locator('.home-tile-title-btn').click();
   const queueModal = page.getByRole('dialog', { name: 'Action Queue' });
   await queueModal.waitFor();
   const detail = queueModal.locator('.home-focus-detail');
   const ensureModalOpen = async () => {
     if (!(await queueModal.isVisible())) {
-      await inbox.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('button', { name: 'Open all ↗', exact: true }).click();
+      await inbox.getByRole('region', { name: 'Action Queue', exact: true }).locator('.home-tile-title-btn').click();
       await queueModal.waitFor();
     }
   };
@@ -414,6 +414,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await closeModalReview();
   assert.equal(writes.at(-1)[1].item_id, state.items[2].item_id);
   await undo.click();
+  await page.getByText('Undone.', { exact: true }).waitFor();
   await ensureModalOpen();
   await review.waitFor();
   await openModalRow(review);
@@ -438,6 +439,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     assert.equal(writes.at(-1)[1].item_id, id);
     assert.equal(writes.at(-1)[1].base_version, base_version);
     await undo.click();
+    await page.getByText('Undone.', { exact: true }).waitFor();
     await ensureModalOpen();
     await row.waitFor();
   }
@@ -876,7 +878,8 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   await propertyView.getByText('100 Cedar Suite', { exact: true }).waitFor();
   assert.deepEqual(carrPropertyRequests, [property]);
   assert.equal(await propertyView.getByText('200 Other Suite', { exact: true }).count(), 0);
-  assert.deepEqual(tourRequests, []);
+  // The deal page counts its tours to fold an empty Tours tab; the property view reads none of its own.
+  assert.ok(tourRequests.every(url => url.endsWith(`/api/engine/deals/${deal}/tours`)), tourRequests.join());
   await open('/?mode=live');
   await show(feedback);
   await button(feedback).click();
@@ -1454,7 +1457,7 @@ for (const inModal of [false, true]) test(`Home refresh moves focus from a stand
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const tile = page.getByRole('region', { name: 'Action Queue', exact: true });
-  if (inModal) await tile.getByRole('button', { name: 'Open all ↗', exact: true }).click();
+  if (inModal) await tile.locator('.home-tile-title-btn').click();
   const queue = inModal ? page.getByRole('dialog', { name: 'Action Queue', exact: true }) : tile;
   const standalone = queue.getByRole('link', { name: fridayEmail.title, exact: true });
   await standalone.focus();
@@ -1468,7 +1471,7 @@ for (const inModal of [false, true]) test(`Home refresh moves focus from a stand
   assert.equal(await replacement.evaluate(node => node === document.activeElement), true);
 
   if (!inModal) {
-    const openQueue = tile.getByRole('button', { name: 'Open all ↗', exact: true });
+    const openQueue = tile.locator('.home-tile-title-btn');
     await openQueue.focus();
     state.items = [fridayEmail];
     await page.clock.fastForward(60_000);
@@ -2319,17 +2322,15 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await page.locator('.app-shell-search').count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Search and quick switcher' }).isVisible(), true);
   assert.equal(await page.locator('.app-layout-status').count(), 0);
-  const [moves, action, schedule] = await Promise.all([reminders, queue, meetings].map(tile => tile.boundingBox()));
+  // This dashboard has nothing to decide, so the confirmed-empty Action Queue is left out (owner, 2026-11-20).
+  assert.equal(await queue.count(), 0, 'an empty Action Queue draws no tile');
+  const [moves, schedule] = await Promise.all([reminders, meetings].map(tile => tile.boundingBox()));
   if (width === 390) {
-    assert.equal(moves.x, action.x);
-    assert.equal(action.x, schedule.x);
-    assert.ok(schedule.y >= action.y + action.height, "Today's Schedule follows Action Queue on a phone");
+    assert.equal(moves.x, schedule.x);
     assert.ok(moves.y >= schedule.y + schedule.height, "Your Moves follows Today's Schedule");
   } else {
-    assert.ok(schedule.x >= action.x + action.width, "Today's Schedule sits right of Action Queue");
-    assert.ok(moves.y >= action.y + action.height, 'Your Moves sits below Action Queue');
     const bar = await page.locator('.app-layout-topbar').boundingBox();
-    assert.ok(action.y >= bar.y + bar.height, 'the top bar never covers the tile title');
+    assert.ok(Math.min(moves.y, schedule.y) >= bar.y + bar.height, 'the top bar never covers a tile title');
     assert.equal(await reminders.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'preview tile has no inner scrollbar');
   }
   await reminders.getByRole('heading', { name: 'Overdue', exact: true }).waitFor();
@@ -2340,8 +2341,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await waiting.getByText(/Snoozed until/).waitFor();
   const lease = reminders.getByRole('link', { name: 'Send the signed lease' });
   assert.match(await lease.getAttribute('href'), /^\/inbox\/card\//, 'a reminder opens beside the list');
-  assert.equal(await reminders.locator('[data-inbox-row]').count(), 4, 'Your Moves previews four reminders');
-  await reminders.getByRole('button', { name: /View all 6/ }).click();
+  assert.equal(await reminders.locator('[data-inbox-row]').count(), 5, 'Your Moves previews five reminders');
+  await reminders.locator('.home-tile-title-btn').click();
   const movesDialog = page.getByRole('dialog', { name: 'Your Moves' });
   assert.equal(await movesDialog.locator('[data-inbox-row]').count(), 6);
   await page.keyboard.press('Escape');
@@ -2358,7 +2359,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   state.items = [];
   meetingItems = [];
   await page.clock.fastForward(60_000);
-  await reminders.getByText('No steps due.').waitFor();
+  // A confirmed-empty section hides (owner, 2026-11-20).
+  await reminders.waitFor({ state: 'detached' });
   await waiting.waitFor({ state: 'detached' });
   await meetings.locator('summary').first().waitFor({ state: 'detached' });
 });
@@ -2370,8 +2372,8 @@ test('Home stacked layout has no nested scrollers at 900x599', async t => {
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  await reminders.getByRole('button', { name: /View all/ }).waitFor();
-  assert.equal(await reminders.locator('article.inbox-row').count(), 4);
+  await reminders.locator('article.inbox-row').nth(4).waitFor();
+  assert.equal(await reminders.locator('article.inbox-row').count(), 5);
   assert.equal(await page.evaluate(() => {
     const scrolls = node => /^(auto|scroll)$/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight;
     return [...document.querySelectorAll('*')].some(node => scrolls(node) && [...node.querySelectorAll('*')].some(scrolls));
@@ -2403,7 +2405,7 @@ for (const [width, height] of [[1280, 800], [1440, 900]]) for (const theme of ['
   assert.ok(band.y + band.height <= 60, 'the page controls take one compact band');
   assert.ok(tile.y >= band.y + band.height, 'the top bar never covers the tile title');
   assert.equal(await reminders.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'Your Moves preview has zero inner scrollbars');
-  await reminders.getByRole('button', { name: /View all/ }).click();
+  await reminders.locator('.home-tile-title-btn').click();
   const modal = page.getByRole('dialog', { name: 'Your Moves' });
   await modal.waitFor();
   assert.ok(await modal.locator('.home-focus-list').evaluate(node => node.scrollHeight >= node.clientHeight));
@@ -2428,8 +2430,10 @@ for (const [width, height, withMeeting] of [[1280, 800, false], [1440, 900, fals
   const meeting = page.getByRole('region', { name: "Today's Schedule", exact: true });
   if (meetings.length) await meeting.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
   if (meetings.length) {
-    const last = await meeting.boundingBox();
-    const [heading, row] = await Promise.all([meeting.getByRole('heading', { name: /^Today's Schedule/ }), meeting.locator('.home-today-row')].map(node => node.boundingBox()));
+    const { last, heading, row } = await meeting.evaluate(tile => {
+      const box = node => { const { y, height } = node.getBoundingClientRect(); return { y, height }; };
+      return { last: box(tile), heading: box(tile.querySelector('h2')), row: box(tile.querySelector('.home-today-row')) };
+    });
     assert.ok(row.y + row.height <= last.y + last.height, 'the meetings tile shows its heading and its meeting');
     assert.ok(heading.y >= last.y, 'the meetings heading is not cut off');
   }
@@ -3412,8 +3416,8 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
     'with Inbox empty, focus moves to the first card on Home');
   assert.equal(await reminders.getByRole('link', { name: tasks[0].title, exact: true }).count(), 0);
   assert.deepEqual(await reminders.locator('article > .inbox-copy h3 a').allTextContents(),
-    tasks.slice(1, 5).map(item => item.title));
-  await reminders.getByRole('button', { name: 'View all 10 →' }).click();
+    tasks.slice(1, 6).map(item => item.title));
+  await reminders.locator('.home-tile-title-btn').click();
   const movesModal = page.getByRole('dialog', { name: 'Your Moves' });
   await movesModal.waitFor();
   assert.deepEqual(await movesModal.locator('article > .inbox-copy h3 a').allTextContents(),
@@ -3484,6 +3488,21 @@ test('Home meetings rolls over at Central midnight even when the refresh fails, 
   await page.clock.fastForward(60_000);
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
   assert.equal(await page.getByText(/Last synced/).count(), 0);
+});
+
+test('Home keeps an empty Action Queue until the meeting reviews read lands, and says when it fails', async t => {
+  const { page, open, state } = await dashboard(t, 1440, 'light', 'UTC');
+  state.items = [];
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/engine/home/today', async route => { await held; await route.fulfill({ status: 503 }); });
+  await open('/?mode=live');
+  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
+  await queue.getByText('Loading meeting reviews…', { exact: true }).waitFor();
+  release();
+  await queue.getByText('Meeting reviews unavailable.', { exact: true }).waitFor();
+  await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
+  assert.equal(await queue.count(), 1, 'an unknown queue is never hidden as empty');
 });
 
 test('Home reviews a review-only meeting in Inbox and keeps its row after the answer', async t => {
@@ -3764,9 +3783,9 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await rows.filter({ hasText: earlier.title }).count(), 0);
   assert.equal(await meetings.getByText('7:30 AM', { exact: true }).count(), 1);
   assert.equal(await meetings.getByRole('button', { name: 'It happened', exact: true }).count(), 0);
-  const day = `/calendar?view=day&d=2026-11-03`;
-  assert.equal(await meetings.getByRole('link', { name: "Today's Schedule", exact: true }).getAttribute('href'), day);
-  assert.equal(await meetings.getByRole('link', { name: /Calendar/ }).getAttribute('href'), day);
+  // The header is the tile's one way into its Focus Window; the tile has no second Calendar door.
+  assert.equal(await meetings.locator('.home-tile-title-btn').count(), 1);
+  assert.equal(await meetings.getByRole('link', { name: /Calendar/ }).count(), 0);
   assert.equal(await page.locator('#appToday').isVisible(), false);
   assert.equal(await page.locator('.app-shell-search').count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Search and quick switcher' }).isVisible(), true);

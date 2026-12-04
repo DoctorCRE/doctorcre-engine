@@ -16,11 +16,6 @@ test("workspace surfaces share navigation and standalone pages use dedicated rea
       assert.doesNotMatch(html, /appShell|app-shell|aria-label="Primary navigation"/);
       continue;
     }
-    if (route === "/deal-workflow") {
-      assert.match(html, /id="dealPlaybook"/);
-      assert.doesNotMatch(html, /id="appShell"/);
-      continue;
-    }
     assert.match(html, /id="appShell"/, `${route}: shared shell mount`);
     const nav = appShellMarkup(route);
     assert.equal((nav.match(/data-app-nav-item/g) || []).length, navigationItems.length, `${route}: same destinations`);

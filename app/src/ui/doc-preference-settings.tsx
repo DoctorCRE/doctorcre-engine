@@ -134,7 +134,7 @@ export function DocPreferenceSettings({ request }: { request: DocLinkRequest }) 
   }
 
   return (
-    <section className="card glass doc-preference-settings" aria-labelledby="docPreferencesTitle">
+    <section className="card doc-preference-settings" aria-labelledby="docPreferencesTitle">
       <h2 id="docPreferencesTitle">Doc preferences</h2>
       {view.kind === "ready" &&
         view.preferences.map((row) => (
@@ -329,7 +329,7 @@ export function DocActionPreferenceSettings({ request }: { request: DocLinkReque
   }
 
   return (
-    <section className="card glass doc-preference-settings" aria-labelledby="docAssistantSettingsTitle">
+    <section className="card doc-preference-settings" aria-labelledby="docAssistantSettingsTitle">
       <h2 id="docAssistantSettingsTitle">Assistant</h2>
       {view.kind === "ready" &&
         view.preferences.map((row) => (

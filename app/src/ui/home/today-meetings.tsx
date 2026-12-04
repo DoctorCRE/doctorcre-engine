@@ -163,11 +163,6 @@ export function TodayMeetings({
   const line = nowLine(rows, now);
   const timed = rows.some(({ meeting }) => meeting.all_day !== true);
   const nextRow = rows.find(({ meeting }) => !ended(meeting, now) && meeting.all_day !== true);
-  const footerNote = nextRow
-    ? `Next: ${nextRow.meeting.title} at ${formatMeetingTime(nextRow.meeting)}`
-    : count > 0
-      ? "All meetings ended"
-      : "Nothing scheduled today";
 
   return (
     <section
@@ -178,19 +173,20 @@ export function TodayMeetings({
       <header className="home-tile-head">
         <div className="home-tile-title-group">
           <h2 tabIndex={-1}>
-            <a href={calendar}>Today's Schedule</a> <span className="home-count-pill">{count}</span>
+            {onOpenModal ? (
+              <button
+                type="button"
+                className="home-tile-title-btn"
+                onClick={(event) => onOpenModal(event.currentTarget)}
+              >
+                Today's Schedule <span className="home-count-pill">{count}</span>
+              </button>
+            ) : (
+              <>
+                <a href={calendar}>Today's Schedule</a> <span className="home-count-pill">{count}</span>
+              </>
+            )}
           </h2>
-        </div>
-        <div className="home-tile-head-actions">
-          {onOpenModal ? (
-            <button type="button" className="home-expand-hint" onClick={(event) => onOpenModal(event.currentTarget)}>
-              Full day ↗
-            </button>
-          ) : (
-            <a className="home-tile-door" href={calendar}>
-              Calendar
-            </a>
-          )}
         </div>
       </header>
       {toursError && (
@@ -243,10 +239,6 @@ export function TodayMeetings({
           )}
         </section>
       )}
-      <a className="home-tile-foot" href={calendar}>
-        <span className="home-tile-foot-note">{footerNote}</span>
-        <strong>Calendar →</strong>
-      </a>
     </section>
   );
 }

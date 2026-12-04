@@ -8,6 +8,8 @@ Keep the exact deal identity when opening a record, returning from a drawer or r
 
 ## Deal board
 
+The board has one header band with environment, update time, refresh, Recent changes, Monday review and Add deal. The owner filter, view menu, open count and What counts? share the toolbar when space permits. On a phone the names shorten to Local and National, Monday review becomes a calendar icon, Add deal reads Add, and filters stay on one row. An empty phase shows its heading and Add deal; dropping a card below a column moves it there.
+
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 
 ### Card
@@ -30,15 +32,21 @@ Review all open local and national deals and all prospects for the Central week,
 
 The account owner manages the brand relationship. Individual deals belong to franchisees or member locations and keep their own owners. Use current membership for present work and the dated membership for historical questions. [Clients, brands and national accounts](../new-database.md#clients-brands-and-national-accounts)
 
+With fewer than four national accounts, show hairline rows with the same metrics. On a phone Quick add stays in the top bar, the account menu holds environment and update time, and search shares a row with Add national account.
+
 ## Deal page
 
 The deal page is the working record. Its header identifies one deal and makes its place in the board or review clear. Use the record name once and preserve where the partner came from.
+
+Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone facts and tabs scroll horizontally, and Quick add is in the deal top bar or the board bottom menu.
 
 <a name="L201"></a>
 
 ### Overview
 
 Overview answers which dates matter, where the work stands, who should act and what Doc can help with. Distinguish proposed critical dates from commitments. A source-backed to-do shows why it applies, where it came from and when it was checked. Phase and date decisions require the partner's action. One partner's ability to see a proposal does not establish that they hold it.
+
+An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines; a phase with no to-dos says Nothing listed.
 
 #### Next steps
 
@@ -54,25 +62,35 @@ Activity and context support the decision without competing with the next work. 
 
 Plan answers when and whether the deal is on pace. Recorded work is solid and computed expectations are dashed. A partner can set a confirmed working date without changing the general typical length. A missing input interrupts the applicable forecast and explains why. Expected dates stay on the plan and out of Home and Calendar. A confirmed critical date follows its own review. A partner changing a step keeps Undo tied to the exact version created by that move. [Deal plan](../new-database.md#deal-plan)
 
+Plan filters sit below the chart and scroll horizontally on a phone.
+
 ### Activity
 
 Activity answers what happened and what the evidence supports. Keep exact links to the file, offer, call, mail or person. Multiple records can share one event. The mail thread remains inside the viewer's mailbox authority. The partner can correct an attributed event without changing who originally said or did something.
+
+Activity puts its heading, filters, note box and update time on one row; on a phone filters scroll horizontally and the note box stays above the bottom menu.
 
 ### Tours
 
 A planned route is work in preparation. A confirmed meeting belongs in the calendar for its real day. A visit made is evidence on the activity timeline. Keep route changes and visit outcomes distinguishable. Select a supported property before linking a stop.
 
+A tour shows its date, optional start time, ordered stops and packet notes. A blank time saves as no time; stops can be reordered by drag, keyboard or touch, or removed, and show their address and known property name.
+
 ### Documents
 
 Keep versions and source evidence so a file or lease-term correction can be reviewed against the exact original. An extracted term is proposed until its authority is established.
+
+Filed documents precede the drop zone.
 
 ### Client website
 
 A partner approves the exact client-facing preview before it is published. A draft in Doc or unpublished portal work stays private. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
 
+On a phone the website starts with the site line; the tab strip names it.
+
 ### Deal workflow playbook
 
-The shared approved playbook advises, including why a phase may need more evidence. A partner can proceed with open proof and provide a reason. A post-close follow-up remains client work outside the deal phases. [Knowledge playbook](knowledge.md#deal-workflow-playbook)
+The deal page opens the Workflow playbook tab with that deal’s progress and a link back. The shared approved playbook advises, including why a phase may need more evidence. A partner can proceed with open proof and provide a reason. A post-close follow-up remains client work outside the deal phases. [Knowledge playbook](knowledge.md#deal-workflow-playbook)
 
 <a name="wiring-1"></a>
 

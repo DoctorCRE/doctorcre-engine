@@ -126,9 +126,8 @@ export function validDocConversationPayload(payload) {
 
 /**
  * The identity strip. Private versus shared is this slice's central
- * distinction, so each state carries its own WORD and its own GLYPH as well as
- * its own accent — colour is never the only carrier of the difference between
- * "only you" and "your partner can read this".
+ * distinction, so each state carries its own word as well as its own accent;
+ * colour is never the only carrier of "only you" versus "your partner can read this".
  */
 export function identityHeader(payload) {
   if (!validDocConversationPayload(payload)) return null;
@@ -139,7 +138,6 @@ export function identityHeader(payload) {
     id: identity.id,
     title: identity.title,
     visibility: shared ? "shared" : "private",
-    glyph: shared ? "🔓" : "🔒",
     word: shared
       ? `Shared — ${grantees.length ? grantees.join(", ") : "no one right now"}`
       : "Private — only you",

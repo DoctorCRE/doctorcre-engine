@@ -341,10 +341,10 @@ test("B05-13 the fixture derives candidates the way findCatchUpCandidates does: 
 
 /* ----------------------------------------------------------------------- B05-14 */
 
-test("Search keeps its route and shared UI rules", () => {
+test("Search keeps its route and shared UI rules", async () => {
   assert.equal(routes.routes["/search"], "search.html");
   assert.doesNotMatch(html, /id="searchAuthorization">[^<]*record layer/);
-  assert.match(css, /#searchChips \.chip, #savedViewList \.chip \{ min-height: var\(--touch\)/, "every control the tab adds clears the touch floor");
+  assert.match(await read("css/system.css"), /@media \(pointer: coarse\) \{ \.chip \{ min-width: var\(--touch\); min-height: var\(--touch\); \} \}/, "every chip the tab adds clears the touch floor");
   assert.doesNotMatch(css.slice(css.indexOf("V5-UX-B05")), /#[0-9a-fA-F]{3,8}\b/, "no literal colour in the B05 block");
   assert.doesNotMatch(pageJs, /new Date\(/, "the page keeps no clock of its own");
 });

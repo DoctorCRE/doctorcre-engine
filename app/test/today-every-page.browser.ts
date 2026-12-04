@@ -35,7 +35,6 @@ const drawnPagesWithoutToday = new Set([
   "/calls",
   "/calendar",
   "/deals",
-  "/deal-workflow",
   "/clients",
   "/leads",
   "/vendors",
@@ -416,7 +415,7 @@ for (const [path, settled, isRefreshRequest] of [
 ] as const) {
   test(`Phone account menu refresh works on drawn ${path} without generic Today`, async (t) => {
     const { page, readToday } = await open(t, path, { width: 390 });
-    await page.locator(settled, { hasText: /Updated|unavailable/i }).waitFor();
+    await page.locator(settled, { hasText: /Updated|unavailable/i }).waitFor({ state: "attached" });
     assert.equal(await page.locator("#appTodayToggle").count(), 0);
     assert.equal(await page.locator("#appToday").isVisible(), false);
     assert.equal(await page.locator("#appToday").evaluate((rail) => rail.childElementCount), 0);

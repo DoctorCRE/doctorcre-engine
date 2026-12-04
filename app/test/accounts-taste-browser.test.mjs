@@ -40,7 +40,9 @@ for (const width of [390, 1280]) for (const theme of ['dark', 'light']) {
         actionSize: parseFloat(getComputedStyle(action.querySelector('strong')).fontSize),
         metricSize: parseFloat(getComputedStyle(node.querySelector('.account-metrics b')).fontSize) };
     });
-    assert.ok(hierarchy.actionTop < hierarchy.structureTop, 'action precedes the structure breadcrumb');
+    // Fewer than four accounts are rows, which leave the structure breadcrumb to the detail.
+    if (await card.evaluate(node => node.parentElement.hasAttribute('data-rows'))) assert.equal(await card.locator('.account-flow-labels').isVisible(), false);
+    else assert.ok(hierarchy.actionTop < hierarchy.structureTop, 'action precedes the structure breadcrumb');
     assert.ok(hierarchy.actionSize > hierarchy.metricSize, 'action dominates supporting counts');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   });
