@@ -1,0 +1,29 @@
+[
+	{
+		"import_key": "marketing:example:claims",
+		"visibility": "shared",
+		"kind": "company_rule",
+		"title": "Cite lease cost claims",
+		"notes": "Use the quoted cost and its source when explaining a sample lease.",
+		"topics": ["marketing_claims", "marketing_playbook"],
+		"gate_on": ["marketing_post"],
+		"sources": [
+			{ "locator": "Example Dental exercise", "observed_on": "2026-11-01" },
+			{ "locator": "Example Metro sample worksheet" }
+		],
+		"scope": [
+			{ "practice_type": "dental", "practice_stage": "example_planning" },
+			{ "market_id": "20940000-0000-4000-8000-000000000003" }
+		]
+	},
+	{
+		"import_key": "marketing:example:voice",
+		"visibility": "personal",
+		"owner": "partner_a",
+		"kind": "playbook",
+		"title": "Open with the reader's question",
+		"notes": "Start with a sample tenant's question and use short sentences.",
+		"topics": ["marketing_voice"],
+		"sources": [{ "locator": "partner_a sample voice exercise" }]
+	}
+]
