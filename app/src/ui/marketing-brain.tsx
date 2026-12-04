@@ -110,13 +110,12 @@ export function Brain({
 }: {
   brain: Read<MarketingBrain>;
   brief: Read<Week>;
-  mine: Read<boolean>;
+  mine: boolean;
   api: Api;
   reload: () => void;
 }) {
-  if (brain.state === "loading" || brief.state === "loading" || mine.state === "loading")
-    return <p role="status">Reading the brain…</p>;
-  if (brain.state === "failed" || brief.state === "failed" || mine.state === "failed")
+  if (brain.state === "loading" || brief.state === "loading") return <p role="status">Reading the brain…</p>;
+  if (brain.state === "failed" || brief.state === "failed")
     return (
       <p role="status">
         The brain is unavailable.{" "}
@@ -140,7 +139,7 @@ export function Brain({
       ))}
       <section aria-label="Your voice">
         <h2>Your voice</h2>
-        {mine.data ? (
+        {mine ? (
           <Items
             items={knowledge.filter((item) => item.topic === "marketing_voice")}
             empty="No voice guide approved yet."
@@ -151,7 +150,7 @@ export function Brain({
       </section>
       <section aria-label="Proposed lessons">
         <h2>Proposed lessons</h2>
-        <Lessons lessons={proposed} api={api} canDecide={mine.data} />
+        <Lessons lessons={proposed} api={api} canDecide={mine} />
       </section>
     </div>
   );

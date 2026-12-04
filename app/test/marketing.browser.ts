@@ -319,6 +319,7 @@ type Engine = {
   nextWeek: Promise<void>;
   /** Holds a GET until the returned promise settles. */
   gate: (pathname: string) => Promise<void>;
+  failQueue?: boolean;
   writes: { path: string; body: Record<string, unknown> }[];
 };
 
@@ -397,6 +398,7 @@ async function answer(engine: Engine, route: Route) {
     if (url.pathname === "/api/engine/marketing/week")
       return route.fulfill({ json: url.searchParams.get("week") === week ? engine.brief : emptyBrief() });
     if (url.pathname === "/api/engine/marketing/queue") {
+      if (engine.failQueue) return route.fulfill({ status: 500, json: { error: "database_unavailable" } });
       if (url.searchParams.get("week") !== week) {
         await engine.nextWeek;
         return route.fulfill({ json: { ...emptyQueue(), week_start: url.searchParams.get("week") } });
@@ -1410,13 +1412,24 @@ test("an owner Brain link shows no Mine content while the partner list loads", a
   reads.release();
   await bothRead;
   await nextFrames(page);
-  await page.getByText("Reading the brain…", { exact: true }).waitFor();
+  await page.getByText("Each partner's voice guide is private.", { exact: true }).waitFor();
   assert.equal(await page.getByText(voiceTitle).count(), 0);
   assert.equal(await page.getByRole("button", { name: /^(Approve|Decline)$/ }).count(), 0);
 
   queue.release();
+  await nextFrames(page);
   await page.getByText("Each partner's voice guide is private.", { exact: true }).waitFor();
   await page.getByRole("listitem", { name: lesson.title }).waitFor();
   assert.equal(await page.getByRole("listitem", { name: lesson.title }).getByRole("button").count(), 0);
   assert.equal(await page.getByText(voiceTitle).count(), 0);
+});
+
+test("an explicit Mine Brain link stays available when the queue read fails", async (t) => {
+  const engine = controlRoomEngine();
+  engine.failQueue = true;
+  const page = await openMarketing(t, viewports[0], engine, "tab=brain&partner=mine", [
+    "500 /api/engine/marketing/queue",
+  ]);
+  await page.getByRole("region", { name: "Your voice" }).getByText(voiceTitle, { exact: true }).waitFor();
+  await page.getByRole("listitem", { name: lesson.title }).getByRole("button", { name: "Approve" }).waitFor();
 });

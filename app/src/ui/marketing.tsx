@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
@@ -405,11 +405,13 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const syncs: Read<Sync[]> = syncRead.state === "ready" ? { state: "ready", data: syncRead.data.syncs } : syncRead;
 
   // Only the newest queue read may settle, so a late answer for another week never replaces the selected one.
+  const weekRef = useRef(week);
+  weekRef.current = week;
   const queueRead = useMemo(() => createCurrentRead(), []);
   const reloadQueue = useCallback(
-    () =>
+    (targetWeek = weekRef.current) =>
       queueRead.run(
-        ({ signal, read }) => read(readJson(`/api/engine/marketing/queue?week=${week}`, queueSchema, signal)),
+        ({ signal, read }) => read(readJson(`/api/engine/marketing/queue?week=${targetWeek}`, queueSchema, signal)),
         {
           success: (data): MarketingQueue | undefined => {
             setQueue({ state: "ready", data });
@@ -422,22 +424,18 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           },
         },
       ),
-    [queueRead, week],
+    [queueRead],
   );
   useEffect(() => {
     setQueue({ state: "loading" });
-    void reloadQueue();
-  }, [reloadQueue]);
+    void reloadQueue(week);
+  }, [reloadQueue, week]);
   useEffect(() => setOpened((current) => (current.has(tab) ? current : new Set(current).add(tab))), [tab]);
 
-  const view = resolvePartnerView({ selection: params.get("partner"), partners: partners ?? [] });
-  // A partner named in the address is known only once a partner list has loaded.
-  const mine: Read<boolean> =
-    partners || !params.get("partner")
-      ? { state: "ready", data: view.kind === "mine" }
-      : queue.state === "failed"
-        ? { state: "failed" }
-        : { state: "loading" };
+  const partnerParam = params.get("partner");
+  const view = resolvePartnerView({ selection: partnerParam, partners: partners ?? [] });
+  // An explicit non-Mine partner in the address stays non-Mine until a partner list resolves it.
+  const mine = (!partnerParam || partnerParam === "mine" || partners !== null) && view.kind === "mine";
   const queueView = resolveQueueView({ selection: params.get("view") });
   const selectedQueue = selectPartnerQueue(queue, view);
   const postId = params.get("post");
@@ -598,7 +596,6 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             reload={() => {
               reloadBrain();
               reloadWeek();
-              if (mine.state === "failed") void reloadQueue();
             }}
           />
         )}
