@@ -85,6 +85,7 @@ import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
 import { livePublishContext } from "./live/publish.ts";
 import { jobLive, partnerLive } from "./live/routes.ts";
+import { marketingBrain } from "./marketing/brain.ts";
 import { linkedinSync } from "./marketing/linkedin-sync.ts";
 import {
 	marketingAttributions,
@@ -95,6 +96,7 @@ import { marketingReadings } from "./marketing/readings.ts";
 import { postReview } from "./marketing/review.ts";
 import { marketingSpikes } from "./marketing/spikes.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
+import { marketingTemplates } from "./marketing/templates.ts";
 import { partnerMarketingWeek, studioMarketingWeek } from "./marketing/week.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
@@ -308,6 +310,8 @@ partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);
 partnerApi.route("/api/engine", partnerMarketingWeek);
 partnerApi.route("/api/engine", partnerMarketingQueue);
+partnerApi.route("/api/engine", marketingTemplates);
+partnerApi.route("/api/engine", marketingBrain);
 partnerApi.route("/api/engine", marketingReadings);
 partnerApi.route("/api/engine", marketingAttributions);
 partnerApi.route("/api/engine/marketing", postReview);
