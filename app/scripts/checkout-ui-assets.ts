@@ -62,7 +62,7 @@ function fingerprint(files: ReadonlyMap<string, Buffer>) {
 }
 
 async function publishedAssets() {
-  const paths = new Set([...entries, "public-shell/sw.js"]);
+  const paths = new Set([...entries, "js/ui-client-portal-documents.generated.js", "public-shell/sw.js"]);
   const assets = new Map<string, Buffer>();
   for (const path of paths) {
     const bytes = await readOptional(new URL(path, root));

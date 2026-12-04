@@ -285,7 +285,7 @@ async function openPortal(
   const id = fixture ? "00000000-0000-4000-8000-000000000101" : dealId;
   await page.goto(`${server.origin}/deals?mode=${mode}&deal=${id}`);
   await page.getByRole("tab", { name: "Client website" }).click();
-  await page.waitForLoadState("networkidle");
+  await page.getByRole("tabpanel", { name: "Client website", exact: true }).waitFor();
   return {
     page,
     grants,
