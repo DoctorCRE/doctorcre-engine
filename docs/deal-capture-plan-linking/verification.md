@@ -31,7 +31,21 @@ wave3-portfolio-backfill: 11 nodes, 12 connectors, 7 labels, 0 connector crossin
 
 The connector check was itself tested on a complete three-by-three graph, which cannot be drawn without crossings. It reported 9 crossings. Only `wave2-live-capture` changed in this revision. The other three views were re-rendered for the check and kept as committed.
 
-The Foreman loader results and the Biome result are recorded in the Gate 1 packet with the drawing commit.
+Foreman's loaders from `bookout-labs/tools` main at `522ed70d3` accepted the package read at the drawing commit:
+
+```text
+index keys: base brief decisions drawing fixture glossary integration keep_or_drop lanes projection slices starting_state
+slices in dependency order: W2-A mail links, W2-C records, W2-D Studio, W2-B lease
+lane lane-mail-and-lease: 2 slices, 21 files
+lane lane-records: 1 slice, 26 files
+lane lane-studio-capture: 1 slice, 10 files
+lane file overlap: none, 57 distinct files
+integration projection_check: repository check
+fixture: DoctorCRE/doctorcre-engine#2140, .claude/skills/verify-engine/replay.py tracked at base, foreman-doctorcre-replay:1, 120 s, 13 events
+starting state: UTF-8 JSON object
+```
+
+Adding `schema/next.sql` to the Studio slice made `resolve_lanes` refuse the plan with "schema/next.sql is owned by both lane lane-records and lane lane-studio-capture", so the disjointness check is live. The adapter's own `fixture_events` parser accepted all 13 events, and every `$state` reference resolves in the starting state. `npx biome check docs/deal-capture-plan-linking/` exited 0 with no errors.
 
 ## Synthetic replay checkpoints
 
