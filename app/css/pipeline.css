@@ -525,7 +525,7 @@ button.client-portal-link:disabled { cursor: wait; }
   /* Relative, so the hidden fact labels stay inside the scrolling line instead of widening the page. */
   .workspace-facts { position: relative; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
   .workspace-facts > .workspace-client { flex: none; }
-  .workspace-facts .workspace-client dd { max-inline-size: 10rem; }
+  .workspace-facts .workspace-client dd { max-inline-size: 14rem; white-space: normal; }
   /* A signing date shares the facts line; a phase move or the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
