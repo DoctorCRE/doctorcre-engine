@@ -31,7 +31,20 @@ wave3-portfolio-backfill: 14 nodes, 16 connectors, 11 labels, 0 connector crossi
 
 The connector check was itself tested on a complete three-by-three graph, which cannot be drawn without crossings. It reported 9 crossings. Only `overview` and `wave3-portfolio-backfill` changed in this revision. The other two views were re-rendered for the check and kept as committed.
 
-FOREMAN-RESULTS
+Foreman's loaders from `bookout-labs/tools` main at `522ed70d3` accepted the package read at drawing commit `828e22197a2519f2566ca0ded1ff939139cf91b1`:
+
+```text
+index keys: base brief decisions drawing fixture glossary integration keep_or_drop lanes projection slices starting_state
+slices in dependency order: W3-A report, W3-B runner
+lane lane-portfolio-report: 1 slice, 2 files, waits for 0 upstream slices
+lane lane-portfolio-run: 1 slice, 16 files, waits for 1 upstream slice
+lane file overlap: none, 18 distinct files
+integration projection_check: repository check
+fixture: DoctorCRE/doctorcre-engine#2147, .claude/skills/verify-engine/replay.py tracked at base, foreman-doctorcre-replay:1, 120 s, 9 events, 9 observations
+starting state: UTF-8 JSON object, 17 fields
+```
+
+Adding `scripts/deal-data-hydration/reconcile.ts` to the report slice made `resolve_lanes` refuse the plan with "scripts/deal-data-hydration/reconcile.ts is owned by both lane lane-portfolio-report and lane lane-portfolio-run.", so the disjointness check is live. The pinned adapter's own `fixture_events` parsed all 9 events, its `resolve` and `route` accepted each one, and all 23 `$state` references name a field of the starting state. `npx biome check docs/deal-capture-plan-linking/` exited 0 with warnings only, as at the base. The only change after that commit is this results section.
 
 ## Synthetic replay checkpoints
 
