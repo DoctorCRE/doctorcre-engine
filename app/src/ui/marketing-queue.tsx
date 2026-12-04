@@ -64,8 +64,15 @@ function statusBadge(post: QueuePost, now: number): Badge {
       return { tone: "quiet", label: "Published" };
     case "failed":
       return { tone: "danger", label: post.reason ? `Failed: ${words(post.reason).toLowerCase()}` : "Failed" };
-    case "cancelled":
-      return { tone: "quiet", label: post.reason ? `Cancelled: ${post.reason}` : "Cancelled" };
+    case "cancelled": {
+      const reason =
+        post.reason === "approval_missing"
+          ? "not approved in time"
+          : post.reason === "handoff_missing"
+            ? "not handed to the scheduler"
+            : post.reason;
+      return { tone: "quiet", label: reason ? `Cancelled: ${reason}` : "Cancelled" };
+    }
   }
 }
 
@@ -154,13 +161,25 @@ function Detail({
       </p>
       <section className="marketing-preview" aria-label="Preview">
         {post.media.length > 0 && (
-          <ol className="marketing-slides" aria-label="Slides">
-            {post.media.map((media) => (
-              <li key={media.position}>
-                <span>Slide {media.position}</span>
-                <span className="marketing-muted">{media.filename}</span>
-              </li>
-            ))}
+          <ol className="marketing-slides" aria-label="Post media">
+            {post.media.map((media) => {
+              const url = `/api/engine/marketing/media/${encodeURIComponent(media.document_id)}`;
+              const slide = `Slide ${media.position}`;
+              const image = media.media_type.startsWith("image/");
+              return (
+                <li key={media.position}>
+                  {image ? <img src={url} alt={slide} /> : <iframe src={url} title={media.filename} />}
+                  <span>{slide}</span>
+                  {image ? (
+                    <span className="marketing-muted">{media.filename}</span>
+                  ) : (
+                    <a href={url} target="_blank" rel="noopener">
+                      Open {media.filename}
+                    </a>
+                  )}
+                </li>
+              );
+            })}
           </ol>
         )}
         {editing ? (

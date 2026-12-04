@@ -12,6 +12,12 @@ const id = (n: number) =>
 	`20970000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const week = "2025-03-03";
 const path = "/api/engine/marketing/queue";
+const mediaPath = (document: string) =>
+	`/api/engine/marketing/media/${document}`;
+const samplePng = Buffer.from(
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN1sAAAAASUVORK5CYII=",
+	"base64",
+);
 const bindings = {
 	DATABASE: { connectionString },
 	DATABASE_WRITER: { connectionString },
@@ -26,7 +32,7 @@ const metrics = [
 ];
 const caption = "Example Dental lease tip. ".repeat(7).trim();
 
-function partner(slug: string) {
+function partner(slug: string, env = bindings) {
 	const authenticated = new Hono<DatabaseEnv & WriterEnv>();
 	authenticated.use("*", async (c, next) => {
 		c.set("partner", { slug, display: "Example Partner" });
@@ -34,7 +40,7 @@ function partner(slug: string) {
 	});
 	authenticated.route("/", partnerApi);
 	return (path: string, request?: RequestInit) =>
-		authenticated.request(path, request, bindings);
+		authenticated.request(path, request, env);
 }
 
 const queueShape = z.strictObject({
@@ -82,7 +88,8 @@ before(async () => {
 			('${id(10)}', 'example-z'), ('${id(10)}', 'example-a');
 		insert into document (id, name, content_type, r2_key) values
 			('${id(11)}', 'example-1.jpg', 'image/jpeg', 'example-1.jpg'),
-			('${id(12)}', 'example-2.png', 'image/png', 'example-2.png');
+			('${id(12)}', 'example-2.png', 'image/png', '${id(12)}'),
+			('${id(13)}', 'example-unattached.png', 'image/png', '${id(13)}');
 
 		insert into post (id, social_account_id, platform, format, scheduled_at, status,
 			approval_reasons, rotation_override_note, external_publisher, design_template_id, idea_id)
@@ -285,6 +292,60 @@ test("a queue entry expands the latest text, checks, media, template and idea", 
 			},
 		],
 	});
+});
+
+test("only signed-in partners can stream stored post media", async () => {
+	const keys: string[] = [];
+	const env = {
+		...bindings,
+		POST_MEDIA: {
+			async get(key: string) {
+				keys.push(key);
+				return { body: new Blob([samplePng]).stream() };
+			},
+		},
+	};
+	assert.equal((await app.request(mediaPath(id(12)), {}, env)).status, 401);
+	assert.equal(
+		(await partner("example_nonpartner", env)(mediaPath(id(12)))).status,
+		404,
+	);
+	assert.equal(
+		(await partner("partner_a", env)(mediaPath(id(13)))).status,
+		404,
+	);
+	const response = await partner("partner_b", env)(mediaPath(id(12)));
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("Content-Type"), "image/png");
+	assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+	assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+	assert.deepEqual(Buffer.from(await response.arrayBuffer()), samplePng);
+	assert.deepEqual(keys, [id(12)]);
+});
+
+test("LinkedIn day 7 uses the current age of a post while a selected week is still open", async () => {
+	const {
+		rows: [dates],
+	} = await db.query<{ current_week: string; following_week: string }>(`
+		select monday::text as current_week, (monday + 7)::text as following_week
+		from (select date_trunc('week', now() at time zone 'America/Chicago')::date as monday) weeks
+	`);
+	assert.ok(dates);
+	await db.query(`
+		begin;
+		set local engine.job = 'intake';
+		insert into post (id, social_account_id, platform, format, scheduled_at, status, platform_post_id, published_at)
+		select id, '${id(5)}', 'linkedin', 'text', now() - age, 'published', id::text, now() - age
+		from (values ('${id(35)}'::uuid, interval '150 hours'), ('${id(36)}'::uuid, interval '169 hours')) p(id, age);
+		commit;
+	`);
+	for (const selected of [dates.current_week, dates.following_week]) {
+		const { linkedin_day_7 } = await queue("partner_a", selected);
+		assert.deepEqual(
+			linkedin_day_7.map((post) => post.post_id),
+			[id(36)],
+		);
+	}
 });
 
 test("LinkedIn day 7 includes both age boundaries and picks effective hand readings over Chrome", async () => {

@@ -188,7 +188,15 @@ test("the bridge retries scheduler errors and records cancellation, missing hand
 	for (const item of initial)
 		await db.query(
 			"insert into post_handoff (post_id, action, text_version, external_id) values ($1, 'submit', 1, $2)",
-			[item.id, item.handle],
+			[
+				item.id,
+				item === cancelled || item === stale
+					? JSON.stringify({
+							submissionId: `${item.handle}-submit`,
+							scheduleId: item.handle,
+						})
+					: item.handle,
+			],
 		);
 	await db.query(`
 		set engine.job = 'intake';
@@ -299,4 +307,80 @@ test("the bridge retries scheduler errors and records cancellation, missing hand
 			published_at: null,
 		},
 	]);
+});
+
+test("an accepted post survives a failed schedule lookup and can still be cancelled", async () => {
+	const item = await post("example-accepted");
+	const scheduledAt = new Date(item.time).toISOString();
+	const draft = {
+		accountId: "example-account",
+		content: {
+			platform: "linkedin",
+			text: "Inspect the lease.",
+			mediaUrls: [],
+		},
+		target: {},
+	};
+	const mutations: string[] = [];
+	let lookups = 0;
+	const fetcher: typeof fetch = async (input, init) => {
+		assert.ok(input instanceof URL);
+		switch (input.pathname) {
+			case "/v2/users/me/accounts":
+				return Response.json({
+					items: [{ id: draft.accountId, username: item.handle }],
+				});
+			case "/v2/posts":
+				assert.equal(init?.method, "POST");
+				mutations.push("submit");
+				return Response.json({ postSubmissionId: "example-submit" });
+			case "/v2/schedules":
+				lookups += 1;
+				if (lookups === 1) return new Response(null, { status: 503 });
+				return Response.json({
+					items: [{ id: "example-schedule", scheduledAt, draft }],
+				});
+			case "/v2/schedules/example-schedule":
+				assert.equal(init?.method, "DELETE");
+				mutations.push("cancel");
+				return new Response(null, { status: 204 });
+		}
+		throw new Error(`Unexpected Blotato request ${input.pathname}`);
+	};
+
+	const at = item.time - 120 * 60_000;
+	await runPublisher(bindings, new Date(at), fetcher);
+	await db.query(`
+		reset engine.job;
+		set engine.user_id = '${item.person}';
+		insert into post_text (post_id, version, body) values ('${item.id}', 2, 'Check the dates.');
+	`);
+	await runPublisher(bindings, new Date(at + 60_000), fetcher);
+	assert.equal(lookups, 1);
+	assert.deepEqual(mutations, ["submit"]);
+	const handoffs = () =>
+		db.query(
+			"select action, text_version, external_id from post_handoff where post_id = $1 order by action desc",
+			[item.id],
+		);
+	assert.deepEqual((await handoffs()).rows, [
+		{ action: "submit", text_version: 1, external_id: "example-submit" },
+	]);
+
+	await db.query(
+		"update post set status = 'cancelled', reason = 'Example cancellation' where id = $1",
+		[item.id],
+	);
+	await runPublisher(bindings, new Date(at + 120_000), fetcher);
+	assert.deepEqual(mutations, ["submit", "cancel"]);
+	assert.deepEqual(
+		(await handoffs()).rows.map(({ action, text_version }) => ({
+			action,
+			text_version,
+		})),
+		[
+			{ action: "submit", text_version: 1 },
+			{ action: "cancel", text_version: 1 },
+		],
+	);
 });

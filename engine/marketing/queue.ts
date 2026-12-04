@@ -5,6 +5,15 @@ import { isCalendarDate } from "../calendar-date.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { asText, DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
+import { isUuid } from "../uuid.ts";
+
+type QueueEnv = DatabaseEnv & {
+	Bindings: {
+		POST_MEDIA?: {
+			get(key: string): Promise<Pick<R2ObjectBody, "body"> | null>;
+		};
+	};
+};
 
 function isMonday(week: string | undefined): week is string {
 	return (
@@ -263,7 +272,7 @@ function readDetectorSummary(db: Transaction<DB>, endsAt: Expression<string>) {
 		.executeTakeFirstOrThrow();
 }
 
-export const partnerMarketingQueue = new Hono<DatabaseEnv>().get(
+export const partnerMarketingQueue = new Hono<QueueEnv>().get(
 	"/marketing/queue",
 	async (c) => {
 		const week = c.req.query("week");
@@ -287,7 +296,10 @@ export const partnerMarketingQueue = new Hono<DatabaseEnv>().get(
 				return {
 					week_start: week,
 					posts: await readPosts(db, startsAt, endsAt),
-					linkedin_day_7: await readLinkedInDay7(db, endsAt),
+					linkedin_day_7: await readLinkedInDay7(
+						db,
+						sql<string>`least(now(), ${endsAt})`,
+					),
 					detector_summary: await readDetectorSummary(db, endsAt),
 				};
 			},
@@ -295,3 +307,35 @@ export const partnerMarketingQueue = new Hono<DatabaseEnv>().get(
 		return queue ? c.json(queue) : c.json({ error: "unknown_owner" }, 400);
 	},
 );
+
+partnerMarketingQueue.get("/marketing/media/:documentId", async (c) => {
+	const id = c.req.param("documentId");
+	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+	const database = c.env.DATABASE;
+	if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
+	const document = await nextPartnerRead(
+		database.connectionString,
+		c.get("partner").slug,
+		(db) =>
+			db
+				.selectFrom("post_media as m")
+				.innerJoin("document as d", "d.id", "m.document_id")
+				.select(["d.r2_key", "m.content_type"])
+				.where("m.document_id", "=", id)
+				.where("d.r2_bucket", "=", "post_media")
+				.where(sql<boolean>`knowledge_partner() is not null`)
+				.executeTakeFirst(),
+	);
+	if (!document) return c.json({ error: "not_found" }, 404);
+	const bucket = c.env.POST_MEDIA;
+	if (!bucket) return c.json(DATABASE_UNAVAILABLE, 503);
+	const file = await bucket.get(document.r2_key);
+	if (!file) return c.json({ error: "not_found" }, 404);
+	return new Response(file.body, {
+		headers: {
+			"Content-Type": document.content_type,
+			"Cache-Control": "private, no-store",
+			"X-Content-Type-Options": "nosniff",
+		},
+	});
+});

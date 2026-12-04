@@ -108,35 +108,38 @@ async function lockPost(tx: Transaction<DB>, id: string) {
 }
 
 type BridgePost = NonNullable<Awaited<ReturnType<typeof lockPost>>>;
+type SubmittedPost = {
+	post_id: string;
+	text_version: number;
+	external_id: string;
+};
+type ScheduleTarget = { accountId: string; pageId?: string };
 
-async function submitPost(
+async function scheduleFor(
+	tx: Transaction<DB>,
 	send: ReturnType<typeof scheduler>,
 	post: BridgePost,
-	text: string,
-	mediaUrls: string[],
-	prior: z.infer<typeof handoffId> | undefined,
+	submitted: SubmittedPost,
+	target?: ScheduleTarget,
 ) {
-	const target = await send.target(post);
-	const draft = {
-		accountId: target.accountId,
-		content: { platform: post.platform, text, mediaUrls },
-		target: { targetType: post.platform, pageId: target.pageId },
-	};
-	if (prior) {
-		await send.request(`/schedules/${encodeURIComponent(prior.scheduleId)}`, {
-			method: "PATCH",
-			body: JSON.stringify({ patch: { draft } }),
-		});
-		return prior;
-	}
-	const scheduledTime = new Date(post.scheduled_at).toISOString();
-	const created = await parse(
-		await send.request("/posts", {
-			method: "POST",
-			body: JSON.stringify({ post: draft, scheduledTime }),
-		}),
-		submission,
+	const { submissionId, scheduleId: cached } = decodeHandoff(
+		submitted.external_id,
 	);
+	if (cached) return { submissionId, scheduleId: cached };
+
+	const { accountId, pageId } = target ?? (await send.target(post));
+	const { body, media_count } = await tx
+		.selectFrom("post_text")
+		.select("body")
+		.select(
+			sql<number>`(select count(*)::int from post_media where post_id = ${post.id})`.as(
+				"media_count",
+			),
+		)
+		.where("post_id", "=", post.id)
+		.where("version", "=", submitted.text_version)
+		.executeTakeFirstOrThrow();
+	const scheduledTime = Date.parse(post.scheduled_at);
 	const matched: string[] = [];
 	let cursor: string | null | undefined;
 	do {
@@ -147,16 +150,15 @@ async function submitPost(
 			scheduleList,
 		);
 		for (const entry of page.items) {
-			if (entry.id === created.postSubmissionId)
-				return { submissionId: created.postSubmissionId, scheduleId: entry.id };
+			if (entry.id === submissionId)
+				return { submissionId, scheduleId: entry.id };
 			if (
-				Date.parse(entry.scheduledAt) === Date.parse(scheduledTime) &&
-				entry.draft.accountId === draft.accountId &&
-				(entry.draft.target.pageId ?? undefined) === draft.target.pageId &&
-				entry.draft.content.platform === draft.content.platform &&
-				entry.draft.content.text === text &&
-				entry.draft.content.mediaUrls.length === mediaUrls.length &&
-				entry.draft.content.mediaUrls.every((url, i) => url === mediaUrls[i])
+				Date.parse(entry.scheduledAt) === scheduledTime &&
+				entry.draft.accountId === accountId &&
+				(entry.draft.target.pageId ?? undefined) === pageId &&
+				entry.draft.content.platform === post.platform &&
+				entry.draft.content.text === body &&
+				entry.draft.content.mediaUrls.length === media_count
 			)
 				matched.push(entry.id);
 		}
@@ -165,7 +167,7 @@ async function submitPost(
 	const [scheduleId] = matched;
 	if (matched.length !== 1 || !scheduleId)
 		throw new SchedulerError("blotato_schedule_unresolved");
-	return { submissionId: created.postSubmissionId, scheduleId };
+	return { submissionId, scheduleId };
 }
 
 function scheduler(apiKey: string, fetcher: typeof fetch) {
@@ -195,8 +197,9 @@ function scheduler(apiKey: string, fetcher: typeof fetch) {
 					if (pages.items.some((p) => p.id === post.platform_account_id))
 						owners.push(id);
 				}
-				if (owners.length === 1 && post.platform_account_id)
-					return { accountId: owners[0], pageId: post.platform_account_id };
+				const [accountId] = owners;
+				if (accountId && owners.length === 1 && post.platform_account_id)
+					return { accountId, pageId: post.platform_account_id };
 			} else {
 				const handle = post.handle.replace(/^@/, "").toLowerCase();
 				const matches = accounts.items.filter(
@@ -261,21 +264,16 @@ async function handoffMedia(
 function decodeHandoff(id: string) {
 	return id.startsWith("{")
 		? handoffId.parse(JSON.parse(id))
-		: { submissionId: id, scheduleId: id };
-}
-
-function encodeHandoff(id: z.infer<typeof handoffId>) {
-	return id.submissionId === id.scheduleId
-		? id.submissionId
-		: JSON.stringify(id);
+		: { submissionId: id, scheduleId: undefined };
 }
 
 async function closeHandoff(
 	tx: Transaction<DB>,
 	send: ReturnType<typeof scheduler>,
-	submitted: { post_id: string; text_version: number; external_id: string },
+	post: BridgePost,
+	submitted: SubmittedPost,
 ) {
-	const { scheduleId } = decodeHandoff(submitted.external_id);
+	const { scheduleId } = await scheduleFor(tx, send, post, submitted);
 	await send.request(`/schedules/${encodeURIComponent(scheduleId)}`, {
 		method: "DELETE",
 	});
@@ -387,7 +385,7 @@ async function bridgePost(
 				.where("text_version", "=", submitted.text_version)
 				.executeTakeFirst())
 		)
-			await closeHandoff(tx, send, submitted);
+			await closeHandoff(tx, send, post, submitted);
 		return;
 	}
 	const latest = await tx
@@ -407,18 +405,42 @@ async function bridgePost(
 			.set({ status: "cancelled", reason: "handoff_missing" })
 			.where("id", "=", id)
 			.execute();
-		if (submitted) await closeHandoff(tx, send, submitted);
+		if (submitted) await closeHandoff(tx, send, post, submitted);
 	} else if (latest) {
-		const media = await handoffMedia(tx, env, send, id, at);
-		const prior = submitted && decodeHandoff(submitted.external_id);
-		const result = await submitPost(send, post, latest.body, media, prior);
+		const target = await send.target(post);
+		const prior =
+			submitted && (await scheduleFor(tx, send, post, submitted, target));
+		const mediaUrls = await handoffMedia(tx, env, send, id, at);
+		const draft = {
+			accountId: target.accountId,
+			content: { platform: post.platform, text: latest.body, mediaUrls },
+			target: { targetType: post.platform, pageId: target.pageId },
+		};
+		let externalId: string;
+		if (prior) {
+			await send.request(`/schedules/${encodeURIComponent(prior.scheduleId)}`, {
+				method: "PATCH",
+				body: JSON.stringify({ patch: { draft } }),
+			});
+			externalId = JSON.stringify(prior);
+		} else {
+			const scheduledTime = new Date(scheduledAt).toISOString();
+			const accepted = await parse(
+				await send.request("/posts", {
+					method: "POST",
+					body: JSON.stringify({ post: draft, scheduledTime }),
+				}),
+				submission,
+			);
+			externalId = accepted.postSubmissionId;
+		}
 		await tx
 			.insertInto("post_handoff")
 			.values({
 				post_id: id,
 				action: "submit",
 				text_version: latest.version,
-				external_id: encodeHandoff(result),
+				external_id: externalId,
 			})
 			.execute();
 	}

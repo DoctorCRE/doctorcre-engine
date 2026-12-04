@@ -53,15 +53,28 @@ export const voiceRule = z.strictObject({
 	banned_patterns: z.array(z.string().min(1)),
 });
 
+export function stripLinkPlaceholders(
+	text: string,
+	placeholders: readonly string[],
+) {
+	if (!placeholders.length) return text;
+	const tokens = placeholders
+		.toSorted((a, b) => b.length - a.length)
+		.map(RegExp.escape);
+	return text.replace(new RegExp(tokens.join("|"), "g"), " ");
+}
+
 export function writingFindings(
 	blocks: z.infer<typeof copyBlock>[],
 	voice: z.infer<typeof voiceRule>[],
 	sources: ReadonlySet<string>,
+	placeholders: readonly string[],
 ) {
 	const findings = new Set<string>();
 	for (const [i, { text, citations }] of blocks.entries()) {
-		const links = postTextLinks(text);
-		const prose = links.reduce((body, link) => body.replaceAll(link, ""), text);
+		const copy = stripLinkPlaceholders(text, placeholders);
+		const links = postTextLinks(copy);
+		const prose = links.reduce((body, link) => body.replaceAll(link, ""), copy);
 		const label = i === 0 ? "Caption" : `Slide ${i}`;
 		for (const number of prose.matchAll(/\p{N}+(?:[,.]\p{N}+)*/gu)) {
 			if (

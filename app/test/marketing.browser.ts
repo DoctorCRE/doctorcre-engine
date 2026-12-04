@@ -9,6 +9,16 @@ const week = "2026-11-30";
 const now = new Date("2026-12-02T15:00:00Z");
 const metrics = ["clicks", "comments", "follows", "reactions", "shares", "views"];
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const previewPath = `/api/engine/marketing/media/${id(11)}`;
+const previewPng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN1sAAAAASUVORK5CYII=",
+  "base64",
+);
+const pdfPath = `/api/engine/marketing/media/${id(12)}`;
+const previewPdf = Buffer.from(
+  "JVBERi0xLjQKMSAwIG9iago8PCAvVHlwZSAvQ2F0YWxvZyAvUGFnZXMgMiAwIFIgPj4KZW5kb2JqCjIgMCBvYmoKPDwgL1R5cGUgL1BhZ2VzIC9LaWRzIFszIDAgUl0gL0NvdW50IDEgPj4KZW5kb2JqCjMgMCBvYmoKPDwgL1R5cGUgL1BhZ2UgL1BhcmVudCAyIDAgUiAvTWVkaWFCb3ggWzAgMCA3MiA3Ml0gPj4KZW5kb2JqCnhyZWYKMCA0CjAwMDAwMDAwMDAgNjU1MzUgZiAKMDAwMDAwMDAwOSAwMDAwMCBuIAowMDAwMDAwMDU4IDAwMDAwIG4gCjAwMDAwMDAxMTUgMDAwMDAgbiAKdHJhaWxlcgo8PCAvU2l6ZSA0IC9Sb290IDEgMCBSID4+CnN0YXJ0eHJlZgoxODQKJSVFT0YK",
+  "base64",
+);
 
 const check = (check_kind: string, result: string, score: number | null = null) => ({
   check_kind,
@@ -171,7 +181,7 @@ function freshEngine(): Engine {
         approval_mode: "explicit_required",
         approval_reasons: ["new_template"],
         template: { id: id(8), name: "Example card", format: "photo_set", is_approved: false },
-        media: [{ position: 1, document_id: id(11), media_type: "image/jpeg", filename: "example-slide-1.jpg" }],
+        media: [{ position: 1, document_id: id(11), media_type: "image/png", filename: "example-slide-1.png" }],
         idea: {
           id: id(10),
           angle: "Example Metro startup costs",
@@ -214,6 +224,8 @@ async function answer(engine: Engine, route: Route) {
   const request = route.request();
   const url = new URL(request.url());
   if (request.method() === "GET") {
+    if (url.pathname === previewPath) return route.fulfill({ contentType: "image/png", body: previewPng });
+    if (url.pathname === pdfPath) return route.fulfill({ contentType: "application/pdf", body: previewPdf });
     if (url.pathname === "/api/engine/marketing/syncs") return route.fulfill({ json: { syncs: engine.syncs } });
     if (url.pathname === "/api/engine/marketing/week") return route.fulfill({ json: brief });
     if (url.pathname === "/api/engine/marketing/queue") {
@@ -335,6 +347,13 @@ for (const layout of viewports) {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
     await detail(page).getByText("Needs approval: new template", { exact: true }).waitFor();
+    const preview = detail(page).getByRole("img", { name: "Slide 1", exact: true });
+    await preview.waitFor();
+    assert.equal(await preview.getAttribute("src"), previewPath);
+    await preview.evaluate((image) => {
+      if (!(image instanceof HTMLImageElement)) throw new Error("Expected an image");
+      return image.decode();
+    });
     await detail(page).getByText("Firewall: passed", { exact: true }).waitFor();
     await detail(page).getByText("AI writing: passed 20", { exact: true }).waitFor();
     await detail(page).getByText("Visual check: passed", { exact: true }).waitFor();
@@ -346,6 +365,45 @@ for (const layout of viewports) {
     assert.equal(engine.writes[0]?.body.text_version, 1);
     assert.match(String(engine.writes[0]?.body.idempotency_key), uuid);
     assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
+
+  test(`a document post embeds the PDF and links to it on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    engine.posts.push(
+      post(4, {
+        format: "document",
+        media: [{ position: 1, document_id: id(12), media_type: "application/pdf", filename: "example-slides.pdf" }],
+      }),
+    );
+    const page = await openMarketing(t, layout, engine);
+    const response = page.waitForResponse((response) => new URL(response.url()).pathname === pdfPath);
+    await queueRow(page, /Example post 4 for/).click();
+    assert.equal((await response).status(), 200);
+    const preview = detail(page).locator('iframe[title="example-slides.pdf"]');
+    await preview.waitFor();
+    assert.equal(await preview.getAttribute("src"), pdfPath);
+    const fallback = detail(page).getByRole("link", { name: "Open example-slides.pdf" });
+    await fallback.waitFor();
+    assert.equal(await fallback.getAttribute("href"), pdfPath);
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
+
+  test(`cancelled posts show readable reasons on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    const reasons = [
+      ["approval_missing", "not approved in time"],
+      ["handoff_missing", "not handed to the scheduler"],
+      ["Replace with next week's post.", "Replace with next week's post."],
+    ] as const;
+    engine.posts = reasons.map(([reason], index) => post(index + 1, { status: "cancelled", reason }));
+    const page = await openMarketing(t, layout, engine);
+    for (const [index, [, label]] of reasons.entries()) {
+      const row = queueRow(page, new RegExp(`Example post ${index + 1} for`));
+      await row.getByText(`Cancelled: ${label}`, { exact: true }).waitFor();
+      await row.click();
+      await detail(page).getByText(`Cancelled: ${label}`, { exact: true }).waitFor();
+    }
+    assert.equal(await page.getByText(/approval_missing|handoff_missing/).count(), 0);
   });
 
   test(`editing an approved explicit post needs approval again on ${layout.name}`, async (t) => {

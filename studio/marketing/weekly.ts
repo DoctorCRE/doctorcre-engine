@@ -11,6 +11,7 @@ import {
 	type Receipt,
 	receipt,
 	score,
+	stripLinkPlaceholders,
 	type voiceRule,
 	writingDetector,
 	writingFindings,
@@ -268,8 +269,14 @@ async function draftSlot(
 			}),
 		);
 		const blocks = [output.caption, ...output.slides];
+		const placeholders = output.links.map(({ placeholder }) => placeholder);
 		const media = await adapters.render(planned, output);
-		const lint = writingFindings(blocks, context.voice, knownSources);
+		const lint = writingFindings(
+			blocks,
+			context.voice,
+			knownSources,
+			placeholders,
+		);
 		const firewall = [
 			...linkFindings(blocks),
 			...mediaFindings(planned, media),
@@ -281,7 +288,9 @@ async function draftSlot(
 		const current = [...lint, ...firewall];
 		if (!current.length) {
 			const detector = await writingDetector(
-				blocks.map(({ text }) => text).join("\n"),
+				blocks
+					.map(({ text }) => stripLinkPlaceholders(text, placeholders))
+					.join("\n"),
 				attempt,
 				threshold,
 				adapters.detect,

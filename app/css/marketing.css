@@ -31,8 +31,10 @@
 .marketing-detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .marketing-detail-head h2 { margin: 0; }
 .marketing-preview { padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
-.marketing-slides { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.marketing-slides li { display: grid; gap: var(--space-1); min-inline-size: 120px; padding: var(--space-2); border-radius: var(--radius-1); background: var(--surface-2); font-size: var(--font-size-1); }
+.marketing-slides { display: grid; gap: var(--space-2); }
+.marketing-slides li { display: grid; gap: var(--space-1); min-inline-size: 0; padding: var(--space-2); border-radius: var(--radius-1); background: var(--surface-2); font-size: var(--font-size-1); }
+.marketing-slides img { display: block; max-inline-size: 100%; max-block-size: 65vh; object-fit: contain; }
+.marketing-slides iframe { display: block; inline-size: 100%; block-size: 65vh; border: 0; }
 .marketing-caption { white-space: pre-wrap; }
 .marketing-editor { display: grid; gap: var(--space-2); }
 .marketing :is(input, select, textarea) { min-block-size: 32px; max-inline-size: 100%; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }

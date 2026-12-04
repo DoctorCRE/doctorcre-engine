@@ -239,6 +239,7 @@ test("numbers need a supplied citation and approved voice rules apply to each co
 			],
 			voice,
 			new Set(["approved"]),
+			[],
 		),
 		[
 			"Caption: cite 1,200",
@@ -470,6 +471,101 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 			{ attempt, check_kind: "visual_critic", result: "passed" },
 		]),
 	);
+});
+
+test("a short caption with a declared numbered link passes writing checks and auto-schedules", async () => {
+	const caption =
+		"Read the renewal clause before you plan an office move. Check when notice is due and ask your landlord to put the new lease terms in writing for your review.";
+	const links = [
+		{
+			placeholder: "{{link1}}",
+			destination: "https://example.invalid/renewal",
+		},
+	];
+	const text = `${caption} {{link1}}`;
+	const fetcher: typeof fetch = async (url, request) => {
+		switch (new URL(String(url)).pathname) {
+			case "/intake/marketing-week":
+				return Response.json(brief);
+			case "/intake/marketing-spikes":
+				return Response.json({ spikes: [spike] });
+			case "/intake/posts": {
+				const submitted = body(request);
+				assert.equal(submitted.text, text);
+				assert.deepEqual(submitted.links, links);
+				assert.deepEqual(submitted.approval_reasons, []);
+				assert.deepEqual(submitted.quality_checks, [
+					{
+						check_kind: "writing_lint",
+						attempt: 1,
+						provider: "studio/lint",
+						result: "passed",
+						findings: [],
+					},
+					{
+						check_kind: "compliance_firewall",
+						attempt: 1,
+						provider: "studio/firewall",
+						result: "passed",
+						findings: [],
+					},
+					{
+						check_kind: "ai_writing_detector",
+						attempt: 1,
+						provider: "desklib/ai-text-detector-v1.01",
+						result: "not_scored_short",
+						score: null,
+						threshold: 0.5,
+						word_count: 30,
+						findings: [],
+					},
+				]);
+				return Response.json(
+					{ id: planned.id, status: "scheduled", approval_mode: "auto_window" },
+					{ status: 201 },
+				);
+			}
+		}
+		throw new Error(`Unexpected intake request ${url}`);
+	};
+	const unexpectedCheck = async () => {
+		throw new Error("A short text post needs no detector or visual checks");
+	};
+	const posts = await weeklyContent(
+		intakeClient(env, fetcher),
+		{
+			owner: "partner_a",
+			week: "2026-11-30",
+			slots: [
+				{
+					...planned,
+					platform: "facebook",
+					format: "text",
+					template: undefined,
+				},
+			],
+			knowledge: [],
+			voice: [],
+			threshold: 0.5,
+		},
+		{
+			signals: async () => [],
+			doc: async () => ({
+				...copy,
+				caption: { text, citations: [] },
+				slides: [],
+				links,
+			}),
+			render: async () => ({ files: [], slides: [] }),
+			detect: unexpectedCheck,
+			imageDetect: unexpectedCheck,
+			critic: unexpectedCheck,
+		},
+		instant,
+	);
+	assert.deepEqual(posts, [
+		{ id: planned.id, status: "scheduled", approval_mode: "auto_window" },
+	]);
 });
 
 test("LinkedIn reads a metric only from its own value field", () => {
