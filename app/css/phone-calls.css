@@ -3,14 +3,14 @@
 .phone-heading h1 { font-size: clamp(30px, 4vw, 46px); line-height: 1.1; letter-spacing: -.035em; margin: 8px 0 14px; }
 #phoneCalls p { line-height: 1.6; }
 .phone-grid { display: grid; grid-template-columns: 1fr 1.2fr; gap: 24px; align-items: start; }
-.phone-panel { border: 1px solid var(--hairline-strong); border-radius: 16px; padding: 28px; background: var(--surface-1); min-width: 0; }
+.phone-panel { border: 1px solid var(--hairline-strong); border-radius: var(--radius-3); padding: 28px; background: var(--surface-1); min-width: 0; }
 .phone-panel h2 { margin: 8px 0 20px; font-size: 24px; letter-spacing: -.02em; }
 #phoneCalls label { display: block; margin: 18px 0 10px; line-height: 1.5; }
 #phoneCalls .phone-consent { display: flex; gap: 10px; align-items: start; }
 .phone-consent input { margin-top: 5px; flex-shrink: 0; }
-#phoneCalls input:not([type=checkbox]), #phoneQuestions textarea { width: 100%; min-width: 0; background: var(--ground); color: var(--fg); border: 1px solid var(--hairline-strong); border-radius: 8px; padding: 12px; box-sizing: border-box; font: inherit; }
+#phoneCalls input:not([type=checkbox]), #phoneQuestions textarea { width: 100%; min-width: 0; background: var(--ground); color: var(--fg); border: 1px solid var(--hairline-strong); border-radius: var(--radius-2); padding: 12px; box-sizing: border-box; font: inherit; }
 #phoneCalls button, #phoneCalls a { min-height: var(--touch); }
-#phoneCalls button:not(.call-review *) { border: 1px solid var(--hairline-strong); border-radius: 8px; padding: 11px 16px; background: var(--surface-1); color: var(--fg); font: inherit; cursor: pointer; margin: 6px 4px 6px 0; }
+#phoneCalls button:not(.call-review *) { border: 1px solid var(--hairline-strong); border-radius: var(--radius-2); padding: 11px 16px; background: var(--surface-1); color: var(--fg); font: inherit; cursor: pointer; margin: 6px 4px 6px 0; }
 #phoneSave, #phoneCalls .phone-primary { background: var(--accent); color: var(--ground); }
 #phoneCalls button:disabled { opacity: .5; cursor: default; }
 #phoneCalls a { color: var(--accent); overflow-wrap: anywhere; display: inline-flex; align-items: center; }
@@ -18,7 +18,7 @@
 .phone-hint, .phone-empty, .phone-meta { color: var(--fg-muted); font-size: 14px; }
 .phone-row { border-top: 1px solid var(--hairline-strong); padding: 18px 0; overflow-wrap: anywhere; }
 .phone-row strong { display: block; margin-bottom: 6px; }
-.phone-badge { display: inline-block; border: 1px solid var(--hairline-strong); border-radius: 20px; padding: 4px 12px; font-size: 13px; margin: 12px 0; }
+.phone-badge { display: inline-block; border: 1px solid var(--hairline-strong); border-radius: var(--radius-round); padding: 4px 12px; font-size: 13px; margin: 12px 0; }
 #phoneReview summary { cursor: pointer; min-height: var(--touch); padding-block: var(--space-1); box-sizing: border-box; text-decoration: underline; text-underline-offset: 4px; }
 #phoneReview ul { padding-left: 20px; }
 #phoneReview li { margin: 12px 0; }

@@ -30,6 +30,7 @@ export const UI_ENTRIES = {
   'ui-tour-stop-drag': 'tour-stop-drag',
   'ui-broker-cheat-sheet': 'broker-cheat-sheet',
   'ui-phone-push': 'phone-push',
+  'ui-app-status': 'app-status',
   'ui-phone-call-recovery': 'phone-call-recovery',
   'ui-doc-link-settings': 'doc-link-settings',
   'ui-sign-ins': 'sign-ins',

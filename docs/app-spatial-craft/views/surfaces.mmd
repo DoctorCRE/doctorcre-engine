@@ -1,0 +1,22 @@
+flowchart LR
+	n1["Status painted as a colored edge"]
+	n2["Status named in a word or small mark"]
+	n3["One style written in several places"]
+	n4["One shared style"]
+	n5["Corner sizes typed by hand"]
+	n6["Three standard corner sizes"]
+	n7(["Same look in light and dark"])
+	n1 -->|Becomes| n2
+	n3 -->|Becomes| n4
+	n5 -->|Becomes| n6
+	n2 --> n7
+	n4 --> n7
+	n6 --> n7
+	class n1,n3,n5 gate
+	class n2,n4,n6 stage
+	class n7 terminal
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

@@ -22,6 +22,8 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 /** css/calendar.css uses `(width > 640px)`, the exact inverse, for the sheet beside the grid. */
 const PHONE_SHEET = window.matchMedia("(width <= 640px)");
+// A phone opens on the agenda list; the month stays one tap away in the view switcher.
+const openingView = () => (PHONE_SHEET.matches ? "list" : "month");
 
 /** One place holds what this page believes. */
 const view = {
@@ -907,7 +909,7 @@ function wire() {
   });
 
   window.addEventListener("popstate", () => {
-    view.state = parseCalendarState(location.search, view.today);
+    view.state = parseCalendarState(location.search, view.today, openingView());
     rememberListSearch();
     view.opener = null;
     showView();
@@ -995,7 +997,7 @@ async function boot() {
   const resolved = resolveDealroomBoot(globalThis.location || { hostname: "", search: "" });
   mountPrefs();
 
-  view.state = parseCalendarState(location.search, view.today);
+  view.state = parseCalendarState(location.search, view.today, openingView());
   rememberListSearch();
   if (view.state.view !== "list") history.replaceState({ calendar: true }, "", calendarHref(view.state));
   wire();

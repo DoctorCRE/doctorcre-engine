@@ -50,7 +50,7 @@
 	"hyperdrive": [
 		{
 			"binding": "CLIENT_PORTAL_DATABASE",
-			"id": "CLIENT_PORTAL_PRODUCTION_HYPERDRIVE_ID"
+			"id": "2e4bb53e464f445d87b113058be06eb9"
 		},
 		{ "binding": "DATABASE", "id": "371e07c33382489c9ffc401a05f2358e" },
 		{
@@ -115,7 +115,7 @@
 			"hyperdrive": [
 				{
 					"binding": "CLIENT_PORTAL_DATABASE",
-					"id": "CLIENT_PORTAL_STAGING_HYPERDRIVE_ID"
+					"id": "0a0b4385387b4e22965b701321e06f07"
 				},
 				{ "binding": "DATABASE", "id": "2631ca644cbd49ac8ba262b5fbcfc796" },
 				{

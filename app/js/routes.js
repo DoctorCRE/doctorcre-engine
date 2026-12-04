@@ -4,10 +4,8 @@ export const routeEntries = [
   ["/","workspace.html","/"],
   ["/a/:ref","action-link.html","/"],
   ["/calendar","calendar.html","/business"],
-  ["/calls","calls.html","/business"],
   ["/client-portal","client-website-moved.html","/business"],
   ["/clients","business.html","/clients"],
-  ["/deal-workflow","deal-workflow.html","/business"],
   ["/deals","pipeline.html","/deals"],
   ["/doc-chats","conversations.html","/conversations"],
   ["/doc/conversations/:conversation_id/turns/:msg_id","conversations.html","/conversations"],
@@ -36,6 +34,9 @@ export const routeContract = {
   "/business": "/",
   "/notifications": "/updates",
   "/conversations": "/doc-chats",
+  "/deal-workflow": "/knowledge?tab=playbook",
+  "/calls": "/deals",
+  "/calls.html": "/deals",
 },
   gatePaths: Object.fromEntries(routeEntries.map(([path, , gate]) => [path, gate])),
 };
@@ -63,15 +64,11 @@ export const navigationItems = [
   { label: "Updates", href: "/updates", secondary: true },
 ];
 
-export const toursDestination = { label: "Tours", href: "/tours" };
-
 export const switcherUtilityPages = [
   { label: "Inbox", href: "/inbox" },
   { label: "Review workflows", href: "/review-workflows" },
   { label: "Search", href: "/search" },
   { label: "Settings", href: "/settings" },
-  toursDestination,
-  { label: "Client portal", href: "/client-portal" },
 ];
 
 export const sectionForRoute = {
@@ -82,6 +79,7 @@ export const sectionForRoute = {
   "/a/:ref": "/leads",
   "/pipeline": "/deals",
   "/conversations": "/doc-chats",
+  "/deal-workflow": "/knowledge?tab=playbook",
   "/workspace": "/",
   "/business": "/",
   "/tours/day.html": "/tours",

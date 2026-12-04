@@ -32,7 +32,7 @@ async function openDeals(page: Page, origin: string, theme: string, view: "board
   await page.locator(`#kanban .kanban-card[data-id="${TILE.id}"]`).first().waitFor();
   assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
   if (view === "list") {
-    await page.locator("#listView").click();
+    await page.locator("#dealView").selectOption("list");
     await page.locator("#parkedToggle").click();
     await page.locator(`#kanban .deal-row[data-id="${PARKED.id}"]`).waitFor();
   }
@@ -70,11 +70,11 @@ async function plainPoint(card: Locator) {
 // around it is clear too, since touch adjustment moves a tap onto a nearby control.
 async function outsidePoint(page: Page) {
   const point = await page.evaluate(() => {
-    const steps = Array.from({ length: 47 }, (_, i) => i + 1);
+    const steps = Array.from({ length: 95 }, (_, i) => i + 1);
     const points = steps.flatMap((row) =>
-      steps.map((column) => ({ x: (innerWidth * column) / 48, y: (innerHeight * row) / 48 })),
+      steps.map((column) => ({ x: (innerWidth * column) / 96, y: (innerHeight * row) / 96 })),
     );
-    const reach = [-24, 0, 24];
+    const reach = [-16, 0, 16];
     const plain = (x: number, y: number) => {
       const hit = document.elementFromPoint(x, y);
       return (
@@ -256,7 +256,7 @@ test("a long-press on a phone opens the card menu without opening the deal or dr
         await assertInsideViewport(page, menu);
 
         // A tap outside closes the menu; a short tap on the card still opens the deal.
-        // The phone board scrolls with the page and is all cards, so the plain space is above it.
+        // The phone board scrolls with the page and is all cards, so the plain space is the open-count line above it.
         await page.evaluate(() => scrollTo(0, 0));
         const outside = await outsidePoint(page);
         await page.touchscreen.tap(outside.x, outside.y);

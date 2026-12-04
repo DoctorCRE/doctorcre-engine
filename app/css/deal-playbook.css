@@ -1,5 +1,6 @@
-body { overflow: hidden; padding-bottom: 0; }
-#dealPlaybook { height: 100dvh; overflow: hidden; }
+/* The playbook tab fills the space under the Knowledge tabs; its board and inspector scroll inside it. */
+.knowledge:has(> #dealPlaybook:not([hidden])) { display: flex; flex-direction: column; height: 100%; padding: 0; }
+#dealPlaybook { flex: 1; min-height: 0; overflow: hidden; }
 .playbook {
   display: grid;
   grid-template-rows: var(--space-7) var(--space-7) minmax(0, 1fr);
@@ -8,8 +9,18 @@ body { overflow: hidden; padding-bottom: 0; }
   background: var(--ground);
   font: var(--font-size-2)/1.4 var(--font-text);
 }
+.playbook[data-bar="tabs"] { grid-template-rows: minmax(0, 1fr); }
+#appMainSlot:has(> .knowledge > #dealPlaybook:not([hidden]) > .playbook[data-bar]) { padding-block-start: 0; }
 .playbook h1, .playbook h2, .playbook h3, .playbook h4 { margin: 0; }
-.playbook h1 { font-size: var(--font-size-3); white-space: nowrap; }
+/* The template's kind, search and owner choices in the Knowledge tab bar. */
+.playbook-bar { display: flex; flex: none; align-items: center; gap: var(--space-2); }
+body:has(#dealPlaybook[hidden]) .playbook-bar { display: none; }
+.playbook-bar .playbook-kinds { margin: 0; padding: 0; border: 0; }
+.playbook-bar :is(input, select) { min-height: 32px; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; font-size: var(--font-size-1); }
+.playbook-bar input { width: 10rem; }
+.playbook-bar .playbook-advisory { color: var(--status-warn-ink); }
+.playbook-bar label { position: relative; }
+@media (pointer: coarse) { .playbook-bar :is(input, select) { min-height: var(--touch); } }
 .playbook button, .playbook select, .playbook input, .playbook textarea {
   font: inherit;
   color: inherit;
@@ -40,7 +51,6 @@ body { overflow: hidden; padding-bottom: 0; }
 }
 .playbook-top { background: var(--surface-1); }
 .playbook-tools { gap: var(--space-2); }
-.playbook-top h1 { margin-right: auto; }
 .playbook-control, .playbook-kinds button, .playbook-advisory, .playbook button.playbook-primary {
   display: inline-flex;
   align-items: center;
@@ -81,7 +91,6 @@ body { overflow: hidden; padding-bottom: 0; }
   min-width: 0;
   border-radius: var(--radius-2);
   background: var(--surface-1);
-  border-top: 3px solid var(--lane-color);
 }
 .playbook-lane[data-phase=pending] { --lane-color: var(--phase-pending); }
 .playbook-lane[data-phase=research] { --lane-color: var(--phase-research); }
@@ -99,6 +108,7 @@ body { overflow: hidden; padding-bottom: 0; }
   justify-content: space-between;
   padding: var(--space-2) var(--space-2) var(--space-1);
 }
+.playbook-lane :is(h2, h3)::before { content: ""; display: inline-block; width: 8px; height: 8px; margin-inline-end: var(--space-2); border-radius: var(--radius-round); background: var(--lane-color); vertical-align: 1px; }
 .playbook-lane h2, .playbook-lane h3 { font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 .playbook-lane[aria-current=step] > header { background: var(--surface-3); }
 .playbook-lane .playbook-current { width: 100%; color: var(--fg); }
@@ -120,8 +130,13 @@ body { overflow: hidden; padding-bottom: 0; }
   padding: var(--space-1) var(--space-2);
   margin-block-end: var(--space-1);
 }
-.playbook-step[aria-current=step] { box-shadow: inset 2px 0 var(--fg-quiet); background: var(--surface-2); }
-.playbook-step[aria-pressed=true] { box-shadow: inset 2px 0 var(--hairline-strong); background: var(--surface-3); }
+/* On a computer each step is a full-width card in its lane, so the steps, not the lanes' empty ground, fill the screen (flows B5). */
+@media (min-width: 761px) {
+  .playbook-lane-steps { padding-inline: 2px; }
+  .playbook button.playbook-step { min-height: 52px; padding-block: var(--space-2); }
+}
+.playbook-step[aria-current=step] { background: var(--surface-2); }
+.playbook-step[aria-pressed=true] { background: var(--surface-3); }
 .playbook-step-copy { display: grid; min-width: 0; overflow-wrap: anywhere; line-height: 1.2; }
 .playbook-step-copy > span {
   display: -webkit-box;

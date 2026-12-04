@@ -4,6 +4,8 @@ Calendar answers when either partner's work and commitments happen. It shows dat
 
 ## What a partner sees and does
 
+A phone defaults to List and a computer to Month unless the address names a view. On a phone List keeps its controls on one row without a period or count; Month, Week and Day keep navigation, period, Today and the view switcher on one row.
+
 The Calendar toolbar deliberately retains the period count by item type in Month, Week and Day. Count a late step once when today is in the displayed period. Keep the count readable when the toolbar wraps and keep Updated beside Refresh. [Header design rule](../design-principles.md#2-header-height-one-bar-and-one-toolbar-row)
 
 The wide Month fits the complete grid on screen, with a per-day overflow count. Day separates timed meetings from all-day work and preserves real overlaps. Late steps remain on their due day and also appear by name today. Past meetings and tours are settled, not late. **Today** opens and focuses today's Day view without opening its sheet.

@@ -196,7 +196,10 @@ test('R8 page environment capture and freshness feedback stays visible in the st
  const {page,goto}=await open(t);
  for(const width of [1440,390]) {
   await page.setViewportSize({width,height:960});await goto('/deals?mode=fixture');await page.waitForFunction(()=>document.querySelector('#deploymentBadge').dataset.mode==='fixture');
-  assert.equal(await page.locator('#deploymentBadge').isVisible(),true);assert.equal(await page.locator('#syncStatus').isVisible(),true);
+  // A phone's top bar keeps refresh and leaves the environment and freshness labels to the computer.
+  const computer=width>760;
+  assert.equal(await page.locator('#deploymentBadge').isVisible(),computer);assert.equal(await page.locator('#syncStatus').isVisible(),computer);
+  assert.equal(await page.getByRole('button',{name:'Refresh',exact:true}).isVisible(),true);
   await page.evaluate(()=>{const n=document.querySelector('#captureStatus');n.hidden=false;n.textContent='Capture active';});assert.equal(await page.locator('#captureStatus').isVisible(),true);
   assert.match(await page.locator('.dealroom-heading').textContent(), /Updated /);
   await page.screenshot({animations:'disabled',path:new URL(`out/test-artifacts/w1b/environment-${width}.png`,root).pathname});

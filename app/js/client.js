@@ -381,17 +381,6 @@ export function phaseLabel(value) {
   return PHASE_LABEL[value] ?? value;
 }
 
-export const PHICON = {
-  'On Deck': '🔥',
-  Research: '🔍',
-  'Site selection': '📍',
-  Negotiation: '🤝',
-  Legal: '⚖️',
-  Diligence: '📋',
-  Closing: '🔑',
-  Closed: '✅',
-};
-
 export const ACTOR_LABEL = { joe: 'Joe', dell: 'Dell' };
 
 // Jobs are said plainly so nobody takes the assistant's or the copy's writing for a partner's own.

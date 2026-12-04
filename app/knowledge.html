@@ -9,14 +9,19 @@
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/app-shell.css">
   <link rel="stylesheet" href="/css/knowledge.css">
+  <link rel="stylesheet" href="/css/deal-playbook.css">
 </head>
 <body>
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <a class="skip" href="#main">Skip to knowledge</a>
   <main id="main" class="knowledge">
     <h1 data-layout-slot="title">Knowledge</h1>
-    <a class="btn btn-quiet" href="/deal-workflow">Deal workflow playbook</a>
-    <div id="knowledgeReview"></div>
+    <div class="page-views" role="tablist" aria-label="Knowledge views" data-layout-slot="tabs">
+      <button type="button" role="tab" id="knowledgeTabRevisions" aria-controls="knowledgeReview" aria-selected="true">Revisions</button>
+      <button type="button" role="tab" id="knowledgeTabPlaybook" aria-controls="dealPlaybook" aria-selected="false" tabindex="-1">Workflow playbook</button>
+    </div>
+    <div id="knowledgeReview" role="tabpanel" aria-labelledby="knowledgeTabRevisions"></div>
+    <div id="dealPlaybook" role="tabpanel" aria-labelledby="knowledgeTabPlaybook" hidden></div>
   </main>
 </body>
 </html>

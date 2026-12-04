@@ -259,7 +259,7 @@ function gatedResponse(gate, response) {
 
 function secure(response, path, portalOrigin = null) {
   const headers = new Headers(response.headers);
-  const capture = path === "/tours/day.html" || path === "/calls" || path === "/calls.html";
+  const capture = path === "/tours/day.html";
   const tourEditor = path === '/tours/route-editor.html';
   // This hash must match the inline script in workspace.html byte for byte.
   const scriptSource = path === '/workspace.html'
@@ -1158,8 +1158,6 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
       url.searchParams.delete('view');
       return gatedResponse(gate, new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'cache-control': 'no-store' } }));
     }
-    if (route === '/calls')
-      return gatedResponse(gate, await assetResponse(request, env, '/phone-capture-retired.html'));
     if (route === '/client-portal') {
       const deal = url.searchParams.get('deal');
       if (deal) {

@@ -112,7 +112,7 @@ for (const viewport of [
         await expect(browser.locator(surface.freshness)).toContainText(/unavailable/i);
         if (surface.name === "Leads") await expect(browser.locator("#leadSearch")).toBeHidden();
         // Switching to the list repaints the settled failed deal read.
-        if (surface.name === "Deals") await browser.locator("#listView").tap();
+        if (surface.name === "Deals") await browser.locator("#dealView").selectOption("List");
         await expect(browser.locator(surface.freshness)).toContainText(/unavailable/i);
         if (status === 503) await app.screenshot(`failed-freshness-${surface.name}-${viewport.width}`);
         await browser.unroute(`${origin}/api/**`);
@@ -128,7 +128,7 @@ for (const viewport of [
           await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
           await search.fill("");
         }
-        if (surface.name === "Deals") await browser.locator("#boardView").tap();
+        if (surface.name === "Deals") await browser.locator("#dealView").selectOption("Board");
         await expect(browser.locator(surface.freshness)).toContainText(/Updated/i);
       });
     }

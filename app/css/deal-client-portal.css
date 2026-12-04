@@ -25,3 +25,10 @@ deal-client-portal-access, deal-client-portal-sharing, deal-client-portal-messag
 deal-client-portal-website-parity { display: block; }
 deal-client-portal-website-parity img { max-width: 100%; height: auto; }
 deal-client-portal-website-parity .btn { justify-self: start; }
+/* Phone: the tab names the client's website, so the heading is for screen readers and the preview starts near the top (flows B3). */
+@media (max-width: 650px) {
+  .deal-client-portal { gap: var(--space-2); margin-block-start: 0; }
+  .deal-client-portal-line { padding-inline-end: calc(var(--touch) + var(--space-2)); }
+  .deal-client-portal-line > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .deal-client-portal-line > [data-copy-client-link] { min-width: 0; }
+}

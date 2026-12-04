@@ -336,9 +336,9 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
           await empty.waitFor();
           assert.equal(await today.count(), 0);
           const direct = await addDealPosition();
-          await page.getByRole("button", { name: "List", exact: true }).click();
+          await page.locator("#dealView").selectOption("List");
           await list.locator(".deal-row").first().waitFor();
-          await page.getByRole("button", { name: new RegExp(`^${view} deals$`, "i") }).click();
+          await page.locator("#dealView").selectOption(`${view[0]?.toUpperCase()}${view.slice(1)} deals`);
           await empty.waitFor();
           positions.push({ view, direct, fromList: await addDealPosition() });
         }
@@ -569,7 +569,7 @@ test("Deals List saves and restores named views per partner", async (t) => {
       await views.click();
       await dialog.getByText("No saved views", { exact: true }).waitFor();
       await dialog.getByRole("button", { name: "Close views" }).click();
-      await toolbar.getByRole("button", { name: "Board", exact: true }).click();
+      await page.locator("#dealView").selectOption("Board");
       assert.equal(await views.isVisible(), false);
     });
   }

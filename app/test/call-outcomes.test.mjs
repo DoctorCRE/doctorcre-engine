@@ -157,7 +157,10 @@ test('the deal call review keeps a successful call when another deal returns an 
       await window.guide.refresh();
     });
     const review = page.getByRole('region', { name: 'Review recorded calls' });
-    await review.getByRole('alert').filter({ hasText: 'Could not load all of the call review' }).waitFor();
+    const refusal = review.getByRole('alert').filter({ hasText: 'Could not load all of the call review' });
+    await refusal.waitFor();
+    // Alerts and quotes take the shared notice treatment (flows A1-6).
+    assert.equal(await refusal.getAttribute('class'), 'notice');
     assert.equal(await review.getByRole('heading', { name: 'Example valid deal · 2026-10-26' }).count(), 1);
     assert.equal(await review.getByText('2026-10-25', { exact: true }).count(), 0);
     assert.equal(await review.getByRole('button', { name: 'Accept', exact: true }).isEnabled(), false);
@@ -186,9 +189,11 @@ test('the call guide orders deals, preserves the outstanding item and acknowledg
     const guide = page.getByRole('region', { name: 'Review this call' });
     await guide.getByRole('heading', { name: 'Demo Bayside relocation' }).waitFor();
     await guide.getByText('Prospecting', { exact: true }).waitFor();
+    assert.equal(await guide.getByLabel('What was said').getAttribute('class'), 'notice');
     assert.equal(await guide.getByRole('button', { name: 'Complete call review' }).isEnabled(), false);
     await guide.getByRole('button', { name: 'Undo', exact: true }).click();
     await guide.getByRole('alert').filter({ hasText: 'Deal changed' }).waitFor();
+    assert.equal(await guide.getByRole('alert').filter({ hasText: 'Deal changed' }).getAttribute('class'), 'notice');
     assert.equal(await guide.getByText(/Item 1 of 3$/).count(), 1);
     await guide.getByRole('button', { name: 'Reviewed', exact: true }).click();
     await guide.getByText('Needs your decision', { exact: true }).waitFor();

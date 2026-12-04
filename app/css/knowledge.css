@@ -20,16 +20,16 @@
 .knowledge :is(input,select,textarea),.workflow-card :is(input,select,textarea) {
   background: var(--surface-1);
   border: 1px solid var(--hairline);
-  border-radius: 4px;
+  border-radius: var(--radius-1);
   padding-inline: 8px;
 }
 .knowledge :is(button,a),.workflow-card :is(button,a),.loan-programs summary { overflow-wrap: anywhere; }
 .knowledge-list { padding: 0; list-style: none; }
 .knowledge-list li { border-block-end: 1px solid var(--hairline); }
+/* A revision is one hairline row: name, kind, status and last checked (flows B5). */
 .knowledge-list button {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
   gap: 4px 12px;
   align-items: center;
   inline-size: 100%;
@@ -47,6 +47,15 @@
   margin-block: 8px 16px;
 }
 .knowledge-form label { display: grid; gap: 4px; min-inline-size: 0; }
+.knowledge-list button > span { color: var(--fg-muted); font-size: var(--font-size-1); }
+@media (max-width: 760px) {
+  .knowledge-list button { grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 8px; }
+  .knowledge-list button > strong { grid-column: 1 / -1; }
+}
+/* The disclosed filters share one toolbar row, which scrolls sideways when it must. */
+.knowledge-filters { display: flex; flex-wrap: nowrap; align-items: end; gap: 8px; margin-block: 8px; overflow-x: auto; scrollbar-width: thin; }
+.knowledge-filters label { display: grid; flex: 0 0 9rem; gap: 2px; font-size: var(--font-size-1); }
+.knowledge-filters .knowledge-actions { display: flex; flex: none; gap: 8px; }
 .knowledge-form .knowledge-actions,.knowledge-form .wide { grid-column: 1 / -1; }
 .knowledge-detail,.workflow-card { overflow-wrap: anywhere; }
 .knowledge-detail { max-inline-size: 720px; }
@@ -60,7 +69,7 @@
   color: var(--fg);
   background: var(--ground);
   border: 1px solid var(--hairline);
-  border-radius: 8px;
+  border-radius: var(--radius-2);
 }
 .workflow-card::backdrop { background: rgb(0 0 0 / 50%); }
 .workflow-card header { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
