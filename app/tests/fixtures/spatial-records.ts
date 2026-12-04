@@ -503,6 +503,151 @@ export const populatedTours: Json = {
   past_tours: [],
 };
 
+/**
+ * A deal well into Legal with every Overview section full, shaped like a real working deal (owner, 2026-12-04):
+ * 32 to-dos across the phases, committed, proposed and late dates, an overdue step, a call follow-up and suggestions.
+ */
+export const fullDealId = uuid(9801);
+const todoStates: [phase: string, statuses: string[]][] = [
+  ["pending", ["complete", "complete", "complete", "complete"]],
+  ["research", ["complete", "complete", "skipped", "complete"]],
+  ["site_selection", ["complete", "complete", "complete", "skipped", "complete", "complete"]],
+  ["negotiation", ["complete", "complete", "skipped", "complete", "complete", "not_recorded"]],
+  ["legal", ["complete", "complete", "overdue", "not_recorded", "not_recorded", "not_recorded"]],
+  ["due_diligence", []],
+  ["closing", ["upcoming", "upcoming", "upcoming", "upcoming"]],
+  ["closed", ["upcoming", "upcoming"]],
+];
+const todoLabels = [
+  "Example engagement agreement",
+  "Example space needs worksheet",
+  "Example market survey sent",
+  "Example tour recap to the client",
+  "Example letter of intent version",
+  "Example landlord counter reviewed",
+];
+const fullChecklist: Json = {
+  schema_version: "deal-checklist.v1",
+  template_state: "current",
+  due_items: [],
+  phases: todoStates.map(([phase, statuses]) => ({
+    id: phase,
+    items: statuses.map((status, index) => ({
+      id: `${phase}_todo_${index}`,
+      label: `${todoLabels[index % todoLabels.length]} ${index + 1}`,
+      status,
+      due_on: status === "overdue" ? day(-3) : null,
+    })),
+  })),
+};
+const fullStep = (index: number, description: string, due_on: string, extra: Json = {}) => ({
+  id: uuid(9810 + index),
+  owner: index % 2 ? "dell" : "joe",
+  description,
+  due_on,
+  status: "open",
+  change_id: 2,
+  set_by: index % 2 ? "Dell" : "Joe",
+  set_at: `${day(-6)}T15:00:00Z`,
+  hold_until: null,
+  ...(typeof extra === "object" && extra !== null ? extra : {}),
+});
+export const fullDealRoom: Json = {
+  id: fullDealId,
+  deal_id: fullDealId,
+  name: "Demo Lakeside Orthodontics Relocation",
+  phase: "legal",
+  owner: "joe",
+  client_id: uuid(9802),
+  client_name: "Demo Lakeside Orthodontics",
+  version: 3,
+  base_version: 3,
+  seen: 12,
+  kind: "lease",
+  type: "relocation",
+  reason: "relocation",
+  operating_state: "active",
+  workspace_kind: "team",
+  next_deal_saves: true,
+  market: "Example market",
+  outcome: null,
+  closed_on: null,
+  invoiced_on: null,
+  properties: [{ id: uuid(9803), name: "Demo Harbor Plaza", address: "300 Example Harbor Way" }],
+  participants: [
+    { role: "client_contact", name: "Dr. Demo Contact", party_id: uuid(9804) },
+    { role: "landlord_rep", name: "Demo Landlord Broker", party_id: uuid(9805) },
+    { role: "attorney", name: "Demo Law Office", party_id: uuid(9806) },
+  ],
+  next_actions: [
+    fullStep(0, "Send the redlined lease back to the landlord's attorney with the client's comments", day(-2)),
+    fullStep(1, "Call the landlord about the tenant improvement allowance schedule", day(1), { set_from: "call" }),
+    fullStep(2, "Confirm the client's space need and parking count", day(4)),
+    fullStep(3, "Share the signed letter of intent", day(-9), { status: "done", done_on: day(-8) }),
+  ],
+  workflow_suggestions: [
+    {
+      proposal_id: uuid(9820),
+      what: "Order the example estoppel certificate",
+      owner: "joe",
+      due_on: day(6),
+      evidence: "The Legal playbook lists it once the lease draft is out.",
+    },
+  ],
+  email_follow_ups: [
+    {
+      proposal_id: uuid(9821),
+      kind: "next_step",
+      what: "Send the demo floor plan to the client",
+      owner: "dell",
+      due_on: day(3),
+      email: {
+        activity_id: uuid(9822),
+        subject: "Demo floor plan revision",
+        sender_name: "Demo Landlord Broker",
+        happened_at: `${day(-1)}T14:00:00Z`,
+        summary: "The landlord shared a revised demo floor plan for review.",
+      },
+    },
+  ],
+  critical_dates: [
+    { id: uuid(9830), kind: "loi_expiry", due_on: day(-2), status: "open", note: "Example LOI clause 4" },
+    { id: uuid(9831), kind: "due_diligence", due_on: day(9), status: "open" },
+    {
+      id: uuid(9832),
+      kind: "rent_start",
+      due_on: "2027-03-01",
+      status: "proposed",
+      note: "Read from the example lease",
+    },
+    { id: uuid(9833), kind: "lease_end", due_on: "2034-02-28", status: "open", source: "Example lease, page 3" },
+  ],
+  correspondence: [],
+  events: [],
+  documents: [],
+  thread: Array.from({ length: 14 }, (_, index) => ({
+    id: uuid(9840 + index),
+    kind: "note",
+    text: `Example update ${index + 1}`,
+    actor: index % 2 ? "dell" : "joe",
+    created_at: `${day(-index)}T16:00:00Z`,
+  })),
+  checklist: fullChecklist,
+  invoice: { trigger: "lease_signed", triggered_on: null, payments: [] },
+  attention: { reason: "A next step is late.", since: day(-2) },
+  plan: {
+    phases: [{ phase: "legal", from_on: day(-12), to_on: null, expected_from_on: null, expected_to_on: day(14) }],
+    rows: [],
+    arrows: [],
+    expected_signing_on: day(20),
+    stale: null,
+    own_dates: {},
+    base_version: 3,
+  },
+  client_portal_url: null,
+  items: [],
+};
+
 /** Twenty-four national accounts, the representative population for flows B7 (owner, F30). */
 export const withManyAccounts = (board: Json & { accounts: Json[] }): Json => ({
   ...board,

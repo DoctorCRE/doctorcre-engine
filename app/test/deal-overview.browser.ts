@@ -619,10 +619,12 @@ for (const [width, height] of laptops) {
       "the dates are the Overview tab's first content",
     );
     assert.ok((await box(row)).y < (await box(page.locator(".deal-opening-snapshot"))).y, "dates come first");
-    const rowBox = await box(row);
+    const [rowBox, freshness] = [await box(row), await box(overview.locator(".deal-freshness"))];
     assert.ok(
-      (await box(overview.locator(".deal-freshness"))).y >= rowBox.y + rowBox.height,
-      "freshness sits inside Overview under the row",
+      freshness.x >= rowBox.x + rowBox.width - 1 &&
+        freshness.y < rowBox.y + rowBox.height &&
+        rowBox.y < freshness.y + freshness.height,
+      "the update time ends the dates row instead of taking a row of its own",
     );
 
     await row.getByRole("button", { name: "Lease expiration" }).click();
@@ -1174,7 +1176,9 @@ for (const [width, height] of [
         const required = "#appTopbar, .workspace-header, .timeline-filters, .timeline-tools";
         const beyondInline = (rect: DOMRect) => rect.left < -1 || rect.right > innerWidth + 1;
         const chartPane = (node: Element) =>
-          node.closest(".timeline-scroll, .deal-plan-list, .deal-plan-mobile .timeline-filters");
+          node.closest(
+            ".timeline-scroll, .deal-plan-list, .deal-plan-mobile .timeline-filters, #workspaceTabs, .workspace-facts",
+          );
         const clipAncestor = (node: Element, rect: DOMRect) => {
           for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
             const style = getComputedStyle(ancestor);
@@ -1579,15 +1583,19 @@ for (const [width, height] of [
   });
 }
 
-test("narrow Overview uses only one scrollbar", async (t) => {
+test("narrow Overview is one screen whose panes scroll without a bar", async (t) => {
   const { page } = await openDeal(t, 1000, 700, [], fourDates(), { ...sideFacts, checklist: longChecklist });
   const scroller = page.locator("#appMainSlot");
-  await scroller.evaluate((n) => {
-    n.scrollTop = 100;
-  });
   await page.screenshot({ path: `${shots}/polish-1000x700.png` });
-  assert.equal(await scroller.evaluate((n) => getComputedStyle(n).scrollbarWidth), "none", "native bar is hidden");
-  assert.equal(await page.locator(".scroll-thumb").count(), 1, "the custom thumb is visible");
+  assert.equal(await scroller.evaluate((n) => n.scrollHeight <= n.clientHeight), true, "the page does not scroll");
+  const panes = page.locator(".deal-overview-grid > *");
+  assert.deepEqual(
+    await panes.evaluateAll((all) => all.map((n) => getComputedStyle(n).scrollbarWidth)),
+    ["none", "none", "none"],
+    "no pane shows a native bar",
+  );
+  const steps = panes.first();
+  assert.equal(await steps.evaluate((n) => n.scrollHeight > n.clientHeight), true, "the work pane scrolls itself");
 });
 
 test("on a phone Overview is one column in the design's order with 16px text", async (t) => {

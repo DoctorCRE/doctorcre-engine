@@ -58,14 +58,17 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
             .evaluateAll((tabs) =>
               tabs.map((tab) => tab.getBoundingClientRect()).map(({ top, height }) => [Math.round(top), height]),
             );
-          assert.equal(new Set(boxes.map(([top]) => top)).size, 2, "the tabs wrap onto a second row");
+          // On a phone the tabs keep one line and scroll sideways (docs/screens/deals.md).
+          assert.equal(new Set(boxes.map(([top]) => top)).size, 1, "the tabs keep one row");
           assert.equal(new Set(boxes.map(([, height]) => height)).size, 1, "every tab name reads on one line");
-        }
-        assert.equal(
-          await strip.evaluate((strip) => strip.scrollWidth <= strip.clientWidth),
-          true,
-          "the tab strip needs no horizontal scroll",
-        );
+          assert.equal(await strip.evaluate((strip) => getComputedStyle(strip).overflowX), "auto", "the tabs scroll");
+          await strip.getByRole("tab", { name: "Client website" }).scrollIntoViewIfNeeded();
+        } else
+          assert.equal(
+            await strip.evaluate((strip) => strip.scrollWidth <= strip.clientWidth),
+            true,
+            "the tab strip needs no horizontal scroll",
+          );
         const outside = await strip.evaluate((strip) => {
           const bounds = strip.getBoundingClientRect();
           return [...strip.querySelectorAll('[role="tab"]')]
@@ -75,8 +78,11 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
             })
             .map((tab) => tab.textContent);
         });
+        if (phone) {
+          assert.equal(outside.includes("Client website"), false, "the last tab scrolls into view whole");
+          return;
+        }
         assert.deepEqual(outside, [], "every tab shows whole");
-        if (phone) return;
 
         const [tabs, facts] = await Promise.all([
           strip.boundingBox(),
@@ -107,8 +113,10 @@ test("a scrolled deal page shows nothing above its pinned header", async (t) => 
     await t.test(`${width}`, async (t) => {
       const page = await browser.newPage({ viewport: { width, height } });
       t.after(() => page.close());
-      await page.goto(`${server.origin}/deals?mode=fixture&deal=d14`);
+      // Overview never scrolls on a computer; Activity's long history does.
+      await page.goto(`${server.origin}/deals?mode=fixture&deal=d14&tab=activity`);
       await page.locator("#panelTitle").filter({ hasText: "Demo Surgical Practice" }).waitFor();
+      await page.locator("#workspace-activity:not([hidden])").waitFor();
       const probe = await page.locator(".deal-detail > .workspace-header").evaluate((header) => {
         const scroller = header.closest<HTMLElement>(".app-layout-main");
         if (!scroller) return { scrolled: false, underHeader: false };

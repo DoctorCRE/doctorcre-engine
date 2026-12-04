@@ -21,35 +21,117 @@
 .deal-tour-stop { border-block-start: var(--hairline-width) solid var(--hairline); padding-block-start: var(--space-2); overflow-wrap: anywhere; }
 .deal-tour-stop h3 { margin: 0 0 var(--space-1); font-size: var(--font-size-2); }
 .deal-tour-stop a { display: inline-flex; align-items: center; min-height: var(--touch); }
-@media (min-width: 1100px) {
-  .deal-overview-grid { grid-template-columns: minmax(0, 1.15fr) minmax(16rem, 0.8fr) minmax(20rem, 1fr); }
-  .deal-overview-primary { grid-column: 1; grid-row: 1; }
-  .deal-overview-details { grid-column: 2; grid-row: 1; }
-  .deal-overview-side { grid-column: 3; grid-row: 1; }
-}
 .deal-empty-tab { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 [data-empty-tabs]:empty { display: none; }
+/* A field's edge holds 3:1 against its pane in every theme; the shell's hairline would not. */
+:root #recordPanel .deal-overview-grid :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { border-color: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)); }
+/* The note and update boxes start one line tall and grow with what is typed. */
+.deal-overview-grid textarea:is(#overviewNote, #dealUpdate) { min-height: var(--touch); max-height: 12lh; field-sizing: content; resize: none; }
 .deal-overview-slot:empty, .deal-overview-details > div:empty, .deal-overview-details :is(.deal-alert, .deal-snapshot-facts):empty { display: none; }
-/* On a computer Overview is one screen: the three columns take the height left and scroll inside. */
-@media (min-width: 1100px) {
+/*
+ * Computer: Overview is one flush surface that fills the screen under the deal header, and the page never scrolls
+ * (owner, 2026-12-04). The dates band, the phase path and the work panes meet at hairline seams; each pane scrolls itself.
+ * A touch screen narrower than a laptop scrolls like a phone.
+ */
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
   .app-layout-main:has(#workspace-overview:not([hidden]) > .deal-overview-grid) > #recordPanel { display: flex; flex-direction: column; height: 100%; }
-  #recordPanel:has(#workspace-overview:not([hidden]) > .deal-overview-grid) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  #panelBody > #workspace-overview:not([hidden]):has(> .deal-overview-grid) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-  /* Only the columns give up height; the dates row, as a sideways scroller, would otherwise shrink to nothing. */
-  #workspace-overview > :not(.deal-overview-grid) { flex-shrink: 0; }
-  #workspace-overview > :is([data-detail-read="add-critical-date"], [role="status"]:empty, .deal-parked-line:empty) { margin-block: 0; }
-  #workspace-overview .critical-dates { margin-block-end: var(--space-2); }
+  #recordPanel:has(#workspace-overview:not([hidden]) > .deal-overview-grid) > #panelBody { display: flex; flex-direction: column; flex: 1; min-height: 0; padding-block-end: 0; }
+  #panelBody > #workspace-overview:not([hidden]):has(> .deal-overview-grid) {
+    display: grid;
+    flex: 1;
+    grid-template: repeat(6, auto) minmax(0, 1fr) / minmax(0, 1fr) auto;
+    min-height: 0;
+    margin: 0;
+    border: var(--hairline-width) solid var(--hairline);
+    border-radius: var(--panel-radius);
+    background: var(--surface-1);
+    overflow: clip;
+  }
+  #panelBody > #workspace-overview:has(> .deal-overview-grid) > * { grid-column: 1 / -1; min-width: 0; margin-block: 0; }
+  /* The dates band ends with the update time, so no row holds the time alone (flows B3). */
+  #panelBody > #workspace-overview:has(> .deal-overview-grid) > .critical-dates { grid-area: 1 / 1; }
+  #panelBody > #workspace-overview:has(> .deal-overview-grid) > .deal-freshness { grid-area: 1 / 2; align-self: stretch; padding-inline: var(--space-2); border-inline-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-overview:has(> .deal-overview-grid) > :is(.critical-dates, .deal-freshness, .deal-parked-line:not(:empty), [data-detail-read="path"]) { border-block-end: var(--hairline-width) solid var(--hairline); }
+  #workspace-overview:has(> .deal-overview-grid) > .deal-parked-line:not(:empty) { padding: var(--space-2) var(--space-3); border-radius: 0; }
+  #workspace-overview:has(> .deal-overview-grid) > [data-detail-read="path"] { padding: var(--space-2) var(--space-3); }
   #workspace-overview .deal-path { margin-block-end: 0; }
-  #workspace-overview > .deal-overview-grid { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); margin-block: 0 var(--space-3); }
-  /* The update time ends the critical dates row instead of taking a row of its own (flows B3). */
-  #panelBody > #workspace-overview:not([hidden]):has(> .deal-overview-grid):has(> .critical-dates > .critical-dates-empty) { display: grid; grid-template: repeat(6, auto) minmax(0, 1fr) / minmax(0, 1fr) auto; column-gap: var(--space-3); }
-  #workspace-overview:has(> .deal-overview-grid) > * { grid-column: 1 / -1; }
-  #workspace-overview:has(> .deal-overview-grid):has(> .critical-dates > .critical-dates-empty) > .critical-dates { grid-area: 1 / 1; }
-  #workspace-overview:has(> .deal-overview-grid):has(> .critical-dates > .critical-dates-empty) > .deal-freshness { grid-area: 1 / 2; align-self: center; }
-  #workspace-overview > .deal-overview-grid { grid-row: 7; }
-  /* Each column is the containing block for its own sr-only labels so scrolled content never expands #appMainSlot. */
-  .deal-overview-grid > * { position: relative; max-height: 100%; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  /* Dates are segments of the band, not cards on it. */
+  #workspace-overview:has(> .deal-overview-grid) > .critical-dates { gap: 0; }
+  #workspace-overview:has(> .deal-overview-grid) :is(.critical-date, .critical-date-add) { min-height: 52px; border-radius: 0; border-inline-end: var(--hairline-width) solid var(--hairline); background: transparent; }
+  #workspace-overview:has(> .deal-overview-grid) .critical-dates-empty { min-height: var(--touch); padding-inline: var(--space-3); }
+  /* Phases are segments of the path; only the current phase is tinted. */
+  #workspace-overview .deal-path-tile:not([data-place="current"]) { background: transparent; }
+  #workspace-overview > .deal-overview-grid {
+    grid-row: 7;
+    grid-template: minmax(0, 1fr) / minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr);
+    gap: var(--hairline-width);
+    align-items: stretch;
+    background: var(--hairline);
+  }
+  .deal-overview-primary { grid-area: 1 / 1; }
+  .deal-overview-details { grid-area: 1 / 2; }
+  .deal-overview-side { grid-area: 1 / 3; }
+  /* Each pane scrolls its own content and is the containing block for its sr-only labels, so it never grows #appMainSlot. */
+  .deal-overview-grid > * {
+    container-type: scroll-state;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    padding-block-end: var(--space-2);
+    background: var(--surface-1);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
   .deal-overview-grid > *::-webkit-scrollbar { display: none; }
+  .deal-overview-grid > * > * { flex: none; }
+  .deal-overview-grid > * > :empty { display: none; }
+  /* Sections inside a pane are flat and meet at seams, so no card sits inside the pane. */
+  .deal-overview-grid > * > * + * { border-block-start: var(--hairline-width) solid var(--hairline); }
+  .deal-overview-grid :is(.deal-next-steps, .deal-latest, .deal-side-tile, .deal-overview-note) { margin: 0; border-radius: 0; background: transparent; }
+  /* Every section shares one inset with the dates and the path. */
+  .deal-overview-grid > * > *, .deal-overview-grid .deal-opening-snapshot > :not(.deal-next-steps),
+  .deal-overview-grid :is(.deal-latest, .deal-side-tile, .deal-overview-note),
+  .deal-overview-grid .deal-next-steps :is(> h2, > .deal-step-editor, .deal-steps-group, .deal-open-steps > p, .deal-suggestion) { padding-inline: var(--space-3); }
+  .deal-overview-grid > * > :is(.deal-opening-snapshot, div:has(> :is(.deal-side-tile, .deal-latest, .deal-overview-note))) { padding-inline: 0; }
+  .deal-overview-grid .deal-next-steps .deal-open-steps li { padding-inline: calc(var(--space-3) + var(--touch) + var(--space-2)) var(--space-3); }
+  .deal-overview-grid .deal-next-steps > #panelCallReview { margin-inline: var(--space-3); }
+  .deal-overview-grid > * > :first-child:not(:has(> :is(h2, header), > * > :is(h2, header))) { padding-block-start: var(--space-2); }
+  /* A section heading stays at the top of its pane while that section's rows scroll under it. */
+  .deal-overview-grid :is(.deal-next-steps > h2, .deal-latest > header, .deal-side-tile > h2) { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
+  /* Add step rides the heading's corner, so it stays in reach while the steps scroll. */
+  .deal-overview-grid .deal-next-steps > h2 { anchor-name: --deal-steps-heading; }
+  .deal-overview-grid .deal-next-steps > .deal-step-editor > summary { z-index: 2; position-anchor: --deal-steps-heading; top: calc(anchor(top) + var(--space-1)); right: calc(anchor(right) + var(--space-2)); }
+  /* A hairline fold marks content hidden below the pane's frame. */
+  .deal-overview-grid > *::after {
+    content: "";
+    position: sticky;
+    bottom: calc(-1 * var(--space-2));
+    z-index: 1;
+    display: none;
+    flex: none;
+    height: var(--space-2);
+    margin-block-start: auto;
+    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+    background: var(--surface-1);
+  }
+  @container scroll-state(scrollable: bottom) {
+    .deal-overview-grid > *::after { display: block; }
+  }
+  @container scroll-state(scrollable: top) {
+    .deal-overview-grid :is(.deal-next-steps > h2, .deal-latest > header, .deal-side-tile > h2) { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+  }
+}
+/* A phone reads Overview top to bottom; the dates, the update time and the path sit close together. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  #workspace-overview > :is(.critical-dates, .deal-freshness) { margin-block-end: var(--space-1); }
+}
+/* A narrow computer keeps the work pane whole on the left; details and context share the right. */
+@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) and (max-width: 1099px) {
+  #workspace-overview > .deal-overview-grid { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1.2fr) minmax(0, 1fr); }
+  .deal-overview-primary { grid-area: 1 / 1 / 3 / 2; }
+  .deal-overview-side { grid-area: 2 / 2; }
 }
 
 .app-layout-main:has(#workspace-overview:not([hidden]) > .deal-overview-grid) { scrollbar-width: none; }

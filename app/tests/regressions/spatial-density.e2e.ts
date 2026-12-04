@@ -7,6 +7,8 @@ import {
   calendarMeetings,
   chat,
   chatTurns,
+  fullDealId,
+  fullDealRoom,
   homeCriticalDates,
   homeDashboard,
   homeHeavyDashboard,
@@ -211,8 +213,14 @@ async function stubTool(
   });
 }
 async function stubDealRoom(app: App, browser: Browser) {
-  await stubTool(browser, "get-deal-room", (args) => (args.deal === populatedDealId ? populatedDealRoom : undefined));
-  await stubJson(app, browser, new RegExp(`/api/engine/deals/${populatedDealId}/tours(\\?.*)?$`), populatedTours);
+  await stubRoom(app, browser, populatedDealId, populatedDealRoom, populatedTours);
+}
+async function stubFullDeal(app: App, browser: Browser) {
+  await stubRoom(app, browser, fullDealId, fullDealRoom, { tours: [], past_tours: [] });
+}
+async function stubRoom(app: App, browser: Browser, id: string, room: JsonValue, tours: JsonValue) {
+  await stubTool(browser, "get-deal-room", (args) => (args.deal === id ? room : undefined));
+  await stubJson(app, browser, new RegExp(`/api/engine/deals/${id}/tours(\\?.*)?$`), tours);
   // The Worker marks the page when tours come from the Engine; the fixture server serves the page unmarked.
   await browser.addInitScript(() => {
     const mark = () => document.documentElement?.setAttribute("data-deal-tours-from-engine", "");
@@ -431,6 +439,253 @@ test("B3 Deal tab strip ends within 200px at 1280×640", {
   );
   expect(bottom).toBeLessThanOrEqual(200);
 });
+
+// The owner's rule for Deal Overview (2026-12-04): on a computer the page never scrolls, however full the deal.
+// The dates band, the path and the work panes form one flush surface from edge to edge; each pane scrolls itself.
+const fullDealPath = `/deals?deal=${fullDealId}&tab=overview&mode=live`;
+for (const [state, path, prepare] of [
+  ["sparse", "/deals?deal=d14", undefined],
+  ["full", fullDealPath, stubFullDeal],
+] as const)
+  test(`B3 Deal Overview fills a computer screen without scrolling when ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await prepare?.(app, browser);
+    for (const viewport of [
+      { width: 1024, height: 768 },
+      { width: 1280, height: 720 },
+      { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await browser.setViewport(viewport);
+      await app.open(path);
+      await expect(browser.locator(".deal-overview-grid > .deal-overview-side")).toBeVisible();
+      if (state === "full")
+        await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+      await settled(browser);
+      const fit = await overviewFit(browser);
+      const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expectOverviewFits(fit, report);
+      // The surface reaches the main region's padded edges: a wide screen leaves no empty gutter.
+      expect(fit.gutter, report).toBeLessThanOrEqual(1);
+    }
+  });
+
+// Opening a form or a list grows its own pane's scroll, never the page or a neighbouring pane.
+for (const [state, path, prepare, disclosures] of [
+  ["full", fullDealPath, stubFullDeal, ["#detailNextStepEditor", "#requirementEmail", "#dealFieldHistoryDetails"]],
+  ["sparse", "/deals?deal=d14", undefined, ["#detailNextStepEditor", "#requirementEmail", ".park-options"]],
+] as const)
+  test(`B3 Deal Overview keeps open disclosures inside their panes when ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await prepare?.(app, browser);
+    await browser.setViewport({ width: 1280, height: 720 });
+    await app.open(path);
+    await expect(browser.locator(".deal-overview-grid > .deal-overview-side")).toBeVisible();
+    await settled(browser);
+    const before = await overviewFit(browser);
+    for (const disclosure of disclosures) {
+      await browser.locator(`${disclosure} > summary`).click();
+      await expect(browser.locator(`${disclosure}[open]`)).toBeAttached();
+    }
+    await settled(browser);
+    const fit = await overviewFit(browser);
+    const report = `${state} open disclosures 1280x720: ${JSON.stringify(fit)}`;
+    expectOverviewFits(fit, report);
+    expect(fit.panes, report).toEqual(before.panes);
+    // The opened forms outgrow their frames, so their panes scroll inside.
+    expect(fit.scrolling, report).toBeGreaterThan(before.scrolling);
+  });
+
+for (const [theme, assist] of [
+  ["dark", "off"],
+  ["light", "off"],
+  ["dark", "on"],
+  ["light", "on"],
+] as const)
+  test(`B3 Deal Overview holds WCAG AA contrast in ${theme} with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    await stubFullDeal(app, browser);
+    if (!(await isPhone(browser))) await browser.setViewport({ width: 1440, height: 900 });
+    await app.open(fullDealPath);
+    await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    await settled(browser);
+    const { text, marks } = await overviewContrast(browser);
+    expect(text, "text under 4.5:1").toEqual([]);
+    expect(marks, "controls, checkboxes, fields and fold cues under 3:1").toEqual([]);
+  });
+
+test("B3 Deal Overview reads top to bottom on a phone", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await stubFullDeal(app, browser);
+  await app.open(fullDealPath);
+  await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+  await settled(browser);
+  const phone = await browser.evaluate(() => {
+    const rows = (selector: string) =>
+      new Set([...document.querySelectorAll(selector)].map((node) => Math.round(node.getBoundingClientRect().top)))
+        .size;
+    // The design's phone order: the work, then Communication, then the deal's details.
+    const tops = [".deal-next-steps", ".deal-overview-side", ".deal-overview-details"].map(
+      (selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? 0,
+    );
+    return {
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      tabRows: rows("#workspaceTabs > .workspace-tab:not([hidden])"),
+      factRows: rows("#workspaceFacts dd"),
+      ordered: tops.every((top, index) => index === 0 || top > (tops[index - 1] ?? 0)),
+      adds: [...document.querySelectorAll("button, a")].filter(
+        (node) => node.checkVisibility() && /^(\+|Add|Quick add)$/.test(node.getAttribute("aria-label") ?? ""),
+      ).length,
+    };
+  });
+  const report = JSON.stringify(phone);
+  expect(phone.sideways, report).toBeLessThanOrEqual(0);
+  // Tabs and facts each keep one line and scroll sideways.
+  expect(phone.tabRows, report).toBe(1);
+  expect(phone.factRows, report).toBe(1);
+  expect(phone.ordered, report).toBe(true);
+  expect(phone.adds, report).toBeLessThanOrEqual(1);
+});
+
+type OverviewFit = Awaited<ReturnType<typeof overviewFit>>;
+function overviewFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const surface = document.getElementById("workspace-overview")?.getBoundingClientRect();
+    const grid = document.querySelector(".deal-overview-grid")?.getBoundingClientRect();
+    const panes = [...document.querySelectorAll(".deal-overview-grid > *")];
+    const boxes = panes.map((pane) => pane.getBoundingClientRect());
+    const box = slot?.getBoundingClientRect();
+    const style = slot && getComputedStyle(slot);
+    const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
+    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      surfaceBottom: surface ? surface.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      gutter: surface ? Math.max(surface.left - left, right - surface.right) : Number.POSITIVE_INFINITY,
+      spill: Math.max(0, ...boxes.map((pane) => pane.bottom - (grid?.bottom ?? 0))),
+      // Panes cover the grid but for their hairline seams: a missing pane leaves no hole.
+      cover: grid ? boxes.reduce((sum, pane) => sum + pane.width * pane.height, 0) / (grid.width * grid.height) : 0,
+      paneHeight: Math.min(...boxes.map((pane) => pane.height)),
+      panes: boxes.map((pane) => [pane.x, pane.y, pane.width, pane.height].map(Math.round)),
+      scrolling: panes.filter((pane) => pane.scrollHeight > pane.clientHeight).length,
+      clipped: [
+        ...document.querySelectorAll(
+          "#workspace-overview :is(.deal-overview-grid :is(h2, h3), .critical-date > h3 > *)",
+        ),
+      ]
+        .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent),
+    };
+  });
+}
+function expectOverviewFits(fit: OverviewFit, report: string) {
+  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.surfaceBottom, report).toBeLessThanOrEqual(0);
+  expect(fit.spill, report).toBeLessThanOrEqual(1);
+  expect(fit.cover, report).toBeGreaterThanOrEqual(0.97);
+  expect(fit.paneHeight, report).toBeGreaterThanOrEqual(150);
+  expect(fit.clipped, report).toEqual([]);
+}
+
+/** Text against its backdrop, and the edges of controls, fields, checkboxes and fold cues against their pane. */
+function overviewContrast(browser: Browser) {
+  return browser.evaluate(() => {
+    const channels = (color: string) => {
+      const probe = document.createElement("canvas").getContext("2d");
+      if (!probe) return [0, 0, 0, 0];
+      probe.fillStyle = "#000";
+      probe.fillStyle = color;
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
+    };
+    const over = ([r, g, b, a]: number[], [br, bg, bb]: number[]) => [
+      (r ?? 0) * (a ?? 1) + (br ?? 0) * (1 - (a ?? 1)),
+      (g ?? 0) * (a ?? 1) + (bg ?? 0) * (1 - (a ?? 1)),
+      (b ?? 0) * (a ?? 1) + (bb ?? 0) * (1 - (a ?? 1)),
+      1,
+    ];
+    const backdrop = (node: Element | null): number[] => {
+      if (!node) return channels(getComputedStyle(document.body).backgroundColor);
+      const own = channels(getComputedStyle(node).backgroundColor);
+      return (own[3] ?? 0) >= 1 ? own : over(own, backdrop(node.parentElement));
+    };
+    const luminance = (rgb: number[]) => {
+      const [r, g, b] = rgb.slice(0, 3).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    };
+    const ratio = (front: number[], back: number[]) => {
+      const [high, low] = [luminance(over(front, back)), luminance(back)].sort((a, b) => b - a);
+      return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
+    };
+    const root = document.getElementById("workspace-overview");
+    const text = [...(root?.querySelectorAll("*") ?? [])]
+      .filter(
+        (node) =>
+          node.checkVisibility() &&
+          !node.closest(".sr-only, [aria-hidden='true'], :disabled") &&
+          [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()),
+      )
+      .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(node)) }))
+      .filter(({ value }) => value < 4.5)
+      .map(({ node, value }) => `${node.textContent?.trim().slice(0, 40)} ${value.toFixed(2)}`);
+    const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
+    const marks = [
+      ...[...document.querySelectorAll(".deal-overview-grid > *")].map(
+        (pane) =>
+          ["fold cue", edge(pane.firstElementChild ?? pane, getComputedStyle(pane, "::after").borderTopColor)] as const,
+      ),
+      ...[...(root?.querySelectorAll(".deal-step-done") ?? [])].map(
+        (box) => ["step checkbox", edge(box, getComputedStyle(box, "::before").borderTopColor)] as const,
+      ),
+      ...[...(root?.querySelectorAll("[data-todo] summary") ?? [])].map(
+        (box) => ["to-do mark", edge(box, getComputedStyle(box, "::before").borderTopColor)] as const,
+      ),
+      ...[...(root?.querySelectorAll(".deal-overview-grid :is(textarea, select, input:not([type='hidden']))") ?? [])]
+        .filter((field) => field.checkVisibility())
+        .map((field) => [`${field.tagName} edge`, edge(field, getComputedStyle(field).borderTopColor)] as const),
+      [
+        "focus ring",
+        edge(
+          root?.querySelector(".deal-overview-grid") ?? document.body,
+          getComputedStyle(document.documentElement).getPropertyValue("--focus-ring"),
+        ),
+      ] as const,
+    ]
+      .filter(([, value]) => value < 3)
+      .map(([name, value]) => `${name} ${value.toFixed(2)}`);
+    return { text, marks };
+  });
+}
 
 test("B8 Calendar shows the whole month on a computer and opens on the agenda on a phone", {
   tags: ["regression", "spatial"],

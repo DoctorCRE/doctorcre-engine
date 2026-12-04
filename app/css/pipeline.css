@@ -660,17 +660,17 @@ button.client-portal-link:disabled { cursor: wait; }
   #panelClose { font-size: 0; }
   .deal-crumb h1::before { content: none; }
   #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
-  /* Keep hidden fact labels inside the header. */
-  .workspace-facts { position: relative; justify-content: flex-start; }
-  .workspace-facts > .workspace-client { flex: 0 1 auto; }
-  .workspace-facts .workspace-client dd { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
+  /* Facts and tabs each keep one line and scroll sideways; the facts keep their hidden labels inside the header. */
+  .workspace-facts { position: relative; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+  .workspace-facts > .workspace-client { flex: none; }
+  .workspace-facts .workspace-client dd { overflow: visible; }
   /* A signing date shares the facts line; a phase move or the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
   /* The refresh stays; the time it reads is for screen readers, so the first row keeps its room. */
   #panelBody > .deal-freshness:first-child time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #workspaceStatus:has(#workspacePhaseMove:not(:empty), #workspacePlanStatus:not(:empty)) { order: 1; flex-basis: 100%; max-inline-size: none; }
-  #workspaceTabs { flex: 1 1 100%; gap: 0; min-width: 0; }
+  #workspaceTabs { flex: 1 1 100%; flex-wrap: nowrap; gap: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
   .workspace-tab { padding-inline: var(--space-2); }
 }
 

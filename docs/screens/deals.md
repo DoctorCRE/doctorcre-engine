@@ -50,7 +50,7 @@ Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty To
 
 Overview answers which dates matter, where the work stands, who should act and what Doc can help with. Distinguish proposed critical dates from commitments. A source-backed to-do shows why it applies, where it came from and when it was checked. Phase and date decisions require the partner's action. One partner's ability to see a proposal does not establish that they hold it.
 
-An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines; a phase with no to-dos says Nothing listed.
+On a computer Overview is one flush surface that never scrolls the page: the dates band ends with the update time, then the phase path, then panes for the work, the deal's details and Communication, each scrolling itself. On a phone it reads top to bottom: dates, path, the work, Communication, then the details. An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines; a phase with no to-dos says Nothing listed.
 
 #### Next steps
 
