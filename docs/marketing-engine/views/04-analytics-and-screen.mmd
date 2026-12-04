@@ -1,28 +1,31 @@
 flowchart TD
 	n1(["Post is live"])
 	n2(["Facebook and Instagram numbers pulled every morning"])
-	n3["Partner types LinkedIn numbers at day 7"]
-	n4{{"Every number filled or a reason given?"}}
+	n3(["Office Mac reads LinkedIn numbers in the partner's signed-in Chrome"])
+	n4{{"Signed in and the page reads cleanly?"}}
 	n5{{"Pulled within the last two days?"}}
 	n6["Out-of-date warning on the weekly summary"]
 	n7["Short-link clicks counted, without tracking who clicked"]
 	n8["New lead credited to the post that found them"]
 	n9["Weekly summary: best posts and designs, cold audiences, leads"]
-	n10["Marketing screen: this week's posts, LinkedIn numbers, scorecard"]
+	n10["Marketing screen: this week's posts, LinkedIn sync status, scorecard"]
 	n11(["Partner edits drafts and reviews results"])
 	n12(["Suggested lesson waits for approval"])
 	n13(["Approved lesson guides next week's writing"])
-	n14(["Save waits until each blank has a reason"])
+	n14["Sync stops with no workaround; numbers marked not measured, never zero"]
+	n15["Sign-in notice; partner types only missing day-7 numbers, with a reason for each blank"]
 	n1 -->|Every morning| n2
-	n1 -->|After seven days| n3
+	n1 -->|Days 1, 3 and 7| n3
 	n1 -->|A reader taps the link| n7
 	n2 --> n5
+	n3 --> n4
+	n4 -->|Yes| n5
+	n4 -->|Sign-in needed or page changed| n14
+	n14 --> n15
+	n15 -->|Typed numbers| n9
 	n5 -->|Yes| n9
 	n5 -->|No| n6
 	n6 --> n9
-	n3 --> n4
-	n4 -->|Yes| n9
-	n4 -->|Something missing| n14
 	n7 -->|The lead says a post found them| n8
 	n7 -->|Click totals| n9
 	n8 --> n9
@@ -30,10 +33,10 @@ flowchart TD
 	n10 --> n11
 	n11 -->|Edits and results become lessons| n12
 	n12 -->|Partner approves| n13
-	class n1,n13,n14 terminal
+	class n1,n13 terminal
 	class n9,n10 stage
-	class n3,n6,n7,n8 step
-	class n2,n11,n12 worker
+	class n6,n7,n8,n14,n15 step
+	class n2,n3,n11,n12 worker
 	class n4,n5 gate
 	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
 	classDef step fill:#edf3f8,stroke:#597187,color:#172939

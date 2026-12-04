@@ -1,19 +1,19 @@
 # Flows
 
-Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved fields name `next` tables and columns. A refusal lists its HTTP status and body `error`, or the database constraint name the route maps. Partner routes live under `/api/engine/marketing` behind the existing signed-in partner stamp. Studio routes live under the Access-protected `/intake` door with the `intake` job stamp. The public link route is `/go/:code` with no sign-in.
+Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved fields name `next` tables and columns. A refusal lists its HTTP status and body `error`, or the database constraint name the route maps. Partner routes live under `/api/engine/marketing` behind the existing signed-in partner stamp. Studio routes, including the Mac LinkedIn collector's, live under the Access-protected `/intake` door with the `intake` job stamp. The public link route is `/go/:code` with no sign-in.
 
 ## Shared state
 
-| State                         | Owner step  | Readers                   | Rule                                                                                                                           |
-| ----------------------------- | ----------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Marketing knowledge revisions | MK-1, MK-14 | MK-3, MK-5, MK-6          | Only `approved` revisions feed drafting. `private_to_user_id` rows reach only that partner's drafts.                           |
-| Campaign Book templates       | MK-2        | MK-5, MK-8, MK-9          | An unapproved template forces explicit approval. A retired template is refused at intake.                                      |
-| Post and its text versions    | MK-9, MK-10 | MK-3, MK-11, MK-12, MK-13 | The latest `post_text.version` is the one sent. Edits create a version; nothing is overwritten.                                |
-| Post status                   | MK-9..MK-11 | all                       | `drafted`, `scheduled`, `publishing`, `published`, `failed`, `cancelled`. Final statuses never change (existing `post_final`). |
-| Quality receipts              | MK-6..MK-9  | MK-3, MK-14               | One row per check attempt on the submitted text version. A flagged latest attempt forces explicit approval.                    |
-| Readings                      | MK-12       | MK-3                      | Missing is never zero (`measurement_value_or_reason`). A reading is never rewritten.                                           |
-| Sync log                      | MK-12       | MK-3                      | A source with no finished `ok` or `partial` run in 48 hours is stale.                                                          |
-| Links, clicks, attribution    | MK-13       | MK-3                      | No IP address or user agent is stored. Attribution names a party whose `how_found` is `marketing_post`.                        |
+| State                         | Owner step  | Readers                   | Rule                                                                                                                                  |
+| ----------------------------- | ----------- | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| Marketing knowledge revisions | MK-1, MK-14 | MK-3, MK-5, MK-6          | Only `approved` revisions feed drafting. `private_to_user_id` rows reach only that partner's drafts.                                  |
+| Campaign Book templates       | MK-2        | MK-5, MK-8, MK-9          | An unapproved template forces explicit approval. A retired template is refused at intake.                                             |
+| Post and its text versions    | MK-9, MK-10 | MK-3, MK-11, MK-12, MK-13 | The latest `post_text.version` is the one sent. Edits create a version; nothing is overwritten.                                       |
+| Post status                   | MK-9..MK-11 | all                       | `drafted`, `scheduled`, `publishing`, `published`, `failed`, `cancelled`. Final statuses never change (existing `post_final`).        |
+| Quality receipts              | MK-6..MK-9  | MK-3, MK-14               | One row per check attempt on the submitted text version. A flagged latest attempt forces explicit approval.                           |
+| Readings                      | MK-12       | MK-3                      | Missing is never zero (`measurement_value_or_reason`). A reading is never rewritten. A hand entry outranks a Chrome reading at day 7. |
+| Sync log                      | MK-12       | MK-3, MK-12               | A source with no finished `ok` or `partial` run in 48 hours is stale. The latest `linkedin_chrome` run drives the sign-in notice.     |
+| Links, clicks, attribution    | MK-13       | MK-3                      | No IP address or user agent is stored. Attribution names a party whose `how_found` is `marketing_post`.                               |
 
 ## Access boundaries
 
@@ -21,6 +21,7 @@ Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved 
 - Both partners read the combined weekly brief, scorecard and readings.
 - Personal knowledge (`private_to_user_id` set) is read only by its owner, including in drafting context. Shared knowledge has `private_to_user_id is null`.
 - The Studio workflow acts as the `intake` job for the partner it works for. It never approves a post or a knowledge revision; approval rows must be stamped by an account partner.
+- The LinkedIn collector uses only the partner's own Chrome profile, already signed in by the partner. It never types a password, completes a verification check, copies cookies or tokens out of Chrome, or uses another profile. Only the six numbers per post leave the Mac, through intake.
 - The spike read returns generalized, typed fields only. Names, addresses, emails, phones, free text and record IDs never leave the Engine in it.
 
 ## Steps
@@ -119,9 +120,16 @@ Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved 
 
 ### MK-12 Readings are recorded
 
-- **Meta daily sync (#2093).** The minute cron runs once at 06:00 America/Chicago as the existing `readings` job. It reads Graph Insights for every published Facebook and Instagram post up to 28 days old and saves `measurement(source 'meta_insights', taken_at = run time)` per metric in `platform_metric`. A metric the platform withholds saves `not_measured_reason`. Each run saves one `metric_sync` row: `source`, `run_on`, `started_at`, `finished_at`, `outcome` (`ok`, `partial`, `failed`), `posts_read`, `error`. A second run for the same `source` and `run_on` is refused by the unique key.
-- **LinkedIn hand entry (#2092).** `POST /api/engine/marketing/posts/:id/day-7-readings` with `idempotency_key` and `readings` mapping each LinkedIn metric to a whole number or `{ not_measured_reason }`. Saves `measurement(source 'entered_by_hand', taken_at = published_at + 168 hours)`.
-- **Refusals.** `422 not_linkedin`, `422 not_published`, `422 before_day_7`, `422 metrics_incomplete` (every reported metric is required), `409 already_entered`. Existing `measurement_value_or_reason` and `measurement_after_publishing` stay.
+- **Meta daily sync (#2093).** The minute cron runs once at 06:00 America/Chicago as the existing `readings` job. It reads Graph Insights for every published Facebook and Instagram post up to 28 days old and saves `measurement(source 'meta_insights', taken_at = run time)` per metric in `platform_metric`. A metric the platform withholds saves `not_measured_reason`. Each run saves one `metric_sync` row: `source`, `run_on`, `started_at`, `finished_at`, `outcome` (`ok`, `partial`, `failed`, `needs_sign_in`), `posts_read`, `error`. A second run for the same `source` and `run_on` is refused by the unique key.
+- **LinkedIn Chrome sync, the primary LinkedIn source (Engine #2093, Mac #2095).** A daily Mac Doc Link job at 06:30 America/Chicago (launchd) collects LinkedIn readings.
+  - **Due read.** `GET /intake/linkedin-due?on=<date>` returns `{ run_on, posts: [{ post_id, platform_post_id, published_at, checkpoint }] }`: published LinkedIn posts up to 28 days old whose latest passed checkpoint has no `linkedin_chrome` value reading taken since it began. Checkpoints `day_1`, `day_3` and `day_7` begin 24, 72 and 144 hours after `published_at`, so the run before hour 168 takes the day-7 reading. A missed checkpoint is caught up on a later run within 28 days; a reading taken after hour 168 is saved but does not count at day 7.
+  - **Collection.** The job first loads one LinkedIn page to confirm the session, even when no post is due, then opens `https://www.linkedin.com/analytics/post-summary/urn:li:activity:<id>/` for each due post, one page at a time, and reads `views`, `reactions`, `comments`, `shares`, `clicks` and `follows`. A metric the page does not show gets reason `not_shown`. A post whose `platform_post_id` holds no activity ID gets reason `no_activity_id` and no page load.
+  - **Stop rule.** A signed-out session or a login, verification or CAPTCHA page ends the run at once with outcome `needs_sign_in`. Missing page elements end it with outcome `failed` and `error 'page_changed'`. The job never types, clicks on the challenge, retries, or loads another LinkedIn page after a stop. Every due post not yet read gets six reason rows (`needs_sign_in` or `page_changed`), never zeros.
+  - **Submit.** `POST /intake/linkedin-readings` with `{ run_on, started_at, finished_at, outcome, error, readings: [{ post_id, taken_at, metrics }] }`, where `metrics` maps each of the six LinkedIn metrics to a whole number or `{ not_measured_reason }`. One transaction saves `measurement(source 'linkedin_chrome')` rows and one `metric_sync(source 'linkedin_chrome')` row with `posts_read` counting posts with at least one value.
+  - **Refusals.** `400 invalid_run`; `409 already_synced` (unique `source`, `run_on`); `422 not_linkedin`; `422 not_published`; `422 too_old` (over 28 days); `422 metrics_incomplete` (a reading lacks one of the six metrics); `422 outcome_mismatch` (`ok` carrying a `needs_sign_in` or `page_changed` reason, or `failed` without `error`). Existing `measurement_value_or_reason` and `measurement_after_publishing` stay.
+  - **Sync status.** `GET /api/engine/marketing/syncs` returns the latest `metric_sync` row per source for the Marketing screen. While the latest `linkedin_chrome` row is `needs_sign_in` or `failed`, the screen shows a quiet notice.
+- **LinkedIn hand entry, fallback only (#2092).** `POST /api/engine/marketing/posts/:id/day-7-readings` with `idempotency_key` and `readings` mapping each LinkedIn metric to a whole number or `{ not_measured_reason }`. Saves `measurement(source 'entered_by_hand', taken_at = published_at + 168 hours)`. It serves a LinkedIn post past day 7 whose day-7 reading is missing or not measured, and a partner's correction of a Chrome reading. Because it is the latest reading at day 7, it outranks the Chrome reading.
+- **Hand-entry refusals.** `422 not_linkedin`, `422 not_published`, `422 before_day_7`, `422 metrics_incomplete` (every reported metric is required), `409 already_entered` (a second hand entry; a Chrome reading does not count). Existing `measurement_value_or_reason` and `measurement_after_publishing` stay.
 
 ### MK-13 Clicks and leads are attributed
 

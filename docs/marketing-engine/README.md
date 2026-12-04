@@ -31,7 +31,7 @@ Open [the blueprint](index.html) for the owner-facing diagrams. The pages below 
 ## System boundaries
 
 - **Engine Worker and `next` database.** Owns every saved row, every refusal and every read. Posts, reviews, readings, links, attribution and knowledge stay in `schema/next.sql` tables. Raw numbers never enter the knowledge store; only a partner-approved interpretation does.
-- **Studio on the Mac Studio.** Runs the weekly content workflow, the local AI writing detector and the visual checks. It reaches the Engine only through the Access-protected `/intake/*` door. Draft text leaves the Mac only as a finished intake request.
+- **Studio on the Mac Studio.** Runs the weekly content workflow, the local AI writing detector, the visual checks and the daily LinkedIn Chrome sync, which reads post analytics in the partner's already signed-in Chrome. It reaches the Engine only through the Access-protected `/intake/*` door. Draft text and LinkedIn numbers leave the Mac only as finished intake requests.
 - **External services.** The Phase 1 publisher bridge hands cleared posts to an external scheduling service and reads back delivery. The Meta Graph Insights API supplies Facebook and Instagram readings. A free image-authenticity API checks only non-local images. Tokens live in Worker secrets or KV, never in the database.
 - **App.** The partner Marketing screen calls `/api/engine/marketing/*` through the existing signed-in proxy. It holds no business rule of its own.
 

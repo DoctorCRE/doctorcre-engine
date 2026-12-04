@@ -1,6 +1,6 @@
 # Questions
 
-None open. All six owner decisions were settled on 2026-12-03 and are recorded in [decisions](decisions.md).
+None open. All seven owner decisions were settled on 2026-12-03 and are recorded in [decisions](decisions.md).
 
 | Drawing ref | Current behavior | Example | Options | Costs | Recommendation | Status |
 | ----------- | ---------------- | ------- | ------- | ----- | -------------- | ------ |
