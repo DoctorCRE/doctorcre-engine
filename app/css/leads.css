@@ -48,17 +48,29 @@
 .section-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-bottom: var(--space-3); }
 .section-heading h2 { font-size: var(--font-size-2); }
 .section-heading time { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
-#territoryMapFrame { position: relative; }
-#territoryMap { --map-border: var(--fg-muted); position: relative; height: 220px; overflow: hidden; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); }
+#territoryMapFrame { position: relative; display: grid; grid-template-areas: "map" "legend"; grid-template-columns: minmax(0, 1fr); }
+#territoryMap { grid-area: map; --map-border: var(--fg-muted); position: relative; height: 220px; overflow: hidden; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); }
+#territoryMap[hidden] ~ .territory-legend { display: none; }
+.territory-legend { grid-area: legend; justify-self: end; display: grid; grid-template-areas: "y grid" ". x"; align-items: center; gap: var(--space-1) var(--space-2); padding-block: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.territory-legend-y { grid-area: y; }
+.territory-legend-x { grid-area: x; text-align: center; }
+.territory-legend-grid { grid-area: grid; display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--hairline-width); }
+.territory-legend-grid [data-biv] { display: grid; place-items: center; min-width: 2rem; min-height: var(--space-4); background: var(--biv-fill); color: var(--biv-ink); }
+.territory-legend-code { display: none; }
+[data-color-assist="on"] .territory-legend-code { display: inline; }
 /* Map pins keep one size everywhere; they mark places, they are not toolbar controls. */
 .market-marker { display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1); min-width: 44px; min-height: 44px; padding: 0 var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-round); background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .market-marker b { color: var(--fg); font-weight: var(--font-weight-strong); }
 .market-marker > * { pointer-events: none; }
 .market-marker:hover { background: var(--surface-2); }
+.market-marker[data-biv] { background: var(--biv-fill); color: var(--biv-ink); }
+.market-marker[data-biv] b { color: inherit; }
+.market-marker[data-biv]:hover { border-color: var(--biv-ink); }
+[data-color-assist="on"] .market-marker b::after { content: attr(data-biv-label); display: block; font-family: var(--font-mono); font-weight: var(--font-weight-regular); line-height: 1; }
 .market-marker[aria-pressed="true"] { outline: var(--focus-width) solid var(--fg); outline-offset: 2px; }
 .map-lead-preview { position: absolute; z-index: 2; top: var(--space-2); width: 18rem; max-height: calc(100% - var(--space-4)); overflow: auto; display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-size: var(--font-size-1); overflow-wrap: anywhere; }
 .map-lead-preview small { color: var(--fg-muted); }
-.map-place-members { position: absolute; z-index: 2; inset: var(--space-2); left: auto; width: min(24rem, calc(100% - var(--space-2) - var(--space-2))); display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); }
+.map-place-members { grid-area: map; position: absolute; z-index: 2; inset: var(--space-2); left: auto; width: min(24rem, calc(100% - var(--space-2) - var(--space-2))); display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); }
 .map-place-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .map-place-heading button { min-width: var(--touch); min-height: var(--touch); }
 .map-place-members small { color: var(--fg-muted); }
@@ -261,7 +273,7 @@ dialog::backdrop { background: var(--scrim); }
   .stages-hidden { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0 0; color: var(--fg-muted); font-size: var(--font-size-1); }
   .stages-hidden button { min-height: var(--touch); padding: var(--space-1) var(--space-3); border: 0; background: transparent; color: var(--fg); font: inherit; text-decoration: underline; text-underline-offset: 4px; cursor: pointer; }
   #territoryMap { height: 180px; }
-  .map-place-members { position: static; width: auto; height: 280px; margin-top: var(--space-2); }
+  .map-place-members { grid-area: auto; position: static; width: auto; height: 280px; margin-top: var(--space-2); }
   .controls { grid-template-columns: 1fr 1fr; gap: var(--space-2); }
   .controls .search { grid-column: 1 / -1; }
   :is(input, select, textarea) { font-size: var(--font-size-2); }

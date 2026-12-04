@@ -21,7 +21,7 @@ import { SAVED_VIEWS_KEY } from "../js/search-model.js";
 import {
   CHARTS_STATES, CHARTS_STATE_COPY, CHARTS_VIEW_KEY, DIMENSION_IDS, NEVER_REVIEWED, NO_VALUE_KEY,
   accountRows, barShare, bucketRows, chartsAddress, chartsPhase,
-  classifyBoardFailure, countValue, dealsDestination, filterDeals, nextDateCoverage, ownerRows, parseChartsAddress,
+  classifyBoardFailure, countValue, dealsDestination, filterDeals, marketAttentionMatrix, nextDateCoverage, ownerRows, parseChartsAddress,
   phaseRows, readChartsView, rowTotal, selectionLabel, touchCoverage, validBoardPayload,
   waitingSummary, writeChartsView,
 } from "../js/charts-model.js";
@@ -36,6 +36,28 @@ const routes = (await import("../js/routes.js")).routeContract;
 
 /** The synthetic fixture, generated from contract-shaped examples. */
 const capture = JSON.parse(await read("test/fixtures/charts-synthetic.json"));
+
+test("market attention groups the same board, keeps the missing market, and totals each cell", () => {
+  const deals = [
+    ...Array.from({ length: 6 }, () => ({ market: "Example Harbor" })),
+    ...Array.from({ length: 4 }, (_, index) => ({ market: "Example Bay", attention: { reason: index === 0 ? "Review due" : " " } })),
+    { market: "Example Hill", attention: { reason: "Review due" } },
+    { market: null, attention: { reason: "Review due" } },
+    { market: "" },
+  ];
+  const { rows, cells } = marketAttentionMatrix(deals);
+  assert.deepEqual(rows.map(({ label, count, attentionCount, attentionRatio, cell, missing }) =>
+    [label, count, attentionCount, attentionRatio, cell.code, missing]), [
+    ["Example Harbor", 6, 0, 0, "a3", false],
+    ["Example Bay", 4, 1, 0.25, "b2", false],
+    ["Example Hill", 1, 1, 1, "c1", false],
+    ["No market on file", 2, 1, 0.5, "c1", true],
+  ]);
+  assert.equal(Object.keys(cells).length, 9);
+  assert.deepEqual(cells.c1, { count: 3, marketKeys: ["Example Hill", NO_VALUE_KEY] });
+  assert.deepEqual(cells.a1, { count: 0, marketKeys: [] });
+  assert.equal(Object.values(cells).reduce((total, cell) => total + cell.count, 0), deals.length);
+});
 
 /** A live client over the captured payload: one call recorded per read. */
 function captureClient(payload = capture, { status = 200, throwStatus = null } = {}) {

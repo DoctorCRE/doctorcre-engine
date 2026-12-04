@@ -14,13 +14,13 @@ for(const width of [1440,390]) test(`Leads rendered board, map and wide popup fi
  assert.equal(await page.locator('.lead-card').first().evaluate(e=>getComputedStyle(e).animationName),'none');
  if(process.env.W3_SCREENSHOT_DIR){await mkdir(process.env.W3_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:`${process.env.W3_SCREENSHOT_DIR}/leads-${width}.png`,fullPage:true});}
  const cluster=page.getByRole('button',{name:/Zoom to markets/});assert.equal(await cluster.innerText(),'13');
- await cluster.click();await page.getByRole('button',{name:'Gulf Breeze, FL: 1 leads',exact:true}).waitFor();
- await page.getByRole('button',{name:'Gulf Breeze, FL: 1 leads',exact:true}).click();
+ const gulfBreeze=page.getByRole('button',{name:'Gulf Breeze, FL: 1 leads · 1 need action',exact:true});
+ await cluster.click();await gulfBreeze.click();
  await page.locator('#closeDetail').click();
  await page.waitForFunction(()=>{const root=document.getElementById('territoryMap');return root.querySelector('canvas').clientWidth===root.clientWidth});
  assert.equal(await page.locator('#marketFilter').inputValue(),'','opening a record preserves filters');assert.equal(await page.locator('.lead-card').count(),10);assert.equal(await page.locator('.lead-card[data-selected="true"]').getAttribute('data-lead-id'),id(8));
- const position=await page.getByRole('button',{name:'Gulf Breeze, FL: 1 leads',exact:true}).evaluate(e=>e.style.transform);const canvas=await page.locator('#territoryMap canvas').elementHandle();await page.locator('#marketFilter').selectOption('Gulf Breeze, FL');assert.equal(await page.locator('.lead-card').count(),1);await page.locator('#marketFilter').selectOption('');assert.equal(await page.locator('.lead-card').count(),10);
- assert.ok(await canvas.evaluate(e=>e.isConnected),'filter updates preserve the map instance');assert.equal(await page.getByRole('button',{name:'Gulf Breeze, FL: 1 leads',exact:true}).evaluate(e=>e.style.transform),position,'filter updates preserve the zoomed territory');
+ const position=await gulfBreeze.evaluate(e=>e.style.transform);const canvas=await page.locator('#territoryMap canvas').elementHandle();await page.locator('#marketFilter').selectOption('Gulf Breeze, FL');assert.equal(await page.locator('.lead-card').count(),1);await page.locator('#marketFilter').selectOption('');assert.equal(await page.locator('.lead-card').count(),10);
+ assert.ok(await canvas.evaluate(e=>e.isConnected),'filter updates preserve the map instance');assert.equal(await gulfBreeze.evaluate(e=>e.style.transform),position,'filter updates preserve the zoomed territory');
  await page.locator('.lead-open').first().click();await page.locator('#detailStage').waitFor();const box=await page.locator('#leadDetail').boundingBox();assert.ok(box.width>=Math.min(1100,width-32));
  await page.locator('#detailBody .plan-details > summary').click();assert.match(await page.locator('#detailBody').innerText(),/Original synthetic entry/);
  if(process.env.W3_SCREENSHOT_DIR)await page.screenshot({path:`${process.env.W3_SCREENSHOT_DIR}/lead-detail-${width}.png`});

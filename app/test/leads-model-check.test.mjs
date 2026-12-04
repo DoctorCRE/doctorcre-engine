@@ -10,6 +10,22 @@ import { JSDOM } from 'jsdom';
 import { validateLeadWorkspace } from '../js/leads-client.js';
 const { mountLeadsWorkspace } = await import('../js/leads-workspace-app.js');
 const projectMarkets = (rows, places) => marketFeatures(marketCounts(rows, {}, row => marketLocation(row, places)));
+test('market action counts include unclaimed and overdue leads once and carry through to mapped locations', () => {
+ const market = { id: 'example-market', name: 'Example Market' };
+ const place = { id: 'example-place', name: 'Example Place', position: [-87, 31] };
+ const leads = [
+  lead(1, { market, owner: null }), lead(2, { market, owner: 'example-partner' }),
+  lead(3, { market, owner: 'example-partner' }), lead(4, { market, owner: null }),
+  lead(5, { market, suppressed: true }),
+ ];
+ const groups = marketCounts(leads, {}, row => row.id === id(4) ? null : place,
+  row => ({ days_overdue: row.id === id(3) ? 0 : 2 }));
+ assert.deepEqual(groups, [{
+  key: market.name, count: 4, actionCount: 3, unlocatedIds: [id(4)],
+  locations: [{ place, leadIds: [id(1), id(2), id(3)], actionCount: 2 }],
+ }]);
+ assert.equal(marketFeatures(groups).features[0].properties.actionCount, 2);
+});
 test('six stages, filter-only archive, exact lifecycle exclusions, suppression everywhere',()=>{
  assert.deepEqual(BOARD_STAGES.map(x=>x[1]),['New','Qualified','Outreach Active','Engaged','Nurture','Opportunity']);
  assert.equal(FILTER_STAGES.length,7);

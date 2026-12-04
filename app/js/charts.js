@@ -1,6 +1,7 @@
 import { createCurrentRead } from "./current-read.mjs";
 import { mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 import { formatDueStamp, formatClock } from "./visual-system.js";
+import { BIVARIATE_GRID } from "./ui-bivariate-palette.generated.js";
 // V5-UX-B06 — Commercial charts and linked drilldown: DOM wiring only.
 //
 // Every decision this file paints is made in ./charts-model.js. Nothing here
@@ -19,7 +20,7 @@ import {
   CHARTS_STATE_COPY, NEVER_REVIEWED, NO_FORECAST_SENTENCE, NO_VALUE_KEY,
   ONE_READ_SENTENCE, OWNER_DISCLOSURE_SENTENCE, SNAPSHOT_SENTENCE,
   accountRows, barShare, bucketRows, chartsAddress, chartsPhase,
-  classifyBoardFailure, dealsDestination, dimensionById, filterDeals, nextDateCoverage, ownerRows,
+  classifyBoardFailure, dealsDestination, dimensionById, filterDeals, marketAttentionMatrix, nextDateCoverage, ownerRows,
   parseChartsAddress, phaseRows, readChartsView, rowTotal, selectionLabel, touchCoverage,
   validBoardPayload, waitingSummary, writeChartsView,
 } from "./charts-model.js";
@@ -68,6 +69,32 @@ function chartHtml({ id, title, rows, note = "", group = null }) {
       <tbody>${body}</tbody>
     </table>
     <p class="caption">${escapeHtml(String(total))} records in this chart.${note ? ` ${escapeHtml(note)}` : ""}</p>
+  </section>`;
+}
+
+function marketAttentionHtml(deals) {
+  const { rows, cells } = marketAttentionMatrix(deals);
+  return `<section class="card glass chart-card" id="chartMarket" aria-labelledby="chartMarketTitle">
+    <div class="card-heading"><div><h2 id="chartMarketTitle">Market × Attention</h2></div></div>
+    <div class="market-attention">
+      <div class="market-attention-legend">
+        <span class="market-attention-y">↑ Attention</span>
+        <ul class="market-attention-grid" role="list" aria-label="Deals per cell by market volume and attention share">
+          ${BIVARIATE_GRID.map((code) => {
+            const { count } = cells[code];
+            return `<li data-biv="${code}"><span class="market-attention-code">${code.toUpperCase()}</span>${count || ""}</li>`;
+          }).join("")}
+        </ul>
+        <span class="market-attention-x">More deals →</span>
+      </div>
+      <div class="market-attention-markets">
+        ${rows.map(({ key, label, count, attentionCount, cell }) => `<button class="market-attention-pick" type="button" data-biv="${cell.code}" data-group="market" data-pick="${escapeHtml(key)}" data-focus-key="${escapeHtml(pickFocusKey("market", key))}" aria-pressed="${view.group === "market" && view.pick === key}">
+          <span class="market-attention-code">${cell.label}</span>
+          <span>${escapeHtml(label)}</span>
+          <strong aria-hidden="true">${count}</strong><span class="sr-only">${count} deals, ${attentionCount} need attention</span>
+        </button>`).join("")}
+      </div>
+    </div>
   </section>`;
 }
 
@@ -191,7 +218,7 @@ function render({ focusFallback = null } = {}) {
         chartHtml({ id: "chartPhase", title: "By phase", rows: phaseRows(deals), group: "phase" }),
         chartHtml({ id: "chartType", title: "By deal type", rows: bucketRows(deals, "type"), group: "type" }),
         chartHtml({ id: "chartSegment", title: "By segment", rows: bucketRows(deals, "segment"), group: "segment", note: "A record with no segment is counted in its own row, never dropped." }),
-        chartHtml({ id: "chartMarket", title: "By market", rows: bucketRows(deals, "market"), group: "market" }),
+        marketAttentionHtml(deals),
         chartHtml({
           id: "chartWaiting", title: "By operating state", rows: waiting.states, group: "operating_state",
           note: `${waiting.attentionLine}.${waiting.parked.length > 0 ? ` Parked: ${waiting.parked.map((row) => `${row.name} — ${row.reason}`).join("; ")}.` : ""}`,

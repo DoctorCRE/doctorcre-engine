@@ -77,7 +77,7 @@ test("W16 the territory map pins every lead market on the Gulf Coast", async ({ 
   await app.open("/leads?mode=live");
   await browser.locator("#showTerritory").tap();
   await expect(browser.locator(".market-marker")).toHaveCount(2);
-  const mobileLabel = "Mobile, AL: 1 leads";
+  const mobileLabel = "Mobile, AL: 1 leads · 1 need action";
   const mobileMarker = `.market-marker[aria-label="${mobileLabel}"]`;
   await expect(browser.locator(`${mobileMarker} b`)).toHaveText("1");
   const coastalMarker = browser.locator(".market-marker").filter({ hasText: "13" });

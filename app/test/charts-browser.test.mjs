@@ -9,7 +9,7 @@ import { chromium } from './browser-harness.mjs';
 const root = new URL('../', import.meta.url);
 const capture = JSON.parse(await readFile(new URL('test/fixtures/charts-synthetic.json', root), 'utf8'));
 
-async function open(t, { width = 1280, motion = 'no-preference' } = {}) {
+async function open(t, { width = 1280, motion = 'no-preference', onBoardRead = () => {} } = {}) {
   const browser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] }); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: motion });
   const errors = []; page.on('pageerror', error => errors.push(error.message));
@@ -19,6 +19,7 @@ async function open(t, { width = 1280, motion = 'no-preference' } = {}) {
     if (url.origin !== 'http://localhost') return route.abort();
     if (url.pathname === '/mcp') {
       const { name } = route.request().postDataJSON().params;
+      if (name === 'deal-room-board') onBoardRead();
       const body = name === 'deal-room-board' ? capture : { ok: true };
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { content: [{ type: 'text', text: JSON.stringify(body) }] } }) });
     }
@@ -38,6 +39,40 @@ const shownColumns = (page, table) => page.locator(table).evaluate(node => {
   const shown = cell => getComputedStyle(cell).display !== 'none';
   return { head: [...node.querySelectorAll('thead th')].filter(shown).map(cell => cell.textContent.trim()),
     row: [...node.querySelector('tbody tr').children].filter(shown).length };
+});
+
+for (const width of [390, 1440]) test(`Market × Attention keeps every deal and drills into the missing market at ${width}px`, async t => {
+  let reads = 0;
+  const page = await open(t, { width, onBoardRead: () => { reads++; } });
+  const card = page.getByRole('region', { name: 'Market × Attention' });
+  const swatches = card.locator('.market-attention-grid [data-biv]');
+  const missing = card.getByRole('button', { name: /No market on file/ });
+  assert.match(await card.innerText(), /↑ Attention[\s\S]*More deals →/);
+  assert.deepEqual(await swatches.evaluateAll(nodes => nodes.map(node => node.dataset.biv)),
+    ['c1', 'c2', 'c3', 'b1', 'b2', 'b3', 'a1', 'a2', 'a3']);
+  assert.equal(await swatches.evaluateAll(nodes => nodes.reduce((total, node) => total + Number(node.innerText), 0)), capture.deals.length);
+  for (const theme of ['dark', 'light']) for (const assist of ['off', 'on']) {
+    await page.evaluate(([theme, assist]) => Object.assign(document.documentElement.dataset, { theme, colorAssist: assist }), [theme, assist]);
+    const code = await missing.getAttribute('data-biv');
+    const swatch = card.locator(`.market-attention-grid [data-biv="${code}"]`);
+    const colors = node => [getComputedStyle(node).backgroundColor, getComputedStyle(node).color];
+    assert.deepEqual(await missing.evaluate(colors), await swatch.evaluate(colors));
+    assert.deepEqual(await card.locator('.market-attention-grid .market-attention-code:visible').allTextContents(),
+      assist === 'on' ? ['C1', 'C2', 'C3', 'B1', 'B2', 'B3', 'A1', 'A2', 'A3'] : []);
+    assert.deepEqual(await missing.locator('.market-attention-code:visible').allTextContents(), assist === 'on' ? [code.toUpperCase()] : []);
+    assert.equal(await card.evaluate(node => node.scrollWidth <= node.clientWidth && node.getBoundingClientRect().right <= innerWidth), true);
+  }
+  await missing.focus();
+  await page.keyboard.press('Enter');
+  const url = new URL(page.url());
+  assert.equal(url.searchParams.get('group'), 'market');
+  assert.equal(url.searchParams.get('pick'), '__none__');
+  assert.equal(await missing.getAttribute('aria-pressed'), 'true');
+  assert.equal(await missing.evaluate(node => node === document.activeElement), true);
+  assert.match(await page.locator('#chartsSelection').innerText(), /34 of 74 records/);
+  await page.getByRole('button', { name: 'Clear this slice' }).click();
+  assert.equal(await missing.getAttribute('aria-pressed'), 'false');
+  assert.equal(reads, 1);
 });
 
 test('Charts on a phone keep every accounts and owner column under its own header', async t => {
