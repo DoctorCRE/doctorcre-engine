@@ -12,11 +12,15 @@ class BrowserSetupTest(unittest.TestCase):
         self.module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(self.module)
 
-    def run_setup(self, install=0):
+    def run_setup(self, install=0, cached=(), offline=0, dependency_check=0):
         calls = []
 
         def run(command, **options):
             calls.append(command)
+            if '--no-download' in command:
+                return subprocess.CompletedProcess(command, offline)
+            if '--dry-run' in command:
+                return subprocess.CompletedProcess(command, dependency_check)
             config_path = next(arg.removeprefix('APT_CONFIG=') for arg in command if arg.startswith('APT_CONFIG='))
             self.assertIn(f'Dir::Cache::archives "{home / ".cache" / "playwright-apt"}";', Path(config_path).read_text())
             return subprocess.CompletedProcess(command, install)
@@ -29,6 +33,10 @@ class BrowserSetupTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory:
             home = Path(directory)
+            archives = home / '.cache' / 'playwright-apt'
+            archives.mkdir(parents=True)
+            for name in cached:
+                (archives / name).touch()
             with (
                 patch.object(self.module.subprocess, 'Popen', side_effect=popen),
                 patch.object(self.module.subprocess, 'run', side_effect=run),
@@ -47,6 +55,25 @@ class BrowserSetupTest(unittest.TestCase):
         self.assertEqual(calls[0][-3:], ['install-deps', 'chromium', 'webkit'])
         self.assertEqual(calls[1][-3:], ['install', 'chromium', 'webkit'])
         self.assertNotIn('--with-deps', calls[1])
+
+    def test_cached_dependencies_are_installed_and_checked_without_network(self):
+        result, calls = self.run_setup(cached=['a.deb', 'b.deb', 'README'])
+        self.assertEqual(result, 0)
+        offline, verify, browsers = calls
+        self.assertIn('--no-download', offline)
+        self.assertIn(f'Dir::Cache::archives={offline[-1].parent}', offline)
+        self.assertEqual([path.name for path in offline[-2:]], ['a.deb', 'b.deb'])
+        self.assertEqual(verify[-4:], ['install-deps', '--dry-run', 'chromium', 'webkit'])
+        self.assertEqual(browsers[-3:], ['install', 'chromium', 'webkit'])
+
+    def test_incomplete_archives_fall_back_to_bounded_network_install(self):
+        for statuses in [{'offline': 100}, {'dependency_check': 1}]:
+            with self.subTest(statuses=statuses):
+                result, calls = self.run_setup(cached=['a.deb'], **statuses)
+                self.assertEqual(result, 0)
+                self.assertIn('10m', calls[-2])
+                self.assertEqual(calls[-2][-3:], ['install-deps', 'chromium', 'webkit'])
+                self.assertEqual(calls[-1][-3:], ['install', 'chromium', 'webkit'])
 
     def test_apt_reads_ubuntu_sources_only(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { globSync } from "node:fs";
 import { mkdtempDisposable, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { exportPKCS8, generateKeyPair } from "jose";
 import {
 	loadNextSection,
@@ -74,10 +74,10 @@ await withCheckDatabases(() =>
 				// Small runners can run more files while their tests wait for PostgreSQL.
 				const cpus = availableParallelism();
 				const concurrency = Math.max(cpus - 1, Math.min(2 * cpus, 8));
-				await using cache = await mkdtempDisposable(
+				await using keys = await mkdtempDisposable(
 					join(tmpdir(), "doctorcre-test-"),
 				);
-				const accessKey = join(cache.path, "access-key.pem");
+				const accessKey = join(keys.path, "access-key.pem");
 				const { privateKey } = await generateKeyPair("RS256", {
 					extractable: true,
 				});
@@ -103,7 +103,8 @@ await withCheckDatabases(() =>
 					["--test", `--test-concurrency=${concurrency}`, ...selectedTests],
 					{
 						...env,
-						NODE_COMPILE_CACHE: cache.path,
+						NODE_COMPILE_CACHE:
+							process.env.NODE_COMPILE_CACHE ?? resolve("out/node-compile-cache"),
 						TEST_ACCESS_KEY_FILE: accessKey,
 						TEST_CONNECTION_POOL: "1",
 						TEST_COPY_SNAPSHOT: copySnapshot,

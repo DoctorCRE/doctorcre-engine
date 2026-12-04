@@ -8,6 +8,8 @@ on:
     branches: [main]
 permissions:
   contents: read
+env:
+  NODE_COMPILE_CACHE: ${{ github.workspace }}/out/node-compile-cache
 concurrency:
   group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -67,7 +69,21 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
       - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            out/node-compile-cache
+            out/engine.tsbuildinfo
+          key: engine-compilers-${{ runner.os }}-${{ hashFiles('.node-version', 'package-lock.json') }}-${{ github.sha }}
+          restore-keys: engine-compilers-${{ runner.os }}-${{ hashFiles('.node-version', 'package-lock.json') }}-
       - run: npm run check:engine
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            out/node-compile-cache
+            out/engine.tsbuildinfo
+          key: engine-compilers-${{ runner.os }}-${{ hashFiles('.node-version', 'package-lock.json') }}-${{ github.sha }}
 
   app:
     needs: changes
@@ -87,6 +103,14 @@ jobs:
           cache: npm
           cache-dependency-path: app/package-lock.json
       - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            out/node-compile-cache
+            app/out/app.tsbuildinfo
+            app/out/worker.tsbuildinfo
+          key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
+          restore-keys: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-
       - name: Scan App files for private data
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
         run: |
@@ -99,6 +123,14 @@ jobs:
       - run: npm run artifact:verify
       - run: npm run deployment:check
       - run: node --test test/client-lint-check.test.mjs
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            out/node-compile-cache
+            app/out/app.tsbuildinfo
+            app/out/worker.tsbuildinfo
+          key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
 
   app-browser:
     name: app-browser (${{ matrix.lane }}${{ matrix.shard }})
