@@ -376,8 +376,10 @@ async function verifyTypedSnooze(t: TestContext, width: number) {
       },
     });
   });
-  await region.locator("article").first().hover();
-  await region.getByRole("button", { name: "Snooze", exact: true }).click();
+  await page.mouse.move(0, 0);
+  const snooze = region.getByRole("button", { name: "Snooze", exact: true });
+  await snooze.focus();
+  await snooze.click();
   const dialog = page.getByRole("dialog", { name: "Snooze cards" });
   await dialog.getByText("Pick a time", { exact: true }).click({ timeout: 10_000 });
   const input = dialog.getByRole("textbox", { name: "Type a date" });
