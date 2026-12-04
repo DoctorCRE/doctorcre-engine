@@ -10,6 +10,13 @@ import {
 
 test("valid PDF, PNG and JPEG structures agree with the declared extension and MIME", () => {
 	assert.equal(checkFile(samplePdf(), "application/pdf"), true);
+	assert.equal(
+		checkFile(
+			samplePdf("/Info (Ordinary text mentioning /JS)"),
+			"application/pdf",
+		),
+		true,
+	);
 	assert.equal(checkFile(samplePng, "image/png"), true);
 	assert.equal(checkFile(sampleJpeg, "image/jpeg"), true);
 	assert.equal(matchesFileName("example.JPEG", "image/jpeg"), true);

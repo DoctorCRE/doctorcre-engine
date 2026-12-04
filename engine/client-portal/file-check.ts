@@ -47,7 +47,6 @@ function pdf(bytes: Buffer) {
 	const dangerous = new Set([
 		"Encrypt",
 		"JavaScript",
-		"JS",
 		"Launch",
 		"RichMedia",
 		"EmbeddedFile",
