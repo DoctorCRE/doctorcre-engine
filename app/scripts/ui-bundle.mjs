@@ -57,6 +57,7 @@ export const UI_ENTRIES = {
   'ui-note-bullets': 'note-bullets',
   'ui-card-due': 'card-due',
   'ui-scroll-thumb': 'scroll-thumb',
+  'ui-scroll-motion': 'scroll-motion',
   'ui-new-version': 'new-version',
   'ui-live-channel': 'live-channel',
   'ui-quick-add': 'quick-add',

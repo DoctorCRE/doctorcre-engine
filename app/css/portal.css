@@ -1,3 +1,5 @@
+@import url("/css/scroll-motion.css");
+
 body {
   margin: 0;
   background: var(--ground);
@@ -145,6 +147,19 @@ button:disabled {
   gap: .5rem;
   list-style: none;
   padding: 0;
+}
+
+/* On a phone the deals sit in one row that slides sideways. */
+@media (max-width: 40rem) {
+  .portal-deal-switcher ul {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .portal-deal-switcher li {
+    flex: none;
+  }
 }
 
 .portal-deal-switcher a {

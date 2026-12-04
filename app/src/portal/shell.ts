@@ -29,6 +29,7 @@ const headers = [
 const assets = new Set([
   "/css/tokens.css",
   "/css/portal.css",
+  "/css/scroll-motion.css",
   "/js/theme-boot.js",
   "/js/ui-client-portal-sign-in.generated.js",
   "/js/ui-client-portal-deal.generated.js",
