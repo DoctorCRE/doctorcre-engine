@@ -1,25 +1,25 @@
-import { z } from "zod";
+import { z } from "zod/mini";
 import type { ClientPortalView } from "../deal-client-portal.ts";
 import { defineSection, esc, fields, portalRequest } from "./sharing.ts";
 
 const draftSchema = z.object({
-  revision: z.number().int().positive(),
+  revision: z.int().check(z.positive()),
   properties: z.array(
     z.object({
       property_id: z.guid(),
-      name: z.string().nullable(),
+      name: z.nullable(z.string()),
       address: z.string(),
-      size_sf: z.number().int().nullable(),
-      rate: z.string().nullable(),
-      photo_href: z.string().nullable(),
+      size_sf: z.nullable(z.int()),
+      rate: z.nullable(z.string()),
+      photo_href: z.nullable(z.string()),
     }),
   ),
   reactions: z.array(
     z.object({
       property_id: z.guid(),
-      author: z.string().nullable(),
+      author: z.nullable(z.string()),
       reaction: z.string(),
-      note: z.string().nullable(),
+      note: z.nullable(z.string()),
       tags: z.array(z.string()),
     }),
   ),

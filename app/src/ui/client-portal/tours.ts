@@ -1,8 +1,8 @@
-import { z } from "zod";
+import { z } from "zod/mini";
 import type { ClientPortalView } from "../deal-client-portal.ts";
 import { portalEscape as esc, portalPartnerPath, savePortalPartner } from "./requests.ts";
 
-const text = z.string().nullable();
+const text = z.nullable(z.string());
 const rsvp = z.enum(["confirmed", "needs_reschedule"]);
 const response = z.object({
   party_id: z.uuid(),
@@ -14,7 +14,7 @@ const response = z.object({
 const revision = z.object({
   id: z.uuid(),
   plan_revision: z.number(),
-  release_id: z.uuid().nullable(),
+  release_id: z.nullable(z.uuid()),
   itinerary: z.object({
     time_zone: z.string(),
     stops: z.array(z.object({ property_id: z.uuid(), address: text, suite: text, note: text })),

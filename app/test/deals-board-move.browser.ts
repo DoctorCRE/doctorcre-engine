@@ -78,14 +78,9 @@ async function openBoard(
     await server.close();
   });
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-  t.after(async () => {
-    try {
-      await page.unrouteAll({ behavior: "wait" });
-    } finally {
-      await browser.close();
-    }
-  });
+  const { page, close } = await browser.newRoutedPage({ viewport: { width: 1440, height: 900 } });
+  t.after(close);
+  t.after(() => browser.close());
   await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
     const request = route.request();
     const body = request.postData();
@@ -311,14 +306,22 @@ test("dropping a card in the lower empty area of an empty or partially filled co
     { seen_change_id: 7, phase: { from: "negotiation", to: "legal" } },
     { seen_change_id: 8, phase: { from: "legal", to: "negotiation" } },
   ]);
+  await page.waitForFunction(async () => {
+    const app = "/js/pipeline.js";
+    const { state } = await import(app);
+    const sync = state.boardSync.status();
+    return !sync.board_read_in_flight && !sync.refresh_pending;
+  });
 
-  const ddHeader = await dueDiligence.locator("h3").boundingBox();
-  const ddAdd = await dueDiligence.locator(".column-add").boundingBox();
-  assert.ok(ddHeader && ddAdd);
-  const partialDrop = {
-    x: ddHeader.x + ddHeader.width / 2 - boardBox.x,
-    y: Math.max(ddHeader.y + ddHeader.height + 340, ddAdd.y + ddAdd.height + 120) - boardBox.y,
-  };
+  const partialDrop = await board.evaluate((element) => {
+    const column = element.querySelector('.kanban-column[data-column="due_diligence"]');
+    const header = column?.querySelector("h3")?.getBoundingClientRect();
+    const add = column?.querySelector(".column-add")?.getBoundingClientRect();
+    if (!header?.width || !add?.width) return null;
+    const { x, y } = element.getBoundingClientRect();
+    return { x: header.x + header.width / 2 - x, y: Math.max(header.bottom + 340, add.bottom + 120) - y };
+  });
+  assert.ok(partialDrop);
   await card.dragTo(board, { targetPosition: partialDrop });
   const ddQuestion = page.getByRole("dialog", { name: "Move this deal to Due Diligence?" });
   await ddQuestion.waitFor({ timeout: 5000 });

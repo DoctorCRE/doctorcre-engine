@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/mini";
 import type { ClientPortalView } from "../deal-client-portal.ts";
 
 export const portalEscape = (value: string) =>
@@ -30,15 +30,15 @@ const requests = z.object({
       id: z.uuid(),
       label: z.string(),
       contact: z.string(),
-      due_on: z.string().nullable(),
+      due_on: z.nullable(z.string()),
       state: z.string(),
-      review_note: z.string().nullable(),
+      review_note: z.nullable(z.string()),
       uploads: z.array(
         z.object({
           id: z.uuid(),
           state: z.string(),
           created_at: z.string(),
-          review_note: z.string().nullable(),
+          review_note: z.nullable(z.string()),
         }),
       ),
     }),

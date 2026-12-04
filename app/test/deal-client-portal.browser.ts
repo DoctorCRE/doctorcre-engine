@@ -340,6 +340,12 @@ test("the client website opens unlocked and the portal copies its link and opens
   );
   assert.ok(!tab.url().includes(previewGrant), "no URL carries the grant");
   await tab.close();
+
+  await page.route("**/client-portal/sharing/state", (route) =>
+    route.fulfill({ json: { contacts: [{ party_id: contactId, name: "Example Updated Contact", enrolled: true }] } }),
+  );
+  await page.getByRole("button", { name: "Refresh deal", exact: true }).click();
+  await portal.getByRole("button", { name: /^View as Example Updated Contact/ }).waitFor();
 });
 
 test("a deal with no client website says so in one line", async (t) => {

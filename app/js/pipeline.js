@@ -2032,6 +2032,10 @@ function foldEmptyTab(id, empty) {
   const rows = document.querySelector('#workspace-overview [data-empty-tabs]');
   if (rows) rows.innerHTML = emptyTabRowsHtml();
 }
+function mountClientPortal() {
+  const template = $('workspace-client-portal')?.querySelector('[data-detail-read="client-website"] > template');
+  if (template) template.replaceWith(template.content);
+}
 function selectWorkspaceTab(id) {
   pendingWorkspaceTab = null;
   if ($(`tab-${id}`).hidden) id = 'overview';
@@ -2052,6 +2056,7 @@ function selectWorkspaceTab(id) {
   if (id === 'plan') renderPlan(state.panelDetail);
   if (id === 'documents') void dealDocumentsPanel?.load();
   if (id === 'tours') void dealToursPanel?.load();
+  if (id === 'client-portal') mountClientPortal();
   if (id === 'activity') {
     const legacyEvidence = $('panelEvidenceSection');
     if (legacyEvidence) legacyEvidence.open = true;
@@ -2886,7 +2891,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     <div data-detail-read="vendors">${renderDealVendors(d.vendors)}</div>${ownerHtml}${prospectHtml}
     <div data-detail-read="updates">${renderDealUpdates(detail, Date.now(), { engineSignIn: engineMode, noteHtml: text => linkRecordNames(text, detail.record_links) })}</div>`}</section>
     <section id="workspace-documents" role="tabpanel" aria-labelledby="tab-documents" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Documents</h2></div><div data-detail-read="filed-documents">${filedDocumentsHtml(detail.documents)}</div>${detail.next_deal_saves ? '<div id="deal-document-upload"></div>' : ''}<div id="dealOfferRounds"></div>` : ''}</section>
-    <section id="workspace-client-portal" role="tabpanel" aria-labelledby="tab-client-portal" hidden>${fromEngine ? `<div data-detail-read="client-website">${clientPortalHtml({ deal: d.id, url: d.client_portal_url, clientName: d.client_name })}</div>${engineMode ? '<div id="dealPortalWebsiteSkill"></div>' : ''}<div id="deal-client-copy"></div>` : ''}</section>
+    <section id="workspace-client-portal" role="tabpanel" aria-labelledby="tab-client-portal" hidden>${fromEngine ? `<div data-detail-read="client-website"><template>${clientPortalHtml({ deal: d.id, url: d.client_portal_url, clientName: d.client_name })}</template></div>${engineMode ? '<div id="dealPortalWebsiteSkill"></div>' : ''}<div id="deal-client-copy"></div>` : ''}</section>
     <section id="workspace-tours" role="tabpanel" aria-labelledby="tab-tours" hidden>${fromEngine && engineMode && planTours ? '<div id="dealToursWebsiteSkill" hidden></div>' : ''}<div id="dealToursContent">${engineMode ? '<p>Not available yet</p>' : ''}</div></section>
     <section id="workspace-plan" role="tabpanel" aria-labelledby="tab-plan" hidden></section>
     <section id="workspace-activity" role="tabpanel" aria-labelledby="tab-activity" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Activity</h2><button class="btn btn-quiet" type="button" data-activity-find>Find in Activity</button></div>${activityPanel(detail, planTours)}` : `<div data-detail-read="events">${workspaceEventsHtml(detail, nextItem)}</div>${renderDealTimeline(detail)}
@@ -3210,6 +3215,7 @@ async function readPanel(id) {
             disposeActivityPane();
             fresh = replaceActivityRead(current, fresh, focused);
           } else current.replaceWith(fresh);
+          if (fresh.dataset.detailRead === 'client-website' && workspaceTab === 'client-portal') mountClientPortal();
           if (fresh.dataset.detailRead === 'add-critical-date') enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
           if (fresh.dataset.detailRead === 'updates') mountPanelActivityAttribution();
           if (fresh.dataset.detailRead === 'activity') mountActivityPane(detail);

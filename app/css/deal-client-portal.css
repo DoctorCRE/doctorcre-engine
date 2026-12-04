@@ -8,7 +8,7 @@
 .deal-client-portal-preview:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .deal-client-portal button:disabled { cursor: wait; }
 .deal-client-portal-none { margin-block: var(--space-4); color: var(--fg-muted); }
-/* Room for the longest label, so Copied does not move Open as client. */
+/* Room for the longest label, so Copied does not move the preview controls. */
 .deal-client-portal-line > [data-copy-client-link] { min-width: calc(16ch + 2 * var(--space-4)); }
 deal-client-portal-access, deal-client-portal-sharing, deal-client-portal-messages { display: block; }
 .deal-client-portal-list { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
@@ -31,4 +31,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   .deal-client-portal-line { padding-inline-end: calc(var(--touch) + var(--space-2)); }
   .deal-client-portal-line > h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .deal-client-portal-line > [data-copy-client-link] { min-width: 0; }
+  .deal-client-portal:has(> .deal-client-portal-preview) > .deal-client-portal-line { display: contents; }
+  deal-client-portal-access > .deal-client-portal { margin-block-end: var(--space-1); }
+  deal-client-portal-access > .deal-client-portal-none { margin-block: 0; }
 }

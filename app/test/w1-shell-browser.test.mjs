@@ -221,15 +221,15 @@ test('at 200% zoom exactly the active destination is current and the bar stays u
   assert.deepEqual(await current(), ['Calendar'], 'only Calendar is current after navigating');
 });
 
-test('workspace pages have global controls and the standalone portal fits desktop and phone', async t => {
+test('workspace pages have global controls and the old client portal bookmark fits desktop and phone', async t => {
   const { page, errors } = await open(t, { reducedMotion: "reduce" });
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:960});
     for (const path of Object.keys(contract.routes)) {
       await page.goto(`http://localhost${path}`);
       if (path === '/client-portal') {
-        await page.getByRole('heading', { name: 'Your client portal', exact: true }).waitFor();
-        assert.equal(await page.getByLabel('Portal password').count(), 1);
+        await page.getByRole('heading', { name: 'Client websites', exact: true }).waitFor();
+        assert.equal(await page.getByRole('link', { name: 'Deals', exact: true }).getAttribute('href'), '/deals');
         assert.equal(await page.locator('#appShell, #selfAvatar, #callModeButton, #colorAssistButton').count(), 0);
       } else {
         await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
