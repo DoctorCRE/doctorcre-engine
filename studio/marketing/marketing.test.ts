@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { intakeClient } from "./intake.ts";
@@ -280,6 +282,37 @@ test("the detector skips 39 words, scores 40 words, and uses the highest window"
 		]),
 	);
 });
+
+for (const scenario of [
+	"offline model loading",
+	"unbatched tensors",
+	"batched tensors",
+]) {
+	test(`Desklib scores text with ${scenario}`, () => {
+		const fixtures = join(import.meta.dirname, "fixtures");
+		const result = spawnSync(
+			"python3",
+			[
+				"-IBS",
+				join(fixtures, "desklib_stub.py"),
+				join(import.meta.dirname, "desklib.py"),
+				scenario,
+			],
+			{
+				encoding: "utf8",
+				input: JSON.stringify({
+					model: fixtures,
+					text: "Example office lease",
+				}),
+			},
+		);
+		assert.ifError(result.error);
+		assert.equal(result.status, 0, result.stderr);
+		assert.deepEqual(JSON.parse(result.stdout), [
+			{ start: 0, end: 3, tokens: 5, score: 0.75 },
+		]);
+	});
+}
 
 const spike = {
 	spike_key: "a".repeat(64),
