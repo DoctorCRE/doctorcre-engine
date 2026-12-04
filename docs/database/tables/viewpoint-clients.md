@@ -167,8 +167,10 @@ flowchart LR
   center --- n0
   n1["Knowledge (area)"]
   center --- n1
-  n2["Vendors and territories (area)"]
+  n2["Marketing review (area)"]
   center --- n2
+  n3["Vendors and territories (area)"]
+  center --- n3
 ```
 
 ## Foreign keys
@@ -202,6 +204,7 @@ flowchart LR
 | [client_vertical](next.client_vertical.md) (`changed_by_job`)                             | [job](next.job.md) (`slug`)                               |
 | [client_vertical](next.client_vertical.md) (`party_id`, `role`)                           | [party_role](next.party_role.md) (`party_id`, `role`)     |
 | [client_vertical](next.client_vertical.md) (`vertical`)                                   | [practice_type](next.practice_type.md) (`label`)          |
+| [idea_scope](next.idea_scope.md) (`practice_type`)                                        | [practice_type](next.practice_type.md) (`slug`)           |
 | [knowledge_scope](next.knowledge_scope.md) (`practice_type`)                              | [practice_type](next.practice_type.md) (`slug`)           |
 | [national_account](next.national_account.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                       |
 | [national_account](next.national_account.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                       |
@@ -220,7 +223,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Knowledge](viewpoint-knowledge.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (5) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Knowledge](viewpoint-knowledge.md) (1) · [Marketing review](viewpoint-marketing-review.md) (1) · [People](viewpoint-people.md) (2) · [Relationships](viewpoint-relationships.md) (5) · [Users and jobs](viewpoint-users-jobs.md) (26) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 

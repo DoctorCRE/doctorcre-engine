@@ -83,6 +83,7 @@ export const UI_ENTRIES = {
   'ui-deal-documents': 'deal-documents',
   'ui-doc-chat': 'doc-chat',
   'ui-knowledge': 'knowledge',
+  'ui-marketing': 'marketing',
   'ui-workflow-todo': 'workflow-todo',
   'ui-deal-playbook': 'deal-playbook',
   'ui-checklist': 'deal-checklist',

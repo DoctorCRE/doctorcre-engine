@@ -27,9 +27,24 @@ const brokerageTopics = {
 	compliance_and_policy: "Compliance and policy",
 	case_study: "Case study",
 };
-const allTopics = Object.entries({ ...workflowTopics, ...brokerageTopics })
+const marketingTopics = {
+	marketing_claims: "Marketing claims",
+	marketing_learning: "Marketing learning",
+	marketing_playbook: "Marketing playbook",
+	marketing_visuals: "Marketing visuals",
+	marketing_voice: "Marketing voice",
+};
+const allTopics = Object.entries({
+	...workflowTopics,
+	...brokerageTopics,
+	...marketingTopics,
+})
 	.map(([slug, label]) => ({ slug, label }))
 	.sort((a, b) => (a.slug < b.slug ? -1 : 1));
+
+const historicalTopics = allTopics.filter(
+	({ slug }) => !Object.hasOwn(marketingTopics, slug),
+);
 
 const topics = async () =>
 	(
@@ -40,7 +55,7 @@ const topics = async () =>
 const asOldSystem = (statement: string) =>
 	db.query(`begin; set local engine.job = 'old_system'; ${statement}; commit;`);
 
-test("a fresh schema and the upgrade from zero or four topics give the same seventeen topics, and workflows seed after it", async () => {
+test("the brokerage and marketing migrations reproduce the fresh topic inventory and support workflow seeding", async () => {
 	assert.deepEqual(await topics(), allTopics);
 	const upgrade = await readSchema("add-brokerage-knowledge-topics.sql");
 
@@ -54,18 +69,18 @@ test("a fresh schema and the upgrade from zero or four topics give the same seve
 	assert.equal((await topics()).length, 4);
 	await db.query(upgrade);
 	await db.query(upgrade);
-	assert.deepEqual(await topics(), allTopics);
+	assert.deepEqual(await topics(), historicalTopics);
 
 	await asOldSystem("delete from knowledge_topic");
 	assert.deepEqual(await topics(), []);
 	await db.query(upgrade);
-	assert.deepEqual(await topics(), allTopics);
+	assert.deepEqual(await topics(), historicalTopics);
 
 	await asOldSystem(
 		"update knowledge_topic set label = 'Example renamed topic' where slug = 'financing'",
 	);
 	await db.query(upgrade);
-	assert.deepEqual(await topics(), allTopics);
+	assert.deepEqual(await topics(), historicalTopics);
 
 	await asOldSystem(`
 		insert into phase (slug, label)
@@ -87,5 +102,10 @@ test("a fresh schema and the upgrade from zero or four topics give the same seve
 		],
 	);
 	await db.query(upgrade);
+	assert.deepEqual(await topics(), historicalTopics);
+
+	const marketingUpgrade = await readSchema("add-marketing-approval.sql");
+	await db.query(marketingUpgrade);
+	await db.query(marketingUpgrade);
 	assert.deepEqual(await topics(), allTopics);
 });

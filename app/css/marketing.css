@@ -1,0 +1,65 @@
+.marketing { min-inline-size: 0; overflow-wrap: anywhere; }
+.marketing :is(h2, h3, p, ul, ol, dl) { margin-block: 0 var(--space-2); }
+.marketing h2 { font-size: var(--font-size-2); }
+.marketing h3 { font-size: var(--font-size-1); color: var(--fg-muted); }
+.marketing ul, .marketing ol { padding: 0; list-style: none; }
+.marketing-tabs { display: flex; gap: var(--space-1); }
+.marketing-muted { color: var(--fg-muted); font-size: var(--font-size-1); }
+.marketing-notice { padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); }
+.marketing-feedback { color: var(--fg); font-weight: var(--font-weight-strong); }
+.marketing-week, .marketing-filters, .marketing-toolbar, .marketing-actions, .marketing-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.marketing-week { color: var(--fg-muted); font-size: var(--font-size-1); }
+.marketing-toolbar { justify-content: space-between; margin-block-end: var(--space-3); }
+.marketing-filter { min-block-size: 32px; padding-inline: var(--space-3); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--font-size-1); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
+.marketing-filter[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); }
+@media (hover: hover) { .marketing-filter:hover { background: var(--surface-2); color: var(--fg); } }
+.marketing :is(button, a, input, select, textarea):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+
+.marketing-split { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: var(--space-4); block-size: calc(100dvh - 200px); min-block-size: 360px; }
+.marketing-list, .marketing-detail { min-block-size: 0; overflow: auto; }
+.marketing-day { padding-block: var(--space-2) var(--space-1); }
+.marketing-list button { display: grid; gap: var(--space-1); inline-size: 100%; min-block-size: 40px; padding: var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { .marketing-list button:hover { background: var(--surface-2); } }
+.marketing-list button[aria-current="true"] { background: var(--surface-3); }
+.marketing-row-title { font-weight: var(--font-weight-strong); }
+.marketing-row-text { color: var(--fg-muted); font-size: var(--font-size-1); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.marketing-badge { justify-self: start; padding: 2px var(--space-2); border-radius: var(--radius-1); background: var(--surface-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.marketing-badge.is-ok { background: color-mix(in srgb, var(--status-ok) 16%, transparent); color: var(--status-ok-ink); }
+.marketing-badge.is-warn { background: color-mix(in srgb, var(--status-warn) 18%, transparent); color: var(--status-warn-ink); }
+.marketing-badge.is-danger { background: color-mix(in srgb, var(--status-danger) 16%, transparent); color: var(--status-danger-ink); }
+.marketing-detail { display: grid; align-content: start; gap: var(--space-3); padding-inline-end: var(--space-2); }
+.marketing-detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.marketing-detail-head h2 { margin: 0; }
+.marketing-preview { padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
+.marketing-slides { display: grid; gap: var(--space-2); }
+.marketing-slides li { display: grid; gap: var(--space-1); min-inline-size: 0; padding: var(--space-2); border-radius: var(--radius-1); background: var(--surface-2); font-size: var(--font-size-1); }
+.marketing-slides img { display: block; max-inline-size: 100%; max-block-size: 65vh; object-fit: contain; }
+.marketing-slides iframe { display: block; inline-size: 100%; block-size: 65vh; border: 0; }
+.marketing-caption { white-space: pre-wrap; }
+.marketing-editor { display: grid; gap: var(--space-2); }
+.marketing :is(input, select, textarea) { min-block-size: 32px; max-inline-size: 100%; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }
+.marketing textarea { padding-block: var(--space-2); resize: vertical; }
+.marketing [aria-invalid="true"] { border-color: var(--status-danger); }
+.marketing-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); }
+.marketing-facts dt { color: var(--fg-muted); }
+.marketing-facts dd { margin: 0; }
+
+.marketing-linkedin-list > li, .marketing-lessons > li, .marketing-rows > li { display: grid; gap: var(--space-1); padding-block: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
+.marketing-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--space-1) var(--space-3); }
+.marketing-readings dt { color: var(--fg-muted); font-size: var(--font-size-1); }
+.marketing-readings dd { margin: 0; }
+.marketing-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-2) var(--space-3); }
+.marketing-numbers > :is(p, div) { grid-column: 1 / -1; }
+.marketing-metric { display: grid; gap: var(--space-1); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.marketing-metric :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
+.marketing-metric legend { padding: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.marketing-linkedin details summary { cursor: pointer; padding-block: var(--space-2); color: var(--fg-muted); }
+.marketing-scorecard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: var(--space-4) var(--space-6); }
+
+@media (max-width: 760px) {
+  .marketing-split { grid-template-columns: minmax(0, 1fr); block-size: auto; min-block-size: 0; }
+  .marketing-list, .marketing-detail { overflow: visible; }
+}
+@media (pointer: coarse) {
+  .marketing :is(button, input, select, .marketing-filter) { min-block-size: var(--touch); }
+}

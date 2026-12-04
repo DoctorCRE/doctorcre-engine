@@ -9,6 +9,44 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop function next.marketing_week(uuid,date), next.marketing_day_7_averages(timestamptz);
+		drop function next.post_latest_quality_checks(uuid), next.post_rotation_conflicts(uuid), next.posts_at_day_7(timestamptz);
+		drop function next.post_day_7(timestamptz);
+		drop table next.marketing_attribution, next.link_click, next.tracked_link;
+		drop function next.marketing_attribution_party_found_by_post();
+		drop trigger idea_source_approved on next.post;
+		drop trigger post_approval_reasons on next.post;
+		drop trigger post_checked_before_auto on next.post;
+		drop trigger post_checked_before_auto on next.post_media;
+		drop trigger post_rotation on next.post;
+		drop trigger post_rotation on next.post_media;
+		drop trigger post_media_instagram_jpeg on next.post_media;
+		drop trigger post_review_approved_by_partner on next.post_review;
+		drop trigger post_approved_before_scheduled on next.post_text;
+		drop trigger post_final on next.post;
+		drop index next.post_review_once;
+		create unique index post_review_once on next.post_review (post_id, outcome) where outcome <> 'edited';
+		drop table next.idea_scope, next.idea_source, next.rotation_rule, next.post_quality_check;
+		drop trigger post_approved_before_scheduled on next.post;
+		drop trigger post_engine_publishes_from on next.post;
+		alter table next.idea drop column builds_on_idea_id, drop column what_changed, drop column is_exploration;
+		alter table next.design_template drop column format, drop column document_id, drop column introduced_on,
+			drop column retired_on, drop column is_approved;
+		alter table next.post drop column approval_mode, drop column approval_reasons, drop column rotation_override_note,
+			drop column external_publisher, drop constraint post_status_check,
+			add constraint post_status_check check (status in ('scheduled', 'publishing', 'published', 'failed', 'cancelled'));
+		create trigger post_engine_publishes_from before insert or update of status on next.post
+			for each row when (new.status in ('scheduled', 'publishing')) execute function next.post_engine_publishes_from();
+		create trigger post_final before update on next.post
+			for each row when (old.status in ('published', 'failed', 'cancelled') and old.* is distinct from new.*)
+			execute function next.post_final();
+		alter table next.post_review drop constraint post_review_outcome_check,
+			drop constraint post_review_text_version_check, drop constraint post_review_edit_names_its_text,
+			drop constraint post_review_post_id_outcome_text_version_key,
+			add constraint post_review_outcome_check check (outcome in ('edited', 'cancelled', 'no_response')),
+			add constraint post_review_text_version_check check (text_version > 1),
+			add constraint post_review_edit_names_its_text check ((outcome = 'edited') = (text_version is not null)),
+			add unique (post_id, text_version);
 		do $$
 		begin
 			execute 'drop function ' || (
@@ -49,6 +87,9 @@ before(async () => {
 				', saved_in)', ')'), ', pg_current_xact_id());', ');');
 		end $$;
 		drop table next.morning_digest_delivery, next.morning_digest_preference;
+		drop function next.propose_marketing_lesson(uuid,text,text,text,text[]);
+		drop table next.post_handoff;
+		drop table next.metric_sync;
 		drop trigger resolve_proposal_ask on next.proposal;
 		drop trigger require_handoff_ask on next.proposal;
 		drop trigger zz_keep_attention_proposal_route on next.proposal;

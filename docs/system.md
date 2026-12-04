@@ -39,5 +39,5 @@ The coordinator reports unresolved owner choices on the private roadmap. Use the
 - [Brokerage vocabulary](glossary.md) and [business record boundaries](new-database.md).
 - [Partner devices](../schema/add-partner-push-devices.sql) and [deal workflow guidance](../schema/add-deal-workflow-playbook.sql).
 - [Database drawings](database/README.md), [schema](../schema/next.sql) and [decisions](decisions.md).
-- [Screen design principles](design-principles.md) and briefs for [Home](screens/home-inbox.md), [Deals](screens/deals.md), [Calendar](screens/calendar.md), [Clients](screens/clients.md), [Leads](screens/leads.md), [Vendors](screens/vendors.md), [Invoices](screens/invoices.md), [Search](screens/search.md), [Doc](screens/doc.md) and [Knowledge](screens/knowledge.md).
+- [Screen design principles](design-principles.md) and briefs for [Home](screens/home-inbox.md), [Deals](screens/deals.md), [Calendar](screens/calendar.md), [Clients](screens/clients.md), [Leads](screens/leads.md), [Vendors](screens/vendors.md), [Invoices](screens/invoices.md), [Search](screens/search.md), [Doc](screens/doc.md), [Knowledge](screens/knowledge.md) and [Marketing](screens/marketing.md).
 - [Industry and company knowledge](knowledge/README.md) and [the brokerage ontology](ontology/model.md).

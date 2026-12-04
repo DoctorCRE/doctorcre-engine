@@ -283,9 +283,18 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.idea_scope
+      - next.idea_source
+      - next.metric_sync
+      - next.tracked_link
+      - next.link_click
+      - next.marketing_attribution
       - next.platform_metric
+      - next.post_handoff
+      - next.post_quality_check
       - next.post_review
       - next.post_text
+      - next.rotation_rule
   - id: social-accounts
     name: Social accounts
     desc: Tables in this area and their foreign keys, including links to other areas.

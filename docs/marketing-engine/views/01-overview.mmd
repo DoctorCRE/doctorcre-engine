@@ -1,0 +1,36 @@
+flowchart TD
+	n1(["A new week starts"])
+	n2["What we know: shared playbooks, each partner's voice, approved lessons"]
+	n3["Last week's results and fresh topics from our own work, with no client details"]
+	n4(["Writer drafts the week's posts on the office Mac"])
+	n5{{"Do the quality checks all pass?"}}
+	n6["Waits for a partner to approve it"]
+	n7["Set to go out on its own"]
+	n8(["Goes live on LinkedIn, Instagram or Facebook"])
+	n9(["Cancelled and never posted"])
+	n10["Day-7 results, link clicks and new leads gathered"]
+	n11(["Partner approves what we learned"])
+	n12(["Next week's writing starts from what we learned"])
+	n1 -->|Weekly run begins| n3
+	n2 -->|Guides the voice and facts| n4
+	n3 -->|Supplies topics and what to avoid| n4
+	n4 -->|Finished draft| n5
+	n5 -->|All green| n7
+	n5 -->|Needs a human eye| n6
+	n6 -->|Partner approves this exact wording| n7
+	n6 -->|No approval before the cutoff| n9
+	n7 -->|Nobody cancels in time| n8
+	n7 -->|Partner cancels| n9
+	n8 -->|A week later| n10
+	n10 -->|Suggests lessons| n11
+	n11 -->|Added to what we know| n12
+	class n1,n8,n9,n12 terminal
+	class n2,n3,n10 stage
+	class n6,n7 step
+	class n4,n11 worker
+	class n5 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
