@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
 import type { WriterEnv } from "../save.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -18,22 +18,34 @@ authenticated.route("/", partnerApi);
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
-		insert into party (id, kind, name) values ('${id(1)}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a');
+		alter table app_user alter column is_account_partner
+			set expression as (slug in ('partner_a', 'partner_b', 'partner_c'));
+		insert into party (id, kind, name) values
+			('${id(1)}', 'person', 'Example Partner A'),
+			('${id(4)}', 'person', 'Example Partner B'),
+			('${id(5)}', 'person', 'Example Partner C'),
+			('${id(6)}', 'company', 'Example Company');
+		insert into app_user (id, slug) values
+			('${id(1)}', 'partner_a'), ('${id(4)}', 'partner_b'), ('${id(5)}', 'partner_c');
 		insert into social_account (id, platform, owner_party_id, handle, engine_publishes_from) values
 			('${id(2)}', 'linkedin', '${id(1)}', 'example-linkedin', '-infinity'),
-			('${id(3)}', 'facebook', '${id(1)}', 'example-facebook', '-infinity');
+			('${id(3)}', 'facebook', '${id(1)}', 'example-facebook', '-infinity'),
+			('${id(7)}', 'linkedin', '${id(4)}', 'example-partner-b', '-infinity'),
+			('${id(8)}', 'linkedin', '${id(5)}', 'example-partner-c', '-infinity'),
+			('${id(9)}', 'linkedin', '${id(6)}', 'example-company', '-infinity');
 		insert into post (id, social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id, reason)
 		values
 			('${id(10)}', '${id(2)}', 'linkedin', 'text', '2025-03-07', 'published', '2025-03-07 18:00:00.123456+00', '10', null),
 			('${id(11)}', '${id(2)}', 'linkedin', 'text', '2025-03-17', 'scheduled', null, null, null),
 			('${id(12)}', '${id(3)}', 'facebook', 'text', '2025-03-07', 'published', '2025-03-07', '12', null),
 			('${id(13)}', '${id(2)}', 'linkedin', 'text', now(), 'published', now(), '13', null),
-			('${id(14)}', '${id(2)}', 'linkedin', 'text', '2025-04-07', 'published', '2025-04-07', '14', null);
+			('${id(14)}', '${id(2)}', 'linkedin', 'text', '2025-04-07', 'published', '2025-04-07', '14', null),
+			('${id(15)}', '${id(7)}', 'linkedin', 'text', '2025-04-07', 'published', '2025-04-07', '15', null),
+			('${id(16)}', '${id(8)}', 'linkedin', 'text', '2025-04-07', 'published', '2025-04-07', '16', null),
+			('${id(17)}', '${id(9)}', 'linkedin', 'text', '2025-04-07', 'published', '2025-04-07', '17', null);
 		update post set status = 'cancelled', reason = 'Example cancellation' where id = '${id(11)}';
 		insert into measurement (post_id, platform, metric, taken_at, source, value)
 		select p.id, p.platform, 'views', p.published_at + reading.age, 'linkedin_chrome', reading.value
@@ -85,6 +97,24 @@ test("day-7 entry refuses non-LinkedIn, unpublished, young and incomplete readin
 		(await app.request(path, { method: "POST" }, bindings)).status,
 		401,
 	);
+});
+
+test("partners can enter company readings and are refused for either of two other personal accounts", async () => {
+	for (const post of [15, 16]) {
+		const response = await submit(post, post + 10);
+		assert.equal(response.status, 403);
+		assert.deepEqual(await response.json(), { error: "not_your_account" });
+	}
+	assert.deepEqual(
+		(
+			await db.query(
+				"select post_id from measurement where post_id in ($1, $2)",
+				[id(15), id(16)],
+			)
+		).rows,
+		[],
+	);
+	assert.equal((await submit(17, 27)).status, 201);
 });
 
 test("a hand entry beats an earlier Chrome reading and survives later catch-up", async () => {

@@ -12,6 +12,8 @@ import { Scorecard } from "./marketing-scorecard.tsx";
 
 const text = z.string();
 const nullableText = text.nullable();
+const accountOwner = z.object({ id: text, slug: nullableText, name: text });
+const marketingPartner = accountOwner.extend({ is_self: z.boolean() });
 const qualityCheck = z.object({
   check_kind: text,
   provider: text,
@@ -26,6 +28,7 @@ const queuePost = z.object({
   id: text,
   social_account_id: text,
   account_handle: text,
+  owner: accountOwner,
   platform: text,
   format: text,
   scheduled_at: text,
@@ -63,6 +66,7 @@ const reading = z.object({
 const linkedInPost = z.object({
   post_id: text,
   account_handle: text,
+  owner: accountOwner,
   published_at: text,
   text_preview: text,
   can_review: z.boolean(),
@@ -72,6 +76,8 @@ const linkedInPost = z.object({
 });
 const queueSchema = z.object({
   week_start: text,
+  partners: z.array(marketingPartner),
+  accounts: z.array(z.object({ id: text, platform: text, handle: text, owner: accountOwner })),
   posts: z.array(queuePost),
   linkedin_day_7: z.array(linkedInPost),
   detector_summary: z.object({
@@ -105,6 +111,7 @@ const weekSchema = z.object({
   posts: z.array(
     z.object({
       id: text,
+      social_account_id: text,
       platform: text,
       format: text,
       status: text,
@@ -223,6 +230,78 @@ const tabs = [
 type Tab = (typeof tabs)[number]["id"];
 const isTab = (value: string | null): value is Tab => tabs.some((tab) => tab.id === value);
 
+type MarketingPartner = z.infer<typeof marketingPartner>;
+type PartnerView = { kind: "mine" } | { kind: "all" } | { kind: "owner"; id: string };
+
+function resolvePartnerView(selection: string | null, partners: MarketingPartner[]): PartnerView {
+  if (partners.length > 1 && selection === "all") return { kind: "all" };
+  if (selection && selection !== "mine") {
+    const owner = partners.find(({ id, slug }) => selection === id || selection === slug);
+    if (owner && !owner.is_self) return { kind: "owner", id: owner.id };
+  }
+  return { kind: "mine" };
+}
+
+function selectPartnerQueue(queue: Read<MarketingQueue>, view: PartnerView): Read<MarketingQueue> {
+  if (queue.state !== "ready" || view.kind === "all") return queue;
+  const { data } = queue;
+  const matchesPost = (post: Pick<QueuePost, "owner" | "can_review">) =>
+    view.kind === "mine" ? post.can_review : post.owner.id === view.id;
+  const ownerIds = new Set(
+    data.partners
+      .filter((partner) => (view.kind === "mine" ? partner.is_self || partner.slug === null : partner.id === view.id))
+      .map((partner) => partner.id),
+  );
+  return {
+    state: "ready",
+    data: {
+      ...data,
+      posts: data.posts.filter(matchesPost),
+      linkedin_day_7: data.linkedin_day_7.filter(matchesPost),
+      accounts: data.accounts.filter(({ owner }) => ownerIds.has(owner.id)),
+    },
+  };
+}
+
+function PartnerSwitcher({
+  partners,
+  view,
+  choose,
+}: {
+  partners: MarketingPartner[];
+  view: PartnerView;
+  choose: (selection: string) => void;
+}) {
+  if (partners.length <= 1) return null;
+  const options = [
+    { id: "mine", value: "mine", label: "Mine", pressed: view.kind === "mine" },
+    { id: "all", value: "all", label: "All partners", pressed: view.kind === "all" },
+    ...partners
+      .filter((partner) => !partner.is_self)
+      .map(({ id, slug, name }) => ({
+        id,
+        value: slug ?? id,
+        label: name,
+        pressed: view.kind === "owner" && view.id === id,
+      })),
+  ];
+  return (
+    <fieldset className="marketing-filters marketing-partners" aria-label="Partner view">
+      {options.map(({ id, value, label, pressed }) => (
+        <button
+          key={id}
+          type="button"
+          className="marketing-filter"
+          aria-pressed={pressed}
+          onClick={() => choose(value)}
+        >
+          {label}
+        </button>
+      ))}
+    </fieldset>
+  );
+}
+
 export function latestSync(syncs: Sync[], source: Sync["source"]) {
   return syncs.find((sync) => sync.source === source);
 }
@@ -250,6 +329,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
     const requested = new URLSearchParams(location.search).get("tab");
     return isTab(requested) ? requested : "queue";
   });
+  const [partner, setPartner] = useState(() => new URLSearchParams(location.search).get("partner"));
   const [week, setWeek] = useState(() => mondayOf(today));
   const [queue, setQueue] = useState<Read<MarketingQueue>>({ state: "loading" });
   const [brief, setBrief] = useState<Read<Week>>({ state: "loading" });
@@ -291,6 +371,17 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
     url.searchParams.set("tab", next);
     history.replaceState(history.state, "", url);
   };
+  const choosePartner = (next: string) => {
+    setPartner(next);
+    const url = new URL(location.href);
+    if (next === "mine") url.searchParams.delete("partner");
+    else url.searchParams.set("partner", next);
+    history.replaceState(history.state, "", url);
+  };
+  const partners = queue.state === "ready" ? queue.data.partners : [];
+  const view = resolvePartnerView(partner, partners);
+  const selectedQueue = selectPartnerQueue(queue, view);
+  const allPartners = view.kind === "all";
   const api: Api = { save, reloadQueue, reloadWeek, today };
   const weekLabel = week === mondayOf(today) ? "This week" : `Week of ${centralDay(`${week}T12:00:00Z`)}`;
   const weekControl = (
@@ -329,14 +420,17 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
       {tabsHost ? createPortal(tabList, tabsHost) : tabList}
       {syncs.state === "ready" && <SyncNotice syncs={syncs.data} />}
       <div id="marketing-panel" role="tabpanel" aria-labelledby={`marketing-tab-${tab}`} className="marketing-panel">
-        {tab === "queue" ? (
-          <Queue read={queue} api={api} week={weekControl} reload={() => void reloadQueue()} />
-        ) : (
-          <div className="marketing-toolbar">{weekControl}</div>
+        <div className="marketing-toolbar">
+          <PartnerSwitcher partners={partners} view={view} choose={choosePartner} />
+          {weekControl}
+        </div>
+        {tab === "queue" && (
+          <Queue read={selectedQueue} api={api} allPartners={allPartners} reload={() => void reloadQueue()} />
         )}
         {tab === "linkedin" && (
           <LinkedInDay7
-            queue={queue}
+            queue={selectedQueue}
+            allPartners={allPartners}
             syncs={syncs}
             api={api}
             reload={() => {
@@ -348,7 +442,9 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
         {tab === "scorecard" && (
           <Scorecard
             brief={brief}
-            queue={queue}
+            queue={selectedQueue}
+            allPartners={allPartners}
+            canDecide={view.kind === "mine"}
             api={api}
             reload={() => {
               void reloadQueue();

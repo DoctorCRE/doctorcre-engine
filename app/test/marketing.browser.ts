@@ -30,10 +30,22 @@ const check = (check_kind: string, result: string, score: number | null = null) 
   word_count: 60,
   findings: [],
 });
+const ownerA = { id: id(91), slug: "partner_a", name: "Example Partner A" };
+const ownerB = { id: id(92), slug: "partner_b", name: "Example Partner B" };
+const ownerC = { id: id(93), slug: "partner_c", name: "Example Partner C" };
+const company = { id: id(94), slug: null, name: "Example Company" };
+const accounts = [
+  { id: id(90), platform: "linkedin", handle: "example-dental-co", owner: ownerA },
+  { id: id(97), platform: "facebook", handle: "example-partner-b", owner: ownerB },
+  { id: id(98), platform: "linkedin", handle: "example-partner-c", owner: ownerC },
+  { id: id(99), platform: "linkedin", handle: "example-company", owner: company },
+  { id: id(100), platform: "instagram", handle: "example-instagram-a", owner: ownerA },
+];
 const post = (sequence: number, parts: Record<string, unknown>) => ({
   id: id(sequence),
   social_account_id: id(90),
   account_handle: "example-dental-co",
+  owner: ownerA,
   platform: "linkedin",
   format: "photo_set",
   scheduled_at: "2026-12-03T15:00:00+00:00",
@@ -63,6 +75,7 @@ const readings = (value: (metric: string) => number | null, source: string | nul
 const linkedInPost = (sequence: number, parts: Record<string, unknown>) => ({
   post_id: id(sequence),
   account_handle: "example-dental-co",
+  owner: ownerA,
   published_at: "2026-11-20T15:00:00+00:00",
   text_preview: `Example LinkedIn post ${sequence} for Harbor City.`,
   can_review: true,
@@ -104,6 +117,7 @@ const brief = {
   posts: [
     {
       id: id(80),
+      social_account_id: id(90),
       platform: "linkedin",
       format: "photo_set",
       status: "published",
@@ -113,6 +127,7 @@ const brief = {
     },
     {
       id: id(81),
+      social_account_id: id(100),
       platform: "instagram",
       format: "photo",
       status: "published",
@@ -170,6 +185,7 @@ type Engine = {
   posts: ReturnType<typeof post>[];
   linkedin: ReturnType<typeof linkedInPost>[];
   syncs: ReturnType<typeof sync>[];
+  brief: typeof brief;
   writes: { path: string; body: Record<string, unknown> }[];
 };
 
@@ -200,6 +216,8 @@ function freshEngine(): Engine {
       }),
       post(2, {
         platform: "instagram",
+        social_account_id: id(100),
+        account_handle: "example-instagram-a",
         format: "video",
         scheduled_at: "2026-12-04T18:00:00+00:00",
         approval_mode: "explicit_required",
@@ -208,6 +226,8 @@ function freshEngine(): Engine {
       }),
       post(3, {
         platform: "facebook",
+        social_account_id: id(97),
+        owner: ownerB,
         format: "photo",
         account_handle: "example-partner-b",
         scheduled_at: "2026-12-05T16:00:00+00:00",
@@ -216,6 +236,7 @@ function freshEngine(): Engine {
     ],
     linkedin: [measured, handEntered],
     syncs: [sync("linkedin_chrome", "ok"), sync("meta_insights", "ok")],
+    brief: structuredClone(brief),
     writes: [],
   };
 }
@@ -227,12 +248,14 @@ async function answer(engine: Engine, route: Route) {
     if (url.pathname === previewPath) return route.fulfill({ contentType: "image/png", body: previewPng });
     if (url.pathname === pdfPath) return route.fulfill({ contentType: "application/pdf", body: previewPdf });
     if (url.pathname === "/api/engine/marketing/syncs") return route.fulfill({ json: { syncs: engine.syncs } });
-    if (url.pathname === "/api/engine/marketing/week") return route.fulfill({ json: brief });
+    if (url.pathname === "/api/engine/marketing/week") return route.fulfill({ json: engine.brief });
     if (url.pathname === "/api/engine/marketing/queue") {
       assert.equal(url.searchParams.get("week"), week);
       return route.fulfill({
         json: {
           week_start: week,
+          partners: [ownerA, ownerB, ownerC, company].map((owner) => ({ ...owner, is_self: owner.id === ownerA.id })),
+          accounts,
           posts: engine.posts,
           linkedin_day_7: engine.linkedin,
           detector_summary: { total_checked: 4, passed: 2, flagged: 1, not_scored_short: 1 },
@@ -277,7 +300,7 @@ async function answer(engine: Engine, route: Route) {
 }
 
 const viewports = [
-  { name: "desktop", viewport: { width: 1440, height: 900 }, hasTouch: false },
+  { name: "desktop", viewport: { width: 1280, height: 900 }, hasTouch: false },
   { name: "phone", viewport: { width: 390, height: 844 }, hasTouch: true },
 ] as const;
 
@@ -447,13 +470,121 @@ for (const layout of viewports) {
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
 
-  test(`the other partner's post is read only on ${layout.name}`, async (t) => {
-    const page = await openMarketing(t, layout, freshEngine());
-    await page.getByRole("button", { name: "Facebook", exact: true }).click();
-    await detail(page)
-      .getByText(/Read only/)
-      .waitFor();
+  test(`Marketing starts with Mine and switches across three partners on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    engine.posts.push(
+      post(4, { social_account_id: id(98), account_handle: "example-partner-c", owner: ownerC, can_review: false }),
+      post(5, { social_account_id: id(99), account_handle: "example-company", owner: company }),
+    );
+    for (const [index, owner] of [ownerB, ownerC, company].entries()) {
+      engine.linkedin.push(
+        linkedInPost(64 + index, {
+          owner,
+          account_handle: `example-day-7-${index}`,
+          can_review: owner === company,
+          day_7_complete: false,
+          readings: readings(() => null, null),
+        }),
+      );
+    }
+    for (const [index, account] of accounts.slice(1, 4).entries()) {
+      const prior = brief.posts[0];
+      const measured = brief.day_7.accounts[0];
+      assert.ok(prior && measured);
+      const idOfPost = id(110 + index);
+      engine.brief.posts.push({ ...prior, id: idOfPost, social_account_id: account.id });
+      engine.brief.day_7.accounts.push({
+        ...measured,
+        ...account,
+        best: { ...measured.best, id: idOfPost },
+        worst: { ...measured.worst, id: idOfPost },
+      });
+    }
+    const page = await openMarketing(t, layout, engine);
+    const switcher = page.getByRole("group", { name: "Partner view" });
+    const choose = (name: string) => switcher.getByRole("button", { name, exact: true }).click();
+    const tab = (name: string) => page.getByRole("tab", { name, exact: true }).click();
+    await detail(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
+    assert.equal(
+      await switcher.getByRole("button", { name: "Mine", exact: true }).getAttribute("aria-pressed"),
+      "true",
+    );
+    await queueRow(page, /Example post 5 for/).waitFor();
+    assert.equal(await queueRow(page, /Example post [34] for/).count(), 0);
+
+    await tab("LinkedIn day 7");
+    await page.getByRole("form", { name: "Day-7 numbers for example-day-7-2" }).waitFor();
+    assert.equal(await page.getByText(/Example LinkedIn post 6[45] for/).count(), 0);
+    await tab("Scorecard");
+    await page.getByText("2 of 3 published posts", { exact: true }).waitFor();
+    const topAndBottom = page.getByRole("region", { name: "Top and bottom posts" });
+    assert.equal(await topAndBottom.getByText(/example-partner-[bc]/).count(), 0);
+
+    const reads: string[] = [];
+    page.on("request", (request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (/\/marketing\/(queue|week)$/.test(pathname)) reads.push(pathname);
+    });
+
+    await tab("Queue");
+    await choose("All partners");
+    assert.equal(new URL(page.url()).searchParams.get("partner"), "all");
+    for (const [owner, hint] of [
+      [ownerA, "Example post 1"],
+      [ownerB, "Example post 3"],
+      [ownerC, "Example post 4"],
+      [company, "Example post 5"],
+    ] as const)
+      await queueRow(page, new RegExp(hint)).getByText(owner.name, { exact: true }).waitFor();
+    assert.equal(await detail(page).getByRole("button", { name: "Approve", exact: true }).count(), 0);
+    await queueRow(page, /Example post 3 for/).click();
+    await detail(page).getByText(ownerB.name, { exact: true }).waitFor();
+    await detail(page).getByText(`Read only. Owned by ${ownerB.name}.`, { exact: true }).waitFor();
     assert.equal(await detail(page).getByRole("button").count(), 0);
+    await tab("LinkedIn day 7");
+    const missingNumbers = page.getByRole("list", { name: "Missing day-7 numbers" });
+    for (const owner of [ownerB, ownerC, company])
+      await missingNumbers.getByText(owner.name, { exact: true }).waitFor();
+    assert.equal(await page.getByRole("form", { name: /Day-7 numbers for/ }).count(), 0);
+    await tab("Scorecard");
+    await page.getByText("4 of 5 published posts", { exact: true }).waitFor();
+    for (const account of accounts) {
+      const row = topAndBottom.getByRole("listitem").filter({ hasText: account.handle });
+      await row.getByText(account.owner.name, { exact: true }).waitFor();
+    }
+    assert.equal(await page.getByRole("listitem", { name: lesson.title }).getByRole("button").count(), 0);
+    assert.ok(await noOverflow(page), "no horizontal overflow in All partners");
+
+    await choose(ownerC.name);
+    assert.equal(new URL(page.url()).searchParams.get("partner"), ownerC.slug);
+    await page.getByText("1 of 1 published posts", { exact: true }).waitFor();
+    await topAndBottom.getByText(/example-partner-c/).waitFor();
+    assert.equal(await topAndBottom.getByRole("listitem").count(), 1);
+    await tab("LinkedIn day 7");
+    await page.getByText(`Waiting on ${ownerC.name}'s numbers.`, { exact: true }).waitFor();
+    assert.equal(await page.getByRole("list", { name: "Missing day-7 numbers" }).getByRole("listitem").count(), 1);
+    await tab("Queue");
+    await queueRow(page, /Example post 4 for/).waitFor();
+    assert.equal(await page.getByRole("navigation", { name: "Posts" }).getByRole("button").count(), 1);
+    assert.deepEqual(reads, [], "switching tabs and partner views reuses the initial reads");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+
+    const direct = new URL(page.url());
+    direct.searchParams.set("partner", ownerB.id);
+    await page.goto(direct.href);
+    await queueRow(page, /Example post 3 for/).waitFor();
+    assert.equal(
+      await switcher.getByRole("button", { name: ownerB.name, exact: true }).getAttribute("aria-pressed"),
+      "true",
+    );
+    await choose(company.name);
+    assert.equal(new URL(page.url()).searchParams.get("partner"), company.id);
+    await queueRow(page, /Example post 5 for/).waitFor();
+    assert.equal(await page.getByRole("navigation", { name: "Posts" }).getByRole("button").count(), 1);
+    await choose("Mine");
+    assert.equal(new URL(page.url()).searchParams.has("partner"), false);
+    await queueRow(page, /Example post 1 for/).waitFor();
+    assert.equal(await queueRow(page, /Example post [34] for/).count(), 0);
   });
 
   test(`a current LinkedIn sync with nothing missing shows one quiet line on ${layout.name}`, async (t) => {

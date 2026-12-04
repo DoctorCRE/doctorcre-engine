@@ -17,12 +17,15 @@ const submission = z.strictObject({
 	readings: z.record(z.string(), reading),
 });
 const handEntry = "entered_by_hand";
-type Day7Error =
-	| "not_linkedin"
-	| "not_published"
-	| "before_day_7"
-	| "metrics_incomplete"
-	| "already_entered";
+const refusalStatus = {
+	not_your_account: 403,
+	not_linkedin: 422,
+	not_published: 422,
+	before_day_7: 422,
+	metrics_incomplete: 422,
+	already_entered: 409,
+} as const;
+type Day7Error = keyof typeof refusalStatus;
 
 class Day7Refusal extends Error {
 	readonly code: Day7Error;
@@ -64,18 +67,26 @@ export const marketingReadings = new Hono<NextSaveEnv>().post(
 					partnerReceipt: true,
 				},
 				async (db) => {
-					const day7 = sql<string>`published_at + interval '168 hours'`;
+					const day7 = sql<string>`p.published_at + interval '168 hours'`;
 					const post = await db
-						.selectFrom("post")
-						.select(["platform", "status"])
+						.selectFrom("post as p")
+						.innerJoin("social_account as a", "a.id", "p.social_account_id")
+						.innerJoin("party as owner", "owner.id", "a.owner_party_id")
+						.select(["p.platform", "p.status"])
 						.select([
 							asText(day7).as("taken_at"),
 							sql<boolean>`${day7} <= now()`.as("mature"),
+							sql<boolean>`knowledge_partner() is not null and
+								(owner.id = knowledge_partner() or owner.kind = 'company')`.as(
+								"can_review",
+							),
 						])
-						.where("id", "=", id)
-						.forNoKeyUpdate()
+						.where("p.id", "=", id)
+						.forNoKeyUpdate("p")
 						.executeTakeFirst();
-					if (post?.platform !== "linkedin")
+					if (!post) throw new Day7Refusal("not_linkedin");
+					if (!post.can_review) throw new Day7Refusal("not_your_account");
+					if (post.platform !== "linkedin")
 						throw new Day7Refusal("not_linkedin");
 					if (post.status !== "published" || post.taken_at === null)
 						throw new Day7Refusal("not_published");
@@ -127,10 +138,7 @@ export const marketingReadings = new Hono<NextSaveEnv>().post(
 			return c.json(saved, 201);
 		} catch (error) {
 			if (error instanceof Day7Refusal)
-				return c.json(
-					{ error: error.code },
-					error.code === "already_entered" ? 409 : 422,
-				);
+				return c.json({ error: error.code }, refusalStatus[error.code]);
 			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
 			throw error;
 		}
