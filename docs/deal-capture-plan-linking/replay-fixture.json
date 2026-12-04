@@ -1,19 +1,204 @@
 {
-	"issue": "DoctorCRE/doctorcre-engine#2133",
+	"issue": "DoctorCRE/doctorcre-engine#2140",
 	"replay": ".claude/skills/verify-engine/replay.py",
 	"image": "foreman-doctorcre-replay:1",
 	"timeout_seconds": 120,
 	"observations": [
-		"evidence.cedar_settle",
-		"forecast.reason_selected_lease",
-		"forecast.seed_only_entry",
-		"money.schedule_without_tiers",
+		"links.same_mailbox_conversation",
+		"links.closed_deal_ambiguity",
+		"links.reviewed_conflict",
+		"attachments.accepted_link",
+		"attachments.other_mailbox",
+		"lease.executed_candidate",
+		"lease.unsigned_draft",
+		"lease.target",
+		"calendar.moved",
+		"calendar.stale",
+		"calls.cedar_purpose",
+		"calls.birch_no_purpose",
 		"snapshot.final"
 	],
 	"events": [
 		{
-			"stage": "evidence",
-			"step": "cedar_settle",
+			"stage": "links",
+			"step": "same_mailbox_conversation",
+			"kind": "call",
+			"module": "engine/activity/link-ladder.ts",
+			"export": "linkLadder",
+			"inputs": {
+				"item": {
+					"$state": "conversation_item"
+				},
+				"conversation": {
+					"$state": "conversation_rows"
+				},
+				"deals": [],
+				"decisions": [],
+				"reviewed_deal_id": null
+			}
+		},
+		{
+			"stage": "links",
+			"step": "closed_deal_ambiguity",
+			"kind": "call",
+			"module": "engine/activity/link-ladder.ts",
+			"export": "linkLadder",
+			"inputs": {
+				"item": {
+					"$state": "ambiguity_item"
+				},
+				"conversation": [],
+				"deals": {
+					"$state": "ambiguity_deals"
+				},
+				"decisions": [],
+				"reviewed_deal_id": null
+			}
+		},
+		{
+			"stage": "links",
+			"step": "reviewed_conflict",
+			"kind": "call",
+			"module": "engine/activity/link-ladder.ts",
+			"export": "linkLadder",
+			"inputs": {
+				"item": {
+					"mailbox": "00000000-0000-4000-8000-000000000001",
+					"occurred_on": "2026-12-02",
+					"conversation_id": null,
+					"external_addresses": ["dr.patel@example-cedar.test"],
+					"explicit_deal_id": "00000000-0000-4000-8000-0000000000b1",
+					"corroborators": []
+				},
+				"conversation": [],
+				"deals": [],
+				"decisions": [],
+				"reviewed_deal_id": "00000000-0000-4000-8000-0000000000c1"
+			}
+		},
+		{
+			"stage": "attachments",
+			"step": "accepted_link",
+			"kind": "call",
+			"module": "engine/attachment-filing.ts",
+			"export": "attachmentDispositions",
+			"inputs": {
+				"mailbox": "00000000-0000-4000-8000-000000000001",
+				"mailboxes": ["00000000-0000-4000-8000-000000000001"],
+				"linked_deal_ids": ["00000000-0000-4000-8000-0000000000c1"],
+				"filed": {
+					"$state": "attachment_filed"
+				},
+				"attachments": {
+					"$state": "attachment_list"
+				}
+			}
+		},
+		{
+			"stage": "attachments",
+			"step": "other_mailbox",
+			"kind": "call",
+			"module": "engine/attachment-filing.ts",
+			"export": "attachmentDispositions",
+			"inputs": {
+				"mailbox": "00000000-0000-4000-8000-000000000002",
+				"mailboxes": ["00000000-0000-4000-8000-000000000001"],
+				"linked_deal_ids": ["00000000-0000-4000-8000-0000000000c1"],
+				"filed": {
+					"$state": "attachment_filed"
+				},
+				"attachments": {
+					"$state": "attachment_list"
+				}
+			}
+		},
+		{
+			"stage": "lease",
+			"step": "executed_candidate",
+			"kind": "call",
+			"module": "engine/deals/lease-candidate.ts",
+			"export": "leaseCandidateOf",
+			"inputs": {
+				"document_id": "00000000-0000-4000-8000-0000000000d3",
+				"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+				"pages": {
+					"$state": "lease_pages"
+				},
+				"readings": {
+					"$state": "lease_readings"
+				}
+			}
+		},
+		{
+			"stage": "lease",
+			"step": "unsigned_draft",
+			"kind": "call",
+			"module": "engine/deals/lease-candidate.ts",
+			"export": "leaseCandidateOf",
+			"inputs": {
+				"document_id": "00000000-0000-4000-8000-0000000000d2",
+				"sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+				"pages": {
+					"$state": "draft_pages"
+				},
+				"readings": {
+					"$state": "draft_readings"
+				}
+			}
+		},
+		{
+			"stage": "lease",
+			"step": "target",
+			"kind": "call",
+			"module": "engine/deals/lease-candidate.ts",
+			"export": "leaseTargetOf",
+			"inputs": {
+				"premises_address": "100 Example Way",
+				"suite_label": "210",
+				"deal_properties": {
+					"$state": "cedar_properties"
+				}
+			}
+		},
+		{
+			"stage": "calendar",
+			"step": "moved",
+			"kind": "call",
+			"module": "engine/calendar/occurrences.ts",
+			"export": "occurrenceChange",
+			"inputs": {
+				"stored": {
+					"$state": "occurrence_stored"
+				},
+				"observed": {
+					"status": "scheduled",
+					"starts_at": "2026-12-09T21:00:00Z",
+					"ends_at": "2026-12-09T22:00:00Z",
+					"observed_at": "2026-12-04T14:00:00Z"
+				}
+			}
+		},
+		{
+			"stage": "calendar",
+			"step": "stale",
+			"kind": "call",
+			"module": "engine/calendar/occurrences.ts",
+			"export": "occurrenceChange",
+			"inputs": {
+				"stored": {
+					"$state": "occurrence_stored"
+				},
+				"observed": {
+					"status": "cancelled",
+					"starts_at": "2026-12-08T21:00:00Z",
+					"ends_at": "2026-12-08T22:00:00Z",
+					"observed_at": "2026-12-02T14:00:00Z"
+				}
+			}
+		},
+		{
+			"stage": "calls",
+			"step": "cedar_purpose",
 			"kind": "call",
 			"module": "engine/deals/step-evidence.ts",
 			"export": "settleSteps",
@@ -22,183 +207,29 @@
 					"$state": "today"
 				},
 				"steps": {
-					"$state": "cedar_steps"
+					"$state": "call_steps"
 				},
 				"evidence": {
-					"$state": "cedar_evidence"
+					"$state": "cedar_call_evidence"
 				},
-				"progress": {
-					"$state": "cedar_progress"
-				}
+				"progress": []
 			}
 		},
 		{
-			"stage": "forecast",
-			"step": "reason_selected_lease",
+			"stage": "calls",
+			"step": "birch_no_purpose",
 			"kind": "call",
-			"module": "engine/deals/plan.ts",
-			"export": "forecastChain",
+			"module": "engine/deals/step-evidence.ts",
+			"export": "settleSteps",
 			"inputs": {
 				"today": {
 					"$state": "today"
 				},
-				"cohort": "open",
-				"parked": false,
-				"phase": "negotiation",
-				"phase_entered_on": "2026-11-20",
-				"phase_entry_basis": "recorded_move",
-				"steps": [
-					{
-						"todo_key": "offer_strategy",
-						"phase": "negotiation",
-						"track": "main",
-						"completion_mode": "partner_checked",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": null,
-						"target_on": null
-					},
-					{
-						"todo_key": "loi_submission",
-						"phase": "negotiation",
-						"track": "main",
-						"completion_mode": "evidence",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": 10,
-						"target_on": null
-					},
-					{
-						"todo_key": "loi_grid",
-						"phase": "negotiation",
-						"track": "main",
-						"completion_mode": "evidence",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": 5,
-						"target_on": null
-					},
-					{
-						"todo_key": "business_terms",
-						"phase": "negotiation",
-						"track": "main",
-						"completion_mode": "evidence",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": null,
-						"target_on": "2027-01-08"
-					},
-					{
-						"todo_key": "contract_draft",
-						"phase": "legal",
-						"track": "main",
-						"completion_mode": "evidence",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": 5,
-						"target_on": null
-					},
-					{
-						"todo_key": "legal_readiness",
-						"phase": "legal",
-						"track": "main",
-						"completion_mode": "partner_checked",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": null,
-						"target_on": null
-					},
-					{
-						"todo_key": "executed_lease",
-						"phase": "legal",
-						"track": "main",
-						"completion_mode": "evidence",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": 14,
-						"target_on": null
-					},
-					{
-						"todo_key": "send_benefit_summary",
-						"phase": "closing",
-						"track": "alongside",
-						"completion_mode": "partner_checked",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": null,
-						"target_on": null
-					}
-				]
-			}
-		},
-		{
-			"stage": "forecast",
-			"step": "seed_only_entry",
-			"kind": "call",
-			"module": "engine/deals/plan.ts",
-			"export": "forecastChain",
-			"inputs": {
-				"today": {
-					"$state": "today"
+				"steps": {
+					"$state": "call_steps"
 				},
-				"cohort": "open",
-				"parked": true,
-				"phase": "research",
-				"phase_entered_on": null,
-				"phase_entry_basis": "seeded_unknown",
-				"steps": [
-					{
-						"todo_key": "requirements",
-						"phase": "research",
-						"track": "main",
-						"completion_mode": "evidence",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": 7,
-						"target_on": null
-					},
-					{
-						"todo_key": "market_survey",
-						"phase": "research",
-						"track": "main",
-						"completion_mode": "evidence",
-						"state": "open",
-						"finished_on": null,
-						"typical_days": 10,
-						"target_on": null
-					}
-				]
-			}
-		},
-		{
-			"stage": "money",
-			"step": "schedule_without_tiers",
-			"kind": "call",
-			"module": "engine/deals/invoice-occurrence.ts",
-			"export": "invoiceStatusOf",
-			"inputs": {
-				"gross": null,
-				"ladder": false,
-				"occurrences": [
-					{
-						"invoiced_on": "2026-11-02",
-						"source_kind": "imported",
-						"payment_id": null
-					},
-					{
-						"invoiced_on": "2026-11-09",
-						"source_kind": "installment",
-						"payment_id": "00000000-0000-4000-8000-0000000000p1"
-					}
-				],
-				"installments": [
-					{
-						"id": "00000000-0000-4000-8000-0000000000p1",
-						"amount": "12500.00",
-						"invoiced_on": "2026-11-09",
-						"received_on": "2026-11-30"
-					}
-				]
+				"evidence": [],
+				"progress": []
 			}
 		},
 		{
@@ -206,11 +237,8 @@
 			"step": "final",
 			"kind": "state",
 			"inputs": {
-				"cedar": {
-					"$state": "cedar_deal"
-				},
-				"birch": {
-					"$state": "birch_deal"
+				"deals": {
+					"$state": "deals"
 				}
 			},
 			"next_step": null
