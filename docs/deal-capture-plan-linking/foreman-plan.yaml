@@ -1,0 +1,20 @@
+base: "389798629070adb81430f9de7e9f7a2b39c6e5a4"
+brief: "docs/deal-capture-plan-linking/README.md"
+drawing: "docs/deal-capture-plan-linking/flows.md"
+glossary: "docs/deal-capture-plan-linking/glossary.md"
+decisions: "docs/deal-capture-plan-linking/decisions.md"
+projection: "docs/deal-capture-plan-linking/verification.md"
+keep_or_drop: "docs/deal-capture-plan-linking/current-state.md"
+slices: "docs/deal-capture-plan-linking/slices.yaml"
+fixture: "docs/deal-capture-plan-linking/replay-fixture.json"
+starting_state: "docs/deal-capture-plan-linking/replay-starting-state.json"
+lanes:
+  - id: "lane-records"
+    slices:
+      - "Every deal screen, Doc and the suggestion job read one deal state and one set of step proof"
+      - "Real invoices and receipts record before commission splits exist"
+  - id: "lane-forecast"
+    slices:
+      - "Plan forecasts follow the workflow's main path and never go blank"
+integration:
+  projection_check: "repository_check"
