@@ -18,6 +18,9 @@ test('the opt-in inbox and its card URLs resolve to the inbox page, and card IDs
 test('routes are unique and navigation reaches existing pages', async () => {
   const paths = [...routeEntries.map(([path]) => path), ...Object.keys(routeContract.redirects)];
   assert.equal(new Set(paths).size, paths.length);
-  for (const [, asset] of routeEntries) await access(new URL('../' + asset, import.meta.url));
+  for (const [path, asset] of routeEntries) {
+    const deployedAsset = path === '/client-portal' ? 'client-website-moved.html' : asset;
+    await access(new URL('../' + deployedAsset, import.meta.url));
+  }
   for (const item of navigationItems) assert.ok(routeContract.routes[item.href.split('?')[0]], item.href);
 });

@@ -5,6 +5,7 @@ import { partnerPortalMessages } from "../deals/client-portal/messages.ts";
 import { partnerPortalRequests } from "../deals/client-portal/requests.ts";
 import { partnerPortalSharing } from "../deals/client-portal/sharing.ts";
 import { partnerPortalTours } from "../deals/client-portal/tours.ts";
+import { partnerWebsiteParity } from "../deals/client-portal/websites-parity.ts";
 import {
 	type PartnerSessionEnv,
 	partnerSignOut,
@@ -29,7 +30,10 @@ export class ClientPortal extends WorkerEntrypoint<PortalBindings> {
 	}
 
 	websiteRedirect(slug: string) {
-		return websiteRedirect(slug);
+		return websiteRedirect(
+			this.env.CLIENT_PORTAL_DATABASE.connectionString,
+			slug,
+		);
 	}
 }
 
@@ -37,6 +41,7 @@ type PartnerPortalEnv = PartnerSessionEnv & {
 	Bindings: {
 		DATABASE_WRITER?: { connectionString: string };
 		CLIENT_PORTAL_ORIGIN?: string;
+		DEAL_DOCUMENTS?: R2Bucket;
 	};
 };
 
@@ -77,3 +82,10 @@ partnerPortal.all(`${dealPath}/sharing/*`, partnerPortalSharing);
 partnerPortal.all(`${dealPath}/requests/*`, partnerPortalRequests);
 partnerPortal.all(`${dealPath}/tours/*`, partnerPortalTours);
 partnerPortal.all(`${dealPath}/messages/*`, partnerPortalMessages);
+
+partnerPortal.get(`${dealPath}/websites/:revision`, partnerWebsiteParity);
+partnerPortal.get(
+	`${dealPath}/websites/:revision/photos/:photo`,
+	partnerWebsiteParity,
+);
+partnerPortal.post(`${dealPath}/websites/:revision`, partnerWebsiteParity);
