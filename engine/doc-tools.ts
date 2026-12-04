@@ -2094,7 +2094,7 @@ export function registerDocTools(
 				"stage_skill_result",
 				{
 					description:
-						"Stage the exact HTML preview or Excel comparison privately. Return this tool's result verbatim as the answer proposal.",
+						"Stage website_revision for exact structured website content, website_preview for HTML only, or an Excel comparison. Return this tool's result verbatim as the answer proposal.",
 					inputSchema: stageSkillInput,
 				},
 				async (args) => {

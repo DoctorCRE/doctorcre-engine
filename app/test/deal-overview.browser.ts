@@ -237,6 +237,15 @@ async function openDeal(
             actor: "joe",
             deals: rejectNote ? [deal(), otherDeal()] : [deal()],
           });
+        if (request.method === "GET" && /\/client-portal\/(requests|tours)\/list$/.test(path))
+          return new Response(null, { status: 404 });
+        if (path === `/api/engine/deals/${dealId}/client-portal/sharing/state`)
+          return Response.json({
+            portal_url: `https://client.example.test/deals/${dealId}`,
+            contacts: [],
+            releases: [],
+            shareable: [],
+          });
         return Response.json({ error: "not_found" }, { status: 404 });
       },
     },
@@ -319,7 +328,7 @@ for (const width of [390, 1440]) {
         (response) =>
           new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Add note", exact: true }).click();
+      await page.getByRole("button", { name: "Add internal note", exact: true }).click();
       await saved;
       assert.deepEqual(writes.at(-1), ["/api/engine/activities", revised]);
       assert.equal(displayed, revised);
@@ -704,7 +713,11 @@ for (const [width, height] of laptops)
     const planned = [{ id: "00000000-0000-4000-8000-00000000c005", planned_on: "2026-12-03" }];
     for (const plans of [[], planned]) {
       const { page } = await openDeal(t, width, height, plans);
-      await page.getByRole("tab", { name: "Tours" }).click();
+      await page
+        .getByRole("tab", { name: "Tours", exact: true })
+        .or(page.getByRole("button", { name: "Plan a tour" }))
+        .filter({ visible: true })
+        .click();
       const past = page.getByRole("region", { name: "Past tours" });
       await past.getByRole("heading", { name: "November 20, 2026", exact: true }).waitFor();
       await page.screenshot({ path: `${shots}/tours-${plans.length}-planned-${width}.png` });
@@ -1160,7 +1173,8 @@ for (const [width, height] of [
         const listLayout = matchMedia("(width < 1280px)").matches;
         const required = "#appTopbar, .workspace-header, .timeline-filters, .timeline-tools";
         const beyondInline = (rect: DOMRect) => rect.left < -1 || rect.right > innerWidth + 1;
-        const chartPane = (node: Element) => node.closest(".timeline-scroll, .deal-plan-list");
+        const chartPane = (node: Element) =>
+          node.closest(".timeline-scroll, .deal-plan-list, .deal-plan-mobile .timeline-filters");
         const clipAncestor = (node: Element, rect: DOMRect) => {
           for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
             const style = getComputedStyle(ancestor);

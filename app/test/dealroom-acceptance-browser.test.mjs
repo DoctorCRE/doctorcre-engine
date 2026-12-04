@@ -108,14 +108,14 @@ for (const width of [1440, 390]) {
     await parkedToggle.click();
     await card(automatic).waitFor();
     if (width === 390) {
-      await page.getByRole('button', { name: 'List', exact: true }).click();
+      await page.locator('#dealView').selectOption('List');
       assert.equal(await parkedToggle.getAttribute('aria-pressed'), 'false');
       await parkedToggle.click();
       const step = caption(card(automatic), legacyStep);
       await step.waitFor();
       assert.equal(await step.getAttribute('title'), legacyStep);
       assert.ok(await step.evaluate(el => getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth));
-      await page.getByRole('button', { name: 'Board', exact: true }).click();
+      await page.locator('#dealView').selectOption('Board');
     }
     await page.goto(boardUrl);
     await parkedToggle.click();
@@ -141,7 +141,7 @@ for (const width of [1440, 390]) {
       assert.deepEqual(await page.locator('#closedDealsList h3').allTextContents(), [row.name], query);
     };
     for (const [label, row] of [['Closed deals', won], ['Lost deals', lost]]) {
-      await page.getByRole('button', { name: label, exact: true }).click();
+      await page.locator('#dealView').selectOption(label);
       await caption(card(row), 'Renewal').waitFor({ timeout: 5000 });
       await caption(card(row), 'Lease not recorded').waitFor({ timeout: 5000 });
       const expectedType = row === lost ? 'Sale-leaseback' : 'Not recorded';
@@ -236,7 +236,7 @@ for (const width of [1440, 390]) {
     await card(automatic).getByRole('button', { name: 'Revive', exact: true }).click();
     await page.getByText('Deal revived', { exact: true }).waitFor();
     await refreshedBoard;
-    await page.getByRole('button', { name: 'Board', exact: true }).click();
+    await page.locator('#dealView').selectOption('Board');
     await page.locator('.kanban-column').getByRole('button', { name: automatic.name, exact: true }).waitFor();
     assert.equal(revivals, 1);
     assert.equal(await caption(card(automatic), 'Parked automatically').count(), 0);
@@ -314,7 +314,7 @@ for (const width of [1440, 390]) {
     await card(parked).waitFor();
     assert.match(await page.locator('#boardLive').innerText(), /^3 open deals · 1 parked/);
     await page.locator('#kanban').screenshot({ path: join(evidence, `phase-attention-${width}-board.png`) });
-    await button('List').click();
+    await page.locator('#dealView').selectOption('List');
     await card(late).getByText('Due Nov 17', { exact: true }).waitFor();
     if (width === 390) await card(late).getByText('1 day late', { exact: true }).waitFor();
     await button(late.name).click();
@@ -565,7 +565,7 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
         await suggested.waitFor({ state: 'detached' });
       } else assert.equal(await suggested.getByRole('button').count(), 0);
     }
-    await page.getByRole('tab', { name: 'Documents', exact: true }).click();
+    await page.getByRole('tab', { name: 'Documents', exact: true }).or(page.getByRole('button', { name: 'Add a document' })).filter({ visible: true }).click();
     const tab = page.getByRole('tabpanel', { name: 'Documents', exact: true });
     if (readsOn) {
       await tab.getByRole('link').first().waitFor();
@@ -630,10 +630,10 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
         await other.request.post(`${origin}/api/test/seed`, { data: { namespace, viewer: otherActor } });
         await routeEngine(other);
         await other.goto(`${origin}/deals?deal=${deal}&mode=live`);
-        await other.getByRole('tab', { name: 'Documents', exact: true }).click();
+        await other.getByRole('tab', { name: 'Documents', exact: true }).or(other.getByRole('button', { name: 'Add a document' })).filter({ visible: true }).click();
         await other.getByRole('link', { name: 'Revised plan.pdf, Version 3' }).waitFor();
         await page.reload();
-        await page.getByRole('tab', { name: 'Documents', exact: true }).click();
+        await page.getByRole('tab', { name: 'Documents', exact: true }).or(page.getByRole('button', { name: 'Add a document' })).filter({ visible: true }).click();
         await tab.getByRole('link', { name: 'Revised plan.pdf, Version 3' }).waitFor();
         assert.equal(await tab.getByRole('link', { name: 'Example Plan.pdf, Version 2' }).count(), 1);
         await tab.getByLabel('File', { exact: true }).setInputFiles({ name: revised.name, mimeType: 'application/pdf', buffer: bytes });
@@ -945,7 +945,7 @@ for (const width of [1440, 390]) {
 
     await page.goto(`${origin}/deals?mode=live`);
     for (const view of ['Board', 'List']) {
-      await page.getByRole('button', { name: view, exact: true }).click();
+      await page.locator('#dealView').selectOption(view);
       const card = page.locator(`article[data-id="${deal.id}"]`);
       await card.waitFor({ timeout: 5000 });
       const visibleText = await card.innerText();
@@ -1139,7 +1139,7 @@ test('Undoing an invoice close restores late steps to the deal page', async t =>
   const undo = page.getByRole('button', { name: 'Undo invoice close' });
   const openClosedDeal = async () => {
     await page.goto(`${origin}/deals?mode=live`);
-    await page.getByRole('button', { name: 'Closed deals', exact: true }).click();
+    await page.locator('#dealView').selectOption('Closed deals');
     if (switchesOn) {
       await page.locator('#closedDealsList .auto-move').getByText('Tue, Nov 17, 2026', { exact: true }).waitFor({ timeout: 3000 });
     }
@@ -1167,7 +1167,7 @@ test('Undoing an invoice close restores late steps to the deal page', async t =>
   assert.equal(await page.getByRole('region', { name: 'Open before this deal ended' }).count(), 0);
   assert.equal(await undo.count(), 0);
   await page.getByRole('button', { name: 'Back to deals' }).click();
-  await page.getByRole('button', { name: 'Board', exact: true }).click();
+  await page.locator('#dealView').selectOption('Board');
   await page.getByRole('button', { name, exact: true }).waitFor();
   assert.notEqual(undoRequests[0].idempotency_key, undoRequests[1].idempotency_key);
   assert.deepEqual(oldReads, []);
@@ -1234,7 +1234,7 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
   assert.equal(await caption(card).count(), 0);
   assert.equal(await caption(page.locator(`.kanban-card[data-id="${partner.id}"]`)).count(), 0);
   await card.screenshot({ path: join(evidence, `call-move-board-${width}.png`) });
-  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.locator('#dealView').selectOption('List');
   const row = page.locator(`.deal-row[data-id="${deal.id}"]`);
   await hasCall(row);
   assert.equal(await undo(row).count(), 0);
@@ -1249,7 +1249,7 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
   assert.match(writes[0].idempotency_key, /^[a-f\d-]{36}$/i);
   assert.deepEqual(writes[0], { idempotency_key: writes[0].idempotency_key, event_id: receipt.event_id, base_version: 24 });
   await page.getByRole('button', { name: 'Back to deals' }).click();
-  await page.getByRole('button', { name: 'Board', exact: true }).click();
+  await page.locator('#dealView').selectOption('Board');
   assert.equal(await card.locator('xpath=ancestor::*[@data-column]').getAttribute('data-column'), 'research');
   assert.equal(await caption(card).count(), 0);
 });
@@ -1447,7 +1447,7 @@ async function openDealForUndoConflict(t, { archived = false } = {}) {
   const undo = snapshot.getByRole('button', { name: 'Undo', exact: true });
   const open = () => page.getByRole('button', { name, exact: true }).click();
   await page.goto(`${origin}/deals?mode=live`);
-  if (archived) await page.getByRole('button', { name: 'Closed deals', exact: true }).click();
+  if (archived) await page.locator('#dealView').selectOption('Closed deals');
   await open();
   await undo.waitFor();
   return {
@@ -2104,7 +2104,7 @@ for (const width of [1440, 390]) test(`Add deal and Won or Lost save through the
     await closeAsk.getByRole('button', { name: 'Close deal' }).click({ timeout: 5000 });
     await page.getByText(`Deal marked ${outcome.toLowerCase()}`, { exact: true }).first().waitFor();
     await page.getByRole('button', { name: 'Back to deals' }).click();
-    await page.getByRole('button', { name: outcome === 'Won' ? 'Closed deals' : 'Lost deals', exact: true }).click();
+    await page.locator('#dealView').selectOption(outcome === 'Won' ? 'Closed deals' : 'Lost deals');
     const archived = page.getByRole('button', { name, exact: true });
     await archived.waitFor();
     assert.equal(await archived.count(), 1);
@@ -2332,6 +2332,7 @@ async function routeClientWebsiteWorker(page, env) {
     await route.fulfill({ status: response.status, headers: Object.fromEntries(response.headers), body: Buffer.from(await response.arrayBuffer()) });
   };
   await page.route('**/api/engine/deals/**/client-website**', throughWorker);
+  await page.route('**/api/engine/deals/**/client-portal/sharing/state', throughWorker);
   await page.route('**/mcp', route => ['deal-room-board', 'get-deal-room', 'register-client-portal'].includes(route.request().postDataJSON()?.params?.name)
     ? throughWorker(route) : route.continue());
 }
@@ -2357,6 +2358,11 @@ async function clientWebsitePage(fixture, { readsOn = true, savesOn = true, clos
       enginePaths.push(path);
       if (path === '/api/engine/deals') return Response.json(board);
       if (path === `/api/engine/deals/${deal}`) return Response.json({ ...row, next_actions: nextActions, items: nextActions.filter(step => step.title), email_follow_ups: [] });
+      if (path === `/api/engine/deals/${deal}/client-portal/sharing/state`) return Response.json({
+        portal_url: `https://client.example.test/deals/${deal}`,
+        contacts: [{ party_id: row.client_id, name: 'Example Contact', enrolled: true }],
+        releases: [], shareable: [],
+      });
       assert.equal(path, `/api/engine/deals/${deal}/client-website/open`);
       return Response.json({ url: `${website}/?grant=${grant}` });
     } },
@@ -2371,12 +2377,16 @@ async function clientWebsitePage(fixture, { readsOn = true, savesOn = true, clos
   return { page, deal, row, website, grant, enginePaths };
 }
 
+const websitePreview = (view, website) => view.getByRole('button', {
+  name: `${website.slice('https://'.length)} (opens in a new tab)`, exact: true,
+});
+
 for (const [blocked, toast] of [
   [true, 'Allow pop-ups for DoctorCRE and try again.'],
   [false, 'Could not open the client website. Refresh the deal and try again.'],
 ]) {
   test(`client website reports a ${blocked ? 'blocked popup' : 'refused grant'} and leaves no extra tab`, async t => {
-    const { page, deal } = await clientWebsitePage(dealPages(t));
+    const { page, deal, website } = await clientWebsitePage(dealPages(t));
     const requests = [];
     if (blocked) await page.addInitScript(() => { window.open = () => null; });
     await page.route('**/client-website/open', route => {
@@ -2384,7 +2394,7 @@ for (const [blocked, toast] of [
       return route.fulfill({ status: 404, json: { error: 'not_found' } });
     });
     await page.goto(`${origin}/deals?deal=${deal}&tab=client-portal&mode=live`);
-    await page.getByRole('tabpanel', { name: 'Client website' }).getByRole('button', { name: /^Open as client/ }).click();
+    await websitePreview(page.getByRole('tabpanel', { name: 'Client website' }), website).click();
     await page.getByText(toast, { exact: true }).waitFor();
     assert.deepEqual(requests, blocked ? [] : ['POST']);
     assert.equal(page.context().pages().length, 1);
@@ -2405,7 +2415,7 @@ for (const width of [1440, 390]) {
     assert.deepEqual(grants(), []);
     await card.click();
     await page.getByRole('tab', { name: 'Client website', exact: true }).click();
-    const open = page.getByRole('tabpanel', { name: 'Client website' }).getByRole('button', { name: /^Open as client/ });
+    const open = websitePreview(page.getByRole('tabpanel', { name: 'Client website' }), website);
     await open.focus();
     const popupOpened = page.waitForEvent('popup');
     await page.keyboard.press('Enter');
@@ -3635,9 +3645,10 @@ for (const width of [1440, 390]) {
       route.fulfill({ body: '<h1>Example client website</h1>', contentType: 'text/html' }));
     await page.goto(`${fixture.origin}/deals?deal=${deal}&tab=client-portal&mode=live`);
     const view = page.getByRole('tabpanel', { name: 'Client website' });
-    const open = view.getByRole('button', { name: /^Open as client/ });
+    const open = websitePreview(view, website);
     await open.waitFor();
-    assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 2), ['Copy client link', 'Open as client (opens in a new tab)']);
+    await view.getByRole('button', { name: 'View as Example Contact (opens in a new tab)', exact: true }).waitFor();
+    assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 2), ['Copy client link', 'View as Example Contact (opens in a new tab)']);
     await page.route('http://127.0.0.1:4682/api/state', route => route.fulfill({ json: { state: 'idle' } }));
     await page.getByRole('button', { name: /account and settings/i }).click();
     await page.getByRole('button', { name: 'Check call recorder status' }).click();
@@ -3746,7 +3757,7 @@ for (const width of [1440, 390]) test(`Closed deals offers only available automa
     return route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
   });
   await page.goto(`${origin}/deals?mode=live`);
-  await page.getByRole('button', { name: 'Closed deals', exact: true }).click();
+  await page.locator('#dealView').selectOption('Closed deals');
   const card = deal => page.locator(`article[data-id="${deal.id}"]`);
   await card(blocked).getByText('Closed automatically', { exact: true }).waitFor();
   assert.equal(await card(blocked).getByRole('button', { name: /Undo/ }).count(), 0);

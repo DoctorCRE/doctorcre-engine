@@ -70,7 +70,7 @@
 /* Matches a disabled button: Older chats waits while the open chat loads but keeps focus, so it is aria-disabled. */
 .doc-chat__older[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; color: var(--fg-quiet); background: transparent; }
 .doc-chat__scrim { display: none; }
-.doc-chat__empty { margin: auto 0 var(--space-2); color: var(--fg); font-size: var(--font-size-3); font-weight: var(--font-weight-strong); text-align: center; }
+.doc-chat__empty { margin: 0; color: var(--fg-muted); }
 .doc-chat__actions {
   display: flex;
   align-items: center;
@@ -309,12 +309,17 @@
 }
 .doc-chat__mac a:hover { color: var(--fg); }
 @media (prefers-reduced-motion: reduce) { .doc-chat__mac a { transition: none; } }
-/* A new empty chat centers its one line and the typing box; after the first question the box sits at the bottom. */
-.doc-chat-page:has(.doc-chat__empty) { grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr); }
-.doc-chat-page:has(.doc-chat__empty) .doc-chat__chats { grid-row: 1 / -1; }
-.doc-chat-page:has(.doc-chat__empty) .doc-chat__layout > section { display: flex; flex-direction: column; justify-content: flex-end; }
 .doc-chat__layout > section > [role="status"]:empty { margin: 0; }
-.doc-chat__actions { justify-content: flex-end; }
+/* One toolbar row above the conversation: where the chat came from on the left, model and sharing on the right. */
+.doc-chat__actions:empty { display: none; }
+.doc-chat__actions { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+.doc-chat__actions { justify-content: safe flex-end; }
+.doc-chat__actions > :not(button) ~ button:first-of-type { margin-inline-start: auto; }
+.doc-chat__actions > * { flex: none; white-space: nowrap; }
+.doc-chat__origin { color: var(--fg-muted); }
+.doc-chat__layout > section > .doc-chat__actions { box-sizing: border-box; inline-size: 100%; max-inline-size: 728px; margin-inline: auto; }
+.doc-chat__speaker { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+.doc-chat__speaker[data-speaker="partner"] { justify-self: end; }
 /* On a phone the conversation fills the screen and the chats slide in over it from the left. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .doc-chat__time-full { display: none; }
@@ -322,29 +327,17 @@
   .doc-chat-page { grid-template-columns: minmax(0, 1fr); }
   .doc-chat__layout > section, .doc-chat__dock { grid-column: 1; }
   .doc-chat__dock { grid-row: 2; }
-  /* The page fills the screen between the 52px top bar and the bottom menu, and the typing box stays just above that menu. */
-  .app-layout-main:has(> .doc-chat-page) { padding-block-end: var(--space-3); }
-  .doc-chat-page { min-block-size: calc(100dvh - var(--layout-bottom) - 52px - 2 * var(--space-3)); }
-  .doc-chat__dock {
-    position: sticky;
-    bottom: calc(var(--layout-bottom) + var(--space-3));
-    z-index: 1;
-    background: var(--ground);
-    box-shadow: 0 0 0 var(--space-3) var(--ground);
-  }
-  /* A shadow takes no taps, so a strip of ground closes the gap below the dock and no turn shows through or takes a tap there. */
-  .doc-chat__dock::after {
-    content: "";
-    position: absolute;
-    inset: 100% calc(-1 * var(--space-3)) calc(-1 * var(--space-3));
-    background: var(--ground);
-  }
+  /* The page fills the screen between the top bar and the bottom menu; only the conversation scrolls, so the typing box stays just above that menu. */
+  .app-layout-center:has(.doc-chat-page) { display: flex; flex-direction: column; height: calc(100dvh - var(--layout-bottom)); }
+  .app-layout-center:has(.doc-chat-page) > .app-layout-main { flex: 1 1 0; min-height: 0; overflow: hidden; padding-block-end: var(--space-3); }
   .doc-chat__plan-lines .doc-chat__saved a {
     display: inline-flex;
     align-items: center;
     min-block-size: 44px;
   }
   .doc-chat__mac[data-ready] { display: none; }
+  /* A phone wraps the toolbar instead of scrolling it, so no control starts off screen. */
+  .doc-chat__actions { flex-wrap: wrap; overflow-x: visible; }
   .doc-chat__chats-toggle, .doc-chat__topbar-new { display: inline-grid; }
   /* The phone top bar is only the list icon, the chat's title and the New chat pencil at the right edge. */
   .app-layout-topbar:has(#docTopbar) > :not(#docTopbar) { display: none; }
@@ -370,14 +363,14 @@
   .doc-chat__scrim { display: block; position: fixed; inset: 0 0 var(--layout-bottom); z-index: 1140; border: 0; background: var(--scrim); }
 }
 @media (prefers-reduced-motion: reduce) { .doc-chat__chats { transition: none; } }
-/* On a computer Ask Doc fits one screen: the chats list and the conversation scroll inside themselves, the conversation opens at its latest turn, and the question box stays at the bottom. */
-@media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
-  .doc-chat-page { height: 100%; }
-  .doc-chat__chats, .doc-chat__scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-  .doc-chat__layout > section { display: flex; flex-direction: column; min-height: 0; }
-  .doc-chat__layout > section > * { flex: none; }
-  .doc-chat__layout > section > .doc-chat__scroll { flex: 1 1 0; display: flex; flex-direction: column-reverse; }
-}
+/* Ask Doc fits one screen: the chats list and the conversation scroll inside themselves, the conversation opens at its latest turn, and the question box stays at the bottom. */
+.doc-chat-page { height: 100%; }
+.doc-chat__chats, .doc-chat__scroll { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.doc-chat__layout > section { display: flex; flex-direction: column; gap: var(--space-2); min-height: 0; }
+.doc-chat__layout > section > * { flex: none; }
+.doc-chat__layout > section > .doc-chat__scroll { flex: 1 1 0; display: flex; flex-direction: column-reverse; }
+/* A new chat's one line sits at the top; the conversation opens at its latest turn. */
+.doc-chat__layout > section > .doc-chat__scroll:has(> .doc-chat__empty) { flex-direction: column; }
 /* A save to confirm is one outlined card: what it is and where it goes, the text to edit, then the date, whose it is and the one orange button. */
 .doc-chat__proposal {
   display: grid;

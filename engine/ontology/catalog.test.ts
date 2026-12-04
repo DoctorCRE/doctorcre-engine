@@ -9,6 +9,24 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		do $$
+		begin
+			execute 'drop function ' || (
+				select string_agg(oid::regprocedure::text, ', ') from pg_proc
+				where pronamespace = 'next'::regnamespace and starts_with(proname, 'portal_')
+			) || ' cascade';
+			execute 'drop table ' || (
+				select string_agg(oid::regclass::text, ', ') from pg_class
+				where relnamespace = 'next'::regnamespace and relkind = 'r' and starts_with(relname, 'portal_')
+			) || ' cascade';
+		end $$;
+		revoke update (disabled_at, password_hash, changed_at) on next.deal_client_website from engine;
+		drop view next.deal_client_website_published_contents;
+		drop table next.deal_client_website_photo_approval, next.deal_client_website_property,
+			next.deal_client_website_revision;
+		drop function next.guard_client_website_member(), next.guard_client_website_revision();
+		alter table next.party_email drop constraint party_email_id_party_id_key;
+		delete from next.job where slug = 'client_portal';
 		drop table next.doc_local_filing;
 		alter table next.doc_link drop column protocol_version;
 		alter table next.doc_link drop column id, drop column local_folder;

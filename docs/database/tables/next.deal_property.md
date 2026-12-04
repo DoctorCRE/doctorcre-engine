@@ -2,15 +2,15 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children                                                | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------- | --------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |                                                         |                                   |         |
-| changed_by_job      | text                     |         | true     |                                                         | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |                                                         | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |                                                         | [next.app_user](next.app_user.md) |         |
-| created_at          | timestamp with time zone | now()   | false    |                                                         |                                   |         |
-| deal_id             | uuid                     |         | false    | [next.lease](next.lease.md) [next.offer](next.offer.md) | [next.deal](next.deal.md)         |         |
-| property_id         | uuid                     |         | false    | [next.lease](next.lease.md) [next.offer](next.offer.md) | [next.property](next.property.md) |         |
+| Name                | Type                     | Default | Nullable | Children                                                                                                                  | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
+| changed_at          | timestamp with time zone |         | false    |                                                                                                                           |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                                                                                           | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                                                                                           | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                                                                                           | [next.app_user](next.app_user.md) |         |
+| created_at          | timestamp with time zone | now()   | false    |                                                                                                                           |                                   |         |
+| deal_id             | uuid                     |         | false    | [next.lease](next.lease.md) [next.offer](next.offer.md) [next.portal_property_reaction](next.portal_property_reaction.md) | [next.deal](next.deal.md)         |         |
+| property_id         | uuid                     |         | false    | [next.lease](next.lease.md) [next.offer](next.offer.md) [next.portal_property_reaction](next.portal_property_reaction.md) | [next.property](next.property.md) |         |
 
 ## Viewpoints
 

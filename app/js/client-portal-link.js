@@ -36,3 +36,36 @@ export async function openEngineClientWebsite(deal) {
   tab.close();
   return 'Could not open the client website. Refresh the deal and try again.';
 }
+
+/** PV-1 and PV-2. A new tab posts the one-use grant as a top-level form, so no URL ever carries it. */
+export async function openPortalPreview(deal, party) {
+  const tab = window.open('', '_blank');
+  if (!tab) return 'Allow pop-ups for DoctorCRE and try again.';
+  tab.opener = null;
+  tab.document.body.textContent = 'Opening broker preview…';
+  try {
+    const response = await sessionFetch(`/api/engine/deals/${encodeURIComponent(deal)}/client-portal/preview`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ party }),
+      signal: AbortSignal.timeout(10_000),
+    });
+    const { grant, exchange } = await response.json();
+    if (response.ok && typeof grant === 'string' && /^[A-Za-z0-9_-]{43}$/.test(grant)
+        && typeof exchange === 'string' && /^https:\/\/[^/?#]+\/preview\/exchange$/.test(exchange)) {
+      const form = tab.document.createElement('form');
+      form.method = 'post';
+      form.action = exchange;
+      const field = tab.document.createElement('input');
+      field.type = 'hidden';
+      field.name = 'grant';
+      field.value = grant;
+      form.append(field);
+      tab.document.body.append(form);
+      form.submit();
+      return null;
+    }
+  } catch { /* Close the waiting tab if the preview cannot open. */ }
+  tab.close();
+  return 'Could not open the preview. Refresh the deal and try again.';
+}

@@ -90,7 +90,6 @@ function renderHero() {
   $("pageTitle").textContent = header.title;
   $("conversationId").textContent = header.id;
   badge.setAttribute("data-visibility", header.visibility);
-  $("visibilityGlyph").textContent = header.glyph;
   $("visibilityWord").textContent = header.word;
   const facts = [
     `Version ${header.version}`,

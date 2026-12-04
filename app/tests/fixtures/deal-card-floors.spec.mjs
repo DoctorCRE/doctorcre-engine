@@ -90,7 +90,7 @@ for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
     test('built Closed and Lost vendor roles retain 16px separation', async ({ page }) => {
       await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
       for (const [view, outcome] of [['Closed deals', 'won'], ['Lost deals', 'lost']]) {
-        await page.getByRole('button', { name: view, exact: true }).click();
+        await page.locator('#dealView').selectOption({ label: view });
         const card = page.locator(`#closedDealsList [data-id="demo-${outcome}"]`);
         await expect(card).toBeVisible();
         await expect(card.locator('.deal-vendor-group')).toHaveCount(2);
@@ -116,7 +116,7 @@ for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       for (const [view, outcome] of [['Closed deals', 'won'], ['Lost deals', 'lost']]) {
         test(`built ${view.toLowerCase()} title controls meet the desktop control size`, async ({ page }) => {
           await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
-          await page.getByRole('button', { name: view, exact: true }).click();
+          await page.locator('#dealView').selectOption({ label: view });
           await expect(page.locator(`#closedDealsList [data-id="demo-${outcome}"] .card-open`)).toBeVisible();
           const small = await undersizedTargets(page, ['.card-open', '#appSyncRefresh', '#retryRead'], floor);
           expect(small, JSON.stringify(small)).toEqual([]);

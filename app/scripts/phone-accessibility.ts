@@ -388,7 +388,8 @@ export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.
                 native: this.matches('a[href],button,input:not([type="hidden"]),select,textarea,summary,[tabindex]:not([tabindex="-1"]),label[for]') ||
                   (this.matches('label') && !!this.querySelector('input:not([type="hidden"]),select,textarea,button')),
                 rendered: this.checkVisibility({ checkVisibilityCSS: true, visibilityProperty: true, contentVisibilityAuto: true }),
-                reactRoot: keys.some(key => key.startsWith('__reactContainer$')),
+                // React dispatches from its roots and from every portal container, which it marks as listening.
+                reactRoot: keys.some(key => key.startsWith('__reactContainer$') || key.startsWith('_reactListening')),
                 reactTarget: props && ['onClick','onPointerDown','onPointerUp','onTouchStart','onTouchEnd'].some(event => typeof this[props][event] === 'function')
               };
             }`,

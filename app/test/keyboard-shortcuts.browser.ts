@@ -602,7 +602,7 @@ test("j and k walk the Prospects lane then each phase column, and Enter opens th
 
 test("j and k move between rows in the Deals list", async (t) => {
   const page = await openBoard(t);
-  await page.locator("#listView").click();
+  await page.locator("#dealView").selectOption("list");
   const rows = page.locator("#kanban .deal-row");
   await rows.nth(1).waitFor();
   const ids = await rows.evaluateAll((nodes) =>

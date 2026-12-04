@@ -161,3 +161,45 @@ test('a closed deal without a website has no website placeholder or setup', asyn
  assert.equal(await snapshot.getByText('No client website linked.', {exact:true}).count(), 0);
  assert.equal(await page.locator('#detailClientPortalForm').count(), 0);
 });
+
+test("PV-2 the preview tab posts the grant in a top-level form, never in a URL", async (t) => {
+  const deal = "00000000-0000-4000-8000-000000000001";
+  const party = "00000000-0000-4000-8000-000000000002";
+  const grant = "g".repeat(43);
+  const submitted = [];
+  let closed = 0;
+  const tab = {
+    opener: {},
+    document: {
+      body: { textContent: "", append: (form) => { tab.form = form; } },
+      createElement: (tag) => tag === "form"
+        ? { tag, fields: [], append(field) { this.fields.push(field); }, submit() { submitted.push(this); } }
+        : { tag },
+    },
+    close: () => { closed++; },
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { open: () => tab } });
+  t.after(() => Reflect.deleteProperty(globalThis, "window"));
+  const { openPortalPreview } = await import("../js/client-portal-link.js");
+  const requests = [];
+  let exchange = "https://client.example.test/preview/exchange";
+  t.mock.method(globalThis, "fetch", async (path, init) => {
+    requests.push([path, init.method, init.body]);
+    return Response.json({ grant, exchange });
+  });
+
+  assert.equal(await openPortalPreview(deal, party), null);
+  assert.equal(tab.opener, null);
+  assert.deepEqual(requests, [[`/api/engine/deals/${deal}/client-portal/preview`, "POST", JSON.stringify({ party })]]);
+  const [form] = submitted;
+  assert.equal(form.method, "post");
+  assert.equal(form.action, exchange);
+  assert.deepEqual(form.fields.map(({ type, name, value }) => [type, name, value]), [["hidden", "grant", grant]]);
+
+  for (const refused of ["http://client.example.test/preview/exchange", "https://client.example.test/preview/exchange?grant=x"]) {
+    exchange = refused;
+    assert.match(await openPortalPreview(deal, party), /Could not open the preview/);
+  }
+  assert.equal(submitted.length, 1);
+  assert.equal(closed, 2);
+});

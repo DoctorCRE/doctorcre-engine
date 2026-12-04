@@ -17,17 +17,17 @@ flowchart LR
   center --- n0
   n1["Activity document citation"]
   center --- n1
-  n2["Deals (area)"]
+  n2["Client portal (area)"]
   center --- n2
-  n3["Email (area)"]
+  n3["Deals (area)"]
   center --- n3
-  n4["Home and calendar (area)"]
+  n4["Email (area)"]
   center --- n4
-  n5["Knowledge (area)"]
+  n5["Home and calendar (area)"]
   center --- n5
-  n6["Leads (area)"]
+  n6["Knowledge (area)"]
   center --- n6
-  n7["Next step"]
+  n7["Leads (area)"]
   center --- n7
 ```
 
@@ -40,14 +40,16 @@ config:
 ---
 flowchart LR
   center["Activity"]
-  n0["Offers (area)"]
+  n0["Next step"]
   center --- n0
-  n1["People (area)"]
+  n1["Offers (area)"]
   center --- n1
-  n2["Tours (area)"]
+  n2["People (area)"]
   center --- n2
-  n3["Users and jobs (area)"]
+  n3["Tours (area)"]
   center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
 ```
 
 ### Activity about
@@ -232,6 +234,8 @@ flowchart LR
 | [partner_ask](next.partner_ask.md) (`result_step_id`, `party_id`)                                 | [next_step](next.next_step.md) (`id`, `party_id`)                    |
 | [partner_ask](next.partner_ask.md) (`step_id`, `deal_id`)                                         | [next_step](next.next_step.md) (`id`, `deal_id`)                     |
 | [partner_ask](next.partner_ask.md) (`step_id`, `party_id`)                                        | [next_step](next.next_step.md) (`id`, `party_id`)                    |
+| [portal_message](next.portal_message.md) (`activity_id`)                                          | [activity](next.activity.md) (`id`)                                  |
+| [portal_upload](next.portal_upload.md) (`activity_id`)                                            | [activity](next.activity.md) (`id`)                                  |
 | [proposal](next.proposal.md) (`activity_id`, `activity_kind`)                                     | [activity](next.activity.md) (`id`, `kind`)                          |
 | [proposal](next.proposal.md) (`activity_id`, `call_deal_id`)                                      | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
 | [proposal](next.proposal.md) (`activity_id`, `held_deal_id`)                                      | [activity_about](next.activity_about.md) (`activity_id`, `deal_id`)  |
@@ -245,7 +249,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Deals](viewpoint-deals.md) (5) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (15)
+[Client portal](viewpoint-client-portal.md) (2) · [Deals](viewpoint-deals.md) (5) · [Documents](viewpoint-documents.md) (3) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (12) · [Knowledge](viewpoint-knowledge.md) (1) · [Leads](viewpoint-leads.md) (3) · [Offers](viewpoint-offers.md) (6) · [People](viewpoint-people.md) (5) · [Property](viewpoint-property.md) (2) · [Tours](viewpoint-tours.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (15)
 
 ## Tables
 

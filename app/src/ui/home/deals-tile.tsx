@@ -3,7 +3,7 @@ import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useSt
 import { createPortal } from "react-dom";
 import { pageScroller, TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import { mountRecordPanel } from "../record-panel";
-import { ATTENTION_PREVIEW_LIMIT, attentionBreakdown } from "./bento.ts";
+import { ATTENTION_PREVIEW_LIMIT } from "./bento.ts";
 import { dealsAtAGlance, reviewCounts, reviewWeek } from "./deal-tiles";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
@@ -28,7 +28,8 @@ async function readDealReview(week: string, signal: AbortSignal) {
 }
 
 export type HomeDealsData = Awaited<ReturnType<typeof readDeals>> & {
-  review: Awaited<ReturnType<typeof readDealReview>> | null;
+  /** Undefined while the Monday review loads, null when it failed. */
+  review: Awaited<ReturnType<typeof readDealReview>> | null | undefined;
 };
 export type AttentionDeal = HomeDealsData["attention"][number];
 
@@ -52,8 +53,8 @@ export function useHomeDeals(enabled: boolean, today: string) {
     queryFn: ({ queryKey: [, week], signal }) => readDealReview(week, signal),
   });
   const data = useMemo<HomeDealsData | undefined>(
-    () => board.data && { ...board.data, review: review.data ?? null },
-    [board.data, review.data],
+    () => board.data && { ...board.data, review: review.isError ? null : review.data },
+    [board.data, review.data, review.isError],
   );
   return { data, isError: board.isError, isPending: board.isPending };
 }
@@ -245,7 +246,7 @@ export function DealsAttention({
 
   const attention = data?.attention ?? noAttention;
   const preview = attention.slice(0, ATTENTION_PREVIEW_LIMIT);
-  const breakdown = data ? attentionBreakdown(attention.length, data.missingNextStep) : "";
+  const review = data?.review;
 
   return (
     <>
@@ -272,11 +273,13 @@ export function DealsAttention({
             </h2>
           </div>
           <div className="home-tile-head-actions">
+            {review !== undefined && (
+              <span className="home-tile-meta">
+                {review?.open == null ? "Active count unavailable" : `${review.open} active`}
+              </span>
+            )}
             <button type="button" hidden ref={reopen} onClick={() => void controller.current?.reopen()}>
               Reopen record
-            </button>
-            <button type="button" className="home-expand-hint" onClick={(event) => onOpenModal(event.currentTarget)}>
-              Open all ↗
             </button>
           </div>
         </header>
@@ -316,10 +319,6 @@ export function DealsAttention({
             })}
           </ul>
         )}
-        <button type="button" className="home-tile-foot" onClick={(event) => onOpenModal(event.currentTarget)}>
-          <span>{breakdown || "Deal breakdown & Monday review"}</span>
-          <strong>{attention.length ? `Inspect all ${attention.length} →` : "Open breakdown →"}</strong>
-        </button>
       </section>
       {evidence && createPortal(evidence.content, evidence.target)}
     </>

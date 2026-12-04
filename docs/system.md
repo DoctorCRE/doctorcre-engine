@@ -4,7 +4,7 @@ DoctorCRE serves a two-partner brokerage. The partners use the App for shared wo
 
 ## How they connect
 
-The App sends signed-in partner work through the Engine's named PartnerApp binding. The App origin owns the browser experience and the Engine owns [partner sign-in](sign-in.md) and the decision to serve a record. Installed Doc links, Own Claude, intake and Studio jobs have their own authenticated entry points and authority. The client website gets only its approved publication through the share Worker. [Own Claude](own-claude.md), [Studio mail](../studio/mail/README.md), [Live channel](live-channel.md), [mail summary migration](../schema/add-queue-email-summary.sql)
+The App sends signed-in partner work through the Engine's named PartnerApp binding. The App origin owns the browser experience and the Engine owns [partner sign-in](sign-in.md) and the decision to serve a record. Installed Doc links, Own Claude, intake and Studio jobs have their own authenticated entry points and authority. The [client portal](client-portal/README.md) has its own sign-in origin and serves approved content through the Engine’s ClientPortal binding. The share Worker handles legacy website links. [Own Claude](own-claude.md), [Studio mail](../studio/mail/README.md), [Live channel](live-channel.md), [mail summary migration](../schema/add-queue-email-summary.sql)
 
 ## Who owns which records
 
@@ -19,6 +19,8 @@ Use the [local check](../README.md#local-check-with-docker) and [App setup](../a
 ## Releasing the App and Engine
 
 The App and Engine release from one checked source. Keep compatibility with the preceding App during the Engine-first release. If a release stops between the two, verify the live pair before continuing. A Durable Object migration failure requires a forward fix. Check the exact deployed Engine and App versions and the user behavior the change affects.
+
+The App's `/status` remains ungated for release checks. Partners can open the same read from the account menu's Status link in Settings, showing build, environment, publication and check times. Retired `/calls` and `/calls.html` addresses go to Deals; old tour addresses go to Deals or the named deal's Tours tab; `/deal-workflow` goes to Knowledge's Workflow playbook and preserves `deal`.
 
 <a name="the-switch-plan"></a>
 

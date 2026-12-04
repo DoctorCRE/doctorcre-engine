@@ -27,7 +27,31 @@
 			"entrypoint": "LiveDoor"
 		}
 	],
+	"secrets": {
+		"required": [
+			"PORTAL_TURNSTILE_SITE_KEY",
+			"PORTAL_TURNSTILE_SECRET",
+			"PORTAL_SESSION_SECRET"
+		]
+	},
+	"send_email": [
+		{
+			"name": "PORTAL_MAIL",
+			"allowed_sender_addresses": ["portal@doctorcre.com"]
+		}
+	],
+	"ratelimits": [
+		{
+			"name": "PORTAL_SIGN_IN_LIMIT",
+			"namespace_id": "208401",
+			"simple": { "limit": 10, "period": 60 }
+		}
+	],
 	"hyperdrive": [
+		{
+			"binding": "CLIENT_PORTAL_DATABASE",
+			"id": "2e4bb53e464f445d87b113058be06eb9"
+		},
 		{ "binding": "DATABASE", "id": "371e07c33382489c9ffc401a05f2358e" },
 		{
 			"binding": "DATABASE_WRITER",
@@ -49,6 +73,7 @@
 		"POST_MEDIA_BUCKET": "doctorcre-post-media",
 		"PARTNER_APP_ORIGIN": "https://app.doctorcre.com",
 		"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine.joe-bookout-carr-us.workers.dev/mcp",
+		"CLIENT_PORTAL_ORIGIN": "https://client.doctorcre.com",
 		"CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com"
 	},
 	"env": {
@@ -67,7 +92,31 @@
 					"entrypoint": "LiveDoor"
 				}
 			],
+			"secrets": {
+				"required": [
+					"PORTAL_TURNSTILE_SITE_KEY",
+					"PORTAL_TURNSTILE_SECRET",
+					"PORTAL_SESSION_SECRET"
+				]
+			},
+			"send_email": [
+				{
+					"name": "PORTAL_MAIL",
+					"allowed_sender_addresses": ["portal@doctorcre.com"]
+				}
+			],
+			"ratelimits": [
+				{
+					"name": "PORTAL_SIGN_IN_LIMIT",
+					"namespace_id": "208402",
+					"simple": { "limit": 10, "period": 60 }
+				}
+			],
 			"hyperdrive": [
+				{
+					"binding": "CLIENT_PORTAL_DATABASE",
+					"id": "0a0b4385387b4e22965b701321e06f07"
+				},
 				{ "binding": "DATABASE", "id": "2631ca644cbd49ac8ba262b5fbcfc796" },
 				{
 					"binding": "DATABASE_WRITER",
@@ -92,6 +141,7 @@
 				"POST_MEDIA_BUCKET": "doctorcre-post-media-staging",
 				"PARTNER_APP_ORIGIN": "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev",
 				"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine-staging.joe-bookout-carr-us.workers.dev/mcp",
+				"CLIENT_PORTAL_ORIGIN": "https://client-staging.doctorcre.com",
 				"CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev"
 			}
 		}

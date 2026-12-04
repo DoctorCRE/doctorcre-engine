@@ -1,0 +1,21 @@
+flowchart LR
+	n1["Knowledge"]
+	n2["Workflow playbook as a Knowledge tab"]
+	n3["Settings"]
+	n4["App status as a Settings section"]
+	n5["Deal page"]
+	n6["Tours and documents as short rows on Overview"]
+	n7(["Old tours or calls bookmark"])
+	n8["Deals, on the right deal when known"]
+	n1 -->|Gains a tab| n2
+	n3 -->|Gains a section| n4
+	n5 -->|Until a tour or file exists| n6
+	n7 -->|Opens| n8
+	class n1,n3,n5 step
+	class n2,n4,n6,n8 stage
+	class n7 terminal
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

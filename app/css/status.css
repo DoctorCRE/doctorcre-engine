@@ -8,8 +8,7 @@
  *     that are long single sentences on a 375px screen.
  *  3. The dimmed treatment for a last-known chip, which must be visibly not
  *     current so a stored picture can never be mistaken for a live read.
- *  4. Uncovered health, drawn quiet and dashed so it can
- *     never be mistaken for a zero or an outage.
+ *  4. Health rows, told apart by their orb and state word, never by an edge.
  */
 
 .topbar { flex-wrap: wrap; }
@@ -23,16 +22,19 @@
 .caption { margin: 0; color: var(--fg-quiet); font-size: 11px; line-height: 1.5; }
 
 .chip-bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.chip { min-height: var(--touch); overflow-wrap: anywhere; }
+.chip { overflow-wrap: anywhere; }
 .chip[data-current="no"] { opacity: 0.6; border-style: dashed; }
 
 .link-list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
 .link-list .btn { min-height: var(--touch); }
 .btn { min-height: var(--touch); }
 
-.state-block { border: 1px dashed var(--hairline); border-radius: 12px; padding: 12px; margin-top: 8px; color: var(--fg-quiet); }
-.state-block h3 { margin: 0 0 4px; font: 600 14px/1.3 var(--font-text); color: var(--fg); }
-.state-block p { margin: 0; font-size: 12px; }
+.status-section { padding-block: var(--space-4); border-top: var(--hairline-width) solid var(--hairline); }
+.status-section:first-child { border-top: 0; }
+/* Health rows sit in their section as hairline rows; the orb and state word carry the state. */
+.status-section .state-block { padding: var(--space-2) 0; border: 0; border-top: var(--hairline-width) solid var(--hairline); border-radius: 0; background: transparent; color: var(--fg-quiet); }
+.status-section .state-block h3 { margin: 0 0 4px; font: 600 14px/1.3 var(--font-text); color: var(--fg); }
+.status-section .state-block p { margin: 0; font-size: 12px; }
 .gap-word { text-transform: none; font-weight: 600; }
 
 @media (max-width: 480px) {
@@ -43,12 +45,8 @@
 
 .assurance-scope { display: grid; grid-template-columns: minmax(0, 2fr) minmax(70px, 1fr) minmax(0, 2fr); gap: 12px; }
 .assurance-scope label { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--fg-quiet); }
-.assurance-scope input { width: 100%; min-width: 0; min-height: var(--touch); color: var(--fg); background: var(--surface-1); border: 1px solid var(--hairline); border-radius: 8px; padding: var(--space-1) 8px; }
+.assurance-scope input { width: 100%; min-width: 0; min-height: var(--touch); color: var(--fg); background: var(--surface-1); border: 1px solid var(--hairline); border-radius: var(--radius-2); padding: var(--space-1) 8px; }
 .assurance-scope button { justify-self: start; }
-.state-block { overflow-wrap: anywhere; }
-.state-block[data-state="healthy"] { border-style: solid; border-color: var(--status-ok); }
-.state-block[data-state="degraded"] { border-style: solid; border-color: var(--status-warn); }
-.state-block[data-state="failed"] { border-style: solid; border-color: var(--status-danger); }
 .assurance-context { color: var(--fg-quiet); padding-bottom: 8px; }
 .assurance-evidence { list-style: none; margin: 12px 0 0; padding: 0; }
 .assurance-evidence li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 12px; padding: 8px 0; border-top: 1px solid var(--hairline); font-size: 12px; }

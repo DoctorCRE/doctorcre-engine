@@ -4,6 +4,8 @@ See [the system docs](docs/system.md) for record ownership and the [App README](
 
 Run `npm ci` and `npm --prefix app ci` using the version in [`.node-version`](.node-version). The Engine check needs `psql` and a disposable PostgreSQL 18 server with `pgcrypto` and `pg_trgm`. Give concurrent checks separate servers to avoid sharing the connection limit. The test login must be able to create databases and extensions.
 
+Run `npm run hooks:install` to enable Biome checks on staged files before each commit.
+
 ### Local check with Docker
 
 Run from the worktree. Docker assigns a free loopback port and the subshell removes its container and data volume when it exits.

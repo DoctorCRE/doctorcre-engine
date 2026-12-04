@@ -4,7 +4,7 @@ import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -353,7 +353,8 @@ test("The opened item's heading says where it sits in its tile, and Next walks t
   const second = pane(page, "Book the sample tour");
   await second.getByText("2 of 3", { exact: true }).waitFor();
   remote.cards = remote.cards.filter((card) => card.action_id !== id(3));
-  await page.clock.fastForward(60_000);
+  await page.clock.fastForward(1000);
+  await returnToTab(page);
   await second.getByText("This card was finished elsewhere.").waitFor();
   await second.getByRole("button", { name: "Next", exact: true }).click();
   await pane(page, "Call the sample practice").getByText("2 of 2", { exact: true }).waitFor();
@@ -376,6 +377,7 @@ test("Accepting one decision keeps the card open with the text typed into anothe
   assert.equal(await words.inputValue(), "Send the revised floor plan");
 });
 
+// With its last item done, Action Queue is confirmed empty and leaves Home (owner, 2026-11-20), so focus lands on the next tile's heading.
 test("Finishing the last item on Home closes the pane and puts focus on a tile heading, not the whole page", async (t) => {
   const page = await openHome(t, [suggestion(12, "Send the plan to Pat")]);
   await page
@@ -387,7 +389,7 @@ test("Finishing the last item on Home closes the pane and puts focus on a tile h
   await open.waitFor({ state: "detached" });
   assert.match(
     await page.evaluate(() => `${document.activeElement?.tagName} ${document.activeElement?.textContent}`),
-    /^H2 Action Queue/,
+    /^H2 Today's Schedule/,
   );
 });
 
@@ -458,7 +460,7 @@ for (const viewport of [
     const page = await openHome(t, remote.cards, remote, viewport);
     const inbox = page.getByRole("region", { name: "Action Queue", exact: true });
     if (viewport.width === 390) {
-      await inbox.getByRole("button", { name: /Review all 6/ }).waitFor();
+      await inbox.locator(".home-tile-title-btn").waitFor();
       assert.equal(await inbox.getByRole("link", { name: replyTitle, exact: true }).count(), 0);
     }
     const exact = `/inbox/card/${encodeURIComponent(draftCard(3).item_id)}?mode=live`;
@@ -561,7 +563,7 @@ for (const [width, height] of [
       const pending = waiting.getByRole("article").filter({ hasText: replyTitle });
       await pending.getByText("Pending", { exact: true }).waitFor();
       assert.ok(await waiting.getByRole("button", { name: "Wake", exact: true }).isVisible());
-      await queue.getByRole("button", { name: /Review all/ }).click();
+      await queue.locator(".home-tile-title-btn").click();
       const modal = page.getByRole("dialog", { name: "Action Queue" });
       await modal.getByRole("button", { name: "Doc", exact: true }).click();
       await modal.getByRole("button", { name: "All", exact: true }).click();
@@ -591,7 +593,7 @@ for (const [width, height] of [
       const queue = page.getByRole("region", { name: "Action Queue", exact: true });
       const moves = page.getByRole("region", { name: "Your Moves", exact: true });
       assert.equal(await moves.getByRole("link", { name: replyTitle, exact: true }).count(), 0);
-      await queue.getByRole("button", { name: "Open all ↗", exact: true }).click();
+      await queue.locator(".home-tile-title-btn").click();
       const modal = page.getByRole("dialog", { name: "Action Queue" });
       await modal.getByRole("button", { name: "Replies", exact: true }).click();
       await modal.getByRole("link", { name: replyTitle, exact: true }).click();

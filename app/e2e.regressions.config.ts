@@ -1,5 +1,6 @@
 import { web } from "@e2e-dev/web";
 import type { E2EConfig } from "e2e";
+import { FIXTURE_NOW, freezeClock } from "./scripts/fixture-clock.ts";
 
 process.env.E2E_TELEMETRY_DISABLED = "1";
 
@@ -20,6 +21,7 @@ export default {
         viewport: { width, height: width === 390 ? 844 : 960 },
         colorScheme: theme,
         initScripts: [
+          `(${freezeClock})(${JSON.stringify(FIXTURE_NOW)})`,
           () =>
             localStorage.setItem(
               "doctorcre.visual-preferences",
@@ -34,7 +36,7 @@ export default {
         command: {
           executable: "node",
           args: ["scripts/qa-fixture-server.mjs"],
-          env: { PORT: "{port}" },
+          env: { PORT: "{port}", QA_NOW: FIXTURE_NOW },
           log: `.e2e/logs/regression-fixtures-${width}-${theme}.log`,
         },
       },

@@ -54,7 +54,7 @@ test("the live channel warning fits the shared top bar in both themes", { timeou
           if (attempt < 9) await page.clock.fastForward(61_000);
         }
         await warning.waitFor();
-        assert.equal(await topbar.getByRole("status").getAttribute("title"), hint);
+        assert.equal(await topbar.locator(".app-live-status").getAttribute("title"), hint);
         assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
         assert.equal(await warning.evaluate((node) => getComputedStyle(node).whiteSpace), "nowrap");

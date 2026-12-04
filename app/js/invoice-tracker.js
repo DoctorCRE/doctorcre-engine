@@ -107,8 +107,6 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if(key)focusVisible([...target.querySelectorAll('[data-invoice-key]')].find(node=>node.dataset.invoiceKey===key));
   };
   const scoped=()=>rows?.filter(row=>!$('invoiceOwner').value || row.owner===$('invoiceOwner').value);
-  const summary=$('invoiceSummary'), totalsBox=$('invoiceTotals'), agingBox=summary.querySelector('.invoice-aging');
-  const markWrapped=()=>summary.toggleAttribute('data-wrapped',agingBox.offsetTop>=totalsBox.offsetTop+totalsBox.offsetHeight);
   function render() {
     const owned=scoped();
     $('invoiceRows').setAttribute('aria-busy',String(!rows));
@@ -117,15 +115,12 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const totals=invoiceSummary(owned);
     const hasOwedAmount = totals.unpaid > totals.unknown;
     paint($('invoiceTotals'), `
-      <div class="invoice-total owed">
-        <span>Owed to DoctorCRE</span>
+      <span class="invoice-total owed">
+        <span>Owed</span>
         ${hasOwedAmount ? `<strong>${E(invoiceMoney(totals.owed))}</strong>`
           : '<strong class="invoice-missing-amount">No invoice amounts recorded yet</strong>'}
         <small>${totals.unpaid} unpaid</small>${hasOwedAmount ? missingNote(totals.unknown, 'without a recorded amount') : ''}
-      </div>
-      <div class="invoice-total"><span>Awaiting invoice</span><strong>${totals.awaiting}</strong></div>
-      <div class="invoice-total"><span>Paid</span><strong>${totals.paid}</strong></div>`);
-    const ceiling = Math.max(1, ...totals.buckets.map(bucket => bucket.amount));
+      </span>`);
     paint($('invoiceAging'), totals.buckets.map(bucket => {
       const money = bucket.count > bucket.unknown ? invoiceMoney(bucket.amount) : '';
       const count = `${bucket.count} ${bucket.count===1?'invoice':'invoices'}${money ? missingAmounts(bucket.unknown) : ''}`;
@@ -133,17 +128,14 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         aria-label="${E([bucket.label, money, count].filter(Boolean).join(', '))}" title="${E(count)}">
         <span class="age-label">${bucket.label}<b class="age-count">${bucket.count}</b></span>
         ${money ? `<strong>${E(money)}</strong>${missingNote(bucket.unknown, 'no amount')}` : ''}
-        <svg class="age-track" viewBox="0 0 100 3" preserveAspectRatio="none" aria-hidden="true"><rect class="age-base" width="100" height="3"/><rect class="age-fill" width="${bucket.amount / ceiling * 100}" height="3"/></svg>
       </button>`;
     }).join(''));
-    // The ResizeObserver reports a frame late; a reader right after this render must see the new row state.
-    markWrapped();
     const term=$('invoiceSearch').value.trim().toLocaleLowerCase();
     const visible=owned.filter(row=>(status==='all'||row.status===status)&&(age===null||(row.status==='unpaid'&&row.bucket===age))&&row.name.toLocaleLowerCase().includes(term));
     $('invoiceCount').textContent=`Invoices · ${visible.length}`;$('invoiceFiltered').textContent=age===null?'':AGES[age];
     paint($('invoiceRows'), visible.length ? visible.map(row => `
       <button type="button" class="invoice-row ${row.status}${row.overdue?' overdue':''}" data-age="${row.bucket ?? ''}" data-invoice-key="${E(row.key)}" data-invoice="${E(row.key)}">
-        <span><strong>${E(row.name)}</strong><span class="invoice-sub">${E(ownerLabel(row.owner))}</span></span>
+        <span><strong title="${E(row.name)}">${E(row.name)}</strong><span class="invoice-sub">${E(ownerLabel(row.owner))}</span></span>
         <span class="row-date">${row.invoiceDay ? E(invoiceDate(row.invoiceDay)) : ''}</span>
         <span class="row-money">${row.amount === null ? "" : E(invoiceMoney(row.amount))}</span>
         <span class="invoice-state">${statusLabel(row)}</span>
@@ -314,10 +306,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     renderDetail();
     if(refusalMessage){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=refusalMessage;}
   });
-  const rowWatch=window.ResizeObserver&&new window.ResizeObserver(markWrapped);
-  rowWatch?.observe(summary);rowWatch?.observe(totalsBox);
   render();const ready=auto.refresh();
-  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;liveRefresh.dispose();auto.dispose();rowWatch?.disconnect();}};
+  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;liveRefresh.dispose();auto.dispose();}};
 }
 if(typeof document!=='undefined'&&document.getElementById('invoiceRows')){
   const boot=resolveDealroomBoot(window.location);

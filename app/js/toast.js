@@ -47,7 +47,8 @@ export function showToast(message, { eventId = null, onUndo = null, error = fals
   active = state;
   node.id = 'toast';
   node.dataset.transient = '';
-  node.className = 'toast show';
+  node.className = 'toast notice show';
+  node.dataset.tone = error ? 'danger' : 'ok';
   node.setAttribute('role', error ? 'alert' : 'status');
   node.setAttribute('aria-atomic', 'true');
   const text = doc.createElement('span');

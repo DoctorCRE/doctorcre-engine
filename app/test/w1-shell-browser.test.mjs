@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
-import { chromium, settles, waitForAsync } from './browser-harness.mjs';
+import { chromium, returnToTab, settles, waitForAsync } from './browser-harness.mjs';
 import { controlFloor } from "./control-floor.ts";
 const root = new URL('../', import.meta.url);
 const contract = (await import("../js/routes.js")).routeContract;
@@ -63,6 +63,37 @@ async function connectRecorder(page) {
   await page.evaluate(async () => (await (await import('/js/global-call-mode.js')).mountGlobalCallMode(document)).checkEligibility());
   await page.waitForFunction(() => !document.getElementById('callModeButton').hidden);
 }
+
+test('the live shell verifies identity on boot and return without an idle clock', async t => {
+  const { page } = await open(t, { live: true, minimal: true, engineSignIn: true, simulatedClock: true });
+  await page.addInitScript(() => {
+    const fetchOriginal = window.fetch;
+    window.fetch = (input, init) => {
+      if (new URL(input instanceof Request ? input.url : input, location.href).pathname === '/auth/session') {
+        const data = document.documentElement.dataset;
+        data.sessionReads = String(Number(data.sessionReads ?? '0') + 1);
+      }
+      return fetchOriginal(input, init);
+    };
+  });
+  await page.reload();
+  await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J');
+  const sessionReads = () => page.locator('html').getAttribute('data-session-reads');
+  assert.equal(await sessionReads(), '1');
+  for (const event of ['visibilitychange', 'focus', 'online']) {
+    const before = await sessionReads();
+    await page.clock.runFor(181_000);
+    assert.equal(await sessionReads(), before, 'an idle shell does not renew the session after cached verification expires');
+    const verified = page.waitForResponse('**/auth/session');
+    if (event === 'visibilitychange') await returnToTab(page);
+    else await page.evaluate(event => window.dispatchEvent(new Event(event)), event);
+    assert.equal((await verified).ok(), true);
+  }
+  const verified = page.waitForResponse('**/auth/session');
+  await page.reload();
+  assert.equal((await verified).ok(), true);
+});
+
 for (const width of [390, 1440]) test(`Ask Doc replaces the old shell controls at ${width}px in both themes`, async t => {
   const { page, errors, consoleErrors, calls } = await open(t, { width, live: true, minimal: true, engineSignIn: true });
   const askDoc = page.getByRole('link', { name: 'Ask Doc', exact: true });
@@ -221,20 +252,16 @@ test('at 200% zoom exactly the active destination is current and the bar stays u
   assert.deepEqual(await current(), ['Calendar'], 'only Calendar is current after navigating');
 });
 
-test('workspace pages have global controls and the standalone portal fits desktop and phone', async t => {
+test('workspace pages have global controls and the old client portal bookmark fits desktop and phone', async t => {
   const { page, errors } = await open(t, { reducedMotion: "reduce" });
   for (const width of [1440,390]) {
     await page.setViewportSize({width,height:960});
     for (const path of Object.keys(contract.routes)) {
       await page.goto(`http://localhost${path}`);
       if (path === '/client-portal') {
-        await page.getByRole('heading', { name: 'Your client portal', exact: true }).waitFor();
-        assert.equal(await page.getByLabel('Portal password').count(), 1);
+        await page.getByRole('heading', { name: 'Client websites', exact: true }).waitFor();
+        assert.equal(await page.getByRole('link', { name: 'Deals', exact: true }).getAttribute('href'), '/deals');
         assert.equal(await page.locator('#appShell, #selfAvatar, #callModeButton, #colorAssistButton').count(), 0);
-      } else if (path === '/deal-workflow') {
-        await page.getByRole('heading', { name: 'Deal workflow', exact: true }).waitFor();
-        assert.equal(await page.getByRole('link', { name: 'Back to Knowledge' }).count(), 1);
-        assert.equal(await page.locator('#appShell').count(), 0);
       } else {
         await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
         assert.equal(await page.getByLabel('Dark mode',{exact:true}).count(),1,path); assert.equal(await page.locator('#callModeButton').count(),1,path); assert.equal(await page.locator('#colorAssistButton').count(),1,path);
@@ -640,7 +667,8 @@ test('touch bottom bar retains its controls at 820px', async t => {
   const controls = page.locator('.app-shell-controls');
   assert.equal(await controls.evaluate(node => getComputedStyle(node).flexDirection), 'row');
   const avatar = page.locator('#selfAvatar');
-  assert.equal(await avatar.evaluate(node => getComputedStyle(node).borderRadius), '50%');
+  const round = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--radius-round').trim());
+  assert.equal(await avatar.evaluate(node => getComputedStyle(node).borderRadius), round);
   const box = await avatar.boundingBox();
   assert.ok(box && box.y >= 0 && box.y + box.height <= 600);
 });

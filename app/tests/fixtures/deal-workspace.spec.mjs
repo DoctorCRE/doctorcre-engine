@@ -130,7 +130,7 @@ test('opening a deal replaces the board with a workspace and Back restores its s
   await page.route('**/data/board-seed.json', route => route.fulfill({json:seed}));
   await page.setViewportSize({width:390,height:844});
   await page.goto(`${server.url}/deals`);
-  await page.locator('#listView').click();
+  await page.locator('#dealView').selectOption('list');
   const deal = page.locator('.card-open:visible').last();
   const name = await deal.innerText();
   await page.evaluate(() => document.fonts.ready);
@@ -146,7 +146,7 @@ test('opening a deal replaces the board with a workspace and Back restores its s
   await expect(page.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute('aria-selected', 'true');
   await page.getByRole('button', { name: 'Back to deals' }).click();
   await expect(page.locator('#main')).toBeVisible();
-  await expect(page.locator('#listView')).toHaveAttribute('aria-pressed','true');
+  await expect(page.locator('#dealView')).toHaveValue('list');
   await expect.poll(async () => Math.abs((await page.evaluate(() => scrollY)) - scroll)).toBeLessThanOrEqual(1);
   expect(await page.locator('#kanban').evaluate(board => ({top:board.scrollTop,left:board.scrollLeft}))).toEqual(boardScroll);
   await page.goForward();

@@ -308,6 +308,30 @@ viewpoints:
       - next.deal_client_website
       - next.deal_client_website_attempt
       - next.deal_client_website_grant
+      - next.deal_client_website_photo_approval
+      - next.deal_client_website_property
+      - next.deal_client_website_revision
+  - id: client-portal
+    name: Client portal
+    desc: Enrollment, shared records and client activity.
+    distance: 0
+    tables:
+      - next.portal_contact
+      - next.portal_document_request
+      - next.portal_enrollment
+      - next.portal_message
+      - next.portal_message_notice
+      - next.portal_message_seen
+      - next.portal_preview_grant
+      - next.portal_property_reaction
+      - next.portal_release
+      - next.portal_session
+      - next.portal_sign_in_challenge
+      - next.portal_sign_in_link
+      - next.portal_tour_response
+      - next.portal_tour_revision
+      - next.portal_upload
+      - next.portal_website_redirect
   - id: users-jobs
     name: Users and jobs
     desc: Tables in this area and their foreign keys, including links to other areas.

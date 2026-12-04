@@ -15,7 +15,6 @@
 .count-line[data-state="unavailable"] { color: var(--fg-quiet); }
 
 .chip-list { display: flex; flex-wrap: wrap; gap: var(--space-2); }
-.chip { min-height: var(--touch); }
 
 /* A tab that navigates takes the selected treatment only from aria-current. */
 a.tab { text-decoration: none; }
@@ -47,7 +46,7 @@ a.tab[aria-current="page"] { border-color: var(--hairline-strong); background: v
 #searchQuery::placeholder { color: var(--fg-quiet); }
 #searchQuery:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
 #searchChips { flex: 0 1 auto; min-width: 0; flex-wrap: nowrap; gap: var(--space-1); overflow-x: auto; scrollbar-width: none; }
-#searchChips .chip, #savedViewList .chip { min-height: var(--touch); flex: none; min-width: 0; border-color: transparent; background: transparent; color: var(--fg-muted); font-weight: var(--font-weight-regular); text-decoration: none; }
+#searchChips .chip, #savedViewList .chip { flex: none; min-width: 0; border-color: transparent; background: transparent; color: var(--fg-muted); font-weight: var(--font-weight-regular); text-decoration: none; }
 #savedViewList a.chip { color: var(--fg); }
 #searchChips .chip::after { content: attr(data-count) / ""; color: var(--fg-quiet); font-variant-numeric: tabular-nums; }
 #searchChips .chip[aria-pressed="true"] { background: var(--surface-1); color: var(--fg); }
@@ -57,7 +56,7 @@ a.tab[aria-current="page"] { border-color: var(--hairline-strong); background: v
 #searchCount { flex: none; margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
 /* One row: a chip that does not fit wraps below and is clipped whole, so the newest (first) chips stay and none is cut mid-word. */
 #recentSearches { flex: 1 1 0; min-width: 10rem; flex-wrap: wrap; align-content: flex-start; gap: var(--space-2) var(--space-1); height: calc(var(--touch) + 4px); padding-block: 2px; overflow: hidden; }
-#recentSearches .chip { min-height: var(--touch); flex: 0 1 auto; min-width: 0; max-width: 16ch; border-color: transparent; background: transparent; color: var(--fg-quiet); font-weight: var(--font-weight-regular); }
+#recentSearches .chip { flex: 0 1 auto; min-width: 0; max-width: 16ch; border-color: transparent; background: transparent; color: var(--fg-quiet); font-weight: var(--font-weight-regular); }
 #recentSearches .chip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (hover: hover) { #recentSearches .chip:hover { background: var(--surface-2); color: var(--fg); } }
 #recentSearches .chip:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
@@ -121,7 +120,6 @@ a.tab[aria-current="page"] { border-color: var(--hairline-strong); background: v
 .chart-count[data-unknown="true"] { color: var(--fg-quiet); font-style: italic; }
 .chart-table tr[data-missing="true"] th { color: var(--fg-muted); }
 .chart-table tr[data-selected="true"] { background: var(--surface-2); }
-.chart-table tr[data-selected="true"] th { box-shadow: inset 2px 0 var(--fg); }
 
 .chart-pick { display: flex; align-items: center; width: 100%; min-height: var(--touch); padding: 0 0 0 var(--space-2); background: none; border: 0; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .chart-pick:hover { color: var(--fg); }

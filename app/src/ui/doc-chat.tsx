@@ -499,7 +499,6 @@ const skillReceipt = z.discriminatedUnion("kind", [
     kind: z.literal("website_publish"),
     deal_id: z.guid(),
     client_portal_url: z.string(),
-    open_href: z.string(),
   }),
   fileReceipt.extend({ kind: z.literal("loi_comparison") }),
   fileReceipt.extend({ kind: z.literal("document_template"), operation_id: z.guid().optional() }),
@@ -728,10 +727,6 @@ function sessionModule(): Promise<{
   sessionFetch(path: string, init: RequestInit, options?: { recheckForbidden?: boolean }): Promise<Response>;
 }> {
   return import(new URL("./private-session.js", import.meta.url).href);
-}
-
-function clientWebsiteModule(): Promise<{ openEngineClientWebsite(deal: string): Promise<string | null> }> {
-  return import(new URL("./client-portal-link.js", import.meta.url).href);
 }
 
 const api = "/api/engine/doc";
@@ -3241,12 +3236,17 @@ function TurnEmailCard({
 }
 
 function matchesArtifactReceipt(result: SkillReceipt, artifact: SkillArtifact) {
-  return (
-    result.kind === artifact.kind &&
-    result.deal_id === artifact.deal_id &&
-    (result.kind === "website_publish"
-      ? result.open_href === `/api/engine/deals/${result.deal_id}/client-website/open`
-      : result.href === `/api/engine/documents/${result.document_id}`)
+  if (result.kind !== artifact.kind || result.deal_id !== artifact.deal_id) return false;
+  if (result.kind !== "website_publish") return result.href === `/api/engine/documents/${result.document_id}`;
+  const url = URL.parse(result.client_portal_url);
+  return Boolean(
+    url?.protocol === "https:" &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
+      url.pathname.startsWith("/w/") &&
+      z.guid().safeParse(url.pathname.slice(3)).success,
   );
 }
 
@@ -3485,7 +3485,6 @@ function SkillResultCard({
 }) {
   const [preview, setPreview] = useState<WebsitePreview>({ kind: "closed" });
   const [reviewed, setReviewed] = useState(false);
-  const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [decision, setDecision] = useState(() => storage.read());
@@ -3622,7 +3621,7 @@ function SkillResultCard({
     storage.write(key);
     try {
       const edits = publication
-        ? { kind, deal_id, sha256, slug: artifact.slug, password }
+        ? { kind, deal_id, sha256, slug: artifact.slug }
         : { kind, deal_id, sha256, ...(approval && { mode: "both", approval_id: approval }) };
       const { result } = await docFetch(confirmationPath(turnId), skillResult, {
         body: { edits, idempotency_key },
@@ -3631,7 +3630,6 @@ function SkillResultCard({
       if (controller.signal.aborted) return;
       if (!matchesArtifactReceipt(result, artifact)) throw Error("Invalid Doc confirmation");
       storage.write("");
-      setPassword("");
       onSaved(result);
       if (result.kind === "loi_comparison" && artifact.kind === "loi_comparison") download(result.href, artifact.name);
     } catch (error) {
@@ -3716,25 +3714,9 @@ function SkillResultCard({
             <p className="doc-chat__saved" data-tone="ok">
               Client website published
             </p>
-            <button
-              className="btn"
-              type="button"
-              disabled={busy}
-              onClick={async () => {
-                setBusy(true);
-                setNotice("");
-                try {
-                  const { openEngineClientWebsite } = await clientWebsiteModule();
-                  setNotice((await openEngineClientWebsite(deal_id)) ?? "");
-                } catch {
-                  setNotice("Could not open the client website. Try again.");
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            >
+            <a className="btn" href={filed.client_portal_url} target="_blank" rel="noopener noreferrer">
               Open published website
-            </button>
+            </a>
           </>
         ) : filed.kind === "document_template" ? (
           <p className="doc-chat__saved" data-tone="ok">
@@ -3793,20 +3775,6 @@ function SkillResultCard({
                 void confirm();
               }}
             >
-              {publication && (
-                <label>
-                  Website password
-                  <input
-                    type="password"
-                    autoComplete="off"
-                    required
-                    maxLength={1024}
-                    value={password}
-                    disabled={busy}
-                    onChange={(event) => setPassword(event.currentTarget.value)}
-                  />
-                </label>
-              )}
               {template && !pendingKey && (
                 <button
                   className="btn"
@@ -3820,11 +3788,7 @@ function SkillResultCard({
                   Decline
                 </button>
               )}
-              <button
-                className="btn btn-primary"
-                type="submit"
-                disabled={!canConfirm || busy || (publication && !password)}
-              >
+              <button className="btn btn-primary" type="submit" disabled={!canConfirm || busy}>
                 {template && macFolder?.status === "ready" && !pendingKey ? "Save to Deal" : confirmLabel}
               </button>
             </form>
@@ -5867,53 +5831,67 @@ function DocChat() {
     return (
       <>
         <section aria-label="Conversation">
-          {ready && id && (
+          {/* Source, model and visibility share one toolbar row above the conversation (flows B4). */}
+          {ready && (
             <div className="doc-chat__actions">
-              {childParent && (
+              {draftId && (
+                <a className="doc-chat__action" href={draftReviewHref(draftId)}>
+                  {reviewReason ? "Open fresh review" : "Open reply review"}
+                </a>
+              )}
+              {initialInvoice && (
+                <a className="doc-chat__action" href={`/invoices?invoice=${encodeURIComponent(initialInvoice.key)}`}>
+                  Open invoice
+                </a>
+              )}
+              {forkedFrom && (
+                <a className="doc-chat__action doc-chat__previous" href={chatHref(forkedFrom.conversation_id)}>
+                  Open previous version
+                </a>
+              )}
+              {outreachKind && outreachId && (
+                <span className="doc-chat__origin">
+                  <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
+                    Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
+                  </a>
+                  {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
+                </span>
+              )}
+              {modelPicker && (
                 <button
-                  className="btn"
+                  className="btn doc-chat__model-trigger"
+                  ref={modelPickerButton}
                   type="button"
-                  aria-expanded={!!addingJobsFor}
-                  onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
+                  aria-label="Choose Doc model"
+                  aria-haspopup="dialog"
+                  onClick={() => setModelPickerOpen(true)}
                 >
-                  {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
+                  {chosenModel?.label ??
+                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model")}
                 </button>
               )}
-              <button className="btn" type="button" aria-haspopup="dialog" onClick={() => setSharing(true)}>
-                Share read-only copy
-              </button>
+              {id && (
+                <>
+                  {childParent && (
+                    <button
+                      className="btn"
+                      type="button"
+                      aria-expanded={!!addingJobsFor}
+                      onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
+                    >
+                      {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
+                    </button>
+                  )}
+                  <button className="btn" type="button" aria-haspopup="dialog" onClick={() => setSharing(true)}>
+                    Share read-only copy
+                  </button>
+                </>
+              )}
             </div>
           )}
           {ready && id && sharing && <ShareChatDialog key={id} chatId={id} onClose={() => setSharing(false)} />}
           {ready && draftId && (
-            <>
-              <p>
-                <a className="doc-chat__action" href={draftReviewHref(draftId)}>
-                  {reviewReason ? "Open fresh review" : "Open reply review"}
-                </a>
-              </p>
-              <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
-            </>
-          )}
-          {ready && initialInvoice && (
-            <p>
-              <a className="doc-chat__action" href={`/invoices?invoice=${encodeURIComponent(initialInvoice.key)}`}>
-                Open invoice
-              </a>
-            </p>
-          )}
-          {ready && forkedFrom && (
-            <a className="doc-chat__action doc-chat__previous" href={chatHref(forkedFrom.conversation_id)}>
-              Open previous version
-            </a>
-          )}
-          {ready && outreachKind && outreachId && (
-            <p>
-              <a className="doc-chat__action" href={emailDestination[outreachKind] + outreachId}>
-                Started from {outreachOrigin?.record.label ?? `this ${outreachKind}`}
-              </a>
-              {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
-            </p>
+            <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
           )}
           <div className="doc-chat__scroll" ref={conversationPane}>
             {newEmptyChat && <p className="doc-chat__empty">What do you need?</p>}
@@ -6025,6 +6003,9 @@ function DocChat() {
                             <blockquote>{sourceExcerptText(turn.context.quote)}</blockquote>
                           </div>
                         )}
+                        <p className="doc-chat__speaker" data-speaker="partner">
+                          You
+                        </p>
                         <p className="doc-chat__question" id={questionId}>
                           {turn.question}
                         </p>
@@ -6044,6 +6025,9 @@ function DocChat() {
                     )}
                     {turn.answer ? (
                       <>
+                        <p className="doc-chat__speaker" data-speaker="doc">
+                          Doc
+                        </p>
                         <DocReply text={turn.answer.text} />
                         {turn.evidence_unavailable && (
                           <p role="status">
@@ -6511,19 +6495,6 @@ function DocChat() {
                   onClick={() => setPickerOpen(true)}
                 >
                   <Icon path={icons.at} />
-                </button>
-              )}
-              {ready && modelPicker && (
-                <button
-                  className="btn doc-chat__model-trigger"
-                  ref={modelPickerButton}
-                  type="button"
-                  aria-label="Choose Doc model"
-                  aria-haspopup="dialog"
-                  onClick={() => setModelPickerOpen(true)}
-                >
-                  {chosenModel?.label ??
-                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model")}
                 </button>
               )}
               {showCount && (

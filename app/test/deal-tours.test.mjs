@@ -187,9 +187,11 @@ test('the Engine tour planner requires stops and shows their visiting order afte
     { property_id: other, position: 2, planned_start_time: null, name: 'Example Clinic', address: '1 Example Way' },
   ];
   let reply = { ...detail, properties: stops };
+  const counts = [];
   const panel = mountDealTourPlans(root, {
     dealId: deal,
     tourSaved() { assert.fail('a read must not save the tour'); },
+    counted(count) { counts.push(count); },
     async request(url) {
       if (url === path) return Response.json({ tours: [summary], past_tours: [] });
       assert.equal(url, `${path}/${tour}`);
@@ -217,6 +219,7 @@ test('the Engine tour planner requires stops and shows their visiting order afte
   }
 
   const planned = await when('details');
+  assert.deepEqual(counts, [1], 'the list read reports the deal has one tour');
   planned.open = true;
   const reload = await when('details button');
   assert.match(planned.textContent, /Could not load the tour/);

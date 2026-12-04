@@ -105,11 +105,6 @@ export function ComingUpTile({
           <a className="home-tile-door" aria-label="Calendar" href="/calendar">
             Calendar
           </a>
-          {rows.length > 0 && (
-            <button type="button" className="home-expand-hint" onClick={(event) => onOpen(event.currentTarget)}>
-              Open all ↗
-            </button>
-          )}
         </div>
       </header>
       {isError && (
@@ -118,12 +113,6 @@ export function ComingUpTile({
         </p>
       )}
       {preview.length > 0 && <CriticalDateRows rows={preview} today={today} />}
-      {rows.length > DATES_PREVIEW_LIMIT && (
-        <button type="button" className="home-tile-foot" onClick={(event) => onOpen(event.currentTarget)}>
-          <span>Showing soonest {preview.length} critical dates</span>
-          <strong>View all {rows.length} →</strong>
-        </button>
-      )}
     </section>
   );
 }

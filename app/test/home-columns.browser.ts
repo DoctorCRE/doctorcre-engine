@@ -314,8 +314,7 @@ async function waitForHome(page: Page) {
   const dates = page.getByRole("region", { name: "Critical Dates · Next 14 Days", exact: true });
   const datesPill = page.getByRole("button", { name: /No critical dates in next 14d/i });
   const attention = page.getByRole("region", { name: "Deals Needing Attention", exact: true });
-  const summary = page.getByRole("region", { name: "Home summary", exact: true });
-  const leads = summary.getByRole("link", { name: /New Leads/ });
+  const leads = page.getByRole("region", { name: "Home actions" }).locator(".home-leads-line");
   await Promise.all([
     page
       .locator("#homeRoot[data-home-ready]")
@@ -335,11 +334,7 @@ async function waitForHome(page: Page) {
       .or(attention.getByText("No deals need attention.", { exact: true }))
       .or(attention.getByText("Deals unavailable.", { exact: true }))
       .waitFor(),
-    leads
-      .locator("strong")
-      .filter({ hasText: /^\d+$/ })
-      .or(leads.getByText("Lead counts unavailable", { exact: true }))
-      .waitFor(),
+    leads.waitFor(),
   ]);
 }
 
@@ -429,9 +424,11 @@ for (const [width, height] of [
       await quickAdd.getByRole("button", { name: "Cancel", exact: true }).click();
       assert.equal(await add.evaluate((button) => button === document.activeElement), true);
 
-      const summary = page.getByRole("region", { name: "Home summary" });
-      assert.match((await summary.textContent()) ?? "", /Active Deals[\s\S]*3/);
-      assert.match((await summary.textContent()) ?? "", /New Leads[\s\S]*2/);
+      await utility.getByRole("link", { name: "2 new leads · 1 follow-up late" }).waitFor();
+      await page
+        .getByRole("region", { name: "Deals Needing Attention", exact: true })
+        .getByText("3 active", { exact: true })
+        .waitFor();
       await page
         .getByRole("region", { name: "Today's Schedule" })
         .locator("summary")
@@ -443,7 +440,7 @@ for (const [width, height] of [
         .waitFor();
 
       const queue = page.getByRole("region", { name: "Action Queue" });
-      await queue.getByRole("button", { name: "Open all ↗", exact: true }).click();
+      await queue.locator(".home-tile-title-btn").click();
       const queueModal = page.getByRole("dialog", { name: "Action Queue" });
       await queueModal.waitFor();
       if (width === 390)
@@ -618,7 +615,7 @@ for (const [width, height] of [
   [1440, 900],
   [1280, 640],
 ] as const)
-  test(`Home shows the KPI strip above Bento preview tiles with zero inner scrollbars at ${width}x${height}`, async (t) => {
+  test(`Home shows the date row above Bento preview tiles with zero inner scrollbars at ${width}x${height}`, async (t) => {
     const page = await openHome(t, width, height);
     const moves = page.getByRole("region", { name: "Your Moves", exact: true });
     const queue = page.getByRole("region", { name: "Action Queue", exact: true });
@@ -633,14 +630,14 @@ for (const [width, height] of [
     assert.equal(await moves.getByRole("checkbox").count(), 4);
     assert.equal(await page.getByRole("button", { name: "Snooze selected" }).count(), 0);
     const bounds = async (tile: Locator) => (await tile.boundingBox()) ?? assert.fail("tile is not drawn");
-    const [summary, queueBox, scheduleBox, movesBox, attentionBox] = await Promise.all([
-      bounds(page.getByRole("region", { name: "Home summary", exact: true })),
+    const [utility, queueBox, scheduleBox, movesBox, attentionBox] = await Promise.all([
+      bounds(page.getByRole("region", { name: "Home actions", exact: true })),
       bounds(queue),
       bounds(page.getByRole("region", { name: "Today's Schedule", exact: true })),
       bounds(moves),
       bounds(page.getByRole("region", { name: "Deals Needing Attention", exact: true })),
     ]);
-    assert.ok(queueBox.y >= summary.y + summary.height);
+    assert.ok(queueBox.y >= utility.y + utility.height);
     assert.ok(queueBox.x + queueBox.width <= scheduleBox.x);
     assert.equal(queueBox.y, scheduleBox.y);
     assert.ok(movesBox.x + movesBox.width <= attentionBox.x);
@@ -774,10 +771,10 @@ for (const width of [390, 500, 999] as const)
     );
   });
 
-test("The Leads KPI tile counts new and late leads and opens Leads", async (t) => {
+test("The New Leads line beside the date counts new and late leads and opens Leads", async (t) => {
   const page = await openHome(t, 1440, 900);
-  const line = page.getByRole("region", { name: "Home summary" }).getByRole("link", { name: /New Leads/ });
-  assert.equal(await line.textContent(), "New Leads1 late21 follow-up late");
+  const line = page.getByRole("region", { name: "Home actions" }).locator(".home-leads-line");
+  assert.equal(await line.textContent(), "2 new leads · 1 follow-up late");
   assert.equal(await line.getAttribute("href"), "/leads");
   assert.deepEqual(leadReads, [], "Home reads no Leads board or Quiet list");
 });
@@ -786,10 +783,10 @@ for (const [fault, answer] of [
   ["a wrong schema version", { schema_version: "lead-counts.v0", new_from_email: 2, follow_ups_late: 1 }],
   ["a missing count", { schema_version: "lead-counts.v1", new_from_email: 2 }],
 ] as const)
-  test(`The Leads KPI tile says counts are unavailable for ${fault}, never wrong numbers`, async (t) => {
+  test(`The New Leads line says counts are unavailable for ${fault}, never wrong numbers`, async (t) => {
     const page = await openHome(t, 1440, 900, [], comingUpDates, dashboard, answer);
-    const line = page.getByRole("region", { name: "Home summary" }).getByRole("link", { name: /New Leads/ });
-    assert.equal(await line.textContent(), "New Leads—Lead counts unavailable");
+    const line = page.getByRole("region", { name: "Home actions" }).locator(".home-leads-line");
+    assert.equal(await line.textContent(), "Lead counts unavailable");
   });
 
 test("At 1440 a waiting row keeps its whole return date and gives the rest to the title", async (t) => {
@@ -845,8 +842,8 @@ for (const [width, height] of [
       openDealCount: 2,
     });
     await page
-      .getByRole("region", { name: "Home summary" })
-      .getByRole("button", { name: /Active Deals/ })
+      .getByRole("region", { name: "Deals Needing Attention", exact: true })
+      .locator(".home-tile-title-btn")
       .click();
     const modal = page.getByRole("dialog", { name: "Deals Needing Attention" });
     await modal.waitFor();
@@ -861,8 +858,8 @@ for (const [width, height] of [
 test("An unavailable open-deal count does not hide Monday review progress", async (t) => {
   const page = await openHome(t, 390, 844, [], comingUpDates, dashboard, undefined, { openDealCount: null });
   await page
-    .getByRole("region", { name: "Home summary" })
-    .getByRole("button", { name: /Active Deals/ })
+    .getByRole("region", { name: "Deals Needing Attention", exact: true })
+    .locator(".home-tile-title-btn")
     .click();
   const modal = page.getByRole("dialog", { name: "Deals Needing Attention" });
   await modal.waitFor();
@@ -889,7 +886,7 @@ test("Deals shows the engine count and the board's phases, and Coming up lists t
     0,
     "a stored flag is not attention",
   );
-  await attention.getByRole("button", { name: "Open all ↗", exact: true }).click();
+  await attention.locator(".home-tile-title-btn").click();
   const modal = page.getByRole("dialog", { name: "Deals Needing Attention" });
   await modal.waitFor();
   const link = (name: string | RegExp) =>
@@ -936,7 +933,7 @@ for (const [width, height] of [
       ],
     );
     const comingUp = page.getByRole("region", { name: "Critical Dates · Next 14 Days", exact: true });
-    await comingUp.getByRole("button", { name: "Open all ↗", exact: true }).click();
+    await comingUp.locator(".home-tile-title-btn").click();
     const modal = page.getByRole("dialog", { name: "Critical Dates · Next 14 Days" });
     const rows = modal.getByRole("list", { name: "Upcoming critical dates", exact: true }).getByRole("link");
     await rows.last().waitFor();
@@ -985,8 +982,8 @@ for (const [width, height] of [
       openDealCount: 37,
     });
     await page
-      .getByRole("region", { name: "Home summary" })
-      .getByRole("button", { name: /Active Deals/ })
+      .getByRole("region", { name: "Deals Needing Attention", exact: true })
+      .locator(".home-tile-title-btn")
       .click();
     const modal = page.getByRole("dialog", { name: "Deals Needing Attention" });
     const counts = modal.locator(".home-deals-counts");
@@ -1072,14 +1069,15 @@ for (const [width, height] of [
     await meeting.locator("..").locator("p").filter({ hasText: title }).waitFor();
   });
 
-test("At 1280x640 attention, dates and New Leads KPI tile are reachable and fit", async (t) => {
+test("At 1280x640 attention, dates and the New Leads line are reachable and fit", async (t) => {
   const page = await openHome(t, 1280, 640);
   const attention = page.getByRole("region", { name: "Deals Needing Attention" });
   const date = page.getByRole("link", { name: /Fri, Nov 27/ });
   const deal = attention.getByRole("button", { name: /Example Deal 2/ });
   for (const control of [date, deal]) await control.click({ trial: true });
-  const lead = page.getByRole("region", { name: "Home summary" }).getByRole("link", { name: /New Leads/ });
-  assert.equal(await lead.textContent(), "New Leads1 late21 follow-up late");
+  const lead = page
+    .getByRole("region", { name: "Home actions" })
+    .getByRole("link", { name: "2 new leads · 1 follow-up late" });
   assert.ok(await lead.evaluate((node) => node.scrollWidth <= node.clientWidth));
 });
 
@@ -1188,8 +1186,8 @@ test("At 1280x599 every phase is a full touch target in Deal breakdown", async (
     meetings: [sampleMeeting],
   });
   await page
-    .getByRole("region", { name: "Home summary" })
-    .getByRole("button", { name: /Active Deals/ })
+    .getByRole("region", { name: "Deals Needing Attention", exact: true })
+    .locator(".home-tile-title-btn")
     .tap();
   const modal = page.getByRole("dialog", { name: "Deals Needing Attention" });
   const phases = modal.locator(".home-phases a");
@@ -1233,7 +1231,7 @@ test("At 1280x599 wheel and touch scroll only the Focus Modal list while the pag
         meetings: busyMeetings,
       });
       const schedule = page.getByRole("region", { name: "Today's Schedule", exact: true });
-      await schedule.getByRole("button", { name: "Full day ↗", exact: true }).click();
+      await schedule.locator(".home-tile-title-btn").click();
       const dialog = page.getByRole("dialog", { name: "Today's Schedule" });
       await dialog.waitFor();
       const list = dialog.locator(".home-focus-list");
@@ -1268,7 +1266,7 @@ test("At 1280x599 every control in the Critical Dates Focus Modal stays visible 
       });
       await page
         .getByRole("region", { name: "Critical Dates · Next 14 Days", exact: true })
-        .getByRole("button", { name: "Open all ↗", exact: true })
+        .locator(".home-tile-title-btn")
         .click();
       const dialog = page.getByRole("dialog", { name: "Critical Dates · Next 14 Days" });
       await dialog.waitFor();
@@ -1613,10 +1611,7 @@ for (const [width, height] of [
       ...dashboard,
       reminders: group([...dashboard.reminders.items, grouped]),
     });
-    await page
-      .getByRole("region", { name: "Your Moves", exact: true })
-      .getByRole("button", { name: "Open all ↗", exact: true })
-      .click();
+    await page.getByRole("region", { name: "Your Moves", exact: true }).locator(".home-tile-title-btn").click();
     const dialog = page.getByRole("dialog", { name: "Your Moves" });
     const noDate = dialog.getByRole("region", { name: "No date", exact: true });
     const row = noDate.getByRole("article").filter({ hasText: "Covers 3 reminders" });
@@ -1676,10 +1671,7 @@ for (const [kind, fields] of [
       reminders: group([...dashboard.reminders.items, reminder]),
     });
     const home = page.url();
-    await page
-      .getByRole("region", { name: "Your Moves", exact: true })
-      .getByRole("button", { name: "Open all ↗", exact: true })
-      .click();
+    await page.getByRole("region", { name: "Your Moves", exact: true }).locator(".home-tile-title-btn").click();
     const dialog = page.getByRole("dialog", { name: "Your Moves" });
     await dialog.getByRole("link", { name: fields.title }).click();
     const details = dialog.getByRole("region", { name: `Details for ${fields.title}` });
@@ -2086,7 +2078,7 @@ test("On a phone Action Queue previews its first rows and opens all items in the
   const page = await openHome(t, 390, 844, [], comingUpDates, { ...dashboard, inbox: group(inboxRows) });
   const inbox = page.getByRole("region", { name: "Action Queue", exact: true });
   assert.equal(await inbox.getByRole("article").count(), 4);
-  await inbox.getByRole("button", { name: /Review all 6/ }).click();
+  await inbox.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Action Queue" });
   assert.equal(await dialog.getByRole("article").count(), 6);
 });
@@ -2098,7 +2090,7 @@ for (const [width, height] of [
   test(`At ${width}x${height} Home stacks while the walkthrough takes room beside the rail, then restores the Bento grid`, async (t) => {
     const inboxRows = [1, 2, 3, 4, 5, 6].map((n) => reply(30 + n, `Send your reply to sample practice ${n}`));
     const page = await openHome(t, width, height, [], comingUpDates, { ...dashboard, inbox: group(inboxRows) });
-    await page.getByRole("region", { name: "Home summary", exact: true }).waitFor();
+    await page.getByRole("region", { name: "Home actions", exact: true }).waitFor();
     const layout = () =>
       page.evaluate(() => {
         const tiles = [...document.querySelectorAll(".home-bento-grid .home-slice")];

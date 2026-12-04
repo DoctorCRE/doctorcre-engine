@@ -1,4 +1,5 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
+import { partnerPortal } from "./client-portal/entrypoint.ts";
 import {
 	redeemWebsiteGrant,
 	verifyWebsitePassword,
@@ -36,6 +37,7 @@ import worker, {
 	type WorkerEnv,
 } from "./worker.ts";
 
+export { ClientPortal } from "./client-portal/entrypoint.ts";
 export { LiveChannel } from "./live/channel.ts";
 
 export default Object.assign(worker, {
@@ -123,6 +125,16 @@ export class LiveDoor extends WorkerEntrypoint<
 
 export class PartnerApp extends WorkerEntrypoint<WorkerEnv["Bindings"]> {
 	fetch(request: Request) {
+		const { pathname } = new URL(request.url);
+		if (
+			/^\/api\/engine\/deals\/[^/]+\/client-portal(?:\/|$)/.test(pathname) ||
+			(request.method === "POST" && pathname === "/auth/signout")
+		) {
+			recordWorkerStart();
+			return livePublishContext.run(this.env, () =>
+				partnerPortal.fetch(request, this.env, this.ctx),
+			);
+		}
 		return partnerApp.fetch(request, this.env, this.ctx);
 	}
 }

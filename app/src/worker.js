@@ -1,3 +1,5 @@
+import { handlePortalHost } from "./portal/shell.ts";
+import { handleShareHost } from "./share-host.js";
 import { routeContract, routeKey, actionLinkRoute, isRetiredPage, isLegacyDirectoryRef } from "../js/routes.js";
 import { appShellMarkup } from '../js/navigation.js';
 import { isEngineDealDetail } from '../js/local-deals-model.js';
@@ -255,9 +257,9 @@ function gatedResponse(gate, response) {
   return noStore(copySessionCookies(gate, response));
 }
 
-function secure(response, path) {
+function secure(response, path, portalOrigin = null) {
   const headers = new Headers(response.headers);
-  const capture = path === "/tours/day.html" || path === "/calls" || path === "/calls.html";
+  const capture = path === "/tours/day.html";
   const tourEditor = path === '/tours/route-editor.html';
   // This hash must match the inline script in workspace.html byte for byte.
   const scriptSource = path === '/workspace.html'
@@ -265,7 +267,7 @@ function secure(response, path) {
     : "script-src 'self'";
   headers.set("content-security-policy", [
     "default-src 'self'", "base-uri 'none'", "object-src 'none'", `frame-ancestors ${tourEditor ? "'self'" : "'none'"}`,
-    "form-action 'self'", scriptSource,
+    `form-action 'self'${portalOrigin ? ` ${portalOrigin}` : ''}`, scriptSource,
     // The sandboxed srcdoc website preview inherits this page's style policy.
     `style-src 'self' https://fonts.googleapis.com${path === "/doc-chats.html" ? " 'unsafe-inline'" : ""}`,
     "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:",
@@ -275,7 +277,7 @@ function secure(response, path) {
   headers.set("strict-transport-security", "max-age=31536000; includeSubDomains");
   headers.set("x-content-type-options", "nosniff");
   headers.set("x-frame-options", tourEditor ? "SAMEORIGIN" : "DENY");
-  headers.set("referrer-policy", "same-origin");
+  headers.set("referrer-policy", portalOrigin ? "strict-origin" : "same-origin");
   headers.set("permissions-policy", `camera=(), geolocation=(), microphone=${capture ? "(self)" : "()"}, payment=(), usb=()`);
   headers.set("cross-origin-opener-policy", "same-origin");
   headers.set("cross-origin-resource-policy", "same-origin");
@@ -322,7 +324,9 @@ async function assetResponse(request, env, path) {
     if (request.method === 'GET') body = `if (location.pathname === '/tours/day.html') location.replace('/tours' + location.search);
 ${await response.text()}`;
   }
-  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path);
+  const portal = path === '/pipeline.html' ? URL.parse(env.CLIENT_PORTAL_ORIGIN ?? '') : null;
+  const portalOrigin = portal?.protocol === 'https:' && portal.origin === env.CLIENT_PORTAL_ORIGIN ? portal.origin : null;
+  const asset = secure(new Response(body, { status: response.status, statusText: response.statusText, headers }), path, portalOrigin);
   if (request.method !== 'GET' || !asset.ok || !path.endsWith('.html')) return asset;
   const tourPlanner = path === '/pipeline.html' && await switchedOn(env, DEAL_TOURS);
   const vendorTerritoryTiles = pathname === '/vendors' && await switchedOn(env, 'vendor-territory-tiles');
@@ -1154,9 +1158,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
       url.searchParams.delete('view');
       return gatedResponse(gate, new Response(null, { status: 302, headers: { location: url.pathname + url.search, 'cache-control': 'no-store' } }));
     }
-    if (route === '/calls')
-      return gatedResponse(gate, await assetResponse(request, env, '/phone-capture-retired.html'));
-    if (routeAsset === 'client-portal.html') {
+    if (route === '/client-portal') {
       const deal = url.searchParams.get('deal');
       if (deal) {
         const query = new URLSearchParams({ deal, tab: 'client-portal' });
@@ -1164,7 +1166,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
           location: `/deals?${query}`, 'cache-control': 'no-store',
         } }));
       }
-      return gatedResponse(gate, await assetResponse(request, env, '/client-website-moved.html'));
+      return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
     }
     return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
   }
@@ -1270,9 +1272,13 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 }
 
 export async function handleDoctorcreRequest(request, env) {
+  const url = new URL(request.url);
+  const portal = URL.parse(env?.CLIENT_PORTAL_ORIGIN ?? '');
+  if (url.origin === env?.CLIENT_PORTAL_ORIGIN) return handlePortalHost(request, env);
+  if (url.hostname === portal?.hostname) return json({ error: 'not_found' }, 404);
   let response;
   try {
-    response = await handleRequest(request, env);
+    response = await handleShareHost(request, env) ?? await handleRequest(request, env);
     // Rebuilding a 101 response would lose the WebSocket attached by the engine.
     if (response.status === 101) return response;
     response = clearLegacySignInCookies(request, response);
