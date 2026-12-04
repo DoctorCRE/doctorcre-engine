@@ -71,11 +71,30 @@ const uploadInput = z.strictObject({
 		.max(200)
 		.refine((items) => unique(items.map(({ effect_key }) => effect_key))),
 });
-const reportInput = z.strictObject({
-	transfer_hash: hash,
-	deal_ids: dealIds,
-	summary: text(12000).nullable(),
+const purpose = z.strictObject({
+	deal_id: uuid,
+	todo_key: z.string().regex(/^[a-z][a-z0-9_]*$/),
+	participant_party_ids: z.array(uuid).min(1),
 });
+const reportInput = z
+	.strictObject({
+		transfer_hash: hash,
+		deal_ids: dealIds,
+		summary: text(12000).nullable(),
+		consent: z.enum(["all_participants", "not_obtained"]).optional(),
+		purposes: z
+			.array(purpose)
+			.refine((items) =>
+				unique(items.map(({ deal_id, todo_key }) => `${deal_id}:${todo_key}`)),
+			)
+			.optional(),
+	})
+	.refine(
+		({ consent, purposes }) => purposes === undefined || consent !== undefined,
+		{
+			path: ["consent"],
+		},
+	);
 const draftDecision = z.strictObject({
 	content_hash: hash,
 	decision: z.enum(["approve", "dismiss"]),
@@ -151,15 +170,20 @@ async function saveCapture<T, R>(
 	) => Promise<{ body: R; status?: 200 | 201 }>,
 ) {
 	const input = schema.safeParse(await c.req.json().catch(() => undefined));
-	if (!input.success)
+	if (!input.success) {
+		const fields = [
+			...new Set(input.error.issues.map((issue) => issue.path.join("."))),
+		];
+		const invalidPurpose = input.error.issues.some(
+			({ path }) => path[0] === "consent" || path[0] === "purposes",
+		);
 		return refuse(
 			c,
-			new Refusal(400, "invalid_field_value", {
-				fields: [
-					...new Set(input.error.issues.map((issue) => issue.path.join("."))),
-				],
+			new Refusal(invalidPurpose ? 422 : 400, "invalid_field_value", {
+				fields,
 			}),
 		);
+	}
 	return captureAnswer(c, "save", (tx, source) => run(tx, source, input.data));
 }
 
@@ -297,6 +321,34 @@ async function reportReceipt(
 	};
 }
 
+async function validatedPurposes(
+	tx: Transaction<DB>,
+	source: string,
+	deals: string[],
+	purposes: z.infer<typeof purpose>[],
+) {
+	const rows = sql`jsonb_to_recordset(${JSON.stringify(purposes)}::jsonb)
+		as purpose(deal_id uuid, todo_key text, participant_party_ids uuid[])`;
+	const { rows: invalid } = await sql`
+		select from ${rows}
+		where not (purpose.deal_id = any(${deals}::uuid[]))
+			or not exists (select from todo where key = purpose.todo_key)
+			or exists (
+				select from unnest(purpose.participant_party_ids) as participant(party_id)
+				where not exists (
+					select from call_capture_recipient r where r.source_session_id = ${source}
+						and r.deal_id = purpose.deal_id and r.party_id = participant.party_id
+				)
+			)
+		limit 1
+	`.execute(tx);
+	if (invalid.length)
+		throw new SaveRefusal(
+			new Refusal(422, "invalid_field_value", { fields: ["purposes"] }),
+		);
+	return rows;
+}
+
 async function fileReport(
 	tx: Transaction<DB>,
 	source: string,
@@ -324,6 +376,9 @@ async function fileReport(
 		tx,
 	);
 	if (!scope?.scoped) stop(422, "invalid_field_value");
+	const purposes = input.purposes?.length
+		? await validatedPurposes(tx, source, deals, input.purposes)
+		: undefined;
 	const { activity_id } = await recordActivity(tx, {
 		idempotency_key: source,
 		kind: "call",
@@ -334,6 +389,11 @@ async function fileReport(
 		from_party_id: null,
 		reached: null,
 	});
+	if (input.consent === "all_participants" && purposes)
+		await sql`
+			insert into call_purpose (activity_id, deal_id, todo_key, participant_party_ids)
+			select ${activity_id}, deal_id, todo_key, participant_party_ids from ${purposes}
+		`.execute(tx);
 	const { rows } = await sql<{ item: CallProposal }>`
 		select payload || jsonb_build_object('effect_key', effect_key, 'deal_id', deal_id, 'kind', kind) as item
 		from call_capture_effect where source_session_id = ${source} and kind <> 'email_draft'

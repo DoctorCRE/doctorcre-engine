@@ -34,6 +34,7 @@ type EvidenceRule = {
 };
 
 const rules: ReadonlyMap<string, EvidenceRule> = new Map([
+	["requirements", { sourceKinds: ["call_report"] }],
 	["executed_lease", { sourceKinds: ["current_lease"] }],
 	["expiration_recorded", { sourceKinds: ["current_lease"] }],
 	[

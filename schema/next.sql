@@ -1373,6 +1373,18 @@ create table calendar_agenda (
 		length(regexp_replace(snapshot::text, '[^\U00010000-\U0010FFFF]', '', 'g')) <= 262144)
 );
 
+create table calendar_occurrence (
+	user_id uuid not null references app_user,
+	key text not null check (key ~ '^[a-f0-9]{16}$'),
+	revision integer not null check (revision >= 1),
+	status text not null check (status in ('scheduled', 'moved', 'cancelled')),
+	starts_at timestamptz not null,
+	ends_at timestamptz not null,
+	observed_at timestamptz not null,
+	primary key (user_id, key),
+	check (ends_at >= starts_at)
+);
+
 create table calendar_review_dismissal (
 	user_id uuid not null references app_user,
 	key text not null check (key ~ '^[a-f0-9]{16}$'),
@@ -2814,8 +2826,14 @@ language sql
 begin atomic
 	insert into critical_date (deal_id, kind, due_on, source, lease_version_id, option_number)
 	select wanted, dates.kind, dates.due_on, 'Signed lease', l.id, null
-	from current_lease l cross join lateral (values ('lease_end', l.expiration_on), ('rent_start', l.rent_starts_on)) dates(kind, due_on)
-	where (l.deal_id = wanted or l.lease_id = (select renews_lease_id from deal where id = wanted)) and dates.due_on is not null and (dates.kind <> 'rent_start' or l.deal_id = wanted)
+	from current_lease l cross join lateral (values
+		('lease_end', l.expiration_on), ('rent_start', l.rent_starts_on),
+		('lease_commencement', l.commencement_on)
+	) dates(kind, due_on)
+	where dates.due_on is not null and (
+		l.deal_id = wanted or (dates.kind = 'lease_end'
+			and l.lease_id = (select renews_lease_id from deal where id = wanted))
+	)
 	on conflict do nothing;
 	insert into critical_date (deal_id, kind, due_on, source, lease_version_id, option_number)
 	select wanted, 'option_notice', o.notice_on, 'Signed lease option', l.id, o.number
@@ -2826,6 +2844,8 @@ begin atomic
 	where deal_id = wanted and expires_on is not null and status = 'open'
 	on conflict do nothing;
 end;
+
+revoke all on function propose_critical_dates(uuid) from public;
 
 create function activity_entry(a activity) returns jsonb
 language sql stable
@@ -5003,7 +5023,10 @@ do $$ begin
 		grant select on all tables in schema %1$I to engine_reader', current_schema());
 end $$;
 
+grant execute on function propose_critical_dates(uuid) to engine;
+
 grant update (observed_at, snapshot) on calendar_agenda to engine;
+grant update (revision, status, starts_at, ends_at, observed_at) on calendar_occurrence to engine;
 
 grant select on metric_sync, post_handoff to engine_reader;
 
@@ -6586,6 +6609,19 @@ create table todo (
 	completion_mode text not null check (completion_mode in ('evidence', 'partner_checked', 'timing_only'))
 );
 
+create table call_purpose (
+	activity_id uuid not null,
+	activity_kind text generated always as ('call') stored,
+	deal_id uuid not null references deal,
+	todo_key text not null references todo,
+	participant_party_ids uuid[] not null check (cardinality(participant_party_ids) >= 1),
+	primary key (activity_id, deal_id, todo_key),
+	foreign key (activity_id, activity_kind) references activity (id, kind)
+);
+
+grant insert on call_purpose to engine;
+grant select on call_purpose to engine_reader;
+
 create table company_document_template (
 	key text primary key check (key ~ '^[a-z][a-z0-9_]*$'),
 	name text not null check (btrim(name) = name and name <> '' and name ~ '\S'),
@@ -7370,6 +7406,13 @@ grant execute on function propose_marketing_lesson(uuid,text,text,text,text[]) t
 
 create policy knowledge_workflow_seeded on knowledge_item as restrictive for insert to engine with check (kind <> 'workflow');
 create policy knowledge_partner_access on todo for select to engine, engine_reader using (knowledge_partner() is not null);
+create policy call_capture_todo_read on todo for select to engine using (
+	current_setting('engine.job', true) = 'call_capture'
+	and exists (
+		select from app_user
+		where id = nullif(current_setting('engine.user_id', true), '')::uuid and is_account_partner
+	)
+);
 create policy knowledge_partner_access on workflow for select to engine, engine_reader using (knowledge_partner() is not null);
 create policy knowledge_partner_access on practice_stage for select to engine, engine_reader using (knowledge_partner() is not null);
 create policy knowledge_partner_access on knowledge_scope to engine, engine_reader using (
@@ -7699,6 +7742,12 @@ begin atomic
 		select 'business_terms', 'offer_round', o.id::text,
 			(o.offered_at at time zone 'America/Chicago')::date, 'Accepted offer round'
 		from offer o where o.deal_id = wanted_deal and o.status = 'accepted'
+		union all
+		select cp.todo_key, 'call_report', cp.activity_id::text,
+			(a.happened_at at time zone 'America/Chicago')::date, 'Call with consent and a named purpose'
+		from call_purpose cp join activity a on a.id = cp.activity_id
+		where cp.deal_id = wanted_deal
+			and exists (select from activity_about ab where ab.activity_id = cp.activity_id and ab.deal_id = cp.deal_id)
 	) evidence(todo_key, source_kind, source_id, occurred_on, detail)
 	order by evidence.todo_key, evidence.occurred_on nulls last, evidence.source_kind, evidence.source_id;
 end;

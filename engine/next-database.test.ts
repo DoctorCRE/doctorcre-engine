@@ -2671,6 +2671,13 @@ const CHANGEABLE: Record<string, string[]> = {
 	],
 	deal_client_website_attempt: ["failed_attempts", "window_started_at"],
 	calendar_agenda: ["observed_at", "snapshot"],
+	calendar_occurrence: [
+		"ends_at",
+		"observed_at",
+		"revision",
+		"starts_at",
+		"status",
+	],
 	invoice_email: ["deal_id", "payment_id", "status"],
 	suite: ["area_basis", "area_sf", "condition", "floor", "label"],
 	space_need: [
@@ -4935,6 +4942,32 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			emptied: false,
 		})),
 	);
+});
+
+test("live records grant only the capture writes and reader access", async () => {
+	const { rows } = await db.query(`
+		select
+			has_table_privilege('engine', 'call_purpose', 'insert') as purpose_insert,
+			has_table_privilege('engine', 'call_purpose', 'select') as purpose_read,
+			has_table_privilege('engine_reader', 'call_purpose', 'select') as reader_purpose_read,
+			has_any_column_privilege('engine_reader', 'call_purpose', 'insert') as reader_purpose_insert,
+			has_table_privilege('engine_reader', 'calendar_occurrence', 'select') as reader_occurrence_read,
+			has_any_column_privilege('engine_reader', 'calendar_occurrence', 'update') as reader_occurrence_update,
+			has_function_privilege('engine', 'propose_critical_dates(uuid)', 'execute') as engine_propose,
+			has_function_privilege('engine_reader', 'propose_critical_dates(uuid)', 'execute') as reader_propose
+	`);
+	assert.deepEqual(rows, [
+		{
+			purpose_insert: true,
+			purpose_read: false,
+			reader_purpose_read: true,
+			reader_purpose_insert: false,
+			reader_occurrence_read: true,
+			reader_occurrence_update: false,
+			engine_propose: true,
+			reader_propose: false,
+		},
+	]);
 });
 
 test("the deal reader can form the website link but cannot read its password verifier", () =>
@@ -7771,7 +7804,7 @@ test("lease and LOI dates are repeatable proposals, then a user's confirmation s
 		await db.query(`${newLease({ rent_starts_on: "2026-07-01" })}; ${newOption()};
 			insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at, expires_on)
 			values ('${DEAL}', '${PROPERTY}', 4, '${CLIENT}', 'client', now(), '2026-06-10');
-			select propose_critical_dates('${DEAL}'); select propose_critical_dates('${DEAL}')`);
+			set local role engine; select propose_critical_dates('${DEAL}'); select propose_critical_dates('${DEAL}'); reset role`);
 		assert.deepEqual(
 			(
 				await db.query(
@@ -7779,6 +7812,11 @@ test("lease and LOI dates are repeatable proposals, then a user's confirmation s
 				)
 			).rows,
 			[
+				{
+					kind: "lease_commencement",
+					status: "proposed",
+					due_on: "2026-07-01",
+				},
 				{ kind: "lease_end", status: "proposed", due_on: "2033-06-30" },
 				{ kind: "loi_expiry", status: "proposed", due_on: "2026-06-10" },
 				{ kind: "option_notice", status: "proposed", due_on: "2032-12-31" },
@@ -7799,6 +7837,37 @@ test("lease and LOI dates are repeatable proposals, then a user's confirmation s
 				confirmed_now: true,
 			},
 		]);
+		const successor = id(701);
+		await db.query(
+			`${newLease({
+				id: successor,
+				version: 2,
+				offer_id: null,
+				commencement_on: "2026-08-01",
+			})}; set local role engine; select propose_critical_dates('${DEAL}'); reset role`,
+		);
+		assert.deepEqual(
+			(
+				await db.query(`select lease_version_id, due_on::text, status, confirmed_by_user_id, resolution_reason
+				from critical_date where kind = 'lease_commencement' order by due_on`)
+			).rows,
+			[
+				{
+					lease_version_id: LEASE,
+					due_on: "2026-07-01",
+					status: "done",
+					confirmed_by_user_id: USER,
+					resolution_reason: "Example completed",
+				},
+				{
+					lease_version_id: successor,
+					due_on: "2026-08-01",
+					status: "proposed",
+					confirmed_by_user_id: null,
+					resolution_reason: null,
+				},
+			],
+		);
 	});
 });
 
