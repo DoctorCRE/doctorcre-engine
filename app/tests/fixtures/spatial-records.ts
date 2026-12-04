@@ -175,6 +175,53 @@ export const withBusyBoard = (board: Board): Board => ({
   ],
 });
 
+/**
+ * The board seed down to two open local deals: a quiet week with most phases empty.
+ * The fixture client files the seed's first five deals under National Accounts, so they stay off the local board.
+ */
+export const withSparseBoard = (board: Board): Board => ({
+  ...board,
+  deals: [...board.deals.slice(0, 5), ...board.deals.filter((deal) => ["d14", "d20"].includes(String(deal.id)))],
+});
+
+/** A busy board with a long Closed history and a long Parked list, to open both at once. */
+export const withFullBoard = (board: Board): Board => {
+  const busy = withBusyBoard(board);
+  const deal = (index: number, fields: Json): Json => ({
+    ...board.deals[0],
+    name: `Demo ${fields.operating_state === "parked" ? "Parked" : "Won"} Practice ${index + 1}`,
+    owner: index % 2 ? "dell" : "joe",
+    attention: null,
+    outcome: null,
+    closed_on: null,
+    invoiced_on: null,
+    ...fields,
+  });
+  return {
+    ...busy,
+    deals: [
+      ...busy.deals,
+      ...Array.from({ length: 16 }, (_, index) =>
+        deal(index, {
+          id: `spatial-won-${index + 1}`,
+          phase: "Closed",
+          outcome: "won",
+          operating_state: "active",
+          closed_on: day(-index - 1),
+        }),
+      ),
+      ...Array.from({ length: 24 }, (_, index) =>
+        deal(index, {
+          id: `spatial-parked-${index + 1}`,
+          phase: phases[index % phases.length] ?? "On Deck",
+          operating_state: "parked",
+          parking_reason: "client_paused",
+        }),
+      ),
+    ],
+  };
+};
+
 const homeCard = (index: number, fields: Json = {}): Json => ({
   item_id: `next_action:${uuid(6000 + index)}`,
   card_id: `next_action:${uuid(6000 + index)}`,

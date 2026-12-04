@@ -190,17 +190,14 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   topbar.insertBefore(host.querySelector(".app-shell-search"), topbarEnd);
   topbar.insertBefore(host.querySelector("#askDocLink"), topbarEnd);
   const phone = root.defaultView.matchMedia(TOUCH_LAYOUT);
-  // On a phone Quick add joins the Deals board's toolbar row. National Accounts and an open deal have no
-  // such row, so their Quick add stays in the top bar instead of taking a row of its own.
+  // On a phone the Deals board's own Add is its one add control. Quick add returns to the top bar with an
+  // open deal, and stays there on National Accounts, which has no board Add.
   const national = new URLSearchParams(root.defaultView.location.search).get('view') === 'national';
-  const dealTabbar = pathname === '/deals' && !national ? root.querySelector('.app-layout-tabbar') : null;
+  const boardAdd = pathname === '/deals' && !national ? root.getElementById('addDealOpen') : null;
   const placePlus = () => {
     if (!phone.matches) return;
+    plus.hidden = Boolean(boardAdd) && !root.body.classList.contains("workspace-open");
     // Moving a node drops its focus, so Quick add moves only when it is misplaced.
-    if (dealTabbar && !root.body.classList.contains("workspace-open")) {
-      if (plus.parentElement !== dealTabbar) dealTabbar.append(plus);
-      return;
-    }
     // Pages whose Today comes from the Engine have no Today toggle to end the top bar.
     const end = topbarEnd?.parentElement === topbar ? topbarEnd : null;
     if (plus.parentElement !== topbar || plus.nextElementSibling !== end) topbar.insertBefore(plus, end);
@@ -214,11 +211,12 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
       workspace.append(callButton);
       placePlus();
     } else {
+      plus.hidden = false;
       controls.prepend(plus, callButton);
     }
   };
   phone.addEventListener("change", arrangeControls);
-  if (dealTabbar) new root.defaultView.MutationObserver(placePlus).observe(root.body, { attributeFilter: ["class"] });
+  if (boardAdd) new root.defaultView.MutationObserver(placePlus).observe(root.body, { attributeFilter: ["class"] });
   arrangeControls();
   if (engineSignIn && resolveDealroomBoot(location).mode === "live") mountLiveChannel(root, topbar);
 

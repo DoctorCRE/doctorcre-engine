@@ -8,11 +8,13 @@ Keep the exact deal identity when opening a record, returning from a drawer or r
 
 ## Deal board
 
-The board has one header band with environment, update time, refresh, Recent changes, Monday review and Add deal. The owner filter, view menu, open count and What counts? share the toolbar when space permits. On a phone the names shorten to Local and National, Monday review becomes a calendar icon, Add deal reads Add, and filters stay on one row. An empty phase shows its heading and Add deal; dropping a card below a column moves it there.
+The board has one header band with environment, update time, refresh, Recent changes, Monday review and Add deal. The owner filter, view menu, Parked, open count and What counts? share the toolbar when space permits. On a phone the names shorten to Local and National, Monday review becomes a calendar icon, Add deal reads Add and is the board's only add control, and filters stay on one row.
+
+On a computer the board fills the screen and the page never scrolls, however many deals it holds. Phase columns meet at hairline seams from edge to edge and run down to Parked, which docks along the bottom; each column scrolls its own cards. A phase column never narrows past its name, count and Needs attention badge; on a narrower computer the board slides sideways instead. An open Parked takes at most a third of the screen. An empty phase shows its heading and Add deal, and dropping a card anywhere in a column moves it there. On a phone the phases stack and the page scrolls.
 
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 
-Closed starts collapsed at the right edge of the board, with a vertical label and count. On a phone it appears as a full-width row after Closing. List puts it after Parked. Expand Closed to see local closed deals for the selected owner, newest first. Open any card or row to review the deal, including its Plan.
+Closed starts collapsed as the board's last column, with a vertical label and count, and opens as a full-height column. On a phone it appears as a full-width row after Closing. List puts it after Parked. Expand Closed to see local closed deals for the selected owner, newest first. Open any card or row to review the deal, including its Plan.
 
 ### Card
 
