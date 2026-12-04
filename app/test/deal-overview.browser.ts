@@ -319,7 +319,7 @@ for (const width of [390, 1440]) {
         (response) =>
           new URL(response.url()).pathname === "/api/engine/activities" && response.request().method() === "POST",
       );
-      await page.getByRole("button", { name: "Add note", exact: true }).click();
+      await page.getByRole("button", { name: "Add internal note", exact: true }).click();
       await saved;
       assert.deepEqual(writes.at(-1), ["/api/engine/activities", revised]);
       assert.equal(displayed, revised);

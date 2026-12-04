@@ -227,7 +227,7 @@
 | [next.portal_document_request](next.portal_document_request.md)                               | 9       |         | BASE TABLE |
 | [next.portal_documents](next.portal_documents.md)                                             | 6       |         | VIEW       |
 | [next.portal_enrollment](next.portal_enrollment.md)                                           | 7       |         | BASE TABLE |
-| [next.portal_files](next.portal_files.md)                                                     | 7       |         | VIEW       |
+| [next.portal_files](next.portal_files.md)                                                     | 8       |         | VIEW       |
 | [next.portal_identity](next.portal_identity.md)                                               | 3       |         | VIEW       |
 | [next.portal_message](next.portal_message.md)                                                 | 8       |         | BASE TABLE |
 | [next.portal_message_notice](next.portal_message_notice.md)                                   | 2       |         | BASE TABLE |
@@ -237,14 +237,14 @@
 | [next.portal_preview_grant](next.portal_preview_grant.md)                                     | 6       |         | BASE TABLE |
 | [next.portal_properties](next.portal_properties.md)                                           | 14      |         | VIEW       |
 | [next.portal_property_reaction](next.portal_property_reaction.md)                             | 10      |         | BASE TABLE |
-| [next.portal_reactions](next.portal_reactions.md)                                             | 8       |         | VIEW       |
+| [next.portal_reactions](next.portal_reactions.md)                                             | 9       |         | VIEW       |
 | [next.portal_release](next.portal_release.md)                                                 | 18      |         | BASE TABLE |
 | [next.portal_requests](next.portal_requests.md)                                               | 8       |         | VIEW       |
 | [next.portal_session](next.portal_session.md)                                                 | 11      |         | BASE TABLE |
 | [next.portal_sign_in_challenge](next.portal_sign_in_challenge.md)                             | 4       |         | BASE TABLE |
 | [next.portal_sign_in_link](next.portal_sign_in_link.md)                                       | 7       |         | BASE TABLE |
 | [next.portal_tour_response](next.portal_tour_response.md)                                     | 5       |         | BASE TABLE |
-| [next.portal_tour_responses](next.portal_tour_responses.md)                                   | 6       |         | VIEW       |
+| [next.portal_tour_responses](next.portal_tour_responses.md)                                   | 7       |         | VIEW       |
 | [next.portal_tour_revision](next.portal_tour_revision.md)                                     | 5       |         | BASE TABLE |
 | [next.portal_tours](next.portal_tours.md)                                                     | 6       |         | VIEW       |
 | [next.portal_unread](next.portal_unread.md)                                                   | 2       |         | VIEW       |

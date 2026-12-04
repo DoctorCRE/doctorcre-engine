@@ -55,6 +55,12 @@ test("TR-4 and TR-5 pin a whole-tour answer, show it to co-contacts, and reject 
 		},
 	]);
 
+	await f.db.query("begin; set local engine.job = 'old_system'");
+	await f.db.query(
+		"update tour_stop set planned_start_time = '10:45' where tour_plan_id = $1",
+		[f.plan],
+	);
+	await f.db.query("commit");
 	const next = await publish("Meet at the side door");
 	assert.equal(next.status, 201);
 	const updated = await next.json<Published>();
@@ -68,6 +74,19 @@ test("TR-4 and TR-5 pin a whole-tour answer, show it to co-contacts, and reject 
 	assert.equal(body.error, "stale_revision");
 	assert.equal(body.message, "Tour changed — please confirm again");
 	assert.equal(body.current.id, updated.tour_revision_id);
+	const browser = await f.client(`${page}/${f.plan}/response`, {
+		method: "POST",
+		headers: { Accept: "text/html" },
+		body: new URLSearchParams({
+			tour_revision_id: first.tour_revision_id,
+			response: "confirmed",
+		}),
+	});
+	assert.equal(browser.status, 409);
+	const html = await browser.text();
+	assert.match(html, /Tour changed — please confirm again/);
+	assert.match(html, /10:45/);
+	assert.doesNotMatch(html, /09:30|Private itinerary text/);
 	assert.deepEqual(
 		(await f.db.query("select response from portal_tour_response")).rows,
 		[{ response: "needs_reschedule" }],

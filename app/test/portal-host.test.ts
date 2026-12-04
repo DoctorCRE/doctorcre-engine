@@ -204,6 +204,51 @@ test("the portal shell exposes sign out with the session token and renders an en
   assert.match(await preview.text(), /This preview ended/);
 });
 
+test("an HTML message post can retry a 503 with the same text and idempotency key", async () => {
+  const path = "/deals/00000000-0000-4000-8000-0000000000d1/messages";
+  const draft = "\nExample </textarea> message";
+  const key = "00000000-0000-4000-8000-0000000000e1";
+  const { env } = environment();
+  const submit = (accept: string) =>
+    handleDoctorcreRequest(
+      request(path, {
+        method: "POST",
+        headers: { accept },
+        body: new URLSearchParams({ body: draft, csrf: "fixture-csrf", idempotency_key: key }),
+      }),
+      env,
+    );
+  for (const fetch of [
+    async () => Response.json({ error: "portal_unavailable" }, { status: 503 }),
+    async () => {
+      throw new Error("Unavailable binding");
+    },
+  ]) {
+    env.CLIENT_PORTAL.fetch = fetch;
+    const response = await submit("text/html");
+    assert.equal(response.status, 503);
+    assert.match(response.headers.get("content-type") ?? "", /^text\/html/);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const { window } = new JSDOM(await response.text(), { url: portal });
+    try {
+      const form = window.document.querySelector("form");
+      assert.ok(form);
+      assert.equal(form.getAttribute("action"), path);
+      assert.equal(form.querySelector("textarea")?.value, draft);
+      assert.equal(form.querySelector<HTMLInputElement>('input[name="idempotency_key"]')?.value, key);
+      assert.equal(
+        form.querySelector('[role="status"]')?.textContent,
+        "Couldn't send. Your message is still here. Try again.",
+      );
+      assert.doesNotMatch(window.document.body.textContent ?? "", /portal_unavailable/);
+    } finally {
+      window.close();
+    }
+  }
+  const json = await submit("application/json");
+  assert.deepEqual(await json.json(), { error: "portal_unavailable" });
+});
+
 test("verification retry refreshes the nonce and keeps the typed email after a script failure or expiry", async (t) => {
   const { env } = environment();
   const browser = { headers: { accept: "text/html" } };

@@ -85,6 +85,18 @@ const kindLabels: Record<string, string> = {
   critical_date: "Date",
   document_version: "Document",
   client_copy: "Client copy",
+  property: "Property",
+};
+
+const propertyFields = {
+  base_rent_psf_year: ["Base rent per sq ft per year", "number", 'min="0" step="any"'],
+  estimated_opex_psf_year: ["Estimated operating expenses per sq ft per year", "number", 'min="0" step="any"'],
+  rentable_sq_ft: ["Rentable sq ft", "number", 'min="1"'],
+  cost_as_of_on: ["Cost as of", "date", ""],
+  build_out_contribution: ["Build-out contribution", "text", ""],
+  parking_summary: ["Parking", "text", ""],
+  space_notes: ["Space notes", "text", ""],
+  suite_label: ["Suite", "text", ""],
 };
 
 function contactRow(contact: SharingState["contacts"][number]) {
@@ -111,7 +123,17 @@ function itemRow(item: SharingState["shareable"][number], release: SharingState[
   return release
     ? `<li data-shared="${esc(release.id)}"><span>${label} · Shared</span>
         <button class="btn" type="button" data-stop="${esc(release.id)}">Stop sharing</button></li>`
-    : `<li><span>${label} · Private</span>
+    : item.kind === "property"
+      ? `<li><span>${label} · Private</span><form data-share-property="${esc(item.subject)}">
+          <details><summary>Property details</summary>
+          ${Object.entries(propertyFields)
+            .map(
+              ([name, [label, type, limits]]) =>
+                `<p><label>${label} <input name="${name}" type="${type}" ${limits}></label></p>`,
+            )
+            .join("")}
+          </details><button class="btn" type="submit">Share with client</button></form></li>`
+      : `<li><span>${label} · Private</span>
         <button class="btn" type="button" data-share-kind="${esc(item.kind)}" data-share-subject="${esc(item.subject)}">Share with client</button></li>`;
 }
 
@@ -169,10 +191,25 @@ function mountSharing(host: HTMLElement, deal: string) {
   host.addEventListener("submit", (event) => {
     const form = event.target instanceof HTMLFormElement ? event.target : null;
     const party = form?.dataset.enroll;
+    const property = form?.dataset.shareProperty;
     const button = form?.querySelector("button");
-    if (!form || !party || !button) return;
+    if (!form || !button || (!party && !property)) return;
     event.preventDefault();
     const data = new FormData(form);
+    if (property) {
+      const facts = Object.fromEntries(
+        Object.entries(propertyFields).flatMap(([name, [, type]]) => {
+          const value = text(data.get(name)).trim();
+          return value ? [[name, type === "number" ? Number(value) : value]] : [];
+        }),
+      );
+      void act(
+        button,
+        () => portalRequest(deal, "sharing/releases", { kind: "property", subject: property, ...facts }),
+        "Shared with the client.",
+      );
+      return;
+    }
     void act(
       button,
       () =>

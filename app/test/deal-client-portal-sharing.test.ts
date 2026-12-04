@@ -27,6 +27,7 @@ const state: SharingState = {
   shareable: [
     { kind: "next_step", subject: "00000000-0000-4000-8000-0000000000a1", label: "Pick tour dates", due: "2026-12-08" },
     { kind: "document_version", subject: "00000000-0000-4000-8000-0000000000a2", label: "Floor plan.pdf", due: "" },
+    { kind: "property", subject: "00000000-0000-4000-8000-0000000000a3", label: "Example property", due: "" },
   ],
 };
 
@@ -63,6 +64,7 @@ test("SH-1 to SH-5 the sharing list starts private and names each action", () =>
   assert.match(html, /Email an invite/);
   assert.match(html, /Next step: Pick tour dates · 2026-12-08 · Shared[\s\S]*Stop sharing/);
   assert.match(html, /Document: Floor plan\.pdf · Private[\s\S]*data-share-kind="document_version"/);
+  assert.match(html, /Property: Example property · Private[\s\S]*name="rentable_sq_ft"[\s\S]*Share with client/);
 });
 
 test("MS-1 the client composer names who sees it and cannot send to no one", () => {

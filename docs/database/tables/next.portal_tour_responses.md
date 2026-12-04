@@ -12,7 +12,8 @@ CREATE VIEW portal_tour_responses AS (
     (r.party_id = portal_session_party()) AS mine,
     r.response,
     r.note,
-    r.stop_notes
+    r.stop_notes,
+    r.party_id
    FROM (portal_tour_response r
      JOIN party p ON ((p.id = r.party_id)))
 )
@@ -27,6 +28,7 @@ CREATE VIEW portal_tour_responses AS (
 | author           | text    |         | true     |          |         |         |
 | mine             | boolean |         | true     |          |         |         |
 | note             | text    |         | true     |          |         |         |
+| party_id         | uuid    |         | true     |          |         |         |
 | response         | text    |         | true     |          |         |         |
 | stop_notes       | jsonb   |         | true     |          |         |         |
 | tour_revision_id | uuid    |         | true     |          |         |         |

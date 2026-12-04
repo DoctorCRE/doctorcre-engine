@@ -4,6 +4,7 @@ import { crc32, deflateSync } from "node:zlib";
 import { Hono } from "hono";
 import { sql } from "kysely";
 import { partnerPortalRequests } from "../deals/client-portal/requests.ts";
+import { partnerPortalSharing } from "../deals/client-portal/sharing.ts";
 import { partnerPortalTours } from "../deals/client-portal/tours.ts";
 import type { PartnerSessionEnv } from "../partner-session.ts";
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
@@ -375,6 +376,10 @@ export async function laneCFixture(t: TestContext) {
 	>();
 	app.use("*", async (c, next) => {
 		c.set("partner", { slug: "partner_a", display: "Example broker" });
+		c.set("partnerSession", {
+			id: "fixture-session",
+			appUserId: owner,
+		} as PartnerSessionEnv["Variables"]["partnerSession"]);
 		await next();
 	});
 	app.all(
@@ -382,6 +387,10 @@ export async function laneCFixture(t: TestContext) {
 		partnerPortalRequests,
 	);
 	app.all("/api/engine/deals/:deal/client-portal/tours/*", partnerPortalTours);
+	app.all(
+		"/api/engine/deals/:deal/client-portal/sharing/*",
+		partnerPortalSharing,
+	);
 	const partner = (path: string, init?: RequestInit, scope = deal) =>
 		app.request(
 			`${partnerOrigin}/api/engine/deals/${scope}/client-portal/${path}`,
@@ -391,6 +400,7 @@ export async function laneCFixture(t: TestContext) {
 
 	return {
 		db,
+		owner,
 		deal,
 		siblingDeal,
 		request,

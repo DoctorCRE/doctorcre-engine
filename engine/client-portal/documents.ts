@@ -79,6 +79,46 @@ function parseRange(value: string, size: number) {
 	return { offset: start, length: end - start + 1 };
 }
 
+function downloadHeaders() {
+	return new Headers({
+		"Cache-Control": "private, no-store",
+		"X-Content-Type-Options": "nosniff",
+		"Accept-Ranges": "bytes",
+	});
+}
+
+function setAttachment(headers: Headers, label: string) {
+	headers.set("Content-Disposition", attachmentDisposition(label));
+	// A shared file can only be rendered as active content after it is opened outside the portal.
+	headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+}
+
+function snapshotAttachment(request: Request, label: string, content: string) {
+	const headers = downloadHeaders();
+	const data = new TextEncoder().encode(content);
+	const requested = request.headers.get("range");
+	const range = requested ? parseRange(requested, data.length) : undefined;
+	if (requested && !range) {
+		headers.set("Content-Range", `bytes */${data.length}`);
+		return new Response(null, { status: 416, headers });
+	}
+	setAttachment(headers, label);
+	headers.set("Content-Type", "text/plain; charset=utf-8");
+	headers.set("Content-Length", String(range?.length ?? data.length));
+	if (range)
+		headers.set(
+			"Content-Range",
+			`bytes ${range.offset}-${range.offset + range.length - 1}/${data.length}`,
+		);
+	const body = range
+		? data.subarray(range.offset, range.offset + range.length)
+		: data;
+	return new Response(request.method === "HEAD" ? null : body, {
+		status: range ? 206 : 200,
+		headers,
+	});
+}
+
 export async function streamPortalObject(
 	request: Request,
 	bucket: Pick<R2Bucket, "get" | "head">,
@@ -89,11 +129,7 @@ export async function streamPortalObject(
 		photo?: true;
 	},
 ) {
-	const headers = new Headers({
-		"Cache-Control": "private, no-store",
-		"X-Content-Type-Options": "nosniff",
-		"Accept-Ranges": "bytes",
-	});
+	const headers = downloadHeaders();
 	const rangeHeader = request.headers.get("range");
 	const metadata =
 		rangeHeader || request.method === "HEAD"
@@ -122,9 +158,7 @@ export async function streamPortalObject(
 		if (!["image/jpeg", "image/png", "image/webp", "image/avif"].includes(mime))
 			return portalNotFound();
 	} else {
-		headers.set("Content-Disposition", attachmentDisposition(file.label));
-		// A shared file can only be rendered as active content after it is opened outside the portal.
-		headers.set("Content-Security-Policy", "sandbox; default-src 'none'");
+		setAttachment(headers, file.label);
 	}
 	headers.set("Content-Type", mime);
 	headers.set("Content-Length", String(range?.length ?? object.size));
@@ -164,10 +198,13 @@ export async function portalFile({
 	}
 	const file = await db
 		.selectFrom("portal_files")
-		.select(["label", "r2_key", "r2_bucket", "content_type"])
+		.select(["label", "r2_key", "r2_bucket", "content_type", "snapshot_text"])
 		.where("id", "=", id)
 		.executeTakeFirst();
-	if (!file?.r2_key || !file.label) return portalNotFound();
+	if (!file?.label) return portalNotFound();
+	if (file.snapshot_text !== null)
+		return snapshotAttachment(request, file.label, file.snapshot_text);
+	if (!file.r2_key) return portalNotFound();
 	const bucket =
 		file.r2_bucket === "deal_documents"
 			? env.DEAL_DOCUMENTS

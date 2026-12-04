@@ -1,6 +1,6 @@
 import { documentsSection } from "./documents.ts";
 import { homeSection, portalNavigation } from "./home.ts";
-import { messagesSection } from "./messages.ts";
+import { messageForm, messageSendFailed, messagesSection } from "./messages.ts";
 import { propertiesSection } from "./properties.ts";
 import { toursSection } from "./tours.ts";
 import { websiteSection } from "./website.ts";
@@ -31,7 +31,7 @@ const assets = new Set([
   "/css/portal.css",
   "/js/theme-boot.js",
   "/js/ui-client-portal-sign-in.generated.js",
-  "/js/ui-client-portal-documents.generated.js",
+  "/js/ui-client-portal-deal.generated.js",
 ]);
 const resource = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const dealPath = `/deals/${resource}`;
@@ -178,10 +178,29 @@ async function renderPortal(request: Request, env: PortalAppEnv, response: Respo
   });
 }
 
+async function messageFailurePage(request: Request, path: string, status: number) {
+  const form = await request.formData().catch(() => null);
+  const controls = form
+    ? messageForm(
+        path,
+        { csrf: form.get("csrf"), idempotency_key: form.get("idempotency_key") },
+        form.get("body"),
+        messageSendFailed,
+      )
+    : `<p>Message sending is unavailable. Try again.</p><a href="${escapeHtml(path)}">Return to Messages</a>`;
+  return new Response(
+    `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Try sending your message again</title><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/portal.css"><main class="portal-content"><h1>Try sending your message again</h1>${controls}</main></html>`,
+    { status, headers: { "Content-Type": "text/html; charset=utf-8" } },
+  );
+}
+
 export async function handlePortalHost(request: Request, env: PortalAppEnv) {
   const url = new URL(request.url);
   const path = url.pathname;
   const head = request.method === "HEAD";
+  const browser = request.headers.get("accept")?.includes("text/html");
+  const message =
+    browser && request.method === "POST" && dealRead.exec(path)?.[1] === "messages" ? request.clone() : undefined;
   try {
     if ((request.method === "GET" || head) && assets.has(path)) {
       url.search = "";
@@ -202,9 +221,11 @@ export async function handlePortalHost(request: Request, env: PortalAppEnv) {
     if (portalCookies?.length) out.set("Cookie", portalCookies.join("; "));
     const forwarded = new Request(request, { headers: out, redirect: "manual" });
     const response = await env.CLIENT_PORTAL.fetch(forwarded);
-    const browser = request.headers.get("accept")?.includes("text/html");
+    if (message && response.status >= 500)
+      return secure(await messageFailurePage(message, path, response.status), path, head);
     return secure(browser ? await renderPortal(request, env, response, path) : response, path, head);
   } catch {
+    if (message) return secure(await messageFailurePage(message, path, 503), path, head);
     return secure(Response.json({ error: "portal_unavailable" }, { status: 503 }), path, head);
   }
 }

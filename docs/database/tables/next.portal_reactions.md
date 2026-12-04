@@ -14,7 +14,8 @@ CREATE VIEW portal_reactions AS (
     r.reaction,
     r.note,
     r.tags,
-    r.updated_at
+    r.updated_at,
+    r.party_id
    FROM (portal_property_reaction r
      LEFT JOIN party p ON ((p.id = r.party_id)))
 )
@@ -30,6 +31,7 @@ CREATE VIEW portal_reactions AS (
 | deal_id     | uuid                     |         | true     |          |         |         |
 | mine        | boolean                  |         | true     |          |         |         |
 | note        | text                     |         | true     |          |         |         |
+| party_id    | uuid                     |         | true     |          |         |         |
 | property_id | uuid                     |         | true     |          |         |         |
 | reaction    | text                     |         | true     |          |         |         |
 | tags        | text[]                   |         | true     |          |         |         |

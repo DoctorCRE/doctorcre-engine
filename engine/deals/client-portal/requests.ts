@@ -48,6 +48,7 @@ async function listRequests(db: Db, deal: string) {
 		.where("c.revoked_at", "is", null)
 		.select(["e.party_id", "p.name"])
 		.orderBy("p.name")
+		.orderBy("e.party_id")
 		.execute();
 	const requests = await db
 		.selectFrom("portal_document_request as r")

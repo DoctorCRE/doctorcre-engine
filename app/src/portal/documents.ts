@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { dayLabel } from "./home.ts";
 
 export const escapePortalHtml = (value: string) =>
   value.replace(
@@ -26,8 +27,10 @@ const section = z.object({
       upload: z.object({ id: uuid, state: z.enum(["checking", "in_review", "accepted", "needs_reupload"]) }).nullable(),
     }),
   ),
-  documents: z.array(z.object({ release_id: uuid, label: text })),
+  documents: z.array(z.object({ release_id: uuid, label: text, version_at: text })),
 });
+
+const savedUpload = z.object({ upload_id: uuid });
 
 export function documentsSection(data: unknown) {
   const result = section.safeParse(data);
@@ -52,7 +55,7 @@ export function documentsSection(data: unknown) {
       <article>
         <h3>${esc(label)}</h3>
         <p>Requested by ${esc(requested_by)}${due_on ? ` · Due <time datetime="${esc(due_on)}">${esc(due_on)}</time>` : ""}</p>
-        <p>${upload?.state === "checking" ? "Uploaded — checking file" : statuses[state]}</p>
+        <p role="status">${upload?.state === "checking" ? "Uploaded — checking file" : statuses[state]}</p>
         ${review_note ? `<p>${esc(review_note)}</p>` : ""}
         ${upload && upload.state !== "checking" ? `<p><a href="${prefix}/files/${upload.id}">Download your upload</a></p>` : ""}
         ${
@@ -60,7 +63,6 @@ export function documentsSection(data: unknown) {
             ? `<form data-portal-upload action="/deals/${deal}/requests/${id}/upload" data-csrf="${esc(csrf ?? "")}" method="post">
           <label>Choose file <input type="file" name="file" accept="${accepted_types.join(",")}" required${writable ? "" : " disabled"}></label>
           <button class="portal-primary" type="submit" disabled>Upload</button>
-          <p role="status"></p>
         </form>`
             : ""
         }
@@ -71,18 +73,20 @@ export function documentsSection(data: unknown) {
     ${
       documents.length
         ? `<ul>${documents
-            .map(({ release_id, label }) => `<li><a href="${prefix}/files/${release_id}">${esc(label)}</a></li>`)
+            .map(
+              ({ release_id, label, version_at }) =>
+                `<li><a href="${prefix}/files/${release_id}">${esc(label)}</a> · Version <time datetime="${esc(version_at)}">${esc(dayLabel(version_at))}</time></li>`,
+            )
             .join("")}</ul>`
         : "<p>No shared files.</p>"
     }
   </section>`;
 }
-
-function mountDocumentUploads(root: ParentNode = document, send: typeof fetch = fetch) {
-  for (const form of root.querySelectorAll<HTMLFormElement>("[data-portal-upload]")) {
+export function mountDocumentUploads() {
+  for (const form of document.querySelectorAll<HTMLFormElement>("[data-portal-upload]")) {
     const input = form.querySelector<HTMLInputElement>('input[type="file"]');
     const button = form.querySelector<HTMLButtonElement>('button[type="submit"]');
-    const status = form.querySelector<HTMLElement>('[role="status"]');
+    const status = form.closest("article")?.querySelector<HTMLElement>('[role="status"]');
     const csrf = form.dataset.csrf;
     if (!input || !button || !status || !csrf) continue;
     button.disabled = false;
@@ -92,7 +96,7 @@ function mountDocumentUploads(root: ParentNode = document, send: typeof fetch = 
       attempt = crypto.randomUUID();
       staged = false;
       button.textContent = "Upload";
-      status.textContent = "";
+      status.textContent = "Requested";
     });
     form.addEventListener("submit", (event) => {
       event.preventDefault();
@@ -116,38 +120,47 @@ function mountDocumentUploads(root: ParentNode = document, send: typeof fetch = 
       const mime = file.type || knownTypes.get(extension) || "application/octet-stream";
       button.disabled = input.disabled = true;
       status.textContent = staged ? "Checking file…" : "Uploading…";
-      void send(url, {
-        method: "POST",
-        headers: { "Content-Type": mime, "X-Portal-CSRF": csrf, Accept: "application/json" },
-        body: staged ? null : file,
-      })
-        .then((response) => {
-          if (response.status === 202) {
-            staged = true;
-            status.textContent = "Uploaded — checking file";
-            button.textContent = "Check again";
-          } else if (response.ok && !response.redirected) {
-            status.textContent = "In review";
-            window.location.reload();
-          } else {
-            staged = false;
-            button.textContent = "Upload";
-            status.textContent =
-              response.status === 413
-                ? "Choose a file up to 25 MB."
-                : response.status === 415
-                  ? "Please upload a PDF, JPEG or PNG"
-                  : "Upload unavailable. Try again.";
-          }
-        })
-        .catch(() => {
-          status.textContent = "Upload unavailable. Try again.";
-        })
-        .finally(() => {
-          button.disabled = input.disabled = false;
+      const xhr = new XMLHttpRequest();
+      if (!staged)
+        xhr.upload.addEventListener("load", () => {
+          status.textContent = "Uploaded — checking file";
         });
+      xhr.open("POST", url);
+      xhr.responseType = "json";
+      xhr.setRequestHeader("Content-Type", mime);
+      xhr.setRequestHeader("X-Portal-CSRF", csrf);
+      xhr.setRequestHeader("Accept", "application/json");
+      xhr.addEventListener("loadend", () => {
+        button.disabled = input.disabled = false;
+        if (xhr.status === 0) {
+          status.textContent = "Upload unavailable. Try again.";
+        } else if (xhr.status === 202) {
+          staged = true;
+          status.textContent = "Uploaded — checking file";
+          button.textContent = "Check again";
+        } else if (xhr.status >= 200 && xhr.status < 300 && xhr.responseURL === url.href) {
+          status.textContent = "In review";
+          const saved = savedUpload.safeParse(xhr.response);
+          if (xhr.status === 201 && saved.success) {
+            const link = document.createElement("a");
+            link.href = `/files/${saved.data.upload_id}`;
+            link.textContent = "Download your upload";
+            form.replaceWith(link);
+          } else {
+            window.location.reload();
+          }
+        } else {
+          staged = false;
+          button.textContent = "Upload";
+          status.textContent =
+            xhr.status === 413
+              ? "Choose a file up to 25 MB."
+              : xhr.status === 415
+                ? "Please upload a PDF, JPEG or PNG"
+                : "Upload unavailable. Try again.";
+        }
+      });
+      xhr.send(staged ? null : file);
     });
   }
 }
-
-if (typeof document !== "undefined") mountDocumentUploads();

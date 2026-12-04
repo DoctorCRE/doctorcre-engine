@@ -16,6 +16,14 @@ CREATE VIEW portal_documents AS (
    FROM (portal_release r
      JOIN document d ON (((d.id = r.subject_id) AND (d.deal_id = r.deal_id))))
   WHERE ((r.kind = 'document_version'::text) AND (r.withdrawn_at IS NULL))
+UNION ALL
+ SELECT portal_client_copies.release_id,
+    portal_client_copies.deal_id,
+    'Client Copy'::text AS label,
+    portal_client_copies.released_at AS version_at,
+    octet_length(portal_client_copies.content) AS bytes,
+    'text/plain; charset=utf-8'::text AS content_type
+   FROM portal_client_copies
 )
 ```
 
@@ -34,10 +42,11 @@ CREATE VIEW portal_documents AS (
 
 ## Referenced Tables
 
-| Name                                          | Columns | Comment | Type       |
-| --------------------------------------------- | ------- | ------- | ---------- |
-| [next.portal_release](next.portal_release.md) | 18      |         | BASE TABLE |
-| [next.document](next.document.md)             | 18      |         | BASE TABLE |
+| Name                                                      | Columns | Comment | Type       |
+| --------------------------------------------------------- | ------- | ------- | ---------- |
+| [next.portal_release](next.portal_release.md)             | 18      |         | BASE TABLE |
+| [next.document](next.document.md)                         | 18      |         | BASE TABLE |
+| [next.portal_client_copies](next.portal_client_copies.md) | 4       |         | VIEW       |
 
 ---
 

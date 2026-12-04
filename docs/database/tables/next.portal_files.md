@@ -13,7 +13,8 @@ CREATE VIEW portal_files AS (
     d.r2_key,
     d.r2_bucket,
     d.bytes,
-    d.content_type
+    d.content_type,
+    NULL::text AS snapshot_text
    FROM (portal_release r
      JOIN document d ON (((d.id = r.subject_id) AND (d.deal_id = r.deal_id))))
   WHERE ((r.kind = 'document_version'::text) AND (r.withdrawn_at IS NULL))
@@ -24,11 +25,22 @@ UNION ALL
     COALESCE(d.r2_key, u.quarantine_key) AS r2_key,
     COALESCE(d.r2_bucket, 'deal_documents'::text) AS r2_bucket,
     u.bytes,
-    u.mime AS content_type
+    u.mime AS content_type,
+    NULL::text AS snapshot_text
    FROM ((portal_upload u
      JOIN portal_document_request r ON ((r.id = u.request_id)))
      LEFT JOIN document d ON (((d.id = u.document_id) AND (d.deal_id = u.deal_id))))
   WHERE (u.state = ANY (ARRAY['in_review'::text, 'accepted'::text, 'needs_reupload'::text]))
+UNION ALL
+ SELECT portal_client_copies.release_id AS id,
+    portal_client_copies.deal_id,
+    'Client Copy.txt'::text AS label,
+    NULL::text AS r2_key,
+    NULL::text AS r2_bucket,
+    octet_length(portal_client_copies.content) AS bytes,
+    'text/plain; charset=utf-8'::text AS content_type,
+    portal_client_copies.content AS snapshot_text
+   FROM portal_client_copies
 )
 ```
 
@@ -36,15 +48,16 @@ UNION ALL
 
 ## Columns
 
-| Name         | Type   | Default | Nullable | Children | Parents | Comment |
-| ------------ | ------ | ------- | -------- | -------- | ------- | ------- |
-| bytes        | bigint |         | true     |          |         |         |
-| content_type | text   |         | true     |          |         |         |
-| deal_id      | uuid   |         | true     |          |         |         |
-| id           | uuid   |         | true     |          |         |         |
-| label        | text   |         | true     |          |         |         |
-| r2_bucket    | text   |         | true     |          |         |         |
-| r2_key       | text   |         | true     |          |         |         |
+| Name          | Type   | Default | Nullable | Children | Parents | Comment |
+| ------------- | ------ | ------- | -------- | -------- | ------- | ------- |
+| bytes         | bigint |         | true     |          |         |         |
+| content_type  | text   |         | true     |          |         |         |
+| deal_id       | uuid   |         | true     |          |         |         |
+| id            | uuid   |         | true     |          |         |         |
+| label         | text   |         | true     |          |         |         |
+| r2_bucket     | text   |         | true     |          |         |         |
+| r2_key        | text   |         | true     |          |         |         |
+| snapshot_text | text   |         | true     |          |         |         |
 
 ## Referenced Tables
 
@@ -54,6 +67,7 @@ UNION ALL
 | [next.document](next.document.md)                               | 18      |         | BASE TABLE |
 | [next.portal_upload](next.portal_upload.md)                     | 14      |         | BASE TABLE |
 | [next.portal_document_request](next.portal_document_request.md) | 9       |         | BASE TABLE |
+| [next.portal_client_copies](next.portal_client_copies.md)       | 4       |         | VIEW       |
 
 ---
 

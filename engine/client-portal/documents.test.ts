@@ -7,6 +7,72 @@ type Listing = {
 	documents: { release_id: string }[];
 };
 
+test("V-DB-10 lists and serves the exact Client Copy until its release is withdrawn", async (t) => {
+	const f = await laneCFixture(t);
+	const copy = "Example résumé\n";
+	const {
+		rows: [snapshot],
+	} = await f.db.query<{ id: string }>(
+		`
+		insert into playbook_snapshot
+			(deal_id, prepared_by_user_id, content, input_hash, released_by_user_id, released_at)
+		values ($1, $2, $3, repeat('a', 64), $2, '2030-01-02T18:00:00Z')
+		returning id
+	`,
+		[f.deal, f.owner, copy],
+	);
+	assert.ok(snapshot);
+	const release = await f.partner("sharing/releases", {
+		method: "POST",
+		body: JSON.stringify({ kind: "client_copy", subject: snapshot.id }),
+	});
+	assert.equal(release.status, 201);
+	const { id } = await release.json<{ id: string }>();
+	const path = `/deals/${f.deal}/documents`;
+	const listing = async () =>
+		(await f.client(path)).json<{
+			documents: { release_id: string; label: string; version_at: string }[];
+		}>();
+	const listed = (await listing()).documents;
+	assert.equal(listed.length, 2);
+	const item = listed.find(({ release_id }) => release_id === id);
+	assert.equal(item?.label, "Client Copy");
+	assert.equal(
+		new Date(item.version_at).toISOString(),
+		"2030-01-02T18:00:00.000Z",
+	);
+	const href = `/files/${id}`;
+	const response = await f.client(href);
+	assert.equal(response.status, 200);
+	assert.equal(await response.text(), copy);
+	assert.equal(
+		response.headers.get("content-type"),
+		"text/plain; charset=utf-8",
+	);
+	assert.equal(response.headers.get("x-content-type-options"), "nosniff");
+	assert.equal(response.headers.get("cache-control"), "private, no-store");
+	assert.match(
+		response.headers.get("content-disposition") ?? "",
+		/^attachment; .*filename\*=UTF-8''Client%20Copy\.txt$/,
+	);
+	const range = await f.client(href, { headers: { Range: "bytes=8-10" } });
+	assert.equal(range.status, 206);
+	assert.equal(await range.text(), "ré");
+	assert.equal(
+		(await f.partner(`sharing/releases/${id}/withdraw`, { method: "POST" }))
+			.status,
+		204,
+	);
+	assert.deepEqual(
+		(await listing()).documents.map(({ release_id }) => release_id),
+		[f.fileRelease],
+	);
+	assert.equal(
+		(await f.client(href, { headers: { Range: "bytes=0-" } })).status,
+		404,
+	);
+});
+
 test("DC-2 and DC-7 show the addressed contact only their own request beside shared versions", async (t) => {
 	const f = await laneCFixture(t);
 	const path = `/deals/${f.deal}/documents`;

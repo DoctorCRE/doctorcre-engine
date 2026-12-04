@@ -568,21 +568,32 @@ select r.id as release_id, r.deal_id, d.kind as label, d.due_on, r.released_at
 from portal_release r join critical_date d on (d.id, d.deal_id) = (r.subject_id, r.deal_id)
 where r.kind = 'critical_date' and r.withdrawn_at is null;
 
+create view portal_client_copies with (security_barrier = true) as
+select r.id as release_id, r.deal_id, p.content, p.released_at
+from portal_release r join playbook_snapshot p on (p.id, p.deal_id) = (r.subject_id, r.deal_id)
+where r.kind = 'client_copy' and r.withdrawn_at is null and p.released_at is not null;
+
 create view portal_documents with (security_barrier = true) as
 select r.id as release_id, r.deal_id, d.name as label, d.created_at as version_at, d.bytes, d.content_type
 from portal_release r join document d on (d.id, d.deal_id) = (r.subject_id, r.deal_id)
-where r.kind = 'document_version' and r.withdrawn_at is null;
+where r.kind = 'document_version' and r.withdrawn_at is null
+union all
+select release_id, deal_id, 'Client Copy', released_at, octet_length(content), 'text/plain; charset=utf-8'
+from portal_client_copies;
 
 create view portal_files with (security_barrier = true) as
-select r.id, r.deal_id, d.name as label, d.r2_key, d.r2_bucket, d.bytes, d.content_type
+select r.id, r.deal_id, d.name as label, d.r2_key, d.r2_bucket, d.bytes, d.content_type, null::text as snapshot_text
 from portal_release r join document d on (d.id, d.deal_id) = (r.subject_id, r.deal_id)
 where r.kind = 'document_version' and r.withdrawn_at is null
 union all
 select u.id, u.deal_id, r.label, coalesce(d.r2_key, u.quarantine_key),
-	coalesce(d.r2_bucket, 'deal_documents'), u.bytes, u.mime
+	coalesce(d.r2_bucket, 'deal_documents'), u.bytes, u.mime, null
 from portal_upload u join portal_document_request r on r.id = u.request_id
 left join document d on (d.id, d.deal_id) = (u.document_id, u.deal_id)
-where u.state in ('in_review', 'accepted', 'needs_reupload');
+where u.state in ('in_review', 'accepted', 'needs_reupload')
+union all
+select release_id, deal_id, 'Client Copy.txt', null, null, octet_length(content), 'text/plain; charset=utf-8', content
+from portal_client_copies;
 
 create view portal_requests with (security_barrier = true) as
 select r.id, r.deal_id, r.label, r.due_on, p.name as requested_by, r.state, r.accepted_types, r.review_note
@@ -603,7 +614,7 @@ where r.kind = 'property' and r.withdrawn_at is null;
 
 create view portal_reactions with (security_barrier = true) as
 select r.deal_id, r.property_id, p.name as author, r.party_id = portal_session_party() as mine,
-	r.reaction, r.note, r.tags, r.updated_at
+	r.reaction, r.note, r.tags, r.updated_at, r.party_id
 from portal_property_reaction r left join party p on p.id = r.party_id;
 
 create view portal_tours with (security_barrier = true) as
@@ -621,13 +632,8 @@ from portal_tour_revision r join tour_plan p on p.id = r.tour_plan_id;
 
 create view portal_tour_responses with (security_barrier = true) as
 select r.tour_revision_id, p.name as author, r.party_id = portal_session_party() as mine,
-	r.response, r.note, r.stop_notes
+	r.response, r.note, r.stop_notes, r.party_id
 from portal_tour_response r join party p on p.id = r.party_id;
-
-create view portal_client_copies with (security_barrier = true) as
-select r.id as release_id, r.deal_id, p.content, p.released_at
-from portal_release r join playbook_snapshot p on (p.id, p.deal_id) = (r.subject_id, r.deal_id)
-where r.kind = 'client_copy' and r.withdrawn_at is null and p.released_at is not null;
 
 create view portal_websites with (security_barrier = true) as
 select r.id as release_id, r.deal_id, v.published_at

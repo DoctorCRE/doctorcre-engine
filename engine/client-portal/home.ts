@@ -83,6 +83,7 @@ async function dealHome({ db }: PortalRouteContext, deal: string) {
 		.where("deal_id", "=", deal)
 		.orderBy(sql`due_on nulls last`)
 		.orderBy("released_at")
+		.orderBy("release_id")
 		.executeTakeFirst();
 	const summary = await db
 		.selectFrom("portal_deal_summaries")

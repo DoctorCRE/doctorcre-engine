@@ -1,4 +1,5 @@
 import { sql } from "kysely";
+import { z } from "zod";
 import { sendPortalInvite } from "../../client-portal/notices.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import { isUuid } from "../../uuid.ts";
@@ -23,6 +24,8 @@ const releasable = {
 		sql`select id from document where id = ${subject} and deal_id = ${deal}`,
 	client_copy: (deal: string, subject: string) =>
 		sql`select id from playbook_snapshot where id = ${subject} and deal_id = ${deal} and released_at is not null`,
+	property: (deal: string, subject: string) =>
+		sql`select property_id as id from deal_property where deal_id = ${deal} and property_id = ${subject}`,
 	tour_revision: (deal: string, subject: string) =>
 		sql`select r.id from portal_tour_revision r join tour_plan p on p.id = r.tour_plan_id
 			where r.id = ${subject} and p.deal_id = ${deal}`,
@@ -30,6 +33,18 @@ const releasable = {
 type ReleaseKind = keyof typeof releasable;
 const isReleaseKind = (value: unknown): value is ReleaseKind =>
 	typeof value === "string" && Object.hasOwn(releasable, value);
+
+const propertyCosts = z.number().nonnegative().transform(String).nullish();
+const propertyFacts = z.object({
+	base_rent_psf_year: propertyCosts,
+	estimated_opex_psf_year: propertyCosts,
+	rentable_sq_ft: z.int32().positive().nullish(),
+	cost_as_of_on: z.iso.date().nullish(),
+	build_out_contribution: z.string().nullish(),
+	parking_summary: z.string().nullish(),
+	space_notes: z.string().nullish(),
+	suite_label: z.string().nullish(),
+});
 
 type Stamp = { connection: string; deal: string; user: string };
 
@@ -44,8 +59,9 @@ function asPartner<T>(
 }
 
 /** Everything the partner tab needs to enroll contacts and choose what the client sees. */
-function sharingState(connection: string, deal: string) {
-	return nextTransaction(connection, "save", async (tx) => {
+function sharingState(stamp: Stamp) {
+	const { deal } = stamp;
+	return asPartner(stamp, async (tx) => {
 		const { rows: contacts } = await sql<{
 			party_id: string;
 			name: string;
@@ -69,6 +85,7 @@ function sharingState(connection: string, deal: string) {
 			.where("deal_id", "=", deal)
 			.where("withdrawn_at", "is", null)
 			.orderBy("released_at")
+			.orderBy("id")
 			.execute();
 		const { rows: shareable } = await sql<{
 			kind: ReleaseKind;
@@ -81,6 +98,8 @@ function sharingState(connection: string, deal: string) {
 			union all select 'critical_date', id, kind, due_on from critical_date where deal_id = ${deal} and status not in ('dropped', 'passed')
 			union all select 'document_version', id, name, null from document where deal_id = ${deal}
 			union all select 'client_copy', id, 'Client copy', released_at::date from playbook_snapshot where deal_id = ${deal} and released_at is not null
+			union all select 'property', p.id, coalesce(p.name, p.address), null
+				from deal_property dp join property p on p.id = dp.property_id where dp.deal_id = ${deal}
 			order by 1, 4 nulls last, 3, 2`.execute(tx);
 		const draft = await websiteParityDraft(tx, deal).executeTakeFirst();
 		return {
@@ -149,7 +168,12 @@ function endEnrollment(stamp: Stamp, party: string) {
 }
 
 /** SH-3 and SH-4. Sharing the same subject again returns the live release. */
-export function releaseItem(stamp: Stamp, kind: ReleaseKind, subject: string) {
+export function releaseItem(
+	stamp: Stamp,
+	kind: ReleaseKind,
+	subject: string,
+	facts?: z.output<typeof propertyFacts>,
+) {
 	return asPartner(stamp, async (tx) => {
 		const { rows } = await sql<{ id: string }>`
 			with subject as (${releasable[kind](stamp.deal, subject)}),
@@ -164,7 +188,14 @@ export function releaseItem(stamp: Stamp, kind: ReleaseKind, subject: string) {
 			select r.id from portal_release r join subject s on s.id = r.subject_id
 			where (r.deal_id, r.kind) = (${stamp.deal}, ${kind}) and r.withdrawn_at is null
 			limit 1`.execute(tx);
-		return rows[0]?.id;
+		const id = rows[0]?.id;
+		if (id && kind === "property" && facts && Object.keys(facts).length)
+			await tx
+				.updateTable("portal_release")
+				.set(facts)
+				.where("id", "=", id)
+				.execute();
+		return id;
 	});
 }
 
@@ -190,7 +221,7 @@ export async function partnerPortalSharing(c: PartnerPortalContext) {
 	if (c.req.method === "GET" && action === "state")
 		return c.json({
 			portal_url: `${portal.origin}/deals/${portal.deal}`,
-			...(await sharingState(portal.connection, portal.deal)),
+			...(await sharingState(portal)),
 		});
 	if (c.req.method !== "POST") return notFound(c);
 	const body = await readJson(c);
@@ -217,10 +248,12 @@ export async function partnerPortalSharing(c: PartnerPortalContext) {
 	if (action === "releases") {
 		const kind = body.get("kind");
 		const subject = body.get("subject");
-		const id =
-			isReleaseKind(kind) && isUuid(subject)
-				? await releaseItem(portal, kind, subject)
-				: undefined;
+		if (!isReleaseKind(kind) || !isUuid(subject)) return notFound(c);
+		const facts = propertyFacts.safeParse(
+			kind === "property" ? Object.fromEntries(body) : {},
+		);
+		if (!facts.success) return c.json({ error: "invalid_request" }, 400);
+		const id = await releaseItem(portal, kind, subject, facts.data);
 		return id ? c.json({ id }, 201) : notFound(c);
 	}
 	const withdrawn = /^releases\/([^/]+)\/withdraw$/.exec(action)?.[1];

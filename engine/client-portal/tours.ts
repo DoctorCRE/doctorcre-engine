@@ -1,3 +1,4 @@
+import { html } from "hono/html";
 import { sql } from "kysely";
 import { z } from "zod";
 import { isUuid } from "../uuid.ts";
@@ -15,6 +16,11 @@ const responseInput = z.object({
 });
 
 const stopList = z.object({ stops: z.array(z.unknown()) });
+const stopTimes = z.object({
+	stops: z.array(
+		z.object({ time: z.string().nullable(), address: z.string().nullable() }),
+	),
+});
 
 export async function portalTours(ctx: PortalRouteContext) {
 	const { db, deal, session } = ctx;
@@ -38,9 +44,17 @@ export async function portalTours(ctx: PortalRouteContext) {
 	const responses = ids.length
 		? await db
 				.selectFrom("portal_tour_responses")
-				.selectAll()
+				.select([
+					"tour_revision_id",
+					"author",
+					"mine",
+					"response",
+					"note",
+					"stop_notes",
+				])
 				.where("tour_revision_id", "in", ids)
 				.orderBy("author")
+				.orderBy("party_id")
 				.execute()
 		: [];
 	const writable = session.kind === "client" && access.writable;
@@ -89,8 +103,13 @@ function staleTour(
 			{ error: "stale_revision", message, current },
 			{ status: 409 },
 		);
+	const itinerary = stopTimes.safeParse(current.itinerary);
+	const stops = itinerary.data?.stops.map(
+		({ time, address }) =>
+			html`<li>${time ?? "Time to be arranged"}${address ? ` · ${address}` : ""}</li>`,
+	);
 	return new Response(
-		`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${message}</title><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/portal.css"><main class="portal-content"><h1>${message}</h1><a class="portal-primary" href="/deals/${deal}/tours">See the updated tour</a></main></html>`,
+		html`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${message}</title><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/portal.css"><main class="portal-content"><h1>${message}</h1><ol>${stops}</ol><a class="portal-primary" href="/deals/${deal}/tours">See the updated tour</a></main></html>`.toString(),
 		{
 			status: 409,
 			headers: { "Content-Type": "text/html; charset=utf-8" },

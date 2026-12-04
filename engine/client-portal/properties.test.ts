@@ -3,6 +3,76 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { laneCFixture } from "./uploads.test-support.ts";
 
+test("TR-1 shares a deal property through PartnerApp and displays its entered shortlist facts", async (t) => {
+	const f = await laneCFixture(t);
+	const path = `/deals/${f.deal}/properties`;
+	const state = await (await f.partner("sharing/state")).json<{
+		shareable: { kind: string; subject_id: string; label: string }[];
+	}>();
+	assert.deepEqual(
+		state.shareable
+			.filter(({ kind }) => kind === "property")
+			.map(({ subject_id, label }) => [subject_id, label]),
+		[[f.property, "Example property"]],
+	);
+	assert.equal(
+		(
+			await f.partner(`sharing/releases/${f.propertyRelease}/withdraw`, {
+				method: "POST",
+			})
+		).status,
+		204,
+	);
+	const share = (facts = {}, deal = f.deal) =>
+		f.partner(
+			"sharing/releases",
+			{
+				method: "POST",
+				body: JSON.stringify({
+					kind: "property",
+					subject: f.property,
+					...facts,
+				}),
+			},
+			deal,
+		);
+	assert.equal((await share({}, f.siblingDeal)).status, 404);
+	assert.equal((await share()).status, 201);
+	const shortlist = async () =>
+		(await f.client(path)).json<{
+			properties: {
+				estimated_monthly_cost: string | null;
+				suite_label: string | null;
+				parking_summary: string | null;
+				space_notes: string | null;
+				build_out_contribution: string | null;
+			}[];
+		}>();
+	assert.equal((await shortlist()).properties[0]?.estimated_monthly_cost, null);
+	assert.equal(
+		(
+			await share({
+				base_rent_psf_year: 30,
+				estimated_opex_psf_year: 8,
+				rentable_sq_ft: 2400,
+				cost_as_of_on: "2026-12-01",
+				build_out_contribution: "Example allowance",
+				parking_summary: "Example garage",
+				space_notes: "Example corner space",
+				suite_label: "Suite 5",
+			})
+		).status,
+		201,
+	);
+	const [property] = (await shortlist()).properties;
+	assert.ok(property);
+	assert.equal(property.estimated_monthly_cost, "7600");
+	assert.equal(property.suite_label, "Suite 5");
+	assert.equal(property.parking_summary, "Example garage");
+	assert.equal(property.space_notes, "Example corner space");
+	assert.equal(property.build_out_contribution, "Example allowance");
+});
+
 type Properties = {
 	properties: {
 		estimated_monthly_cost: string | null;

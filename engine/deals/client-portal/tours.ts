@@ -112,6 +112,7 @@ async function listTours(db: Db, deal: string) {
 			"a.stop_notes",
 		])
 		.orderBy("p.name")
+		.orderBy("a.party_id")
 		.execute();
 	const contacts = await db
 		.selectFrom("portal_enrollment as e")
@@ -122,6 +123,7 @@ async function listTours(db: Db, deal: string) {
 		.where("c.revoked_at", "is", null)
 		.select(["e.party_id", "p.name"])
 		.orderBy("p.name")
+		.orderBy("e.party_id")
 		.execute();
 	const reactions = await db
 		.selectFrom("portal_property_reaction as r")
@@ -138,6 +140,8 @@ async function listTours(db: Db, deal: string) {
 		])
 		.orderBy("p.address")
 		.orderBy("contact.name")
+		.orderBy("r.property_id")
+		.orderBy("r.party_id")
 		.execute();
 	return Response.json({
 		contacts,

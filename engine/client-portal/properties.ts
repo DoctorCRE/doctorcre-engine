@@ -52,6 +52,7 @@ export async function portalProperties(ctx: PortalRouteContext) {
 		.select(["property_id", "author", "mine", "reaction", "note", "tags"])
 		.where("deal_id", "=", deal)
 		.orderBy("author")
+		.orderBy("party_id")
 		.execute();
 	const writable = session.kind === "client" && access.writable;
 	return Response.json({

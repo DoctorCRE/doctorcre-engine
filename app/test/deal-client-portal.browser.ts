@@ -607,7 +607,7 @@ test("the client portal serves its standalone upload module and posts the select
             csrf: request.headers.get("x-portal-csrf"),
             extension: url.searchParams.get("extension"),
           });
-          return Response.json({ state: "in_review" }, { status: 201 });
+          return Response.json({ state: "in_review", upload_id: contactId }, { status: 201 });
         }
         return new Response(null, { status: 404 });
       },
@@ -649,5 +649,9 @@ test("the client portal serves its standalone upload module and posts the select
   });
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await page.getByText("In review", { exact: true }).waitFor();
+  assert.equal(
+    await page.getByRole("link", { name: "Download your upload" }).getAttribute("href"),
+    `/files/${contactId}`,
+  );
   assert.deepEqual(uploaded, [{ body: "synthetic PDF bytes", csrf: "synthetic-csrf", extension: "pdf" }]);
 });
