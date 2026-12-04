@@ -43,7 +43,7 @@ function asPartner<T>(
 }
 
 /** Everything the partner tab needs to enroll contacts and choose what the client sees. */
-export function sharingState(connection: string, deal: string) {
+function sharingState(connection: string, deal: string) {
 	return nextTransaction(connection, "save", async (tx) => {
 		const { rows: contacts } = await sql<{
 			party_id: string;
@@ -128,7 +128,7 @@ export function enrollContact(
 }
 
 /** SH-7. A partner can end a contact's access to this deal before the 90 days run out. */
-export function endEnrollment(stamp: Stamp, party: string) {
+function endEnrollment(stamp: Stamp, party: string) {
 	return asPartner(stamp, async (tx) => {
 		const ended = await tx
 			.updateTable("portal_enrollment")
