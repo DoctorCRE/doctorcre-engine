@@ -145,11 +145,14 @@ flowchart LR
   a-clients ---|1| a-vendors-territories
   a-knowledge["Knowledge"]
   a-clients ---|1| a-knowledge
+  a-marketing-review["Marketing review"]
+  a-clients ---|1| a-marketing-review
   a-users-jobs["Users and jobs"]
   a-clients ---|26| a-users-jobs
   click a-clients href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-clients.md"
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
+  click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -172,6 +175,8 @@ flowchart LR
   a-vendors-territories ---|2| a-property
   a-home-calendar["Home and calendar"]
   a-vendors-territories ---|1| a-home-calendar
+  a-marketing-review["Marketing review"]
+  a-vendors-territories ---|1| a-marketing-review
   a-users-jobs["Users and jobs"]
   a-vendors-territories ---|39| a-users-jobs
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
@@ -179,6 +184,7 @@ flowchart LR
   click a-knowledge href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-knowledge.md"
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
+  click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -268,6 +274,8 @@ flowchart LR
   a-knowledge ---|1| a-home-calendar
   a-doc["Doc"]
   a-knowledge ---|2| a-doc
+  a-marketing-review["Marketing review"]
+  a-knowledge ---|2| a-marketing-review
   a-users-jobs["Users and jobs"]
   a-knowledge ---|38| a-users-jobs
   a-changes-preferences["Changes and preferences"]
@@ -278,6 +286,7 @@ flowchart LR
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
+  click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
 ```
@@ -449,12 +458,15 @@ flowchart LR
   a-documents ---|3| a-activity
   a-marketing-posts["Marketing posts"]
   a-documents ---|1| a-marketing-posts
+  a-marketing-categories["Marketing categories"]
+  a-documents ---|1| a-marketing-categories
   a-users-jobs["Users and jobs"]
   a-documents ---|16| a-users-jobs
   click a-documents href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-documents.md"
   click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-marketing-posts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-posts.md"
+  click a-marketing-categories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-categories.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -633,9 +645,12 @@ config:
 ---
 flowchart LR
   a-marketing-categories["Marketing categories"]
+  a-marketing-review["Marketing review"]
+  a-marketing-categories ---|2| a-marketing-review
   a-users-jobs["Users and jobs"]
   a-marketing-categories ---|6| a-users-jobs
   click a-marketing-categories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-categories.md"
+  click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 

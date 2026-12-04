@@ -2,6 +2,44 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Idea scope
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Idea scope"]
+  n0["Clients (area)"]
+  center --- n0
+  n1["Knowledge (area)"]
+  center --- n1
+  n2["Marketing categories (area)"]
+  center --- n2
+  n3["Vendors and territories (area)"]
+  center --- n3
+```
+
+### Idea source
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Idea source"]
+  n0["Knowledge (area)"]
+  center --- n0
+  n1["Marketing categories (area)"]
+  center --- n1
+```
+
 ### Platform metric
 
 ```mermaid
@@ -14,6 +52,21 @@ config:
 flowchart LR
   center["Platform metric"]
   n0["Property (area)"]
+  center --- n0
+```
+
+### Post quality check
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Post quality check"]
+  n0["Post text"]
   center --- n0
 ```
 
@@ -49,37 +102,63 @@ flowchart LR
   center["Post text"]
   n0["Marketing posts (area)"]
   center --- n0
-  n1["Post review"]
+  n1["Post quality check"]
   center --- n1
+  n2["Post review"]
+  center --- n2
   center --- center
-  n3["Users and jobs (area)"]
-  center --- n3
+  n4["Users and jobs (area)"]
+  center --- n4
+```
+
+### Rotation rule
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Rotation rule"]
 ```
 
 ## Foreign keys
 
-| From table and columns                                         | To table and columns                                              |
-| -------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [measurement](next.measurement.md) (`platform`, `metric`)      | [platform_metric](next.platform_metric.md) (`platform`, `metric`) |
-| [post_review](next.post_review.md) (`changed_by_user_id`)      | [app_user](next.app_user.md) (`id`)                               |
-| [post_review](next.post_review.md) (`changed_for_user_id`)     | [app_user](next.app_user.md) (`id`)                               |
-| [post_review](next.post_review.md) (`changed_by_job`)          | [job](next.job.md) (`slug`)                                       |
-| [post_review](next.post_review.md) (`post_id`)                 | [post](next.post.md) (`id`)                                       |
-| [post_review](next.post_review.md) (`post_id`, `text_version`) | [post_text](next.post_text.md) (`post_id`, `version`)             |
-| [post_text](next.post_text.md) (`changed_by_user_id`)          | [app_user](next.app_user.md) (`id`)                               |
-| [post_text](next.post_text.md) (`changed_for_user_id`)         | [app_user](next.app_user.md) (`id`)                               |
-| [post_text](next.post_text.md) (`changed_by_job`)              | [job](next.job.md) (`slug`)                                       |
-| [post_text](next.post_text.md) (`post_id`)                     | [post](next.post.md) (`id`)                                       |
-| [post_text](next.post_text.md) (`post_id`, `previous_version`) | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| From table and columns                                                       | To table and columns                                              |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [idea_scope](next.idea_scope.md) (`idea_id`)                                 | [idea](next.idea.md) (`id`)                                       |
+| [idea_scope](next.idea_scope.md) (`market_id`)                               | [market](next.market.md) (`id`)                                   |
+| [idea_scope](next.idea_scope.md) (`practice_stage`)                          | [practice_stage](next.practice_stage.md) (`slug`)                 |
+| [idea_scope](next.idea_scope.md) (`practice_type`)                           | [practice_type](next.practice_type.md) (`slug`)                   |
+| [idea_source](next.idea_source.md) (`idea_id`)                               | [idea](next.idea.md) (`id`)                                       |
+| [idea_source](next.idea_source.md) (`item_id`)                               | [knowledge_item](next.knowledge_item.md) (`id`)                   |
+| [measurement](next.measurement.md) (`platform`, `metric`)                    | [platform_metric](next.platform_metric.md) (`platform`, `metric`) |
+| [post_quality_check](next.post_quality_check.md) (`post_id`, `text_version`) | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| [post_review](next.post_review.md) (`changed_by_user_id`)                    | [app_user](next.app_user.md) (`id`)                               |
+| [post_review](next.post_review.md) (`changed_for_user_id`)                   | [app_user](next.app_user.md) (`id`)                               |
+| [post_review](next.post_review.md) (`changed_by_job`)                        | [job](next.job.md) (`slug`)                                       |
+| [post_review](next.post_review.md) (`post_id`)                               | [post](next.post.md) (`id`)                                       |
+| [post_review](next.post_review.md) (`post_id`, `text_version`)               | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| [post_text](next.post_text.md) (`changed_by_user_id`)                        | [app_user](next.app_user.md) (`id`)                               |
+| [post_text](next.post_text.md) (`changed_for_user_id`)                       | [app_user](next.app_user.md) (`id`)                               |
+| [post_text](next.post_text.md) (`changed_by_job`)                            | [job](next.job.md) (`slug`)                                       |
+| [post_text](next.post_text.md) (`post_id`)                                   | [post](next.post.md) (`id`)                                       |
+| [post_text](next.post_text.md) (`post_id`, `previous_version`)               | [post_text](next.post_text.md) (`post_id`, `version`)             |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Marketing posts](viewpoint-marketing-posts.md) (2) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6)
+[Clients](viewpoint-clients.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (2) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
+- [Idea scope](next.idea_scope.md)
+- [Idea source](next.idea_source.md)
 - [Platform metric](next.platform_metric.md)
+- [Post quality check](next.post_quality_check.md)
 - [Post review](next.post_review.md)
 - [Post text](next.post_text.md)
+- [Rotation rule](next.rotation_rule.md)

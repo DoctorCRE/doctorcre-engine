@@ -315,10 +315,11 @@ update social_account set engine_publishes_from = '${ENGINE_FROM}' where id = '$
 set role engine;
 insert into social_sign_in values ('${LINKEDIN}', 'example-person-1', '${USER}',
 	'2026-06-01T15:00:00+00:00', '2026-07-31T15:00:00+00:00', '{openid,profile,w_member_social}');
-insert into idea (id, angle, hook, pillar) values
-	('${RENT_IDEA}', 'Example rents rose this year', 'number', 'local_market'),
-	('${CHECKLIST_IDEA}', 'Five example lease questions', 'checklist', 'education');
-insert into design_template (id, name) values ('${STAT_CARD}', 'Example stat card'), ('${PHOTO}', 'Example photo backdrop');
+insert into idea (id, angle, hook, pillar, is_exploration) values
+	('${RENT_IDEA}', 'Example rents rose this year', 'number', 'local_market', true),
+	('${CHECKLIST_IDEA}', 'Five example lease questions', 'checklist', 'education', true);
+insert into design_template (id, name, format, is_approved) values
+	('${STAT_CARD}', 'Example stat card', 'photo', true), ('${PHOTO}', 'Example photo backdrop', 'photo', true);
 insert into post (id, social_account_id, platform, format, idea_id, design_template_id, scheduled_at, status, reason,
 	platform_post_id, published_at)
 values ${POST_ROWS.map(
@@ -339,7 +340,16 @@ values ('${post(8)}', 'photo', 1, '${PHOTO_FILE}', 'image/jpeg');
 insert into post (id, social_account_id, platform, format, scheduled_at) values
 	('${OPEN}', '${LINKEDIN}', 'linkedin', 'photo', now() + interval '2 hours'),
 	('${CLOSED}', '${LINKEDIN}', 'linkedin', 'photo', now() + interval '30 minutes');
-insert into post_text (post_id, version, body) values ('${OPEN}', 1, 'Five example lease questions');
+insert into post_text (post_id, version, body) values
+	('${OPEN}', 1, 'Five example lease questions'),
+	('${CLOSED}', 1, 'Five example agreement questions'),
+	('${post(8)}', 1, 'Five example purchase questions');
+insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, word_count)
+select post_id, version, kind, 'fixture', 1,
+	case when kind = 'ai_writing_detector' then 'not_scored_short' else 'passed' end,
+	case when kind = 'ai_writing_detector' then 5 end
+from post_text
+cross join unnest(array['writing_lint', 'compliance_firewall', 'ai_writing_detector', 'visual_layout', 'visual_critic']) kind;
 insert into measurement (post_id, platform, metric, taken_at, source, value, not_measured_reason)
 select p.id, p.platform, r.metric, p.published_at + make_interval(hours => r.hours), 'example_source', r.value,
 	case when r.value is null then 'Example: no number came back' end
@@ -2985,7 +2995,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	email: ["authored", "history"],
 	social_account: ["handle", "platform_account_id"],
 	idea: ["angle", "hook", "pillar"],
-	design_template: ["name"],
+	design_template: ["is_approved", "name"],
 	post: ["platform_post_id", "published_at", "reason", "status"],
 };
 // Columns the engine leaves to their default when it adds a row.
@@ -4906,6 +4916,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"change",
 				"platform_metric",
 				"platform_format",
+				"rotation_rule",
 				"practice_type",
 				"relationship_level",
 				"reply_draft_sent_capture",

@@ -118,6 +118,43 @@ const create = (post: Record<string, unknown>) =>
 		{ method: "POST", body: JSON.stringify(post) },
 		env(),
 	);
+const checks = (media: string[]) => [
+	{
+		check_kind: "writing_lint",
+		provider: "example",
+		attempt: 1,
+		result: "passed",
+	},
+	{
+		check_kind: "compliance_firewall",
+		provider: "example",
+		attempt: 1,
+		result: "passed",
+	},
+	{
+		check_kind: "ai_writing_detector",
+		provider: "example",
+		attempt: 1,
+		result: "not_scored_short",
+		word_count: 5,
+	},
+	...(media.length
+		? [
+				{
+					check_kind: "visual_layout",
+					provider: "example",
+					attempt: 1,
+					result: "passed",
+				},
+				{
+					check_kind: "visual_critic",
+					provider: "example",
+					attempt: 1,
+					result: "passed",
+				},
+			]
+		: []),
+];
 const photoPost = (n: number, media: string[], fields = {}) => ({
 	id: id(n),
 	social_account_id: LINKEDIN,
@@ -125,6 +162,7 @@ const photoPost = (n: number, media: string[], fields = {}) => ({
 	scheduled_at: "2026-12-29T15:00:00Z",
 	text: "Five example lease questions",
 	media,
+	quality_checks: checks(media),
 	...fields,
 });
 const read = (path: string) => intake.request(path, {}, env());
@@ -137,7 +175,7 @@ const documents = async () => {
 	const db = new pg.Client({ connectionString: target.href });
 	await db.connect();
 	const { rows } = await db.query(
-		"select id, name, r2_key, content_type from document order by name",
+		"select id, name, r2_key, content_type from document order by name, id",
 	);
 	await db.end();
 	return rows;
@@ -184,6 +222,10 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 		status: "scheduled",
 		reason: null,
 		platform_post_id: null,
+		approval_mode: "auto_window",
+		approval_reasons: [],
+		external_publisher: null,
+		idea_id: null,
 		published_at: null,
 		text: { version: 1, body: "Five example lease questions" },
 		media: [{ position: 1, document_id, content_type: "image/jpeg" }],
@@ -198,7 +240,8 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 		`select changed_by_job, changed_by_user_id, changed_for_user_id from post where id = $1
 		union select changed_by_job, changed_by_user_id, changed_for_user_id from post_text where post_id = $1
 		union select changed_by_job, changed_by_user_id, changed_for_user_id from post_media where post_id = $1
-		union select changed_by_job, changed_by_user_id, changed_for_user_id from document where id = $2`,
+		union select changed_by_job, changed_by_user_id, changed_for_user_id from document where id = $2
+		order by changed_by_job, changed_by_user_id, changed_for_user_id`,
 		[id(10), document_id],
 	);
 	assert.deepEqual(authors, [
@@ -308,8 +351,11 @@ test("a post whose format or files do not fit is refused, and nothing is kept", 
 		assert.deepEqual(await refusal(await create(post)), refused);
 		assert.equal((await read(`/posts/${id(n)}`)).status, 404);
 	}
-	assert.equal((await create(photoPost(40, [photo]))).status, 201);
-	assert.deepEqual(await refusal(await create(photoPost(40, [photo]))), [
+	const fittingPhoto = photoPost(40, [photo], {
+		scheduled_at: "2027-01-11T15:00:00Z",
+	});
+	assert.equal((await create(fittingPhoto)).status, 201);
+	assert.deepEqual(await refusal(await create(fittingPhoto)), [
 		409,
 		"post_exists",
 	]);
@@ -471,4 +517,176 @@ test("Friday intake publishes committed media and post changes once and skips a 
 	]);
 	assert.equal((await send(`/posts/${rejected.id}`)).status, 404);
 	assert.equal(batches.length, 2);
+});
+
+test("intake refuses stored identifiers and unknown nested fields", async (t) => {
+	const db = new pg.Client({ connectionString: target.href });
+	await db.connect();
+	t.after(() => db.end());
+	await db.query("set engine.job = 'intake'");
+	await db.query(
+		"insert into party (kind, name) values ('company', 'Example Dental')",
+	);
+	const post = {
+		...photoPost(70, []),
+		format: "text",
+		scheduled_at: "2027-02-02T15:00:00Z",
+	};
+	const identified = await create({ ...post, text: "Call Example Dental." });
+	assert.equal(identified.status, 422);
+	assert.deepEqual(await identified.json(), {
+		error: "identifier_found",
+		matches: [{ kind: "name" }],
+	});
+	assert.deepEqual(
+		await refusal(
+			await create({
+				...post,
+				quality_checks: [{ ...checks([])[0], misspelled: true }],
+			}),
+		),
+		[400, "invalid_post"],
+	);
+	assert.equal((await read(`/posts/${post.id}`)).status, 404);
+});
+
+test("drawn intake refusals roll back the post, idea, text and receipts", async (t) => {
+	const db = new pg.Client({ connectionString: target.href });
+	await db.connect();
+	t.after(() => db.end());
+	await db.query("set engine.job = 'intake'");
+	await db.query(`
+		insert into design_template (id, name, format, introduced_on, retired_on) values
+			('${id(71)}', 'Example retired', 'text', '2000-01-01', '2000-01-02'),
+			('${id(72)}', 'Example new', 'text', '2000-01-01', null);
+		insert into document (id, name, r2_key, content_type) values
+			('${id(73)}', 'Example clip', 'example/video.mp4', 'video/mp4'),
+			('${id(74)}', 'Example PNG', 'example/visual.png', 'image/png');
+	`);
+	const post = {
+		...photoPost(75, []),
+		format: "text",
+		scheduled_at: "2027-02-02T15:00:00Z",
+		idea: {
+			id: id(76),
+			angle: "Example angle",
+			hook: "Example hook",
+			pillar: "Education",
+			is_exploration: true,
+		},
+	};
+	for (const [changes, error] of [
+		[{ design_template_id: id(71) }, "template_retired"],
+		[{ design_template_id: id(72) }, "approval_reason_missing"],
+		[{ format: "video", media: [id(73)] }, "approval_reason_missing"],
+		[{ quality_checks: [] }, "checks_missing"],
+		[{ idea: { ...post.idea, is_exploration: false } }, "idea_lineage"],
+		[
+			{ social_account_id: INSTAGRAM, format: "photo", media: [id(74)] },
+			"media_type_does_not_fit_format",
+		],
+	] as const) {
+		assert.deepEqual(await refusal(await create({ ...post, ...changes })), [
+			422,
+			error,
+		]);
+		assert.equal((await read(`/posts/${post.id}`)).status, 404);
+		const { rows } = await db.query("select id from idea where id = $1", [
+			post.idea.id,
+		]);
+		assert.deepEqual(rows, []);
+	}
+	const approved = await create({
+		...post,
+		social_account_id: FACEBOOK,
+		external_publisher: "blotato",
+		approval_reasons: ["new_template"],
+		design_template_id: id(72),
+		idea: {
+			...post.idea,
+			scope: [{ practice_type: "dental" }],
+			sources: [{ spike_key: "example-spike" }],
+		},
+	});
+	assert.equal(approved.status, 201);
+	assert.partialDeepStrictEqual(await approved.json(), {
+		status: "drafted",
+		approval_mode: "explicit_required",
+		approval_reasons: ["new_template"],
+		external_publisher: "blotato",
+		idea_id: post.idea.id,
+	});
+	assert.deepEqual(
+		(
+			await db.query(
+				"select practice_type from idea_scope where idea_id = $1 order by practice_type",
+				[post.idea.id],
+			)
+		).rows,
+		[{ practice_type: "dental" }],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select spike_key from idea_source where idea_id = $1 order by spike_key",
+				[post.idea.id],
+			)
+		).rows,
+		[{ spike_key: "example-spike" }],
+	);
+});
+
+test("concurrent intakes can't both take the final format slot on an account", async () => {
+	const textPost = (n: number) => ({
+		...photoPost(n, []),
+		format: "text",
+		scheduled_at: "2027-02-15T15:00:00Z",
+	});
+	assert.equal((await create(textPost(80))).status, 201);
+	const candidates = [textPost(81), textPost(82)];
+	const results = await Promise.all(candidates.map(create));
+	assert.deepEqual(results.map((result) => result.status).sort(), [201, 422]);
+	const rejected = results.findIndex((result) => result.status === 422);
+	const result = results[rejected];
+	const body = candidates[rejected];
+	assert.ok(result && body);
+	assert.deepEqual(await result.json(), {
+		error: "rotation_conflict",
+		rules: [2],
+	});
+	const withoutNote = await create({
+		...body,
+		approval_reasons: ["rotation_override"],
+	});
+	assert.equal(withoutNote.status, 422);
+	assert.deepEqual(await withoutNote.json(), {
+		error: "rotation_conflict",
+		rules: [],
+	});
+	const overridden = await create({
+		...body,
+		approval_reasons: ["rotation_override"],
+		rotation_override_note: "Example exception",
+	});
+	assert.equal(overridden.status, 201);
+	assert.partialDeepStrictEqual(await overridden.json(), {
+		status: "drafted",
+		approval_mode: "explicit_required",
+	});
+});
+
+test("the external publisher can schedule through the review window on an account the Engine does not publish for", async () => {
+	const ready = await create({
+		...photoPost(90, []),
+		social_account_id: FACEBOOK,
+		format: "text",
+		external_publisher: "blotato",
+		scheduled_at: "2027-03-01T15:00:00Z",
+	});
+	assert.equal(ready.status, 201);
+	assert.partialDeepStrictEqual(await ready.json(), {
+		status: "scheduled",
+		approval_mode: "auto_window",
+		external_publisher: "blotato",
+	});
 });

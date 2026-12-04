@@ -2,14 +2,14 @@
 
 ## Columns
 
-| Name                | Type                     | Default | Nullable | Children                                                                              | Parents                           | Comment |
-| ------------------- | ------------------------ | ------- | -------- | ------------------------------------------------------------------------------------- | --------------------------------- | ------- |
-| changed_at          | timestamp with time zone |         | false    |                                                                                       |                                   |         |
-| changed_by_job      | text                     |         | true     |                                                                                       | [next.job](next.job.md)           |         |
-| changed_by_user_id  | uuid                     |         | true     |                                                                                       | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id | uuid                     |         | true     |                                                                                       | [next.app_user](next.app_user.md) |         |
-| label               | text                     |         | false    |                                                                                       |                                   |         |
-| slug                | text                     |         | false    | [next.knowledge_scope](next.knowledge_scope.md) [next.party_role](next.party_role.md) |                                   |         |
+| Name                | Type                     | Default | Nullable | Children                                                                                                                    | Parents                           | Comment |
+| ------------------- | ------------------------ | ------- | -------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------- | ------- |
+| changed_at          | timestamp with time zone |         | false    |                                                                                                                             |                                   |         |
+| changed_by_job      | text                     |         | true     |                                                                                                                             | [next.job](next.job.md)           |         |
+| changed_by_user_id  | uuid                     |         | true     |                                                                                                                             | [next.app_user](next.app_user.md) |         |
+| changed_for_user_id | uuid                     |         | true     |                                                                                                                             | [next.app_user](next.app_user.md) |         |
+| label               | text                     |         | false    |                                                                                                                             |                                   |         |
+| slug                | text                     |         | false    | [next.idea_scope](next.idea_scope.md) [next.knowledge_scope](next.knowledge_scope.md) [next.party_role](next.party_role.md) |                                   |         |
 
 ## Viewpoints
 
