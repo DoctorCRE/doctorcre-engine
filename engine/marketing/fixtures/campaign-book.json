@@ -1,0 +1,15 @@
+[
+	{
+		"name": "Clause callout",
+		"format": "photo",
+		"file": "clause-callout.html",
+		"introduced_on": "2026-11-01"
+	},
+	{
+		"name": "Editorial carousel",
+		"format": "document",
+		"file": "editorial-carousel.html",
+		"introduced_on": "2026-11-01",
+		"retired_on": "2027-11-01"
+	}
+]
