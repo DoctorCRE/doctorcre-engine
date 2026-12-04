@@ -9,7 +9,16 @@ test("SH-1 enrollment takes only the deal's client contacts and one mailbox per 
 	await setup();
 	t.after(cleanup);
 	const [owner, deal, contact, other, vendor, email, sharedOther, vendorEmail] =
-		Array.from({ length: 8 }, () => randomUUID());
+		[
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+			randomUUID(),
+		];
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';

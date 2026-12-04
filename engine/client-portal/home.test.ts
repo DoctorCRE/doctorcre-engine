@@ -7,11 +7,27 @@ import {
 	withdrawRelease,
 } from "../deals/client-portal/sharing.ts";
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import type { PortalViewer } from "./home.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
 
 const origin = "https://client.example.test";
+
+type Home = {
+	viewer: PortalViewer;
+	deal: { id: string; name: string };
+	next_step: {
+		what: string;
+		due_on: string | null;
+		owner: string | null;
+	} | null;
+	phase_label: string | null;
+	dates: { label: string; due_on: string }[];
+	updated_at: string | null;
+	unread: number;
+};
+const page = async (response: Response) => (await response.json()) as Home;
 
 test("CP4 deal home shows only what a partner shared, live or pinned", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
@@ -31,7 +47,18 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 		date,
 		pastDate,
 		document,
-	] = Array.from({ length: 10 }, () => randomUUID());
+	] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
 	await db.query(await readSchema("partner-auth.sql"));
 	await useFixturePartners(db);
 	await db.query(`
@@ -78,7 +105,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 	const home = async (deal = dealA) => {
 		const response = await check(`/deals/${deal}`);
 		assert.equal(response.status, 200);
-		return response.json();
+		return page(response);
 	};
 
 	await t.test(
@@ -91,10 +118,9 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			values ($1, 'client', $2, $3, now() + interval '1 day')`,
 				[await tokenDigest(token), contact, email],
 			);
-			const landing = await check("/");
-			assert.equal(landing.status, 303);
-			assert.equal(landing.headers.get("location"), `/deals/${dealA}`);
+			const landing = await page(await check("/"));
 			const body = await home();
+			assert.deepEqual(landing, body, "one deal lands on its home directly");
 			assert.deepEqual(
 				{ ...body, viewer: undefined },
 				{
@@ -128,8 +154,8 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			] as const)
 				assert.ok(await releaseItem(stamp, kind, subject));
 			const first = await home();
-			assert.equal(first.next_step.what, "Pick tour dates");
-			assert.equal(first.next_step.owner, "Example Broker");
+			assert.equal(first.next_step?.what, "Pick tour dates");
+			assert.equal(first.next_step?.owner, "Example Broker");
 			assert.equal(first.phase_label, "Touring");
 			assert.deepEqual(
 				first.dates.map(({ label }: { label: string }) => label),
@@ -141,7 +167,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			update next_step set what = 'Pick two tour dates' where id = '${step}'; commit;`,
 			);
 			const edited = await home();
-			assert.equal(edited.next_step.what, "Pick two tour dates");
+			assert.equal(edited.next_step?.what, "Pick two tour dates");
 			assert.equal(
 				edited.updated_at,
 				first.updated_at,
@@ -194,7 +220,7 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 			const landing = await check("/");
 			assert.equal(landing.status, 200);
 			assert.deepEqual(
-				(await landing.json()).viewer.deals.map(
+				(await page(landing)).viewer.deals.map(
 					({ name }: { name: string }) => name,
 				),
 				["New clinic", "Second clinic"],

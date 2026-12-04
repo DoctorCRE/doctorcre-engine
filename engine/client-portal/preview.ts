@@ -5,6 +5,7 @@ import {
 	cookieNames,
 	isCredential,
 	portalCookie,
+	portalNotFound,
 	randomToken,
 	readForm,
 	readSession,
@@ -19,7 +20,7 @@ const linkExpired = () =>
 /** PV-3. The router has already required the exact App Origin. */
 export async function exchangePreview({ request, env }: PortalContext) {
 	const grant = (await readForm(request))?.get("grant");
-	if (!isCredential(grant)) return linkExpired();
+	if (!isCredential(grant)) return portalNotFound();
 	const prior = await readSession(
 		request,
 		env.PORTAL_SESSION_SECRET,

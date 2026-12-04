@@ -60,20 +60,20 @@ async function destination(
 /** SH-6. The deal home, or the deal switcher when the contact has more than one deal. */
 export async function portalHome(ctx: PortalRouteContext) {
 	const viewer = await portalViewer(ctx);
-	const base = portalBase(ctx);
-	if (!ctx.deal) {
-		const next = ctx.url.searchParams.get("next");
-		const path = isUuid(next)
-			? await destination(ctx, viewer.deals, next)
-			: undefined;
-		const only = viewer.deals.length === 1 ? viewer.deals[0] : undefined;
-		if (path) return redirectPortal(`${base}${path}`);
-		if (only) return redirectPortal(`${base}/deals/${only.id}`);
-		return Response.json({ viewer });
+	const next = ctx.url.searchParams.get("next");
+	if (!ctx.deal && isUuid(next)) {
+		const path = await destination(ctx, viewer.deals, next);
+		if (path) return redirectPortal(`${portalBase(ctx)}${path}`);
 	}
-	const deal = viewer.deals.find(({ id }) => id === ctx.deal);
-	if (!deal) return portalNotFound();
-	return Response.json({ viewer, deal, ...(await dealHome(ctx, deal.id)) });
+	// A contact with one deal lands on it directly.
+	const deal = ctx.deal
+		? viewer.deals.find(({ id }) => id === ctx.deal)
+		: viewer.deals.length === 1
+			? viewer.deals[0]
+			: undefined;
+	if (deal)
+		return Response.json({ viewer, deal, ...(await dealHome(ctx, deal.id)) });
+	return ctx.deal ? portalNotFound() : Response.json({ viewer });
 }
 
 async function dealHome({ db }: PortalRouteContext, deal: string) {

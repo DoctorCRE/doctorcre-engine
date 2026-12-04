@@ -6,12 +6,26 @@ import {
 	sendPartnerMessage,
 } from "../deals/client-portal/messages.ts";
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
-import { sendMessageNotices, sendPortalInvite } from "./notices.ts";
+import type { PortalViewer } from "./home.ts";
+import {
+	type NoticeBindings,
+	sendMessageNotices,
+	sendPortalInvite,
+} from "./notices.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
 
 const origin = "https://client.example.test";
 const appOrigin = "https://app.example.test";
+
+type Thread = {
+	viewer: PortalViewer;
+	unread: number;
+	last_seen_at: string | null;
+	messages: { id: string; author: string; author_kind: string; body: string }[];
+	composer: { csrf: string; idempotency_key: string } | null;
+};
+const read = async (response: Response) => (await response.json()) as Thread;
 const vapid = createECDH("prime256v1");
 const publicKey = vapid.generateKeys().toString("base64url");
 const privateKey = Buffer.alloc(32);
@@ -24,8 +38,16 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	const portalLogin = new URL(connectionString);
 	portalLogin.username = "engine_client_portal";
 	portalLogin.password = "";
-	const [owner, deal, contactA, contactB, emailA, emailB, ownerEmail, note] =
-		Array.from({ length: 8 }, () => randomUUID());
+	const [owner, deal, contactA, contactB, emailA, emailB, ownerEmail, note] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(await readSchema("add-partner-push-devices.sql"));
 	await useFixturePartners(db);
@@ -58,7 +80,10 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	}[] = [];
 	const sent: EmailMessageBuilder[] = [];
 	const work: Promise<void>[] = [];
-	const env = {
+	const env: PortalBindings & NoticeBindings = {
+		PORTAL_TURNSTILE_SITE_KEY: "fixture-widget",
+		PORTAL_TURNSTILE_SECRET: "fixture-siteverify",
+		PORTAL_SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
 		CLIENT_PORTAL_ORIGIN: origin,
 		CLIENT_PORTAL_DATABASE: { connectionString: portalLogin.href },
 		PORTAL_SESSION_SECRET: randomToken(32),
@@ -76,7 +101,8 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			}),
 		},
 		PORTAL_MAIL: {
-			async send(message: EmailMessageBuilder) {
+			async send(message) {
+				assert.ok("subject" in message);
 				sent.push(message);
 				return { messageId: randomUUID() };
 			},
@@ -101,7 +127,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 				...init,
 				headers: { cookie: `${cookieNames.client}=${token}`, ...init.headers },
 			}),
-			env as unknown as PortalBindings,
+			env,
 			(task) => {
 				work.push(task);
 			},
@@ -109,7 +135,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	const thread = async (token: string) => {
 		const response = await check(`/deals/${deal}/messages`, token);
 		assert.equal(response.status, 200);
-		return response.json();
+		return read(response);
 	};
 	const send = (token: string, csrf: string, body: string, key: string) =>
 		check(`/deals/${deal}/messages`, token, {
@@ -131,6 +157,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 		async () => {
 			const opened = await thread(tokens.a);
 			assert.deepEqual(opened.messages, []);
+			assert.ok(opened.composer);
 			const { csrf, idempotency_key: key } = opened.composer;
 			const text = "Example question\nabout zebra orchids";
 			for (let attempt = 0; attempt < 2; attempt++) {
@@ -179,7 +206,9 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	);
 
 	await t.test("a refused send announces nothing", async () => {
-		const { csrf } = (await thread(tokens.a)).composer;
+		const { composer } = await thread(tokens.a);
+		assert.ok(composer);
+		const { csrf } = composer;
 		assert.equal((await send(tokens.a, csrf, "   ", randomUUID())).status, 400);
 		assert.equal(
 			(await send(tokens.a, csrf, "Example", "not-a-key")).status,
@@ -217,7 +246,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 			const again = await thread(tokens.b);
 			assert.ok(again.last_seen_at);
 			const unread = await check(`/deals/${deal}`, tokens.b);
-			assert.equal((await unread.json()).unread, 0);
+			assert.equal((await read(unread)).unread, 0);
 		},
 	);
 
@@ -280,7 +309,7 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 				`select count(*)::int as count from change where new_value::text like '%Example reply%'`,
 			);
 			assert.equal(leaked.rows[0].count, 0);
-			const unread = await (await check(`/deals/${deal}`, tokens.b)).json();
+			const unread = await read(await check(`/deals/${deal}`, tokens.b));
 			assert.equal(unread.unread, 1);
 			const landing = await check(`/m/${id}`, tokens.b);
 			assert.equal(landing.status, 303);

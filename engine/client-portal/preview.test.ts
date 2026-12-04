@@ -8,6 +8,7 @@ import {
 } from "../deals/client-portal/access.ts";
 import type { PartnerSession } from "../partner-auth.ts";
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import type { PortalViewer } from "./home.ts";
 import { endPreviews } from "./preview.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
@@ -16,6 +17,9 @@ const origin = "https://client.example.test";
 const appOrigin = "https://app.example.test";
 const partnerSessionRef = "fixture-preview-partner-session";
 
+type Page = { viewer: PortalViewer; composer?: unknown; message?: string };
+const read = async (response: Response) => (await response.json()) as Page;
+
 test("CP3 broker preview is one click, read only and ends with the partner session", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
@@ -23,8 +27,15 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 	const portalLogin = new URL(connectionString);
 	portalLogin.username = "engine_client_portal";
 	portalLogin.password = "";
-	const [owner, deal, contactA, contactB, outsider, emailA, emailB] =
-		Array.from({ length: 7 }, () => randomUUID());
+	const [owner, deal, contactA, contactB, outsider, emailA, emailB] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
 	await db.query(await readSchema("partner-auth.sql"));
 	await useFixturePartners(db);
 	await db.query(`
@@ -103,7 +114,7 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 		const response = await grant();
 		assert.equal(response.status, 200);
 		assert.equal(response.headers.get("cache-control"), "private, no-store");
-		const body = await response.json();
+		const body = (await response.json()) as Record<string, unknown>;
 		assert.deepEqual(Object.keys(body).sort(), ["exchange", "grant"]);
 		assert.equal(body.exchange, `${origin}/preview/exchange`);
 		return String(body.grant);
@@ -142,7 +153,7 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 				headers: { cookie: preview },
 			});
 			assert.equal(page.status, 200);
-			const { viewer } = await page.json();
+			const { viewer } = await read(page);
 			assert.equal(viewer.name, "Example Contact A");
 			assert.equal(viewer.preview, true);
 			assert.equal(viewer.app_origin, appOrigin);
@@ -165,7 +176,7 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 			[await tokenDigest(late)],
 		);
 		assert.equal((await exchange(late)).status, 410);
-		assert.equal((await exchange("not-a-grant")).status, 410);
+		assert.equal((await exchange("not-a-grant")).status, 404);
 	});
 
 	await t.test("V-PV-03 the exchange needs the exact App Origin", async () => {
@@ -204,7 +215,7 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 			const page = await check(`/preview/deals/${deal}/messages`, {
 				headers: { cookie: preview },
 			});
-			assert.equal((await page.json()).composer, null);
+			assert.equal((await read(page)).composer, null);
 			const write = await check(`/preview/deals/${deal}/messages`, {
 				method: "POST",
 				headers: { cookie: preview, origin, "sec-fetch-site": "same-origin" },
@@ -252,12 +263,12 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 				[await tokenDigest(token), contactB, emailB],
 			);
 			const cookie = `${cookieNames.client}=${token}; ${preview}`;
-			const client = await (
-				await check(`/deals/${deal}`, { headers: { cookie } })
-			).json();
-			const viewed = await (
-				await check(`/preview/deals/${deal}`, { headers: { cookie } })
-			).json();
+			const client = await read(
+				await check(`/deals/${deal}`, { headers: { cookie } }),
+			);
+			const viewed = await read(
+				await check(`/preview/deals/${deal}`, { headers: { cookie } }),
+			);
 			assert.equal(client.viewer.name, "Example Contact B");
 			assert.equal(client.viewer.preview, false);
 			assert.equal(viewed.viewer.name, "Example Contact A");
@@ -272,7 +283,7 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 				headers: { cookie: preview },
 			});
 			assert.equal(response.status, 404);
-			assert.equal((await response.json()).message, "This preview ended");
+			assert.equal((await read(response)).message, "This preview ended");
 			const live = await db.query(
 				`select count(*)::int as count from portal_session where kind = 'preview' and revoked_at is null`,
 			);
