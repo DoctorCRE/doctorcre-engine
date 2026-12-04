@@ -40,6 +40,7 @@ const clientCopyPath = (deal) => `/api/engine/deals/${encodeURIComponent(deal)}/
 const clientCopyFile = (deal, snapshot) => `${clientCopyPath(deal)}/${encodeURIComponent(snapshot)}`;
 
 export { dealTypeLabel } from './client.js';
+export { createCurrentRead } from './current-read.mjs';
 export { authorLabel, fetchRead };
 
 /**

@@ -46,3 +46,10 @@ export type ReviewData = {
 export declare function createWeeklyReviewClient(week: string): ReviewData;
 export declare function authorLabel(slug: string | null | undefined): string;
 export declare function fetchRead(path: string, init?: RequestInit): Promise<Response>;
+export type CurrentRead = {
+  run<T, R>(
+    operation: (leg: { signal: AbortSignal; read<V>(promise: Promise<V>): Promise<V> }) => Promise<T>,
+    handlers: { success: (value: T) => R; failure: (error: unknown) => R },
+  ): Promise<R | undefined>;
+};
+export declare function createCurrentRead(): CurrentRead;

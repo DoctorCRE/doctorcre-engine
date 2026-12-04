@@ -148,11 +148,23 @@ async function readPosts(
 					.select((eb) =>
 						jsonArrayFrom(
 							eb
-								.selectFrom("idea_source")
-								.select(["item_id", "spike_key"])
-								.whereRef("idea_id", "=", "i.id")
-								.orderBy("item_id")
-								.orderBy("spike_key"),
+								.selectFrom("idea_source as s")
+								.leftJoinLateral(
+									(eb) =>
+										eb
+											.selectFrom("knowledge_revision as r")
+											.select("r.title")
+											.whereRef("r.item_id", "=", "s.item_id")
+											.where("r.status", "in", ["approved", "retired"])
+											.orderBy("r.version", "desc")
+											.limit(1)
+											.as("latest_revision"),
+									(join) => join.onTrue(),
+								)
+								.select(["s.item_id", "s.spike_key", "latest_revision.title"])
+								.whereRef("s.idea_id", "=", "i.id")
+								.orderBy("s.item_id")
+								.orderBy("s.spike_key"),
 						).as("sources"),
 					)
 					.whereRef("i.id", "=", "p.idea_id"),

@@ -177,6 +177,36 @@ before(async () => {
 			('${id(30)}', 'linkedin', 'views', '2025-03-10 05:00:00+00', 'linkedin_chrome', 110),
 			('${id(30)}', 'linkedin', 'views', '2025-03-10 06:00:00+00', 'linkedin_chrome', 200),
 			('${id(31)}', 'linkedin', 'views', '2025-03-09 11:00:00+00', 'linkedin_chrome', 100);
+
+		set local engine.job = '';
+		set local engine.user_id = '${id(2)}';
+		insert into knowledge_item (id, kind, private_to_user_id) values
+			('${id(41)}', 'playbook', null), ('${id(42)}', 'playbook', '${id(2)}');
+		insert into knowledge_revision (item_id, title, notes) values
+			('${id(41)}', 'Example original title', 'Example guidance'),
+			('${id(42)}', 'Example private title', 'Example private guidance');
+		insert into knowledge_revision_topic (item_id, version, topic) values
+			('${id(41)}', 1, 'marketing_playbook'), ('${id(42)}', 1, 'marketing_playbook');
+		insert into knowledge_source (item_id, version, locator) values
+			('${id(41)}', 1, 'Example source'), ('${id(42)}', 1, 'Example private source');
+		select decide_knowledge_revision('${id(41)}', 1, 'draft', 'proposed');
+		select decide_knowledge_revision('${id(42)}', 1, 'draft', 'proposed');
+		select decide_knowledge_revision('${id(41)}', 1, 'proposed', 'approved', '2025-01-01', '2025-01-01');
+		select decide_knowledge_revision('${id(42)}', 1, 'proposed', 'approved', '2025-01-01', '2025-01-01');
+		insert into knowledge_revision (item_id, title, notes) values
+			('${id(41)}', 'Example retired title', 'Example retired guidance'),
+			('${id(42)}', 'Example proposed title', 'Example proposed guidance');
+		insert into knowledge_revision_topic (item_id, version, topic) values
+			('${id(41)}', 2, 'marketing_playbook');
+		insert into knowledge_source (item_id, version, locator) values
+			('${id(41)}', 2, 'Example retirement source');
+		select decide_knowledge_revision('${id(41)}', 2, 'draft', 'proposed');
+		select decide_knowledge_revision('${id(41)}', 2, 'proposed', 'retired', '2025-02-01', '2025-02-01');
+		select decide_knowledge_revision('${id(42)}', 2, 'draft', 'proposed');
+		insert into knowledge_revision (item_id, title, notes) values
+			('${id(41)}', 'Example draft title', 'Example draft guidance');
+		insert into idea_source (idea_id, item_id) values
+			('${id(10)}', '${id(42)}'), ('${id(10)}', '${id(41)}');
 		commit;
 	`);
 });
@@ -187,13 +217,20 @@ test("the queue requires partner access and a Monday calendar date", async () =>
 		(await app.request(`${path}?week=${week}`, {}, bindings)).status,
 		401,
 	);
+	const unreadableBindings = new Proxy(bindings, {
+		get(_target, binding) {
+			assert.fail(`Read ${String(binding)} before rejecting an invalid week`);
+		},
+	});
+	const request = partner("partner_a", unreadableBindings);
 	for (const suffix of [
 		"",
 		"?week=2025-03-04",
 		"?week=2025-02-30",
 		"?week=0000-01-03",
+		"?week=2026-12-01",
 	]) {
-		const response = await partner("partner_a")(`${path}${suffix}`);
+		const response = await request(`${path}${suffix}`);
 		assert.equal(response.status, 400);
 		assert.deepEqual(await response.json(), { error: "invalid_week" });
 	}
@@ -294,6 +331,21 @@ test("the queue uses Central midnights across a clock change and reports each pa
 
 test("a queue entry expands the latest text, checks, media, template and idea", async () => {
 	const { posts } = await queue();
+	const idea = {
+		id: id(10),
+		angle: "Example Metro angle",
+		hook: "Harbor City hook",
+		pillar: "Example pillar",
+		is_exploration: false,
+		builds_on_idea_id: id(9),
+		what_changed: "Example revision",
+		sources: [
+			{ item_id: id(41), spike_key: null, title: "Example retired title" },
+			{ item_id: id(42), spike_key: null, title: null },
+			{ item_id: null, spike_key: "example-a", title: null },
+			{ item_id: null, spike_key: "example-z", title: null },
+		],
+	};
 	assert.deepEqual(posts[0], {
 		id: id(20),
 		social_account_id: id(5),
@@ -331,19 +383,7 @@ test("a queue entry expands the latest text, checks, media, template and idea", 
 			format: "photo_set",
 			is_approved: false,
 		},
-		idea: {
-			id: id(10),
-			angle: "Example Metro angle",
-			hook: "Harbor City hook",
-			pillar: "Example pillar",
-			is_exploration: false,
-			builds_on_idea_id: id(9),
-			what_changed: "Example revision",
-			sources: [
-				{ item_id: null, spike_key: "example-a" },
-				{ item_id: null, spike_key: "example-z" },
-			],
-		},
+		idea,
 		quality_checks: [
 			{
 				check_kind: "ai_writing_detector",
@@ -366,6 +406,14 @@ test("a queue entry expands the latest text, checks, media, template and idea", 
 				findings: ["Example finding"],
 			},
 		],
+	});
+	assert.deepEqual((await queue("partner_b")).posts[0]?.idea, {
+		...idea,
+		sources: idea.sources.map((source) =>
+			source.item_id === id(42)
+				? { ...source, title: "Example private title" }
+				: source,
+		),
 	});
 	assert.partialDeepStrictEqual(posts[1], {
 		text: { version: 2, body: "Example edit" },
