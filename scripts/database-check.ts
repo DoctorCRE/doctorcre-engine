@@ -5,6 +5,7 @@ import { mkdtempDisposable, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { exportPKCS8, generateKeyPair } from "jose";
+import { z } from "zod";
 import {
 	loadNextSection,
 	NoDatabase,
@@ -56,6 +57,24 @@ function npmRun(script: string, env: NodeJS.ProcessEnv) {
 	return run("npm", ["run", script], env);
 }
 
+const mode = process.argv[2];
+const ci = mode === "--ci" || mode === "--ci-types";
+const checkTypes = mode !== "--ci";
+const allTests = globSync("engine/**/*.test.ts").sort();
+const selectedTests = ci
+	? z
+			.array(z.enum(allTests))
+			.parse(JSON.parse(process.env.TEST_FILES ?? "null"))
+	: allTests.filter((file) => {
+			const migration = file.startsWith("engine/copy-");
+			const comparison = file.startsWith("engine/compare/");
+			if (mode === "--migration") return migration;
+			if (mode === "--compare") return comparison;
+			return mode === "--all" || !(migration || comparison);
+		});
+
+if (!checkTypes && selectedTests.length === 0) process.exit(0);
+
 await withCheckDatabases(() =>
 	// Nothing connects to the outer snapshot, so it can serve as the template.
 	withSnapshot((_, snapshot) =>
@@ -67,10 +86,18 @@ await withCheckDatabases(() =>
 				TEST_SNAPSHOT: snapshot,
 			};
 			await withSnapshot(async (nextUrl, copySnapshot) => {
-				await Promise.all([npmRun("types:db", env), loadNextSection(nextUrl)]);
-				await npmRun("types:next", { ...env, DATABASE_URL: nextUrl });
-				// Each TypeScript checker keeps its own type state.
-				await run("npm", ["run", "types", "--", "--checkers", "1"], env);
+				if (checkTypes) {
+					await Promise.all([
+						npmRun("types:db", env),
+						loadNextSection(nextUrl),
+					]);
+					await npmRun("types:next", { ...env, DATABASE_URL: nextUrl });
+					// Each TypeScript checker keeps its own type state.
+					await run("npm", ["run", "types", "--", "--checkers", "1"], env);
+				} else {
+					await loadNextSection(nextUrl);
+				}
+				if (selectedTests.length === 0) return;
 				// Small runners can run more files while their tests wait for PostgreSQL.
 				const cpus = availableParallelism();
 				const concurrency = Math.max(cpus - 1, Math.min(2 * cpus, 8));
@@ -84,27 +111,14 @@ await withCheckDatabases(() =>
 				await writeFile(accessKey, await exportPKCS8(privateKey), {
 					mode: 0o600,
 				});
-				const mode = process.argv[2];
-				const allTests = globSync("engine/**/*.test.ts").sort();
-				const selectedTests =
-					mode === "--migration"
-						? allTests.filter((file) => file.startsWith("engine/copy-"))
-						: mode === "--compare"
-							? allTests.filter((file) => file.startsWith("engine/compare/"))
-							: mode === "--all"
-								? allTests
-								: allTests.filter(
-										(file) =>
-											!file.startsWith("engine/copy-") &&
-											!file.startsWith("engine/compare/"),
-									);
 				await run(
 					process.execPath,
 					["--test", `--test-concurrency=${concurrency}`, ...selectedTests],
 					{
 						...env,
 						NODE_COMPILE_CACHE:
-							process.env.NODE_COMPILE_CACHE ?? resolve("out/node-compile-cache"),
+							process.env.NODE_COMPILE_CACHE ??
+							resolve("out/node-compile-cache"),
 						TEST_ACCESS_KEY_FILE: accessKey,
 						TEST_CONNECTION_POOL: "1",
 						TEST_COPY_SNAPSHOT: copySnapshot,

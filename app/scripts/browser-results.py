@@ -1,6 +1,7 @@
 """Require each shard's critical scenarios in native Node JUnit output."""
 import argparse
 from collections import Counter
+import json
 from pathlib import Path
 import re
 from urllib.parse import unquote
@@ -32,14 +33,13 @@ def add_failure_locations(path, repository):
     tree.write(path, encoding='utf-8', xml_declaration=True)
 
 
-def verify(path, files, shard):
+def verify(path, files):
+    if not files:
+        return
     root = ET.parse(path).getroot()
     if root.tag != 'testsuites' or not list(root.iter('testcase')):
         raise ValueError('missing native test cases')
-    required_files = {s.split('::')[0] for s in CRITICAL}
-    if not required_files.issubset(files):
-        raise ValueError('critical test file missing from inventory')
-    owned = set(files[shard - 1::4])
+    owned = set(files)
     required = {s for s in CRITICAL if s.split('::')[0] in owned}
     cases = []
 
@@ -67,12 +67,15 @@ def verify(path, files, shard):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('input', type=Path)
-    parser.add_argument('--shard', type=int, choices=range(1, 5), required=True)
+    parser.add_argument('--files', type=json.loads, required=True)
     args = parser.parse_args()
     try:
-        add_failure_locations(args.input, Path.cwd())
-        files = [*Path('test').glob('*.test.mjs'), *Path('test').glob('*.browser.ts')]
-        verify(args.input, sorted(str(p) for p in files if not p.name.endswith('-check.test.mjs')), args.shard)
+        required_files = {Path(s.split('::')[0]) for s in CRITICAL}
+        if any(not file.is_file() for file in required_files):
+            raise ValueError('critical test file missing from inventory')
+        if args.files:
+            add_failure_locations(args.input, Path.cwd())
+        verify(args.input, args.files)
     except (OSError, ValueError, ET.ParseError) as error:
         print(error, file=sys.stderr)
         sys.exit(1)
