@@ -10,7 +10,7 @@ import { basename, join } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { z } from "zod";
 import { backends } from "../../scripts/doc-link-backends.ts";
-import { intakeClient } from "./intake.ts";
+import { centralDate, type Intake, intakeClient } from "./intake.ts";
 import { chromeBrowser, collectLinkedIn } from "./linkedin.ts";
 import {
 	assessment,
@@ -28,28 +28,36 @@ import {
 } from "./weekly.ts";
 
 const command = z.tuple([z.string().min(1)]).rest(z.string());
-const planShape = z.strictObject({
+const knowledge = z.array(
+	z.strictObject({
+		item_id: z.uuid(),
+		title: z.string(),
+		version: z.int().positive(),
+		notes: z.string().nullable(),
+		status: z.literal("approved"),
+		owner: z.string().optional(),
+		topic: z.enum([
+			"marketing_voice",
+			"marketing_playbook",
+			"marketing_claims",
+			"marketing_visuals",
+			"marketing_learning",
+		]),
+		voice: voiceRule.optional(),
+	}),
+);
+const partnerPlan = z.strictObject({
 	owner: z.string().min(1),
-	week: z.iso.date(),
 	slots: z.array(slot),
-	knowledge: z.array(
-		z.strictObject({
-			item_id: z.uuid(),
-			title: z.string(),
-			version: z.int().positive(),
-			notes: z.string().nullable(),
-			status: z.literal("approved"),
-			owner: z.string().optional(),
-			topic: z.enum([
-				"marketing_voice",
-				"marketing_playbook",
-				"marketing_claims",
-				"marketing_visuals",
-				"marketing_learning",
-			]),
-			voice: voiceRule.optional(),
-		}),
-	),
+	knowledge,
+});
+const runtimeSettings = z.strictObject({
+	week: z.union([
+		z.literal("auto"),
+		z.iso
+			.date()
+			.refine((date) => new Date(date).getUTCDay() === 1, "Expected a Monday"),
+	]),
 	python: z.string().min(1),
 	model_directory: z.string().min(1),
 	detector_threshold: score.default(0.5),
@@ -62,6 +70,13 @@ const planShape = z.strictObject({
 	external_signals: command,
 	visual_critic: command,
 });
+const planShape = z.union([
+	runtimeSettings.extend(partnerPlan.shape),
+	runtimeSettings.extend({
+		knowledge: knowledge.default([]),
+		partners: z.array(partnerPlan).min(1),
+	}),
+]);
 
 async function invoke(
 	[binary, ...args]: z.infer<typeof command>,
@@ -112,7 +127,8 @@ function script(file: string) {
 }
 
 function adapters(
-	plan: z.infer<typeof planShape>,
+	plan: z.infer<typeof runtimeSettings>,
+	slots: z.infer<typeof partnerPlan>["slots"],
 ): Parameters<typeof weeklyContent>[2] {
 	const render = [plan.python, script("render.py")] satisfies z.infer<
 		typeof command
@@ -125,7 +141,7 @@ function adapters(
 			const template = ["photo", "photo_set", "document"].includes(
 				input.slot.format,
 			)
-				? plan.slots.find(({ id }) => id === input.slot.id)?.template
+				? slots.find(({ id }) => id === input.slot.id)?.template
 				: undefined;
 			let copyFields = template && templateSlots.get(template.file);
 			if (template && !copyFields) {
@@ -271,38 +287,77 @@ function adapters(
 	};
 }
 
-if (import.meta.main) {
-	const [, , job, planFile] = process.argv;
-	const intake = intakeClient(process.env);
-	if (job === "linkedin") {
-		const chrome = chromeBrowser();
-		try {
-			await collectLinkedIn(intake, chrome);
-		} finally {
-			await chrome.close();
-		}
-	} else if (job === "weekly" && planFile) {
-		const config = planShape.parse(
-			JSON.parse(await readFile(planFile, "utf8")),
+export async function runWeeklyPlan(
+	intake: Intake,
+	input: unknown,
+	now = new Date(),
+	makeAdapters = adapters,
+) {
+	const config = planShape.parse(input);
+	let week = config.week;
+	if (week === "auto") {
+		const today = new Date(centralDate.format(now));
+		today.setUTCDate(today.getUTCDate() + ((8 - today.getUTCDay()) % 7));
+		week = today.toISOString().slice(0, 10);
+	}
+	const run = async (
+		partner: z.infer<typeof partnerPlan>,
+		shared: z.infer<typeof knowledge> = [],
+	) => {
+		const entries = [...shared, ...partner.knowledge].filter(
+			({ owner }) => !owner || owner === partner.owner,
 		);
-		const knowledge = config.knowledge.filter(
-			({ owner }) => !owner || owner === config.owner,
-		);
-		await weeklyContent(
+		return weeklyContent(
 			intake,
 			{
-				owner: config.owner,
-				week: config.week,
-				slots: config.slots,
-				knowledge,
-				voice: knowledge.flatMap(({ topic, voice }) =>
+				owner: partner.owner,
+				week,
+				slots: partner.slots,
+				knowledge: entries,
+				voice: entries.flatMap(({ topic, voice }) =>
 					topic === "marketing_voice" && voice ? [voice] : [],
 				),
 				threshold: config.detector_threshold,
 			},
-			adapters(config),
+			makeAdapters(config, partner.slots),
+			now,
 		);
+	};
+	if (!("partners" in config)) {
+		await run(config);
+		return;
+	}
+	const results = await Promise.allSettled(
+		config.partners.map((partner) => run(partner, config.knowledge)),
+	);
+	const failures = results.flatMap((result, index) =>
+		result.status === "rejected"
+			? [new Error(config.partners[index]?.owner, { cause: result.reason })]
+			: [],
+	);
+	if (failures.length) {
+		throw new AggregateError(
+			failures,
+			`Weekly marketing failed for ${failures.map(({ message }) => message).join(", ")}`,
+		);
+	}
+}
+
+if (import.meta.main) {
+	const [, , job, argument] = process.argv;
+	const intake = intakeClient(process.env);
+	if (job === "linkedin") {
+		const chrome = chromeBrowser();
+		try {
+			await collectLinkedIn(intake, chrome, undefined, argument);
+		} finally {
+			await chrome.close();
+		}
+	} else if (job === "weekly" && argument) {
+		await runWeeklyPlan(intake, JSON.parse(await readFile(argument, "utf8")));
 	} else {
-		throw new Error("Use runtime.ts linkedin or runtime.ts weekly <plan.json>");
+		throw new Error(
+			"Use runtime.ts linkedin [owner_slug] or runtime.ts weekly <plan.json>",
+		);
 	}
 }

@@ -261,6 +261,7 @@ flowchart LR
 | [merged_party](next.merged_party.md) (`changed_for_user_id`)               | [app_user](next.app_user.md) (`id`)                    |
 | [merged_party](next.merged_party.md) (`changed_by_job`)                    | [job](next.job.md) (`slug`)                            |
 | [merged_party](next.merged_party.md) (`survivor_id`)                       | [party](next.party.md) (`id`)                          |
+| [metric_sync](next.metric_sync.md) (`owner_party_id`)                      | [party](next.party.md) (`id`)                          |
 | [national_account](next.national_account.md) (`party_id`, `kind`)          | [party](next.party.md) (`id`, `kind`)                  |
 | [next_step](next.next_step.md) (`call_contact_party_id`)                   | [party](next.party.md) (`id`)                          |
 | [next_step](next.next_step.md) (`owner_party_id`)                          | [party](next.party.md) (`id`)                          |
@@ -315,7 +316,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (10) · [Client websites](viewpoint-website.md) (1) · [Clients](viewpoint-clients.md) (2) · [Commissions](viewpoint-commissions.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (2) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (1) · [Leads](viewpoint-leads.md) (5) · [Leases](viewpoint-leases.md) (1) · [Marketing review](viewpoint-marketing-review.md) (1) · [Offers](viewpoint-offers.md) (3) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (6) · [Social accounts](viewpoint-social-accounts.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
+[Activity](viewpoint-activity.md) (5) · [Changes and preferences](viewpoint-changes-preferences.md) (1) · [Client portal](viewpoint-client-portal.md) (10) · [Client websites](viewpoint-website.md) (1) · [Clients](viewpoint-clients.md) (2) · [Commissions](viewpoint-commissions.md) (1) · [Deals](viewpoint-deals.md) (3) · [Doc](viewpoint-doc.md) (2) · [Documents](viewpoint-documents.md) (2) · [Email](viewpoint-email.md) (1) · [Home and calendar](viewpoint-home-calendar.md) (2) · [Imported deals](viewpoint-imported-deals.md) (1) · [Leads](viewpoint-leads.md) (5) · [Leases](viewpoint-leases.md) (1) · [Marketing review](viewpoint-marketing-review.md) (2) · [Offers](viewpoint-offers.md) (3) · [Property](viewpoint-property.md) (1) · [Relationships](viewpoint-relationships.md) (6) · [Social accounts](viewpoint-social-accounts.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (22) · [Vendors and territories](viewpoint-vendors-territories.md) (2)
 
 ## Tables
 

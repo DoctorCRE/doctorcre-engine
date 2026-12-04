@@ -22,6 +22,7 @@ const runDate = new Intl.DateTimeFormat("en-CA", {
 const instant = z.string().refine(isInstant);
 const reason = z.string().regex(/\S/);
 const submission = z.strictObject({
+	owner: z.string().optional(),
 	run_on: z.string().refine(isCalendarDate),
 	started_at: instant,
 	finished_at: instant,
@@ -45,7 +46,22 @@ const submission = z.strictObject({
 	),
 });
 
-async function readDue(db: Transaction<DB>, runOn: string) {
+async function partnerOwner(db: Transaction<DB>, slug: string | undefined) {
+	if (slug === undefined) return null;
+	const owner = await db
+		.selectFrom("app_user")
+		.select("id")
+		.where("slug", "=", slug)
+		.where("is_account_partner", "=", true)
+		.executeTakeFirst();
+	return owner?.id;
+}
+
+async function readDue(
+	db: Transaction<DB>,
+	runOn: string,
+	ownerId: string | null,
+) {
 	const { rows } = await sql<{
 		post_id: string;
 		platform_post_id: string;
@@ -58,6 +74,7 @@ async function readDue(db: Transaction<DB>, runOn: string) {
 		select p.id as post_id, p.platform_post_id,
 			to_jsonb(p.published_at) #>> '{}' as published_at, checkpoint.name as checkpoint
 		from post p
+		join social_account a on a.id = p.social_account_id
 		cross join clock
 		cross join lateral (
 			select name, p.published_at + age as starts_at
@@ -68,6 +85,7 @@ async function readDue(db: Transaction<DB>, runOn: string) {
 			limit 1
 		) checkpoint
 		where p.platform = 'linkedin' and p.status = 'published'
+			and (${ownerId}::uuid is null or a.owner_party_id = ${ownerId}::uuid)
 			and p.published_at >= clock.at - interval '672 hours'
 			and not exists (
 				select from measurement m
@@ -79,16 +97,48 @@ async function readDue(db: Transaction<DB>, runOn: string) {
 	return rows;
 }
 
-class ReadingRefusal extends Error {}
+class ReadingRefusal extends Error {
+	readonly status: 400 | 422;
+
+	constructor(message: string, status: 400 | 422 = 422) {
+		super(message);
+		this.status = status;
+	}
+}
 
 async function saveRun(db: Transaction<DB>, run: z.infer<typeof submission>) {
 	await sql`set local engine.job = 'intake'`.execute(db);
-	const { readings, ...entry } = run;
+	const { owner, readings, ...entry } = run;
+	const ownerId = await partnerOwner(db, owner);
+	if (ownerId === undefined) throw new ReadingRefusal("unknown_owner", 400);
+
+	const postIds = [...new Set(readings.map(({ post_id }) => post_id))];
+	const posts = postIds.length
+		? await db
+				.selectFrom("post as p")
+				.innerJoin("social_account as a", "a.id", "p.social_account_id")
+				.select([
+					"p.id",
+					"p.platform",
+					"p.status",
+					"a.owner_party_id",
+					asText(sql.ref("p.published_at")).as("published_at"),
+				])
+				.where("p.id", "in", postIds)
+				.execute()
+		: [];
+	if (
+		ownerId !== null &&
+		(posts.length !== postIds.length ||
+			posts.some((post) => post.owner_party_id !== ownerId))
+	)
+		throw new ReadingRefusal("wrong_owner");
 	const saved = await db
 		.insertInto("metric_sync")
 		.values({
 			...entry,
 			source,
+			owner_party_id: ownerId,
 			error: entry.error || null,
 			posts_read: new Set(
 				readings
@@ -99,7 +149,7 @@ async function saveRun(db: Transaction<DB>, run: z.infer<typeof submission>) {
 			).size,
 		})
 		.onConflict((conflict) =>
-			conflict.columns(["source", "run_on"]).doNothing(),
+			conflict.columns(["source", "run_on", "owner_party_id"]).doNothing(),
 		)
 		.returningAll()
 		.executeTakeFirst();
@@ -110,21 +160,6 @@ async function saveRun(db: Transaction<DB>, run: z.infer<typeof submission>) {
 		.select("metric")
 		.where("platform", "=", "linkedin")
 		.orderBy("metric")
-		.execute();
-	const posts = await db
-		.selectFrom("post")
-		.select([
-			"id",
-			"platform",
-			"status",
-			asText(sql.ref("published_at")).as("published_at"),
-		])
-		.where(
-			"id",
-			"in",
-			readings.map(({ post_id }) => post_id),
-		)
-		.orderBy("id")
 		.execute();
 	const byId = new Map(posts.map((post) => [post.id, post]));
 	const measurements: Insertable<DB["measurement"]>[] = [];
@@ -166,15 +201,19 @@ linkedinSync.get("/linkedin-due", async (c) => {
 	if (!isCalendarDate(runOn)) return c.json({ error: "invalid_run" }, 400);
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return c.json(DATABASE_UNAVAILABLE, 503);
+	const owner = c.req.query("owner");
 	const posts = await nextTransaction(
 		writer.connectionString,
 		"job",
 		async (db) => {
 			await sql`set local engine.job = 'intake'`.execute(db);
-			return readDue(db, runOn);
+			const ownerId = await partnerOwner(db, owner);
+			return ownerId === undefined ? undefined : readDue(db, runOn, ownerId);
 		},
 	);
-	return c.json({ run_on: runOn, posts });
+	return posts
+		? c.json({ run_on: runOn, posts })
+		: c.json({ error: "unknown_owner" }, 400);
 });
 
 linkedinSync.post("/linkedin-readings", async (c) => {
@@ -214,7 +253,7 @@ linkedinSync.post("/linkedin-readings", async (c) => {
 			: c.json({ error: "already_synced" }, 409);
 	} catch (error) {
 		if (error instanceof ReadingRefusal)
-			return c.json({ error: error.message }, 422);
+			return c.json({ error: error.message }, error.status);
 		if (error instanceof pg.DatabaseError) {
 			if (error.constraint === "measurement_after_publishing")
 				return c.json({ error: "measurement_after_publishing" }, 422);

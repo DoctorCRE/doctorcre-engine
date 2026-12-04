@@ -51,7 +51,7 @@ flowchart LR
   a-doc["Doc"]
   a-people ---|2| a-doc
   a-marketing-review["Marketing review"]
-  a-people ---|1| a-marketing-review
+  a-people ---|2| a-marketing-review
   a-social-accounts["Social accounts"]
   a-people ---|1| a-social-accounts
   a-website["Client websites"]

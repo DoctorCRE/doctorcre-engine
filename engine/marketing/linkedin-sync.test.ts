@@ -288,3 +288,109 @@ test("invalid LinkedIn runs leave both the sync log and readings untouched", asy
 		);
 	}
 });
+
+test("three partners collect only their own posts and can save on the same date", async () => {
+	const day = "2027-02-05";
+	const takenAt = `${day}T12:30:00Z`;
+	const owners = ["partner_a", "partner_b", "partner_c"];
+	await db.query(`
+		begin;
+		set local engine.job = 'intake';
+		alter table app_user alter column is_account_partner
+			set expression as (slug in ('partner_a', 'partner_b', 'partner_c'));
+		insert into party (id, kind, name) values ('${id(70)}', 'person', 'Example Staff');
+		insert into app_user (id, slug) values ('${id(70)}', 'staff');
+	`);
+	try {
+		for (const [index, owner] of owners.entries()) {
+			const person = id(30 + index);
+			await db.query(
+				"insert into party (id, kind, name) values ($1, 'person', $2)",
+				[person, owner],
+			);
+			await db.query("insert into app_user (id, slug) values ($1, $2)", [
+				person,
+				owner,
+			]);
+			await db.query(
+				"insert into social_account (id, platform, owner_party_id, handle) values ($1, 'linkedin', $2, $3)",
+				[id(40 + index), person, owner],
+			);
+			await db.query(
+				`
+				insert into post (id, social_account_id, platform, format, scheduled_at, status, platform_post_id, published_at)
+				values ($1, $2, 'linkedin', 'text', '2027-02-01', 'published', $3, '2027-02-01')
+			`,
+				[id(50 + index), id(40 + index), `urn:li:activity:${50 + index}`],
+			);
+		}
+		await db.query("commit");
+	} catch (error) {
+		await db.query("rollback");
+		throw error;
+	}
+	const dueShape = z.object({
+		posts: z.array(z.object({ post_id: z.string() })),
+	});
+	const list = (owner?: string) =>
+		linkedinSync.request(
+			`/linkedin-due?${new URLSearchParams({ on: day, ...(owner === undefined ? {} : { owner }) })}`,
+			{},
+			bindings,
+		);
+	const run = (owner: string, postId: string) =>
+		submit({
+			...received,
+			owner,
+			run_on: day,
+			started_at: takenAt,
+			finished_at: takenAt,
+			readings: [{ ...reading, post_id: postId, taken_at: takenAt }],
+		});
+	for (const [index, owner] of owners.entries()) {
+		const response = await list(owner);
+		assert.equal(response.status, 200);
+		assert.deepEqual(
+			dueShape.parse(await response.json()).posts.map(({ post_id }) => post_id),
+			[id(50 + index)],
+		);
+	}
+	const all = await list();
+	const allPosts = dueShape
+		.parse(await all.json())
+		.posts.map(({ post_id }) => post_id);
+	assert.ok(owners.every((_, index) => allPosts.includes(id(50 + index))));
+	for (const owner of ["unknown", "staff", ""]) {
+		for (const response of [await list(owner), await run(owner, id(50))]) {
+			assert.equal(response.status, 400);
+			assert.deepEqual(await response.json(), { error: "unknown_owner" });
+		}
+	}
+	const refused = await run("partner_a", id(51));
+	assert.equal(refused.status, 422);
+	assert.deepEqual(await refused.json(), { error: "wrong_owner" });
+	const replies = await Promise.all(
+		owners.map((owner, index) => run(owner, id(50 + index))),
+	);
+	assert.deepEqual(
+		replies.map(({ status }) => status),
+		[201, 201, 201],
+	);
+	assert.equal((await run("partner_b", id(51))).status, 409);
+	const refusedAfterSave = await run("partner_b", id(50));
+	assert.equal(refusedAfterSave.status, 422);
+	assert.deepEqual(await refusedAfterSave.json(), { error: "wrong_owner" });
+	const { rows } = await db.query(
+		`
+		select owner_party_id, posts_read from metric_sync where run_on = $1 order by owner_party_id
+	`,
+		[day],
+	);
+	assert.deepEqual(
+		rows,
+		owners.map((_, index) => ({
+			owner_party_id: id(30 + index),
+			posts_read: 1,
+		})),
+	);
+});

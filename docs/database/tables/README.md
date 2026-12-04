@@ -183,7 +183,7 @@
 | [next.marketing_attribution](next.marketing_attribution.md)                                   | 4       |         | BASE TABLE |
 | [next.measurement](next.measurement.md)                                                       | 11      |         | BASE TABLE |
 | [next.merged_party](next.merged_party.md)                                                     | 7       |         | BASE TABLE |
-| [next.metric_sync](next.metric_sync.md)                                                       | 7       |         | BASE TABLE |
+| [next.metric_sync](next.metric_sync.md)                                                       | 9       |         | BASE TABLE |
 | [next.morning_digest_delivery](next.morning_digest_delivery.md)                               | 14      |         | BASE TABLE |
 | [next.morning_digest_preference](next.morning_digest_preference.md)                           | 7       |         | BASE TABLE |
 | [next.national_account](next.national_account.md)                                             | 8       |         | BASE TABLE |

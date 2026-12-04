@@ -312,3 +312,35 @@ test("an empty planned week has no exploration rate, and a never-run source is s
 		await db.query("rollback");
 	}
 });
+
+test("LinkedIn freshness is scoped to the partner, and only global Meta refreshes the brief", async () => {
+	await db.query("begin");
+	try {
+		await db.query(`
+			truncate metric_sync;
+			set local engine.job = 'intake';
+			insert into metric_sync (source, run_on, started_at, finished_at, outcome, posts_read, owner_party_id)
+			values
+				('linkedin_chrome', current_date, now(), now(), 'ok', 1, '${id(1)}'),
+				('meta_insights', current_date, now(), now(), 'ok', 1, '${id(2)}');
+		`);
+		const stale = async (owner: string) =>
+			(
+				await db.query(
+					"select marketing_week($1, $2)->'stale_sources' as sources",
+					[owner, week],
+				)
+			).rows[0].sources;
+		assert.deepEqual(await stale(id(1)), ["meta_insights"]);
+		assert.deepEqual(await stale(id(2)), ["linkedin_chrome", "meta_insights"]);
+		await db.query(`
+			insert into metric_sync (source, run_on, started_at, finished_at, outcome, posts_read)
+			values
+				('linkedin_chrome', current_date, now(), now(), 'ok', 1),
+				('meta_insights', current_date, now(), now(), 'ok', 1);
+		`);
+		assert.deepEqual(await stale(id(2)), []);
+	} finally {
+		await db.query("rollback");
+	}
+});

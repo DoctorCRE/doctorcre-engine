@@ -16,10 +16,12 @@ before(async () => {
 	await db.query(`
 		set engine.job = 'publisher';
 		insert into party (id, kind, name)
-			values ('00000000-0000-4000-8000-000000000001', 'company', 'Example Company');
-		insert into social_account (id, platform, owner_party_id, handle) values
-			('00000000-0000-4000-8000-000000000002', 'facebook', '00000000-0000-4000-8000-000000000001', 'example-page'),
-			('00000000-0000-4000-8000-000000000003', 'instagram', '00000000-0000-4000-8000-000000000001', 'example-instagram');
+			values ('00000000-0000-4000-8000-000000000001', 'company', 'Example Company'),
+				('00000000-0000-4000-8000-000000000004', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('00000000-0000-4000-8000-000000000004', 'partner_a');
+		insert into social_account (id, platform, owner_party_id, handle, platform_account_id) values
+			('00000000-0000-4000-8000-000000000002', 'facebook', '00000000-0000-4000-8000-000000000001', 'example-page', '100'),
+			('00000000-0000-4000-8000-000000000003', 'instagram', '00000000-0000-4000-8000-000000000004', 'example-instagram', '200');
 		insert into post (id, social_account_id, platform, format, scheduled_at, status, platform_post_id, published_at) values
 			('${facebook}', '00000000-0000-4000-8000-000000000002', 'facebook', 'text', '2026-06-01T11:00Z', 'published', '100_1001', '2026-06-01T11:00Z'),
 			('${instagram}', '00000000-0000-4000-8000-000000000003', 'instagram', 'photo', '2026-06-02T11:00Z', 'published', '2001', '2026-06-02T11:00Z'),
@@ -185,4 +187,56 @@ test("the winter run uses 12:00 UTC and records missing secret without a Graph r
 			started_at: "2026-01-02 12:00:00+00",
 		},
 	]);
+});
+
+test("Meta selects tokens by account, then owner, and keeps successful readings when a mapped account fails", async () => {
+	const at = new Date("2026-06-04T11:00:00Z");
+	const calls = new Map<string, string | null>();
+	await runMetaSync(
+		{
+			...bindings,
+			META_INSIGHTS_TOKENS: JSON.stringify({
+				"100": "fixture-page-token",
+				partner_a: "fixture-owner-token",
+				default: "fixture-default-token",
+			}),
+		},
+		at,
+		async (input, init) => {
+			assert.ok(input instanceof URL);
+			calls.set(
+				input.pathname,
+				new Headers(init?.headers).get("Authorization"),
+			);
+			if (input.pathname.includes("/100_"))
+				return Response.json({ error: { code: 190 } }, { status: 400 });
+			return Response.json(mediaResponse);
+		},
+	);
+	assert.equal(calls.get("/v25.0/100_1001"), "Bearer fixture-page-token");
+	assert.equal(calls.get("/v25.0/2001/insights"), "Bearer fixture-owner-token");
+	assert.deepEqual(
+		(
+			await db.query(
+				"select owner_party_id, outcome, posts_read, error from metric_sync where source = 'meta_insights' and run_on = '2026-06-04'",
+			)
+		).rows,
+		[
+			{
+				owner_party_id: null,
+				outcome: "partial",
+				posts_read: 1,
+				error: "graph_error_190",
+			},
+		],
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select distinct post_id from measurement where taken_at = $1",
+				[at],
+			)
+		).rows,
+		[{ post_id: instagram }],
+	);
 });

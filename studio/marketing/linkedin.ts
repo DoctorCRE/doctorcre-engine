@@ -97,10 +97,13 @@ export async function collectLinkedIn(
 	intake: Intake,
 	browser: Browser,
 	now = () => new Date(),
+	owner?: string,
 ) {
 	const started = now();
 	const runOn = centralDate.format(started);
-	const due = await intake(`/intake/linkedin-due?on=${runOn}`, dueShape);
+	const query = new URLSearchParams({ on: runOn });
+	if (owner !== undefined) query.set("owner", owner);
+	const due = await intake(`/intake/linkedin-due?${query}`, dueShape);
 	if (due.run_on !== runOn)
 		throw new Error("LinkedIn due date differs from the requested date");
 
@@ -136,6 +139,7 @@ export async function collectLinkedIn(
 		"/intake/linkedin-readings",
 		syncShape,
 		jsonPost({
+			owner,
 			run_on: runOn,
 			started_at: started.toISOString(),
 			finished_at: now().toISOString(),

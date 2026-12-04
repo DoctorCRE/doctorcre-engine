@@ -2,10 +2,12 @@ import { type Insertable, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
+import { credentialMap } from "./credential-map.ts";
 
 export type MetaSyncBindings = {
 	DATABASE_WRITER?: { connectionString: string };
 	META_INSIGHTS_TOKEN?: string;
+	META_INSIGHTS_TOKENS?: string;
 };
 
 const source = "meta_insights";
@@ -59,6 +61,8 @@ type MetaPost = {
 	id: string;
 	platform: "facebook" | "instagram";
 	platform_post_id: string;
+	platform_account_id: string | null;
+	owner_slug: string | null;
 	metrics: string[];
 };
 
@@ -72,17 +76,20 @@ async function postsToRead(
 		.select("source")
 		.where("source", "=", source)
 		.where("run_on", "=", runOn)
+		.where("owner_party_id", "is", null)
 		.executeTakeFirst();
 	if (existing) return undefined;
 	const { rows } = await sql<MetaPost>`
-		select p.id, p.platform, p.platform_post_id,
+		select p.id, p.platform, p.platform_post_id, a.platform_account_id, u.slug as owner_slug,
 			array_agg(m.metric order by m.metric) as metrics
 		from post p
+		join social_account a on a.id = p.social_account_id
+		left join app_user u on u.id = a.owner_party_id
 		join platform_metric m on m.platform = p.platform and m.reported_since <= p.published_at
 		where p.platform in ('facebook', 'instagram') and p.status = 'published'
 			and p.published_at between ${startedAt}::timestamptz - interval '672 hours'
 				and ${startedAt}::timestamptz
-		group by p.id
+		group by p.id, a.platform_account_id, u.slug
 		order by p.published_at, p.id
 	`.execute(db);
 	return rows;
@@ -182,32 +189,52 @@ export async function runMetaSync(
 		postsToRead(db, startedAt, runOn),
 	);
 	if (!posts) return;
+	const configured = env.META_INSIGHTS_TOKENS;
+	const tokens =
+		configured === undefined ? undefined : credentialMap(configured);
 	const measurements: Insertable<DB["measurement"]>[] = [];
+	let completed = 0;
 	let postsRead = 0;
 	let error: string | null = null;
-	try {
-		if (!env.META_INSIGHTS_TOKEN)
-			throw new Error("meta_insights_token_missing");
+	if (configured !== undefined && tokens === undefined) {
+		error = "meta_insights_tokens_invalid";
+	} else if (tokens === undefined && !env.META_INSIGHTS_TOKEN) {
+		error = "meta_insights_token_missing";
+	} else {
 		for (const post of posts) {
-			const values = await readGraph(post, env.META_INSIGHTS_TOKEN, request);
-			if (post.metrics.some((metric) => values.has(metric))) postsRead++;
-			for (const metric of post.metrics) {
-				const value = values.get(metric);
-				measurements.push({
-					post_id: post.id,
-					platform: post.platform,
-					metric,
-					source,
-					taken_at: startedAt,
-					changed_at: startedAt,
-					value: value ?? null,
-					not_measured_reason: value === undefined ? "not_shown" : null,
-				});
+			const token =
+				(post.platform_account_id === null
+					? undefined
+					: tokens?.get(post.platform_account_id)) ??
+				(post.owner_slug === null ? undefined : tokens?.get(post.owner_slug)) ??
+				tokens?.get("default") ??
+				env.META_INSIGHTS_TOKEN;
+			try {
+				if (!token) throw new Error("meta_insights_token_missing");
+				const values = await readGraph(post, token, request);
+				completed++;
+				if (post.metrics.some((metric) => values.has(metric))) postsRead++;
+				for (const metric of post.metrics) {
+					const value = values.get(metric);
+					measurements.push({
+						post_id: post.id,
+						platform: post.platform,
+						metric,
+						source,
+						taken_at: startedAt,
+						changed_at: startedAt,
+						value: value ?? null,
+						not_measured_reason: value === undefined ? "not_shown" : null,
+					});
+				}
+			} catch (cause) {
+				error ??= cause instanceof Error ? cause.message : "graph_unreachable";
+				if (!tokens) break;
 			}
 		}
-	} catch (cause) {
-		error = cause instanceof Error ? cause.message : "graph_unreachable";
 	}
+	const outcome =
+		error === null ? "ok" : tokens && completed ? "partial" : "failed";
 	await nextTransaction(connection, "save", async (db) => {
 		const saved = await db
 			.insertInto("metric_sync")
@@ -216,16 +243,16 @@ export async function runMetaSync(
 				run_on: runOn,
 				started_at: startedAt,
 				finished_at: new Date().toISOString(),
-				outcome: error ? "failed" : "ok",
-				posts_read: error ? 0 : postsRead,
+				outcome,
+				posts_read: outcome === "failed" ? 0 : postsRead,
 				error,
 			})
 			.onConflict((conflict) =>
-				conflict.columns(["source", "run_on"]).doNothing(),
+				conflict.columns(["source", "run_on", "owner_party_id"]).doNothing(),
 			)
 			.returning("source")
 			.executeTakeFirst();
-		if (saved && !error && measurements.length) {
+		if (saved && outcome !== "failed" && measurements.length) {
 			await sql`set local engine.job = 'readings'`.execute(db);
 			await db.insertInto("measurement").values(measurements).execute();
 		}

@@ -3453,6 +3453,7 @@ create trigger measurement_after_publishing before insert on measurement
 	for each row execute function measurement_after_publishing();
 
 create table metric_sync (
+	id uuid primary key default gen_random_uuid(),
 	source text not null check (source in ('meta_insights', 'linkedin_chrome')),
 	run_on date not null,
 	started_at timestamptz not null,
@@ -3461,7 +3462,8 @@ create table metric_sync (
 	posts_read integer not null check (posts_read >= 0),
 	error text check (error ~ '\S'),
 	constraint metric_sync_failed_has_error check (outcome <> 'failed' or error is not null),
-	primary key (source, run_on)
+	owner_party_id uuid references party,
+	unique nulls not distinct (source, run_on, owner_party_id)
 );
 
 create table tracked_link (
@@ -8339,6 +8341,7 @@ language sql stable security definer as $$
 			select coalesce(jsonb_agg(source order by source), '[]')
 			from (values ('meta_insights'), ('linkedin_chrome')) s(source)
 			where not exists (select from metric_sync m where m.source = s.source and m.outcome in ('ok', 'partial')
+				and (m.owner_party_id is null or (s.source = 'linkedin_chrome' and m.owner_party_id = owner_user_id))
 				and m.finished_at >= b.as_of - interval '48 hours' and m.finished_at <= b.as_of)
 		)
 	) from bounds b
