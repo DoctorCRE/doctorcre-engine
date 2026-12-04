@@ -26,6 +26,10 @@ async function refreshOnReturn(page) {
   await page.clock.fastForward(1000);
   await returnToTab(page);
 }
+const pageScrolls = page => page.evaluate(() => {
+  const slot = document.getElementById('appMainSlot');
+  return document.documentElement.scrollHeight > innerHeight + 1 || slot.scrollHeight > slot.clientHeight + 1;
+});
 const NOW = new Date('2026-11-03T10:00:00-06:00');
 let outDir;
 before(async () => { outDir = temporaryDirectory('home-sections-'); await buildArtifact({ root: process.cwd(), outDir }); });
@@ -2206,7 +2210,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
 });
 
 for (const width of [390, 1440]) {
-  test(`Home limits a 90-character Reminders action to two lines and shows it in full when opened at ${width}px`, async t => {
+  test(`Home limits a 90-character Reminders action to ${width === 390 ? 'two lines' : 'one line'} and shows it in full when opened at ${width}px`, async t => {
     const { page, open, state } = await dashboard(t, width, 'light');
     const title = 'Send the revised floor plan to the practice manager before the lease review next Thursday.';
     state.items[0] = step(1, title);
@@ -2217,10 +2221,12 @@ for (const width of [390, 1440]) {
     const link = heading.getByRole('link', { name: title, exact: true });
     const preview = await link.evaluate(node => {
       const style = getComputedStyle(node);
-      return { lineClamp: style.webkitLineClamp, height: node.getBoundingClientRect().height, lineHeight: parseFloat(style.lineHeight) };
+      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+      return { lineClamp: style.webkitLineClamp, text: node.getBoundingClientRect().height - padding, floor: parseFloat(style.minHeight) - padding || 0, lineHeight: parseFloat(style.lineHeight) };
     });
-    assert.equal(preview.lineClamp, '2');
-    assert.ok(preview.height <= 2 * preview.lineHeight + 0.5);
+    const lines = width === 390 ? 2 : 1;
+    assert.equal(preview.lineClamp, String(lines));
+    assert.ok(preview.text <= Math.max(lines * preview.lineHeight, preview.floor) + 0.5, JSON.stringify(preview));
     await link.click();
     const details = page.getByRole('region', { name: `Details for ${title}` });
     await details.waitFor();
@@ -2333,7 +2339,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   } else {
     const bar = await page.locator('.app-layout-topbar').boundingBox();
     assert.ok(Math.min(moves.y, schedule.y) >= bar.y + bar.height, 'the top bar never covers a tile title');
-    assert.equal(await reminders.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'preview tile has no inner scrollbar');
+    assert.equal(await pageScrolls(page), false, 'Home never scrolls on a computer');
   }
   await reminders.getByRole('heading', { name: 'Overdue', exact: true }).waitFor();
   await reminders.getByText(/3 days late/).waitFor();
@@ -2343,7 +2349,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await waiting.getByText(/Snoozed until/).waitFor();
   const lease = reminders.getByRole('link', { name: 'Send the signed lease' });
   assert.match(await lease.getAttribute('href'), /^\/inbox\/card\//, 'a reminder opens beside the list');
-  assert.equal(await reminders.locator('[data-inbox-row]').count(), 5, 'Your Moves previews five reminders');
+  assert.equal(await reminders.locator('[data-inbox-row]').count(), width === 390 ? 5 : 6, 'Your Moves previews five reminders on a phone and lists all six on a computer');
   await reminders.locator('.home-tile-title-btn').click();
   const movesDialog = page.getByRole('dialog', { name: 'Your Moves' });
   assert.equal(await movesDialog.locator('[data-inbox-row]').count(), 6);
@@ -2406,7 +2412,10 @@ for (const [width, height] of [[1280, 800], [1440, 900]]) for (const theme of ['
     .map(node => node.boundingBox()));
   assert.ok(band.y + band.height <= 60, 'the page controls take one compact band');
   assert.ok(tile.y >= band.y + band.height, 'the top bar never covers the tile title');
-  assert.equal(await reminders.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'Your Moves preview has zero inner scrollbars');
+  assert.equal(await pageScrolls(page), false, 'Home never scrolls');
+  const frame = await reminders.evaluate(node => ({ bottom: node.getBoundingClientRect().bottom, scrolls: node.scrollHeight > node.clientHeight }));
+  assert.ok(frame.bottom <= height, 'Your Moves keeps its frame on screen');
+  assert.ok(frame.scrolls, 'Your Moves scrolls its own rows');
   await reminders.locator('.home-tile-title-btn').click();
   const modal = page.getByRole('dialog', { name: 'Your Moves' });
   await modal.waitFor();
@@ -2439,10 +2448,14 @@ for (const [width, height, withMeeting] of [[1280, 800, false], [1440, 900, fals
     assert.ok(row.y + row.height <= last.y + last.height, 'the meetings tile shows its heading and its meeting');
     assert.ok(heading.y >= last.y, 'the meetings heading is not cut off');
   }
+  const stacked = await page.locator('.home-sections').evaluate(node => getComputedStyle(node).flexDirection === 'column');
+  if (!stacked) assert.equal(await pageScrolls(page), false, 'Home never scrolls on a computer');
   for (const tile of [reminders, waiting, meeting]) {
-    assert.equal(await tile.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'auto-sized Home tiles have zero inner scrollbars');
+    const frame = await tile.evaluate(node => ({ bottom: node.getBoundingClientRect().bottom, fits: node.scrollHeight <= node.clientHeight + 1 }));
+    if (stacked) assert.equal(frame.fits, true, 'stacked Home tiles have zero inner scrollbars');
+    else assert.ok(frame.bottom <= height, 'each tile keeps its frame on screen');
   }
-  assert.equal(await waiting.locator('[data-inbox-row]').count(), 6, 'all waiting items stay visible at once');
+  assert.equal(await waiting.locator('[data-inbox-row]').count(), 6, 'every waiting item is listed');
 });
 
 for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a grouped reminder once and saves each step it covers at ${width}x${height}`, async t => {
@@ -3418,7 +3431,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
     'with Inbox empty, focus moves to the first card on Home');
   assert.equal(await reminders.getByRole('link', { name: tasks[0].title, exact: true }).count(), 0);
   assert.deepEqual(await reminders.locator('article > .inbox-copy h3 a').allTextContents(),
-    tasks.slice(1, 6).map(item => item.title));
+    (width === 1440 ? [...tasks.slice(1), added] : tasks.slice(1, 6)).map(item => item.title));
   await reminders.locator('.home-tile-title-btn').click();
   const movesModal = page.getByRole('dialog', { name: 'Your Moves' });
   await movesModal.waitFor();

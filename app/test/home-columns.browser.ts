@@ -408,7 +408,11 @@ for (const [width, height] of [
       assert.doesNotMatch((await utility.textContent()) ?? "", /Good morning|Good afternoon|Good evening/);
       const cover = utility.getByRole("button", { name: "Cover Dell", exact: true });
       const doc = utility.getByRole("link", { name: "Ask Doc: Catch me up" });
-      const add = utility.getByRole("button", { name: "+ Add", exact: true });
+      // A phone shows one +: the top bar's Quick add opens the same picker as Home's own Add.
+      const add =
+        width === 390
+          ? page.getByRole("button", { name: "Quick add", exact: true })
+          : utility.getByRole("button", { name: "+ Add", exact: true });
       for (const control of [cover, doc, add]) {
         const bounds = await control.boundingBox();
         assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width);
@@ -615,7 +619,7 @@ for (const [width, height] of [
   [1440, 900],
   [1280, 640],
 ] as const)
-  test(`Home shows the date row above Bento preview tiles with zero inner scrollbars at ${width}x${height}`, async (t) => {
+  test(`Home shows the date row above a flush cockpit that fills the view at ${width}x${height}`, async (t) => {
     const page = await openHome(t, width, height);
     const moves = page.getByRole("region", { name: "Your Moves", exact: true });
     const queue = page.getByRole("region", { name: "Action Queue", exact: true });
@@ -637,15 +641,24 @@ for (const [width, height] of [
       bounds(moves),
       bounds(page.getByRole("region", { name: "Deals Needing Attention", exact: true })),
     ]);
+    // Action Queue over Deals on the left, Your Moves full height in the centre, Today's Schedule on the right.
     assert.ok(queueBox.y >= utility.y + utility.height);
-    assert.ok(queueBox.x + queueBox.width <= scheduleBox.x);
-    assert.equal(queueBox.y, scheduleBox.y);
-    assert.ok(movesBox.x + movesBox.width <= attentionBox.x);
-    assert.equal(movesBox.y, attentionBox.y);
+    assert.equal(attentionBox.x, queueBox.x);
+    assert.ok(attentionBox.y >= queueBox.y + queueBox.height);
+    assert.ok(queueBox.x + queueBox.width <= movesBox.x);
+    assert.ok(movesBox.x + movesBox.width <= scheduleBox.x);
+    assert.deepEqual([movesBox.y, scheduleBox.y], [queueBox.y, queueBox.y]);
+    assert.ok(Math.abs(movesBox.y + movesBox.height - (attentionBox.y + attentionBox.height)) <= 1);
     assert.ok(
-      await page
-        .locator(".home-bento-grid .home-slice")
-        .evaluateAll((tiles) => tiles.every((tile) => tile.scrollHeight <= tile.clientHeight + 1)),
+      await page.evaluate(() => {
+        const slot = document.getElementById("appMainSlot");
+        return (
+          document.documentElement.scrollHeight <= innerHeight + 1 &&
+          !!slot &&
+          slot.scrollHeight <= slot.clientHeight + 1
+        );
+      }),
+      "Home does not scroll",
     );
   });
 
@@ -1102,7 +1115,7 @@ for (const [width, height, touch, classicScrollbars, startWidth = width] of [
   [1280, 640, true, true, 1600],
   [1440, 900, false, false],
 ] as const)
-  test(`At ${width}x${height} Home preview tiles never create inner scrollbars and every heading fits${touch ? " with touch" : ""}${classicScrollbars ? " with 15px scrollbars" : ""}${startWidth !== width ? ` after resizing from ${startWidth}px` : ""}`, async (t) => {
+  test(`At ${width}x${height} Home tiles keep their frames, the page never scrolls, and every heading fits${touch ? " with touch" : ""}${classicScrollbars ? " with 15px scrollbars" : ""}${startWidth !== width ? ` after resizing from ${startWidth}px` : ""}`, async (t) => {
     const short = height === 640;
     const dates = Array.from({ length: short ? 4 : 30 }, (_, index) => criticalDate(index + 1, today));
     dates[0] = {
@@ -1145,23 +1158,38 @@ for (const [width, height, touch, classicScrollbars, startWidth = width] of [
     );
     if (classicScrollbars) await page.addStyleTag({ content: ".home-slice::-webkit-scrollbar { width: 15px; }" });
     if (startWidth !== width) await page.setViewportSize({ width, height });
-    const scrolls = await page.locator(".home-executive .home-slice").evaluateAll((tiles) =>
+    // Thirty rows stay inside each tile's own frame: the tile scrolls, the grid keeps its edge and the page stays put.
+    const grid = (await page.locator(".home-bento-grid").boundingBox()) ?? assert.fail("the grid is not drawn");
+    const tiles = await page.locator(".home-executive .home-slice").evaluateAll((tiles) =>
       tiles.map((tile) => {
         const heading = tile.querySelector("h2")?.getBoundingClientRect();
         const bounds = tile.getBoundingClientRect();
         return {
           label: tile.ariaLabel,
           headingFits: !!heading && heading.top >= bounds.top && heading.bottom <= bounds.bottom,
-          innerScroll:
-            tile.scrollHeight > tile.clientHeight + 1 || ["auto", "scroll"].includes(getComputedStyle(tile).overflowY),
+          bottom: bounds.bottom,
           widthFits: tile.scrollWidth <= tile.clientWidth + 1,
         };
       }),
     );
-    assert.equal(scrolls.length, 6);
+    assert.equal(tiles.length, 6);
     assert.ok(
-      scrolls.every(({ headingFits, widthFits, innerScroll }) => headingFits && widthFits && !innerScroll),
-      JSON.stringify(scrolls),
+      tiles.every(
+        ({ headingFits, widthFits, bottom }) => headingFits && widthFits && bottom <= grid.y + grid.height + 1,
+      ),
+      JSON.stringify(tiles),
+    );
+    assert.ok(grid.y + grid.height <= height, `the grid ends at ${grid.y + grid.height}px`);
+    assert.ok(
+      await page.evaluate(() => {
+        const slot = document.getElementById("appMainSlot");
+        return (
+          document.documentElement.scrollHeight <= innerHeight + 1 &&
+          !!slot &&
+          slot.scrollHeight <= slot.clientHeight + 1
+        );
+      }),
+      "Home does not scroll",
     );
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   });
@@ -1206,7 +1234,7 @@ test("At 1280x599 every phase is a full touch target in Deal breakdown", async (
   }
 });
 
-test("Deals attention keeps its full accessible reason and caps its preview at two lines", async (t) => {
+test("Deals attention keeps its full accessible reason and trails it on the deal's one line", async (t) => {
   const page = await openHome(t, 1280, 599, [], comingUpDates, dashboard, undefined, {
     touch: true,
     deals: [wrappedDeal],
@@ -1214,12 +1242,14 @@ test("Deals attention keeps its full accessible reason and caps its preview at t
   });
   const tile = page.getByRole("region", { name: "Deals Needing Attention", exact: true });
   const result = tile.getByRole("button", { name: /Sample practice .*next site visit/ });
-  const lines = await result
-    .locator(".home-deal-reason")
-    .evaluate(
-      (reason) => reason.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(reason).lineHeight),
-    );
-  assert.ok(lines > 1 && lines <= 2.05, "the reason wraps to two lines");
+  const reason = await result.locator(".home-deal-reason").evaluate((node) => {
+    const style = getComputedStyle(node);
+    return {
+      lines: node.getBoundingClientRect().height / Number.parseFloat(style.lineHeight),
+      cut: node.scrollWidth > node.clientWidth && style.textOverflow === "ellipsis",
+    };
+  });
+  assert.ok(reason.lines <= 1.05 && reason.cut, `the reason ends the line with an ellipsis: ${JSON.stringify(reason)}`);
 });
 
 test("At 1280x599 wheel and touch scroll only the Focus Modal list while the page stays put", async (t) => {
@@ -1299,7 +1329,7 @@ test("At 1280x599 every control in the Critical Dates Focus Modal stays visible 
   }
 });
 
-test("Home caps a 959-character title and reason at two lines at 1280x599", async (t) => {
+test("Home caps a 959-character title and reason at one line each at 1280x599", async (t) => {
   const title = "Confirm the sample practice's next site visit and the revised lease terms. ".repeat(14).slice(0, 959);
   const reason = "The practice requested further estimates for parking and the second floor. ".repeat(14).trim();
   assert.equal(title.length, 959);
@@ -1330,8 +1360,14 @@ test("Home caps a 959-character title and reason at two lines at 1280x599", asyn
         const fields = Array.from(node.querySelectorAll("h3 a, .inbox-why"));
         return fields.map((field) => {
           const style = getComputedStyle(field);
+          // The title link pads or holds open its touch target around the text; count only the text's lines.
+          const text =
+            field.getBoundingClientRect().height -
+            Number.parseFloat(style.paddingTop) -
+            Number.parseFloat(style.paddingBottom);
+          const heldOpen = field.getBoundingClientRect().height <= (Number.parseFloat(style.minHeight) || 0) + 0.5;
           return {
-            lines: field.getBoundingClientRect().height / Number.parseFloat(style.lineHeight),
+            lines: heldOpen ? 1 : text / Number.parseFloat(style.lineHeight),
             clamp: style.webkitLineClamp,
             overflow: style.textOverflow,
           };
@@ -1339,8 +1375,8 @@ test("Home caps a 959-character title and reason at two lines at 1280x599", asyn
       });
       assert.equal(preview.length, 2);
       for (const { lines, clamp, overflow } of preview) {
-        assert.ok(lines <= 2.05, `the preview takes ${lines} lines`);
-        assert.equal(clamp, "2");
+        assert.ok(lines <= 1.05, `the preview takes ${lines} lines`);
+        assert.equal(clamp, "1");
         assert.equal(overflow, "ellipsis");
       }
       assert.equal(await inbox.getByRole("article", { name: reason }).count(), 1);
@@ -1976,7 +2012,8 @@ for (const [width, height] of [
         const reminders = page.getByRole("region", { name: "Your Moves", exact: true });
         assert.equal(await reminders.getByRole("heading", { level: 2 }).textContent(), "Your Moves 20 · 17 late");
         const inbox = page.getByRole("region", { name: "Action Queue", exact: true });
-        assert.equal(await inbox.getByRole("article").count(), 4);
+        // Stacked on a phone the queue previews four rows; on a computer its tile scrolls every row.
+        assert.equal(await inbox.getByRole("article").count(), width === 390 ? 4 : 30);
         const assertHomeFits = async () => {
           assert.ok(
             await page.evaluate(() => {

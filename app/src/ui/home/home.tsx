@@ -103,6 +103,7 @@ import { SnoozeMenu } from "./snooze-menu.tsx";
 import { snoozeUntil } from "./snooze-times.ts";
 import { sourceExcerptText } from "./source-excerpt.ts";
 import { useHomeTabBadge } from "./tab-badge.ts";
+import { TileIcon } from "./tile-icon.tsx";
 import { ended } from "./today-lines.ts";
 import {
   formatMeetingTime,
@@ -141,6 +142,7 @@ const liveTileKeys = [
 const EMPTY_ITEMS: readonly InboxItem[] = [];
 const UNDO_MS = 5_000;
 const cardDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
+const thisYearDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
 const callDate = new Intl.DateTimeFormat("en-US", {
   timeZone: "America/Chicago",
   weekday: "short",
@@ -1498,7 +1500,8 @@ function Inbox({
         ? `${daysLate} day${daysLate === 1 ? "" : "s"} late`
         : item.due_on === today
           ? "Today"
-          : item.due_on && cardDate.format(new Date(item.due_on)));
+          : item.due_on &&
+            (item.due_on.slice(0, 4) === today.slice(0, 4) ? thisYearDate : cardDate).format(new Date(item.due_on)));
     const repeats = tile === "reminders" && repeatsTitle(item.title, presentation?.why);
     const queueTag = redesigned && tile === "inbox" && !filingEmail ? queueTagForItem(item, partner) : null;
     const line =
@@ -1951,12 +1954,14 @@ function Inbox({
     );
   }
   const totalQueueCount = drawn.inbox.length + meetingOutcomes.length;
-  const queuePreviewItems = queueRows.slice(0, QUEUE_PREVIEW_LIMIT);
-  const queuePreviewOutcomes = meetingOutcomes.slice(0, Math.max(0, QUEUE_PREVIEW_LIMIT - queuePreviewItems.length));
+  // On a computer each tile keeps its size and scrolls its own rows; stacked on a phone, tiles preview.
+  const queueLimit = stacked ? QUEUE_PREVIEW_LIMIT : Number.POSITIVE_INFINITY;
+  const queuePreviewItems = queueRows.slice(0, queueLimit);
+  const queuePreviewOutcomes = meetingOutcomes.slice(0, Math.max(0, queueLimit - queuePreviewItems.length));
   const movesStats = movesSummary(drawn.reminders);
   const activeMoves = drawn.reminders.filter((item) => reminderBucket(item) !== "folded");
   const foldedMoves = drawn.reminders.filter((item) => reminderBucket(item) === "folded");
-  const previewMoves = activeMoves.slice(0, MOVES_PREVIEW_LIMIT);
+  const previewMoves = stacked ? activeMoves.slice(0, MOVES_PREVIEW_LIMIT) : activeMoves;
   const previewMoveGroups = [
     {
       key: "late",
@@ -2290,11 +2295,9 @@ function Inbox({
                           data-selected={selectedDeal || undefined}
                           onClick={() => setSelectedAttentionId(deal.id)}
                         >
-                          <span className="home-deal-row-top">
-                            <span className="home-deal-name">{deal.name}</span>
-                            <span className="home-deal-badge">{missing ? "Missing step" : "Needs attention"}</span>
-                          </span>
-                          <span className="home-deal-reason">{deal.reason}</span>
+                          <span className="home-deal-name">{deal.name}</span>
+                          {missing && <span className="home-deal-badge">Missing step</span>}
+                          <span className="home-deal-reason">{deal.reason.replace(/\.$/, "")}</span>
                         </button>
                       </li>
                     );
@@ -2607,13 +2610,13 @@ function Inbox({
         </>
       )}
       {redesigned && (
-        <div className="home-surface" inert={Boolean(focusModal) || undefined}>
+        <div className="home-surface home-cockpit" inert={Boolean(focusModal) || undefined}>
           <HomeGrid redesigned snapshot={query.data} calendar={meetings.data}>
             {attentionSweep && <AttentionSweep sweep={attentionSweep} />}
 
             <div className="home-bento-grid">
               {!queueConfirmedEmpty && (
-                <section className="home-slice home-bento-tile home-span-7 home-queue-tile" aria-label="Action Queue">
+                <section className="home-slice home-bento-tile home-queue-tile" aria-label="Action Queue">
                   <header className="home-tile-head">
                     <div className="home-tile-title-group">
                       <h2 tabIndex={-1}>
@@ -2622,6 +2625,7 @@ function Inbox({
                           className="home-tile-title-btn"
                           onClick={(event) => openFocusModal("queue", event.currentTarget)}
                         >
+                          <TileIcon name="queue" />
                           Action Queue{" "}
                           <span className={totalQueueCount ? "home-count-pill urgent" : "home-count-pill"}>
                             {totalQueueCount}
@@ -2667,14 +2671,17 @@ function Inbox({
                   onOpenModal={(opener) => openFocusModal("schedule", opener)}
                 />
               ) : meetings.isPending ? (
-                <div className="home-span-5">
+                <div className="home-bento-tile home-today">
                   <PlaceholderTile />
                 </div>
               ) : (
-                <section className="home-slice home-bento-tile home-span-5 home-today" aria-label="Today's Schedule">
+                <section className="home-slice home-bento-tile home-today" aria-label="Today's Schedule">
                   <header className="home-tile-head">
                     <div className="home-tile-title-group">
-                      <h2 tabIndex={-1}>Today's Schedule</h2>
+                      <h2 tabIndex={-1}>
+                        <TileIcon name="schedule" />
+                        Today's Schedule
+                      </h2>
                     </div>
                   </header>
                   <p className="home-tile-status" role="status">
@@ -2684,7 +2691,7 @@ function Inbox({
               )}
 
               {!movesConfirmedEmpty && (
-                <section className="home-slice home-bento-tile home-span-6 home-moves-tile" aria-label="Your Moves">
+                <section className="home-slice home-bento-tile home-moves-tile" aria-label="Your Moves">
                   <header className="home-tile-head">
                     <div className="home-tile-title-group">
                       <h2 tabIndex={-1}>
@@ -2693,8 +2700,9 @@ function Inbox({
                           className="home-tile-title-btn"
                           onClick={(event) => openFocusModal("moves", event.currentTarget)}
                         >
+                          <TileIcon name="moves" />
                           Your Moves{" "}
-                          <span className="home-count-pill">
+                          <span className={movesStats.late ? "home-count-pill late" : "home-count-pill"}>
                             {movesStats.late
                               ? `${tiles.reminders.length} · ${movesStats.late} late`
                               : tiles.reminders.length}
@@ -2715,7 +2723,10 @@ function Inbox({
                     <>
                       {previewMoveGroups.map((group) => (
                         <section key={group.key} aria-label={group.label}>
-                          <h3 className={group.isLate ? "home-group home-late" : "home-group"}>{group.label}</h3>
+                          {/* A lone undated group needs no heading: the rows carry no date either. */}
+                          {(group.key !== "no_date" || previewMoveGroups.length > 1) && (
+                            <h3 className={group.isLate ? "home-group home-late" : "home-group"}>{group.label}</h3>
+                          )}
                           {group.rows.map(row)}
                         </section>
                       ))}
@@ -2754,10 +2765,7 @@ function Inbox({
               />
 
               {drawn.waiting.length > 0 && (
-                <section
-                  className="home-slice home-bento-tile home-span-12 home-waiting-tile"
-                  aria-label="In motion and waiting"
-                >
+                <section className="home-slice home-bento-tile home-waiting-tile" aria-label="In motion and waiting">
                   <header className="home-tile-head">
                     <div className="home-tile-title-group">
                       <h2 tabIndex={-1}>
@@ -2766,14 +2774,13 @@ function Inbox({
                           className="home-tile-title-btn"
                           onClick={(event) => openFocusModal("waiting", event.currentTarget)}
                         >
+                          <TileIcon name="waiting" />
                           In motion and waiting <span className="home-count-pill">{drawn.waiting.length}</span>
                         </button>
                       </h2>
                     </div>
                   </header>
-                  <div className="home-waiting-grid" data-count={Math.min(drawn.waiting.length, 3)}>
-                    {drawn.waiting.map(row)}
-                  </div>
+                  {drawn.waiting.map(row)}
                 </section>
               )}
             </div>

@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Fragment, useEffect, useState } from "react";
 import { object } from "./inbox";
 import type { MeetingRead } from "./meetings";
+import { TileIcon } from "./tile-icon.tsx";
 import { ended, type MeetingRow, meetingRows, nextChange, nowLine } from "./today-lines.ts";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
@@ -165,11 +166,7 @@ export function TodayMeetings({
   const nextRow = rows.find(({ meeting }) => !ended(meeting, now) && meeting.all_day !== true);
 
   return (
-    <section
-      className="home-slice home-bento-tile home-span-5 home-today"
-      aria-label="Today's Schedule"
-      aria-busy={toursPending}
-    >
+    <section className="home-slice home-bento-tile home-today" aria-label="Today's Schedule" aria-busy={toursPending}>
       <header className="home-tile-head">
         <div className="home-tile-title-group">
           <h2 tabIndex={-1}>
@@ -179,10 +176,12 @@ export function TodayMeetings({
                 className="home-tile-title-btn"
                 onClick={(event) => onOpenModal(event.currentTarget)}
               >
+                <TileIcon name="schedule" />
                 Today's Schedule <span className="home-count-pill">{count}</span>
               </button>
             ) : (
               <>
+                <TileIcon name="schedule" />
                 <a href={calendar}>Today's Schedule</a> <span className="home-count-pill">{count}</span>
               </>
             )}

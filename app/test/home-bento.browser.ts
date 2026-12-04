@@ -727,7 +727,7 @@ for (const [width, height] of [
   [1280, 640],
 ] as const) {
   for (const theme of ["light", "dark"] as const) {
-    test(`Home Bento tiles have zero inner scrollbars, clean top bar, and no summary strip at ${width}x${height} in ${theme}`, async (t) => {
+    test(`Home Bento tiles fill one unscrolled view with a clean top bar and no summary strip at ${width}x${height} in ${theme}`, async (t) => {
       const page = await openBentoHome(t, { width, height, theme });
 
       // 1. Compact utility bar: full Central date, NO duplicate "Home" heading, quiet Critical Dates pill when empty.
@@ -743,32 +743,27 @@ for (const [width, height] of [
       assert.equal(await page.getByRole("region", { name: "Home summary" }).count(), 0);
       await utility.getByRole("link", { name: "9 new leads · 3 follow-ups late" }).waitFor();
 
-      // 3. ZERO inner scrollbars on EVERY Home preview tile.
-      const tileChecks = await page.locator(".home-bento-grid .home-slice").evaluateAll((tiles) =>
-        tiles.map((tile) => {
-          const style = getComputedStyle(tile);
-          return {
-            label: tile.ariaLabel,
-            scrollHeight: tile.scrollHeight,
-            clientHeight: tile.clientHeight,
-            scrollWidth: tile.scrollWidth,
-            clientWidth: tile.clientWidth,
-            overflowY: style.overflowY,
-          };
-        }),
-      );
-      assert.ok(tileChecks.length >= 5, `expected at least 5 bento tiles, got ${tileChecks.length}`);
-      for (const tile of tileChecks) {
-        assert.ok(
-          tile.scrollHeight <= tile.clientHeight + 1,
-          `${tile.label} has inner vertical scroll (${tile.scrollHeight} > ${tile.clientHeight})`,
-        );
-        assert.ok(
-          tile.scrollWidth <= tile.clientWidth + 1,
-          `${tile.label} has inner horizontal overflow (${tile.scrollWidth} > ${tile.clientWidth})`,
-        );
-        assert.notEqual(tile.overflowY, "auto", `${tile.label} should not use overflow-y: auto`);
-        assert.notEqual(tile.overflowY, "scroll", `${tile.label} should not use overflow-y: scroll`);
+      // 3. The page never scrolls; the tiles meet flush inside the grid and none spills sideways.
+      const fit = await page.evaluate(() => {
+        const slot = document.getElementById("appMainSlot");
+        const grid = document.querySelector(".home-bento-grid")?.getBoundingClientRect();
+        const tiles = [...document.querySelectorAll(".home-bento-grid > .home-slice")].map((tile) => {
+          const box = tile.getBoundingClientRect();
+          return { label: tile.ariaLabel, bottom: box.bottom, widthFits: tile.scrollWidth <= tile.clientWidth + 1 };
+        });
+        return {
+          page: document.documentElement.scrollHeight <= innerHeight + 1,
+          slot: !slot || slot.scrollHeight <= slot.clientHeight + 1,
+          gridBottom: grid?.bottom ?? Number.POSITIVE_INFINITY,
+          tiles,
+        };
+      });
+      assert.ok(fit.page && fit.slot, `Home scrolls: ${JSON.stringify(fit)}`);
+      assert.ok(fit.gridBottom <= height, `the grid ends at ${fit.gridBottom}px, below the ${height}px view`);
+      assert.ok(fit.tiles.length >= 5, `expected at least 5 bento tiles, got ${fit.tiles.length}`);
+      for (const tile of fit.tiles) {
+        assert.ok(tile.widthFits, `${tile.label} has inner horizontal overflow`);
+        assert.ok(tile.bottom <= fit.gridBottom + 1, `${tile.label} spills below the grid`);
       }
 
       // 4. Empty Critical Dates tile is NOT drawn (collapsed into quiet top-bar pill).
@@ -802,7 +797,7 @@ test("Critical Dates tile renders when non-empty and collapses to top-bar pill w
   await datesTile.getByText(/Example Deal 2/).waitFor();
 });
 
-test("In motion and waiting shows all items at once in a multi-column grid with inline Wake and hides when empty", async (t) => {
+test("In motion and waiting lists every item with inline Wake and hides when empty", async (t) => {
   const marks: Record<string, unknown>[] = [];
   const page = await openBentoHome(t, {
     width: 1440,
@@ -814,16 +809,6 @@ test("In motion and waiting shows all items at once in a multi-column grid with 
   await waiting.waitFor();
   const rows = waiting.locator("[data-inbox-row]");
   assert.equal(await rows.count(), 4);
-
-  // Verify multi-column layout on desktop (at least two cards share a top row at different x coordinates).
-  const boxes = await rows.evaluateAll((nodes) =>
-    nodes.map((node) => {
-      const rect = node.getBoundingClientRect();
-      return { x: Math.round(rect.x), y: Math.round(rect.y) };
-    }),
-  );
-  const uniqueX = new Set(boxes.map((b) => b.x));
-  assert.ok(uniqueX.size >= 2, `expected multi-column grid on desktop, got x positions: ${JSON.stringify(boxes)}`);
 
   // Inline Wake button works immediately on a snoozed item without opening a modal.
   const snoozedRow = rows.filter({ hasText: "Send parking study to landlord" });
@@ -840,9 +825,9 @@ test("In motion and waiting shows all items at once in a multi-column grid with 
 test("Focus Modal opens with full scrollable list, filters, inline actions, live-refresh retention, and Escape close", async (t) => {
   const page = await openBentoHome(t, { width: 1440, height: 900 });
 
-  // Action Queue preview shows capped rows; clicking footer opens full Focus Modal.
+  // On a computer the Action Queue tile holds every row and scrolls them itself; its header opens the Focus Modal.
   const queueTile = page.getByRole("region", { name: "Action Queue", exact: true });
-  assert.equal(await queueTile.locator("[data-inbox-row]").count(), 4);
+  assert.equal(await queueTile.locator("[data-inbox-row]").count(), 6);
   await queueTile.locator(".home-tile-title-btn").click();
 
   const dialog = page.getByRole("dialog", { name: "Action Queue" });
@@ -911,11 +896,9 @@ for (const theme of ["light", "dark"] as const) {
 
     // Touch controls meet 16px font and 44px touch targets.
     const utility = page.getByRole("region", { name: "Home actions" });
-    for (const control of [
-      utility.getByRole("button", { name: "Cover Dell", exact: true }),
-      utility.getByRole("button", { name: "+ Add", exact: true }),
-    ]) {
-      assert.equal(await control.evaluate((node) => getComputedStyle(node).fontSize), "16px");
+    const cover = utility.getByRole("button", { name: "Cover Dell", exact: true });
+    assert.equal(await cover.evaluate((node) => getComputedStyle(node).fontSize), "16px");
+    for (const control of [cover, page.getByRole("button", { name: "Quick add", exact: true })]) {
       const box = await control.boundingBox();
       assert.ok(box && box.width >= 44 && box.height >= 44);
     }
@@ -1171,7 +1154,8 @@ test("Deals Needing Attention labels non-quiet reasons accurately and matches Mi
   assert.equal(/quiet/i.test(headText), false, `Deals header should not mislabel as quiet: ${headText}`);
 
   const badges = await attentionTile.locator(".home-deal-badge").allTextContents();
-  assert.deepEqual(badges, ["Missing step", "Needs attention"]);
+  // Only a missing step earns a badge; every other row reads its own reason.
+  assert.deepEqual(badges, ["Missing step"]);
 
   await attentionTile.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Deals Needing Attention" });

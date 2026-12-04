@@ -7,7 +7,10 @@ import {
   calendarMeetings,
   chat,
   chatTurns,
+  homeCriticalDates,
   homeDashboard,
+  homeHeavyDashboard,
+  homeHeavyMeetings,
   homeMeetings,
   knowledgeRevisions,
   populatedDealId,
@@ -228,21 +231,26 @@ async function stubAccounts(_app: App, browser: Browser) {
   );
 }
 
-async function stubHome(app: App, browser: Browser) {
+async function stubHome(app: App, browser: Browser, dashboard = homeDashboard, meetings = homeMeetings) {
   await seed(app, browser, "large");
-  await stubJson(app, browser, /\/api\/engine\/home\/inbox\?view=dashboard/, homeDashboard);
+  await stubJson(app, browser, /\/api\/engine\/home\/inbox\?view=dashboard/, dashboard);
   await stubJson(app, browser, "/api/engine/home/today", {
     ok: true,
     schema_version: "home-today.v1",
     today: "2026-12-03",
     viewer: "joe",
-    meetings: { state: "ready", items: homeMeetings },
+    meetings: { state: "ready", items: meetings },
     reminders: { state: "empty", late: [], upcoming: [] },
   });
   await stubJson(app, browser, /\/api\/engine\/weekly-reviews\?/, {
     items: [],
     open_deals: { count: 160, parked_count: 0, unit: "deals", revision: 1 },
   });
+}
+/** Every Home tile over-full: more rows than any tile's frame holds. */
+async function stubHeavyHome(app: App, browser: Browser) {
+  await stubHome(app, browser, homeHeavyDashboard, homeHeavyMeetings);
+  await stubJson(app, browser, /\/api\/engine\/calendar\/critical-dates/, homeCriticalDates);
 }
 async function busyBoard(app: App, browser: Browser) {
   const seedUrl = new URL("/data/board-seed.json", app.baseUrl);
@@ -306,6 +314,52 @@ for (const budget of budgets) {
     if (budget.data !== undefined) expect(data.dataShare, report).toBeGreaterThanOrEqual(budget.data);
   });
 }
+
+// The owner's rule for Home (2026-12-04): on a computer it never scrolls, however much it holds;
+// its tiles meet flush, keep their frames and scroll their own rows.
+for (const [state, prepare] of [
+  ["sparse", undefined],
+  ["populated", stubHome],
+  ["heavy", stubHeavyHome],
+] as const)
+  test(`B1 Home fills a computer screen without scrolling when ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await prepare?.(app, browser);
+    for (const viewport of [
+      { width: 1280, height: 720 },
+      { width: 1440, height: 900 },
+    ]) {
+      await browser.setViewport(viewport);
+      await app.open("/");
+      await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-attention')).toBeVisible();
+      await settled(browser);
+      const fit = await browser.evaluate(() => {
+        const slot = document.getElementById("appMainSlot");
+        const grid = document.querySelector(".home-bento-grid")?.getBoundingClientRect();
+        const tiles = [...document.querySelectorAll(".home-bento-grid > *")].map((tile) =>
+          tile.getBoundingClientRect(),
+        );
+        return {
+          page: document.documentElement.scrollHeight - innerHeight,
+          region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+          gridBottom: grid ? grid.bottom - innerHeight : Number.POSITIVE_INFINITY,
+          spill: Math.max(0, ...tiles.map((tile) => tile.bottom - (grid?.bottom ?? 0))),
+          // Tiles cover the grid but for its hairline seams: an omitted tile leaves no hole.
+          cover: grid ? tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0) / (grid.width * grid.height) : 0,
+        };
+      });
+      const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expect(fit.page, report).toBeLessThanOrEqual(1);
+      expect(fit.region, report).toBeLessThanOrEqual(1);
+      expect(fit.gridBottom, report).toBeLessThanOrEqual(0);
+      expect(fit.spill, report).toBeLessThanOrEqual(1);
+      expect(fit.cover, report).toBeGreaterThanOrEqual(0.97);
+    }
+  });
 
 test("B3 a phase tile's height follows its own content", {
   tags: ["regression", "spatial"],
