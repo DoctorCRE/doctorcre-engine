@@ -1,5 +1,6 @@
 // Scroll cues that css/scroll-motion.css draws. Nothing is marked at rest:
 // - a scroller carries data-scrolled once it leaves its top, so sticky headers can separate;
+// - a sideways strip that overflows carries data-scroll-overflow-start/end on each side that has more;
 // - with motion on, readers carry --scroll-progress, portal photos --media-drift, and feed items that start
 //   below the fold wait as data-reveal="below" until they scroll into view.
 // Progress and drift are set here rather than with CSS scroll timelines: a scroll-driven animation never
@@ -11,10 +12,11 @@ const REVEAL = [
   ".portal-thread > li",
   ".portal-content article",
 ].join(",");
-const READER = ":root, .app-layout-main";
+const STRIP = ".critical-dates, .knowledge-filters, .portal-deal-switcher ul";
+const READER = ":root, .app-layout-main, .activity-side > .activity-list, .playbook-inspector-body";
 const MEDIA = ".portal-media";
 
-type Flag = "scrolled" | "reveal";
+type Flag = "scrolled" | "reveal" | "scrollOverflowStart" | "scrollOverflowEnd";
 
 export function motionReduced(document: Document): boolean {
   return (
@@ -28,18 +30,17 @@ export function mountScrollMotion(document: Document = globalThis.document): () 
   const view = document.defaultView;
   const root = document.documentElement;
   // A page without layout (a test DOM) has nothing to scroll.
-  if (typeof view?.matchMedia !== "function") return () => {};
+  if (typeof view?.matchMedia !== "function" || typeof view.ResizeObserver !== "function") return () => {};
   const reduce = view.matchMedia("(prefers-reduced-motion: reduce)");
   const seen = new WeakSet<Element>();
 
   // The regions that clip an item; the lowest visible line among them and the window is its fold.
-  const clipsOf = (node: Element | null, clips: Element[] = []): Element[] =>
-    !node || node === document.body
-      ? clips
-      : clipsOf(
-          node.parentElement,
-          /auto|scroll|hidden|clip/.test(view.getComputedStyle(node).overflowY) ? [...clips, node] : clips,
-        );
+  const clipsOf = (node: Element | null, clipping: Map<Element, boolean>, clips: Element[] = []): Element[] => {
+    if (!node || node === document.body) return clips;
+    const clipped = clipping.get(node) ?? /auto|scroll|hidden|clip/.test(view.getComputedStyle(node).overflowY);
+    clipping.set(node, clipped);
+    return clipsOf(node.parentElement, clipping, clipped ? [...clips, node] : clips);
+  };
   const foldOf = (clips: Element[]) =>
     Math.min(view.innerHeight, ...clips.map((clip) => clip.getBoundingClientRect().bottom));
   // Rows wait until they rise above their fold. Checking position rather than visibility also frees a row a
@@ -62,14 +63,38 @@ export function mountScrollMotion(document: Document = globalThis.document): () 
     if (waiting.size) checking ||= view.requestAnimationFrame(release);
   };
   // Only an item wholly below its region's fold waits; anything a partner can already see stays put.
-  const holdBelowFold = (item: Element) => {
-    if (seen.has(item) || !(item instanceof view.HTMLElement) || !item.getClientRects().length) return;
-    seen.add(item);
-    const clips = clipsOf(item.parentElement);
-    if (item.getBoundingClientRect().top < foldOf(clips)) return;
-    item.dataset.reveal = "below";
-    waiting.set(item, clips);
+  // Every position is read before any item is marked, so a long feed costs one layout.
+  const holdBelowFold = (items: Element[]) => {
+    const clipping = new Map<Element, boolean>();
+    const below = items
+      .filter((item): item is HTMLElement => item instanceof view.HTMLElement && !seen.has(item))
+      .filter((item) => item.getClientRects().length > 0)
+      .map((item) => {
+        seen.add(item);
+        const clips = clipsOf(item.parentElement, clipping);
+        return { item, clips, low: item.getBoundingClientRect().top >= foldOf(clips) };
+      })
+      .filter(({ low }) => low);
+    for (const { item, clips } of below) {
+      item.dataset.reveal = "below";
+      waiting.set(item, clips);
+    }
   };
+
+  const strips = new WeakSet<Element>();
+  const measureEdges = (list: Element[]) => {
+    const edges = list.map((strip) => {
+      const start = Math.abs(strip.scrollLeft);
+      const more = strip.scrollWidth - strip.clientWidth;
+      return { strip, start: more > 0 && start > REST, end: more > 0 && more - start > REST };
+    });
+    for (const { strip, start, end } of edges) {
+      if (!(strip instanceof view.HTMLElement)) continue;
+      flag(strip, "scrollOverflowStart", start);
+      flag(strip, "scrollOverflowEnd", end);
+    }
+  };
+  const resized = new view.ResizeObserver((entries) => measureEdges(entries.map(({ target }) => target)));
 
   const drift = () => {
     const frames = [...document.querySelectorAll<HTMLElement>(MEDIA)];
@@ -88,6 +113,7 @@ export function mountScrollMotion(document: Document = globalThis.document): () 
     if (!(scroller instanceof view.HTMLElement)) return;
     flag(scroller, "scrolled", scroller.scrollTop > REST);
     check();
+    if (strips.has(scroller)) measureEdges([scroller]);
     if (motionReduced(document)) return;
     if (scroller.matches(READER)) {
       const range = scroller.scrollHeight - scroller.clientHeight;
@@ -102,10 +128,13 @@ export function mountScrollMotion(document: Document = globalThis.document): () 
     frame = 0;
     const roots = pending;
     pending = [];
-    for (const node of roots) {
-      if (!node.isConnected) continue;
-      if (!motionReduced(document)) for (const item of within(node, REVEAL)) holdBelowFold(item);
+    const live = roots.filter((node) => node.isConnected);
+    for (const strip of live.flatMap((node) => within(node, STRIP))) {
+      if (strips.has(strip)) continue;
+      strips.add(strip);
+      resized.observe(strip);
     }
+    if (!motionReduced(document)) holdBelowFold(live.flatMap((node) => within(node, REVEAL)));
     if (!motionReduced(document)) drift();
     check();
   };
@@ -148,7 +177,7 @@ export function mountScrollMotion(document: Document = globalThis.document): () 
     document.removeEventListener("toggle", onToggle, { capture: true });
     view.removeEventListener("resize", check);
     reduce.removeEventListener("change", onMotion);
-    for (const observer of [motion, added]) observer.disconnect();
+    for (const observer of [motion, added, resized]) observer.disconnect();
     for (const id of [frame, checking]) if (id) view.cancelAnimationFrame(id);
     still();
   };

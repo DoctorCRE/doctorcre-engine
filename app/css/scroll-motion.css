@@ -1,22 +1,9 @@
-/* Scroll cues set by src/ui/scroll-motion.ts. None draws at rest: each starts once a region scrolls or a hidden item comes into view. */
+/* Scroll cues set by src/ui/scroll-motion.ts. None draws at rest, and reduced motion turns every one off. */
 
-/* Depth under a sticky header once its region leaves the top. The Deal Workspace header already has a hairline, so it lifts instead. */
-.kanban-column[data-scrolled="true"] > h3,
-.home-slice[data-scrolled="true"] > header {
-  box-shadow: 0 var(--hairline-width) 0 var(--hairline);
-}
-:is(:root, .app-layout-main)[data-scrolled="true"] .deal-detail > .workspace-header { box-shadow: var(--shadow-raised); }
-
-/* Sideways strips settle on a whole item. */
-:is(.critical-dates, .knowledge-filters, .portal-deal-switcher ul) {
-  scroll-snap-type: x proximity;
-  scroll-padding-inline: var(--space-5);
-}
-:is(.critical-dates, .knowledge-filters, .portal-deal-switcher ul) > * { scroll-snap-align: start; }
-
-/* Reading progress: a 2px line along the top of a long reader, empty at the top. */
+/* Reading progress: a 2px line along the top of a long reader, empty until it scrolls. */
 .deal-detail > .workspace-header::after,
-.portal-content::before {
+.portal-content::before,
+:is(.activity-side > .activity-list, .playbook-inspector-body)::before {
   content: "";
   height: 2px;
   background: var(--fg-quiet);
@@ -26,9 +13,18 @@
 }
 .deal-detail > .workspace-header::after { position: absolute; inset: auto 0 0; }
 .portal-content::before { position: fixed; inset: 0 0 auto; z-index: 2; }
+/* Inside its own scroller the line sticks to the top and its negative margin gives back its height. */
+:is(.activity-side > .activity-list, .playbook-inspector-body)::before {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: block;
+  margin-block-end: -2px;
+}
+.playbook-inspector-body::before { top: calc(-1 * var(--space-3)); }
 
-/* Portal photos sit in a clipped frame so the drift never shows an edge. */
-.portal-media { width: fit-content; max-width: 100%; margin: 0; overflow: clip; border-radius: var(--radius-2); }
+/* Portal photos sit in a frame that clips the drift. */
+.portal-media { width: fit-content; max-width: 100%; margin: 0; overflow: clip; }
 .portal-media img { display: block; }
 
 @keyframes reveal-settle {
@@ -36,8 +32,42 @@
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  /* Depth under a sticky header once its region leaves the top. Headers that already draw a hairline lift instead. */
+  :root:not([data-motion="reduced"]) :is(.kanban-column[data-scrolled="true"] > h3, .home-slice[data-scrolled="true"] > header) {
+    box-shadow: 0 var(--hairline-width) 0 var(--hairline);
+  }
+  :root:not([data-motion="reduced"])
+    :is(
+      :is(:root, .app-layout-main)[data-scrolled="true"] .deal-detail > .workspace-header,
+      .invoice-ledger > .invoice-table[data-scrolled="true"] .invoice-column-head,
+      [data-scrolled="true"] .list-head
+    ) {
+    box-shadow: var(--shadow-raised);
+  }
+
+  /* Sideways strips settle on a whole item, and a hairline marks the side that has more. */
+  :root:not([data-motion="reduced"]) :is(.critical-dates, .knowledge-filters, .portal-deal-switcher ul) {
+    scroll-snap-type: x proximity;
+    scroll-padding-inline: var(--space-5);
+  }
+  :root:not([data-motion="reduced"]) :is(.critical-dates, .knowledge-filters, .portal-deal-switcher ul) > * {
+    scroll-snap-align: start;
+  }
+  :root:not([data-motion="reduced"]) [data-scroll-overflow-start="true"] {
+    box-shadow: inset var(--hairline-width) 0 0 var(--hairline-strong);
+  }
+  :root:not([data-motion="reduced"]) [data-scroll-overflow-end="true"] {
+    box-shadow: inset calc(-1 * var(--hairline-width)) 0 0 var(--hairline-strong);
+  }
+  :root:not([data-motion="reduced"]) [data-scroll-overflow-start="true"][data-scroll-overflow-end="true"] {
+    box-shadow:
+      inset var(--hairline-width) 0 0 var(--hairline-strong),
+      inset calc(-1 * var(--hairline-width)) 0 0 var(--hairline-strong);
+  }
+
   :root:not([data-motion="reduced"]) .deal-detail > .workspace-header::after,
-  :root:not([data-motion="reduced"]) .portal-content::before {
+  :root:not([data-motion="reduced"]) .portal-content::before,
+  :root:not([data-motion="reduced"]) :is(.activity-side > .activity-list, .playbook-inspector-body)::before {
     transform: scaleX(var(--scroll-progress, 0));
   }
 
@@ -45,7 +75,9 @@
   :root:not([data-motion="reduced"]) [data-reveal="below"] { opacity: 0.01; transform: translateY(6px); }
   :root:not([data-motion="reduced"]) [data-reveal="in"] { animation: reveal-settle var(--duration-hover) var(--ease-out); }
 
-  :root:not([data-motion="reduced"]) .portal-media img {
+  /* Photos drift only while the portal is scrolled; at the top they sit untouched. */
+  :root:not([data-motion="reduced"]) .portal-media img { transition: transform var(--duration-hover) var(--ease-out); }
+  :root[data-scrolled="true"]:not([data-motion="reduced"]) .portal-media img {
     transform: scale(1.04) translateY(calc(var(--media-drift, 0) * var(--space-1)));
   }
 }
