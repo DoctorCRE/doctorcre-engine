@@ -577,3 +577,88 @@ test("PostgreSQL protects both established capture batch hashes from the engine 
 	}
 	assert.equal((await session.upload([])).status, 200);
 });
+
+test("a consented call proves only the named deal and replay cannot change its purpose", async () => {
+	const session = nativeCall(id(920), id(900), "2026-11-19T02:00:00Z");
+	assert.equal((await session.claim()).status, 201);
+	assert.equal((await session.upload([])).status, 201);
+	const purpose = {
+		deal_id: id(10),
+		todo_key: "requirements",
+		participant_party_ids: [id(4)],
+	};
+	const consent = "all_participants";
+	for (const input of [
+		{ purposes: [purpose] },
+		{ consent, purposes: [{ ...purpose, deal_id: id(14) }] },
+		{
+			consent,
+			purposes: [{ ...purpose, participant_party_ids: [id(4), id(8)] }],
+		},
+		{ consent, purposes: [{ ...purpose, participant_party_ids: [] }] },
+		{ consent, purposes: [{ ...purpose, todo_key: "example_unknown" }] },
+	]) {
+		const rejected = await session.file(input);
+		assert.equal(rejected.status, 422);
+		assert.equal(rejected.body.error, "invalid_field_value");
+	}
+
+	const input = { consent, purposes: [purpose] };
+	const saved = await session.file(input);
+	assert.equal(saved.status, 201, JSON.stringify(saved.body));
+	assert.deepEqual(await session.file(input), { ...saved, status: 200 });
+	assert.equal(
+		(await session.file({ ...input, consent: "not_obtained" })).status,
+		409,
+	);
+	const activityId = saved.body.activity_id;
+	assert.deepEqual(
+		(
+			await db.query(
+				`select deal_id, todo_key, participant_party_ids from call_purpose
+			where activity_id = $1`,
+				[activityId],
+			)
+		).rows,
+		[purpose],
+	);
+	const evidence = (dealId: string) =>
+		db.query(
+			`select todo_key, source_kind, source_id, occurred_on::text, detail
+			from deal_step_evidence($1) where source_kind = 'call_report'`,
+			[dealId],
+		);
+	assert.deepEqual((await evidence(id(10))).rows, [
+		{
+			todo_key: "requirements",
+			source_kind: "call_report",
+			source_id: activityId,
+			occurred_on: "2026-11-18",
+			detail: "Call with consent and a named purpose",
+		},
+	]);
+	assert.deepEqual((await evidence(id(11))).rows, []);
+	await db.query(
+		`insert into call_purpose (activity_id, deal_id, todo_key, participant_party_ids)
+			values ($1, $2, 'requirements', array[$3::uuid])`,
+		[activityId, id(14), id(4)],
+	);
+	assert.deepEqual((await evidence(id(14))).rows, []);
+
+	const withoutConsent = nativeCall(id(921));
+	assert.equal((await withoutConsent.claim()).status, 201);
+	assert.equal((await withoutConsent.upload([])).status, 201);
+	const filed = await withoutConsent.file({
+		consent: "not_obtained",
+		purposes: [purpose],
+	});
+	assert.equal(filed.status, 201);
+	assert.deepEqual(
+		(
+			await db.query("select from call_purpose where activity_id = $1", [
+				filed.body.activity_id,
+			])
+		).rows,
+		[],
+	);
+});

@@ -48,7 +48,9 @@
 | [next.attention_sweep_delivery](next.attention_sweep_delivery.md)                             | 4       |         | BASE TABLE |
 | [next.building_ownership](next.building_ownership.md)                                         | 12      |         | BASE TABLE |
 | [next.calendar_agenda](next.calendar_agenda.md)                                               | 7       |         | BASE TABLE |
+| [next.calendar_occurrence](next.calendar_occurrence.md)                                       | 7       |         | BASE TABLE |
 | [next.calendar_review_dismissal](next.calendar_review_dismissal.md)                           | 7       |         | BASE TABLE |
+| [next.call_purpose](next.call_purpose.md)                                                     | 5       |         | BASE TABLE |
 | [next.candidate](next.candidate.md)                                                           | 17      |         | BASE TABLE |
 | [next.census_county](next.census_county.md)                                                   | 3       |         | BASE TABLE |
 | [next.change](next.change.md)                                                                 | 14      |         | BASE TABLE |

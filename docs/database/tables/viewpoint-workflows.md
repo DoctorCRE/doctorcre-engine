@@ -139,20 +139,22 @@ config:
 ---
 flowchart LR
   center["Todo"]
-  n0["Deal todo progress"]
+  n0["Activity (area)"]
   center --- n0
-  n1["Deals (area)"]
+  n1["Deal todo progress"]
   center --- n1
-  n2["Knowledge (area)"]
+  n2["Deals (area)"]
   center --- n2
-  n3["Offers (area)"]
+  n3["Knowledge (area)"]
   center --- n3
-  n4["Playbook override"]
+  n4["Offers (area)"]
   center --- n4
-  n5["Playbook step"]
+  n5["Playbook override"]
   center --- n5
-  n6["Users and jobs (area)"]
+  n6["Playbook step"]
   center --- n6
+  n7["Users and jobs (area)"]
+  center --- n7
 ```
 
 ### Workflow
@@ -193,6 +195,7 @@ flowchart LR
 
 | From table and columns                                                                    | To table and columns                                                          |
 | ----------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| [call_purpose](next.call_purpose.md) (`todo_key`)                                         | [todo](next.todo.md) (`key`)                                                  |
 | [company_document_template](next.company_document_template.md) (`todo_key`)               | [todo](next.todo.md) (`key`)                                                  |
 | [deal_plan_date](next.deal_plan_date.md) (`todo`)                                         | [todo](next.todo.md) (`key`)                                                  |
 | [deal_todo_progress](next.deal_todo_progress.md) (`changed_by_user_id`)                   | [app_user](next.app_user.md) (`id`)                                           |

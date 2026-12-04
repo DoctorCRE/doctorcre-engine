@@ -132,7 +132,7 @@ Record rent and NNN in annual dollars per square foot, tenant improvement allowa
 
 Reading a lease or email can propose a date. Confirmation is the partner's decision that the date is applicable and should be acted on. Preserve the source, including the exact version that establishes an option deadline. Calendar can show labeled proposals. Confirmed-only reminders are for commitments the partner has reviewed. The owner can reject a duplicate or a date that does not apply to a renewal.
 
-[Contract date warnings](../schema/add-contract-date-warnings.sql).
+An amendment proposes dates from its own version. An earlier confirmed date keeps its confirmation and source document. [Live capture records](../schema/add-live-capture-records.sql) · [Contract date warnings](../schema/add-contract-date-warnings.sql)
 
 ## Space needs, suites and building owners
 
@@ -140,7 +140,7 @@ A space need expresses what a client is looking for, including range, timing and
 
 ## Tours as meetings
 
-A planned tour outlines a potential visit and its stops. A visit the partners actually made is activity. An Outlook appointment is calendar evidence and can be shared by both partners. Keep a planned stop distinct from an observed visit and a confirmed meeting. A past meeting or tour can be reviewed for its outcome, not marked overdue merely because its date passed.
+A planned tour outlines a potential visit and its stops. A visit the partners actually made is activity. An Outlook appointment is calendar evidence and can be shared by both partners. Keep a planned stop distinct from an observed visit and a confirmed meeting. A past meeting or tour can be reviewed for its outcome, not marked overdue merely because its date passed. When Outlook moves a meeting, the partner’s attendance confirmation remains tied to the same occurrence. [Calendar occurrences](database/tables/next.calendar_occurrence.md)
 
 ## Marketing
 
@@ -168,7 +168,7 @@ Moving, holding, completing and replacing a step have different meanings. Holdin
 
 ### Native deal call capture
 
-A call can record an attempt, a reached conversation and an outcome supported by the capture. Preserve exact call and party identity. Partner calls are shared business activity while unfiled source evidence keeps its source authority.
+A call can record an attempt, a reached conversation and an outcome supported by the capture. Preserve exact call and party identity. Partner calls are shared business activity while unfiled source evidence keeps its source authority. A consented call with a named requirements purpose can prove that step for the deal the purpose names. [Call purposes](database/tables/next.call_purpose.md)
 
 [Call capture sessions](../schema/add-call-capture-sessions.sql), [Private call log](../schema/add-private-call-log.sql), [Call read policies](../schema/add-call-read-policies.sql), [Remove call privacy](../schema/remove-call-privacy.sql).
 

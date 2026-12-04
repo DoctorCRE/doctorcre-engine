@@ -6,7 +6,7 @@ import {
 	nextDealDetailQuery,
 	readNextDealDetail,
 } from "./deals/next-detail.ts";
-import { workflowSettlementsOf } from "./deals/plan-read.ts";
+import { criticalDatesOf } from "./deals/plan-read.ts";
 import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
@@ -531,6 +531,34 @@ async function recordFacts(
 				.where("deal.id", "=", id)
 				.executeTakeFirstOrThrow();
 			const { client_id, client_name, participants } = deal;
+			const critical_dates = await criticalDatesOf(db, sql.val(id))
+				.leftJoin("lease_version as lv", "lv.id", "cd.lease_version_id")
+				.leftJoin("document as source_doc", (join) =>
+					join.on((eb) =>
+						eb(
+							"source_doc.id",
+							"=",
+							eb.fn.coalesce("lv.document_id", "cd.document_id"),
+						),
+					),
+				)
+				.select([
+					"source_doc.id as document_id",
+					"source_doc.name as document_name",
+				])
+				.execute();
+			const workflow_steps = deal.checklist.phases.flatMap(({ items }) =>
+				items.flatMap(({ settlement, evidence_ref }) => {
+					if (!settlement) return [];
+					return [
+						{
+							...settlement,
+							...(settlement.todo_key === "executed_lease" &&
+								settlement.state === "proved_on_day" && { evidence_ref }),
+						},
+					];
+				}),
+			);
 			const requirements =
 				skill === "client_website" || skill === "requirement_email"
 					? await db
@@ -581,7 +609,15 @@ async function recordFacts(
 				outcome: deal.outcome,
 				closed_on: deal.closed_on,
 				invoiced_on: deal.invoiced_on,
-				workflow_steps: workflowSettlementsOf(deal.checklist),
+				workflow_steps,
+				critical_dates: critical_dates.map(
+					({ document_id, document_name, ...date }) => ({
+						...date,
+						...(document_id && {
+							document: { id: document_id, name: document_name },
+						}),
+					}),
+				),
 				brokerage_context: await readBrokerageContext(db, id),
 				client:
 					client_id !== null && client_name !== null
@@ -590,9 +626,6 @@ async function recordFacts(
 				...(requirements && {
 					requirements,
 					market,
-					critical_dates: deal.critical_dates.map(
-						({ kind, due_on, status }) => ({ kind, due_on, status }),
-					),
 					market_agents: participants
 						.filter(({ role }) => role === "market_agent")
 						.map(({ party_id, name }) => ({ party_id, name })),
