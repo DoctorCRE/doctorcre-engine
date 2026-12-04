@@ -1,0 +1,532 @@
+{
+  "engine_url": "https://engine.example.test",
+  "week": "2026-11-30",
+  "now": "2026-12-02T15:00:00Z",
+  "partners": [
+    {
+      "id": "00000000-0000-4000-8000-000000000091",
+      "slug": "partner_a",
+      "name": "Example Partner A",
+      "is_self": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000092",
+      "slug": "partner_b",
+      "name": "Example Partner B",
+      "is_self": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000093",
+      "slug": "partner_c",
+      "name": "Example Partner C",
+      "is_self": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000094",
+      "slug": null,
+      "name": "Example Company",
+      "is_self": false
+    }
+  ],
+  "accounts": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "platform": "linkedin",
+      "handle": "example-dental-co",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000102",
+      "platform": "instagram",
+      "handle": "example-partner-a",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000103",
+      "platform": "facebook",
+      "handle": "example-partner-b",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000092",
+        "slug": "partner_b",
+        "name": "Example Partner B"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000104",
+      "platform": "linkedin",
+      "handle": "example-partner-c",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000093",
+        "slug": "partner_c",
+        "name": "Example Partner C"
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000105",
+      "platform": "linkedin",
+      "handle": "example-company",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000094",
+        "slug": null,
+        "name": "Example Company"
+      }
+    }
+  ],
+  "posts": [
+    {
+      "id": "00000000-0000-4000-8000-000000000201",
+      "social_account_id": "00000000-0000-4000-8000-000000000101",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "platform": "linkedin",
+      "status": "drafted",
+      "scheduled_at": "2026-12-03T15:00:00+00:00",
+      "published_at": null,
+      "can_review": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000202",
+      "social_account_id": "00000000-0000-4000-8000-000000000101",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "platform": "linkedin",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-04T16:00:00+00:00",
+      "published_at": null,
+      "can_review": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000203",
+      "social_account_id": "00000000-0000-4000-8000-000000000103",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000092",
+        "slug": "partner_b",
+        "name": "Example Partner B"
+      },
+      "platform": "facebook",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-03T18:00:00+00:00",
+      "published_at": null,
+      "can_review": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000204",
+      "social_account_id": "00000000-0000-4000-8000-000000000104",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000093",
+        "slug": "partner_c",
+        "name": "Example Partner C"
+      },
+      "platform": "linkedin",
+      "status": "published",
+      "scheduled_at": "2026-12-01T15:00:00+00:00",
+      "published_at": "2026-12-01T15:00:00+00:00",
+      "can_review": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000205",
+      "social_account_id": "00000000-0000-4000-8000-000000000105",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000094",
+        "slug": null,
+        "name": "Example Company"
+      },
+      "platform": "linkedin",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-05T15:00:00+00:00",
+      "published_at": null,
+      "can_review": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000206",
+      "social_account_id": "00000000-0000-4000-8000-000000000103",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000092",
+        "slug": "partner_b",
+        "name": "Example Partner B"
+      },
+      "platform": "facebook",
+      "status": "cancelled",
+      "scheduled_at": "2026-12-02T14:00:00+00:00",
+      "published_at": null,
+      "can_review": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000207",
+      "social_account_id": "00000000-0000-4000-8000-000000000102",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "platform": "instagram",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-07T05:30:00+00:00",
+      "published_at": null,
+      "can_review": true
+    }
+  ],
+  "calendar_posts": [
+    {
+      "id": "00000000-0000-4000-8000-000000000201",
+      "social_account_id": "00000000-0000-4000-8000-000000000101",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "platform": "linkedin",
+      "status": "drafted",
+      "scheduled_at": "2026-12-03T15:00:00+00:00",
+      "published_at": null,
+      "can_review": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000202",
+      "social_account_id": "00000000-0000-4000-8000-000000000101",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "platform": "linkedin",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-04T16:00:00+00:00",
+      "published_at": null,
+      "can_review": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000203",
+      "social_account_id": "00000000-0000-4000-8000-000000000103",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000092",
+        "slug": "partner_b",
+        "name": "Example Partner B"
+      },
+      "platform": "facebook",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-03T18:00:00+00:00",
+      "published_at": null,
+      "can_review": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000204",
+      "social_account_id": "00000000-0000-4000-8000-000000000104",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000093",
+        "slug": "partner_c",
+        "name": "Example Partner C"
+      },
+      "platform": "linkedin",
+      "status": "published",
+      "scheduled_at": "2026-12-01T15:00:00+00:00",
+      "published_at": "2026-12-01T15:00:00+00:00",
+      "can_review": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000205",
+      "social_account_id": "00000000-0000-4000-8000-000000000105",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000094",
+        "slug": null,
+        "name": "Example Company"
+      },
+      "platform": "linkedin",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-05T15:00:00+00:00",
+      "published_at": null,
+      "can_review": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000206",
+      "social_account_id": "00000000-0000-4000-8000-000000000103",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000092",
+        "slug": "partner_b",
+        "name": "Example Partner B"
+      },
+      "platform": "facebook",
+      "status": "cancelled",
+      "scheduled_at": "2026-12-02T14:00:00+00:00",
+      "published_at": null,
+      "can_review": false
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000207",
+      "social_account_id": "00000000-0000-4000-8000-000000000102",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "platform": "instagram",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-07T05:30:00+00:00",
+      "published_at": null,
+      "can_review": true
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000208",
+      "social_account_id": "00000000-0000-4000-8000-000000000102",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "platform": "instagram",
+      "status": "scheduled",
+      "scheduled_at": "2026-12-07T07:00:00+00:00",
+      "published_at": null,
+      "can_review": true
+    }
+  ],
+  "linkedin_day_7": [
+    {
+      "post_id": "00000000-0000-4000-8000-000000000301",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "day_7_complete": true,
+      "has_hand_entry": false,
+      "can_review": true
+    },
+    {
+      "post_id": "00000000-0000-4000-8000-000000000302",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      },
+      "day_7_complete": false,
+      "has_hand_entry": false,
+      "can_review": true
+    },
+    {
+      "post_id": "00000000-0000-4000-8000-000000000303",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000093",
+        "slug": "partner_c",
+        "name": "Example Partner C"
+      },
+      "day_7_complete": false,
+      "has_hand_entry": true,
+      "can_review": false
+    }
+  ],
+  "syncs": [
+    {
+      "source": "linkedin_chrome",
+      "run_on": "2026-12-02",
+      "outcome": "ok",
+      "posts_read": 3,
+      "error": null,
+      "started_at": "2026-12-02T11:00:00+00:00",
+      "finished_at": "2026-12-02T11:04:00+00:00",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000091",
+        "slug": "partner_a",
+        "name": "Example Partner A"
+      }
+    },
+    {
+      "source": "linkedin_chrome",
+      "run_on": "2026-12-02",
+      "outcome": "needs_sign_in",
+      "posts_read": 0,
+      "error": null,
+      "started_at": "2026-12-02T11:00:00+00:00",
+      "finished_at": "2026-12-02T11:04:00+00:00",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000092",
+        "slug": "partner_b",
+        "name": "Example Partner B"
+      }
+    },
+    {
+      "source": "linkedin_chrome",
+      "run_on": "2026-12-01",
+      "outcome": "failed",
+      "posts_read": 0,
+      "error": "selector_missing",
+      "started_at": "2026-12-01T11:00:00+00:00",
+      "finished_at": "2026-12-01T11:04:00+00:00",
+      "owner": {
+        "id": "00000000-0000-4000-8000-000000000093",
+        "slug": "partner_c",
+        "name": "Example Partner C"
+      }
+    },
+    {
+      "source": "linkedin_chrome",
+      "run_on": "2026-11-20",
+      "outcome": "needs_sign_in",
+      "posts_read": 0,
+      "error": null,
+      "started_at": "2026-11-20T11:00:00+00:00",
+      "finished_at": "2026-11-20T11:04:00+00:00",
+      "owner": null
+    },
+    {
+      "source": "meta_insights",
+      "run_on": "2026-12-02",
+      "outcome": "ok",
+      "posts_read": 3,
+      "error": null,
+      "started_at": "2026-12-02T11:00:00+00:00",
+      "finished_at": "2026-12-02T11:04:00+00:00",
+      "owner": null
+    }
+  ],
+  "day_7_accounts": [
+    {
+      "id": "00000000-0000-4000-8000-000000000101",
+      "platform": "linkedin",
+      "handle": "example-dental-co",
+      "posts": 4,
+      "best": {
+        "id": "00000000-0000-4000-8000-000000000401",
+        "published_at": "2026-11-10T15:00:00+00:00",
+        "engagement_per_view": 0.0412
+      },
+      "worst": {
+        "id": "00000000-0000-4000-8000-000000000402",
+        "published_at": "2026-11-03T15:00:00+00:00",
+        "engagement_per_view": 0.0108
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000104",
+      "platform": "linkedin",
+      "handle": "example-partner-c",
+      "posts": 2,
+      "best": {
+        "id": "00000000-0000-4000-8000-000000000403",
+        "published_at": "2026-11-12T15:00:00+00:00",
+        "engagement_per_view": 0.0275
+      },
+      "worst": {
+        "id": "00000000-0000-4000-8000-000000000404",
+        "published_at": "2026-11-05T15:00:00+00:00",
+        "engagement_per_view": 0.0199
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000105",
+      "platform": "linkedin",
+      "handle": "example-company",
+      "posts": 3,
+      "best": {
+        "id": "00000000-0000-4000-8000-000000000405",
+        "published_at": "2026-11-11T15:00:00+00:00",
+        "engagement_per_view": 0.0503
+      },
+      "worst": {
+        "id": "00000000-0000-4000-8000-000000000406",
+        "published_at": "2026-11-04T15:00:00+00:00",
+        "engagement_per_view": 0.0121
+      }
+    }
+  ],
+  "edit": {
+    "before": "Three new leases closed this month.",
+    "after": "Four new leases closed this quarter."
+  },
+  "templates": [
+    {
+      "id": "00000000-0000-4000-8000-000000000501",
+      "name": "Harbor City quarterly carousel",
+      "format": "document",
+      "is_approved": true,
+      "introduced_on": "2026-11-20",
+      "retired_on": null,
+      "fresh": true,
+      "preview": true,
+      "uses": {
+        "total": 0,
+        "last_used_at": null
+      },
+      "cooldowns": [],
+      "day_7": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000502",
+      "name": "Example Dental opening story",
+      "format": "document",
+      "is_approved": false,
+      "introduced_on": "2026-11-20",
+      "retired_on": null,
+      "fresh": true,
+      "preview": true,
+      "uses": {
+        "total": 0,
+        "last_used_at": null
+      },
+      "cooldowns": [],
+      "day_7": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000503",
+      "name": "Practice tour photo set",
+      "format": "photo_set",
+      "is_approved": true,
+      "introduced_on": "2026-11-20",
+      "retired_on": null,
+      "fresh": true,
+      "preview": false,
+      "uses": {
+        "total": 0,
+        "last_used_at": null
+      },
+      "cooldowns": [],
+      "day_7": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000504",
+      "name": "Single listing photo",
+      "format": "photo",
+      "is_approved": false,
+      "introduced_on": "2026-11-20",
+      "retired_on": null,
+      "fresh": true,
+      "preview": false,
+      "uses": {
+        "total": 0,
+        "last_used_at": null
+      },
+      "cooldowns": [],
+      "day_7": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000505",
+      "name": "Office walk-through clip",
+      "format": "video",
+      "is_approved": true,
+      "introduced_on": "2026-11-20",
+      "retired_on": null,
+      "fresh": true,
+      "preview": false,
+      "uses": {
+        "total": 0,
+        "last_used_at": null
+      },
+      "cooldowns": [],
+      "day_7": null
+    }
+  ]
+}

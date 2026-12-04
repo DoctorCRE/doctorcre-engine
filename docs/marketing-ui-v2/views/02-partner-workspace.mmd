@@ -1,0 +1,33 @@
+flowchart TD
+	n1(["Marketing opens or the week changes"])
+	n2{{"Is the saved choice a real partner view?"}}
+	n3["Mine"]
+	n4["All partners"]
+	n5["One partner's view"]
+	n6["Status strip: awaiting approval, next post, your sync, posting coverage"]
+	n7{{"Does your own LinkedIn sync need you?"}}
+	n8(["Notice: sign in on the office Mac"])
+	n9(["No notice for you"])
+	n10["Team snapshot: one row per partner with counts, sync health and day 7"]
+	n11["That partner's sync shown by name, read only"]
+	n12(["Partner switcher stays in place while the new week loads"])
+	n1 -->|Check the address| n2
+	n2 -->|Missing or unknown, address cleaned up| n3
+	n2 -->|All partners| n4
+	n2 -->|A named partner| n5
+	n3 -->|Shows at the top| n6
+	n3 -->|Looks only at your own sync| n7
+	n7 -->|Needs a sign-in| n8
+	n7 -->|Running, or only another partner's sync stopped| n9
+	n4 -->|Shows| n10
+	n5 -->|Shows| n11
+	n1 -.->|Keeps the last list of partners| n12
+	class n1,n8,n9,n12 terminal
+	class n3,n4,n5 stage
+	class n6,n10,n11 step
+	class n2,n7 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
