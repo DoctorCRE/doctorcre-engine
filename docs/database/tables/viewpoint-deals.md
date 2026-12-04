@@ -444,7 +444,7 @@ flowchart LR
 | [imported_deal_party](next.imported_deal_party.md) (`deal_id`)                                    | [deal](next.deal.md) (`id`)                                                |
 | [introduction](next.introduction.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                |
 | [introduction](next.introduction.md) (`deal_id`, `introduced_party_id`, `maker_client_role`)      | [deal_party](next.deal_party.md) (`deal_id`, `party_id`, `role`)           |
-| [deal_invoice](next.deal_invoice.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                                |
+| [deal_invoice](next.deal_invoice.md) (`deal_id`)                                                  | [deal](next.deal.md) (`id`)                                                |
 | [invoice_email](next.invoice_email.md) (`deal_id`)                                                | [deal](next.deal.md) (`id`)                                                |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `applied_phase_at`)                            | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)  |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `prior_phase_at`)                              | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)  |

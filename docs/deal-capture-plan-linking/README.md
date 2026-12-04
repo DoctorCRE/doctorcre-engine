@@ -8,11 +8,11 @@ Open the [interactive blueprint](index.html) for the partner-readable picture.
 
 ## Three waves
 
-| Wave | Outcome for the partners | Steps | Status |
-| --- | --- | --- | --- |
-| 1. Accurate Plan from facts already saved | Every screen, Ask Doc and the suggestion job agree on what is done and why. The Plan forecasts expected signing with any gap named. Invoices and receipts record before splits exist. | DC-1 to DC-11 | Executable batch in [foreman-plan.yaml](foreman-plan.yaml) |
-| 2. Live capture | Mail, attachments, signed leases, meetings, calls and invoice mail reach the right deal by fixed rules or wait for a partner. Signed leases propose their key dates. | DC-12 to DC-20 | Drawn. Built after its own Gate 1. |
-| 3. Portfolio backfill | Every past deal, open or ended, is filled in once from its sources, rehearsed on staging, with no messages to clients. | DC-21 to DC-24 | Drawn. Built after Wave 2. |
+| Wave                                      | Outcome for the partners                                                                                                                                                              | Steps          | Status                                                     |
+| ----------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------- | ---------------------------------------------------------- |
+| 1. Accurate Plan from facts already saved | Every screen, Ask Doc and the suggestion job agree on what is done and why. The Plan forecasts expected signing with any gap named. Invoices and receipts record before splits exist. | DC-1 to DC-11  | Executable batch in [foreman-plan.yaml](foreman-plan.yaml) |
+| 2. Live capture                           | Mail, attachments, signed leases, meetings, calls and invoice mail reach the right deal by fixed rules or wait for a partner. Signed leases propose their key dates.                  | DC-12 to DC-20 | Drawn. Built after its own Gate 1.                         |
+| 3. Portfolio backfill                     | Every past deal, open or ended, is filled in once from its sources, rehearsed on staging, with no messages to clients.                                                                | DC-21 to DC-24 | Drawn. Built after Wave 2.                                 |
 
 ## System boundaries
 
@@ -24,17 +24,17 @@ Open the [interactive blueprint](index.html) for the partner-readable picture.
 
 ## Pages
 
-| Page | What it holds |
-| --- | --- |
-| [index.html](index.html) | Interactive blueprint with the four diagrams and the key decisions. |
-| [flows.md](flows.md) | Every step with inputs, outputs, saved fields, errors, shared state and access. |
-| [current-state.md](current-state.md) | Pinned base, keep-or-drop table, mounted routes, source probes and negative controls. |
-| [slices.md](slices.md) | Wave 1 slices with files and proofs, and the Wave 2 and Wave 3 roadmap. |
-| [lanes.md](lanes.md) | Parallel lanes, file ownership and integration order. |
-| [questions.md](questions.md) | Five open owner decisions with recommendations. |
-| [decisions.md](decisions.md) | Settled rulings carried forward verbatim. |
-| [glossary.md](glossary.md) | Terms this drawing adds or narrows. |
-| [verification.md](verification.md) | How to verify the drawing, the recorded Gate 1 results, replay checkpoints and integrated-head assertions. |
-| [foreman-plan.yaml](foreman-plan.yaml), [slices.yaml](slices.yaml) | Foreman large-plan index and slices. |
-| [replay-fixture.json](replay-fixture.json), [replay-starting-state.json](replay-starting-state.json) | Synthetic replay for Wave 1. |
-| [views/](views/) | Mermaid sources and checked SVGs. |
+| Page                                                                                                 | What it holds                                                                                              |
+| ---------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| [index.html](index.html)                                                                             | Interactive blueprint with the four diagrams and the key decisions.                                        |
+| [flows.md](flows.md)                                                                                 | Every step with inputs, outputs, saved fields, errors, shared state and access.                            |
+| [current-state.md](current-state.md)                                                                 | Pinned base, keep-or-drop table, mounted routes, source probes and negative controls.                      |
+| [slices.md](slices.md)                                                                               | Wave 1 slices with files and proofs, and the Wave 2 and Wave 3 roadmap.                                    |
+| [lanes.md](lanes.md)                                                                                 | Parallel lanes, file ownership and integration order.                                                      |
+| [questions.md](questions.md)                                                                         | Five open owner decisions with recommendations.                                                            |
+| [decisions.md](decisions.md)                                                                         | Settled rulings carried forward verbatim.                                                                  |
+| [glossary.md](glossary.md)                                                                           | Terms this drawing adds or narrows.                                                                        |
+| [verification.md](verification.md)                                                                   | How to verify the drawing, the recorded Gate 1 results, replay checkpoints and integrated-head assertions. |
+| [foreman-plan.yaml](foreman-plan.yaml), [slices.yaml](slices.yaml)                                   | Foreman large-plan index and slices.                                                                       |
+| [replay-fixture.json](replay-fixture.json), [replay-starting-state.json](replay-starting-state.json) | Synthetic replay for Wave 1.                                                                               |
+| [views/](views/)                                                                                     | Mermaid sources and checked SVGs.                                                                          |

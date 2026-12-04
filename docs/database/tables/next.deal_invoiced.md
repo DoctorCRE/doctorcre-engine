@@ -13,9 +13,9 @@ One row per deal with a recorded invoice occurrence. The earliest invoice day ke
 
 ## Referenced Tables
 
-| Name                                                          | Columns | Comment | Type       |
-| ------------------------------------------------------------- | ------- | ------- | ---------- |
-| [next.deal_invoice](next.deal_invoice.md) | 7 | | BASE TABLE |
+| Name                                      | Columns | Comment | Type       |
+| ----------------------------------------- | ------- | ------- | ---------- |
+| [next.deal_invoice](next.deal_invoice.md) | 7       |         | BASE TABLE |
 
 ---
 

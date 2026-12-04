@@ -12,19 +12,19 @@ Every schema change in this repository edits `schema/next.sql` as well as its mi
 
 ## Lanes
 
-| Lane | Starts from | Slices in order | Exclusive write files |
-| --- | --- | --- | --- |
-| `lane-records` | The base | W1-A, then W1-C | Every file listed for W1-A and W1-C in [slices](slices.md). This includes the only edits to `schema/next.sql`, `docs/database/**` and `docs/new-database.md`. |
-| `lane-forecast` | W1-A's finished commit | W1-B | `engine/deals/plan.ts`, `engine/deals/plan.test.ts`, `engine/deals/calendar-plans.test.ts`, `docs/screens/deals.md` |
+| Lane            | Starts from            | Slices in order | Exclusive write files                                                                                                                                         |
+| --------------- | ---------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `lane-records`  | The base               | W1-A, then W1-C | Every file listed for W1-A and W1-C in [slices](slices.md). This includes the only edits to `schema/next.sql`, `docs/database/**` and `docs/new-database.md`. |
+| `lane-forecast` | W1-A's finished commit | W1-B            | `engine/deals/plan.ts`, `engine/deals/plan.test.ts`, `engine/deals/calendar-plans.test.ts`, `docs/screens/deals.md`                                           |
 
 ## Serialized shared files
 
-| File | Owner | Order |
-| --- | --- | --- |
-| `schema/next.sql` | `lane-records` | W1-A, then W1-C |
-| `engine/deals/step-evidence.ts`, `engine/deals/step-evidence.test.ts` | `lane-records` | W1-A creates them. W1-C adds the invoice and receipt rules. |
-| `engine/deals/next-read.ts` | `lane-records` | W1-A moves the imported invoice read to the shared state. W1-C points it at `deal_invoice`. |
-| `docs/database/.tbls.yml`, `docs/database/tables/README.md`, `docs/new-database.md` | `lane-records` | W1-A, then W1-C |
+| File                                                                                | Owner          | Order                                                                                       |
+| ----------------------------------------------------------------------------------- | -------------- | ------------------------------------------------------------------------------------------- |
+| `schema/next.sql`                                                                   | `lane-records` | W1-A, then W1-C                                                                             |
+| `engine/deals/step-evidence.ts`, `engine/deals/step-evidence.test.ts`               | `lane-records` | W1-A creates them. W1-C adds the invoice and receipt rules.                                 |
+| `engine/deals/next-read.ts`                                                         | `lane-records` | W1-A moves the imported invoice read to the shared state. W1-C points it at `deal_invoice`. |
+| `docs/database/.tbls.yml`, `docs/database/tables/README.md`, `docs/new-database.md` | `lane-records` | W1-A, then W1-C                                                                             |
 
 ## Cross-lane contract
 

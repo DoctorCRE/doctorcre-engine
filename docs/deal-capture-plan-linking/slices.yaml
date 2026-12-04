@@ -3,21 +3,21 @@
   stateful: true
   criteria:
     - text: "For a synthetic portfolio of open, parked, won, lost and imported-overlay deals, the board columns, open counts, deal detail phase and outcome, attention and Ontology deal paths return the same phase, outcome, closed day and invoiced day as at the pinned base (DC-1, DC-5)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "A deal whose only phase row is an old-system seed with equal clocks and no earlier row reads phase entry basis seeded_unknown with no entry day, while a native move reads recorded_move with its day (DC-1)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Each selected workflow step carries its track and the workflow carries its forecast kind; a Lease workflow chosen from a legacy reason on a deal with no kind reads the lease typical lengths (DC-2)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "A filed executed lease, an imported invoice date, a noncancelled ordered tour route, a completed tour with its activity, a confirmed lender introduction and an accepted offer round each prove their step on the Plan with source and day, while a generic note, an inactive portal, an offer with status unknown and an unconfirmed calendar item leave their steps open (DC-2, DC-3)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "An explicit partner skip stays skipped and attributed even when proof exists; a partner check stays checked; two sources with different days for one step show one conflict; reopening a check leaves independent proof visible (DC-4)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Reading Plan, board, detail, attention, suggestions or Doc never inserts or updates deal_todo_progress, playbook_completion, deal_plan_date, critical_date or deal_phase_change (DC-4)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "The workflow suggestion job proposes no step whose state is proved, partner checked or partner skipped, and Plan, board timeline, detail and suggestions report the same state for every step of the same synthetic deal (DC-5)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "The migration applies to the pinned schema, a second application changes nothing, and the synthetic replay event evidence.cedar_settle returns the drawn states (DC-1, DC-2, DC-3, DC-4)."
-      proof: {kind: test}
+      proof: { kind: test }
   non_goals:
     - "Forecast chain and late-work alert changes, which belong to the forecast slice."
     - "Invoice occurrence, installment matching and money capture, which belong to the money slice."
@@ -60,19 +60,19 @@
   stateful: true
   criteria:
     - text: "A reason-selected Lease deal with no recorded kind shows an expected signing day instead of kind_not_recorded (DC-6, DC-7)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Adding an untimed alongside or partner-checked step leaves every downstream expected day unchanged (DC-7)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "A confirmed target on a main step with no typical length still appears and anchors the expected days after it (DC-7)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "A main step with neither a typical length nor a target ends only the estimates after it, and the gap names that step (DC-7)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "A seeded_unknown phase entry shows an unknown current-step age and raises no late-work alert, and lost, closed and parked deals raise no new late-work alert (DC-6, DC-8)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Move-in and the 90-day check-in keep their own dates, and recorded, confirmed and estimated dates keep their distinct Plan display (DC-7)."
-      proof: {kind: drive, not_drivable: null}
+      proof: { kind: drive, not_drivable: null }
     - text: "The synthetic replay events forecast.reason_selected_lease and forecast.seed_only_entry return the drawn chains (DC-6, DC-7, DC-8)."
-      proof: {kind: test}
+      proof: { kind: test }
   non_goals:
     - "New typical lengths, a Land workflow or a renewal timing profile."
     - "Changing which critical date kinds wait on a step."
@@ -90,19 +90,19 @@
   stateful: true
   criteria:
     - text: "With no commission ladder and no known gross, a partner records a positive installment with an invoice day and later marks it paid; Invoices shows the known amount, the rest unknown and the split pending (DC-9, DC-11)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Once a gross is saved, an installment total above it is refused with payments_exceed_gross and nothing is saved (DC-9)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Every imported invoice marker appears as an imported invoice occurrence with its day, and the deal's invoiced day, board column and open-name reservation are unchanged from the pinned base (DC-10)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Two installments invoiced on different days each match their own invoice mail once, and a repeat of either mail changes nothing (DC-10)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "A native installment invoiced on the same day as an imported marker links to that occurrence and keeps its imported provenance; a different day keeps both and the invoice step shows a conflict (DC-10, DC-3)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "Fee receipt is proved only when the gross is known, the installments add up to it and every installment is received; one paid installment of an unknown schedule stays partial (DC-11)."
-      proof: {kind: test}
+      proof: { kind: test }
     - text: "The migration applies to the schema after the shared-read slice, a second application changes nothing, and the synthetic replay event money.schedule_without_tiers returns the drawn status (DC-9, DC-10, DC-11)."
-      proof: {kind: test}
+      proof: { kind: test }
   non_goals:
     - "Loading real commission ladders or partner splits."
     - "Changing whether invoice mail can move a deal's phase."

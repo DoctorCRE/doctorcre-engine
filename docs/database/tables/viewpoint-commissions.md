@@ -98,7 +98,7 @@ flowchart LR
 | [commission_tier](next.commission_tier.md) (`partner_user_id`)           | [app_user](next.app_user.md) (`id`)                                |
 | [commission_tier](next.commission_tier.md) (`user_id`)                   | [app_user](next.app_user.md) (`id`)                                |
 | [commission_tier](next.commission_tier.md) (`changed_by_job`)            | [job](next.job.md) (`slug`)                                        |
-| [deal_invoice](next.deal_invoice.md) (`payment_id`, `deal_id`)         | [commission_payment](next.commission_payment.md) (`id`, `deal_id`) |
+| [deal_invoice](next.deal_invoice.md) (`payment_id`, `deal_id`)           | [commission_payment](next.commission_payment.md) (`id`, `deal_id`) |
 | [invoice_email](next.invoice_email.md) (`payment_id`, `deal_id`)         | [commission_payment](next.commission_payment.md) (`id`, `deal_id`) |
 
 ## Connects to

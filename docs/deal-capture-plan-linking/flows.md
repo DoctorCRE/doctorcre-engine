@@ -6,17 +6,17 @@ Refusals use the existing `Refusal(status, code)` envelope and `SaveRefusal`. A 
 
 ## Shared state
 
-| State | Owner | Written by | Read by |
-| --- | --- | --- | --- |
-| `deal`, `deal_phase_change`, `imported_deal_board` | Existing deal records | Existing deal saves and imports | DC-1 only. Every other reader goes through DC-1. |
-| `deal_state` view (new) | DC-1 | Never written. Derived on read. | Board, deal detail, Plan, attention, workflow suggestions, Doc, Ontology paths, DC-21 |
-| `deal_todo_progress` | Partner checks, skips and approved overrides | `complete_deal_todo`, `reopen_deal_todo`, `write_deal_todo_skip` | DC-4 |
-| `playbook_completion` | Attributed check history | `complete_deal_todo` | DC-4 for attribution only |
-| `deal_step_evidence(deal)` read (new) | DC-2 | Never written. Derived on read. | DC-3 |
-| `typical_length`, `deal_plan_date` | Existing timing and partner targets | Existing saves | DC-6, DC-7 |
-| `commission`, `commission_payment`, `commission_share`, `commission_tier` | Existing money records | DC-9 and the existing invoice and payment doors | DC-10, DC-11, Invoices, allocation view |
-| `deal_invoice` table (new) | DC-10 | DC-10 triggers and the import copy | `deal_invoiced` view, DC-2, DC-11 |
-| `invoice_email` | Existing capture and application evidence | Existing capture door and nightly dispatch | DC-10, DC-20 |
+| State                                                                     | Owner                                        | Written by                                                       | Read by                                                                               |
+| ------------------------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `deal`, `deal_phase_change`, `imported_deal_board`                        | Existing deal records                        | Existing deal saves and imports                                  | DC-1 only. Every other reader goes through DC-1.                                      |
+| `deal_state` view (new)                                                   | DC-1                                         | Never written. Derived on read.                                  | Board, deal detail, Plan, attention, workflow suggestions, Doc, Ontology paths, DC-21 |
+| `deal_todo_progress`                                                      | Partner checks, skips and approved overrides | `complete_deal_todo`, `reopen_deal_todo`, `write_deal_todo_skip` | DC-4                                                                                  |
+| `playbook_completion`                                                     | Attributed check history                     | `complete_deal_todo`                                             | DC-4 for attribution only                                                             |
+| `deal_step_evidence(deal)` read (new)                                     | DC-2                                         | Never written. Derived on read.                                  | DC-3                                                                                  |
+| `typical_length`, `deal_plan_date`                                        | Existing timing and partner targets          | Existing saves                                                   | DC-6, DC-7                                                                            |
+| `commission`, `commission_payment`, `commission_share`, `commission_tier` | Existing money records                       | DC-9 and the existing invoice and payment doors                  | DC-10, DC-11, Invoices, allocation view                                               |
+| `deal_invoice` table (new)                                                | DC-10                                        | DC-10 triggers and the import copy                               | `deal_invoiced` view, DC-2, DC-11                                                     |
+| `invoice_email`                                                           | Existing capture and application evidence    | Existing capture door and nightly dispatch                       | DC-10, DC-20                                                                          |
 
 A derived read never writes `deal_todo_progress`, `playbook_completion`, `deal_plan_date`, `critical_date` or a phase row. Only an explicit partner save or an approved job save writes them.
 
@@ -171,11 +171,11 @@ One deal bundle per transaction under the deal lock, after rechecking digest, de
 
 The integrated head exports three pure functions that the [replay fixture](replay-fixture.json) calls with `(input, state)`. Each returns a plain object, which the rig records as JSON.
 
-| Export | Module | Input | Output |
-| --- | --- | --- | --- |
-| `settleSteps` | `engine/deals/step-evidence.ts` | `{ today, steps: { todo_key, phase, track, completion_mode }[], evidence: { todo_key, source_kind, source_id, occurred_on, detail }[], progress: { todo_key, completed_on, skip_reason, by }[] }` | `{ todo_key, state, source?, corroborating?, sources?, by? }[]` in step order |
-| `forecastChain` | `engine/deals/plan.ts` | `{ today, cohort, parked, phase, phase_entered_on, phase_entry_basis, steps: { todo_key, phase, track, completion_mode, state, finished_on, typical_days, target_on }[] }` | `ForecastChain` (DC-7) |
-| `invoiceStatusOf` | `engine/deals/invoice-occurrence.ts` | `{ gross, ladder, occurrences: { invoiced_on, source_kind, payment_id }[], installments: { id, amount, invoiced_on, received_on }[] }` | `InvoiceStatus` (DC-11) |
+| Export            | Module                               | Input                                                                                                                                                                                             | Output                                                                        |
+| ----------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| `settleSteps`     | `engine/deals/step-evidence.ts`      | `{ today, steps: { todo_key, phase, track, completion_mode }[], evidence: { todo_key, source_kind, source_id, occurred_on, detail }[], progress: { todo_key, completed_on, skip_reason, by }[] }` | `{ todo_key, state, source?, corroborating?, sources?, by? }[]` in step order |
+| `forecastChain`   | `engine/deals/plan.ts`               | `{ today, cohort, parked, phase, phase_entered_on, phase_entry_basis, steps: { todo_key, phase, track, completion_mode, state, finished_on, typical_days, target_on }[] }`                        | `ForecastChain` (DC-7)                                                        |
+| `invoiceStatusOf` | `engine/deals/invoice-occurrence.ts` | `{ gross, ladder, occurrences: { invoiced_on, source_kind, payment_id }[], installments: { id, amount, invoiced_on, received_on }[] }`                                                            | `InvoiceStatus` (DC-11)                                                       |
 
 Installment-grain matching (DC-10) stays in SQL only. Its proof is a database test, not a replay event.
 

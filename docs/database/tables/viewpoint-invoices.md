@@ -55,9 +55,9 @@ flowchart LR
 | [invoice_email](next.invoice_email.md) (`changed_by_user_id`)                                    | [app_user](next.app_user.md) (`id`)                                                                   |
 | [invoice_email](next.invoice_email.md) (`changed_for_user_id`)                                   | [app_user](next.app_user.md) (`id`)                                                                   |
 | [invoice_email](next.invoice_email.md) (`payment_change_id`)                                     | [change](next.change.md) (`id`)                                                                       |
-| [deal_invoice](next.deal_invoice.md) (`payment_id`, `deal_id`)                                 | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
+| [deal_invoice](next.deal_invoice.md) (`payment_id`, `deal_id`)                                   | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
 | [invoice_email](next.invoice_email.md) (`payment_id`, `deal_id`)                                 | [commission_payment](next.commission_payment.md) (`id`, `deal_id`)                                    |
-| [deal_invoice](next.deal_invoice.md) (`deal_id`)                                               | [deal](next.deal.md) (`id`)                                                                           |
+| [deal_invoice](next.deal_invoice.md) (`deal_id`)                                                 | [deal](next.deal.md) (`id`)                                                                           |
 | [invoice_email](next.invoice_email.md) (`deal_id`)                                               | [deal](next.deal.md) (`id`)                                                                           |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `applied_phase_at`)                           | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)                             |
 | [invoice_email](next.invoice_email.md) (`deal_id`, `prior_phase_at`)                             | [deal_phase_change](next.deal_phase_change.md) (`deal_id`, `happened_at`)                             |
