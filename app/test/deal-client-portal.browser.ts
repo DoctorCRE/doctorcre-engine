@@ -16,6 +16,9 @@ const grant = `${share}/example-cedar/?grant=00000000-0000-4000-8000-00000000d17
 const marketId = "00000000-0000-4000-8000-00000000d173";
 const closingMarketId = "00000000-0000-4000-8000-00000000d175";
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-csrf" };
+const clientPortal = "https://client.example.test";
+const contactId = "00000000-0000-4000-8000-00000000c171";
+const previewGrant = "g".repeat(43);
 
 type PortalOptions = {
   width?: number;
@@ -60,9 +63,12 @@ async function openPortal(
   await context.route(`${share}/**`, (route) =>
     route.fulfill({ contentType: "text/html", body: "<title>Example client site</title>" }),
   );
+
   const page = await context.newPage();
   await page.clock.setFixedTime(new Date("2026-11-25T17:00:00Z"));
   const grants: string[] = [];
+  const previews: unknown[] = [];
+  const portalPath = `/api/engine/deals/${dealId}/client-portal`;
   const snapshotPath = `/api/engine/deals/${dealId}/playbook-snapshots`;
   const snapshots = new Map<string, { content: string; approved: boolean }>();
   const approvals: string[] = [];
@@ -131,11 +137,33 @@ async function openPortal(
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
     CLIENT_WEBSITE_ORIGIN: share,
+    CLIENT_PORTAL_ORIGIN: clientPortal,
     ENGINE_ROUTING: { get: async () => "on" },
     PARTNER_APP: {
       async fetch(request: Request) {
         const path = new URL(request.url).pathname;
         if (path === "/auth/session") return Response.json(session);
+        if (path === `${portalPath}/sharing/state`)
+          return Response.json({
+            portal_url: `${clientPortal}/deals/${dealId}`,
+            contacts: [
+              {
+                party_id: contactId,
+                name: "Example Contact",
+                emails: [{ id: contactId, address: "contact@example.test" }],
+                email_id: contactId,
+                enrolled: true,
+              },
+            ],
+            releases: [],
+            shareable: [],
+          });
+        if (path === `${portalPath}/messages/thread`)
+          return Response.json({ visible_to: ["Example Contact"], messages: [] });
+        if (request.method === "POST" && path === `${portalPath}/preview`) {
+          previews.push(await request.json());
+          return Response.json({ grant: previewGrant, exchange: `${clientPortal}/preview/exchange` });
+        }
         if (request.method === "POST" && path === `/api/engine/deals/${dealId}/client-website/open`) {
           grants.push(path);
           return Response.json({ url: grant });
@@ -222,6 +250,7 @@ async function openPortal(
   return {
     page,
     grants,
+    previews,
     approvals,
     loseWorkflow: () => {
       workflowAvailable = false;
@@ -232,30 +261,45 @@ async function openPortal(
   };
 }
 
-test("the client website tab opens the client's site unlocked and copies the client's link", async (t) => {
-  const { page, grants } = await openPortal(t);
-  const portal = page.getByRole("region", { name: "Website for Example Cedar Dental" });
-  await portal.waitFor();
-  assert.equal(await page.getByText(/portal/i).count(), 0, "the partner view uses client website wording");
-  const preview = portal.getByRole("button", { name: /share\.example\.test\/example-cedar/ });
+test("the client website opens unlocked and the portal copies its link and opens a broker preview", async (t) => {
+  const { page, grants, previews } = await openPortal(t);
+  const website = page.getByRole("region", { name: "Website for Example Cedar Dental" });
+  await website.waitFor();
+  const preview = website.getByRole("button", { name: /share\.example\.test\/example-cedar/ });
   assert.ok(((await preview.boundingBox())?.height ?? 0) >= 200, "the preview link is large");
+  const [siteTab] = await Promise.all([page.context().waitForEvent("page"), preview.click()]);
+  await siteTab.waitForURL(grant);
+  await siteTab.close();
+  assert.equal(grants.length, 1, "the website open asks the engine for its own one-use grant");
+  assert.equal(await website.locator("iframe").count(), 0, "the share site refuses framing, so nothing frames it");
 
+  const portal = page.getByRole("region", { name: "Client portal" });
   const copy = portal.getByRole("button", { name: "Copy client link" });
-  const openAsClient = portal.getByRole("button", { name: /^Open as client/ });
-  const before = await openAsClient.boundingBox();
+  const viewAs = portal.getByRole("button", { name: /^View as Example Contact/ });
+  await viewAs.waitFor();
+  const before = await viewAs.boundingBox();
   await copy.click();
   await assert.doesNotReject(portal.getByRole("button", { name: "Copied" }).waitFor());
-  assert.deepEqual(await openAsClient.boundingBox(), before, "Copied leaves Open as client in place");
-  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), site, "the copied link is the client's own");
-  await portal.getByRole("button", { name: "Copy client link" }).waitFor({ timeout: 4000 });
-
-  for (const control of [openAsClient, preview]) {
-    const [tab] = await Promise.all([page.context().waitForEvent("page"), control.click()]);
-    await tab.waitForURL(grant);
-    await tab.close();
-  }
-  assert.equal(grants.length, 2, "each open asks the engine for its own one-use grant");
-  assert.equal(await portal.locator("iframe").count(), 0, "the share site refuses framing, so nothing frames it");
+  assert.deepEqual(await viewAs.boundingBox(), before, "Copied leaves View as in place");
+  assert.equal(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    `${clientPortal}/deals/${dealId}`,
+    "the copied link is the portal deep link",
+  );
+  const [tab] = await Promise.all([page.context().waitForEvent("page"), viewAs.click()]);
+  const form = tab.locator(`form[method="post"][action="${clientPortal}/preview/exchange"]`);
+  await form.waitFor({ state: "attached" });
+  assert.deepEqual(previews, [{ party: contactId }]);
+  assert.deepEqual(
+    await form
+      .locator("input")
+      .evaluateAll((inputs) =>
+        inputs.map((input) => [input.getAttribute("type"), input.getAttribute("name"), input.getAttribute("value")]),
+      ),
+    [["hidden", "grant", previewGrant]],
+  );
+  assert.ok(!tab.url().includes(previewGrant), "no URL carries the grant");
+  await tab.close();
 });
 
 test("a deal with no client website says so in one line", async (t) => {
@@ -282,8 +326,15 @@ for (const [width, height] of [
       const { page } = await openPortal(t, { width, height, theme });
       const portal = page.getByRole("region", { name: "Website for Example Cedar Dental" });
       await portal.waitFor();
-      for (const name of ["Copy client link", "Open as client", "share.example.test/example-cedar"]) {
-        const bounds = await portal.getByRole("button", { name }).boundingBox();
+      const access = page.getByRole("region", { name: "Client portal" });
+      await access.getByRole("button", { name: /^View as Example Contact/ }).waitFor();
+      for (const control of [
+        access.getByRole("button", { name: "Copy client link" }),
+        access.getByRole("button", { name: /^View as Example Contact/ }),
+        portal.getByRole("button", { name: "share.example.test/example-cedar" }),
+      ]) {
+        const name = (await control.textContent()) ?? "";
+        const bounds = await control.boundingBox();
         assert.ok(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width, `${name} fits the width`);
         assert.ok(bounds.y + bounds.height <= height, `${name} is on the first screen`);
       }

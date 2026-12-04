@@ -1,6 +1,6 @@
 import { messagesSection } from "./client-portal/messages.ts";
 import { requestsSection } from "./client-portal/requests.ts";
-import { sharingSection } from "./client-portal/sharing.ts";
+import { defineSection, readSharing, type SharingState, sharingSection } from "./client-portal/sharing.ts";
 import { toursSection } from "./client-portal/tours.ts";
 
 export type ClientPortalView = { deal: string; url: unknown; clientName: unknown };
@@ -12,9 +12,10 @@ const esc = (value: unknown) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
   );
 
-/** The partners' view of the client's site. The share site refuses framing, so the site opens in its own tab. */
+/** The partners' view of the client's portal and site. Each opens in its own tab. */
 export function clientPortalHtml(view: ClientPortalView): string {
   return [
+    portalAccessHtml(view),
     clientWebsiteHtml(view),
     sharingSection(view),
     requestsSection(view),
@@ -30,12 +31,12 @@ function clientWebsiteHtml({ deal, url, clientName }: ClientPortalView): string 
   const open = `data-open-client-website="${esc(deal)}"`;
   const newTab = '<span class="sr-only"> (opens in a new tab)</span>';
   return `<section class="deal-client-portal" aria-labelledby="deal-client-portal-title">
-  <div class="deal-client-portal-line"><h2 id="deal-client-portal-title">${title}</h2><button class="btn" type="button" data-copy-client-link="${esc(url)}">${COPY_LABEL}</button><button class="btn btn-primary" type="button" ${open}>Open as client${newTab}</button></div>
+  <div class="deal-client-portal-line"><h2 id="deal-client-portal-title">${title}</h2></div>
   <button class="deal-client-portal-preview" type="button" ${open}><span>${esc(url.replace(/^https:\/\//i, "").replace(/\/$/, ""))}</span><span aria-hidden="true">↗</span>${newTab}</button>
 </section>`;
 }
 
-/** Copies the client's own link, the one that asks for their password, and says Copied on the button. */
+/** WS-7. Copies the client's portal deep link and says Copied on the button. */
 export async function copyClientLink(button: HTMLButtonElement, clipboard: Pick<Clipboard, "writeText">) {
   const url = button.dataset.copyClientLink;
   if (!url) return;
@@ -166,4 +167,62 @@ export function mountClientCopy(
       }
     }, "Couldn’t download the client copy. Try again.");
   });
+}
+
+const NEW_TAB = '<span class="sr-only"> (opens in a new tab)</span>';
+
+/** WS-7 and PV-1. The portal link to send, and one read-only preview per enrolled contact. */
+export function portalAccessBody({ portalUrl, contacts }: Pick<SharingState, "portalUrl" | "contacts">): string {
+  const views = contacts
+    .filter(({ enrolled }) => enrolled)
+    .map(
+      ({ party, name }) =>
+        `<button class="btn btn-primary" type="button" data-view-as="${esc(party)}">View as ${esc(name)}${NEW_TAB}</button>`,
+    )
+    .join("");
+  const copy = /^https:\/\/[^/]/.test(portalUrl)
+    ? `<button class="btn" type="button" data-copy-client-link="${esc(portalUrl)}">${COPY_LABEL}</button>`
+    : "";
+  return `<section class="deal-client-portal" aria-labelledby="deal-portal-access-title">
+  <div class="deal-client-portal-line"><h2 id="deal-portal-access-title">Client portal</h2>${copy}${views}</div>
+  ${views ? "" : '<p class="deal-client-portal-none">Add a contact to the portal to view it as them.</p>'}
+  <p role="status" class="deal-client-portal-status"></p>
+</section>`;
+}
+
+async function openPreview(deal: string, party: string): Promise<string | null> {
+  const { openPortalPreview }: { openPortalPreview(deal: string, party: string): Promise<string | null> } =
+    await import(new URL("./client-portal-link.js", import.meta.url).href);
+  return openPortalPreview(deal, party);
+}
+
+function mountPortalAccess(host: HTMLElement, deal: string) {
+  const render = async () => {
+    try {
+      host.innerHTML = portalAccessBody(await readSharing(deal));
+    } catch {
+      host.innerHTML =
+        '<p class="deal-client-portal-none">Couldn’t load the client portal. Refresh the deal to try again.</p>';
+    }
+  };
+  host.addEventListener("click", (event) => {
+    const button =
+      event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-view-as]") : null;
+    const party = button?.dataset.viewAs;
+    if (!button || !party) return;
+    button.disabled = true;
+    void openPreview(deal, party).then((message) => {
+      button.disabled = false;
+      const status = host.querySelector('[role="status"]');
+      if (status) status.textContent = message ?? "";
+    });
+  });
+  host.parentElement?.addEventListener("deal-client-portal-changed", () => void render());
+  void render();
+}
+
+defineSection("deal-client-portal-access", mountPortalAccess);
+
+export function portalAccessHtml({ deal }: ClientPortalView): string {
+  return `<deal-client-portal-access data-deal="${esc(deal)}"></deal-client-portal-access>`;
 }
