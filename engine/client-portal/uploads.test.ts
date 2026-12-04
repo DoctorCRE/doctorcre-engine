@@ -138,41 +138,58 @@ test("DC-4 refuses and deletes quarantined renamed HTML and type mismatches", as
 	);
 });
 
-test("DC-5 refuses finalization after enrollment is revoked in flight", async (t) => {
-	const f = await laneCFixture(t);
-	const revoked = Promise.withResolvers<void>();
-	const reading = Promise.withResolvers<void>();
-	const stream = new ReadableStream(
-		{
-			async pull(controller) {
-				reading.resolve();
-				await revoked.promise;
-				controller.enqueue(Uint8Array.from(samplePdf()));
-				controller.close();
+for (const scope of ["enrollment", "session"]) {
+	test(`DC-5 refuses finalization after ${scope} is revoked in flight`, async (t) => {
+		const f = await laneCFixture(t);
+		const revoked = Promise.withResolvers<void>();
+		const reading = Promise.withResolvers<void>();
+		const stream = new ReadableStream(
+			{
+				async pull(controller) {
+					reading.resolve();
+					await revoked.promise;
+					controller.enqueue(Uint8Array.from(samplePdf()));
+					controller.close();
+				},
 			},
-		},
-		{ highWaterMark: 0 },
-	);
-	const result = f.client(path(f, "pdf"), {
-		method: "POST",
-		headers: { "content-type": "application/pdf" },
-		body: stream,
-		...{ duplex: "half" },
-	});
-	await reading.promise;
-	try {
-		await f.db.query(
-			"update portal_enrollment set revoked_at = now() where deal_id = $1 and party_id = $2",
-			[f.deal, f.member],
+			{ highWaterMark: 0 },
 		);
-	} finally {
-		revoked.resolve();
-	}
-	assert.equal((await result).status, 404);
-	assert.equal(f.r2.calls.deleted, 1);
-	assert.equal((await f.db.query("select from portal_upload")).rowCount, 0);
-	assert.equal((await f.db.query("select from home_update")).rowCount, 0);
-});
+		const result = f.client(path(f, "pdf"), {
+			method: "POST",
+			headers: { "content-type": "application/pdf" },
+			body: stream,
+			...{ duplex: "half" },
+		});
+		await reading.promise;
+		try {
+			await f.db.query("begin; set local lock_timeout = '1s'");
+			try {
+				const revokedRow =
+					scope === "session"
+						? await f.db.query(
+								"update portal_session set revoked_at = now() where party_id = $1 and kind = 'client'",
+								[f.member],
+							)
+						: await f.db.query(
+								"update portal_enrollment set revoked_at = now() where deal_id = $1 and party_id = $2",
+								[f.deal, f.member],
+							);
+				assert.equal(revokedRow.rowCount, 1);
+				await f.db.query("commit");
+			} catch (error) {
+				await f.db.query("rollback");
+				throw error;
+			}
+		} finally {
+			revoked.resolve();
+			await result;
+		}
+		assert.equal((await result).status, 404);
+		assert.equal(f.r2.calls.deleted, 1);
+		assert.equal((await f.db.query("select from portal_upload")).rowCount, 0);
+		assert.equal((await f.db.query("select from home_update")).rowCount, 0);
+	});
+}
 
 test("Q09 holds a quarantined file until the optional clean verdict without storing or exposing it early", async (t) => {
 	const f = await laneCFixture(t);
@@ -218,7 +235,6 @@ test("DC-5 admits one generic owner push after commit and honors quiet hours", a
 		withBytes(samplePdf(), "application/pdf"),
 	);
 	assert.equal(result.status, 201);
-	const saved = await result.json<{ upload_id: string }>();
 	assert.equal(
 		(await f.client(target, withBytes(samplePdf(), "application/pdf"))).status,
 		200,
@@ -228,13 +244,18 @@ test("DC-5 admits one generic owner push after commit and honors quiet hours", a
 		event_id: string;
 		target_ref: string | null;
 		next_due_at: Date;
+		update_id: string;
+		what: string;
 	}>(
-		"select event_id, target_ref, next_due_at from partner_push_delivery join partner_push_event on id = event_id",
+		`select event_id, target_ref, next_due_at, update_id, what
+		 from partner_push_delivery q join partner_push_event e on e.id = q.event_id
+		 join home_update u on u.id = e.update_id`,
 	);
 	assert.equal(rows.length, 1);
 	const [delivery] = rows;
 	assert.ok(delivery);
-	assert.equal(delivery.event_id, saved.upload_id);
+	assert.equal(delivery.event_id, delivery.update_id);
+	assert.equal(delivery.what, "A client uploaded a requested file");
 	assert.equal(delivery.target_ref, null);
 	let sent = 0;
 	const quietUntil = await drainPhonePush({
@@ -250,7 +271,8 @@ test("DC-5 admits one generic owner push after commit and honors quiet hours", a
 	await drainPhonePush({
 		...push,
 		now: new Date(Math.ceil(quietUntil)),
-		async send() {
+		async send(job) {
+			assert.equal(job.portal_notice, "upload");
 			sent++;
 			return { kind: "accepted" };
 		},

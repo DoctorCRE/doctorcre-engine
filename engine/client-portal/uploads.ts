@@ -1,10 +1,5 @@
 import { createHash } from "node:crypto";
 import { sql } from "kysely";
-import { publishLiveNotices } from "../live/publish.ts";
-import type { LiveChannelBinding } from "../live/session.ts";
-import { nextTransaction } from "../next-connection.ts";
-import { admitPhonePush } from "../phone-push/outbox.ts";
-import { phonePushConfig } from "../phone-push/web-push.ts";
 import { isUuid } from "../uuid.ts";
 import {
 	checkFile,
@@ -13,6 +8,7 @@ import {
 	isFileType,
 	matchesFileName,
 } from "./file-check.ts";
+import { announcePortalActivity } from "./notices.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound } from "./session.ts";
 
@@ -82,8 +78,6 @@ async function quarantine(
 type UploadNotice = {
 	upload_id: string;
 	activity_id: string;
-	deal_id: string;
-	owner_user_id: string;
 	created: boolean;
 };
 type ScanVerdict = (file: {
@@ -91,43 +85,6 @@ type ScanVerdict = (file: {
 	mime: string;
 	sha256: string;
 }) => Promise<"clean" | "checking" | "refused">;
-
-async function notifyUpload(
-	env: PortalRouteContext["env"] & { LIVE_CHANNEL?: LiveChannelBinding },
-	upload: UploadNotice,
-) {
-	const now = new Date();
-	const writer = env.DATABASE_WRITER?.connectionString;
-	const live = publishLiveNotices(env, [
-		{
-			topic: "activity",
-			id: upload.activity_id,
-			version: null,
-			audience: { kind: "tabs" },
-		},
-		{
-			topic: "home_update",
-			id: upload.deal_id,
-			version: null,
-			audience: { kind: "user_tabs", userId: upload.owner_user_id },
-		},
-	]);
-	const push = async () => {
-		const target = await phonePushConfig(env);
-		if (!writer || !target) return;
-		await nextTransaction(writer, "save", (db) =>
-			admitPhonePush(
-				db,
-				{ id: upload.upload_id, userId: upload.owner_user_id, targetRef: null },
-				target.origin,
-				target.keyVersion,
-				now,
-			),
-		);
-		await publishLiveNotices(env, [], undefined, now.getTime());
-	};
-	await Promise.all([live, push()]);
-}
 
 const invalid = () =>
 	Response.json({ error: "invalid_request" }, { status: 400 });
@@ -228,7 +185,10 @@ export async function portalUpload(
 			{ status: saved.created ? 201 : 200 },
 		);
 		return saved.created
-			? { response, afterCommit: () => notifyUpload(env, saved) }
+			? {
+					response,
+					afterCommit: () => announcePortalActivity(env, saved.activity_id),
+				}
 			: response;
 	} catch (error) {
 		if (error instanceof FileTooLarge) return tooLarge();

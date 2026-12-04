@@ -9,6 +9,7 @@ import {
 	readJson,
 	unavailable,
 } from "./access.ts";
+import { websiteParityDraft } from "./websites-parity.ts";
 
 /** SH-3 live kinds follow their row; SH-4 pinned kinds name one exact version. */
 const releasable = {
@@ -81,7 +82,13 @@ function sharingState(connection: string, deal: string) {
 			union all select 'document_version', id, name, null from document where deal_id = ${deal}
 			union all select 'client_copy', id, 'Client copy', released_at::date from playbook_snapshot where deal_id = ${deal} and released_at is not null
 			order by 1, 4 nulls last, 3, 2`.execute(tx);
-		return { contacts, releases, shareable };
+		const draft = await websiteParityDraft(tx, deal).executeTakeFirst();
+		return {
+			contacts,
+			releases,
+			shareable,
+			website_parity_revision: draft?.revision ?? null,
+		};
 	});
 }
 

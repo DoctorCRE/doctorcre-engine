@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { homeSection } from "../src/portal/home.ts";
+import { homeSection, portalNavigation } from "../src/portal/home.ts";
 import { messagesSection } from "../src/portal/messages.ts";
 
 const deal = "00000000-0000-4000-8000-0000000000d1";
@@ -56,20 +56,21 @@ test("SH-6 several deals show a named switcher", () => {
     { id: deal, name: "New clinic · North market" },
     { id: other, name: "Second clinic" },
   ];
-  const html = homeSection({ viewer: viewer(false, deals) });
-  assert.match(html, /<nav aria-label="Your deals">/);
+  const html = portalNavigation({ viewer: viewer(false, deals) });
+  assert.match(html, /<nav class="portal-deal-switcher" aria-label="Your deals">/);
   assert.match(html, /href="\/deals\/[^"]+">New clinic · North market/);
   assert.match(homeSection({ viewer: viewer(false, []) }), /Waiting on your broker/);
 });
 
 test("PV-4 a preview shows the banner and keeps every link inside the preview", () => {
-  const html = homeSection({
+  const page = {
     viewer: viewer(true),
     deal: { id: deal, name: "New clinic" },
     next_step: { what: "Pick tour dates", due_on: null, owner: null },
     dates: [],
     unread: 0,
-  });
+  };
+  const html = portalNavigation(page) + homeSection(page);
   assert.match(html, /Broker Preview — Viewing as Example Contact/);
   assert.match(html, /href="https:\/\/app\.example\.test\/deals\?deal=[^"]+&amp;tab=client-portal">Back to the App/);
   assert.match(html, /href="\/preview\/deals\/[^"]+\/messages"/);

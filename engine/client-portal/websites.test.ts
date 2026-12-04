@@ -18,11 +18,8 @@ import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
-import {
-	disabledWebsiteHash,
-	portalWebsitePhoto,
-	websiteRedirect,
-} from "./websites.ts";
+import { memoryBucket } from "./uploads.test-support.ts";
+import { disabledWebsiteHash, websiteRedirect } from "./websites.ts";
 
 test("legacy parity is exact, private to partners, and releases only after Matches", async (t) => {
 	const { db, setup, cleanup, connectionString } = copyTest();
@@ -69,11 +66,6 @@ test("legacy parity is exact, private to partners, and releases only after Match
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
-		grant select, insert on deal_client_website_revision, deal_client_website_property,
-			deal_client_website_photo_approval to engine;
-		grant update (published_at) on deal_client_website_revision to engine;
-		grant update (legacy_slug) on portal_website_redirect to engine;
-		grant update (disabled_at, password_hash, changed_at) on deal_client_website to engine;
 		insert into party (id, kind, name) values
 			('${broker}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact');
 		insert into app_user (id, slug) values ('${broker}', 'partner_a');
@@ -150,12 +142,15 @@ test("legacy parity is exact, private to partners, and releases only after Match
 		},
 		reactions: [reaction],
 	};
-	const photos = new Map<string, string>();
+	const r2 = memoryBucket();
 	const store = async (
 		path: string,
 		{ content_base64 }: { content_base64: string },
 	) => {
-		photos.set(path, content_base64);
+		r2.objects.set(path, {
+			data: Buffer.from(content_base64, "base64"),
+			mime: "image/png",
+		});
 	};
 	assert.deepEqual(
 		await importLegacyWebsite(
@@ -175,7 +170,7 @@ test("legacy parity is exact, private to partners, and releases only after Match
 			],
 		},
 	);
-	assert.equal(photos.size, 0);
+	assert.equal(r2.objects.size, 0);
 	assert.deepEqual(await importLegacyWebsite(connectionString, plan, store), {
 		state: "imported",
 		deal_id: deal,
@@ -186,7 +181,7 @@ test("legacy parity is exact, private to partners, and releases only after Match
 		deal_id: deal,
 		revision: 2,
 	});
-	assert.equal(photos.size, 1);
+	assert.equal(r2.objects.size, 1);
 	assert.equal(await websiteRedirect(portalLogin.href, slug), null);
 
 	const env: PortalBindings = {
@@ -198,11 +193,17 @@ test("legacy parity is exact, private to partners, and releases only after Match
 		PORTAL_TURNSTILE_SECRET: "fixture-secret",
 		PORTAL_SIGN_IN_LIMIT: { limit: async () => ({ success: true }) },
 		PORTAL_MAIL: { send: async () => ({ messageId: "fixture" }) },
+		DEAL_DOCUMENTS: r2.bucket,
 	};
 	const website = `/deals/${deal}/website`;
-	const open = (path: string, kind: "client" | "preview" = "client") =>
+	const open = (
+		path: string,
+		kind: "client" | "preview" = "client",
+		method = "GET",
+	) =>
 		routePortal(
 			new Request(new URL(path, portal), {
+				method,
 				headers: {
 					Cookie: `${cookieNames[kind]}=${kind === "client" ? client : preview}`,
 				},
@@ -310,39 +311,47 @@ test("legacy parity is exact, private to partners, and releases only after Match
 			photo_href: `${website}/photos/${property}?release=${data.release_id}`,
 		},
 	]);
-	const photo = (release: string, requestedDeal = deal) =>
-		portalTransaction(portalLogin.href, "client", clientDigest, (db) =>
-			portalWebsitePhoto({
-				db,
-				deal: requestedDeal,
-				id: property,
-				url: new URL(
-					`${website}/photos/${property}?release=${release}`,
-					portal,
-				),
-				env: {
-					DEAL_DOCUMENTS: {
-						async get(path) {
-							const bytes = photos.get(path);
-							if (!bytes) return null;
-							const { body } = new Response(Buffer.from(bytes, "base64"));
-							assert.ok(body);
-							return { body, httpMetadata: { contentType: "image/png" } };
-						},
-					},
-				},
-			}),
+	const photo = `${website}/photos/${property}`;
+	assert.equal((await open(photo)).status, 404);
+	assert.equal((await open(`${photo}?release=${randomUUID()}`)).status, 404);
+	assert.equal(
+		(
+			await open(
+				`/deals/${neighbor}/website/photos/${property}?release=${data.release_id}`,
+			)
+		).status,
+		404,
+	);
+	const exactPhoto = `${photo}?release=${data.release_id}`;
+	for (const kind of ["client", "preview"] as const) {
+		const prefix = kind === "preview" ? "/preview" : "";
+		const image = await open(`${prefix}${exactPhoto}`, kind);
+		assert.equal(image.status, 200);
+		assert.equal(image.headers.get("Content-Type"), "image/png");
+		assert.equal(
+			Buffer.from(await image.arrayBuffer()).toString("base64"),
+			png,
 		);
-	assert.equal((await photo(randomUUID())).status, 404);
-	assert.equal((await photo(data.release_id, neighbor)).status, 404);
-	const image = await photo(data.release_id);
-	assert.equal(image.status, 200);
-	assert.equal(image.headers.get("Content-Type"), "image/png");
-	assert.equal(Buffer.from(await image.arrayBuffer()).toString("base64"), png);
+		const head = await open(`${prefix}${exactPhoto}`, kind, "HEAD");
+		assert.equal(head.status, 200);
+		assert.equal(head.body, null);
+	}
+	assert.equal(
+		(await open(`/?next=${href.slice(3)}`)).headers.get("Location"),
+		website,
+	);
+	assert.equal(
+		(await open(`/?next=${data.release_id}`)).headers.get("Location"),
+		website,
+	);
 
 	const previewPage = await open(`/preview${website}`, "preview");
 	assert.partialDeepStrictEqual(await previewPage.json(), {
-		preview: { contact: "Example Contact", app_origin: partnerOrigin },
+		viewer: {
+			preview: true,
+			name: "Example Contact",
+			app_origin: partnerOrigin,
+		},
 	});
 	const reactionRows = await portalTransaction(
 		portalLogin.href,

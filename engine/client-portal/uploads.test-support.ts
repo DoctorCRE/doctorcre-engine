@@ -58,7 +58,7 @@ export function samplePdf(extra = "") {
 	);
 }
 
-function memoryBucket() {
+export function memoryBucket() {
 	const objects = new Map<string, { data: Buffer; mime?: string }>();
 	const calls = { opened: 0, aborted: 0, deleted: 0, reads: 0 };
 	function metadata(key: string) {

@@ -10,9 +10,11 @@ import { fileURLToPath } from "node:url";
 export const UI_SOURCE = "src/ui";
 export const SHARED_SOURCE = "../shared";
 export const isSharedSource = path => path.startsWith(`${SHARED_SOURCE}/`) && path.endsWith('.ts');
+const PORTAL_DOCUMENTS = "src/portal/documents.ts";
 export const UI_SOURCE_EXTRAS = new Set([
   'js/boot-mode.js', 'js/business-date.js', 'js/routes.js', 'js/read-budget.mjs',
   'js/email-action-receipt.mjs', 'js/visibility-poll.mjs', 'js/read-on-resume.mjs',
+  PORTAL_DOCUMENTS,
   'js/toast.js', 'js/touch-layout.js', 'contracts/client-needs.v1.json',
 ]);
 const UI_ENTRY = `${UI_SOURCE}/index.tsx`;
@@ -127,6 +129,7 @@ export async function uiAssets(readSource) {
     splitting: true, outdir: 'js', entryNames: '[name].generated', chunkNames: 'ui-shared-[hash].generated',
   });
   const assets = new Map(result.outputFiles.map(file => [posix.relative(INSTALL, file.path), Buffer.from(file.contents)]));
+  assets.set("js/ui-client-portal-documents.generated.js", await uiBundle(readSource, PORTAL_DOCUMENTS));
   const worker = await buildUi(readSource, { entryPoints: [`${UI_SOURCE}/worker/service-worker.ts`], format: 'iife' });
   assets.set('public-shell/sw.js', Buffer.from(worker.outputFiles[0].contents));
   return assets;
@@ -150,7 +153,7 @@ async function buildUi(readSource, options) {
         const { code } = await transform(await readFile(path, "utf8"), { define: { require: "undefined" } });
         return { contents: code, loader: "js" };
       });
-      builder.onResolve({ filter: /^\.|^src\/ui\// }, async (args) => {
+      builder.onResolve({ filter: /^\.|^src\/(?:ui|portal)\// }, async (args) => {
         if (args.kind !== "entry-point" && args.namespace !== "ui-source") return undefined;
         const base = args.kind === "entry-point" ? posix.normalize(args.path)
           : posix.normalize(posix.join(posix.dirname(args.importer), args.path));

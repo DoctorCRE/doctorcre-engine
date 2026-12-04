@@ -22,3 +22,6 @@ deal-client-portal-access, deal-client-portal-sharing, deal-client-portal-messag
 .deal-client-portal-audience { margin: 0; color: var(--fg-muted); }
 .deal-client-portal-warning { color: var(--fg-muted); }
 .deal-client-portal-status:empty { display: none; }
+deal-client-portal-website-parity { display: block; }
+deal-client-portal-website-parity img { max-width: 100%; height: auto; }
+deal-client-portal-website-parity .btn { justify-self: start; }

@@ -1,12 +1,10 @@
 import { sql } from "kysely";
+import { portalViewer } from "./home.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound } from "./session.ts";
 
-export async function portalDocuments({
-	db,
-	deal,
-	session,
-}: PortalRouteContext) {
+export async function portalDocuments(ctx: PortalRouteContext) {
+	const { db, deal, session } = ctx;
 	if (!deal) return portalNotFound();
 	const access = await db
 		.selectFrom("portal_deals")
@@ -41,6 +39,7 @@ export async function portalDocuments({
 		.execute();
 	const latest = new Map(uploads.map((upload) => [upload.request_id, upload]));
 	return Response.json({
+		viewer: await portalViewer(ctx),
 		deal,
 		preview: session.kind === "preview",
 		writable: session.kind === "client" && access.writable,

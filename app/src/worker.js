@@ -1160,7 +1160,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     }
     if (route === '/calls')
       return gatedResponse(gate, await assetResponse(request, env, '/phone-capture-retired.html'));
-    if (routeAsset === 'client-portal.html') {
+    if (route === '/client-portal') {
       const deal = url.searchParams.get('deal');
       if (deal) {
         const query = new URLSearchParams({ deal, tab: 'client-portal' });
@@ -1168,7 +1168,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
           location: `/deals?${query}`, 'cache-control': 'no-store',
         } }));
       }
-      return gatedResponse(gate, await assetResponse(request, env, '/client-website-moved.html'));
+      return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
     }
     return gatedResponse(gate, await assetResponse(request, env, `/${routeAsset}`));
   }

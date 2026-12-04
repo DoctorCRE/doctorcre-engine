@@ -10,8 +10,7 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 test("workspace surfaces share navigation and standalone pages use dedicated readers", async () => {
   const routes = (await import("../js/routes.js")).routeContract;
   for (const [route, file] of Object.entries(routes.routes)) {
-    const asset = route === "/client-portal" ? "client-website-moved.html" : file;
-    const html = await readFile(`${ROOT}/${asset}`, "utf8");
+    const html = await readFile(`${ROOT}/${file}`, "utf8");
     if (route === "/client-portal") {
       assert.match(html, /<h1>Client websites<\/h1>/);
       assert.doesNotMatch(html, /appShell|app-shell|aria-label="Primary navigation"/);

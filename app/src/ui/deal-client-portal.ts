@@ -2,6 +2,7 @@ import { messagesSection } from "./client-portal/messages.ts";
 import { requestsSection } from "./client-portal/requests.ts";
 import { defineSection, readSharing, type SharingState, sharingSection } from "./client-portal/sharing.ts";
 import { toursSection } from "./client-portal/tours.ts";
+import { websiteParitySection } from "./client-portal/website-parity.ts";
 
 export type ClientPortalView = { deal: string; url: unknown; clientName: unknown };
 
@@ -17,6 +18,7 @@ export function clientPortalHtml(view: ClientPortalView): string {
   return [
     portalAccessHtml(view),
     clientWebsiteHtml(view),
+    websiteParitySection(view),
     sharingSection(view),
     requestsSection(view),
     toursSection(view),

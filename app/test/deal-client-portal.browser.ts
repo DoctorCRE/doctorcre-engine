@@ -30,6 +30,7 @@ type PortalOptions = {
   fixture?: boolean;
   closed?: boolean;
   recordedMarket?: boolean;
+  websiteParity?: boolean;
 };
 
 const originalCopy = "Review <space needs>\n  Space per operatory: 100–120 sq ft per operatory\n";
@@ -48,6 +49,7 @@ async function openPortal(
     fixture = false,
     closed = false,
     recordedMarket = true,
+    websiteParity = false,
   }: PortalOptions = {},
 ) {
   const server = await startWorkerFixture({
@@ -133,6 +135,7 @@ async function openPortal(
       },
     }),
   };
+  const parityApprovals: unknown[] = [];
   const env = {
     GIT_SHA: "0".repeat(40),
     APP_ENV: "fixture",
@@ -157,7 +160,29 @@ async function openPortal(
             ],
             releases: [],
             shareable: [],
+            website_parity_revision: websiteParity ? 2 : null,
           });
+        if (path === `${portalPath}/requests/list`) return Response.json({
+          contacts: [{ party_id: contactId, name: "Example Contact" }], requests: [],
+        });
+        if (path === `${portalPath}/tours/list`) return Response.json({ contacts: [], tours: [], reactions: [] });
+        if (websiteParity && path === `${portalPath}/websites/2`) {
+          if (request.method === "POST") {
+            assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
+            parityApprovals.push(await request.json());
+            return Response.json({ href: `/w/${contactId}` });
+          }
+          return Response.json({
+            revision: 2,
+            properties: [{
+              property_id: contactId, name: "Example Clinic", address: "1 Example Avenue",
+              size_sf: 1200, rate: null, photo_href: null,
+            }],
+            reactions: [{
+              property_id: contactId, author: null, reaction: "love", note: "Example saved note", tags: [],
+            }],
+          });
+        }
         if (path === `${portalPath}/messages/thread`)
           return Response.json({ visible_to: ["Example Contact"], messages: [] });
         if (request.method === "POST" && path === `${portalPath}/preview`) {
@@ -252,6 +277,7 @@ async function openPortal(
     grants,
     previews,
     approvals,
+    parityApprovals,
     loseWorkflow: () => {
       workflowAvailable = false;
     },
@@ -509,3 +535,84 @@ for (const [name, closed, recordedMarket, expectedMarket] of [
     if (closed) await page.getByText(/Example sealed town/).waitFor();
   });
 }
+
+test("the Client portal tab mounts every section and publishes the exact reviewed website", async (t) => {
+  const { page, parityApprovals } = await openPortal(t, { websiteParity: true });
+  await page.getByRole("button", { name: "Copy client link" }).waitFor();
+  await page.getByText("Example Contact · In the portal", { exact: false }).waitFor();
+  await page.getByRole("button", { name: "Request file", exact: true }).waitFor();
+  await page.getByText("No planned tours.", { exact: true }).waitFor();
+  await page.getByLabel("Send client message").waitFor();
+  const review = page.getByRole("region", { name: "Review imported website" });
+  await review.getByText("Example Clinic", { exact: true }).waitFor();
+  await review.getByText("love · Example saved note", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Matches", exact: true }).click();
+  await review.getByRole("status").getByText("Website published in the client portal.").waitFor();
+  assert.deepEqual(parityApprovals, [{ decision: "matches" }]);
+});
+
+test("the client portal serves its standalone upload module and posts the selected file", async (t) => {
+  const assets = await appAssetSnapshot();
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  const documents = `/deals/${dealId}/documents`;
+  const upload = `/deals/${dealId}/requests/${contactId}/upload`;
+  const uploaded: { body: string; csrf: string | null; extension: string | null }[] = [];
+  const env = {
+    APP_ENV: "fixture",
+    GIT_SHA: "0".repeat(40),
+    CLIENT_PORTAL_ORIGIN: clientPortal,
+    CLIENT_PORTAL: {
+      async fetch(request: Request) {
+        const url = new URL(request.url);
+        if (url.pathname === documents) return Response.json({
+          deal: dealId, preview: false, writable: true, csrf: "synthetic-csrf",
+          viewer: { name: "Example Contact", preview: false, app_origin: null, deals: [] },
+          requests: [{
+            id: contactId, label: "Sample file", due_on: null, requested_by: "Example Broker",
+            state: uploaded.length ? "in_review" : "requested",
+            accepted_types: ["application/pdf"], review_note: null, upload: null,
+          }],
+          documents: [],
+        });
+        if (url.pathname === upload && request.method === "POST") {
+          uploaded.push({
+            body: await request.text(), csrf: request.headers.get("x-portal-csrf"),
+            extension: url.searchParams.get("extension"),
+          });
+          return Response.json({ state: "in_review" }, { status: 201 });
+        }
+        return new Response(null, { status: 404 });
+      },
+    },
+    ASSETS: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        const asset = assets.get(path === "/portal/deal" ? "/portal/deal.html" : path);
+        return asset ? new Response(new Uint8Array(asset.body), {
+          headers: { "Content-Type": asset.contentType },
+        }) : new Response(null, { status: 404 });
+      },
+    },
+  };
+  await page.route(`${clientPortal}/**`, async (route) => {
+    const request = route.request();
+    const body = request.postDataBuffer();
+    const reply = await worker.fetch(new Request(request.url(), {
+      method: request.method(), headers: await request.allHeaders(),
+      ...(body === null ? {} : { body: new Uint8Array(body) }),
+    }), env);
+    await route.fulfill({
+      status: reply.status, headers: Object.fromEntries(reply.headers),
+      body: Buffer.from(await reply.arrayBuffer()),
+    });
+  });
+  await page.goto(`${clientPortal}${documents}`);
+  await page.getByLabel("Choose file").setInputFiles({
+    name: "example.pdf", mimeType: "application/pdf", buffer: Buffer.from("synthetic PDF bytes"),
+  });
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await page.getByText("In review", { exact: true }).waitFor();
+  assert.deepEqual(uploaded, [{ body: "synthetic PDF bytes", csrf: "synthetic-csrf", extension: "pdf" }]);
+});

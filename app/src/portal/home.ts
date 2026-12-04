@@ -55,12 +55,12 @@ export function viewerOf(data: unknown): Viewer {
 export const portalPath = (viewer: Viewer, path: string) => `${viewer.preview ? "/preview" : ""}${path}`;
 
 /** PV-4. Shown at the top of every portal screen while a partner views as a client. */
-export function previewBanner(viewer: Viewer, deal = "") {
+function previewBanner(viewer: Viewer, deal = "") {
   if (!viewer.preview) return "";
   const back = /^https:\/\/[^/]+$/.test(viewer.appOrigin)
     ? `<a href="${esc(`${viewer.appOrigin}/deals?${new URLSearchParams(deal ? { deal, tab: "client-portal" } : {})}`)}">Back to the App</a>`
     : "";
-  return `<aside class="portal-card portal-preview-banner" aria-label="Broker preview">
+  return `<aside class="portal-preview-banner" aria-label="Broker preview">
   <p><strong>Broker Preview — Viewing as ${esc(viewer.name)}</strong></p>
   <p>Preview is read only. Use Exit preview at the top to end it.</p>
   ${back}
@@ -75,7 +75,12 @@ function switcher(viewer: Viewer, current = "") {
         `<li><a href="${esc(portalPath(viewer, `/deals/${id}`))}"${id === current ? ' aria-current="page"' : ""}>${esc(name)}</a></li>`,
     )
     .join("");
-  return `<nav aria-label="Your deals"><ul>${links}</ul></nav>`;
+  return `<nav class="portal-deal-switcher" aria-label="Your deals"><ul>${links}</ul></nav>`;
+}
+
+export function portalNavigation(data: unknown, deal = text(fields(fields(data).deal).id)) {
+  const viewer = viewerOf(data);
+  return previewBanner(viewer, deal) + switcher(viewer, deal);
 }
 
 function nextStepCard(viewer: Viewer, deal: string, value: unknown) {
@@ -100,7 +105,7 @@ export function homeSection(data: unknown): string {
   const id = text(deal.id);
   if (!id) {
     const empty = viewer.deals.length ? "" : "<p>Waiting on your broker</p>";
-    return `${previewBanner(viewer)}<h1>Your deals</h1>${empty}${switcher(viewer)}`;
+    return `<h1>Your deals</h1>${empty}`;
   }
   const phase = text(page.phase_label);
   const dates = list(page.dates)
@@ -108,8 +113,7 @@ export function homeSection(data: unknown): string {
     .join("");
   const updated = dayLabel(page.updated_at);
   const unread = typeof page.unread === "number" && page.unread > 0 ? page.unread : 0;
-  return `${previewBanner(viewer, id)}${switcher(viewer, id)}
-<h1>${esc(deal.name)}</h1>
+  return `<h1>${esc(deal.name)}</h1>
 ${nextStepCard(viewer, id, page.next_step)}
 <section aria-labelledby="portal-status-heading"><h2 id="portal-status-heading">Where things stand</h2>
   <p>${phase ? esc(phase) : "Your broker will share progress here."}</p>

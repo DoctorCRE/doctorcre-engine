@@ -14,8 +14,12 @@ test("the portal shell renders one header, escaped text and only scoped website 
   const data = {
     deal_id: deal,
     release_id: release,
-    deals: [{ deal_id: deal, name: "Example <em>Deal</em>" }],
-    preview: { contact: "<script>Contact</script>", app_origin: "https://app.example.test" },
+    viewer: {
+      name: "<script>Contact</script>",
+      preview: true,
+      app_origin: "https://app.example.test",
+      deals: [{ id: deal, name: "Example <em>Deal</em>" }],
+    },
     properties: [
       { property_id: property, name: null, address: "1 Example Ave", size_sf: 1200, rate: null, photo_href: photo },
       {
@@ -36,7 +40,7 @@ test("the portal shell renders one header, escaped text and only scoped website 
       APP_ENV: "staging",
       ...{
         CLIENT_PORTAL_ORIGIN: origin,
-        CLIENT_PORTAL: { fetch: async () => Response.json(data) },
+        CLIENT_PORTAL: { fetch: async () => Response.json(data, { headers: { "X-Portal-CSRF": "fixture" } }) },
         ASSETS: {
           fetch: async (request: Request) => {
             assert.equal(new URL(request.url).pathname, "/portal/deal");
@@ -51,12 +55,15 @@ test("the portal shell renders one header, escaped text and only scoped website 
   assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
   const { document } = new JSDOM(await response.text()).window;
   assert.equal(document.querySelector("h1")?.textContent, "Example <em>Deal</em>");
-  assert.equal(document.querySelector("nav a")?.getAttribute("href"), `/preview/deals/${deal}`);
+  assert.equal(document.querySelector(".portal-brand")?.getAttribute("href"), "/preview");
   assert.match(
     document.querySelector("aside")?.textContent ?? "",
     /Broker Preview — Viewing as <script>Contact<\/script>/,
   );
-  assert.equal(document.querySelectorAll("script, em").length, 0);
+  assert.equal(document.querySelectorAll("script:not([src]), em").length, 0);
+  assert.equal(document.querySelectorAll(".portal-preview-banner").length, 1);
+  assert.equal(document.querySelector("header button")?.textContent, "Exit preview");
+  assert.equal(document.querySelector("aside a")?.textContent, "Back to the App");
   assert.equal(document.querySelectorAll("header").length, 1);
   assert.deepEqual(
     [...document.images].map((image) => image.getAttribute("src")),
@@ -125,4 +132,35 @@ test("share bookmarks redirect without old credentials and migrated assets stay 
   };
   assert.equal((await worker.fetch(new Request(`${share}/example-old`), env))?.status, 503);
   assert.equal(passed.length, 1);
+});
+
+test("the portal shell forwards exact-release photos in both scopes and refuses malformed locators", async () => {
+  const origin = "https://client.example.test";
+  const forwarded: string[] = [];
+  const env = {
+    GIT_SHA: "",
+    APP_ENV: "staging",
+    CLIENT_PORTAL_ORIGIN: origin,
+    CLIENT_PORTAL: {
+      async fetch(request: Request) {
+        forwarded.push(`${request.method} ${new URL(request.url).pathname}`);
+        return new Response("synthetic photo", { headers: { "Content-Type": "image/png" } });
+      },
+    },
+  };
+  for (const prefix of ["", "/preview"]) {
+    const photo = `${prefix}/deals/${deal}/website/photos/${property}`;
+    const photoUrl = `${origin}${photo}?release=${release}`;
+    for (const method of ["GET", "HEAD"]) {
+      const response = await worker.fetch(new Request(photoUrl, { method }), env);
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get("Content-Type"), "image/png");
+      assert.equal(await response.text(), method === "GET" ? "synthetic photo" : "");
+    }
+    for (const params of ["", "?release=wrong"]) {
+      const refused = await worker.fetch(new Request(`${origin}${photo}${params}`), env);
+      assert.equal(refused.status, 404);
+    }
+    assert.deepEqual(forwarded.splice(0), [`GET ${photo}`, `HEAD ${photo}`]);
+  }
 });

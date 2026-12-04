@@ -1,6 +1,7 @@
 import { sql } from "kysely";
 import { z } from "zod";
 import { isUuid } from "../uuid.ts";
+import { portalViewer } from "./home.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, readForm, redirectPortal } from "./session.ts";
 
@@ -15,7 +16,8 @@ const responseInput = z.object({
 
 const stopList = z.object({ stops: z.array(z.unknown()) });
 
-export async function portalTours({ db, deal, session }: PortalRouteContext) {
+export async function portalTours(ctx: PortalRouteContext) {
+	const { db, deal, session } = ctx;
 	if (!deal) return portalNotFound();
 	const access = await db
 		.selectFrom("portal_deals")
@@ -43,6 +45,7 @@ export async function portalTours({ db, deal, session }: PortalRouteContext) {
 		: [];
 	const writable = session.kind === "client" && access.writable;
 	return Response.json({
+		viewer: await portalViewer(ctx),
 		deal,
 		writable,
 		preview: session.kind === "preview",

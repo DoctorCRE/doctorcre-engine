@@ -134,3 +134,14 @@ test("the service worker sends old share submissions and unknown POSTs to the ne
     assert.equal(w.forwarded.at(-1), request);
   }
 });
+
+test("MS-4 portal notifications show the fixed upload and message wording", async () => {
+  const w = worker();
+  for (const portal_notice of ["upload", "message"]) {
+    await w.event("push", { data: { json: () => ({ schema_version: "web-push.v1", portal_notice }) } });
+  }
+  assert.deepEqual(w.shown.map(({ options }) => options.body), [
+    "A client uploaded a requested file",
+    "New client portal message",
+  ]);
+});

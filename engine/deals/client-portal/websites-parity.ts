@@ -19,7 +19,7 @@ type ParityEnv = PartnerSessionEnv & {
 	};
 };
 
-function importDraft(tx: Transaction<DB>, deal: string, revision: number) {
+export function websiteParityDraft(tx: Transaction<DB>, deal: string) {
 	return tx
 		.selectFrom("portal_website_redirect as destination")
 		.innerJoin("deal_client_website as w", (join) =>
@@ -30,7 +30,6 @@ function importDraft(tx: Transaction<DB>, deal: string, revision: number) {
 		.innerJoin("deal_client_website_revision as v", "v.slug", "w.slug")
 		.select(["w.slug", "v.revision", "destination.id"])
 		.where("w.deal_id", "=", deal)
-		.where("v.revision", "=", revision)
 		.where("v.published_at", "is", null)
 		.where((eb) =>
 			eb.not(
@@ -40,14 +39,13 @@ function importDraft(tx: Transaction<DB>, deal: string, revision: number) {
 						.select("another.revision")
 						.whereRef("another.slug", "=", "w.slug")
 						.where("another.published_at", "is", null)
-						.where("another.revision", "!=", revision),
+						.whereRef("another.revision", "!=", "v.revision"),
 				),
 			),
 		)
 		.where("destination.disabled_at", "is", null)
 		.where("destination.migrated_at", "is", null)
-		.where("w.disabled_at", "is", null)
-		.executeTakeFirst();
+		.where("w.disabled_at", "is", null);
 }
 
 async function approveWebsiteParity(
@@ -57,7 +55,9 @@ async function approveWebsiteParity(
 	broker: string,
 ) {
 	if (!(await lockWebsiteDeal(tx, deal))) return;
-	const draft = await importDraft(tx, deal, revision);
+	const draft = await websiteParityDraft(tx, deal)
+		.where("v.revision", "=", revision)
+		.executeTakeFirst();
 	if (!draft) {
 		return tx
 			.selectFrom("portal_website_redirect as destination")
@@ -125,7 +125,9 @@ export async function partnerWebsiteParity(c: Context<ParityEnv>) {
 	}
 
 	const draft = await nextTransaction(connection, "job", async (tx) => {
-		const draft = await importDraft(tx, deal, revision);
+		const draft = await websiteParityDraft(tx, deal)
+			.where("v.revision", "=", revision)
+			.executeTakeFirst();
 		if (!draft) return;
 		const photos = tx
 			.selectFrom("deal_client_website_photo_approval")

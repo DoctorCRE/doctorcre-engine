@@ -52,7 +52,7 @@ async function destination(
 		union all select '/deals/' || deal_id || '/documents' from portal_documents where release_id = ${wanted}
 		union all select '/deals/' || deal_id || '/properties' from portal_properties where release_id = ${wanted}
 		union all select '/deals/' || deal_id || '/website' from portal_websites where release_id = ${wanted}
-		union all select '/w/' || id from portal_website_destinations where id = ${wanted}
+		union all select '/deals/' || deal_id || '/website' from portal_website_destinations where id = ${wanted}
 		limit 1`.execute(db);
 	return rows[0]?.path;
 }

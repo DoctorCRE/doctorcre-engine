@@ -27,7 +27,11 @@ import {
 import { portalTourResponse, portalTours } from "./tours.ts";
 import { portalTransaction } from "./transaction.ts";
 import { portalUpload } from "./uploads.ts";
-import { portalWebsite, portalWebsiteLink } from "./websites.ts";
+import {
+	portalWebsite,
+	portalWebsiteLink,
+	portalWebsitePhoto,
+} from "./websites.ts";
 
 export type PortalBindings = SignInBindings & {
 	PARTNER_APP_ORIGIN: string;
@@ -103,6 +107,11 @@ const routes: Route[] = [
 		method: "GET",
 		pattern: new RegExp(`^${dealPath}/website$`),
 		handler: portalWebsite,
+	},
+	{
+		method: "GET",
+		pattern: new RegExp(`^${dealPath}/website/photos/${uuid}$`),
+		handler: portalWebsitePhoto,
 	},
 	{
 		method: "GET",
@@ -220,8 +229,11 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 			);
 			if (refused) return refused;
 		}
+		// An upload may stream for a while. Release the session row before reading its body.
+		const touchSeparately =
+			kind === "preview" || route.handler === portalUpload;
 		if (
-			kind === "preview" &&
+			touchSeparately &&
 			!(await portalTransaction(connection, "client", null, (db) =>
 				touchSession(db, session),
 			))
@@ -232,7 +244,7 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 			kind,
 			session.digest,
 			async (db) => {
-				if (kind === "client" && !(await touchSession(db, session)))
+				if (!touchSeparately && !(await touchSession(db, session)))
 					return ended();
 				const identity = await db
 					.selectFrom("portal_identity")

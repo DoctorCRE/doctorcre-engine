@@ -332,7 +332,10 @@ grant update (withdrawn_at, base_rent_psf_year, estimated_opex_psf_year, rentabl
 grant update (label, due_on, state, accepted_types, review_note) on portal_document_request to engine;
 grant update (state, document_id, review_note) on portal_upload to engine;
 grant update (reaction, note, tags, updated_at) on portal_property_reaction to engine;
-grant update (parity_checked_at, migrated_at, disabled_at) on portal_website_redirect to engine;
+grant update (legacy_slug, parity_checked_at, migrated_at, disabled_at) on portal_website_redirect to engine;
+grant select, insert on deal_client_website_revision, deal_client_website_property, deal_client_website_photo_approval to engine;
+grant update (published_at) on deal_client_website_revision to engine;
+grant update (disabled_at, password_hash, changed_at) on deal_client_website to engine;
 
 -- DB-3 and DB-4
 create function portal_deal_scope(wanted_deal uuid) returns text

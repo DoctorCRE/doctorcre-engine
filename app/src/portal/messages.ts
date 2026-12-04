@@ -1,4 +1,4 @@
-import { dayLabel, esc, fields, list, portalPath, previewBanner, text, viewerOf } from "./home.ts";
+import { dayLabel, esc, fields, list, portalPath, text, viewerOf } from "./home.ts";
 
 /** MS-2. One plain-text thread per deal; line breaks survive and nothing is rendered as markup. */
 export function messagesSection(data: unknown): string {
@@ -28,8 +28,7 @@ export function messagesSection(data: unknown): string {
   <button class="portal-primary" type="submit">Send message</button>
 </form>`
     : `<p>${viewer.preview ? "Preview is read only" : "This deal is closed. Messages are read only."}</p>`;
-  return `${previewBanner(viewer, id)}
-<p><a href="${esc(portalPath(viewer, `/deals/${id}`))}">Back to ${esc(deal.name)}</a></p>
+  return `<p><a href="${esc(portalPath(viewer, `/deals/${id}`))}">Back to ${esc(deal.name)}</a></p>
 <h1>Messages</h1>
 ${items ? `<ol class="portal-thread">${items}</ol>` : "<p>No messages yet.</p>"}
 ${form}`;

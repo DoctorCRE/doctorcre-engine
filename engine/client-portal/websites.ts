@@ -5,16 +5,13 @@ import { isWebsiteSlug } from "../deals/client-website.ts";
 import type { DB } from "../next-database.d.ts";
 import { SaveRefusal } from "../save.ts";
 import { isUuid } from "../uuid.ts";
+import { portalBase, portalViewer } from "./home.ts";
 import type { PortalRouteContext } from "./router.ts";
 import { portalNotFound, redirectPortal } from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
 
-export async function portalWebsite({
-	db,
-	deal,
-	env,
-	session,
-}: PortalRouteContext) {
+export async function portalWebsite(ctx: PortalRouteContext) {
+	const { db, deal } = ctx;
 	const website = await db
 		.selectFrom("portal_websites")
 		.select(["release_id", "published_at"])
@@ -22,7 +19,7 @@ export async function portalWebsite({
 		.executeTakeFirst();
 	if (!website) return portalNotFound();
 
-	const [properties, deals, identity] = await Promise.all([
+	const [properties, viewer] = await Promise.all([
 		db
 			.selectFrom("portal_website_properties")
 			.select([
@@ -36,28 +33,18 @@ export async function portalWebsite({
 			.where("release_id", "=", website.release_id)
 			.orderBy("position")
 			.execute(),
-		db
-			.selectFrom("portal_deals")
-			.select(["deal_id", "name"])
-			.orderBy("name")
-			.orderBy("deal_id")
-			.execute(),
-		db.selectFrom("portal_identity").select("name").executeTakeFirst(),
+		portalViewer(ctx),
 	]);
 	return Response.json({
 		deal_id: deal,
-		deals,
+		viewer,
 		release_id: website.release_id,
 		properties: properties.map(({ photo_url, ...property }) => ({
 			...property,
 			photo_href: photo_url
-				? `${session.kind === "preview" ? "/preview" : ""}/deals/${deal}/website/photos/${property.property_id}?release=${website.release_id}`
+				? `${portalBase(ctx)}/deals/${deal}/website/photos/${property.property_id}?release=${website.release_id}`
 				: null,
 		})),
-		preview:
-			session.kind === "preview"
-				? { contact: identity?.name, app_origin: env.PARTNER_APP_ORIGIN }
-				: null,
 	});
 }
 

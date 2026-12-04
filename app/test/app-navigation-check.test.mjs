@@ -11,7 +11,7 @@ const expected = navigationItems.map(item => item.label);
 
 test("workspace routes share navigation and standalone pages have their own controls", () => {
   for (const page of pages) {
-    if (page === "client-portal.html") continue;
+    if (page === "client-website-moved.html") continue;
     const html = readFileSync(new URL(page, root), "utf8");
     if (page === "deal-workflow.html") {
       assert.match(html, /id="dealPlaybook"/);

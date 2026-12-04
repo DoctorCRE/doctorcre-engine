@@ -1,5 +1,5 @@
 import { documentsSection } from "./documents.ts";
-import { homeSection } from "./home.ts";
+import { homeSection, portalNavigation } from "./home.ts";
 import { messagesSection } from "./messages.ts";
 import { propertiesSection } from "./properties.ts";
 import { toursSection } from "./tours.ts";
@@ -26,13 +26,21 @@ const headers = [
   "range",
   "x-portal-csrf",
 ];
-const assets = new Set(["/css/tokens.css", "/css/portal.css", "/js/ui-client-portal-sign-in.generated.js"]);
+const assets = new Set([
+  "/css/tokens.css",
+  "/css/portal.css",
+  "/js/theme-boot.js",
+  "/js/ui-client-portal-sign-in.generated.js",
+  "/js/ui-client-portal-documents.generated.js",
+]);
 const resource = "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
 const dealPath = `/deals/${resource}`;
 const dealRead = new RegExp(`^${dealPath}(?:/(documents|properties|tours|website|messages))?$`);
 const dealWrite = new RegExp(
   `^${dealPath}/(?:messages|requests/${resource}/upload|properties/${resource}/reaction|tours/${resource}/response)$`,
 );
+const websitePhoto = new RegExp(`^${dealPath}/website/photos/${resource}$`);
+const exactRelease = new RegExp(`^${resource}$`);
 const linkedRead = new RegExp(`^/(files|w|m)/${resource}$`);
 const linkLanding = /^\/l\/[^/]+$/;
 const sections = {
@@ -48,7 +56,7 @@ function isSection(value: string): value is keyof typeof sections {
   return Object.hasOwn(sections, value);
 }
 
-function allowRoute(path: string, method: string) {
+function allowRoute({ pathname: path, searchParams }: URL, method: string) {
   const resource = path === "/preview" ? "/" : path.replace(/^\/preview\//, "/");
   if (method === "POST") {
     if (["/sign-in", "/confirm", "/sign-out", "/preview/exchange", "/preview/exit"].includes(path)) return true;
@@ -60,6 +68,7 @@ function allowRoute(path: string, method: string) {
     linkLanding.test(path) ||
     resource === "/" ||
     dealRead.test(resource) ||
+    (websitePhoto.test(resource) && exactRelease.test(searchParams.get("release") ?? "")) ||
     linkedRead.test(resource)
   );
 }
@@ -160,6 +169,8 @@ async function renderPortal(request: Request, env: PortalAppEnv, response: Respo
     : "";
   return template(request, env, response, "/portal/deal", {
     signout: signOut,
+    home: preview ? "/preview" : "/",
+    navigation: response.ok ? portalNavigation(data, resource.split("/")[2]) : "",
     content:
       response.ok && isSection(section)
         ? sections[section](data)
@@ -176,7 +187,7 @@ export async function handlePortalHost(request: Request, env: PortalAppEnv) {
       url.search = "";
       return secure(await env.ASSETS.fetch(new Request(url, { method: request.method })), path, head);
     }
-    if (!allowRoute(path, request.method))
+    if (!allowRoute(url, request.method))
       return secure(Response.json({ error: "not_found" }, { status: 404 }), path, head);
     const out = new Headers();
     for (const key of headers) {
