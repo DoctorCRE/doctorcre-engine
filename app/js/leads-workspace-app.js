@@ -448,7 +448,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("filterSummary").textContent = resultsReady ? `${shown.length} matching ${shown.length === 1 ? "lead" : "leads"}` : "";
     const ownerOptions = owners.map(k => [k, ownerName(k)]);
     $("ownerFilter").innerHTML = options([...ownerOptions, ["unclaimed", "Unclaimed"]], state.filters.owner, "All owners");
-    const groups = marketCounts(cohort, state.filters, state.map?.locate);
+    const groups = marketCounts(cohort, state.filters, state.map?.locate, followUp);
     $("marketFilter").innerHTML = options(markets.map(k => [k, k]), state.filters.market, "All markets");
     $("specialtyFilter").innerHTML = options(specialties.map(k => [k, k]), state.filters.specialty, "All specialties");
     $("clearMarket").hidden = !state.filters.market;

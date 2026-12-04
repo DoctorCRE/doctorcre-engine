@@ -118,6 +118,19 @@ a.tab[aria-current="page"] { border-color: var(--hairline-strong); background: v
 .chart-table tbody th { font-weight: var(--font-weight-regular); overflow-wrap: anywhere; }
 .chart-count { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .chart-count[data-unknown="true"] { color: var(--fg-quiet); font-style: italic; }
+.market-attention { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-4); }
+.market-attention-legend { display: grid; grid-template-areas: "y grid" ". x"; align-items: center; gap: var(--space-1) var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.market-attention-y { grid-area: y; }
+.market-attention-x { grid-area: x; text-align: center; }
+.market-attention-grid { grid-area: grid; display: grid; grid-template-columns: repeat(3, minmax(2.5rem, 1fr)); gap: var(--hairline-width); list-style: none; padding: 0; margin: 0; }
+.market-attention-grid li { display: grid; place-content: center; min-height: var(--space-5); padding-inline: var(--space-1); text-align: center; }
+.market-attention-grid li, .market-attention-pick { background: var(--biv-fill); color: var(--biv-ink); font-variant-numeric: tabular-nums; }
+.market-attention-markets { display: flex; flex: 1 1 14rem; flex-wrap: wrap; align-items: start; gap: var(--space-2); min-width: 0; }
+.market-attention-pick { display: inline-flex; align-items: center; gap: var(--space-2); max-width: 100%; min-height: var(--touch); padding: var(--space-1) var(--space-2); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-round); font-size: var(--font-size-1); text-align: left; overflow-wrap: anywhere; }
+.market-attention-pick:hover, .market-attention-pick[aria-pressed="true"] { border-color: var(--biv-ink); }
+.market-attention-pick[aria-pressed="true"] { box-shadow: 0 0 0 var(--hairline-width) var(--biv-ink); }
+.market-attention-code { display: none; }
+[data-color-assist="on"] .market-attention-code { display: inline; }
 .chart-table tr[data-missing="true"] th { color: var(--fg-muted); }
 .chart-table tr[data-selected="true"] { background: var(--surface-2); }
 

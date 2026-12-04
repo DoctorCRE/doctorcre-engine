@@ -28,6 +28,7 @@
 import { COLUMNS, columnByValue } from "./pipeline-model.js";
 import { ACTOR_LABEL } from "./client.js";
 import { attentionReason } from "./deal-review-model.js";
+import { BIVARIATE_CELLS, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
 
 /* --------------------------------------------------------- the frozen sentences */
 
@@ -137,6 +138,24 @@ export function bucketRows(deals, field) {
     }));
   }
   return Object.freeze(out);
+}
+
+export function marketAttentionMatrix(deals) {
+  const markets = bucketRows(deals, "market");
+  const maxVolume = markets.reduce((max, row) => Math.max(max, row.count), 0);
+  const attention = bucketRows(deals.filter((deal) => isObject(deal) && attentionReason(deal) !== null), "market");
+  const attentionByMarket = new Map(attention.map(({ key, count }) => [key, count]));
+  const cells = Object.fromEntries(BIVARIATE_CELLS.map((code) => [code, { count: 0, marketKeys: [] }]));
+  const rows = markets.map((row) => {
+    const attentionCount = attentionByMarket.get(row.key) ?? 0;
+    const attentionRatio = attentionCount / row.count;
+    const cell = classifyBivariateCell(row.count, maxVolume, attentionRatio);
+    const summary = cells[cell.code];
+    summary.count += row.count;
+    summary.marketKeys.push(row.key);
+    return { ...row, attentionCount, attentionRatio, cell };
+  });
+  return { rows, cells };
 }
 
 /**

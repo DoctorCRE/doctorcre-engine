@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
 import { routeLeads } from './leads-browser-fixture.mjs';
-import { workspace, lead, id } from './leads-workspace-fixture.mjs';
+import { workspace, lead, id, emptyQuietFollowUps } from './leads-workspace-fixture.mjs';
 
 test('lead tasks defer map assets until keyboard reveal and retain filters', async t => {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
@@ -165,21 +165,60 @@ async function territoryFrame(page) {
 }
 const territoryMarkers = page => page.locator('.market-marker').evaluateAll(nodes => nodes.map(node => ({
   name: node.querySelector('span')?.textContent ?? null, count: node.querySelector('b').textContent,
-  leads: JSON.parse(node.dataset.leadIds).length, label: node.getAttribute('aria-label') })).sort((a, b) => a.leads - b.leads));
+  leads: JSON.parse(node.dataset.leadIds).length, label: node.getAttribute('aria-label'),
+  cell: node.dataset.biv })).sort((a, b) => a.leads - b.leads));
 const nearbyCities = () => ({ ...workspace(), leads: [lead(1, { city: 'Daphne', state: 'AL' }), lead(2, { city: 'Daphne', state: 'AL' }),
   lead(3, { city: 'Fairhope', state: 'AL' }), lead(4, { city: 'Dothan', state: 'AL' })] });
 
-for (const width of [1440, 390]) test(`touching markers merge into one count and a lone marker shows its place name at ${width}px`, async t => {
+for (const width of [1440, 390]) test(`the territory palette, merged counts, and legend agree at ${width}px`, async t => {
   const browser = await chromium.launch({ args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width, height: 1000 }, reducedMotion: 'reduce' });
-  await routeLeads(page, { getBoard: nearbyCities });
+  const board = nearbyCities();
+  board.leads[0].owner = 'example-partner';
+  board.leads[2].owner = 'example-partner';
+  board.leads[3].owner = 'example-partner';
+  await routeLeads(page, {
+    getBoard: () => board,
+    getQuiet: () => ({ ...emptyQuietFollowUps(), proposals: [{
+      subject_type: 'lead', subject_id: id(1), ref: null, name: 'Example lead',
+      basis: 'created_at', anchor_on: '2026-08-01', due_on: '2026-09-15',
+      days_overdue: 2, owner: 'example-partner',
+    }] }),
+  });
   await page.goto('http://localhost/leads');
+  const legend = page.locator('#territoryMapFrame .territory-legend');
+  assert.equal(await legend.count(), 0);
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
-  await page.locator('.market-marker').first().waitFor();
+  await page.locator('.market-marker[data-biv="c3"]').waitFor();
   assert.deepEqual(await territoryMarkers(page), [
-    { name: 'Dothan', count: '1', leads: 1, label: 'Dothan, AL: 1 leads' },
-    { name: null, count: '3', leads: 3, label: 'Zoom to markets · Daphne, AL: 2 · Fairhope, AL: 1' }]);
+    { name: 'Dothan', count: '1', leads: 1, label: 'Dothan, AL: 1 leads · 0 need action', cell: 'a1' },
+    { name: null, count: '3', leads: 3, label: 'Zoom to markets · Daphne, AL: 2 · Fairhope, AL: 1 · 2 need action', cell: 'c3' }]);
+  assert.match(await legend.innerText(), /Need action[\s\S]*More leads/);
+  assert.deepEqual(await legend.locator('[data-biv]').evaluateAll(nodes => nodes.map(node => node.dataset.biv)),
+    ['c1', 'c2', 'c3', 'b1', 'b2', 'b3', 'a1', 'a2', 'a3']);
+  for (const [theme, assist, fill] of [
+    ['dark', 'off', 'rgb(219, 204, 219)'], ['light', 'off', 'rgb(33, 0, 58)'],
+    ['dark', 'on', 'rgb(199, 199, 173)'], ['light', 'on', 'rgb(16, 0, 0)'],
+  ]) {
+    await page.evaluate(([theme, assist]) => Object.assign(document.documentElement.dataset, { theme, colorAssist: assist }), [theme, assist]);
+    const marker = page.locator('.market-marker[data-biv="c3"]');
+    assert.equal(await marker.locator('b').innerText(), '3');
+    assert.equal(await marker.evaluate(node => getComputedStyle(node).backgroundColor), fill);
+    assert.equal(await legend.locator('[data-biv="c3"]').evaluate(node => getComputedStyle(node).backgroundColor), fill);
+    assert.equal(await legend.locator('.territory-legend-code:visible').count(), assist === 'on' ? 9 : 0);
+    assert.equal(await marker.locator('b').evaluate(node => getComputedStyle(node, '::after').content), assist === 'on' ? '"C3"' : 'none');
+    assert.equal(await legend.evaluate(node => {
+      const rect = node.getBoundingClientRect();
+      const map = document.getElementById('territoryMap').getBoundingClientRect();
+      return rect.top >= map.bottom && rect.left >= 0 && rect.right <= innerWidth;
+    }), true);
+  }
+  await page.locator('.market-marker[data-biv="c3"]').focus();
+  const preview = page.getByRole('tooltip');
+  assert.match(await preview.innerText(), /2 need action/);
+  assert.equal(await preview.evaluate(node => node.getBoundingClientRect().bottom <=
+    document.querySelector('.territory-legend').getBoundingClientRect().top), true);
 });
 
 for (const width of [1440, 390]) test(`a resize refits the whole territory but keeps a partner's zoom at ${width}px`, async t => {
@@ -295,7 +334,7 @@ for (const width of [1440,390]) test(`marker selection survives matching filters
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.locator('.market-marker').first().waitFor();
   await page.locator('#stageFilter').selectOption('qualified', { force: true });
-  await page.getByRole('button', { name: 'Mobile, AL: 1 leads', exact: true }).click();
+  await page.getByRole('button', { name: 'Mobile, AL: 1 leads · 0 need action', exact: true }).click();
   await page.locator('#detailStage').waitFor();
   assert.equal(await page.locator('#detailTitle').innerText(), 'Dr. Example 2');
   await page.locator('#closeDetail').click();

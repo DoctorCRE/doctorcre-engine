@@ -68,16 +68,20 @@ export const quietLeadIndex = proposals => new Map(proposals.filter(row => row.s
   row.ref ? [[row.subject_id, row], [row.ref, row]] : [[row.subject_id, row]]
 ));
 export const quietFollowUp = (index, lead) => index.get(lead.id) || index.get(lead.registry_ref);
-export function marketCounts(leads, filters = {}, locate = () => null) {
+export function marketCounts(leads, filters = {}, locate = () => null, followUp = () => null) {
   const counts = new Map();
   for (const lead of visibleLeads(leads, filters)) {
     const place = locate(lead), key = marketKey(lead);
-    const group = counts.get(key) || { key, count: 0, locations: new Map(), unlocatedIds: [] };
+    const needsAction = Number(!lead.owner || followUp(lead)?.days_overdue > 0);
+    const group = counts.get(key) || { key, count: 0, actionCount: 0, locations: new Map(), unlocatedIds: [] };
     if (place) {
-      const location = group.locations.get(place.id) || { place, leadIds: [] };
+      const location = group.locations.get(place.id) || { place, leadIds: [], actionCount: 0 };
+      location.actionCount += needsAction;
       location.leadIds.push(lead.id); group.locations.set(place.id, location);
     } else group.unlocatedIds.push(lead.id);
-    group.count++; counts.set(key, group);
+    group.count++;
+    group.actionCount += needsAction;
+    counts.set(key, group);
   }
   return [...counts.values()].sort((a, b) => b.count - a.count || a.key.localeCompare(b.key))
     .map(group => ({ ...group, locations: [...group.locations.values()] }));

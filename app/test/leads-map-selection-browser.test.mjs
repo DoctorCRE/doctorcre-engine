@@ -28,6 +28,8 @@ for (const width of [1440, 390]) test(`every coincident place member opens its r
   await page.keyboard.press('Enter');
   const chooser = page.getByRole('region', { name: 'Leads in this place', exact: true });
   await chooser.waitFor();
+  assert.equal(await chooser.evaluate(node => node.getBoundingClientRect().bottom <=
+    document.querySelector('.territory-legend').getBoundingClientRect().top), true);
   assert.match(await chooser.innerText(), /Market area only/);
   assert.equal(await chooser.locator('a').count(), 0, 'a city group offers no address navigation');
   assert.equal(await page.locator('#marketFilter').inputValue(), '', 'opening members does not change filters');
@@ -71,7 +73,7 @@ test('a cluster zooms once then exposes every nearby place member at terminal zo
   await page.goto('http://localhost/leads');
   await page.getByRole('button', { name: 'Show territory', exact: true }).click();
   await page.getByRole('button', { name: /Zoom to markets/ }).click();
-  const marker = page.getByRole('button', { name: /Example Bay, FL: 1.* leads$/ });
+  const marker = page.getByRole('button', { name: /Example Bay, FL: 1.* leads · 2 need action$/ });
   await marker.waitFor();
   await marker.focus();
   await page.keyboard.press('Enter');
