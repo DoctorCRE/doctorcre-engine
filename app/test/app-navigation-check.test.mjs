@@ -2,12 +2,29 @@ import { navigationItems } from "../js/navigation.js";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { JSDOM } from "jsdom";
 import { ensureBrowserAssets } from "./browser-assets.ts";
 
 const root = new URL("../", import.meta.url);
 const routes = (await import("../js/routes.js")).routeContract.routes;
 const pages = [...new Set(Object.values(routes))];
 const expected = navigationItems.map(item => item.label);
+
+test("Calendar icon shows the local day when navigation mounts", async (t) => {
+  const { appShellMarkup, mountNavigation } = await import("../js/navigation.js");
+  t.mock.timers.enable({ apis: ["Date"], now: new Date(2026, 0, 3) });
+  for (const firstPaint of [false, true]) {
+    const shell = firstPaint ? appShellMarkup("/") : "";
+    const dom = new JSDOM(`<html${firstPaint ? " data-first-paint" : ""}><body><div id="appShell">${shell}</div></body></html>`, { url: "https://example.test/" });
+    mountNavigation(dom.window.document);
+    assert.equal(dom.window.document.querySelector('[href="/calendar"] svg text')?.textContent, "3");
+    t.mock.timers.setTime(new Date(2026, 0, 24).getTime());
+    mountNavigation(dom.window.document);
+    assert.equal(dom.window.document.querySelector('[href="/calendar"] svg text')?.textContent, "24");
+    t.mock.timers.setTime(new Date(2026, 0, 3).getTime());
+    dom.window.close();
+  }
+});
 
 test("workspace routes share navigation and standalone pages have their own controls", () => {
   for (const page of pages) {

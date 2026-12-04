@@ -59,6 +59,7 @@
 @media (hover: hover) { .app-shell-search:hover { background: var(--surface-2); color: var(--fg); } }
 .app-shell-search[aria-current="page"], .app-shell-ask-doc[aria-current="page"] { background: var(--surface-3); color: var(--fg); }
 .app-shell-icon { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
+.app-shell-calendar-day { fill: currentColor; stroke: none; font: 700 8px sans-serif; text-anchor: middle; dominant-baseline: central; }
 .app-shell-more-toggle .app-shell-icon { stroke-width: 3; }
 
 .app-layout-topbar .app-shell-ask-doc { width: auto; white-space: nowrap; padding-inline: var(--space-2); text-decoration: none; font-size: var(--font-size-1); }

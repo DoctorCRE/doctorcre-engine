@@ -11,7 +11,7 @@ const destinationIcons = {
   "/leads": "M15 20H3v-2a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4zM13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM17 9h5m-2.5-2.5v5",
   "/vendors": "M3 10h18l-2-6H5zM5 10v10h14V10M10 20v-6h4v6",
   "/clients": "M5 3h13v18H5zM3 7h4m-4 5h4m-4 5h4m3 0a2 2 0 0 1 2-2h1a2 2 0 0 1 2 2m-1-7a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z",
-  "/calendar": "M4 6h16v15H4zM8 3v5m8-5v5M4 10h16m-12 4h2m4 0h2m-8 3h2",
+  "/calendar": "M4 6h16v15H4zM8 3v5m8-5v5M4 10h16",
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
@@ -19,14 +19,15 @@ const destinationIcons = {
   "/updates": "M18 8a6 6 0 0 0-12 0c0 6-1 7-3 9h18c-2-2-3-3-3-9m-8 12a2 2 0 0 0 4 0",
 };
 
-function icon(path) {
-  return `<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
+function icon(path, content = "") {
+  return `<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/>${content}</svg>`;
 }
 
 function link({ label, href }, current) {
   const active = href === current;
   const badge = label === "Updates" ? '<span class="nav-badge" id="navUnreadBadge" hidden></span>' : "";
-  return `<a data-app-nav-item aria-label="${label}" title="${label}" href="${href}"${active ? ' aria-current="page"' : ""}>${icon(destinationIcons[href])}<span class="app-shell-nav-label">${label}</span>${badge}</a>`;
+  const calendarDay = href === "/calendar" ? '<text class="app-shell-calendar-day" data-calendar-day x="12" y="15.5"></text>' : "";
+  return `<a data-app-nav-item aria-label="${label}" title="${label}" href="${href}"${active ? ' aria-current="page"' : ""}>${icon(destinationIcons[href], calendarDay)}<span class="app-shell-nav-label">${label}</span>${badge}</a>`;
 }
 
 export function appShellMarkup(pathname, search = "", items = navigationItems) {
@@ -85,6 +86,7 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
   if (!root.documentElement.hasAttribute("data-first-paint") || !host.firstElementChild) {
     host.innerHTML = appShellMarkup(pathname, location?.search || "");
   }
+  host.querySelectorAll("[data-calendar-day]").forEach(day => { day.textContent = String(new Date().getDate()); });
   const moreButton = host.querySelector(".app-shell-more-toggle");
   const moreList = host.querySelector(".app-shell-more-list");
   moreButton.addEventListener("click", () => {
