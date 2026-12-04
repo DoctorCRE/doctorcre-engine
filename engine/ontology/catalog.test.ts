@@ -31,6 +31,7 @@ before(async () => {
 				', saved_in)', ')'), ', pg_current_xact_id());', ');');
 		end $$;
 		drop table next.morning_digest_delivery, next.morning_digest_preference;
+		drop table next.metric_sync;
 		drop trigger resolve_proposal_ask on next.proposal;
 		drop trigger require_handoff_ask on next.proposal;
 		drop trigger zz_keep_attention_proposal_route on next.proposal;

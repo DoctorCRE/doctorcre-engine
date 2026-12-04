@@ -23,6 +23,7 @@ import {
 	dueReplyDelivery,
 	reconcileReplyDeadline,
 } from "./live/reply-delivery.ts";
+import { type MetaSyncBindings, runMetaSync } from "./marketing/meta-sync.ts";
 import {
 	type MorningDigestBindings,
 	runMorningDigest,
@@ -43,7 +44,8 @@ export default Object.assign(worker, {
 		controller: ScheduledController,
 		env: DocBackupBindings &
 			ContractDateWarningBindings &
-			MorningDigestBindings & {
+			MorningDigestBindings &
+			MetaSyncBindings & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
 			} & Pick<WorkerEnv["Bindings"], "LIVE_CHANNEL">,
 	) {
@@ -52,6 +54,9 @@ export default Object.assign(worker, {
 		const dispatch = () =>
 			Promise.all([
 				dispatchDocBackup(env, true),
+				runMetaSync(env, scheduledAt).catch((error: unknown) => {
+					console.warn("Meta insights sync failed:", failureKind(error));
+				}),
 				reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env),
 				env.DATABASE_WRITER &&
 					dispatchStandingJobs(

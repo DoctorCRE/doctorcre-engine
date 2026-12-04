@@ -81,6 +81,8 @@ import { leads } from "./leads/routes.ts";
 import { leadSourceSenders } from "./leads/source-senders.ts";
 import { livePublishContext } from "./live/publish.ts";
 import { jobLive, partnerLive } from "./live/routes.ts";
+import { linkedinSync } from "./marketing/linkedin-sync.ts";
+import { syncStatus } from "./marketing/sync-status.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
 import { morningDigestJobs } from "./morning-digest.ts";
@@ -289,6 +291,7 @@ partnerApi.route("/api/engine", workflowSaves);
 partnerApi.route("/api/engine", knowledgeReview);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
+partnerApi.route("/api/engine", syncStatus);
 
 const docLinkBodyLimit = bodyLimit({
 	maxSize: 512 * 1024,
@@ -354,6 +357,7 @@ app.use(
 	accessDoor("intake", (env) => env.INTAKE_ACCESS_AUD),
 );
 app.route("/intake", intake);
+app.route("/intake", linkedinSync);
 
 // The old system's Studio jobs save here, each naming itself and the partner it works for.
 app.use(
