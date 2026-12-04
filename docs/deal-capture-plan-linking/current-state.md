@@ -1,6 +1,6 @@
 # Current behavior at the pinned base
 
-The source pin is `389798629070adb81430f9de7e9f7a2b39c6e5a4` on `origin/main`. The projection below checks committed code only. It cannot attest to deployed Workers, production rows, Outlook archives or R2 objects. The private December 4 audit supplied the production coverage findings. Its counts and identifiers stay in the private plans repository.
+The source pin is `ff2a593d39182ce0bcfa1b6e9cafa4935dc3dff9` on `origin/main`. The projection below checks committed code only. It cannot attest to deployed Workers, production rows, Outlook archives or R2 objects. The private December 4 audit supplied the production coverage findings. Its counts and identifiers stay in the private plans repository.
 
 ## Keep-or-drop reconciliation
 
@@ -122,7 +122,7 @@ BACKFILL-PORTFOLIO|engine|absent|scripts/deal-data-hydration.ts|portfolio
 set -euo pipefail
 root=$(git -C "${1:-.}" rev-parse --show-toplevel)
 drawing=${2:-"$root/docs/deal-capture-plan-linking/current-state.md"}
-pin=389798629070adb81430f9de7e9f7a2b39c6e5a4
+pin=ff2a593d39182ce0bcfa1b6e9cafa4935dc3dff9
 
 if ! rows=$(awk '
 	$0 == "```text" { count++; open = 1; next }

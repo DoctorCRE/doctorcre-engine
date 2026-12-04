@@ -11,7 +11,7 @@
 Recorded by the designer on the drawing commit.
 
 ```text
-PASS 389798629070adb81430f9de7e9f7a2b39c6e5a4: 64/64 source probes
+PASS ff2a593d39182ce0bcfa1b6e9cafa4935dc3dff9: 64/64 source probes
 inverted (exit 1)
 FAIL STATE-VIEW: expected present, found absent
 missing-fence (exit 1)
