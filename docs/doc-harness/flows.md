@@ -85,7 +85,7 @@ flowchart TD
   Run -. fails .-> Exit
 ```
 
-For a local file write, the linked Mac resolves the target beneath its configured folder. Ask Doc shows the exact file and destination. A local filing grant binds one operation, the exact bytes, the target and the live claim. A new claim needs its own review and approval. A file hash alone cannot substitute for the exact preview. [Local filing flow](../doc-local-filing/flows.md)
+For a local file write, the linked Mac resolves the target beneath its configured folder. Ask Doc shows the exact file and destination. A local filing grant binds one operation, the exact bytes, the target and the live claim. A new claim needs its own review and approval. A file hash alone cannot substitute for the exact preview.
 
 Check every covered action before dispatch. A matching active grant allows the action without another prompt. Bind a new approval request to the partner, turn, claim and exact action. Show the scope in Ask Doc and let the grant owner revoke it in Settings. An approval writes a grant, and F4 still controls business saves and reply submission. Only the originating Mac can dispatch the pending action within its live claim and model window. A later claim cannot dispatch an action under the expired request or its approval. Returning a committed decision receipt still performs no dispatch. The first driver proof counts a synthetic side effect. It runs zero times while approval is pending or denied and exactly once for the exact action approved on its live claim. The same suite covers unsupported routes, grant revocation and old-claim replay. [Q1](questions.md#q1-standing-grant-scope) · [Q11](questions.md#q11-provider-fallback-and-retry)
 
