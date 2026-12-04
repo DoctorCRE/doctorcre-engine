@@ -78,7 +78,7 @@ test("The whole month fits on one screen, with or without the day sheet beside i
           const weeks = page.locator("#calGrid .cal-week:has(.cal-day)");
           await expect(weeks).toHaveCount(5);
 
-          const fit = () =>
+          const measureMonthGrid = () =>
             page.evaluate(() => ({
               lastWeekBottom:
                 document.querySelector("#calGrid .cal-week:last-child")?.getBoundingClientRect().bottom ??
@@ -86,9 +86,14 @@ test("The whole month fits on one screen, with or without the day sheet beside i
               pageHeight: document.documentElement.scrollHeight,
             }));
           await expect
-            .poll(async () => (await fit()).lastWeekBottom, { message: "the last week row ends on screen" })
+            .poll(async () => (await measureMonthGrid()).lastWeekBottom, {
+              message: "the last week row ends on screen",
+            })
             .toBeLessThanOrEqual(height);
-          assert.ok((await fit()).pageHeight <= height, `the page does not scroll: ${JSON.stringify(await fit())}`);
+          assert.ok(
+            (await measureMonthGrid()).pageHeight <= height,
+            `the page does not scroll: ${JSON.stringify(await measureMonthGrid())}`,
+          );
 
           const full = page.locator(`#calGrid .cal-day[data-day="${fullDay}"]`);
           const more = full.locator(".cal-more");
