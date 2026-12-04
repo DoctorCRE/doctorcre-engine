@@ -27,8 +27,6 @@ function useHomeLeads(enabled: boolean) {
     queryKey: ["home-leads"],
     queryFn: ({ signal }) => readLeadCounts(signal),
     enabled,
-    // eslint-disable-next-line no-restricted-syntax -- The Leads counts read once a minute while visible and online.
-    refetchInterval: () => (navigator.onLine && document.visibilityState === "visible" ? 60_000 : false),
   });
 }
 

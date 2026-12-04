@@ -350,7 +350,7 @@ export function mountRelationshipNetwork({
     }
   };
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ["relationships"], refresh });
-  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs });
+  const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, intervalMs, periodic: false });
   const selectTab = (value) => {
     const refs = value === "referrals";
     for (const id of ["graphTab", "referralsTab"]) {

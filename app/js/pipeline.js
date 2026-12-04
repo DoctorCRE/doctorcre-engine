@@ -4676,11 +4676,12 @@ async function boot() {
       beginMove(linkedDeal, CLOSED_SLUG, closingDeal, { wonOrLost: true });
     } else if (incomingScope.get('item')) void itemSheet.open(linkedDeal, incomingScope.get('item'));
   });
-  // A temporary detail outage keeps the open deal on its normal refresh cadence.
-  mountVisibilityPoll({ lifecycle: true, poll: async () => { await refreshPanel(); } });
-  mountVisibilityPoll({ poll: () => { return pollOnce().catch(() => false); } });
-  mountVisibilityPoll({ lifecycle: state.client.changeFeedEnabled === false, poll: () => state.boardSync.requestRefresh('periodic') });
-  if (state.mode === 'live') {
+  const live = state.mode === 'live';
+  mountVisibilityPoll({ periodic: !live, lifecycle: true, poll: async () => { await refreshPanel(); } });
+  mountVisibilityPoll({ periodic: !live, lifecycle: live, poll: () => pollOnce().catch(() => false) });
+  mountVisibilityPoll({ periodic: !live, lifecycle: live || state.client.changeFeedEnabled === false,
+    poll: () => state.boardSync.requestRefresh(live ? 'return' : 'periodic') });
+  if (live) {
     const unsubscribe = mountLiveRefresh(document, ['pipeline'], notice => {
       void state.boardSync.requestRefresh('live-notice');
       // Step and date notices carry child IDs, including records the open deal has yet to read.

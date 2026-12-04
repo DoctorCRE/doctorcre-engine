@@ -4,7 +4,7 @@ import test, { after, before, type TestContext } from "node:test";
 import type { Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
-import { chromium } from "./browser-harness.mjs";
+import { chromium, returnToTab } from "./browser-harness.mjs";
 import { ownedFixtureServer } from "./fixture-probe.ts";
 
 let server: Awaited<ReturnType<typeof ownedFixtureServer>>;
@@ -353,7 +353,8 @@ test("The opened item's heading says where it sits in its tile, and Next walks t
   const second = pane(page, "Book the sample tour");
   await second.getByText("2 of 3", { exact: true }).waitFor();
   remote.cards = remote.cards.filter((card) => card.action_id !== id(3));
-  await page.clock.fastForward(60_000);
+  await page.clock.fastForward(1000);
+  await returnToTab(page);
   await second.getByText("This card was finished elsewhere.").waitFor();
   await second.getByRole("button", { name: "Next", exact: true }).click();
   await pane(page, "Call the sample practice").getByText("2 of 2", { exact: true }).waitFor();
