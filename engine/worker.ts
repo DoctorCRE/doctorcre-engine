@@ -86,6 +86,7 @@ import {
 	marketingAttributions,
 	trackedLinkRedirects,
 } from "./marketing/links.ts";
+import { partnerMarketingQueue } from "./marketing/queue.ts";
 import { marketingReadings } from "./marketing/readings.ts";
 import { postReview } from "./marketing/review.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
@@ -300,6 +301,7 @@ partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);
 partnerApi.route("/api/engine", partnerMarketingWeek);
+partnerApi.route("/api/engine", partnerMarketingQueue);
 partnerApi.route("/api/engine", marketingReadings);
 partnerApi.route("/api/engine", marketingAttributions);
 partnerApi.route("/api/engine/marketing", postReview);
