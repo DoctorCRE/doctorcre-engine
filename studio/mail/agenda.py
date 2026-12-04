@@ -27,7 +27,7 @@ def agenda(events, meta, config, now):
         if event.get("goid"):
             groups[event["goid"]].append(event)
     series_with_occurrences = {series(goid) for goid in groups if goid != series(goid)}
-    items, reviews = [], []
+    items, reviews, occurrences = [], [], []
     warnings = Counter()
     for goid, copies in groups.items():
         if goid in series_with_occurrences:
@@ -40,18 +40,22 @@ def agenda(events, meta, config, now):
                 (e.get("organizer_email") or "").lower(), *(email for _, email in e["attendees"])
         ] for e in copies):
             continue
-        if any(e.get("lifecycle_status") == "canceled"
-               or re.match(r"\s*cancell?ed\s*:", e.get("subject") or "", re.I) for e in copies):
-            warnings["canceled_hidden"] += 1
-            continue
+        cancelled = any(e.get("lifecycle_status") == "canceled"
+                        or re.match(r"\s*cancell?ed\s*:", e.get("subject") or "", re.I) for e in copies)
         event = max(candidates, key=lambda e: (len(e["attendees"]), len(e.get("subject") or ""), e["end_unix"]))
         start, end = event["start_unix"], event["end_unix"]
+        occurrence = {"key": sha256(goid.encode()).hexdigest()[:16], "start": iso(start), "end": iso(end)}
+        if upcoming:
+            occurrences.append({**occurrence, "status": "cancelled" if cancelled else "scheduled"})
+        if cancelled:
+            warnings["canceled_hidden"] += 1
+            continue
         local_start, local_end = (datetime.fromtimestamp(t, zone) for t in (start, end))
         all_day = local_start.time() == local_end.time() == time.min and local_end.date() > local_start.date()
         times = sorted({e["start_unix"] for e in copies})
         conflict = any(signature(e) != signature(event) for e in copies)
         item = {
-            "key": sha256(goid.encode()).hexdigest()[:16], "start": iso(start), "end": iso(end),
+            **occurrence,
             "title": event.get("subject") or "Meeting", "location": event.get("location") or None,
             "all_day": all_day, "recurring": goid != series(goid), "candidates": len(copies),
             "time_changed": len(times) > 1, "times": [iso(t) for t in times] if len(times) > 1 else [],
@@ -70,6 +74,7 @@ def agenda(events, meta, config, now):
                 "prompt": "Confirm whether this meeting happened. If it did, record the outcome and decide the next step.",
             })
     items.sort(key=lambda item: (item["start"], item["title"], item["key"]))
+    occurrences.sort(key=lambda occurrence: (occurrence["start"], occurrence["key"]))
     reviews.sort(key=lambda item: (item["end"], item["key"]), reverse=True)
     warnings["follow_up_trimmed"] = max(0, len(reviews) - 100)
     warnings["recurring_unverified"] = len(series_with_occurrences)
@@ -86,7 +91,7 @@ def agenda(events, meta, config, now):
             {"code": code, "count": count} for code, count in warnings.items() if count
         ]
         if len(json.dumps(payload).encode()) <= 200_000:
-            return payload
+            return {**payload, "occurrences": occurrences}
         ended = next((item for item in items if item["end"] <= payload["observed_at"]), None)
         if ended:
             items.remove(ended)

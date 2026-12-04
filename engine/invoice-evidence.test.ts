@@ -53,6 +53,27 @@ after(async () => {
 	await cleanup();
 });
 
+test("only mail capture for an acting mailbox can read trusted invoice senders", async () => {
+	const senders = `${path}/senders`;
+	assert.deepEqual(await save(mail, senders, {}, "GET"), [
+		200,
+		{ senders: [sender] },
+	]);
+	const [otherStatus, otherBody] = await save(nightly, senders, {}, "GET");
+	assert.deepEqual([otherStatus, otherBody.error], [403, "unknown_job"]);
+	const [unscopedStatus, unscopedBody] = await save(
+		{ job: "mail_capture" },
+		senders,
+		{},
+		"GET",
+	);
+	assert.deepEqual(
+		[unscopedStatus, unscopedBody.error],
+		[422, "actor_not_provisioned"],
+	);
+	assert.equal((await save({ user: "alex" }, senders, {}, "GET"))[0], 404);
+});
+
 test("only the mail job for a provisioned mailbox partner can capture invoice facts", async () => {
 	const evidence = request();
 	for (const [caller, args, status, error, fields] of [
