@@ -23,10 +23,8 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 	const portalLogin = new URL(connectionString);
 	portalLogin.username = "engine_client_portal";
 	portalLogin.password = "";
-	const [owner, deal, contactA, contactB, outsider, emailA, emailB] = Array.from(
-		{ length: 7 },
-		() => randomUUID(),
-	);
+	const [owner, deal, contactA, contactB, outsider, emailA, emailB] =
+		Array.from({ length: 7 }, () => randomUUID());
 	await db.query(await readSchema("partner-auth.sql"));
 	await useFixturePartners(db);
 	await db.query(`
@@ -127,25 +125,33 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 		).rows[0];
 
 	let preview = "";
-	await t.test("V-PV-01 one click opens deal A as contact A with no password", async () => {
-		const response = await exchange(await minted());
-		assert.equal(response.status, 303);
-		assert.equal(response.headers.get("location"), `/preview/deals/${deal}`);
-		const set = previewCookie(response);
-		assert.match(set, /; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Lax$/);
-		assert.ok(Number(/Max-Age=(\d+)/.exec(set)?.[1]) <= 30 * 60);
-		preview = set.split(";", 1)[0] ?? "";
-		const page = await check(`/preview/deals/${deal}`, {
-			headers: { cookie: preview },
-		});
-		assert.equal(page.status, 200);
-		const { viewer } = await page.json();
-		assert.equal(viewer.name, "Example Contact A");
-		assert.equal(viewer.preview, true);
-		assert.equal(viewer.app_origin, appOrigin);
-		const grants = await db.query("select count(*)::int as count from portal_preview_grant");
-		assert.equal(grants.rows[0].count, 0);
-	});
+	await t.test(
+		"V-PV-01 one click opens deal A as contact A with no password",
+		async () => {
+			const response = await exchange(await minted());
+			assert.equal(response.status, 303);
+			assert.equal(response.headers.get("location"), `/preview/deals/${deal}`);
+			const set = previewCookie(response);
+			assert.match(
+				set,
+				/; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Lax$/,
+			);
+			assert.ok(Number(/Max-Age=(\d+)/.exec(set)?.[1]) <= 30 * 60);
+			preview = set.split(";", 1)[0] ?? "";
+			const page = await check(`/preview/deals/${deal}`, {
+				headers: { cookie: preview },
+			});
+			assert.equal(page.status, 200);
+			const { viewer } = await page.json();
+			assert.equal(viewer.name, "Example Contact A");
+			assert.equal(viewer.preview, true);
+			assert.equal(viewer.app_origin, appOrigin);
+			const grants = await db.query(
+				"select count(*)::int as count from portal_preview_grant",
+			);
+			assert.equal(grants.rows[0].count, 0);
+		},
+	);
 
 	await t.test("V-PV-02 a replayed or expired grant is refused", async () => {
 		const value = await minted();
@@ -164,7 +170,10 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 
 	await t.test("V-PV-03 the exchange needs the exact App Origin", async () => {
 		const value = await minted();
-		for (const headers of [{ origin }, { origin: "https://app.example.test.invalid" }]) {
+		for (const headers of [
+			{ origin },
+			{ origin: "https://app.example.test.invalid" },
+		]) {
 			const response = await exchange(value, headers);
 			assert.equal(response.status, 403);
 			assert.deepEqual(await response.json(), { error: "origin_refused" });
@@ -177,66 +186,98 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 		assert.equal((await grant(contactA, randomUUID())).status, 404);
 	});
 
-	await t.test("V-PV-04 and V-PV-05 preview writes nothing on the client's behalf", async () => {
-		const response = await exchange(await minted());
-		preview = previewCookie(response).split(";", 1)[0] ?? "";
-		const before = await sideEffects();
-		for (const path of [`/preview`, `/preview/deals/${deal}`, `/preview/deals/${deal}/messages`])
-			assert.ok((await check(path, { headers: { cookie: preview } })).status < 400, path);
-		const page = await check(`/preview/deals/${deal}/messages`, {
-			headers: { cookie: preview },
-		});
-		assert.equal((await page.json()).composer, null);
-		const write = await check(`/preview/deals/${deal}/messages`, {
-			method: "POST",
-			headers: { cookie: preview, origin, "sec-fetch-site": "same-origin" },
-			body: new URLSearchParams({ body: "Example", idempotency_key: randomUUID() }),
-		});
-		assert.equal(write.status, 403);
-		assert.deepEqual(await write.json(), { error: "preview_read_only" });
-		assert.deepEqual(await sideEffects(), before);
-	});
+	await t.test(
+		"V-PV-04 and V-PV-05 preview writes nothing on the client's behalf",
+		async () => {
+			const response = await exchange(await minted());
+			preview = previewCookie(response).split(";", 1)[0] ?? "";
+			const before = await sideEffects();
+			for (const path of [
+				`/preview`,
+				`/preview/deals/${deal}`,
+				`/preview/deals/${deal}/messages`,
+			])
+				assert.ok(
+					(await check(path, { headers: { cookie: preview } })).status < 400,
+					path,
+				);
+			const page = await check(`/preview/deals/${deal}/messages`, {
+				headers: { cookie: preview },
+			});
+			assert.equal((await page.json()).composer, null);
+			const write = await check(`/preview/deals/${deal}/messages`, {
+				method: "POST",
+				headers: { cookie: preview, origin, "sec-fetch-site": "same-origin" },
+				body: new URLSearchParams({
+					body: "Example",
+					idempotency_key: randomUUID(),
+				}),
+			});
+			assert.equal(write.status, 403);
+			assert.deepEqual(await write.json(), { error: "preview_read_only" });
+			assert.deepEqual(await sideEffects(), before);
+		},
+	);
 
-	await t.test("one preview per browser: a new exchange ends the older tab", async () => {
-		const older = preview;
-		const response = await exchange(await minted(), { cookie: older });
-		const newer = previewCookie(response).split(";", 1)[0] ?? "";
-		const ended = await check(`/preview/deals/${deal}`, { headers: { cookie: older } });
-		assert.equal(ended.status, 404);
-		assert.deepEqual(await ended.json(), {
-			error: "not_found",
-			message: "This preview ended",
-		});
-		assert.equal((await check(`/preview/deals/${deal}`, { headers: { cookie: newer } })).status, 200);
-		preview = newer;
-	});
+	await t.test(
+		"one preview per browser: a new exchange ends the older tab",
+		async () => {
+			const older = preview;
+			const response = await exchange(await minted(), { cookie: older });
+			const newer = previewCookie(response).split(";", 1)[0] ?? "";
+			const ended = await check(`/preview/deals/${deal}`, {
+				headers: { cookie: older },
+			});
+			assert.equal(ended.status, 404);
+			assert.deepEqual(await ended.json(), {
+				error: "not_found",
+				message: "This preview ended",
+			});
+			assert.equal(
+				(await check(`/preview/deals/${deal}`, { headers: { cookie: newer } }))
+					.status,
+				200,
+			);
+			preview = newer;
+		},
+	);
 
-	await t.test("V-PV-07 a client session and a preview of another contact coexist", async () => {
-		const token = randomToken(32);
-		await db.query(
-			`insert into portal_session (digest, kind, party_id, email_id, expires_at)
+	await t.test(
+		"V-PV-07 a client session and a preview of another contact coexist",
+		async () => {
+			const token = randomToken(32);
+			await db.query(
+				`insert into portal_session (digest, kind, party_id, email_id, expires_at)
 			values ($1, 'client', $2, $3, now() + interval '1 day')`,
-			[await tokenDigest(token), contactB, emailB],
-		);
-		const cookie = `${cookieNames.client}=${token}; ${preview}`;
-		const client = await (await check(`/deals/${deal}`, { headers: { cookie } })).json();
-		const viewed = await (await check(`/preview/deals/${deal}`, { headers: { cookie } })).json();
-		assert.equal(client.viewer.name, "Example Contact B");
-		assert.equal(client.viewer.preview, false);
-		assert.equal(viewed.viewer.name, "Example Contact A");
-	});
+				[await tokenDigest(token), contactB, emailB],
+			);
+			const cookie = `${cookieNames.client}=${token}; ${preview}`;
+			const client = await (
+				await check(`/deals/${deal}`, { headers: { cookie } })
+			).json();
+			const viewed = await (
+				await check(`/preview/deals/${deal}`, { headers: { cookie } })
+			).json();
+			assert.equal(client.viewer.name, "Example Contact B");
+			assert.equal(client.viewer.preview, false);
+			assert.equal(viewed.viewer.name, "Example Contact A");
+		},
+	);
 
-	await t.test("V-PV-06 partner sign-out ends every preview from that session", async () => {
-		await endPreviews(partnerSessionRef, connectionString);
-		const response = await check(`/preview/deals/${deal}`, {
-			headers: { cookie: preview },
-		});
-		assert.equal(response.status, 404);
-		assert.equal((await response.json()).message, "This preview ended");
-		const live = await db.query(
-			`select count(*)::int as count from portal_session where kind = 'preview' and revoked_at is null`,
-		);
-		assert.equal(live.rows[0].count, 0);
-		await assert.rejects(endPreviews(partnerSessionRef), /unavailable/);
-	});
+	await t.test(
+		"V-PV-06 partner sign-out ends every preview from that session",
+		async () => {
+			await endPreviews(partnerSessionRef, connectionString);
+			const response = await check(`/preview/deals/${deal}`, {
+				headers: { cookie: preview },
+			});
+			assert.equal(response.status, 404);
+			assert.equal((await response.json()).message, "This preview ended");
+			const live = await db.query(
+				`select count(*)::int as count from portal_session where kind = 'preview' and revoked_at is null`,
+			);
+			assert.equal(live.rows[0].count, 0);
+			await assert.rejects(endPreviews(partnerSessionRef), /unavailable/);
+		},
+	);
 });

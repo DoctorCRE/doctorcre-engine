@@ -1,0 +1,226 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { test } from "node:test";
+import {
+	enrollContact,
+	releaseItem,
+	withdrawRelease,
+} from "../deals/client-portal/sharing.ts";
+import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { type PortalBindings, routePortal } from "./router.ts";
+import { cookieNames, randomToken, tokenDigest } from "./session.ts";
+import { portalTransaction } from "./transaction.ts";
+
+const origin = "https://client.example.test";
+
+test("CP4 deal home shows only what a partner shared, live or pinned", async (t) => {
+	const { db, setup, cleanup, connectionString } = copyTest();
+	await setup();
+	t.after(cleanup);
+	const portalLogin = new URL(connectionString);
+	portalLogin.username = "engine_client_portal";
+	portalLogin.password = "";
+	const [
+		owner,
+		dealA,
+		dealB,
+		contact,
+		email,
+		step,
+		laterStep,
+		date,
+		pastDate,
+		document,
+	] = Array.from({ length: 10 }, () => randomUUID());
+	await db.query(await readSchema("partner-auth.sql"));
+	await useFixturePartners(db);
+	await db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values
+			('${owner}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact');
+		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into role (slug, label) values ('client_contact', 'Client contact');
+		insert into phase (slug, label) values ('touring', 'Touring'), ('closed', 'Closed');
+		insert into document_kind (slug, label) values ('fixture', 'Example file');
+		insert into deal (id, name, owner_user_id) values
+			('${dealA}', 'New clinic', '${owner}'), ('${dealB}', 'Second clinic', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${dealA}', '${contact}', 'client_contact'), ('${dealB}', '${contact}', 'client_contact');
+		insert into party_email (id, party_id, address, label) values ('${email}', '${contact}', 'contact@example.test', 'work');
+		insert into deal_phase_change (deal_id, phase, happened_at) values ('${dealA}', 'touring', now() - interval '1 day');
+		insert into next_step (id, deal_id, what, due_on, owner_party_id) values
+			('${step}', '${dealA}', 'Pick tour dates', current_date + 3, '${owner}'),
+			('${laterStep}', '${dealA}', 'Review the lease draft', current_date + 9, '${contact}');
+		insert into critical_date (id, deal_id, kind, due_on, source) values
+			('${date}', '${dealA}', 'loi_expiry', current_date + 14, 'Example source'),
+			('${pastDate}', '${dealA}', 'due_diligence', current_date - 2, 'Example source');
+		insert into document (id, deal_id, kind, name, bytes, content_type, r2_key, r2_bucket, sha256)
+			values ('${document}', '${dealA}', 'fixture', 'Example floor plan.pdf', 10, 'application/pdf', 'fixture/plan.pdf', 'deal_documents', repeat('a', 64));
+		commit;
+	`);
+	const stamp = { connection: connectionString, deal: dealA, user: owner };
+
+	const env = {
+		CLIENT_PORTAL_ORIGIN: origin,
+		CLIENT_PORTAL_DATABASE: { connectionString: portalLogin.href },
+		PORTAL_SESSION_SECRET: randomToken(32),
+		PARTNER_APP_ORIGIN: "https://app.example.test",
+	} as PortalBindings;
+	const token = randomToken(32);
+	const cookie = `${cookieNames.client}=${token}`;
+	const check = (path: string) =>
+		routePortal(
+			new Request(`${origin}${path}`, { headers: { cookie } }),
+			env,
+			() => {},
+		);
+	const home = async (deal = dealA) => {
+		const response = await check(`/deals/${deal}`);
+		assert.equal(response.status, 200);
+		return response.json();
+	};
+
+	await t.test(
+		"SH-1 and SH-2 a new enrollment sees an empty deal home",
+		async () => {
+			assert.equal(await enrollContact(stamp, contact, email), "enrolled");
+			assert.equal(await enrollContact(stamp, contact, email), "enrolled");
+			await db.query(
+				`insert into portal_session (digest, kind, party_id, email_id, expires_at)
+			values ($1, 'client', $2, $3, now() + interval '1 day')`,
+				[await tokenDigest(token), contact, email],
+			);
+			const landing = await check("/");
+			assert.equal(landing.status, 303);
+			assert.equal(landing.headers.get("location"), `/deals/${dealA}`);
+			const body = await home();
+			assert.deepEqual(
+				{ ...body, viewer: undefined },
+				{
+					viewer: undefined,
+					deal: { id: dealA, name: "New clinic" },
+					next_step: null,
+					phase_label: null,
+					dates: [],
+					updated_at: null,
+					unread: 0,
+				},
+			);
+			assert.deepEqual(body.viewer, {
+				name: "Example Contact",
+				preview: false,
+				app_origin: null,
+				deals: [{ id: dealA, name: "New clinic" }],
+			});
+		},
+	);
+
+	await t.test(
+		"SH-3 live releases follow edits and only upcoming dates show",
+		async () => {
+			for (const [kind, subject] of [
+				["next_step", step],
+				["next_step", laterStep],
+				["deal_summary", dealA],
+				["critical_date", date],
+				["critical_date", pastDate],
+			] as const)
+				assert.ok(await releaseItem(stamp, kind, subject));
+			const first = await home();
+			assert.equal(first.next_step.what, "Pick tour dates");
+			assert.equal(first.next_step.owner, "Example Broker");
+			assert.equal(first.phase_label, "Touring");
+			assert.deepEqual(
+				first.dates.map(({ label }: { label: string }) => label),
+				["loi_expiry"],
+			);
+			assert.ok(first.updated_at);
+			await db.query(
+				`begin; set local engine.job = 'old_system';
+			update next_step set what = 'Pick two tour dates' where id = '${step}'; commit;`,
+			);
+			const edited = await home();
+			assert.equal(edited.next_step.what, "Pick two tour dates");
+			assert.equal(
+				edited.updated_at,
+				first.updated_at,
+				"a private edit never moves Updated",
+			);
+			assert.equal(
+				await releaseItem(stamp, "next_step", step),
+				(
+					await db.query(
+						`select id from portal_release where subject_id = '${step}'`,
+					)
+				).rows[0].id,
+			);
+		},
+	);
+
+	await t.test(
+		"SH-4 and SH-5 a pinned document hides on the next read after stop sharing",
+		async () => {
+			const read = async () =>
+				portalTransaction(
+					portalLogin.href,
+					"client",
+					await tokenDigest(token),
+					(tx) => tx.selectFrom("portal_documents").select("label").execute(),
+				);
+			const release = await releaseItem(stamp, "document_version", document);
+			assert.ok(release);
+			assert.deepEqual(await read(), [{ label: "Example floor plan.pdf" }]);
+			assert.equal(await withdrawRelease(stamp, release), true);
+			assert.deepEqual(await read(), []);
+			assert.equal(await withdrawRelease(stamp, release), false);
+			assert.equal(
+				await releaseItem(stamp, "document_version", randomUUID()),
+				undefined,
+			);
+		},
+	);
+
+	await t.test(
+		"SH-6 several deals show the switcher and other deals stay neutral",
+		async () => {
+			const stranger = await check(`/deals/${dealB}`);
+			assert.equal(stranger.status, 404);
+			assert.deepEqual(await stranger.json(), { error: "not_found" });
+			assert.equal(
+				await enrollContact({ ...stamp, deal: dealB }, contact, email),
+				"enrolled",
+			);
+			const landing = await check("/");
+			assert.equal(landing.status, 200);
+			assert.deepEqual(
+				(await landing.json()).viewer.deals.map(
+					({ name }: { name: string }) => name,
+				),
+				["New clinic", "Second clinic"],
+			);
+			const next = await check(`/?next=${dealB}`);
+			assert.equal(next.headers.get("location"), `/deals/${dealB}`);
+			const unknown = await check(`/?next=${randomUUID()}`);
+			assert.equal(unknown.status, 200);
+		},
+	);
+
+	await t.test(
+		"SH-7 a closed deal stays readable for 90 days, then ends",
+		async () => {
+			await db.query(
+				`begin; set local engine.job = 'old_system';
+			insert into deal_phase_change (deal_id, phase, happened_at) values ('${dealB}', 'closed', now() - interval '89 days');
+			commit;`,
+			);
+			assert.equal((await check(`/deals/${dealB}`)).status, 200);
+			await db.query(
+				`begin; set local engine.job = 'old_system';
+			update deal_phase_change set happened_at = now() - interval '91 days' where deal_id = '${dealB}';
+			commit;`,
+			);
+			assert.equal((await check(`/deals/${dealB}`)).status, 404);
+		},
+	);
+});

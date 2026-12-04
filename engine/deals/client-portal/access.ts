@@ -42,29 +42,41 @@ export async function partnerPortalAccess(c: PartnerPortalContext) {
 	if (!isUuid(party)) return notFound(c);
 	const grant = randomToken(32);
 	const digest = await tokenDigest(grant);
-	const minted = await nextTransaction(portal.connection, "save", async (db) => {
-		const { numInsertedOrUpdatedRows } = await db
-			.insertInto("portal_preview_grant")
-			.columns(["digest", "partner_user_id", "partner_session_ref", "party_id", "deal_id"])
-			.expression(
-				db
-					.selectFrom("portal_enrollment as e")
-					.innerJoin("portal_contact as p", "p.party_id", "e.party_id")
-					.select([
-						sql`${digest}::text`.as("digest"),
-						sql`${portal.user}::uuid`.as("partner_user_id"),
-						sql`${c.get("partnerSession").id}::text`.as("partner_session_ref"),
-						"e.party_id",
-						"e.deal_id",
-					])
-					.where("e.deal_id", "=", portal.deal)
-					.where("e.party_id", "=", party)
-					.where("e.revoked_at", "is", null)
-					.where("p.revoked_at", "is", null),
-			)
-			.executeTakeFirst();
-		return Number(numInsertedOrUpdatedRows) === 1;
-	});
+	const minted = await nextTransaction(
+		portal.connection,
+		"save",
+		async (db) => {
+			const { numInsertedOrUpdatedRows } = await db
+				.insertInto("portal_preview_grant")
+				.columns([
+					"digest",
+					"partner_user_id",
+					"partner_session_ref",
+					"party_id",
+					"deal_id",
+				])
+				.expression(
+					db
+						.selectFrom("portal_enrollment as e")
+						.innerJoin("portal_contact as p", "p.party_id", "e.party_id")
+						.select([
+							sql`${digest}::text`.as("digest"),
+							sql`${portal.user}::uuid`.as("partner_user_id"),
+							sql`${c.get("partnerSession").id}::text`.as(
+								"partner_session_ref",
+							),
+							"e.party_id",
+							"e.deal_id",
+						])
+						.where("e.deal_id", "=", portal.deal)
+						.where("e.party_id", "=", party)
+						.where("e.revoked_at", "is", null)
+						.where("p.revoked_at", "is", null),
+				)
+				.executeTakeFirst();
+			return Number(numInsertedOrUpdatedRows) === 1;
+		},
+	);
 	if (!minted) return notFound(c);
 	c.header("Cache-Control", "private, no-store");
 	return c.json({ grant, exchange: `${portal.origin}/preview/exchange` });
