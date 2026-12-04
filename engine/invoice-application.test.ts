@@ -285,6 +285,51 @@ test("lead stages close and date an invoice once, and a partner can undo both ch
 	});
 });
 
+test("a later installment matches its own mail after the first invoice applied", async () => {
+	const { deal, payment, invoice, name } = await fixture();
+	const second = randomUUID();
+	const secondMail = randomUUID();
+	await db.query(`begin; select set_config('engine.job', 'old_system', true);
+		update commission_payment set amount = 400 where id = '${payment}';
+		insert into commission_payment (id, deal_id, amount, invoiced_on)
+			values ('${second}', '${deal}', 600, '2020-04-15');
+		insert into invoice_email (id, evidence_ref, sender, deal_name, client_name, occurred_at, email_date)
+			values ('${secondMail}', 'local-mail:${secondMail}', 'invoices@example.test',
+				'${name}', 'example dental', '2020-04-15T15:00:00Z', '2020-04-15');
+		commit;`);
+
+	assert.equal(
+		(
+			await save(job, applyPath(invoice), {
+				...key(),
+				deal_id: deal,
+				payment_id: payment,
+			})
+		)[0],
+		200,
+	);
+	const request = { ...key(), deal_id: deal, payment_id: second };
+	const [status, applied] = await save(job, applyPath(secondMail), request);
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(applied, {
+		status: "applied",
+		payment_id: second,
+	});
+	assert.deepEqual(await save(job, applyPath(secondMail), request), [
+		200,
+		{ replayed: true, ...applied },
+	]);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select invoiced_on::text from deal_invoice where deal_id = $1 order by invoiced_on",
+				[deal],
+			)
+		).rows,
+		[{ invoiced_on: invoiceDate }, { invoiced_on: "2020-04-15" }],
+	);
+});
+
 test("an invoice applied by a partner has no automatic phase receipt", async () => {
 	const { deal, payment, invoice } = await fixture();
 	await db.query("begin");

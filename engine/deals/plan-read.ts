@@ -1,5 +1,5 @@
 import { type Expression, sql, type Transaction } from "kysely";
-import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import {
 	accessibleRevisionSources,
 	dealKnowledgeTraits,
@@ -16,6 +16,7 @@ import {
 	type WorkflowPlan,
 } from "./checklist.ts";
 import { forecastAttention, forecastDateKinds, planOf } from "./plan.ts";
+import type { EvidenceRow } from "./step-evidence.ts";
 
 export const chicagoDay = (instant: Expression<unknown>) =>
 	asText(sql`(${instant} at time zone 'America/Chicago')::date`);
@@ -86,10 +87,19 @@ export const phaseSpansOf = (deal: Expression<string>) => sql<
 					case when not ${seededWithoutMove} then (p.happened_at at time zone 'America/Chicago')::date end as from_on,
 					(lead(p.happened_at) over (order by p.happened_at) at time zone 'America/Chicago')::date as to_on
 					from deal_phase_change p where p.deal_id = ${deal}) spans)`;
-export const typicalLengthsOf = (kind: Expression<string | null>) => sql<
-	Record<string, number>
->`(select coalesce(jsonb_object_agg(t.todo, t.days), '{}')
-				from typical_length t where t.deal_kind = ${kind})`;
+export const typicalLengthsOf = (
+	workflow: Expression<WorkflowPlan | null>,
+	kind: Expression<string | null>,
+) => sql<Record<string, number>>`(
+	select coalesce(jsonb_object_agg(todo, days), '{}')
+	from (
+		select distinct on (t.todo) t.todo, t.days
+		from typical_length t
+		cross join lateral (select coalesce(${workflow} ->> 'forecast_kind', ${kind}) as kind) profile
+		where t.deal_kind = profile.kind or (profile.kind = 'renewal' and t.deal_kind = 'lease')
+		order by t.todo, (t.deal_kind = profile.kind) desc
+	) chosen
+)`;
 
 export const ownDatesOf = (deal: Expression<string>) => sql<
 	Record<string, string>
@@ -213,21 +223,37 @@ export const stepsOf = (db: Transaction<DB>, deal: Expression<string>) =>
 export const workflowPlanOf = (deal: Expression<string>) =>
 	sql<WorkflowPlan | null>`workflow_plan_for_deal(${deal})`;
 
+export const workflowForRead = (deal: Expression<string>) =>
+	sql<{
+		workflow: WorkflowPlan | null;
+	}>`(select ${workflowPlanOf(deal)} as workflow offset 0)`.as(
+		"selected_workflow",
+	);
+
+export const stepEvidenceOf = (deal: Expression<string>) => sql<EvidenceRow[]>`(
+	select coalesce(jsonb_agg(to_jsonb(e) order by e.todo_key, e.occurred_on nulls last, e.source_kind, e.source_id), '[]')
+	from deal_step_evidence(${deal}) e
+)`;
+
 export const planFactsOf = (
 	db: Transaction<DB>,
 	deal: Expression<string>,
 	kind: Expression<string | null>,
 	spans: Expression<PhaseSpan[]> = phaseSpansOf(deal),
-) => ({
-	today: chicagoDay(sql`now()`).$notNull(),
-	workflow: workflowPlanOf(deal),
-	lease: jsonObjectFrom(currentLeaseOf(db, deal)),
-	commissions: jsonArrayFrom(commissionsOf(db, deal)),
-	critical_dates: jsonArrayFrom(criticalDatesOf(db, deal)),
-	phase_spans: spans,
-	lengths: typicalLengthsOf(kind),
-	own_dates: ownDatesOf(deal),
-});
+) =>
+	db
+		.selectFrom(workflowForRead(deal))
+		.select((eb) => [
+			chicagoDay(sql`now()`).$notNull().as("today"),
+			"selected_workflow.workflow",
+			stepEvidenceOf(deal).as("step_evidence"),
+			jsonArrayFrom(criticalDatesOf(db, deal)).as("critical_dates"),
+			sql<PhaseSpan[]>`${spans}`.as("phase_spans"),
+			typicalLengthsOf(eb.ref("selected_workflow.workflow"), kind).as(
+				"lengths",
+			),
+			ownDatesOf(deal).as("own_dates"),
+		]);
 
 export const hasForecastDate = (deal: Expression<string>) =>
 	sql<boolean>`exists (select from critical_date cd where cd.deal_id = ${deal}
@@ -236,9 +262,8 @@ export const hasForecastDate = (deal: Expression<string>) =>
 type ChecklistFacts = Parameters<typeof checklistType>[0] & {
 	id: string;
 	owner: Parameters<typeof checklistOf>[0]["deal"]["owner"];
-	lease: Parameters<typeof checklistOf>[0]["lease"];
 	invoiced_on: string | null;
-	commissions: Parameters<typeof checklistOf>[0]["commissions"];
+	step_evidence: EvidenceRow[];
 	critical_dates: (Parameters<typeof checklistOf>[0]["criticalDates"][number] &
 		Omit<Parameters<typeof planOf>[0]["critical_dates"][number], "label">)[];
 	today: string;
@@ -253,14 +278,20 @@ export const planChecklist = (facts: ChecklistFacts) =>
 			type: checklistType(facts),
 			invoiced_on: facts.invoiced_on,
 		},
-		lease: facts.lease,
 		criticalDates: facts.critical_dates,
 		templateCurrent: true,
 		workflow: facts.workflow ?? null,
-		commissions: facts.commissions,
+		stepEvidence: facts.step_evidence,
 		requests: [],
 		today: facts.today,
 	});
+
+export const workflowSettlementsOf = (
+	checklist: ReturnType<typeof planChecklist>,
+) =>
+	checklist.phases.flatMap(({ items }) =>
+		items.flatMap(({ settlement }) => (settlement ? [settlement] : [])),
+	);
 
 type PlanReadFacts = ChecklistFacts &
 	Pick<
@@ -277,7 +308,17 @@ export function planForRead(facts: PlanReadFacts, active = true) {
 		label: criticalDateLabel(date.kind),
 	}));
 	const input = { ...facts, checklist, critical_dates };
-	const plan = planOf(input);
+	const forecast = planOf(input);
+	const steps = new Map(
+		workflowSettlementsOf(checklist).map((step) => [step.todo_key, step]),
+	);
+	const plan = {
+		...forecast,
+		rows: forecast.rows.map((row) => {
+			const settlement = row.kind === "todo" && steps.get(row.id);
+			return settlement ? { ...row, settlement } : row;
+		}),
+	};
 	return {
 		checklist,
 		critical_dates,
@@ -413,17 +454,13 @@ export const workflowGuidanceOf = (
 		) placement
 		left join lateral (${resolvedWorkflowOverride(sql.ref("placement.todo_key"))}) exception on true
 		left join lateral (
-			select count(*) as chosen, count(*) filter (where
-				coalesce(imported.outcome = 'won', p.phase in ('closed', 'invoiced'), false)) as completed
+			select count(*) as chosen, count(*) filter (where state.outcome = 'won'
+				or state.outcome is null and (state.phase_events[1]).phase in ('closed', 'invoiced')) as completed
 			from (
 				select dp.deal_id from deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
 				union
 				select dp.deal_id from imported_deal_party dp where dp.role = 'lender' and dp.party_id = r.vendor_party_id
-			) chosen join deal d on d.id = chosen.deal_id
-			left join lateral (select phase, happened_at from deal_phase_change where deal_id = d.id
-				order by happened_at desc limit 1) p on true
-			left join imported_deal_board imported on imported.deal_id = d.id and imported.phase is not null
-				and imported.phase_at is not distinct from p.happened_at
+			) chosen join deal_state state on state.deal_id = chosen.deal_id
 		) track on r.vendor_party_id is not null
 		where i.kind not in ('lesson', 'playbook')
 			and (i.kind <> 'workflow' or i.id = (${workflowId})::uuid)

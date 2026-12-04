@@ -234,7 +234,7 @@ test("backfills both versions of copied phase reasons atomically and preserves d
 	t.after(cleanup);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
-		drop view next_partner.deal_phase_change;
+		drop view next_partner.deal_phase_change, deal_state;
 		alter table deal_phase_change drop column if exists source_event_id;
 		insert into public.actor (id, slug, kind, display_name) values ('${id(1)}', 'example-importer', 'system', 'Example Importer');
 		insert into party (id, kind, name) values ('${id(1)}', 'person', 'Example User');

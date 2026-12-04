@@ -1,3 +1,6 @@
+import type { WorkflowPlan } from "./checklist.ts";
+import type { SettledStep } from "./step-evidence.ts";
+
 const PHASES = [
 	"pending",
 	"research",
@@ -51,11 +54,17 @@ type Item = {
 	status: string;
 	skip_reason?: string | null;
 	finished_on: string | null;
-};
+	settlement?: SettledStep;
+} & Partial<Pick<WorkflowPlan["steps"][number], "track" | "completion_mode">>;
 type PlanFacts = {
 	kind: string | null;
 	phase: string | null;
 	outcome: string | null;
+	workflow?: WorkflowPlan | null;
+	cohort?: string | null;
+	parked?: boolean | null;
+	phase_entered_on?: string | null;
+	phase_entry_basis?: string | null;
 	checklist: { phases: { id: string; items: Item[] }[] };
 	phase_spans: {
 		phase: string;
@@ -114,11 +123,185 @@ type ForecastGap =
 	| { reason: "no_typical_lengths" }
 	| { reason: "missing_todo_length"; todo_key: string; label: string };
 
+type ForecastStep = Pick<
+	WorkflowPlan["steps"][number],
+	"todo_key" | "phase" | "track" | "completion_mode" | "finished_on"
+> & {
+	label?: string;
+	state: SettledStep["state"];
+	typical_days: number | null;
+	target_on: string | null;
+};
+type ForecastInput = {
+	today: string;
+	cohort: string;
+	parked: boolean;
+	phase: string | null;
+	phase_entered_on: string | null;
+	phase_entry_basis: string | null;
+	steps: readonly ForecastStep[];
+};
+type ForecastRow = { todo_key: string } & (
+	| { on: string | null; basis: "recorded" }
+	| { on: string; basis: "confirmed" | "estimated" }
+	| { on: null; basis: null }
+);
+type ForecastChain = {
+	rows: ForecastRow[];
+	expected_signing_on: string | null;
+	gap: ForecastGap | null;
+	stale: { phase: Phase; days: number } | null;
+};
+
+const carriesChain = (step: ForecastStep) =>
+	step.track === "main" &&
+	step.completion_mode !== "partner_checked" &&
+	!OFF_CHAIN.has(step.todo_key);
+
+const isRecorded = (step: ForecastStep) =>
+	step.state === "partner_checked" ||
+	step.state === "proved_on_day" ||
+	step.state === "proved_day_unknown";
+
+function currentWork(input: ForecastInput) {
+	const index = input.steps.findIndex(
+		(step) =>
+			step.phase === input.phase &&
+			carriesChain(step) &&
+			step.state !== "partner_skipped" &&
+			!isRecorded(step),
+	);
+	const lastFinish = latest(
+		...input.steps
+			.slice(0, Math.max(index, 0))
+			.flatMap((step) =>
+				carriesChain(step) && isRecorded(step) ? [step.finished_on] : [],
+			),
+	);
+	const step = input.steps[index];
+	const from =
+		input.phase_entry_basis === "seeded_unknown"
+			? null
+			: latest(lastFinish, input.phase_entered_on);
+	return { step, from, lastFinish };
+}
+
+function staleWork(input: ForecastInput, work: ReturnType<typeof currentWork>) {
+	const phase = phaseOf(input.phase);
+	if (
+		!phase ||
+		!work.step ||
+		input.cohort !== "open" ||
+		input.parked ||
+		input.phase_entry_basis === "seeded_unknown"
+	)
+		return null;
+	const { target_on, typical_days } = work.step;
+	const elapsed =
+		work.from === null ? null : daysBetween(work.from, input.today);
+	if (elapsed !== null && typical_days !== null && elapsed > 2 * typical_days)
+		return { phase, days: elapsed };
+	return target_on && target_on < input.today
+		? { phase, days: elapsed ?? daysBetween(target_on, input.today) }
+		: null;
+}
+
+function cursorAfter(cursor: string | null, row: ForecastRow, today: string) {
+	if (row.basis === null) return null;
+	if (row.basis === "recorded" && cursor === null) return null;
+	return row.on === null ? cursor : latest(cursor, row.on, today);
+}
+
+export function forecastChain(input: ForecastInput): ForecastChain {
+	const { today } = input;
+	const phaseRank = rankOf(phaseOf(input.phase));
+	const work = currentWork(input);
+	const stale = staleWork(input, work);
+	const activeChain = phaseRank >= 0 && input.cohort !== "lost" && !stale;
+	let cursor = activeChain ? today : null;
+	let gap: ForecastGap | null = null;
+	const moveIn = input.steps.find((step) => step.todo_key === "move_in");
+	const rows = input.steps.map((step): ForecastRow => {
+		const { todo_key, target_on, typical_days, finished_on } = step;
+		const main = carriesChain(step);
+		const ahead = phaseRank >= 0 && rankOf(phaseOf(step.phase)) >= phaseRank;
+		let row: ForecastRow = { todo_key, on: null, basis: null };
+		if (step.state === "partner_skipped") return row;
+		if (isRecorded(step)) {
+			row = { todo_key, on: finished_on, basis: "recorded" };
+		} else if (input.cohort !== "lost" && (ahead || OFF_CHAIN.has(todo_key))) {
+			if (target_on) row = { todo_key, on: target_on, basis: "confirmed" };
+			else {
+				let end: string | null = null;
+				if (todo_key === "check_in_90_day" && moveIn && isRecorded(moveIn)) {
+					end =
+						moveIn.finished_on &&
+						forecastAfter(moveIn.finished_on, CHECK_IN_DAYS);
+				} else if (!OFF_CHAIN.has(todo_key) && cursor) {
+					const from =
+						step === work.step &&
+						(work.lastFinish || todo_key === BEFORE_RESEARCH)
+							? (work.from ?? work.lastFinish ?? cursor)
+							: cursor;
+					if (typical_days !== null) end = forecastAfter(from, typical_days);
+					else if (!main) end = from;
+					else
+						gap ??= {
+							reason: "missing_todo_length",
+							todo_key,
+							label: step.label ?? todo_key,
+						};
+					if (end) end = latest(end, today);
+				}
+				if (end) row = { todo_key, on: end, basis: "estimated" };
+			}
+		}
+		if (main && activeChain && (ahead || row.basis === "recorded"))
+			cursor = cursorAfter(cursor, row, today);
+		return row;
+	});
+	return {
+		rows,
+		expected_signing_on:
+			rows.find(({ todo_key }) => todo_key === "executed_lease")?.on ?? null,
+		gap,
+		stale,
+	};
+}
+
+function forecastContext(facts: PlanFacts): Omit<ForecastInput, "steps"> {
+	const phase = phaseOf(facts.phase);
+	return {
+		today: facts.today,
+		phase,
+		cohort:
+			facts.cohort ??
+			(facts.outcome === "lost"
+				? "lost"
+				: facts.outcome === "won" || phase === "closed"
+					? "closed_won"
+					: "open"),
+		parked: facts.parked ?? false,
+		phase_entry_basis: facts.phase_entry_basis ?? null,
+		phase_entered_on:
+			facts.phase_entered_on === undefined
+				? (facts.phase_spans.findLast((span) => phaseOf(span.phase) === phase)
+						?.from_on ?? null)
+				: facts.phase_entered_on,
+	};
+}
+
+function stepState(item: Item): ForecastStep["state"] {
+	if (item.settlement) return item.settlement.state;
+	if (item.status === "skipped") return "partner_skipped";
+	if (!FINISHED.has(item.status)) return "open";
+	return item.finished_on ? "proved_on_day" : "proved_day_unknown";
+}
+
 export function planOf(facts: PlanFacts) {
 	const { kind, today, lengths } = facts;
 	const current = phaseOf(facts.phase);
 	const at = rankOf(current);
-	const lost = facts.outcome === "lost";
 	const lastSpan = (phase: Phase) =>
 		facts.phase_spans.findLast((span) => phaseOf(span.phase) === phase);
 	const items = new Map<Phase, Item[]>([
@@ -143,22 +326,54 @@ export function planOf(facts: PlanFacts) {
 			]);
 	}
 
-	let gap: ForecastGap | null = null;
-	if (kind === null) gap = { reason: "kind_not_recorded" };
-	else if (!Object.keys(lengths).length) gap = { reason: "no_typical_lengths" };
-
-	// The expected end of the chain so far; null once nothing ahead can be expected.
-	let cursor = current && !lost && !gap ? today : null;
-	let lastFinish: string | null = null;
-	let onCurrent = false;
-	let stale: { phase: Phase; days: number } | null = null;
-	const chain: TodoRow[] = [];
+	const stepsByPhase = new Map(
+		PHASES.map((phase) => [
+			phase,
+			(items.get(phase) ?? []).map((item): ForecastStep & { item: Item } => ({
+				item,
+				todo_key: item.id,
+				phase,
+				label: item.label,
+				track: item.track ?? "main",
+				completion_mode: item.completion_mode ?? "evidence",
+				state: stepState(item),
+				finished_on: item.finished_on,
+				typical_days: lengths[item.id] ?? null,
+				target_on: facts.own_dates?.[item.id] ?? null,
+			})),
+		]),
+	);
+	const input: ForecastInput = {
+		...forecastContext(facts),
+		steps: [...stepsByPhase.values()].flat(),
+	};
+	const lost = input.cohort === "lost";
+	const { rows, gap, stale, expected_signing_on } = forecastChain(input);
+	const byKey = new Map(rows.map((row) => [row.todo_key, row]));
+	const mainKeys = new Set(
+		input.steps.filter(carriesChain).map(({ todo_key }) => todo_key),
+	);
+	const profile = facts.workflow?.forecast_kind;
+	const profileGap: ForecastGap | null =
+		kind === null && (!profile || profile === "other")
+			? { reason: "kind_not_recorded" }
+			: Object.keys(lengths).length === 0 &&
+					!input.steps.some((step) => carriesChain(step) && step.target_on)
+				? { reason: "no_typical_lengths" }
+				: null;
+	const work = currentWork(input);
+	const todos: TodoRow[] = [];
 	const phases = [];
+	let cursor = current && !lost && !profileGap && !stale ? today : null;
+	let lastFinish: string | null = null;
 	for (const phase of PHASES) {
 		const rank = rankOf(phase);
 		const expected_from_on = rank > at ? cursor : null;
-		for (const item of items.get(phase) ?? []) {
-			const typical_days = lengths[item.id] ?? null;
+		const span = rank <= at ? lastSpan(phase) : undefined;
+		for (const step of stepsByPhase.get(phase) ?? []) {
+			const { item, typical_days } = step;
+			const forecast = byKey.get(item.id);
+			if (!forecast) continue;
 			const base = {
 				kind: "todo" as const,
 				id: item.id,
@@ -166,85 +381,60 @@ export function planOf(facts: PlanFacts) {
 				label: item.label,
 				typical_days,
 			};
+			const main = carriesChain(step);
+			const from = cursor;
+			if (
+				main &&
+				!lost &&
+				!stale &&
+				!profileGap &&
+				(rank >= at || forecast.basis === "recorded") &&
+				item.status !== "skipped"
+			)
+				cursor = cursorAfter(cursor, forecast, today);
+			if (item.id === BEFORE_RESEARCH) continue;
+			const on =
+				profileGap && forecast.basis === "estimated" ? null : forecast.on;
 			if (item.status === "skipped") {
-				chain.push({
+				todos.push({
 					...base,
 					state: "skipped",
 					skip_reason: item.skip_reason ?? null,
 				});
-				continue;
-			}
-			// A finished off-chain item sits on its own day. It must not move the next start.
-			if (OFF_CHAIN.has(item.id)) {
-				if (FINISHED.has(item.status))
-					chain.push({
-						...base,
-						state: "finished",
-						from_on: item.finished_on,
-						to_on: item.finished_on,
-					});
-				else chain.push({ ...base, state: "undated" });
-			} else if (FINISHED.has(item.status)) {
-				const end = item.finished_on;
-				const starts = [lastFinish, lastSpan(phase)?.from_on ?? null];
-				chain.push({
-					...base,
-					state: "finished",
-					from_on: end && latest(...starts.filter((day) => day && day <= end)),
-					to_on: end,
-				});
-				lastFinish = latest(lastFinish, end);
-			} else if (rank < at || lost)
-				chain.push({ ...base, state: "not_recorded" });
-			else if (rank === at && !onCurrent && typical_days) {
-				onCurrent = true;
-				const from = latest(lastFinish, lastSpan(phase)?.from_on ?? null);
-				const sat = from === null ? null : daysBetween(from, today);
-				if (sat !== null && sat > 2 * typical_days) {
-					stale = { phase, days: sat };
-					cursor = null;
-				} else if (cursor) {
-					const end =
-						facts.own_dates?.[item.id] ??
-						forecastAfter(from ?? today, typical_days);
-					cursor = end && latest(end, today);
-				} else cursor = null;
-				chain.push({
+			} else if (forecast.basis === "recorded") {
+				const start = main
+					? on &&
+						latest(
+							...[lastFinish, lastSpan(phase)?.from_on ?? null].filter(
+								(day) => day && day <= on,
+							),
+						)
+					: on;
+				todos.push({ ...base, state: "finished", from_on: start, to_on: on });
+				if (main) lastFinish = latest(lastFinish, on);
+			} else if (OFF_CHAIN.has(item.id) && !on)
+				todos.push({ ...base, state: "undated" });
+			else if ((rank < at || lost) && !on)
+				todos.push({ ...base, state: "not_recorded" });
+			else if (
+				item.id === work.step?.todo_key &&
+				(base.typical_days !== null || on !== null)
+			)
+				todos.push({
 					...base,
 					state: "current",
-					from_on: from,
-					day: sat === null ? null : sat + 1,
-					expected_to_on: cursor,
+					from_on: work.from,
+					day: work.from === null ? null : daysBetween(work.from, today) + 1,
+					expected_to_on: on,
 				});
-			} else if (cursor && typical_days) {
-				const from = cursor;
-				const end =
-					facts.own_dates?.[item.id] ?? forecastAfter(from, typical_days);
-				cursor = end && latest(end, from);
-				chain.push({
+			else
+				todos.push({
 					...base,
 					state: "expected",
-					expected_from_on: from,
-					expected_to_on: cursor,
+					expected_from_on: on && !OFF_CHAIN.has(item.id) ? from : null,
+					expected_to_on: on && main ? latest(from, on) : on,
 				});
-			} else {
-				if (rank === at && !onCurrent) onCurrent = true;
-				if (cursor && typical_days === null)
-					gap = {
-						reason: "missing_todo_length",
-						todo_key: item.id,
-						label: item.label,
-					};
-				cursor = null;
-				chain.push({
-					...base,
-					state: "expected",
-					expected_from_on: null,
-					expected_to_on: null,
-				});
-			}
 		}
-		const span = rank <= at ? lastSpan(phase) : undefined;
 		phases.push({
 			phase,
 			from_on: span?.from_on ?? null,
@@ -254,26 +444,6 @@ export function planOf(facts: PlanFacts) {
 		});
 	}
 
-	const moveIn = chain.find((row) => row.id === "move_in");
-	const todos = chain
-		.filter((row) => row.id !== BEFORE_RESEARCH)
-		.map((row): TodoRow => {
-			if (gap || stale || lost || row.state !== "undated") return row;
-			const target =
-				row.id === "move_in"
-					? facts.own_dates?.move_in
-					: moveIn?.state === "finished" && moveIn.to_on
-						? forecastAfter(moveIn.to_on, CHECK_IN_DAYS)
-						: null;
-			return target
-				? {
-						...row,
-						state: "expected",
-						expected_from_on: null,
-						expected_to_on: target,
-					}
-				: row;
-		});
 	const todo = (id: string) =>
 		todos.find((row) => row.id === id && row.state !== "skipped");
 	const recordedOrExpectedEnd = (item: TodoRow | undefined) => {
@@ -287,7 +457,7 @@ export function planOf(facts: PlanFacts) {
 			? item.expected_to_on
 			: null;
 	const drawn = todos.filter(
-		(row) => !OFF_CHAIN.has(row.id) && recordedOrExpectedEnd(row),
+		(row) => mainKeys.has(row.id) && recordedOrExpectedEnd(row),
 	);
 	const arrows = drawn.flatMap((row, i) => {
 		const next = drawn[i + 1];
@@ -335,14 +505,19 @@ export function planOf(facts: PlanFacts) {
 				done_on: step.done_on,
 			};
 		});
-	const signing = todo("executed_lease");
 	return {
 		phases,
 		rows: [...todos, ...steps, ...dates],
 		arrows,
-		expected_signing_on: stale ? null : recordedOrExpectedEnd(signing),
+		expected_signing_on:
+			profileGap && byKey.get("executed_lease")?.basis === "estimated"
+				? null
+				: expected_signing_on,
 		stale,
-		forecast_gap: stale || facts.outcome || current === "closed" ? null : gap,
+		forecast_gap:
+			stale || input.cohort !== "open" || input.parked
+				? null
+				: (profileGap ?? gap),
 	};
 }
 
@@ -359,10 +534,14 @@ export function forecastAttention(
 	plan: ReturnType<typeof planOf>,
 ) {
 	if (concrete) return concrete;
-	const phase = phaseOf(facts.phase);
-	const entered = facts.phase_spans.findLast(
-		(span) => phaseOf(span.phase) === phase,
-	)?.from_on;
+	const {
+		cohort,
+		parked,
+		phase_entry_basis,
+		phase_entered_on: entered,
+	} = forecastContext(facts);
+	if (cohort !== "open" || parked || phase_entry_basis === "seeded_unknown")
+		return null;
 	const risk = plan.rows
 		.filter((row) => row.kind === "critical_date")
 		.filter((row) => row.at_risk)

@@ -16,20 +16,6 @@ import {
 
 const JOB = "workflow_suggestions";
 
-async function dueOn(
-	db: Transaction<DB>,
-	today: string,
-	kind: string | null,
-	todo: string,
-) {
-	if (!kind) return null;
-	const { rows } = await sql<{ due_on: string }>`
-		select (${today}::date + days)::text as due_on
-		from typical_length where deal_kind = ${kind} and todo = ${todo}
-	`.execute(db);
-	return rows[0]?.due_on ?? null;
-}
-
 async function propose(db: Transaction<DB>) {
 	// A decision locks its proposal before the deal. Skip rows another decision already holds.
 	const { rows: pending } = await sql<{ id: string; deal_id: string }>`
@@ -77,7 +63,7 @@ async function propose(db: Transaction<DB>) {
 		}>`
 			insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key, due_on)
 			values ('workflow_step', ${evidence}, ${JOB}, ${deal.id}::uuid, ${step.label},
-				${step.todo}, ${await dueOn(db, deal.today, deal.kind, step.todo)}::date)
+				${step.todo}, ${deal.today}::date + ${deal.lengths[step.todo] ?? null}::int)
 			on conflict (deal_id) where kind = 'workflow_step' and status = 'pending' do nothing
 			returning id, ball_user_id, created_at
 		`.execute(db);

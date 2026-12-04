@@ -2,6 +2,8 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+Plan and suggestions use [the same step evidence](../../../engine/deals/step-evidence.ts). A partner’s recorded skip or check takes precedence over linked evidence. The read leaves every saved choice intact.
+
 ### Deal todo progress
 
 ```mermaid

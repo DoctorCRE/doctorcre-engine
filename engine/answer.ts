@@ -101,6 +101,10 @@ const HINTS = {
 	lesson_supersession_unavailable: "Remove predecessor items from this lesson.",
 	playbook_unavailable: "Open a deal with an approved workflow.",
 	preview_changed: "Prepare a new preview before releasing this copy.",
+	deal_not_found: "Choose an existing deal.",
+	invalid_amount: "Enter a positive amount with up to two decimal places.",
+	payments_exceed_gross: "The installments would exceed the recorded gross.",
+	invoice_date_in_future: "Use today or an earlier invoice date.",
 	invoice_not_found: "Choose an invoice with a commission payment.",
 	invoice_not_unpaid: "Choose an invoiced payment that is still unpaid.",
 	invoice_already_paid:

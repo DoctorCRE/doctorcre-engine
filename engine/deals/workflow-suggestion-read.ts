@@ -1,13 +1,13 @@
 import { sql, type Transaction } from "kysely";
-import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import type { DB } from "../next-database.d.ts";
 import { nextChecklistStep } from "./checklist.ts";
 import { isOpenBoardDeal, selectNextDealsWithFacts } from "./next-board.ts";
 import {
-	commissionsOf,
-	currentLeaseOf,
 	planChecklist,
-	workflowPlanOf,
+	stepEvidenceOf,
+	typicalLengthsOf,
+	workflowForRead,
 } from "./plan-read.ts";
 
 const eligibleDeal = sql<boolean>`
@@ -30,8 +30,9 @@ export function workflowSuggestionDeals(db: Transaction<DB>, deals: string[]) {
 		.selectFrom(
 			selectNextDealsWithFacts(db).where("d.id", "in", deals).as("board"),
 		)
+		.crossJoinLateral(workflowForRead(sql.ref("board.id")))
 		.select((eb) => [
-			"id",
+			"board.id",
 			"phase",
 			"kind",
 			"reason",
@@ -41,9 +42,12 @@ export function workflowSuggestionDeals(db: Transaction<DB>, deals: string[]) {
 			"invoiced_on",
 			eligibleDeal.as("eligible"),
 			sql<string>`knowledge_business_day()::text`.as("today"),
-			workflowPlanOf(eb.ref("board.id")).as("workflow"),
-			jsonArrayFrom(commissionsOf(db, eb.ref("board.id"))).as("commissions"),
-			jsonObjectFrom(currentLeaseOf(db, eb.ref("board.id"))).as("lease"),
+			"selected_workflow.workflow",
+			typicalLengthsOf(
+				eb.ref("selected_workflow.workflow"),
+				eb.ref("board.kind"),
+			).as("lengths"),
+			stepEvidenceOf(eb.ref("board.id")).as("step_evidence"),
 			jsonArrayFrom(
 				db
 					.selectFrom("workflow_suggestion")
@@ -63,7 +67,7 @@ type SuggestionDeal = Awaited<
 	ReturnType<ReturnType<typeof workflowSuggestionDeals>["execute"]>
 >[number];
 
-export function workflowSuggestionStep(deal: SuggestionDeal) {
+export function workflowSuggestionStep(deal: Omit<SuggestionDeal, "lengths">) {
 	if (!deal.eligible) return null;
 	const checklist = planChecklist({ ...deal, critical_dates: [] });
 	return nextChecklistStep(

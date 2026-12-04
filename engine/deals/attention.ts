@@ -1,23 +1,6 @@
 import { type Expression, sql } from "kysely";
-import {
-	boardClosedOn,
-	boardInvoicedOn,
-	boardOutcome,
-	boardPhase,
-	openBoardDeal,
-} from "./shared.ts";
-
-// The deal and board reads share this. It uses selectDealState's aliases
-// and unqualified table names, so a partner read
-// hits the partner views and a job read hits the tables.
-// A parked or ended deal stays on its list and answers null. The stored
-// needs_attention flag is not read.
-export const activeOpenDeal = sql<boolean>`d.parking_reason is null and ${openBoardDeal(
-	boardPhase,
-	boardOutcome,
-	boardClosedOn,
-	boardInvoicedOn,
-)}`;
+// The deal and board queries join deal_state under the same alias.
+export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.parked`;
 
 const central = (at: ReturnType<typeof sql>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;
@@ -75,7 +58,7 @@ export const unansweredBoardMail = unansweredMail(
 export const attentionFrom = ({
 	lastActivity = sql`(select max(a.happened_at) from activity_about ab
 		join activity a on a.id = ab.activity_id where ab.deal_id = d.id)`,
-	lastPhase = sql`(select max(pc.happened_at) from deal_phase_change pc where pc.deal_id = d.id)`,
+	lastPhase = sql`(state.phase_events[1]).happened_at`,
 	unansweredDue = sql`(select min(waiting.due) from (${unansweredDealMail}) waiting)`,
 } = {}) => sql<{ reason: string; since: string } | null>`
 	case when ${activeOpenDeal} then (

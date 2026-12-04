@@ -235,15 +235,11 @@ test("The protected reader gets all account counts with one grouped statement", 
 		),
 		"open deal checks can reach deals by index",
 	);
-	const phaseLookups = nodes.filter(
-		(node) =>
-			node["Node Type"] === "Limit" &&
-			[...planNodes(node)].some(
-				(child) => child["Relation Name"] === "deal_phase_change",
-			),
+	const phaseScans = nodes.filter(
+		(node) => node["Relation Name"] === "deal_phase_change",
 	);
-	assert.ok(phaseLookups.length);
-	assert.ok(phaseLookups.every((node) => node["Actual Loops"] <= 2));
+	assert.ok(phaseScans.length);
+	assert.ok(phaseScans.every((node) => node["Actual Loops"] <= 2));
 	t.diagnostic(
 		JSON.stringify({
 			statements: [legacy.queries.length, grouped.queries.length],

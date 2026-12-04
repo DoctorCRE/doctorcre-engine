@@ -1,3 +1,10 @@
+export type InvoiceStatus = {
+	invoiced_on: string | null;
+	schedule: "unknown" | "partial" | "complete";
+	received: "none" | "partial" | "all";
+	allocation: "pending" | "ready";
+};
+
 type InvoiceTrackerEntry = {
 	deal_id: string | null;
 	name: string | null;
@@ -21,6 +28,10 @@ export type InvoiceTracker = {
 	schema_version: "invoice-tracker.v1";
 	actor: string;
 	entries: InvoiceTrackerEntry[];
+	invoice_status_by_deal?: Record<
+		string,
+		InvoiceStatus & { allocation_label: "split pending" | null }
+	>;
 	observed_at: string;
 };
 

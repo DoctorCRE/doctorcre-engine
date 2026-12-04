@@ -9,6 +9,19 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop view next.deal_state;
+		drop function next.deal_step_evidence(uuid);
+		create or replace view next.deal_invoiced as
+		select deal_id, min(invoiced_on) as invoiced_on
+		from (select deal_id, invoiced_on from next.commission_payment where invoiced_on is not null
+			union all select deal_id, invoiced_on from next.imported_deal_invoiced) dated
+		group by deal_id;
+		drop trigger sync_deal_invoice on next.imported_deal_invoiced;
+		drop trigger sync_deal_invoice_on_insert on next.commission_payment;
+		drop trigger sync_deal_invoice_on_change on next.commission_payment;
+		drop trigger sync_deal_invoice_on_delete on next.commission_payment;
+		drop table next.deal_invoice;
+		drop function next.sync_deal_invoice(), next.check_deal_invoice_payment_day();
 		drop function next.marketing_week(uuid,date), next.marketing_day_7_averages(timestamptz);
 		drop function next.post_latest_quality_checks(uuid), next.post_rotation_conflicts(uuid), next.posts_at_day_7(timestamptz);
 		drop function next.post_day_7(timestamptz);

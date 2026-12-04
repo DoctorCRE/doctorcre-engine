@@ -2,7 +2,6 @@ import { posix } from "node:path";
 import { sql, type Transaction } from "kysely";
 import type { SaxesTagNS } from "saxes";
 import { z } from "zod";
-import { boardPhase } from "./deals/shared.ts";
 import { docFileBytes } from "./doc-file-binding.ts";
 import type { DocSkillBindings, SkillArtifact } from "./doc-skill-results.ts";
 import {
@@ -640,11 +639,7 @@ async function readTemplateClauses(
 			where (s.item_id, s.version) = (r.item_id, r.version)
 				and ${matchingKnowledgeTraits()}
 				and (s.phase is null or s.phase = (
-					select ${boardPhase} from deal d
-					left join imported_deal_board imported on imported.deal_id = d.id
-					left join lateral (select phase, happened_at from deal_phase_change where deal_id = d.id
-						order by happened_at desc limit 1) p on true
-					where d.id = traits.deal_id
+					select phase from deal_state where deal_id = traits.deal_id
 				))
 				and (s.concept is null or s.concept in (select concept from concepts))
 				and (s.todo_key is null or s.todo_key = ${todoKey})
