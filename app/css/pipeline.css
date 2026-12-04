@@ -80,7 +80,7 @@
 .board-toolbar > #boardSummary { flex-wrap: nowrap; min-block-size: 0; white-space: nowrap; }
 .board-toolbar > #boardSummary #boardLive { margin: 0; }
 .board-header:not(:has(> :not([hidden]))) { display: none; }
-#boardLive { margin-block: var(--space-2); }
+#boardLive { min-width: 0; margin-block: var(--space-2); white-space: normal; overflow-wrap: anywhere; }
 #openDealsDefinitionOpen { padding-inline: var(--space-1); border-color: transparent; background: transparent; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 0.15em; }
 #openDealsDefinitionOpen:hover { color: var(--fg); }
 #openDealsDefinition { width: min(30rem, calc(100vw - 24px)); overflow-wrap: anywhere; }
