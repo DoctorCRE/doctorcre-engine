@@ -15,7 +15,7 @@ Every pure App function named below takes one object argument and returns JSON-s
   - `{ "kind": "mine", "canonical": null }`
   - `{ "kind": "all", "canonical": "all" }` (only when `partners.length > 1`)
   - `{ "kind": "owner", "id": "<owner id>", "canonical": "<slug, or id when slug is null>" }` (only for a listed owner whose `is_self` is false)
-  Every other value, including the self slug, an unknown slug, `all` with one partner, and the empty string, returns the **Mine** result.
+    Every other value, including the self slug, an unknown slug, `all` with one partner, and the empty string, returns the **Mine** result.
 - **Address.** When `selection` differs from `canonical` (absent counts as `null`), the App rewrites the address once with `history.replaceState`: it deletes `partner` for `null` and sets it otherwise. It never adds a history entry.
 - **Steady switcher.** The App keeps the most recent ready `partners` list while a new week loads, so the switcher never disappears. A failed read keeps the last list and shows the existing "Try again" text.
 - **Other query values.** `?tab=` accepts `queue`, `linkedin`, `templates`, `scorecard`, `brain`; anything else becomes `queue` with the same rewrite rule (deleted when `queue`).
@@ -46,27 +46,27 @@ Every pure App function named below takes one object argument and returns JSON-s
 
 ```json
 {
-  "owner_id": "uuid",
-  "name": "Example Partner A",
-  "is_self": true,
-  "awaiting_approval": 1,
-  "scheduled": 2,
-  "published": 1,
-  "next_auto_publish_at": "2026-12-03T15:00:00+00:00",
-  "accounts_total": 2,
-  "accounts_with_posts": 1,
-  "linkedin_sync": "ok",
-  "day_7_measured": 3,
-  "day_7_missing": 1,
-  "best_engagement_per_view": 0.0412
+	"owner_id": "uuid",
+	"name": "Example Partner A",
+	"is_self": true,
+	"awaiting_approval": 1,
+	"scheduled": 2,
+	"published": 1,
+	"next_auto_publish_at": "2026-12-03T15:00:00+00:00",
+	"accounts_total": 2,
+	"accounts_with_posts": 1,
+	"linkedin_sync": "ok",
+	"day_7_measured": 3,
+	"day_7_missing": 1,
+	"best_engagement_per_view": 0.0412
 }
 ```
 
-  - Counts use the owner's posts in the loaded week: `drafted` → `awaiting_approval`, `scheduled` → `scheduled`, `published` → `published`.
-  - `next_auto_publish_at` is the earliest `scheduled_at` after `now` among the owner's `scheduled` posts, else `null`.
-  - `linkedin_sync` is `syncFor(...).outcome` for the owner, `"no_run"` when a partner has none, and `null` for a company (no partner sign-in to keep).
-  - `day_7_measured` counts the owner's `linkedin_day_7` rows with `day_7_complete` or `has_hand_entry`; `day_7_missing` counts the rest.
-  - `best_engagement_per_view` is the highest `best.engagement_per_view` among `day_7_accounts` whose account belongs to the owner, else `null`. The App computes no engagement of its own.
+- Counts use the owner's posts in the loaded week: `drafted` → `awaiting_approval`, `scheduled` → `scheduled`, `published` → `published`.
+- `next_auto_publish_at` is the earliest `scheduled_at` after `now` among the owner's `scheduled` posts, else `null`.
+- `linkedin_sync` is `syncFor(...).outcome` for the owner, `"no_run"` when a partner has none, and `null` for a company (no partner sign-in to keep).
+- `day_7_measured` counts the owner's `linkedin_day_7` rows with `day_7_complete` or `has_hand_entry`; `day_7_missing` counts the rest.
+- `best_engagement_per_view` is the highest `best.engagement_per_view` among `day_7_accounts` whose account belongs to the owner, else `null`. The App computes no engagement of its own.
 - **Screen.** A "Team snapshot" table (rows on desktop, stacked cards under 760px) with each partner's name, the counts, a sync badge and the day-7 cells, plus one line for the shared Meta sync. No partner name is written in App code; every label comes from `partners[].name`.
 
 ## Stage 2 · Weekly calendar and review
@@ -109,41 +109,45 @@ Every pure App function named below takes one object argument and returns JSON-s
 
 ```json
 {
-  "as_of": "2026-12-04",
-  "templates": [
-    {
-      "id": "uuid",
-      "name": "Harbor City quarterly carousel",
-      "format": "document",
-      "is_approved": false,
-      "introduced_on": "2026-11-20",
-      "retired_on": null,
-      "fresh": true,
-      "preview": true,
-      "uses": { "total": 3, "last_used_at": "2026-11-26T15:00:00+00:00" },
-      "cooldowns": [
-        {
-          "social_account_id": "uuid",
-          "platform": "linkedin",
-          "handle": "example-dental-co",
-          "owner": { "id": "uuid", "slug": "partner_a", "name": "Example Partner A" },
-          "last_used_at": "2026-11-26T15:00:00+00:00",
-          "free_after": "2026-12-17T15:00:00+00:00"
-        }
-      ],
-      "day_7": { "posts": 2, "engagement_per_view": 0.0391 }
-    }
-  ]
+	"as_of": "2026-12-04",
+	"templates": [
+		{
+			"id": "uuid",
+			"name": "Harbor City quarterly carousel",
+			"format": "document",
+			"is_approved": false,
+			"introduced_on": "2026-11-20",
+			"retired_on": null,
+			"fresh": true,
+			"preview": true,
+			"uses": { "total": 3, "last_used_at": "2026-11-26T15:00:00+00:00" },
+			"cooldowns": [
+				{
+					"social_account_id": "uuid",
+					"platform": "linkedin",
+					"handle": "example-dental-co",
+					"owner": {
+						"id": "uuid",
+						"slug": "partner_a",
+						"name": "Example Partner A"
+					},
+					"last_used_at": "2026-11-26T15:00:00+00:00",
+					"free_after": "2026-12-17T15:00:00+00:00"
+				}
+			],
+			"day_7": { "posts": 2, "engagement_per_view": 0.0391 }
+		}
+	]
 }
 ```
 
-  - `as_of` is the Central business day. Only templates with `retired_on` null or after `as_of` appear.
-  - `fresh` is `introduced_on >= as_of - 60 days` (rule 7's window).
-  - `preview` is true only when the template's document is in the `post_media` bucket with `content_type = 'text/html'`.
-  - `uses.total` counts active posts with the template, past and future; `uses.last_used_at` is the latest such `scheduled_at` not after now, else `null`.
-  - `cooldowns` lists each account whose latest active use plus 504 hours (rule 1's 21 days) is after now, ordered by platform, handle, account ID. The App filters it by the partner view; the Engine returns all.
-  - `day_7` is the entry for this template in `marketing_week(self, <this Monday>).day_7.templates`, else `null`.
-  - Templates are ordered by `introduced_on` descending, then `name`, then `id`.
+- `as_of` is the Central business day. Only templates with `retired_on` null or after `as_of` appear.
+- `fresh` is `introduced_on >= as_of - 60 days` (rule 7's window).
+- `preview` is true only when the template's document is in the `post_media` bucket with `content_type = 'text/html'`.
+- `uses.total` counts active posts with the template, past and future; `uses.last_used_at` is the latest such `scheduled_at` not after now, else `null`.
+- `cooldowns` lists each account whose latest active use plus 504 hours (rule 1's 21 days) is after now, ordered by platform, handle, account ID. The App filters it by the partner view; the Engine returns all.
+- `day_7` is the entry for this template in `marketing_week(self, <this Monday>).day_7.templates`, else `null`.
+- Templates are ordered by `introduced_on` descending, then `name`, then `id`.
 
 ### MU-11 · Sandboxed template preview (Engine)
 
@@ -172,26 +176,46 @@ Every pure App function named below takes one object argument and returns JSON-s
 
 ```json
 {
-  "week_start": "2026-11-30",
-  "averages": {
-    "ideas": [
-      { "idea_id": "uuid", "angle": "…", "hook": "…", "pillar": "…", "posts": 2,
-        "engagement_per_view": 0.0412, "platform_post_counts": { "linkedin": 2 } }
-    ],
-    "templates": [
-      { "design_template_id": "uuid", "name": "…", "format": "document", "posts": 2,
-        "engagement_per_view": 0.0391, "platform_post_counts": { "linkedin": 2 } }
-    ]
-  },
-  "knowledge": [
-    { "item_id": "uuid", "version": 3, "title": "…", "notes": "…", "topic": "marketing_claims",
-      "effective_on": "2026-11-02", "is_private": false }
-  ]
+	"week_start": "2026-11-30",
+	"averages": {
+		"ideas": [
+			{
+				"idea_id": "uuid",
+				"angle": "…",
+				"hook": "…",
+				"pillar": "…",
+				"posts": 2,
+				"engagement_per_view": 0.0412,
+				"platform_post_counts": { "linkedin": 2 }
+			}
+		],
+		"templates": [
+			{
+				"design_template_id": "uuid",
+				"name": "…",
+				"format": "document",
+				"posts": 2,
+				"engagement_per_view": 0.0391,
+				"platform_post_counts": { "linkedin": 2 }
+			}
+		]
+	},
+	"knowledge": [
+		{
+			"item_id": "uuid",
+			"version": 3,
+			"title": "…",
+			"notes": "…",
+			"topic": "marketing_claims",
+			"effective_on": "2026-11-02",
+			"is_private": false
+		}
+	]
 }
 ```
 
-  - `averages` are `marketing_week(self, week).day_7.ideas` and `.templates` joined to `idea` and `design_template` by ID, ordered by `engagement_per_view` descending, then ID. Every averaged ID has its row, so names are never missing.
-  - `knowledge` lists, per visible item, the highest-version revision with status `approved`, `effective_on <= as_of` and `expires_on` null or after `as_of`, tagged with `marketing_claims`, `marketing_playbook`, `marketing_visuals` or `marketing_voice`. One row per item, using the first of those topics in that order. Ordered by that topic order, then `title`, then `item_id`. `is_private` is `private_to_user_id is not null`. Row security already limits private items to the signed-in partner.
+- `averages` are `marketing_week(self, week).day_7.ideas` and `.templates` joined to `idea` and `design_template` by ID, ordered by `engagement_per_view` descending, then ID. Every averaged ID has its row, so names are never missing.
+- `knowledge` lists, per visible item, the highest-version revision with status `approved`, `effective_on <= as_of` and `expires_on` null or after `as_of`, tagged with `marketing_claims`, `marketing_playbook`, `marketing_visuals` or `marketing_voice`. One row per item, using the first of those topics in that order. Ordered by that topic order, then `title`, then `item_id`. `is_private` is `private_to_user_id is not null`. Row security already limits private items to the signed-in partner.
 
 ### MU-14 · Scorecard names and the Brain & voice tab (App)
 
@@ -204,11 +228,11 @@ Every pure App function named below takes one object argument and returns JSON-s
 
 ## Access summary
 
-| Data | Who sees it | Enforced by |
-| --- | --- | --- |
-| Posts, accounts, templates, averages | Every account partner | `nextPartnerRead` + partner check |
-| Editing, approving, cancelling posts | Account owner, or any partner on a company account, in **Mine** | Existing review routes |
-| A partner's LinkedIn sync notice | That partner in **Mine**; others only by name in owner and All views | MU-3 owner match |
-| Voice guide | Its own partner only | Knowledge row security; App hides the section outside **Mine** |
-| Lesson decisions | The signed-in partner in **Mine** | Existing decision route |
-| Template preview bytes | Account partners, script-free | MU-11 headers + `sandbox=""` |
+| Data                                 | Who sees it                                                          | Enforced by                                                    |
+| ------------------------------------ | -------------------------------------------------------------------- | -------------------------------------------------------------- |
+| Posts, accounts, templates, averages | Every account partner                                                | `nextPartnerRead` + partner check                              |
+| Editing, approving, cancelling posts | Account owner, or any partner on a company account, in **Mine**      | Existing review routes                                         |
+| A partner's LinkedIn sync notice     | That partner in **Mine**; others only by name in owner and All views | MU-3 owner match                                               |
+| Voice guide                          | Its own partner only                                                 | Knowledge row security; App hides the section outside **Mine** |
+| Lesson decisions                     | The signed-in partner in **Mine**                                    | Existing decision route                                        |
+| Template preview bytes               | Account partners, script-free                                        | MU-11 headers + `sandbox=""`                                   |

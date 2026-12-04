@@ -2,13 +2,13 @@
 
 Five slices, one per issue once the drawing is approved. [slices.yaml](slices.yaml) is the machine-readable copy; titles must match it exactly. Each slice starts from the approved drawing commit on base `91fd7088fa5f157e09692da113f066a6188da409` and carries the Gate 1 Proof block from the Time Warp slice template.
 
-| ID | Title | Lane | Drawn steps | Depends on |
-| --- | --- | --- | --- | --- |
-| E1 | Queue read names the approved sources behind each post | `engine-queue` | MU-9 | none |
-| E2 | Engine serves the template gallery, safe template previews and the named marketing brain | `engine-studio` | MU-10, MU-11, MU-13 | none |
-| A1 | Partners open Marketing to their own status strip, a team snapshot and only their own sync notice | `app-screen` | MU-1..MU-4 | none |
-| A2 | Partners plan the week on a calendar and review each post in a richer workspace | `app-screen` | MU-5..MU-8 | A1 |
-| A3 | Partners browse Campaign Book templates and read the marketing brain beside a named scorecard | `app-screen` | MU-12, MU-14 | A2 |
+| ID  | Title                                                                                             | Lane            | Drawn steps         | Depends on |
+| --- | ------------------------------------------------------------------------------------------------- | --------------- | ------------------- | ---------- |
+| E1  | Queue read names the approved sources behind each post                                            | `engine-queue`  | MU-9                | none       |
+| E2  | Engine serves the template gallery, safe template previews and the named marketing brain          | `engine-studio` | MU-10, MU-11, MU-13 | none       |
+| A1  | Partners open Marketing to their own status strip, a team snapshot and only their own sync notice | `app-screen`    | MU-1..MU-4          | none       |
+| A2  | Partners plan the week on a calendar and review each post in a richer workspace                   | `app-screen`    | MU-5..MU-8          | A1         |
+| A3  | Partners browse Campaign Book templates and read the marketing brain beside a named scorecard     | `app-screen`    | MU-12, MU-14        | A2         |
 
 The App slices do not wait for the Engine slices. They build against the wire shapes in [flows](flows.md) with mocked responses in `app/test/marketing.browser.ts`. Integration proves the pairing (see [verification](verification.md#contract-assertions-on-the-integrated-head)).
 

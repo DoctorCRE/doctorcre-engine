@@ -4,18 +4,18 @@ This is the Gate 1 drawing for [Time Warp #2134](https://github.com/DoctorCRE/do
 
 Open [the blueprint](index.html) for the owner-facing diagrams and the interactive screen preview. The pages below are the engineering contract.
 
-| Page | What it covers |
-| --- | --- |
-| [Flows](flows.md) | Steps `MU-1`..`MU-14`, inputs, outputs, wire shapes, refusals, access |
-| [Current state](current-state.md) | Pinned commit, keep-or-drop table, executable source probe, routes at the pin |
-| [Slices](slices.md) and [slices.yaml](slices.yaml) | Five build slices, file ownership, dependencies, proofs |
-| [Lanes](lanes.md) | Three parallel lanes, serialized App files, integration order |
-| [Questions](questions.md) | Open owner decisions with recommendations |
-| [Decisions](decisions.md) | Settled rulings this drawing carries |
-| [Glossary](glossary.md) | Terms and API nouns |
-| [Verification](verification.md) | Probe record, negative controls, replay scenario, contract assertions, render checks |
-| [Foreman plan](foreman-plan.yaml) | Large-plan index with [replay fixture](replay-fixture.json) and [starting state](replay-starting-state.json) |
-| [Views](views/) | Mermaid sources and rendered SVGs used by the blueprint |
+| Page                                               | What it covers                                                                                               |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| [Flows](flows.md)                                  | Steps `MU-1`..`MU-14`, inputs, outputs, wire shapes, refusals, access                                        |
+| [Current state](current-state.md)                  | Pinned commit, keep-or-drop table, executable source probe, routes at the pin                                |
+| [Slices](slices.md) and [slices.yaml](slices.yaml) | Five build slices, file ownership, dependencies, proofs                                                      |
+| [Lanes](lanes.md)                                  | Three parallel lanes, serialized App files, integration order                                                |
+| [Questions](questions.md)                          | Open owner decisions with recommendations                                                                    |
+| [Decisions](decisions.md)                          | Settled rulings this drawing carries                                                                         |
+| [Glossary](glossary.md)                            | Terms and API nouns                                                                                          |
+| [Verification](verification.md)                    | Probe record, negative controls, replay scenario, contract assertions, render checks                         |
+| [Foreman plan](foreman-plan.yaml)                  | Large-plan index with [replay fixture](replay-fixture.json) and [starting state](replay-starting-state.json) |
+| [Views](views/)                                    | Mermaid sources and rendered SVGs used by the blueprint                                                      |
 
 ## What changes for a partner
 

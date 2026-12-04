@@ -1,302 +1,302 @@
 {
-  "issue": "DoctorCRE/doctorcre-engine#2134",
-  "replay": ".claude/skills/verify-engine/replay.py",
-  "image": "foreman-doctorcre-replay:1",
-  "timeout_seconds": 120,
-  "observations": [
-    "workspace.partner_view_invalid",
-    "workspace.partner_view_self",
-    "workspace.partner_view_other",
-    "workspace.partner_view_company",
-    "workspace.sync_notice_mine",
-    "workspace.sync_notice_partner_b",
-    "workspace.sync_notice_partner_c",
-    "workspace.team_snapshot",
-    "workspace.queue_week_refused",
-    "calendar.view_invalid",
-    "calendar.week_days",
-    "calendar.caption_diff",
-    "templates.filter_drafts",
-    "templates.filter_invalid",
-    "templates.list_unavailable",
-    "templates.preview_bad_id",
-    "brain.week_refused",
-    "brain.unavailable",
-    "done.final"
-  ],
-  "events": [
-    {
-      "stage": "workspace",
-      "step": "partner_view_invalid",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "resolvePartnerView",
-      "inputs": {
-        "selection": "partner_z",
-        "partners": {
-          "$state": "partners"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "partner_view_self",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "resolvePartnerView",
-      "inputs": {
-        "selection": "partner_a",
-        "partners": {
-          "$state": "partners"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "partner_view_other",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "resolvePartnerView",
-      "inputs": {
-        "selection": "partner_b",
-        "partners": {
-          "$state": "partners"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "partner_view_company",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "resolvePartnerView",
-      "inputs": {
-        "selection": "00000000-0000-4000-8000-000000000094",
-        "partners": {
-          "$state": "partners"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "sync_notice_mine",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "syncNoticeFor",
-      "inputs": {
-        "syncs": {
-          "$state": "syncs"
-        },
-        "partners": {
-          "$state": "partners"
-        },
-        "view": {
-          "kind": "mine"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "sync_notice_partner_b",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "syncNoticeFor",
-      "inputs": {
-        "syncs": {
-          "$state": "syncs"
-        },
-        "partners": {
-          "$state": "partners"
-        },
-        "view": {
-          "kind": "owner",
-          "id": "00000000-0000-4000-8000-000000000092"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "sync_notice_partner_c",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "syncNoticeFor",
-      "inputs": {
-        "syncs": {
-          "$state": "syncs"
-        },
-        "partners": {
-          "$state": "partners"
-        },
-        "view": {
-          "kind": "owner",
-          "id": "00000000-0000-4000-8000-000000000093"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "team_snapshot",
-      "kind": "call",
-      "module": "app/src/ui/marketing-view.ts",
-      "export": "teamSnapshot",
-      "inputs": {
-        "partners": {
-          "$state": "partners"
-        },
-        "accounts": {
-          "$state": "accounts"
-        },
-        "posts": {
-          "$state": "posts"
-        },
-        "linkedin_day_7": {
-          "$state": "linkedin_day_7"
-        },
-        "syncs": {
-          "$state": "syncs"
-        },
-        "day_7_accounts": {
-          "$state": "day_7_accounts"
-        },
-        "now": {
-          "$state": "now"
-        }
-      }
-    },
-    {
-      "stage": "workspace",
-      "step": "queue_week_refused",
-      "kind": "http",
-      "module": "engine/marketing/queue.ts",
-      "export": "partnerMarketingQueue",
-      "inputs": {
-        "url": "https://engine.example.test/marketing/queue?week=2026-12-01",
-        "method": "GET",
-        "env": {}
-      }
-    },
-    {
-      "stage": "calendar",
-      "step": "view_invalid",
-      "kind": "call",
-      "module": "app/src/ui/marketing-calendar-model.ts",
-      "export": "resolveQueueView",
-      "inputs": {
-        "selection": "grid"
-      }
-    },
-    {
-      "stage": "calendar",
-      "step": "week_days",
-      "kind": "call",
-      "module": "app/src/ui/marketing-calendar-model.ts",
-      "export": "calendarDays",
-      "inputs": {
-        "week": {
-          "$state": "week"
-        },
-        "posts": {
-          "$state": "calendar_posts"
-        }
-      }
-    },
-    {
-      "stage": "calendar",
-      "step": "caption_diff",
-      "kind": "call",
-      "module": "app/src/ui/marketing-calendar-model.ts",
-      "export": "captionDiff",
-      "inputs": {
-        "before": "Three new leases closed this month.",
-        "after": "Four new leases closed this quarter."
-      }
-    },
-    {
-      "stage": "templates",
-      "step": "filter_drafts",
-      "kind": "call",
-      "module": "app/src/ui/marketing-templates-model.ts",
-      "export": "filterTemplates",
-      "inputs": {
-        "templates": {
-          "$state": "templates"
-        },
-        "format": "document",
-        "approval": "needs_first_approval"
-      }
-    },
-    {
-      "stage": "templates",
-      "step": "filter_invalid",
-      "kind": "call",
-      "module": "app/src/ui/marketing-templates-model.ts",
-      "export": "filterTemplates",
-      "inputs": {
-        "templates": {
-          "$state": "templates"
-        },
-        "format": "carousel",
-        "approval": "approved"
-      }
-    },
-    {
-      "stage": "templates",
-      "step": "list_unavailable",
-      "kind": "http",
-      "module": "engine/marketing/templates.ts",
-      "export": "marketingTemplates",
-      "inputs": {
-        "url": "https://engine.example.test/marketing/templates",
-        "method": "GET",
-        "env": {}
-      }
-    },
-    {
-      "stage": "templates",
-      "step": "preview_bad_id",
-      "kind": "http",
-      "module": "engine/marketing/templates.ts",
-      "export": "marketingTemplates",
-      "inputs": {
-        "url": "https://engine.example.test/marketing/templates/not-a-uuid/preview",
-        "method": "GET",
-        "env": {}
-      }
-    },
-    {
-      "stage": "brain",
-      "step": "week_refused",
-      "kind": "http",
-      "module": "engine/marketing/brain.ts",
-      "export": "marketingBrain",
-      "inputs": {
-        "url": "https://engine.example.test/marketing/brain?week=2026-12-01",
-        "method": "GET",
-        "env": {}
-      }
-    },
-    {
-      "stage": "brain",
-      "step": "unavailable",
-      "kind": "http",
-      "module": "engine/marketing/brain.ts",
-      "export": "marketingBrain",
-      "inputs": {
-        "url": "https://engine.example.test/marketing/brain?week=2026-11-30",
-        "method": "GET",
-        "env": {}
-      }
-    },
-    {
-      "stage": "done",
-      "step": "final",
-      "kind": "state",
-      "inputs": {
-        "week": {
-          "$state": "week"
-        }
-      },
-      "next_step": null
-    }
-  ]
+	"issue": "DoctorCRE/doctorcre-engine#2134",
+	"replay": ".claude/skills/verify-engine/replay.py",
+	"image": "foreman-doctorcre-replay:1",
+	"timeout_seconds": 120,
+	"observations": [
+		"workspace.partner_view_invalid",
+		"workspace.partner_view_self",
+		"workspace.partner_view_other",
+		"workspace.partner_view_company",
+		"workspace.sync_notice_mine",
+		"workspace.sync_notice_partner_b",
+		"workspace.sync_notice_partner_c",
+		"workspace.team_snapshot",
+		"workspace.queue_week_refused",
+		"calendar.view_invalid",
+		"calendar.week_days",
+		"calendar.caption_diff",
+		"templates.filter_drafts",
+		"templates.filter_invalid",
+		"templates.list_unavailable",
+		"templates.preview_bad_id",
+		"brain.week_refused",
+		"brain.unavailable",
+		"done.final"
+	],
+	"events": [
+		{
+			"stage": "workspace",
+			"step": "partner_view_invalid",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "resolvePartnerView",
+			"inputs": {
+				"selection": "partner_z",
+				"partners": {
+					"$state": "partners"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "partner_view_self",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "resolvePartnerView",
+			"inputs": {
+				"selection": "partner_a",
+				"partners": {
+					"$state": "partners"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "partner_view_other",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "resolvePartnerView",
+			"inputs": {
+				"selection": "partner_b",
+				"partners": {
+					"$state": "partners"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "partner_view_company",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "resolvePartnerView",
+			"inputs": {
+				"selection": "00000000-0000-4000-8000-000000000094",
+				"partners": {
+					"$state": "partners"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "sync_notice_mine",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "syncNoticeFor",
+			"inputs": {
+				"syncs": {
+					"$state": "syncs"
+				},
+				"partners": {
+					"$state": "partners"
+				},
+				"view": {
+					"kind": "mine"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "sync_notice_partner_b",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "syncNoticeFor",
+			"inputs": {
+				"syncs": {
+					"$state": "syncs"
+				},
+				"partners": {
+					"$state": "partners"
+				},
+				"view": {
+					"kind": "owner",
+					"id": "00000000-0000-4000-8000-000000000092"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "sync_notice_partner_c",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "syncNoticeFor",
+			"inputs": {
+				"syncs": {
+					"$state": "syncs"
+				},
+				"partners": {
+					"$state": "partners"
+				},
+				"view": {
+					"kind": "owner",
+					"id": "00000000-0000-4000-8000-000000000093"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "team_snapshot",
+			"kind": "call",
+			"module": "app/src/ui/marketing-view.ts",
+			"export": "teamSnapshot",
+			"inputs": {
+				"partners": {
+					"$state": "partners"
+				},
+				"accounts": {
+					"$state": "accounts"
+				},
+				"posts": {
+					"$state": "posts"
+				},
+				"linkedin_day_7": {
+					"$state": "linkedin_day_7"
+				},
+				"syncs": {
+					"$state": "syncs"
+				},
+				"day_7_accounts": {
+					"$state": "day_7_accounts"
+				},
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "workspace",
+			"step": "queue_week_refused",
+			"kind": "http",
+			"module": "engine/marketing/queue.ts",
+			"export": "partnerMarketingQueue",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/queue?week=2026-12-01",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "calendar",
+			"step": "view_invalid",
+			"kind": "call",
+			"module": "app/src/ui/marketing-calendar-model.ts",
+			"export": "resolveQueueView",
+			"inputs": {
+				"selection": "grid"
+			}
+		},
+		{
+			"stage": "calendar",
+			"step": "week_days",
+			"kind": "call",
+			"module": "app/src/ui/marketing-calendar-model.ts",
+			"export": "calendarDays",
+			"inputs": {
+				"week": {
+					"$state": "week"
+				},
+				"posts": {
+					"$state": "calendar_posts"
+				}
+			}
+		},
+		{
+			"stage": "calendar",
+			"step": "caption_diff",
+			"kind": "call",
+			"module": "app/src/ui/marketing-calendar-model.ts",
+			"export": "captionDiff",
+			"inputs": {
+				"before": "Three new leases closed this month.",
+				"after": "Four new leases closed this quarter."
+			}
+		},
+		{
+			"stage": "templates",
+			"step": "filter_drafts",
+			"kind": "call",
+			"module": "app/src/ui/marketing-templates-model.ts",
+			"export": "filterTemplates",
+			"inputs": {
+				"templates": {
+					"$state": "templates"
+				},
+				"format": "document",
+				"approval": "needs_first_approval"
+			}
+		},
+		{
+			"stage": "templates",
+			"step": "filter_invalid",
+			"kind": "call",
+			"module": "app/src/ui/marketing-templates-model.ts",
+			"export": "filterTemplates",
+			"inputs": {
+				"templates": {
+					"$state": "templates"
+				},
+				"format": "carousel",
+				"approval": "approved"
+			}
+		},
+		{
+			"stage": "templates",
+			"step": "list_unavailable",
+			"kind": "http",
+			"module": "engine/marketing/templates.ts",
+			"export": "marketingTemplates",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/templates",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "templates",
+			"step": "preview_bad_id",
+			"kind": "http",
+			"module": "engine/marketing/templates.ts",
+			"export": "marketingTemplates",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/templates/not-a-uuid/preview",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "brain",
+			"step": "week_refused",
+			"kind": "http",
+			"module": "engine/marketing/brain.ts",
+			"export": "marketingBrain",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/brain?week=2026-12-01",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "brain",
+			"step": "unavailable",
+			"kind": "http",
+			"module": "engine/marketing/brain.ts",
+			"export": "marketingBrain",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/brain?week=2026-11-30",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "done",
+			"step": "final",
+			"kind": "state",
+			"inputs": {
+				"week": {
+					"$state": "week"
+				}
+			},
+			"next_step": null
+		}
+	]
 }

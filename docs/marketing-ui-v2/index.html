@@ -157,7 +157,7 @@
 		.preview-tabs, .theme-pick { display: flex; flex-wrap: wrap; gap: 4px; }
 		.preview-tabs button, .theme-pick button { min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding-inline: 14px; background: var(--button); color: var(--ink); font: inherit; font-size: 0.88rem; cursor: pointer; }
 		.preview-tabs button[aria-selected="true"], .theme-pick button[aria-pressed="true"] { background: var(--ink); color: var(--page); border-color: var(--ink); }
-		.theme-pick { align-items: center; color: var(--muted-ink); font-size: 0.82rem; }
+		.theme-pick { align-items: center; color: var(--muted-ink); font-size: 0.82rem; border: 0; padding: 0; margin: 0; }
 		.theme-pick span { margin-right: 4px; }
 
 		.dc { container-type: inline-size; margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--dc-ground); color: var(--dc-fg); font-size: 15px; line-height: 1.45; }
@@ -170,7 +170,7 @@
 		.dc-apptabs span.on { background: var(--dc-surface-3); color: var(--dc-fg); font-weight: 600; }
 		.dc-body { padding: 16px; display: grid; gap: 14px; min-height: 420px; }
 		.dc-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-		.dc-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+		.dc-chips { display: flex; flex-wrap: wrap; gap: 4px; border: 0; padding: 0; margin: 0; }
 		.dc-chip { min-height: 32px; padding-inline: 12px; border: 0; border-radius: 6px; background: transparent; color: var(--dc-fg-muted); font-size: 13px; cursor: pointer; }
 		.dc-chip[aria-pressed="true"] { background: var(--dc-surface-3); color: var(--dc-fg); font-weight: 600; }
 		.dc-week { color: var(--dc-fg-muted); font-size: 13px; display: flex; gap: 10px; align-items: center; }
@@ -386,12 +386,12 @@
 							<button type="button" role="tab" id="pt-tpl" aria-controls="pp-tpl" aria-selected="false" tabindex="-1">Template Gallery</button>
 							<button type="button" role="tab" id="pt-brain" aria-controls="pp-brain" aria-selected="false" tabindex="-1">Scorecard &amp; Brain</button>
 						</div>
-						<div class="theme-pick" role="group" aria-label="Preview theme">
+						<fieldset class="theme-pick" aria-label="Preview theme">
 							<span>Preview theme</span>
 							<button type="button" data-preview-theme="page" aria-pressed="true">Page</button>
 							<button type="button" data-preview-theme="light" aria-pressed="false">Light</button>
 							<button type="button" data-preview-theme="dark" aria-pressed="false">Dark</button>
-						</div>
+						</fieldset>
 					</div>
 
 					<div class="dc" id="dc">
@@ -408,21 +408,21 @@
 
 						<div class="dc-body" role="tabpanel" id="pp-mine" aria-labelledby="pt-mine" data-app="queue">
 							<div class="dc-toolbar">
-								<div class="dc-chips" aria-label="Partner view">
+								<fieldset class="dc-chips" aria-label="Partner view">
 									<button class="dc-chip" type="button" aria-pressed="true">Mine</button>
 									<button class="dc-chip" type="button" aria-pressed="false" data-go="team">All partners</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Example Partner B</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Example Partner C</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Example Company</button>
-								</div>
+								</fieldset>
 								<div class="dc-week"><span>‹ Previous week</span><span>This week</span><span>Next week ›</span></div>
 							</div>
-							<div class="dc-strip" aria-label="Your status">
+							<section class="dc-strip" aria-label="Your status">
 								<button class="dc-cell" type="button" data-go="cal"><span class="k">Awaiting your approval</span><span class="v">1</span><span class="s">New template · Thu</span></button>
 								<button class="dc-cell" type="button" data-go="cal"><span class="k">Next auto-publish</span><span class="v">Fri 10:00 AM</span><span class="s">LinkedIn · example-dental-co</span></button>
 								<button class="dc-cell" type="button" data-go="team"><span class="k">Your LinkedIn sync</span><span class="v">Current</span><span class="s">Ran today at 5:04 AM</span></button>
 								<button class="dc-cell" type="button" data-go="cal"><span class="k">Posting coverage</span><span class="v">2 of 2</span><span class="s">accounts have a post this week</span></button>
-							</div>
+							</section>
 							<p class="dc-muted">No sign-in notice: Example Partner B's LinkedIn sync needs a sign-in, but that reminder goes only to them.</p>
 							<div>
 								<p class="dc-h">This week</p>
@@ -436,13 +436,13 @@
 
 						<div class="dc-body" role="tabpanel" id="pp-team" aria-labelledby="pt-team" data-app="queue" hidden>
 							<div class="dc-toolbar">
-								<div class="dc-chips" aria-label="Partner view">
+								<fieldset class="dc-chips" aria-label="Partner view">
 									<button class="dc-chip" type="button" aria-pressed="false" data-go="mine">Mine</button>
 									<button class="dc-chip" type="button" aria-pressed="true">All partners</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Example Partner B</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Example Partner C</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Example Company</button>
-								</div>
+								</fieldset>
 								<div class="dc-week"><span>This week</span></div>
 							</div>
 							<p class="dc-h">Team snapshot · read only</p>
@@ -460,7 +460,7 @@
 
 						<div class="dc-body" role="tabpanel" id="pp-cal" aria-labelledby="pt-cal" data-app="queue" hidden>
 							<div class="dc-toolbar">
-								<div class="dc-chips" aria-label="Queue view">
+								<fieldset class="dc-chips" aria-label="Queue view">
 									<button class="dc-chip" type="button" aria-pressed="true">Calendar</button>
 									<button class="dc-chip" type="button" aria-pressed="false" data-go="mine">List</button>
 									<span aria-hidden="true" style="width:1px;align-self:stretch;margin-inline:6px;background:var(--dc-hairline-strong)"></span>
@@ -468,11 +468,11 @@
 									<button class="dc-chip" type="button" aria-pressed="false">LinkedIn</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Instagram</button>
 									<button class="dc-chip" type="button" aria-pressed="false">Needs approval</button>
-								</div>
+								</fieldset>
 								<div class="dc-week"><span>All partners · Week of Nov 30</span></div>
 							</div>
 							<div class="dc-cal-wrap" id="calWrap">
-								<div class="dc-cal" aria-label="Week calendar">
+								<section class="dc-cal" aria-label="Week calendar">
 									<section class="dc-day"><h4>Mon Nov 30</h4><p class="dc-empty">No posts</p></section>
 									<section class="dc-day"><h4>Tue Dec 1</h4>
 										<button class="dc-card" type="button" data-post="tour"><span class="dc-thumb c">Photo</span><span class="t">LinkedIn · 9:00 AM</span><span class="dc-muted">Example Partner C</span><span class="dc-pill">Published</span></button>
@@ -491,13 +491,13 @@
 									<section class="dc-day"><h4>Sun Dec 6</h4>
 										<button class="dc-card" type="button" data-post="tour"><span class="dc-thumb a">Photo set</span><span class="t">Instagram · 11:30 PM</span><span class="dc-muted">Example Partner A</span><span class="dc-pill ok">Scheduled</span></button>
 									</section>
-								</div>
+								</section>
 								<aside class="dc-ws" id="workspace-panel" aria-label="Review workspace" hidden>
 									<header>
 										<div><h3 id="wsTitle">LinkedIn · example-dental-co</h3><p class="dc-muted" id="wsMeta">Thu Dec 3 · 9:00 AM · Document · Harbor City quarterly carousel</p></div>
 										<button class="dc-btn" type="button" id="wsClose">Close</button>
 									</header>
-									<div class="dc-slide" id="slide" data-slide="1" tabindex="0" aria-roledescription="slide" aria-live="polite">Harbor City is growing<br><span style="font-weight:400">Slide 1 of 3</span></div>
+									<div class="dc-slide" id="slide" data-slide="1" aria-live="polite">Harbor City is growing<br><span style="font-weight:400">Slide 1 of 3</span></div>
 									<div class="dc-slider">
 										<button class="dc-btn" type="button" id="slidePrev">Previous</button>
 										<span class="dc-muted" id="slideCount">Slide 1 of 3</span>
@@ -533,17 +533,17 @@
 
 						<div class="dc-body" role="tabpanel" id="pp-tpl" aria-labelledby="pt-tpl" data-app="templates" hidden>
 							<div class="dc-toolbar">
-								<div class="dc-chips" role="group" aria-label="Format">
+								<fieldset class="dc-chips" aria-label="Format">
 									<button class="dc-chip" type="button" data-format="all" aria-pressed="true">All</button>
 									<button class="dc-chip" type="button" data-format="document" aria-pressed="false">Document</button>
 									<button class="dc-chip" type="button" data-format="photo_set" aria-pressed="false">Photo set</button>
 									<button class="dc-chip" type="button" data-format="photo" aria-pressed="false">Photo</button>
-								</div>
-								<div class="dc-chips" role="group" aria-label="Approval">
+								</fieldset>
+								<fieldset class="dc-chips" aria-label="Approval">
 									<button class="dc-chip" type="button" data-approval="all" aria-pressed="true">All</button>
 									<button class="dc-chip" type="button" data-approval="approved" aria-pressed="false">Approved</button>
 									<button class="dc-chip" type="button" data-approval="needs" aria-pressed="false">Needs first approval</button>
-								</div>
+								</fieldset>
 							</div>
 							<div class="dc-gallery" id="gallery">
 								<article class="dc-tpl" data-format="document" data-approval="approved">
