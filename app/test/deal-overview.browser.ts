@@ -237,6 +237,15 @@ async function openDeal(
             actor: "joe",
             deals: rejectNote ? [deal(), otherDeal()] : [deal()],
           });
+        if (request.method === "GET" && /\/client-portal\/(requests|tours)\/list$/.test(path))
+          return new Response(null, { status: 404 });
+        if (path === `/api/engine/deals/${dealId}/client-portal/sharing/state`)
+          return Response.json({
+            portal_url: `https://client.example.test/deals/${dealId}`,
+            contacts: [],
+            releases: [],
+            shareable: [],
+          });
         return Response.json({ error: "not_found" }, { status: 404 });
       },
     },
