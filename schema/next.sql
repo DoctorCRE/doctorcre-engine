@@ -3565,7 +3565,7 @@ create function commission_adds_up() returns trigger
 language plpgsql as $$
 begin
 	perform pg_advisory_xact_lock(hashtextextended('commission ' || new.deal_id, 0));
-	if (select sum(p.amount) > coalesce(min(m.gross), 0)
+	if (select sum(p.amount) > min(m.gross)
 			from commission m join commission_payment p using (deal_id) where m.deal_id = new.deal_id) then
 		raise exception 'payments never add up to more than the gross'
 			using errcode = 'check_violation', constraint = 'commission_payments_within_gross';
@@ -3645,7 +3645,8 @@ users as (
 	left join closed using (deal_id)
 ),
 parts as (
-	select deal_id, party_id, kind, share, 0 as part, id from commission_share
+	select s.deal_id, s.party_id, s.kind, s.share, 0 as part, s.id
+	from commission_share s join users u on u.deal_id = s.deal_id
 	union all
 	select deal_id, owner_user_id, 'closing_user', left_share * closing_share, 1, null from users
 	union all
@@ -3703,10 +3704,45 @@ create table invoice_email (
 create unique index invoice_email_one_application on invoice_email (deal_id, payment_id, email_date)
 	where status in ('applied', 'undone');
 
+create table deal_invoice (
+	id uuid primary key default gen_random_uuid(),
+	deal_id uuid not null references deal,
+	invoiced_on date not null,
+	source_kind text not null check (source_kind in ('imported', 'installment')),
+	source_ref text not null check (source_ref ~ '\S'),
+	payment_id uuid,
+	recorded_at timestamptz not null default now(),
+	unique (source_kind, source_ref),
+	unique (payment_id),
+	foreign key (payment_id, deal_id) references commission_payment (id, deal_id)
+);
+
+create index deal_invoice_deal_day on deal_invoice (deal_id, invoiced_on);
+
+create function check_deal_invoice_payment_day() returns trigger
+language plpgsql as $$
+begin
+	if exists (
+		select from deal_invoice i join commission_payment p on (p.id, p.deal_id) = (i.payment_id, i.deal_id)
+		where i.id = new.id and i.invoiced_on is distinct from p.invoiced_on
+	) then
+		raise exception 'an invoice occurrence keeps its installment invoice day'
+			using errcode = 'check_violation', constraint = 'deal_invoice_payment_day';
+	end if;
+	return null;
+end $$;
+
+do $$ begin
+	execute format('alter function check_deal_invoice_payment_day set search_path = %I, pg_temp', current_schema());
+end $$;
+revoke execute on function check_deal_invoice_payment_day from public;
+
+create constraint trigger deal_invoice_payment_day after insert or update on deal_invoice
+	initially deferred for each row execute function check_deal_invoice_payment_day();
+
 create view deal_invoiced as
 select deal_id, min(invoiced_on) as invoiced_on
-from (select deal_id, invoiced_on from commission_payment where invoiced_on is not null
-	union all select deal_id, invoiced_on from imported_deal_invoiced) dated
+from deal_invoice
 group by deal_id;
 
 -- Keep the reservation in step with isOpenBoardDeal in engine/deals/next-board.ts.
@@ -3762,6 +3798,63 @@ create trigger sync_deal_open_name_on_invoice_removal after delete on commission
 create trigger sync_deal_open_name_on_invoice_change after update of invoiced_on on commission_payment
 	for each row when (old.invoiced_on is distinct from new.invoiced_on) execute function sync_deal_open_name('deal_id');
 
+create function sync_deal_invoice() returns trigger
+language plpgsql security definer as $$
+declare
+	target_deal uuid := case when tg_op = 'DELETE' then old.deal_id else new.deal_id end;
+	imported_id uuid;
+begin
+	-- Source rows can arrive in either order. The deal's existing name row serializes their pairing.
+	perform from deal_open_name where deal_id = target_deal for update;
+	if tg_table_name = 'imported_deal_invoiced' then
+		update deal_invoice set source_kind = 'imported', source_ref = 'imported:' || target_deal
+		where id = (
+			select id from deal_invoice where deal_id = target_deal
+				and invoiced_on = new.invoiced_on and source_kind = 'installment'
+			order by recorded_at, source_ref limit 1
+		);
+		if not found then
+			insert into deal_invoice (deal_id, invoiced_on, source_kind, source_ref)
+			values (target_deal, new.invoiced_on, 'imported', 'imported:' || target_deal);
+		end if;
+		return null;
+	end if;
+
+	if tg_op = 'DELETE' or new.invoiced_on is null then
+		update deal_invoice set payment_id = null where payment_id = old.id and source_kind = 'imported';
+		delete from deal_invoice where payment_id = old.id and source_kind = 'installment';
+		return old;
+	end if;
+
+	update deal_invoice set payment_id = null
+	where payment_id = new.id and source_kind = 'imported' and invoiced_on <> new.invoiced_on;
+	select id into imported_id from deal_invoice where deal_id = target_deal
+		and source_kind = 'imported' and payment_id is null and invoiced_on = new.invoiced_on;
+	if imported_id is not null then
+		delete from deal_invoice where payment_id = new.id and source_kind = 'installment';
+		update deal_invoice set payment_id = new.id where id = imported_id;
+	else
+		insert into deal_invoice (deal_id, invoiced_on, source_kind, source_ref, payment_id)
+		values (target_deal, new.invoiced_on, 'installment', new.id::text, new.id)
+		on conflict (payment_id) do update set invoiced_on = excluded.invoiced_on;
+	end if;
+	return null;
+end $$;
+
+do $$ begin
+	execute format('alter function sync_deal_invoice set search_path = %I, pg_temp', current_schema());
+end $$;
+revoke execute on function sync_deal_invoice from public;
+
+create trigger sync_deal_invoice after insert on imported_deal_invoiced
+	for each row execute function sync_deal_invoice();
+create trigger sync_deal_invoice_on_insert after insert on commission_payment
+	for each row when (new.invoiced_on is not null) execute function sync_deal_invoice();
+create trigger sync_deal_invoice_on_change after update of invoiced_on on commission_payment
+	for each row when (old.invoiced_on is distinct from new.invoiced_on) execute function sync_deal_invoice();
+create trigger sync_deal_invoice_on_delete before delete on commission_payment
+	for each row when (old.invoiced_on is not null) execute function sync_deal_invoice();
+
 create function invoice_name(value text) returns text
 language sql immutable return lower(regexp_replace(btrim(value), '\s+', ' ', 'g'));
 
@@ -3786,7 +3879,6 @@ language sql stable as $$
 		and exists (select from invoice_mailbox where address = evidence.sender)
 		and evidence.occurred_at <= clock_timestamp() and evidence.email_date <= current_date
 		and exists (select from deal_phase_change ph where ph.deal_id = d.id)
-		and not exists (select from deal_invoiced di where di.deal_id = d.id and di.invoiced_on <> evidence.email_date)
 	group by d.id having count(*) = 1
 $$;
 
@@ -4790,7 +4882,7 @@ revoke insert on app_user, job from engine;
 revoke insert on lead_source_sender from engine;
 -- Only a merge leaves a pointer.
 revoke insert on merged_party from engine;
-revoke insert on deal_open_name from engine;
+revoke insert on deal_open_name, deal_invoice from engine;
 revoke insert on deal_plan_date from engine;
 -- Only a change to a row writes history, so the engine never adds, rewrites or removes it.
 revoke insert on change, imported_change, imported_deal_history from engine;
@@ -7553,7 +7645,7 @@ returns table (todo_key text, source_kind text, source_id text, occurred_on date
 language sql stable security definer
 begin atomic
 	with payments as (
-		select id, amount, invoiced_on, received_on from commission_payment where deal_id = wanted_deal
+		select id, amount, received_on from commission_payment where deal_id = wanted_deal
 	), paid as (
 		select p.id, p.received_on, count(*) over () as installment_count
 		from payments p
@@ -7580,11 +7672,9 @@ begin atomic
 			l.name
 		from leases l where isfinite(l.expiration_on)
 		union all
-		select 'invoice_recorded', 'deal_invoice', 'imported:' || i.deal_id, i.invoiced_on, 'Imported invoice date'
-		from imported_deal_invoiced i where i.deal_id = wanted_deal and isfinite(i.invoiced_on)
-		union all
-		select 'invoice_recorded', 'deal_invoice', p.id::text, p.invoiced_on, 'Installment invoice'
-		from payments p where isfinite(p.invoiced_on)
+		select 'invoice_recorded', 'deal_invoice', i.source_ref, i.invoiced_on,
+			case i.source_kind when 'imported' then 'Imported invoice date' else 'Installment invoice' end
+		from deal_invoice i where i.deal_id = wanted_deal and isfinite(i.invoiced_on)
 		union all
 		select 'commission_received', 'commission_payment', p.id::text, p.received_on,
 			case when p.installment_count = 1 then 'Commission payment received'

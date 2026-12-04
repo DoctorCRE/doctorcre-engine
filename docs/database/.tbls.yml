@@ -262,6 +262,7 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.deal_invoice
       - next.invoice_email
       - next.invoice_mailbox
   - id: marketing-posts

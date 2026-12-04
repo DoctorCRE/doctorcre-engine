@@ -2,26 +2,7 @@
 
 ## Description
 
-<details>
-<summary><strong>Table Definition</strong></summary>
-
-```sql
-CREATE VIEW deal_invoiced AS (
- SELECT deal_id,
-    min(invoiced_on) AS invoiced_on
-   FROM ( SELECT commission_payment.deal_id,
-            commission_payment.invoiced_on
-           FROM commission_payment
-          WHERE (commission_payment.invoiced_on IS NOT NULL)
-        UNION ALL
-         SELECT imported_deal_invoiced.deal_id,
-            imported_deal_invoiced.invoiced_on
-           FROM imported_deal_invoiced) dated
-  GROUP BY deal_id
-)
-```
-
-</details>
+One row per deal with a recorded invoice occurrence. The earliest invoice day keeps the existing board and deal reads compatible.
 
 ## Columns
 
@@ -34,8 +15,7 @@ CREATE VIEW deal_invoiced AS (
 
 | Name                                                          | Columns | Comment | Type       |
 | ------------------------------------------------------------- | ------- | ------- | ---------- |
-| [next.commission_payment](next.commission_payment.md)         | 11      |         | BASE TABLE |
-| [next.imported_deal_invoiced](next.imported_deal_invoiced.md) | 6       |         | BASE TABLE |
+| [next.deal_invoice](next.deal_invoice.md) | 7 | | BASE TABLE |
 
 ---
 
