@@ -119,7 +119,7 @@ Commit the final status, draft rows, turn key, and receipt together. The `propos
 
 ## KD-7 · Read the saved knowledge
 
-Knowledge review shows the exact revision, its status, scopes, sources, topics, gates, and predecessor IDs. Doc's ranked search and full-item reads reuse the landed `#1819` retrieval implementation when the paired feature ships. An eligible `approved` revision becomes live on commit. Its exact current revision can suppress predecessor items in `live_knowledge_revision` when the replacement is effective, unexpired, and visible to the reader. A draft leaves the predecessor eligible. If the replacement ceases to qualify, the SQL function evaluates the predecessor on its own eligibility again. Existing full-read citation rules and earlier knowledge citations still apply. [Brokerage retrieval contract](../brokerage-knowledge/flows.md)
+Knowledge review shows the exact revision, its status, scopes, sources, topics, gates, and predecessor IDs. Doc's ranked search and full-item reads reuse the landed `#1819` retrieval implementation when the paired feature ships. An eligible `approved` revision becomes live on commit. Its exact current revision can suppress predecessor items in `live_knowledge_revision` when the replacement is effective, unexpired, and visible to the reader. A draft leaves the predecessor eligible. If the replacement ceases to qualify, the SQL function evaluates the predecessor on its own eligibility again. Existing full-read citation rules and earlier knowledge citations still apply.
 
 A `reference` lesson uses the existing historical-lesson retrieval branch. It remains separate from current guidance and the approved-revision supersession query. A reference row alone never suppresses a predecessor at the pin.
 

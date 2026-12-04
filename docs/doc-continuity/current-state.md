@@ -19,7 +19,7 @@ The engine pin is `9a51a442b7fc895676c301cdf7a9059e506d3ed9`, the `origin/main` 
 | MC-11 Opinions and shares | `claimDocTurn` gives opinions empty history. `readOrContinueShare` copies only approved visible turn data into the recipient's new conversation. File URLs are claim-scoped.                                                                                                    | Keep both isolation contracts. Exclude opinion and file content from session state and leave all sender-native metadata out of share continuation.                  |
 | MC-12 Backup              | The Worker builds a stateless Messages request, passes the raw system string and mapped tool definitions, and calls the same tool and completion contracts. The Anthropic client contains no cache breakpoint.                                                                  | Keep eligibility, credit behavior, and the shared claim path. Add working state and ephemeral cache breakpoints.                                                    |
 
-At the pin, [brokerage knowledge #1817](https://github.com/DoctorCRE/doctorcre-engine/issues/1817) has its own drawing at `docs/brokerage-knowledge/` on the #1817 drawing branch. Its approved contracts are prerequisites for Batch 2A's integration. This probe expects their new implementation symbols to be absent at the common starting commit.
+At the pin, [brokerage knowledge #1817](https://github.com/DoctorCRE/doctorcre-engine/issues/1817) had its own drawing on the #1817 drawing branch. Its approved contracts are prerequisites for Batch 2A's integration. This probe expects their new implementation symbols to be absent at the common starting commit.
 
 ## Source inventory
 

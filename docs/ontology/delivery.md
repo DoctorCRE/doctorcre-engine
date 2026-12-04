@@ -39,7 +39,7 @@ Land each approved ontology slice with the database slice it describes or in its
 
 Install [the private turn-pin migration](../../schema/add-doc-ontology-revisions.sql) after the ontology catalog. Prepare [the named read proposal](../../schema/propose-doc-ontology.sql) against the active release. Deploy the readers and complete the six paired cases before applying [the approval SQL](../../schema/approve-doc-ontology.sql) under the approving partner's database stamp. The approval creates `doc-reasoning-1` from the active release and the exact approved path revisions.
 
-A chat lease keeps its publication while it works. Opening an earlier citation uses the turn ID plus the saved release, member kind, key and version. Its current record or scope access decides whether it opens. [Approved metrics and reply explanations](../doc-ontology-reasoning/README.md)
+A chat lease keeps its publication while it works. Opening an earlier citation uses the turn ID plus the saved release, member kind, key and version. Its current record or scope access decides whether it opens.
 
 ## Costs and risks
 

@@ -43,8 +43,9 @@ test("each staged project inherits every standard strict flag", () => {
 test("the check keeps Knip unconditional, dependencies exact and Node 26 mandatory", () => {
   const pkg = object("package.json");
   assert.ok(typeof pkg.scripts === "object" && pkg.scripts !== null && "check" in pkg.scripts);
-  assert.ok(typeof pkg.scripts.check === "string");
-  assert.match(pkg.scripts.check, / && knip && /);
+  assert.equal(pkg.scripts.check, "npm run check:static && npm run check:unit");
+  assert.ok("check:static" in pkg.scripts && typeof pkg.scripts["check:static"] === "string");
+  assert.match(pkg.scripts["check:static"], / && knip && /);
   assert.ok(typeof pkg.engines === "object" && pkg.engines !== null && "node" in pkg.engines);
   assert.equal(pkg.engines.node, ">=26");
   for (const section of [pkg.dependencies, pkg.devDependencies]) {

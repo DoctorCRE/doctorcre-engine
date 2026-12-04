@@ -24,7 +24,7 @@ runs:
       with:
         path: ~/.cache/playwright-apt/*.deb
         key: playwright-apt-v1-${{ runner.os }}-${{ runner.arch }}-ubuntu24.04-${{ steps.version.outputs.version }}-${{ inputs.browsers }}
-    - name: Install browsers and missing OS dependencies
+    - name: Install cached OS dependencies and browsers
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
