@@ -180,7 +180,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       const counts = phases.map(([slug, name]) => `${name} ${deals.filter((deal) => deal.phase === slug).length}`);
       assert.deepEqual(
         (await headings.allTextContents()).map((name) => name.trim().replace(/\s+/g, " ")),
-        [...counts, "Parked 3"],
+        [...counts, "Parked 3", "Closed 0"],
       );
       assert.equal(await list.locator(".deal-row").count(), deals.length);
       const plain = list
@@ -238,7 +238,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       await phase.press("Enter");
       assert.equal(await plain.count(), 1);
 
-      const parkedToggle = headings.last().getByRole("button");
+      const parkedToggle = list.getByRole("button", { name: "Parked 3", exact: true });
       assert.equal(await parkedToggle.getAttribute("aria-expanded"), "false");
       await parkedToggle.press("Enter");
       const parkedRow = list.locator(".deal-row").filter({ hasText: parked.name });

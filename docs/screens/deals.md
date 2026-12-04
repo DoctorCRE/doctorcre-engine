@@ -12,6 +12,8 @@ The board has one header band with environment, update time, refresh, Recent cha
 
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 
+Closed starts collapsed at the right edge of the board, with a vertical label and count. On a phone it appears as a full-width row after Closing. List puts it after Parked. Expand Closed to see local closed deals for the selected owner, newest first. Open any card or row to review the deal, including its Plan.
+
 ### Card
 
 The phase card shows the deal name, owner indication and **Needs attention** when there is a reason. The reason is the same one the deal page explains. Step text, its date and counts of late work belong on the deal page. Pointer and keyboard moves ask for the same decision.
