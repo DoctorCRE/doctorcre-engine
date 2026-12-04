@@ -34,7 +34,8 @@ const bindings = { DATABASE_WRITER: { connectionString } };
 before(async () => {
 	await setup();
 	await db.query(`
-		set engine.job = 'intake';
+		begin;
+		set local engine.job = 'intake';
 		insert into party (id, kind, name) values ('${id(1)}', 'person', 'Example Owner');
 		insert into social_account (id, platform, owner_party_id, handle, engine_publishes_from) values
 			('${id(2)}', 'linkedin', '${id(1)}', 'example-linkedin', '-infinity'),
@@ -46,6 +47,12 @@ before(async () => {
 			('${id(12)}', '${id(3)}', 'facebook', 'text', '${publish}', 'published', '200_201', '${publish}'),
 			('${id(13)}', '${id(2)}', 'linkedin', 'text', '2026-12-01', 'published', 'urn:li:activity:101', '2026-12-01'),
 			('${id(14)}', '${id(2)}', 'linkedin', 'text', '2027-01-06T16:00:00Z', 'published', 'urn:li:activity:102', '2027-01-06T16:00:00Z');
+		insert into post_text (post_id, version, body) values ('${id(11)}', 1, 'Scheduled LinkedIn post fixture text.');
+		insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, score, threshold, word_count) values
+			('${id(11)}', 1, 'writing_lint', 'local-lint', 1, 'passed', null, null, null),
+			('${id(11)}', 1, 'compliance_firewall', 'local-firewall', 1, 'passed', null, null, null),
+			('${id(11)}', 1, 'ai_writing_detector', 'desklib/ai-text-detector-v1.01', 1, 'not_scored_short', null, 0.30, 5);
+		commit;
 	`);
 });
 after(cleanup);
