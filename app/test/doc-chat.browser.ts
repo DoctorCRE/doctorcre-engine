@@ -8325,10 +8325,9 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
       .update(kind === "loi_comparison" ? "Example workbook" : html)
       .digest("hex");
     const preview_href = `/api/engine/doc/turns/${answeredTurn.id}/skill-artifact/${sha256}`;
-    const open_href = `/api/engine/deals/${deal_id}/client-website/open`;
     const href = `/api/engine/documents/${document_id}`;
     const slug = "example-dental";
-    const password = "fixture-preview-password";
+    const portalHref = `https://client.example.test/w/${document_id}`;
     const name = "Example LOI comparison.xlsx";
     const artifact = {
       kind,
@@ -8340,11 +8339,10 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
     };
     const result =
       kind === "website_publish"
-        ? { kind, deal_id, client_portal_url: `https://example.com/${slug}`, open_href }
+        ? { kind, deal_id, client_portal_url: portalHref }
         : { kind, deal_id, document_id, href };
     let saved = false;
     let viewed = false;
-    let opened = false;
     const failedPreviews =
       kind === "website_publish"
         ? [
@@ -8353,7 +8351,6 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
             new Response(html, { headers: { "content-type": "text/plain" } }),
           ]
         : [];
-    const grantUrl = `https://example.com/${slug}/?grant=${document_id}`;
     const { page, origin } = await docChatFixture(t, async (request) => {
       switch (new URL(request.url).pathname) {
         case "/api/engine/doc/conversations":
@@ -8403,7 +8400,7 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
             kind,
             deal_id,
             sha256,
-            ...(kind === "website_publish" && { slug, password }),
+            ...(kind === "website_publish" && { slug }),
           });
           saved = true;
           return Response.json({ result });
@@ -8412,16 +8409,7 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
           return Response.json({}, { status: 404 });
       }
     });
-    await page.route(`${origin}${open_href}`, (route) => {
-      assert.equal(route.request().method(), "POST");
-      assert.equal(route.request().headers()["x-carr-csrf"], "joe-test");
-      opened = true;
-      return route.fulfill({
-        json: { url: grantUrl },
-        headers: { "x-doctorcre-client-website-origin": "https://example.com" },
-      });
-    });
-    await page.context().route(grantUrl, (route) => route.fulfill({ body: "Published example website" }));
+    await page.context().route(portalHref, (route) => route.fulfill({ body: "Published example website" }));
     let fetchedExternalImage = false;
     await page.route(`${origin}/preview-external-image`, (route) => {
       fetchedExternalImage = true;
@@ -8439,7 +8427,7 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
       assert.equal(download.suggestedFilename(), name);
     } else {
       if (kind === "website_publish") {
-        await page.getByLabel("Website password").fill(password);
+        await expect(page.getByLabel("Website password")).toHaveCount(0);
         await expect(approve).toBeDisabled();
       }
       await page.getByRole("button", { name: "Open website preview" }).click({ timeout: 5000 });
@@ -8477,13 +8465,12 @@ for (const kind of ["website_preview", "website_publish", "loi_comparison"] as c
       await expect(receipt).toHaveAttribute("href", href);
     } else {
       await approve.click();
-      const receipt = page.getByRole("button", { name: "Open published website" });
-      await expect(receipt).toBeVisible();
+      const receipt = page.getByRole("link", { name: "Open published website" });
+      await expect(receipt).toHaveAttribute("href", portalHref);
       await page.reload();
       const [popup] = await Promise.all([page.waitForEvent("popup"), receipt.click()]);
       await popup.getByText("Published example website").waitFor();
       await popup.close();
-      assert.equal(opened, true);
     }
     await expect(approve).toHaveCount(0);
   });

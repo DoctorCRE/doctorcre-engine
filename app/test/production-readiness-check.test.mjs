@@ -4,24 +4,28 @@ import test from "node:test";
 
 const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 
-test("production binds the named portal entrypoint and exact portal host", () => {
+test("production binds the portal and share hosts to their named services", () => {
   assert.equal(config.name, "doctorcre-app");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
-  assert.deepEqual(config.routes, [{ pattern: "client.doctorcre.com", custom_domain: true }]);
+  assert.deepEqual(config.routes, [
+    { pattern: "client.doctorcre.com", custom_domain: true },
+    { pattern: "share.doctorcre.com/*", zone_name: "doctorcre.com" },
+  ]);
   assert.equal(config.vars.CLIENT_PORTAL_ORIGIN, "https://client.doctorcre.com");
   assert.equal(config.vars.CLIENT_WEBSITE_ORIGIN, "https://share.doctorcre.com");
   assert.deepEqual(config.services, [
     { binding: "ENGINE", service: "doctorcre-engine" },
     { binding: "PARTNER_APP", service: "doctorcre-engine", entrypoint: "PartnerApp" },
     { binding: "CLIENT_PORTAL", service: "doctorcre-engine", entrypoint: "ClientPortal" },
+    { binding: "LEGACY_SHARE", service: "carr-share" },
   ]);
   assert.deepEqual(config.kv_namespaces, [{ binding: "ENGINE_ROUTING", id: "1b69f9569abb4f33b22356bd621349d4" }]);
   assert.equal(config.vars.APP_ENV, "production");
   assert.equal("PARTNER_SIGN_IN" in config.vars, false);
 });
 
-test("staging points only to staging Engine entrypoints", () => {
+test("staging points only to staging services", () => {
   const staging = config.env.staging;
   assert.equal(staging.name, "doctorcre-app-staging");
   assert.equal(staging.workers_dev, true);
@@ -31,6 +35,7 @@ test("staging points only to staging Engine entrypoints", () => {
     { binding: "ENGINE", service: "doctorcre-engine-staging" },
     { binding: "PARTNER_APP", service: "doctorcre-engine-staging", entrypoint: "PartnerApp" },
     { binding: "CLIENT_PORTAL", service: "doctorcre-engine-staging", entrypoint: "ClientPortal" },
+    { binding: "LEGACY_SHARE", service: "carr-share-staging" },
   ]);
   assert.deepEqual(staging.kv_namespaces.map(({ binding }) => binding), ["ENGINE_ROUTING"]);
   assert.notEqual(staging.kv_namespaces[0].id, config.kv_namespaces[0].id, "staging read switches must not flip production");

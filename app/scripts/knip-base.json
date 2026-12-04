@@ -10,7 +10,6 @@
     "js/app.js",
     "js/calendar.js",
     "js/charts-page.js",
-    "js/client-portal.js",
     "js/conversations.js",
     "js/home-boot.js",
     "js/invoice-tracker.js",
