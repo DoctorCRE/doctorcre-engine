@@ -48,7 +48,7 @@ An empty main view says so in one plain line and offers the one action that fill
 
 ## 8. Motion and hover: answer the pointer, then stay still
 
-Every clickable item changes fill or text tone on hover and shows a focus ring on keyboard focus, using the app's duration tokens (120 to 300ms). A dragged card shows where it will land. Nothing else moves, pulses or flashes unless work is in progress.
+Every clickable item changes fill or text tone on hover and shows a focus ring on keyboard focus, using the app's duration tokens (120 to 300ms). A dragged card shows where it will land. A scroll may answer the scroll: a sticky header separates from rows under it, a long reader draws a thin progress line, and a row that starts below the fold settles in as it arrives. None of these shows at rest, and reduced motion stops them. Nothing else moves, pulses or flashes unless work is in progress.
 
 **Ruling.** The owner removed a flashing status chip from Calendar on 2026-11-20. Background work shows as an Updated time.
 

@@ -27,7 +27,7 @@ export function websiteSection(data: unknown): string {
       const approved = `${prefix}/deals/${deal_id}/website/photos/${property_id}?release=${release_id}`;
       return `<li><article>
       <h2>${esc(name ?? address)}</h2>
-      ${photo_href === approved ? `<img src="${approved}" alt="${esc(name ?? address)}" loading="lazy">` : ""}
+      ${photo_href === approved ? `<figure class="portal-media"><img src="${approved}" alt="${esc(name ?? address)}" loading="lazy"></figure>` : ""}
       ${name ? `<p>${esc(address)}</p>` : ""}
       <dl>
         ${size_sf === null ? "" : `<dt>Size</dt><dd>${size_sf.toLocaleString("en-US")} sq ft</dd>`}

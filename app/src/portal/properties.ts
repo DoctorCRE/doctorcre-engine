@@ -57,7 +57,7 @@ export function propertiesSection(data: unknown) {
         <h2>${esc(title)}</h2>
         ${property.name && property.address ? `<p>${esc(property.address)}</p>` : ""}
         ${property.suite_label ? `<p>${esc(property.suite_label)}</p>` : ""}
-        ${property.has_photo ? `<img width="320" loading="lazy" alt="${esc(title)}" src="${prefix}/files/${property.release_id}?photo=1">` : ""}
+        ${property.has_photo ? `<figure class="portal-media"><img width="320" loading="lazy" alt="${esc(title)}" src="${prefix}/files/${property.release_id}?photo=1"></figure>` : ""}
         <h3>Estimated monthly space cost</h3>
         ${
           property.estimated_monthly_cost === null

@@ -11,6 +11,7 @@ import { mountAutoRefresh } from "./auto-refresh.mjs";
 import { mountNavigation } from "./navigation.js";
 import { mountLiveChannel } from "./ui-live-channel.generated.js";
 import { mountNewVersionNotice } from "./ui-new-version.generated.js";
+import { mountScrollMotion } from "./ui-scroll-motion.generated.js";
 
 function mountShellQuickAdd(root, pathname) {
   const plus = createQuickAddButton(root);
@@ -448,6 +449,7 @@ function showKnowledgeTab(name) {
 
 if (typeof document !== "undefined") {
   mountAppShell();
+  mountScrollMotion();
   const knowledgeHost = document.getElementById('knowledgeReview');
   if (knowledgeHost) {
     const boot = resolveDealroomBoot(location);
