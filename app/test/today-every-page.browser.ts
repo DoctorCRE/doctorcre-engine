@@ -37,6 +37,7 @@ const drawnPagesWithoutToday = new Set([
   "/deals",
   "/clients",
   "/leads",
+  "/marketing",
   "/vendors",
   "/updates",
   "/settings",
