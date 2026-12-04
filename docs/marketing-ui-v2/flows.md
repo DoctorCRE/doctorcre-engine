@@ -28,7 +28,7 @@ Every pure App function named below takes one object argument and returns JSON-s
   2. **Next auto-publish**: the earliest `scheduled` post with `scheduled_at` after now, as weekday, time and platform; "Nothing scheduled" when none. Activating it opens that post's review workspace (MU-8).
   3. **Your LinkedIn sync**: the self row from `syncFor` (MU-3) as "Current", "Partial", "Needs sign-in", "Page changed" or "No run yet".
   4. **Posting coverage**: "`n` of `m` accounts have a post this week", where `m` is the Mine accounts and `n` those with at least one active post this week.
-- **Source of numbers.** The self row of `teamSnapshot` (MU-4) plus `next_auto_publish_at`. The strip shows in **Mine** only.
+- **Source of numbers.** Derived from the **Mine**-filtered queue and accounts (self's own accounts plus shared company accounts — every post where `can_review` is true, and every account belonging to self or a company), while **Your LinkedIn sync** reads the self row from `syncFor` (MU-3). `teamSnapshot` (MU-4) still reports self, each other partner, and each company on separate rows. The strip shows in **Mine** only.
 
 ### MU-3 · Match each sync to its owner (App)
 
