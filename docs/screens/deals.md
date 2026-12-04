@@ -54,7 +54,7 @@ Show actionable steps with their instruction, owner, source and due date when kn
 
 ### The rest of Overview
 
-Activity and context support the decision without competing with the next work. Catch me up uses the exact deal and sourced evidence. A compact invoice summary explains whether it is triggered, sent or paid. Detailed amounts and mail evidence belong on Invoices. [Invoices](invoices.md)
+Activity and context support the decision without competing with the next work. Catch me up uses the exact deal and sourced evidence. A compact invoice summary explains whether it is triggered, sent or paid. Review a held invoice email beside the invoice summary. Confirm which installment gets the saved email date before moving the deal to Invoiced. Detailed invoice history belongs on Invoices. [Invoices](invoices.md)
 
 <a name="L254-L256"></a>
 

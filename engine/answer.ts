@@ -351,6 +351,7 @@ export type Verb =
 	| "read-deal-email-thread"
 	| "read-deal-tour"
 	| "read-deal-workflow-playbook"
+	| "read-held-invoices"
 	| "read-home-card"
 	| "read-home-drop-reasons"
 	| "read-home-inbox-v5"

@@ -65,7 +65,11 @@ import { homeDropReasons } from "./home-drop-reasons.ts";
 import { homeInbox } from "./home-inbox.ts";
 import { homeMarks } from "./home-marks.ts";
 import { homeToday } from "./home-today.ts";
-import { invoiceJobs, invoiceUndo } from "./invoice-application.ts";
+import {
+	heldInvoices,
+	invoiceJobs,
+	invoiceUndo,
+} from "./invoice-application.ts";
 import { invoiceEvidence } from "./invoice-evidence.ts";
 import { invoicePayment } from "./invoice-payment.ts";
 import { invoices } from "./invoices.ts";
@@ -238,6 +242,7 @@ partnerApi.route("/api/engine", recordVisitSaves);
 partnerApi.route("/api/engine", vendorEmailThread);
 partnerApi.route("/api/engine", playbookSnapshots);
 partnerApi.route("/api/engine", workflowPlaybook);
+partnerApi.route("/api/engine", heldInvoices);
 partnerApi.route("/api/engine", engine);
 partnerApi.route("/api/engine", dealCallContext);
 partnerApi.route("/api/engine", callCaptureReview);

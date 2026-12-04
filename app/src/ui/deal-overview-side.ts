@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { HeldInvoiceSelection, HeldInvoices } from "../../../shared/invoices.ts";
 import { mountDateInput } from "./date-input.ts";
 import { refreshWhileVisible } from "./visible-refresh.ts";
 
@@ -171,6 +172,189 @@ export function dealInvoiceHtml(invoice: unknown, dateWords: (day: string) => st
   return `${head(line)}<dl class="deal-invoice-marks">${mark("Triggered", triggered_on ? [triggered_on] : [])}${mark("Sent", sent)}${mark("Paid", paid)}</dl></section>`;
 }
 
+const heldInvoiceReview = z.object({
+  invoices: z.array(
+    z.object({
+      invoice_id: z.uuid(),
+      email_date: z.iso.date(),
+      sender: z.string(),
+    }),
+  ),
+  payments: z.array(
+    z.object({
+      payment_id: z.uuid(),
+      amount: z.string().regex(/^\d+(?:\.\d+)?$/),
+      base_version: z.number().int().nonnegative().nullable(),
+    }),
+  ),
+}) satisfies z.ZodType<{
+  invoices: Pick<HeldInvoices["invoices"][number], "invoice_id" | "email_date" | "sender">[];
+  payments: HeldInvoices["payments"];
+}>;
+
+const installmentAmount = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+export function mountHeldInvoices(
+  host: HTMLElement,
+  ports: {
+    read: (signal: AbortSignal) => Promise<unknown>;
+    apply: (
+      invoice: string,
+      selection: HeldInvoiceSelection,
+    ) => Promise<{ ok: true } | { ok: false; problem?: { error?: string }; pending?: boolean }>;
+    dateWords: (day: string) => string;
+    onApplied: () => void;
+  },
+) {
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const list = document.createElement("div");
+  const status = document.createElement("p");
+  status.setAttribute("role", "status");
+  status.hidden = true;
+  host.append(status, list);
+
+  let data: z.infer<typeof heldInvoiceReview> | undefined;
+  let review: HTMLFormElement | undefined;
+  let inFlight: AbortController | undefined;
+  let rendered = "";
+  let saving = false;
+
+  function notice(message: string) {
+    status.textContent = message;
+    status.hidden = !message;
+  }
+
+  function render() {
+    const invoices = data?.invoices ?? [];
+    const canApply = Boolean(data?.payments.length);
+    const markup = invoices.length
+      ? `<section class="deal-side-tile" aria-labelledby="held-invoice-heading">
+      <h2 id="held-invoice-heading">Held invoices</h2><ul>${invoices
+        .map(
+          (invoice) => `<li>
+        <time datetime="${esc(invoice.email_date)}">${esc(ports.dateWords(invoice.email_date))}</time>
+        <span> · ${esc(invoice.sender)}</span>
+        ${canApply ? `<button class="btn" type="button" data-review-invoice="${esc(invoice.invoice_id)}">Review invoice</button>` : ""}
+      </li>`,
+        )
+        .join("")}</ul>${canApply ? "" : "<p>No installment is available for this invoice.</p>"}</section>`
+      : "";
+    if (rendered === markup) return;
+    rendered = markup;
+    list.innerHTML = markup;
+  }
+
+  async function refresh(keepNotice = false) {
+    if (inFlight || saving || review || signal.aborted) return;
+    const request = new AbortController();
+    inFlight = request;
+    const readSignal = AbortSignal.any([signal, request.signal]);
+    try {
+      const result = heldInvoiceReview.parse(await ports.read(readSignal));
+      if (readSignal.aborted) return;
+      data = result;
+      if (!keepNotice) notice("");
+      render();
+    } catch {
+      if (readSignal.aborted) return;
+      data = undefined;
+      render();
+      if (!keepNotice) notice("Held invoices could not be read. Refresh the deal to try again.");
+    } finally {
+      if (inFlight === request) inFlight = undefined;
+    }
+  }
+
+  list.addEventListener(
+    "click",
+    (event) => {
+      const button =
+        event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-review-invoice]") : null;
+      const invoice = data?.invoices.find((item) => item.invoice_id === button?.dataset.reviewInvoice);
+      const payments = data?.payments;
+      if (!button || !invoice || !payments?.length || review || saving) return;
+
+      inFlight?.abort();
+      inFlight = undefined;
+      const form = document.createElement("form");
+      review = form;
+      const single = payments.length === 1 ? payments[0] : undefined;
+      const label = (payment: HeldInvoices["payments"][number]) => installmentAmount.format(Number(payment.amount));
+      form.innerHTML = `<p>Applying this invoice date will close this deal and move it to Invoiced.</p>
+      <p>Invoice date ${esc(ports.dateWords(invoice.email_date))}</p>
+      ${
+        single
+          ? `<p>Installment ${esc(label(single))}</p>`
+          : `<label>Installment
+        <select required><option value="">Choose an installment</option>
+        ${payments.map((payment, index) => `<option value="${esc(payment.payment_id)}">${esc(label(payment))} · Installment ${index + 1}</option>`).join("")}
+        </select></label>`
+      }
+      <button class="btn" type="submit"${single ? "" : " disabled"}>Apply invoice date</button>
+      <button class="btn btn-quiet" type="button">Cancel</button>`;
+      button.hidden = true;
+      button.after(form);
+      const select = form.querySelector("select");
+      const confirm = form.querySelector<HTMLButtonElement>('button[type="submit"]');
+      const cancel = form.querySelector<HTMLButtonElement>('button[type="button"]');
+      const close = () => {
+        form.remove();
+        review = undefined;
+        button.hidden = false;
+        button.focus();
+      };
+      select?.addEventListener("change", () => {
+        if (confirm) confirm.disabled = !select.value;
+      });
+      cancel?.addEventListener("click", close);
+      (select ?? cancel)?.focus();
+      form.addEventListener("submit", async (submit) => {
+        submit.preventDefault();
+        const payment = single ?? payments.find((item) => item.payment_id === select?.value);
+        if (saving || signal.aborted || !payment) return;
+        saving = true;
+        for (const control of [select, confirm, cancel]) if (control) control.disabled = true;
+        notice("Applying invoice date…");
+        let applied = false;
+        try {
+          const { payment_id, base_version } = payment;
+          const result = await ports.apply(invoice.invoice_id, { payment_id, base_version });
+          if (signal.aborted) return;
+          applied = result.ok;
+          const changed = !result.ok && result.problem?.error === "version_conflict";
+          if (changed) {
+            data = undefined;
+            render();
+          }
+          notice(
+            result.ok
+              ? "Invoice date applied."
+              : changed
+                ? "The installment changed. Review it again before applying the invoice date."
+                : result.pending
+                  ? "The save result could not be confirmed. Check the current invoice before trying again."
+                  : "The invoice date could not be applied. Review the invoice and try again.",
+          );
+        } catch {
+          if (!signal.aborted)
+            notice("The save result could not be confirmed. Check the current invoice before trying again.");
+        } finally {
+          saving = false;
+          if (!signal.aborted) {
+            close();
+            void refresh(true);
+          }
+        }
+        if (applied) ports.onApplied();
+      });
+    },
+    { signal },
+  );
+
+  return { refresh, dispose: () => lifetime.abort() };
+}
+
 const stopKind = z.enum(["status", "last_offer", "late_work", "look_closely"]);
 export const tourStopLabels: Record<z.infer<typeof stopKind>, string> = {
   status: "Current status",
@@ -269,7 +453,7 @@ export function mountDealCatchUp(
     if (statusLine.textContent !== message) statusLine.textContent = message;
     const html = dealTourHtml(tour, status, live);
     if (html === rendered) return;
-    const active = document.activeElement;
+    const active = host.ownerDocument.activeElement;
     const focused = content.contains(active);
     const href = active?.getAttribute("href");
     rendered = html;

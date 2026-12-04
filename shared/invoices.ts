@@ -45,3 +45,27 @@ export type InvoiceApplicationReceipt = {
 	status: string;
 	application_id: string | null;
 };
+
+export type HeldInvoices = {
+	invoices: {
+		invoice_id: string;
+		evidence_ref: string;
+		sender: string;
+		deal_name: string;
+		client_name: string | null;
+		property_address: string | null;
+		occurred_at: string;
+		email_date: string;
+		status: "captured";
+	}[];
+	payments: {
+		payment_id: string;
+		amount: string;
+		base_version: number | null;
+	}[];
+};
+
+export type HeldInvoiceSelection = Pick<
+	HeldInvoices["payments"][number],
+	"payment_id" | "base_version"
+>;
