@@ -379,7 +379,11 @@ test("the planning-time migration keeps old times unknown and can run twice", as
 	const legacy = copyTest();
 	await legacy.setup();
 	t.after(legacy.cleanup);
-	await legacy.db.query("drop table tour_stop, tour_plan");
+	await legacy.db.query(`
+		drop view portal_tours;
+		alter table portal_tour_revision drop constraint portal_tour_revision_tour_plan_id_fkey;
+		drop table tour_stop, tour_plan;
+	`);
 	await legacy.db.query(await readSchema("add-tour-plans.sql"));
 	await legacy.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');

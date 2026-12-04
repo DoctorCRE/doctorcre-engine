@@ -32,15 +32,15 @@ The diagrams were rendered with `@mermaid-js/mermaid-cli@11.4.2` using ELK, SVG 
 
 ## Gate 1 Proof
 
-| Field                      | State                                                                                                       |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------- |
-| Drawing branch             | `2084-client-portal-drawing`                                                                                |
-| `approved_drawing_sha`     | Pending owner approval of the committed drawing.                                                            |
-| `human_approval_ref`       | Pending. Product direction and the eight defaults were approved 2026-12-03 (see [decisions](decisions.md)). |
-| `projection_passed`        | Yes. 47 of 47 pinned source probes passed.                                                                  |
-| `negative_controls_3_of_3` | Yes. Inverted expectation, missing fence and dropped row each produced the expected failure and exit 1.     |
-| `keep_or_drop_approved`    | Pending.                                                                                                    |
-| Execution runner           | Pending the owner's choice.                                                                                 |
+| Field                      | State                                                                                                   |
+| -------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Drawing branch             | `2084-client-portal-drawing`                                                                            |
+| `approved_drawing_sha`     | `75be8e3c652680844cfccee430d43963db36dbf4`                                                              |
+| `human_approval_ref`       | Approved by owner 2026-12-03                                                                            |
+| `projection_passed`        | Yes. 47 of 47 pinned source probes passed.                                                              |
+| `negative_controls_3_of_3` | Yes. Inverted expectation, missing fence and dropped row each produced the expected failure and exit 1. |
+| `keep_or_drop_approved`    | Yes                                                                                                     |
+| Execution runner           | Option B — Coordinator parallel lanes                                                                   |
 
 ```text
 PASS beee0fdb5483b2fec52ddc4cdeb60ab0e474bdec: 47/47 source probes

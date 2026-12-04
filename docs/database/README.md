@@ -54,6 +54,8 @@ flowchart LR
   a-people ---|1| a-social-accounts
   a-website["Client websites"]
   a-people ---|1| a-website
+  a-client-portal["Client portal"]
+  a-people ---|10| a-client-portal
   a-users-jobs["Users and jobs"]
   a-people ---|22| a-users-jobs
   a-changes-preferences["Changes and preferences"]
@@ -76,6 +78,7 @@ flowchart LR
   click a-doc href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-doc.md"
   click a-social-accounts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-social-accounts.md"
   click a-website href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-website.md"
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
 ```
@@ -223,6 +226,8 @@ flowchart LR
   a-deals ---|1| a-tours
   a-website["Client websites"]
   a-deals ---|1| a-website
+  a-client-portal["Client portal"]
+  a-deals ---|8| a-client-portal
   a-users-jobs["Users and jobs"]
   a-deals ---|37| a-users-jobs
   a-changes-preferences["Changes and preferences"]
@@ -243,6 +248,7 @@ flowchart LR
   click a-invoices href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-invoices.md"
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
   click a-website href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-website.md"
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
   click a-changes-preferences href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-changes-preferences.md"
 ```
@@ -344,6 +350,10 @@ flowchart LR
   a-property ---|1| a-marketing-review
   a-tours["Tours"]
   a-property ---|1| a-tours
+  a-website["Client websites"]
+  a-property ---|1| a-website
+  a-client-portal["Client portal"]
+  a-property ---|1| a-client-portal
   a-users-jobs["Users and jobs"]
   a-property ---|18| a-users-jobs
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
@@ -354,6 +364,8 @@ flowchart LR
   click a-marketing-posts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-posts.md"
   click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
+  click a-website href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-website.md"
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -449,12 +461,15 @@ flowchart LR
   a-documents ---|3| a-activity
   a-marketing-posts["Marketing posts"]
   a-documents ---|1| a-marketing-posts
+  a-client-portal["Client portal"]
+  a-documents ---|1| a-client-portal
   a-users-jobs["Users and jobs"]
   a-documents ---|16| a-users-jobs
   click a-documents href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-documents.md"
   click a-email href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-email.md"
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-marketing-posts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-posts.md"
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -522,11 +537,14 @@ flowchart LR
   a-activity ---|12| a-home-calendar
   a-tours["Tours"]
   a-activity ---|2| a-tours
+  a-client-portal["Client portal"]
+  a-activity ---|2| a-client-portal
   a-users-jobs["Users and jobs"]
   a-activity ---|15| a-users-jobs
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -684,9 +702,12 @@ config:
 ---
 flowchart LR
   a-tours["Tours"]
+  a-client-portal["Client portal"]
+  a-tours ---|1| a-client-portal
   a-users-jobs["Users and jobs"]
   a-tours ---|6| a-users-jobs
   click a-tours href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-tours.md"
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -701,9 +722,29 @@ config:
 ---
 flowchart LR
   a-website["Client websites"]
+  a-client-portal["Client portal"]
+  a-website ---|3| a-client-portal
   a-users-jobs["Users and jobs"]
   a-website ---|4| a-users-jobs
   click a-website href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-website.md"
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
+  click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
+```
+
+### Client portal
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  a-client-portal["Client portal"]
+  a-users-jobs["Users and jobs"]
+  a-client-portal ---|6| a-users-jobs
+  click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 

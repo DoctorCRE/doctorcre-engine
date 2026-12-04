@@ -121,13 +121,18 @@ export async function loadNextSection(url: string) {
 	});
 	await db.connect();
 	try {
-		const [schema, attribution, ontology] = await Promise.all([
+		const [schema, attribution, ontology, website, portal] = await Promise.all([
 			readFile(new URL("../schema/next.sql", import.meta.url), "utf8"),
 			readFile(
 				new URL("../schema/copy-attribution.sql", import.meta.url),
 				"utf8",
 			),
 			readFile(new URL("../schema/add-ontology.sql", import.meta.url), "utf8"),
+			readFile(
+				new URL("../schema/add-client-website-contents.sql", import.meta.url),
+				"utf8",
+			),
+			readFile(new URL("../schema/client-portal.sql", import.meta.url), "utf8"),
 		]);
 		// Auth migrations in separate databases share this role.
 		await db.query(`alter default privileges revoke execute on functions from public;
@@ -137,6 +142,8 @@ export async function loadNextSection(url: string) {
 			exception when duplicate_object or unique_violation then null;
 			end $$`);
 		await db.query(ontology);
+		await db.query(website);
+		await db.query(portal);
 	} finally {
 		await db.end();
 	}
