@@ -81,9 +81,9 @@ function mail(
 async function store(message: ReturnType<typeof mail>, caller = capture) {
 	const [status, email] = await save(caller, "activities", message);
 	assert.equal(status, 201);
-	const { activity_id, about, replayed } = email;
+	const { activity_id, about, replayed, link } = email;
 	assert.ok(typeof activity_id === "string");
-	return { activity_id, about, replayed };
+	return { activity_id, about, replayed, link };
 }
 
 async function propose(activity_id: string, deal_id = deal) {
@@ -124,9 +124,14 @@ async function mailboxCards(caller: { user: string }, ...ids: string[]) {
 
 test("a single-deal thread files once across retries and mailboxes, leaving its reply", async () => {
 	const message = mail("reply", "Outlook-reply");
+	await store(mail("earlier", "Outlook-reply", [{ deal_id: deal }], true));
 	const first = await store(message);
 	const filing = await propose(first.activity_id);
-	assert.equal((await cards(filing)).length, 1);
+	assert.deepEqual(first.link, {
+		outcome: "linked",
+		rule: "conversation",
+		deal_id: deal,
+	});
 	const [draftStatus, draft] = await save(capture, "reply-drafts", {
 		idempotency_key: randomUUID(),
 		activity_id: first.activity_id,
@@ -136,7 +141,6 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 	});
 	assert.equal(draftStatus, 201);
 	assert.ok(typeof draft.draft_id === "string");
-	await store(mail("earlier", "Outlook-reply", [{ deal_id: deal }], true));
 	await store(
 		mail("earlier-other", "Outlook-other", [{ deal_id: otherDeal }], true),
 	);
@@ -154,7 +158,7 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 	]);
 	for (const copy of copies) {
 		assert.equal(copy.activity_id, first.activity_id);
-		assert.deepEqual(copy.about, [{ party_id: contact }, { deal_id: deal }]);
+		assert.deepEqual(copy.about, [{ deal_id: deal }, { party_id: contact }]);
 	}
 	assert.equal((await store(retry)).replayed, true);
 	assert.deepEqual(
@@ -179,8 +183,15 @@ test("a single-deal thread files once across retries and mailboxes, leaving its 
 	assert.deepEqual(rows, [{ status: "pending" }]);
 });
 
-test("capture can file an unknown sender through the exact conversation ID alone", async () => {
-	await store(mail("exact-parent", "Outlook-Exact", [{ deal_id: deal }], true));
+test("conversation filing needs the exact conversation ID and covers every outside address", async () => {
+	const parent = mail(
+		"exact-parent",
+		"Outlook-Exact",
+		[{ deal_id: deal }],
+		true,
+	);
+	parent.email.sender = "unknown@example.test";
+	await store(parent);
 	const message = mail("exact-child", "Outlook-Exact");
 	message.email.sender = "unknown@example.test";
 	const filed = await store(message);
@@ -189,6 +200,13 @@ test("capture can file an unknown sender through the exact conversation ID alone
 	assert.deepEqual(await cards(redundant), []);
 	const different = mail("different", "Outlook-exact");
 	assert.deepEqual((await store(different)).about, [{ party_id: contact }]);
+	const expanded = await store(mail("expanded", "Outlook-Exact"));
+	assert.deepEqual(expanded.link, {
+		outcome: "review",
+		reason: "participants_expanded",
+	});
+	assert.deepEqual(expanded.about, [{ party_id: contact }]);
+	assert.equal((await cards(await propose(expanded.activity_id))).length, 1);
 });
 
 test("one current vendor contact files there while two vendor matches leave the filing question", async () => {
@@ -229,11 +247,21 @@ test("another mailbox copy keeps the vendor filed before the sender moved", asyn
 	const second = await store(copy, secondMailbox);
 	assert.equal(second.activity_id, first.activity_id);
 	assert.deepEqual(second.about, about);
-	await store(
-		mail("vendor-move-deal", "Outlook-vendor-move", [{ deal_id: deal }], true),
+	const parent = mail(
+		"vendor-move-deal",
+		"Outlook-vendor-move",
+		[{ deal_id: deal }],
+		true,
 	);
+	parent.email.sender = message.email.sender;
+	await store(parent);
 	const filed = await store({ ...message, idempotency_key: randomUUID() });
-	assert.deepEqual(filed.about, [...about, { deal_id: deal }]);
+	assert.deepEqual(filed.link, {
+		outcome: "linked",
+		rule: "conversation",
+		deal_id: deal,
+	});
+	assert.deepEqual(filed.about, about);
 });
 
 test("a newer stored conflicting deal leaves a backfill unfiled", async () => {
@@ -325,10 +353,15 @@ test("a partner's unlink prevents filing again and hides the same filing questio
 	await db.query(`begin; select set_config('engine.user_id', '${partnerA}', true);
 		delete from activity_about where activity_id = '${saved.activity_id}' and deal_id = '${deal}';
 		commit;`);
-	const again = await store(
-		{ ...message, idempotency_key: randomUUID() },
-		secondMailbox,
-	);
+	const again = await store({
+		...message,
+		idempotency_key: randomUUID(),
+		about: [],
+	});
+	assert.deepEqual(again.link, {
+		outcome: "review",
+		reason: "remembered_decision",
+	});
 	assert.deepEqual(again.about, [{ party_id: contact }]);
 	const [status, legacy] = await save(
 		capture,
@@ -340,6 +373,57 @@ test("a partner's unlink prevents filing again and hides the same filing questio
 	assert.partialDeepStrictEqual(await cards(filing, otherFiling), [
 		{ proposal_id: otherFiling, suggestions: [{ id: otherFiling }] },
 	]);
+});
+
+test("compound filing compares ended and parked deals with the same party and corroborator", async () => {
+	const property = randomUUID();
+	const open = randomUUID();
+	const closed = randomUUID();
+	await db
+		.query(`begin; set local engine.job = 'old_system';
+		select set_config('engine.user_id', '${partnerA}', true);
+		insert into property (id, address) values ('${property}', '100 Example Way');
+		insert into deal (id, name, owner_user_id, parking_reason) values
+			('${open}', 'Example compound open', '${partnerA}', 'client_paused'),
+			('${closed}', 'Example compound closed', '${partnerA}', null);
+		insert into deal_party (deal_id, party_id, role) values
+			('${open}', '${contact}', 'vendor'), ('${closed}', '${contact}', 'vendor');
+		insert into deal_property (deal_id, property_id) values
+			('${open}', '${property}'), ('${closed}', '${property}');
+		insert into phase (slug, label) values ('closed', 'Closed') on conflict do nothing;
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${closed}', '2026-11-01', 'closed');
+		insert into outside_id (source, value, deal_id) values ('test', 'EX-75', '${closed}');
+		commit;`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const captureSubject = (name: string, subject: string) => {
+		const message = mail(name, `Outlook-${name}`);
+		return store({ ...message, email: { ...message.email, subject } });
+	};
+	const ambiguous = await captureSubject(
+		"compound-ambiguous",
+		"Re: 100  EXAMPLE way",
+	);
+	assert.deepEqual(ambiguous.link, {
+		outcome: "review",
+		reason: "several_deals",
+	});
+	assert.deepEqual(ambiguous.about, [{ party_id: contact }]);
+	assert.equal(
+		(await cards(await propose(ambiguous.activity_id, closed))).length,
+		1,
+	);
+	const unique = await captureSubject("compound-unique", "Re: (EX-75)");
+	assert.deepEqual(unique.link, {
+		outcome: "linked",
+		rule: "compound",
+		deal_id: closed,
+	});
+	const unmatched = await captureSubject("compound-unmatched", "Re: EX-750");
+	assert.deepEqual(unmatched.link, { outcome: "review", reason: "no_match" });
 });
 
 test("dismissing filing prevents an inherited link on a fresh delivery", async () => {
@@ -359,10 +443,11 @@ test("dismissing filing prevents an inherited link on a fresh delivery", async (
 	await store(
 		mail("dismissed-parent", "Outlook-dismissed", [{ deal_id: deal }], true),
 	);
-	const again = await store(
-		{ ...message, idempotency_key: randomUUID() },
-		secondMailbox,
-	);
+	const again = await store({ ...message, idempotency_key: randomUUID() });
+	assert.deepEqual(again.link, {
+		outcome: "review",
+		reason: "remembered_decision",
+	});
 	assert.deepEqual(again.about, [{ party_id: contact }]);
 	const [status, routed] = await save(
 		capture,
@@ -374,7 +459,7 @@ test("dismissing filing prevents an inherited link on a fresh delivery", async (
 	assert.deepEqual(await cards(filing), []);
 });
 
-test("judgment files verified facts once across mailboxes and leaves the reply", async () => {
+test("judgment proposes the deal and files verified vendor facts once across mailboxes", async () => {
 	const thread = "Judged";
 	await store(mail("judged-first", thread, [{ deal_id: deal }]));
 	await store(mail("judged-second", thread, [{ deal_id: otherDeal }]));
@@ -382,7 +467,6 @@ test("judgment files verified facts once across mailboxes and leaves the reply",
 	message.email.sender = "vendor-contact@example.test";
 	const activity = await captureForJudgment(message);
 	assert.equal(await captureForJudgment(message, secondMailbox), activity);
-	const filing = await propose(activity);
 	const [, draft] = await save(capture, "reply-drafts", {
 		idempotency_key: randomUUID(),
 		activity_id: activity,
@@ -409,13 +493,6 @@ test("judgment files verified facts once across mailboxes and leaves the reply",
 	);
 	assert.deepEqual(rows, [
 		{
-			summary: "Floor plan requested",
-			changed_by_job: "mail_capture",
-			changed_for_user_id: partnerA,
-			deal_id: deal,
-			party_id: null,
-		},
-		{
 			summary: "Vendor needs the floor plan",
 			changed_by_job: "mail_capture",
 			changed_for_user_id: partnerA,
@@ -427,16 +504,34 @@ test("judgment files verified facts once across mailboxes and leaves the reply",
 		(
 			await db.query(
 				`select from save_receipt where verb = 'file-email-facts'
-		and answer->>'source_activity_id' = $1 and jsonb_array_length(answer->'facts') = 2`,
+		and answer->>'source_activity_id' = $1 and jsonb_array_length(answer->'facts') = 1`,
 				[activity],
 			)
 		).rowCount,
 		1,
 	);
-	const [reply, extra] = await cards(filing, draft.draft_id);
-	assert.equal(extra, undefined);
-	assert.equal(reply?.reply_draft_id, draft.draft_id);
-	assert.equal(reply?.suggestions, undefined);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select kind, deal_id, status from proposal where activity_id = $1",
+				[activity],
+			)
+		).rows,
+		[{ kind: "file_to_deal", deal_id: deal, status: "pending" }],
+	);
+	assert.equal(
+		(
+			await db.query(
+				"select from activity_about where activity_id = $1 and deal_id is not null",
+				[activity],
+			)
+		).rowCount,
+		0,
+	);
+	assert.equal(
+		(await cards(draft.draft_id))[0]?.reply_draft_id,
+		draft.draft_id,
+	);
 });
 
 for (const reason of ["unlink", "dismissal", "conflict", "unverified"]) {

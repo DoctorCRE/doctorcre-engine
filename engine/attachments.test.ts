@@ -39,7 +39,12 @@ const bucket = {
 	},
 	async get(key: string) {
 		const file = files.get(key);
-		return file ? { body: new Blob([file.data]).stream() } : null;
+		return file
+			? {
+					body: new Blob([file.data]).stream(),
+					httpMetadata: file.httpMetadata,
+				}
+			: null;
 	},
 	async put(
 		key: string,
@@ -157,6 +162,135 @@ async function assertRefusal(response: Response, error: string, status = 409) {
 	assert.deepEqual([response.status, answer.error], [status, error]);
 	return answer;
 }
+
+test("mail attachments wait for one accepted deal and then file once in their mailbox", async () => {
+	const activity = randomUUID();
+	const message_id = "waiting-attachment@example.test";
+	const data = new TextEncoder().encode("%PDF-1.7\nMailbox attachment");
+	const sha256 = createHash("sha256").update(data).digest("hex");
+	const key = `sha256/${sha256}`;
+	const args = {
+		message_id,
+		sha256,
+		bytes: data.length,
+		attachment_key: "example-attachment",
+		idempotency_key: randomUUID(),
+		kind: "other",
+		name: "Example.pdf",
+	};
+	const post = (body: Partial<typeof args> = {}, for_user = "alex") =>
+		request(
+			{ ...caller, for_user },
+			"attachments",
+			{
+				method: "POST",
+				body: JSON.stringify({ ...args, ...body }),
+			},
+			bindings,
+		);
+	const saved = async () =>
+		(
+			await db.query(
+				`select
+			(select count(*)::int from document where sha256 = $1) as documents,
+			(select count(*)::int from email_document where email_activity_id = $2) as links,
+			(select count(*)::int from save_receipt where idempotency_key = $3) as receipts`,
+				[sha256, activity, args.idempotency_key],
+			)
+		).rows;
+	await db.query("begin");
+	await db.query("set local engine.job = 'old_system'");
+	await db.query(
+		"insert into activity (id, kind, happened_at) values ($1, 'email', now())",
+		[activity],
+	);
+	await db.query(
+		"insert into email (activity_id, message_id, sender, subject, body) values ($1, $2, 'sender@example.test', 'Example', 'Example body')",
+		[activity, message_id],
+	);
+	await db.query(
+		"insert into activity_about (activity_id, party_id) values ($1, $2)",
+		[activity, id(6)],
+	);
+	await db.query(
+		"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+		[activity, id(1)],
+	);
+	await db.query("commit");
+	await assertRefusal(await post({}, "casey"), "email_not_stored");
+	const waiting = await post();
+	assert.deepEqual(
+		[waiting.status, await json(waiting)],
+		[202, { status: "waiting_for_link" }],
+	);
+	assert.deepEqual(await saved(), [{ documents: 0, links: 0, receipts: 0 }]);
+	await db.query("begin");
+	await db.query("select set_config('engine.user_id', $1, true)", [id(1)]);
+	await db.query(
+		"insert into activity_about (activity_id, deal_id) values ($1, $2), ($1, $3)",
+		[activity, id(2), id(3)],
+	);
+	await db.query("commit");
+	const ambiguous = await post();
+	assert.deepEqual(
+		[ambiguous.status, await json(ambiguous)],
+		[202, { status: "waiting_for_link" }],
+	);
+	await db.query("begin");
+	await db.query("select set_config('engine.user_id', $1, true)", [id(1)]);
+	await db.query(
+		"delete from activity_about where activity_id = $1 and deal_id = $2",
+		[activity, id(3)],
+	);
+	await db.query("commit");
+	await assertRefusal(await post(), "file_not_uploaded");
+	try {
+		const pdfType = { contentType: "application/pdf" };
+		const altered = data.slice();
+		altered[altered.length - 1] = 65;
+		for (const object of [
+			{ data: altered, httpMetadata: pdfType },
+			{ data: data.slice(0, -1), httpMetadata: pdfType },
+			{ data, httpMetadata: { contentType: "text/plain" } },
+		]) {
+			files.set(key, object);
+			await assertRefusal(await post(), "object_mismatch", 422);
+			assert.deepEqual(await saved(), [
+				{ documents: 0, links: 0, receipts: 0 },
+			]);
+		}
+		files.delete(key);
+		assert.equal((await upload({ data, hash: sha256 })).status, 201);
+		const filed = await post();
+		const result = await json(filed);
+		assert.equal(filed.status, 201);
+		assert.equal(typeof result.document_id, "string");
+		assert.deepEqual(result, {
+			status: "filed",
+			deal_id: id(2),
+			document_id: result.document_id,
+			existing: false,
+		});
+		const replay = await post();
+		assert.deepEqual([replay.status, await json(replay)], [201, result]);
+		await assertRefusal(await post({}, "casey"), "email_not_stored");
+		await db.query("begin");
+		await db.query("set local engine.job = 'old_system'");
+		await db.query(
+			"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+			[activity, id(6)],
+		);
+		await db.query("commit");
+		const reuse = await post({ idempotency_key: randomUUID() }, "casey");
+		assert.deepEqual(
+			[reuse.status, await json(reuse)],
+			[201, { ...result, existing: true }],
+		);
+		assert.deepEqual(await saved(), [{ documents: 1, links: 1, receipts: 1 }]);
+	} finally {
+		files.delete(key);
+	}
+});
 
 test("a signed-in partner files an upload and sees both versions on the deal", async (t) => {
 	const sha256 = await uploadDealFile(t, "Original lease");

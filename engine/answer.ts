@@ -25,6 +25,8 @@ const HINTS = {
 	invalid_workbook: "Ask Doc to create a complete Excel workbook.",
 	email_not_stored: "Store the email before attaching its file.",
 	file_not_uploaded: "Upload the file before attaching it.",
+	link_conflict: "Use the deal binding a partner reviewed.",
+	object_mismatch: "Upload the matching file before attaching it.",
 	already_filed: "Open the existing filing for this file.",
 	predecessor_not_found: "Choose a document on this deal to replace.",
 	predecessor_kind_differs: "Choose a document of the same kind to replace.",

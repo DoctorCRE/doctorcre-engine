@@ -2202,7 +2202,16 @@ async function exerciseDocLink(
 									[mail],
 								)
 							).rows,
-							[{ summary: quote }],
+							[],
+						);
+						assert.deepEqual(
+							(
+								await db.query(
+									"select kind, deal_id, status from next.proposal where activity_id = $1",
+									[mail],
+								)
+							).rows,
+							[{ kind: "file_to_deal", deal_id: deal.id, status: "pending" }],
 						);
 					},
 				);

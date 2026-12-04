@@ -1,16 +1,23 @@
+import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import pg from "pg";
 import type {
 	DocumentTextRequest,
 	FiledDocumentReceipt,
 } from "../shared/documents.ts";
 import { checkFields, Refusal, refuse } from "./answer.ts";
+import {
+	acceptedAttachmentDeal,
+	objectDiscrepancy,
+} from "./attachment-filing.ts";
+import { failureKind, sqlState } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER, stampNextSave } from "./next-save.ts";
-import { storeFile } from "./post-media.ts";
+import { ACTING_USER, saveNextChange, stampNextSave } from "./next-save.ts";
+import { judgeFile, storeFile } from "./post-media.ts";
 import { asText } from "./reader.ts";
 import {
 	fit,
@@ -20,10 +27,14 @@ import {
 	optional,
 } from "./request-shape.ts";
 import { SaveRefusal } from "./save.ts";
+import { isArguments } from "./save-door.ts";
 import { searchableLead } from "./search/records.ts";
 
 type Bucket = Parameters<typeof storeFile>[0] & {
-	get(key: string): Promise<{ body: ReadableStream<Uint8Array> } | null>;
+	get(key: string): Promise<{
+		body: ReadableStream<Uint8Array>;
+		httpMetadata?: { contentType?: string };
+	} | null>;
 };
 export type AttachmentEnv = NextSaveEnv & {
 	Bindings: { DEAL_DOCUMENTS?: Bucket; POST_MEDIA?: Bucket };
@@ -37,6 +48,16 @@ const ATTACHMENT = {
 	message_id: optional(isText),
 	deal_id: isUuid,
 	kind: isText,
+};
+const MAIL_ATTACHMENT = {
+	idempotency_key: ATTACHMENT.idempotency_key,
+	sha256: ATTACHMENT.sha256,
+	name: ATTACHMENT.name,
+	kind: ATTACHMENT.kind,
+	message_id: isStoredText,
+	attachment_key: isStoredText,
+	bytes: (value: unknown): value is number =>
+		typeof value === "number" && Number.isSafeInteger(value) && value > 0,
 };
 const FILE_DOCUMENT = {
 	idempotency_key: isUuid,
@@ -106,6 +127,7 @@ const filingFields = [
 ] as const;
 
 type StoredFile = { sha256: string; name: string };
+type FileMetadata = { bytes: number; content_type: string };
 type DealVersion = {
 	deal_id: string;
 	kind: string;
@@ -117,19 +139,17 @@ async function insertStoredFile(
 	tx: Transaction<DB>,
 	bucket: Bucket,
 	fields: StoredFile & (DealVersion | { deal_id?: never }),
+	verified?: FileMetadata,
 ) {
 	const key = `sha256/${fields.sha256}`;
-	const file = await bucket.head(key);
-	if (!file?.httpMetadata?.contentType)
-		throw new SaveRefusal(new Refusal(409, "file_not_uploaded"));
+	const file = verified ?? (await uploadedMetadata(bucket, key));
 	const document = await tx
 		.insertInto("document")
 		.values({
 			...fields,
 			r2_bucket: "deal_documents",
 			r2_key: key,
-			content_type: file.httpMetadata.contentType,
-			bytes: file.size,
+			...file,
 			changed_at: sql<string>`now()`,
 		})
 		.onConflict((conflict) =>
@@ -140,6 +160,16 @@ async function insertStoredFile(
 	if (!document)
 		throw new SaveRefusal(new Refusal(409, "predecessor_replaced"));
 	return document;
+}
+
+async function uploadedMetadata(
+	bucket: Bucket,
+	key: string,
+): Promise<FileMetadata> {
+	const file = await bucket.head(key);
+	if (!file?.httpMetadata?.contentType)
+		throw new SaveRefusal(new Refusal(409, "file_not_uploaded"));
+	return { content_type: file.httpMetadata.contentType, bytes: file.size };
 }
 
 async function replacementVersion(
@@ -367,8 +397,27 @@ attachmentFiles.get("/documents/:id", async (c) => {
 	});
 });
 
-export const attachments = new Hono<AttachmentEnv>().post("/attachments", (c) =>
-	answerNextSave(
+async function tieAttachment(
+	tx: Transaction<DB>,
+	bucket: Bucket,
+	fields: StoredFile & DealVersion,
+	activityId: string | undefined,
+	verified?: FileMetadata,
+) {
+	const filed = await lockedDealFiles(tx, fields.deal_id, fields.sha256);
+	const prior = await filed.select("id as document_id").executeTakeFirst();
+	const { document_id } =
+		prior ?? (await insertStoredFile(tx, bucket, fields, verified));
+	if (activityId)
+		await sql`insert into email_document (email_activity_id, document_id)
+			values (${activityId}, ${document_id}) on conflict do nothing`.execute(
+			tx,
+		);
+	return { document_id, existing: prior !== undefined };
+}
+
+function tieNamedDeal(c: Context<AttachmentEnv>) {
+	return answerNextSave(
 		c,
 		"attachment",
 		(body) =>
@@ -379,11 +428,8 @@ export const attachments = new Hono<AttachmentEnv>().post("/attachments", (c) =>
 				"deal_id",
 				"kind",
 			]),
-		async (tx, request) => {
-			const { sha256, name, deal_id, kind, message_id } = request;
-			const bucket = c.env.DEAL_DOCUMENTS;
-			if (!bucket)
-				throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+		async (tx, { sha256, name, deal_id, kind, message_id }) => {
+			const bucket = requireDealDocumentBucket(c);
 			const email = message_id
 				? await tx
 						.selectFrom("email")
@@ -393,20 +439,148 @@ export const attachments = new Hono<AttachmentEnv>().post("/attachments", (c) =>
 				: undefined;
 			if (message_id && !email)
 				throw new SaveRefusal(new Refusal(409, "email_not_stored"));
-			const filed = await lockedDealFiles(tx, deal_id, sha256);
-			const prior = await filed.select("id as document_id").executeTakeFirst();
-			const { document_id } =
-				prior ??
-				(await insertStoredFile(tx, bucket, { name, sha256, deal_id, kind }));
-			if (email)
-				await sql`insert into email_document (email_activity_id, document_id)
-					values (${email.activity_id}, ${document_id}) on conflict do nothing`.execute(
-					tx,
-				);
-			return { document_id, existing: prior !== undefined };
+			return tieAttachment(
+				tx,
+				bucket,
+				{ sha256, name, deal_id, kind },
+				email?.activity_id,
+			);
 		},
 		201,
-	),
+	);
+}
+
+async function mailAttachmentSource(tx: Transaction<DB>, messageId: string) {
+	const {
+		rows: [source],
+	} = await sql<{ activity_id: string; deal_ids: string[] }>`
+		select e.activity_id, array(select deal_id from activity_about a
+			where a.activity_id = e.activity_id and a.deal_id is not null) as deal_ids
+		from email e join email_mailbox m using (activity_id)
+		where e.message_id = ${messageId} and m.user_id = ${ACTING_USER}
+	`.execute(tx);
+	if (!source) throw new SaveRefusal(new Refusal(409, "email_not_stored"));
+	return {
+		activity_id: source.activity_id,
+		deal_id: acceptedAttachmentDeal(source.deal_ids),
+	};
+}
+
+async function verifyMailObject(
+	bucket: Bucket,
+	sha256: string,
+	bytes: number,
+): Promise<FileMetadata> {
+	const file = await bucket.get(`sha256/${sha256}`);
+	if (!file) throw new SaveRefusal(new Refusal(409, "file_not_uploaded"));
+	const content_type = file.httpMetadata?.contentType ?? "";
+	const mismatch = new SaveRefusal(new Refusal(422, "object_mismatch"));
+	const reader = file.body.getReader();
+	const hash = createHash("sha256");
+	// Match the upload's type detection over the first MiB.
+	const head = Buffer.alloc(Math.min(bytes, 1 << 20));
+	let length = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (length + value.byteLength > bytes) {
+				await reader.cancel();
+				throw mismatch;
+			}
+			if (length < head.length)
+				head.set(value.subarray(0, head.length - length), length);
+			length += value.byteLength;
+			hash.update(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const judged = judgeFile(head.subarray(0, Math.min(head.length, length)));
+	if (
+		"refused" in judged ||
+		objectDiscrepancy(
+			{ sha256, bytes, content_type: judged.type },
+			{ sha256: hash.digest("hex"), bytes: length, content_type },
+		)
+	)
+		throw mismatch;
+	return { bytes, content_type };
+}
+
+const WAITING = { status: "waiting_for_link" } as const;
+
+export const attachments = new Hono<AttachmentEnv>().post(
+	"/attachments",
+	async (c) => {
+		const body: unknown = await c.req.json().catch(() => undefined);
+		if (!isArguments(body)) return refuse(c, new Refusal(400, "invalid_json"));
+		if ("deal_id" in body) return tieNamedDeal(c);
+
+		const request = fit(body, MAIL_ATTACHMENT, [
+			"idempotency_key",
+			"sha256",
+			"name",
+			"kind",
+			"message_id",
+			"attachment_key",
+			"bytes",
+		]);
+		if (request instanceof Refusal) return refuse(c, request);
+		const stamp = c.get("stamp");
+		if (stamp.job !== "mail_capture")
+			return refuse(c, new Refusal(403, "unknown_job"));
+		if (stamp.for_user === undefined)
+			return refuse(c, new Refusal(422, "actor_not_provisioned"));
+		const { message_id, sha256, bytes, name, kind } = request;
+		try {
+			const source = await asCaller(c, (tx) =>
+				mailAttachmentSource(tx, message_id),
+			);
+			if (!source.deal_id) return c.json(WAITING, 202);
+
+			const bucket = requireDealDocumentBucket(c);
+			const metadata = await verifyMailObject(bucket, sha256, bytes);
+			const filed = await asCaller(c, async (tx) => {
+				const { activity_id, deal_id } = await mailAttachmentSource(
+					tx,
+					message_id,
+				);
+				if (!deal_id) return;
+				return saveNextChange(
+					tx,
+					{ stamp, verb: "attachment", args: request },
+					async () => ({
+						status: "filed",
+						deal_id,
+						...(await tieAttachment(
+							tx,
+							bucket,
+							{ name, sha256, deal_id, kind },
+							activity_id,
+							metadata,
+						)),
+					}),
+				);
+			});
+			if (!filed) return c.json(WAITING, 202);
+			const { replayed: _replayed, ...receipt } = filed;
+			return c.json(receipt, 201);
+		} catch (error) {
+			if (error instanceof SaveRefusal) return refuse(c, error.refusal);
+			const correlation = crypto.randomUUID();
+			console.warn("save failed:", correlation, failureKind(error));
+			return refuse(
+				c,
+				error instanceof pg.DatabaseError && sqlState(error)?.startsWith("23")
+					? new Refusal(422, "database_refused_the_statement", {
+							rule: error.constraint ?? null,
+						})
+					: new Refusal(503, "database_unavailable"),
+				correlation,
+			);
+		}
+	},
 );
 
 type Filing = StoredFile & { kind: string; supersedes_id?: string };
