@@ -1164,7 +1164,8 @@ for (const [width, height] of [
         const listLayout = matchMedia("(width < 1280px)").matches;
         const required = "#appTopbar, .workspace-header, .timeline-filters, .timeline-tools";
         const beyondInline = (rect: DOMRect) => rect.left < -1 || rect.right > innerWidth + 1;
-        const chartPane = (node: Element) => node.closest(".timeline-scroll, .deal-plan-list");
+        const chartPane = (node: Element) =>
+          node.closest(".timeline-scroll, .deal-plan-list, .deal-plan-mobile .timeline-filters");
         const clipAncestor = (node: Element, rect: DOMRect) => {
           for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
             const style = getComputedStyle(ancestor);

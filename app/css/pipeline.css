@@ -430,7 +430,7 @@ button.client-portal-link:disabled { cursor: wait; }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .app-layout-tabs:has(.board-toolbar) { overflow-x: auto; }
+  .app-layout-tabs:has(.board-toolbar) { flex: 1; overflow-x: auto; }
   .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 1 0 auto; min-width: 0; flex-wrap: nowrap; }
   .app-layout-tabs .board-toolbar .chip-bar { flex: none; flex-wrap: nowrap; }
   /* One row as tall as What counts?, so the columns hold still when the first read lands. */
@@ -486,6 +486,10 @@ button.client-portal-link:disabled { cursor: wait; }
   #workspaceStatus { flex: 0 1 auto; }
   #workspaceStatus:has(#workspacePhaseMove:not(:empty), #workspacePlanStatus:not(:empty)) { flex-basis: 100%; }
 }
+@media (min-width: 651px) and (max-width: 1199px) {
+  #workspaceFacts { flex-basis: 100%; }
+  .workspace-facts { flex-wrap: wrap; }
+}
 @media (width < 760px) {
   #workspacePhaseMove { flex-basis: 100%; }
 }
@@ -518,21 +522,23 @@ button.client-portal-link:disabled { cursor: wait; }
 .workspace-events p { margin: 0; font-size: var(--font-size-2); }
 .workspace-events small { margin-inline-start: var(--space-3); color: var(--fg-muted); }
 @media(max-width:650px) {
+  .app-layout-main:has(#recordPanel:not([hidden])) { padding-block-start: 0; }
+  .deal-detail > .workspace-header { padding-block: 0; }
+  .deal-workspace #panelBody { padding-block-start: 0; }
   #panelClose { font-size: 0; }
   .deal-crumb h1::before { content: none; }
-  /* Phone: the client and facts take one line and the tabs one sideways-scrolling row (flows B3). */
-  #workspaceFacts { order: -2; flex: 1 1 0; padding-block: var(--space-1); }
-  /* Relative, so the hidden fact labels stay inside the scrolling line instead of widening the page. */
-  .workspace-facts { position: relative; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
-  .workspace-facts > .workspace-client { flex: none; }
-  .workspace-facts .workspace-client dd { max-inline-size: 14rem; white-space: normal; }
+  #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
+  /* Keep hidden fact labels inside the header. */
+  .workspace-facts { position: relative; justify-content: flex-start; }
+  .workspace-facts > .workspace-client { flex: 0 1 auto; }
+  .workspace-facts .workspace-client dd { overflow: visible; overflow-wrap: anywhere; white-space: normal; }
   /* A signing date shares the facts line; a phase move or the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
   /* The refresh stays; the time it reads is for screen readers, so the first row keeps its room. */
   #panelBody > .deal-freshness:first-child time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   #workspaceStatus:has(#workspacePhaseMove:not(:empty), #workspacePlanStatus:not(:empty)) { order: 1; flex-basis: 100%; max-inline-size: none; }
-  #workspaceTabs { flex: 1 1 100%; flex-wrap: nowrap; gap: 0; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  #workspaceTabs { flex: 1 1 100%; gap: 0; min-width: 0; }
   .workspace-tab { padding-inline: var(--space-2); }
 }
 
@@ -608,6 +614,7 @@ html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: v
 /* A phone's top bar has room for Monday review only as its icon (flows B2). */
 @media (max-width: 760px) {
   .dealroom-page .app-layout-topbar .app-section-tabs { margin-inline-end: 0; }
+  #appTopbar > .dealroom-heading .hero-meta { flex-basis: auto; }
   .dealroom-page .app-section-tabs nav { gap: var(--space-2); }
   #mondayReviewLink:not([hidden]) { justify-content: center; width: var(--touch); padding: 0; }
   .monday-review-icon { display: block; }
@@ -650,3 +657,11 @@ html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: v
 
 /* A phase move is one short question; the shell sizes dialogs for wide forms. */
 .has-app-layout #completionDialog { width: min(560px, calc(100vw - 32px)); }
+
+@media (max-width: 360px) {
+  #appTopbar .app-section-tabs { margin-inline-start: var(--space-1); }
+  #appTopbar #askDocLink { width: var(--touch); padding: 0; font-size: 0; }
+  #appTopbar #askDocLink::before { content: "Doc"; font-size: var(--font-size-1); }
+  #appTopbar #receiptsOpen { width: var(--touch); padding: 0; font-size: 0; }
+  #appTopbar #receiptsOpen::before { content: "↺"; font-size: var(--font-size-3); }
+}
