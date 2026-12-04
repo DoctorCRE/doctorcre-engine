@@ -885,7 +885,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
       </div>
       {!stale && filtering && (
         <form
-          className="knowledge-form"
+          className="knowledge-filters"
           onSubmit={(event) => {
             event.preventDefault();
             setFilters(formStrings(new FormData(event.currentTarget), Object.keys(filterFields)));
@@ -943,7 +943,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           <li key={`${row.item_id}:${row.version}`}>
             <button type="button" onClick={() => open(row)}>
               <strong>{row.title}</strong>
+              <span>{words(row.kind)}</span>
               <span>{revisionLabel(row)}</span>
+              <span>{row.last_checked_on ? `Checked ${knowledgeDate(row.last_checked_on)}` : "Never checked"}</span>
             </button>
             {stale && (
               <p>

@@ -111,20 +111,16 @@ for (const [outgoing, incoming] of [["carr", "engine"]] as const) {
   }
 }
 
-test("engine /calls bookmarks serve the gated recording recovery page", async () => {
+test("engine /calls bookmarks are gated and land on Deals", async () => {
   const { send, calls } = fixture(status);
-  const path = "/calls?session=synthetic";
-  for (const method of ["GET", "HEAD"]) {
-    const denied = await send(path, { method });
-    assert.equal(denied.status, 302);
-    const login = new URL(denied.headers.get("location") ?? "", staging);
-    assert.equal(login.searchParams.get("return_to"), path);
-    const admitted = await send(path, { method, headers: { cookie } });
-    assert.equal(admitted.status, 200);
-    assert.equal(admitted.headers.get("cache-control"), "no-store");
-    assert.match(admitted.headers.get("permissions-policy") ?? "", /microphone=\(\)/);
-    assert.equal(calls.assets.at(-1), "/phone-capture-retired.html");
-    if (method === "HEAD") assert.equal(admitted.body, null);
+  for (const path of ["/calls?session=synthetic", "/calls.html"]) {
+    for (const method of ["GET", "HEAD"]) {
+      const denied = await send(path, { method });
+      assert.equal(denied.status, 302);
+      const admitted = await send(path, { method, headers: { cookie } });
+      assert.equal(admitted.status, 308);
+      assert.equal(new URL(admitted.headers.get("location") ?? "", staging).pathname, "/deals");
+    }
   }
   assert.deepEqual(calls.carr, []);
 });

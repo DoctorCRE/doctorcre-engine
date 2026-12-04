@@ -185,8 +185,11 @@ test("National Accounts opens an account while the old activity feed is unavaila
   expect(requests.feed).toBe(0);
 });
 
+// A phone's top bar has no room for the update time; the stamp stays in the page for refresh.
 for (const width of [1440, 390]) {
-  test(`Deals shows the last update inline at ${width}px`, async ({ page }, testInfo) => {
+  test(`Deals ${width === 390 ? "keeps" : "shows"} the last update inline at ${width}px`, async ({
+    page,
+  }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await mockReads(page);
     for (const [path, footer] of [
@@ -195,8 +198,9 @@ for (const width of [1440, 390]) {
     ] as const) {
       await page.goto(server.url + path);
       const stamp = page.locator(`:is(#appTopbar, #appMainSlot, #appToolsSlot) ${footer}`);
-      await expect(stamp).toBeVisible();
       await expect(stamp).toHaveText(updated);
+      if (width === 390) await expect(stamp).toBeHidden();
+      else await expect(stamp).toBeVisible();
       if (process.env.DEALS_REFRESH_SCREENSHOTS) {
         await page.screenshot({ path: testInfo.outputPath(`${footer.slice(1)}-${width}.png`) });
       }

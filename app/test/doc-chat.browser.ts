@@ -3170,7 +3170,7 @@ test("A failed answer has its Retry on the same line, and a short chat starts at
   assert.ok(line && button && pane);
   assert.ok(button.y < line.y + line.height && button.y + button.height > line.y, "Retry shares the failed line");
   assert.ok(button.x - (line.x + line.width) < 80, "Retry sits next to the failed line, not at the far edge");
-  const asking = await page.locator(".doc-chat__question").boundingBox();
+  const asking = await page.locator(".doc-chat__speaker").first().boundingBox();
   assert.ok(asking && asking.y - pane.y < 24, "a short chat starts at the top of the conversation");
 });
 
@@ -3353,7 +3353,7 @@ test("Enter sends a Doc question once and Shift+Enter starts a new line", async 
   );
 });
 
-test("The typing box is centered on a new chat, grows with the text, and counts only from 3,500 characters", async (t) => {
+test("A new chat shows its line at the top and the typing box at the bottom; the box grows and counts only from 3,500 characters", async (t) => {
   const { page, origin } = await docChatFixture(
     t,
     async (request) =>
@@ -3371,10 +3371,10 @@ test("The typing box is centered on a new chat, grows with the text, and counts 
   const card = page.locator(".doc-chat__composer");
   const send = page.getByRole("button", { name: "Send", exact: true });
   await expect(box).toHaveAttribute("placeholder", "Ask about a deal, a lead, a client or your mail");
-  const [hello, centered] = await Promise.all([page.getByText("What do you need?").boundingBox(), card.boundingBox()]);
-  assert.ok(hello && centered, "the new chat shows its line and the typing box");
-  assert.ok(Math.abs(centered.y + centered.height / 2 - 772 / 2) < 80, `the box sits mid-screen at ${centered.y}`);
-  assert.ok(centered.y - (hello.y + hello.height) < 48, "What do you need? sits just above the box");
+  const [hello, empty] = await Promise.all([page.getByText("What do you need?").boundingBox(), card.boundingBox()]);
+  assert.ok(hello && empty, "the new chat shows its line and the typing box");
+  assert.ok(hello.y <= 160, `What do you need? sits under the top bar at ${hello.y}`);
+  assert.ok(empty.y + empty.height >= 772 - 120, `the box sits at the bottom at ${empty.y}`);
   const sendBox = await send.boundingBox();
   assert.ok(sendBox && sendBox.width === sendBox.height, "Send is a round icon button");
   assert.ok(
@@ -3459,12 +3459,25 @@ test("On a phone the typing box stays just above the bottom menu in a long chat"
     await page.evaluate((y) => scrollTo(0, y), 1e6);
     const card = await page.locator(".doc-chat__dock").boundingBox();
     assert.ok(card, "the typing box is on screen");
-    const gap = await page.evaluate(
-      ({ x, y }) => document.elementFromPoint(x, y)?.closest(".doc-chat__dock") !== null,
-      { x: card.x + 2, y: card.y + card.height + 6 },
-    );
+    const gap = await page.evaluate(({ x, y }) => !document.elementFromPoint(x, y)?.closest(".doc-chat__scroll"), {
+      x: card.x + 2,
+      y: card.y + card.height + 6,
+    });
     assert.ok(gap, `nothing scrolls into view below the box${focused ? " while it is focused" : ""}`);
   }
+  // F09: the conversation scrolls inside itself, each side of a turn names its speaker, and sharing sits above the turns.
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight), true);
+  const pane = page.locator(".doc-chat__scroll");
+  assert.equal(await pane.evaluate((node) => node.scrollHeight > node.clientHeight), true);
+  await expect(page.locator(".doc-chat__turns > li").last().locator(".doc-chat__speaker")).toHaveText(["You", "Doc"]);
+  const [share, scroll] = await Promise.all([
+    page.getByRole("button", { name: "Share read-only copy" }).boundingBox(),
+    pane.boundingBox(),
+  ]);
+  assert.ok(
+    share && scroll && share.y + share.height <= scroll.y,
+    "sharing sits in the toolbar above the conversation",
+  );
 });
 
 for (const [status, line] of [

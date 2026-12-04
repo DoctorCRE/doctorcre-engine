@@ -2,7 +2,13 @@
 .anniversary-skeleton { display: grid; gap: var(--space-5); max-width: 40rem; }
 .anniversary-skeleton > div { display: grid; gap: var(--space-2); }
 .anniversary-skeleton .skeleton-line { margin: 0; }
-.anniversary-empty { margin: 0; padding: var(--space-7) var(--space-5); color: var(--fg-muted); font-size: var(--font-size-1); text-align: center; }
+.anniversary-empty { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); text-align: center; }
+/* One hairline table: client, deal, the anniversary in words and how far off (flows B6). */
+.anniversary-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-1); }
+.anniversary-table :is(th, td) { padding: var(--space-2) var(--space-3) var(--space-2) 0; border-bottom: var(--hairline-width) solid var(--hairline); text-align: left; vertical-align: baseline; overflow-wrap: anywhere; }
+.anniversary-table th { color: var(--fg-muted); font-weight: var(--font-weight-strong); }
+.anniversary-table :is(th, td):last-child { padding-inline-end: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.anniversary-table time { font-variant-numeric: tabular-nums; }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   .lease-anniversaries-main { padding: var(--space-4) var(--space-3); }

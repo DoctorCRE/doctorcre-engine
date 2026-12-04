@@ -17,11 +17,6 @@ test("workspace routes share navigation and standalone pages have their own cont
       assert.match(html, /src="\/js\/client-portal\.js"/, "client portal mounts its dedicated reader");
       continue;
     }
-    if (page === "deal-workflow.html") {
-      assert.match(html, /id="dealPlaybook"/);
-      assert.doesNotMatch(html, /id="appShell"/);
-      continue;
-    }
     assert.match(html, /<link rel="stylesheet" href="\/css\/app-shell\.css">/, `${page}: shared shell styles`);
     assert.match(html, /<div id="appShell"><\/div>\s*<script type="module" src="\/js\/app-shell\.js"><\/script>/, `${page}: shared shell mount`);
     assert.equal((html.match(/id="appShell"/g) || []).length, 1, `${page}: exactly one shell`);

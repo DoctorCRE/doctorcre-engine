@@ -148,6 +148,7 @@ async function readNextAnniversary(signal: AbortSignal) {
   return object(payload) && date(payload.next_anniversary_on) ? payload.next_anniversary_on : null;
 }
 
+const howFarOff = (days: number) => (days === 0 ? "Today" : days === 1 ? "Tomorrow" : `In ${days} days`);
 const longDate = (day: string) =>
   new Date(`${day}T12:00:00Z`).toLocaleDateString("en-US", {
     month: "long",
@@ -285,26 +286,38 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                   : "More anniversary rows exist. This first slice shows at most 20."}
               </p>
             )}
-            <ol>
-              {rows.map(({ row: r, key }) => (
-                <li key={key}>
-                  <a href={`/clients?record=${encodeURIComponent(r.client_id)}`}>
-                    {r.client_name.trim() ? r.client_name : "Unnamed client"}
-                  </a>
-                  {" · "}
-                  <a href={`/deals?deal=${encodeURIComponent(r.deal_id)}`}>
-                    {r.deal_name.trim() ? r.deal_name : "Unnamed deal"}
-                  </a>
-                  <p>
-                    Closed <time dateTime={r.closed_on}>{r.closed_on}</time>
-                    {" · "}Anniversary <time dateTime={r.anniversary_on}>{r.anniversary_on}</time>
-                    {" · "}
-                    {r.years} years{" · "}
-                    {r.days_until} days until
-                  </p>
-                </li>
-              ))}
-            </ol>
+            {rows.length > 0 && (
+              <table className="anniversary-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Client</th>
+                    <th scope="col">Deal</th>
+                    <th scope="col">Anniversary</th>
+                    <th scope="col">How far off</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(({ row: r, key }) => (
+                    <tr key={key}>
+                      <td>
+                        <a href={`/clients?record=${encodeURIComponent(r.client_id)}`}>
+                          {r.client_name.trim() ? r.client_name : "Unnamed client"}
+                        </a>
+                      </td>
+                      <td>
+                        <a href={`/deals?deal=${encodeURIComponent(r.deal_id)}`}>
+                          {r.deal_name.trim() ? r.deal_name : "Unnamed deal"}
+                        </a>
+                      </td>
+                      <td>
+                        <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on)}</time> · {r.years} years
+                      </td>
+                      <td>{howFarOff(r.days_until)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </>
         )}
       </div>

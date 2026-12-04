@@ -25,7 +25,6 @@
   --ui-ring-border: var(--focus-ring);
   --ui-overlay: var(--scrim);
   --ui-shadow: var(--shadow-overlay);
-  --ui-radius: var(--radius-2);
   --ui-spacing: var(--space-1);
   --ui-font-size: var(--font-size-2);
   --ui-line-height: var(--line-height-body);
@@ -37,19 +36,20 @@
   display: contents;
 }
 
-.deals-view-fieldset {
-  margin: 0;
-  padding: 0;
+.deals-view-menu {
+  min-height: 32px;
+  padding-inline: var(--space-2);
   border: 0;
-  min-width: 0;
+  border-radius: var(--radius-2);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-strong);
 }
 
-.deals-view-toggles {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: inherit;
-  min-width: 0;
+@media (pointer: coarse) {
+  .deals-view-menu { min-height: var(--touch); }
 }
 
 [data-slot="toggle"]:focus-visible,
@@ -120,7 +120,7 @@
   min-height: var(--touch);
   padding: 0;
   border: var(--hairline-width) solid transparent;
-  border-radius: var(--ui-radius);
+  border-radius: var(--radius-2);
   background: transparent;
   color: var(--ui-muted-foreground);
   font: inherit;
@@ -151,7 +151,7 @@
   width: 100%;
   padding: 0 calc(var(--ui-spacing) * 3);
   border: var(--hairline-width) solid var(--ui-input);
-  border-radius: var(--ui-radius);
+  border-radius: var(--radius-2);
   background: var(--ui-background);
   color: var(--ui-foreground);
   font-family: var(--ui-font-sans);
@@ -195,7 +195,7 @@
   gap: var(--space-2);
   min-height: var(--touch);
   padding-inline: var(--space-1);
-  border-radius: var(--ui-radius);
+  border-radius: var(--radius-2);
   cursor: pointer;
 }
 

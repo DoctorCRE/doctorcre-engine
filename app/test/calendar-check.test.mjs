@@ -91,6 +91,9 @@ test("the week strip is the anchor's Sunday-first week with a readable range tit
 test("the address is the view's memory: view, anchor and selected day round-trip, and junk is dropped", () => {
   const today = "2026-09-24";
   assert.deepEqual(parseCalendarState("", today), { view: "month", anchor: today, day: null });
+  assert.deepEqual(parseCalendarState("", today, "list"), { view: "list", anchor: today, day: null });
+  assert.equal(parseCalendarState("?view=month", today, "list").view, "month");
+  assert.equal(parseCalendarState("?day=2026-10-07", today, "list").view, "month");
   const state = parseCalendarState("?view=week&d=2026-10-05&day=2026-10-07", today);
   assert.deepEqual(state, { view: "week", anchor: "2026-10-05", day: "2026-10-07" });
   assert.equal(calendarHref(state), "/calendar?view=week&d=2026-10-05&day=2026-10-07");

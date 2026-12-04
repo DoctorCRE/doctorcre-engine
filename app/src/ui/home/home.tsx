@@ -20,17 +20,14 @@ import { SendOutcomeBadge } from "../send-outcome-badge";
 import { HomeActions, inQueue, MovesFilters, type QueueFilter, QueueFilters } from "./actions";
 import {
   type AttentionFilter,
-  dealsKpiSubtext,
   type FilingQueueRow,
   type FocusModalKind,
   filterMoves,
   groupFilingRows,
   MOVES_PREVIEW_LIMIT,
   type MovesFilter,
-  movesKpiSubtext,
   movesSummary,
   QUEUE_PREVIEW_LIMIT,
-  queueBreakdown,
   queueTagForItem,
   reminderBucket,
 } from "./bento.ts";
@@ -82,7 +79,7 @@ import {
   type TaskReceipt,
   taskCommand,
 } from "./inbox";
-import { NewLeadsKpiTile } from "./leads-line.tsx";
+import { NewLeadsLine } from "./leads-line.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
@@ -1953,10 +1950,8 @@ function Inbox({
     );
   }
   const totalQueueCount = drawn.inbox.length + meetingOutcomes.length;
-  const replyCount = drawn.inbox.filter((item) => inQueue(item, "reply")).length;
   const queuePreviewItems = queueRows.slice(0, QUEUE_PREVIEW_LIMIT);
   const queuePreviewOutcomes = meetingOutcomes.slice(0, Math.max(0, QUEUE_PREVIEW_LIMIT - queuePreviewItems.length));
-  const queueSummaryText = queueBreakdown(drawn.inbox, partner, meetingOutcomes.length);
   const movesStats = movesSummary(drawn.reminders);
   const activeMoves = drawn.reminders.filter((item) => reminderBucket(item) !== "folded");
   const foldedMoves = drawn.reminders.filter((item) => reminderBucket(item) === "folded");
@@ -1981,6 +1976,11 @@ function Inbox({
       rows: previewMoves.filter((item) => reminderBucket(item) === "no_date"),
     },
   ].filter((group) => group.rows.length > 0);
+  // Home hides a section only once its read confirms it is empty (owner, 2026-11-20).
+  const confirmedRead = Boolean(query.data) && !query.isPending;
+  // Meeting reviews join the queue from their own read, so the queue is known only once both reads land.
+  const queueConfirmedEmpty = confirmedRead && Boolean(meetings.data) && !totalQueueCount && !queuePreviewItems.length;
+  const movesConfirmedEmpty = confirmedRead && !drawn.reminders.length;
   const modalMovesItems = filterMoves(drawn.reminders, movesFilter, movesUnfolded);
   const modalMoveGroups = [
     {
@@ -2488,13 +2488,17 @@ function Inbox({
             today={meetingDay}
             cover={coverButton}
             primaryAdd={!focusModal}
+            inert={Boolean(focusModal)}
             criticalPill={
-              <CriticalDatesPill
-                count={comingUpDates.rows.length}
-                loaded={comingUpDates.loaded}
-                isError={comingUpDates.isError}
-                onOpen={(opener) => openFocusModal("dates", opener)}
-              />
+              <span className="home-utility-notes">
+                <CriticalDatesPill
+                  count={comingUpDates.rows.length}
+                  loaded={comingUpDates.loaded}
+                  isError={comingUpDates.isError}
+                  onOpen={(opener) => openFocusModal("dates", opener)}
+                />
+                <NewLeadsLine enabled={redesigned} />
+              </span>
             }
           />
         </div>
@@ -2605,123 +2609,52 @@ function Inbox({
         <div className="home-surface" inert={Boolean(focusModal) || undefined}>
           <HomeGrid redesigned snapshot={query.data} calendar={meetings.data}>
             {attentionSweep && <AttentionSweep sweep={attentionSweep} />}
-            <section className="home-kpi-strip" aria-label="Home summary">
-              <button
-                type="button"
-                className="home-kpi-tile"
-                onClick={(event) => openFocusModal("queue", event.currentTarget)}
-              >
-                <div className="home-kpi-top">
-                  <span className="home-kpi-label">Action Queue</span>
-                  {replyCount > 0 && (
-                    <span className="home-tag home-tag-reply">
-                      {replyCount} {replyCount === 1 ? "reply" : "replies"}
-                    </span>
-                  )}
-                </div>
-                <strong className="home-kpi-num">{query.isError && !query.data ? "—" : totalQueueCount}</strong>
-                <span className={totalQueueCount > 0 ? "home-kpi-sub accent" : "home-kpi-sub"}>
-                  {query.isError && !query.data
-                    ? "Action Queue unavailable"
-                    : totalQueueCount > 0
-                      ? "Click to triage all →"
-                      : "Nothing to review"}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="home-kpi-tile"
-                onClick={(event) => openFocusModal("moves", event.currentTarget)}
-              >
-                <div className="home-kpi-top">
-                  <span className="home-kpi-label">Your Moves</span>
-                  {movesStats.today > 0 ? (
-                    <span className="home-kpi-badge today">{movesStats.today} today</span>
-                  ) : movesStats.late > 0 ? (
-                    <span className="home-kpi-badge late">{movesStats.late} late</span>
-                  ) : null}
-                </div>
-                <strong className="home-kpi-num">{query.isError && !query.data ? "—" : tiles.reminders.length}</strong>
-                <span className="home-kpi-sub">
-                  {query.isError && !query.data ? "Steps unavailable" : movesKpiSubtext(movesStats)}
-                </span>
-              </button>
-              <button
-                type="button"
-                className="home-kpi-tile"
-                onClick={(event) => openFocusModal("attention", event.currentTarget)}
-              >
-                <div className="home-kpi-top">
-                  <span className="home-kpi-label">Active Deals</span>
-                  {(deals.data?.attention.length ?? 0) > 0 && (
-                    <span className="home-kpi-badge warn">{deals.data?.attention.length} attention</span>
-                  )}
-                </div>
-                <strong
-                  className="home-kpi-num"
-                  title={deals.data?.review?.open == null ? "Active Deals count unavailable" : undefined}
-                >
-                  {deals.data?.review?.open ?? "—"}
-                </strong>
-                <span className={(deals.data?.attention.length ?? 0) > 0 ? "home-kpi-sub warn" : "home-kpi-sub"}>
-                  {deals.isError && !deals.data
-                    ? "Deals unavailable."
-                    : dealsKpiSubtext(deals.data?.review?.parked ?? 0, deals.data?.attention.length ?? 0)}
-                </span>
-              </button>
-              <NewLeadsKpiTile enabled={redesigned} />
-            </section>
 
             <div className="home-bento-grid">
-              <section className="home-slice home-bento-tile home-span-7 home-queue-tile" aria-label="Action Queue">
-                <header className="home-tile-head">
-                  <div className="home-tile-title-group">
-                    <h2 tabIndex={-1}>
-                      <button
-                        type="button"
-                        className="home-tile-title-btn"
-                        onClick={(event) => openFocusModal("queue", event.currentTarget)}
-                      >
-                        Action Queue{" "}
-                        <span className={totalQueueCount ? "home-count-pill urgent" : "home-count-pill"}>
-                          {totalQueueCount}
-                        </span>
-                      </button>
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    className="home-expand-hint"
-                    onClick={(event) => openFocusModal("queue", event.currentTarget)}
-                  >
-                    Open all ↗
-                  </button>
-                </header>
-                {query.isPending && !query.data ? (
-                  <p className="home-tile-status">Loading the queue…</p>
-                ) : query.isError && !query.data ? (
-                  <p className="home-tile-status" role="status">
-                    Action Queue unavailable.
-                  </p>
-                ) : !queuePreviewItems.length && !queuePreviewOutcomes.length ? (
-                  <p className="home-tile-status">Nothing to review.</p>
-                ) : (
-                  <>
-                    {queuePreviewItems.map((row) => renderQueueRow(row))}
-                    {queuePreviewOutcomes.map((review) => (
-                      <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
-                    ))}
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="home-tile-foot"
-                  onClick={(event) => openFocusModal("queue", event.currentTarget)}
-                >
-                  <span className="home-tile-foot-note">{queueSummaryText || "Open full queue"}</span>
-                  <strong>{totalQueueCount ? `Review all ${totalQueueCount} →` : "Open queue →"}</strong>
-                </button>
-              </section>
+              {!queueConfirmedEmpty && (
+                <section className="home-slice home-bento-tile home-span-7 home-queue-tile" aria-label="Action Queue">
+                  <header className="home-tile-head">
+                    <div className="home-tile-title-group">
+                      <h2 tabIndex={-1}>
+                        <button
+                          type="button"
+                          className="home-tile-title-btn"
+                          onClick={(event) => openFocusModal("queue", event.currentTarget)}
+                        >
+                          Action Queue{" "}
+                          <span className={totalQueueCount ? "home-count-pill urgent" : "home-count-pill"}>
+                            {totalQueueCount}
+                          </span>
+                        </button>
+                      </h2>
+                    </div>
+                  </header>
+                  {query.isPending && !query.data ? (
+                    <p className="home-tile-status">Loading the queue…</p>
+                  ) : query.isError && !query.data ? (
+                    <p className="home-tile-status" role="status">
+                      Action Queue unavailable.
+                    </p>
+                  ) : !queuePreviewItems.length && !queuePreviewOutcomes.length ? (
+                    meetings.data ? (
+                      <p className="home-tile-status">Nothing to review.</p>
+                    ) : meetings.isPending ? (
+                      <p className="home-tile-status">Loading meeting reviews…</p>
+                    ) : (
+                      <p className="home-tile-status" role="status">
+                        Meeting reviews unavailable.
+                      </p>
+                    )
+                  ) : (
+                    <>
+                      {queuePreviewItems.map((row) => renderQueueRow(row))}
+                      {queuePreviewOutcomes.map((review) => (
+                        <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
+                      ))}
+                    </>
+                  )}
+                </section>
+              )}
 
               {meetings.data ? (
                 <TodayMeetings
@@ -2749,72 +2682,57 @@ function Inbox({
                 </section>
               )}
 
-              <section className="home-slice home-bento-tile home-span-6 home-moves-tile" aria-label="Your Moves">
-                <header className="home-tile-head">
-                  <div className="home-tile-title-group">
-                    <h2 tabIndex={-1}>
-                      <button
-                        type="button"
-                        className="home-tile-title-btn"
-                        onClick={(event) => openFocusModal("moves", event.currentTarget)}
-                      >
-                        Your Moves{" "}
-                        <span className="home-count-pill">
-                          {movesStats.late
-                            ? `${tiles.reminders.length} · ${movesStats.late} late`
-                            : tiles.reminders.length}
-                        </span>
-                      </button>
-                    </h2>
-                  </div>
-                  <button
-                    type="button"
-                    className="home-expand-hint"
-                    onClick={(event) => openFocusModal("moves", event.currentTarget)}
-                  >
-                    Open all ↗
-                  </button>
-                </header>
-                {query.isPending && !query.data ? (
-                  <p className="home-tile-status">Loading your steps…</p>
-                ) : query.isError && !query.data ? (
-                  <p className="home-tile-status" role="status">
-                    Steps unavailable.
-                  </p>
-                ) : !previewMoveGroups.length && !foldedMoves.length ? (
-                  <p className="home-tile-status">No steps due.</p>
-                ) : (
-                  <>
-                    {previewMoveGroups.map((group) => (
-                      <section key={group.key} aria-label={group.label}>
-                        <h3 className={group.isLate ? "home-group home-late" : "home-group"}>{group.label}</h3>
-                        {group.rows.map(row)}
-                      </section>
-                    ))}
-                    {foldedMoves.length > 0 &&
-                      (previewMovesUnfolded ? (
-                        <section aria-label="More than two weeks late">
-                          <h3 className="home-group home-late">More than two weeks late</h3>
-                          {foldedMoves.map(row)}
-                        </section>
-                      ) : (
-                        <button type="button" className="home-fold" onClick={() => setPreviewMovesUnfolded(true)}>
-                          {foldedMoves.length} more than two weeks late
+              {!movesConfirmedEmpty && (
+                <section className="home-slice home-bento-tile home-span-6 home-moves-tile" aria-label="Your Moves">
+                  <header className="home-tile-head">
+                    <div className="home-tile-title-group">
+                      <h2 tabIndex={-1}>
+                        <button
+                          type="button"
+                          className="home-tile-title-btn"
+                          onClick={(event) => openFocusModal("moves", event.currentTarget)}
+                        >
+                          Your Moves{" "}
+                          <span className="home-count-pill">
+                            {movesStats.late
+                              ? `${tiles.reminders.length} · ${movesStats.late} late`
+                              : tiles.reminders.length}
+                          </span>
                         </button>
+                      </h2>
+                    </div>
+                  </header>
+                  {query.isPending && !query.data ? (
+                    <p className="home-tile-status">Loading your steps…</p>
+                  ) : query.isError && !query.data ? (
+                    <p className="home-tile-status" role="status">
+                      Steps unavailable.
+                    </p>
+                  ) : !previewMoveGroups.length && !foldedMoves.length ? (
+                    <p className="home-tile-status">No steps due.</p>
+                  ) : (
+                    <>
+                      {previewMoveGroups.map((group) => (
+                        <section key={group.key} aria-label={group.label}>
+                          <h3 className={group.isLate ? "home-group home-late" : "home-group"}>{group.label}</h3>
+                          {group.rows.map(row)}
+                        </section>
                       ))}
-                  </>
-                )}
-                <button
-                  type="button"
-                  className="home-tile-foot"
-                  onClick={(event) => openFocusModal("moves", event.currentTarget)}
-                >
-                  <span className="home-tile-foot-note">Check off inline or open full checklist</span>
-                  <strong>
-                    {tiles.reminders.length ? `View all ${tiles.reminders.length} →` : "Open checklist →"}
-                  </strong>
-                </button>
-              </section>
+                      {foldedMoves.length > 0 &&
+                        (previewMovesUnfolded ? (
+                          <section aria-label="More than two weeks late">
+                            <h3 className="home-group home-late">More than two weeks late</h3>
+                            {foldedMoves.map(row)}
+                          </section>
+                        ) : (
+                          <button type="button" className="home-fold" onClick={() => setPreviewMovesUnfolded(true)}>
+                            {foldedMoves.length} more than two weeks late
+                          </button>
+                        ))}
+                    </>
+                  )}
+                </section>
+              )}
 
               <DealsAttention
                 data={deals.data}
@@ -2851,13 +2769,6 @@ function Inbox({
                         </button>
                       </h2>
                     </div>
-                    <button
-                      type="button"
-                      className="home-expand-hint"
-                      onClick={(event) => openFocusModal("waiting", event.currentTarget)}
-                    >
-                      Open all ↗
-                    </button>
                   </header>
                   <div className="home-waiting-grid" data-count={Math.min(drawn.waiting.length, 3)}>
                     {drawn.waiting.map(row)}

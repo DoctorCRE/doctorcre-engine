@@ -2,6 +2,9 @@
 .home-slice > header > h2 a, .home-deals-counts a { color: inherit; text-decoration: none; }
 .home-slice > header > h2 a:hover, .home-deals-counts a:hover { text-decoration: underline; text-underline-offset: 3px; }
 .home-deals-counts { margin: 0 0 var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.home-tile-meta, .home-leads-line { color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
+.home-leads-line:is(a) { text-decoration: none; }
+.home-leads-line:is(a):hover { color: var(--fg); text-decoration: underline; }
 .home-tile-door { display: inline-flex; align-items: center; min-height: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-2); color: var(--fg-quiet); font-size: var(--font-size-1); text-decoration: none; }
 .home-tile-door::after { content: "›"; margin-inline-start: var(--space-1); }
 .home-tile-door:hover { background: var(--surface-2); color: var(--fg); }
@@ -22,6 +25,13 @@
   margin-bottom: var(--space-3);
 }
 .home-utility-date { flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+.home-topbar-slot { display: flex; flex: 1; min-width: 0; }
+.home-topbar-slot .home-utility { flex: 1; flex-wrap: nowrap; min-height: 0; margin: 0; padding-inline: var(--space-3); }
+.home-topbar-slot .home-utility-date { flex-wrap: nowrap; }
+.home-topbar-slot .home-utility h1 { font-size: var(--font-size-2); white-space: nowrap; }
+.home-topbar-slot :is(.home-utility-controls > :is(button, a), .home-quiet-chip) { min-height: 32px; }
+.home-utility-notes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.home-utility-notes:empty { display: none; }
 .home-utility h1 {
   margin: 0;
   font-size: var(--font-size-3);
@@ -34,7 +44,7 @@
   font-size: inherit;
   font-weight: inherit;
 }
-.inbox-shell .home-quiet-chip {
+:is(.inbox-shell, .home-topbar-slot) .home-quiet-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -49,7 +59,7 @@
   white-space: nowrap;
   transition: border-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out);
 }
-.inbox-shell .home-quiet-chip:hover {
+:is(.inbox-shell, .home-topbar-slot) .home-quiet-chip:hover {
   border-color: var(--hairline-strong);
   background: var(--surface-2);
   color: var(--fg);
@@ -63,7 +73,7 @@
 }
 
 .home-utility-controls { flex-wrap: wrap; gap: var(--space-2); }
-.inbox-shell .home-utility-controls > :is(button, a),
+:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a),
 .inbox-shell .home-queue-filters button,
 .inbox-shell .home-fold-toggle {
   display: inline-flex;
@@ -82,19 +92,19 @@
   white-space: nowrap;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-.inbox-shell .home-utility-controls > :is(button, a):hover,
+:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a):hover,
 .inbox-shell .home-queue-filters button:hover,
 .inbox-shell .home-fold-toggle:hover {
   background: var(--surface-2);
   border-color: var(--hairline-strong);
 }
-.inbox-shell .home-utility-controls > .home-btn-primary {
+:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > .home-btn-primary {
   background: var(--accent);
   border-color: var(--accent);
   color: var(--on-accent);
   font-weight: var(--font-weight-strong);
 }
-.inbox-shell .home-utility-controls > .home-btn-primary:hover {
+:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > .home-btn-primary:hover {
   background: var(--accent-hover);
   border-color: var(--accent-hover);
   color: var(--on-accent);
@@ -122,75 +132,6 @@
 .home-quick-add h2 { margin: 0 0 var(--space-2); font-size: var(--font-size-3); }
 .home-quick-add a { display: flex; align-items: center; min-height: var(--touch); }
 .home-quick-add form { margin-top: var(--space-2); }
-
-/* Top 4-tile KPI Strip: zero clipping, zero inner scrollbars. */
-.home-kpi-strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3);
-}
-.inbox-shell .home-kpi-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-1);
-  min-width: 0;
-  min-height: 0;
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--panel-radius);
-  background: var(--surface-1);
-  color: var(--fg);
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-  transition: border-color var(--duration-hover) var(--ease-out), background-color var(--duration-hover) var(--ease-out), transform var(--duration-press) var(--ease-out);
-}
-.inbox-shell .home-kpi-tile:hover {
-  border-color: var(--hairline-strong);
-  background: var(--surface-2);
-  transform: translateY(-1px);
-}
-.home-kpi-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.home-kpi-label {
-  font-size: var(--font-size-1);
-  font-weight: 500;
-  color: var(--fg-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.home-kpi-num {
-  font-size: var(--font-size-4);
-  font-weight: var(--font-weight-strong);
-  letter-spacing: -0.02em;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-  color: var(--fg);
-}
-.home-kpi-sub {
-  font-size: var(--font-size-1);
-  color: var(--fg-muted);
-  overflow-wrap: anywhere;
-}
-.home-kpi-sub.warn { color: var(--status-warn-ink); }
-.home-kpi-sub.accent { color: var(--accent-ink); }
-.home-kpi-badge {
-  font-size: 0.75rem;
-  font-weight: var(--font-weight-strong);
-  white-space: nowrap;
-  flex: none;
-  color: var(--fg-muted);
-}
-.home-kpi-badge.today { color: var(--accent-ink); }
-.home-kpi-badge.late { color: var(--status-danger-ink); }
-.home-kpi-badge.warn { color: var(--status-warn-ink); }
 
 /* 12-col Auto-Sized Bento Grid: ZERO inner scrollbars on Home tiles. */
 .home-bento-grid {
@@ -221,7 +162,7 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-3) var(--space-4) var(--space-2);
+  padding: var(--space-1) var(--space-4);
 }
 .home-tile-title-group {
   display: flex;
@@ -288,24 +229,6 @@
   background: color-mix(in srgb, var(--status-warn) 18%, transparent);
   color: var(--status-warn-ink);
 }
-.inbox-shell .home-expand-hint {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: var(--touch);
-  padding: 0 var(--space-2);
-  border: 0;
-  border-radius: var(--radius-2);
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
-  font-weight: 500;
-  white-space: nowrap;
-}
-.inbox-shell .home-expand-hint:hover {
-  background: var(--surface-2);
-  color: var(--fg);
-}
 
 .home-bento-tile > .home-tile-status {
   margin: 0;
@@ -358,42 +281,6 @@
 }
 
 /* Tile footer CTA opening Focus Modal or Calendar. */
-.inbox-shell .home-tile-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  width: 100%;
-  min-height: var(--touch);
-  margin-top: var(--space-2);
-  padding: var(--space-2) var(--space-4);
-  border: 0;
-  border-top: 1px solid var(--hairline);
-  border-radius: 0 0 var(--panel-radius) var(--panel-radius);
-  background: transparent;
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
-  text-align: left;
-  text-decoration: none;
-  cursor: pointer;
-  transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out);
-}
-.inbox-shell .home-tile-foot:hover {
-  background: var(--surface-2);
-  color: var(--fg);
-}
-.home-tile-foot strong {
-  color: var(--fg);
-  font-weight: var(--font-weight-strong);
-  white-space: nowrap;
-  flex: none;
-}
-.home-tile-foot-note {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 
 /* Today's Schedule: auto-sized to show ALL meetings and tours without inner scrollbars. */
 .home-today-list {
@@ -1016,7 +903,7 @@ details.home-today-row > :not(summary) {
     position: static;
     margin-top: 0;
     min-block-size: 0;
-    padding: var(--space-3) var(--space-4) var(--space-2);
+    padding: var(--space-1) var(--space-4);
     background: transparent;
   }
   .home-waiting-grid {
@@ -1034,7 +921,6 @@ details.home-today-row > :not(summary) {
 }
 
 @container home (max-width: 935.98px) {
-  .home-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .home-span-7,
   .home-span-5,
   .home-span-6,
@@ -1054,10 +940,24 @@ details.home-today-row > :not(summary) {
   .inbox-shell .home-deal-record:not(:modal) { inset-block: 0; inset-inline-end: 0; }
 }
 
+@media (max-width: 600px) {
+  /* Phone: the date and the three actions share one row; the critical-dates pill sits under them. */
+  .home-utility { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
+  .home-utility-date { display: contents; }
+  .home-utility h1 { font-size: var(--font-size-2); white-space: nowrap; }
+  .home-utility-controls { flex-wrap: nowrap; gap: var(--space-1); }
+  :is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a) { padding-inline: var(--space-2); }
+  .home-utility-notes { grid-column: 1 / -1; grid-row: 2; }
+  .home-phone-hide { display: none; }
+  /* The first task starts within a quarter of the phone screen (flows B1). */
+  #appMainSlot:has(.home-utility) { padding-block-start: var(--space-1); }
+  .home-utility { row-gap: var(--space-1); margin-bottom: var(--space-2); }
+}
+@media (min-width: 600.02px) { .home-phone-only { display: none; } }
 @media (max-width: 760px) {
-  .inbox-shell .home-utility-controls > :is(button, a),
+  :is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a),
   .inbox-shell .home-queue-filters button,
-  .inbox-shell .home-quiet-chip,
+  :is(.inbox-shell, .home-topbar-slot) .home-quiet-chip,
   .inbox-shell .home-fold-toggle,
   .inbox-shell .home-focus-close {
     min-width: 44px;
@@ -1100,7 +1000,6 @@ details.home-today-row > :not(summary) {
 .home-quote-toolbar blockquote {
   margin: 0;
   padding-inline-start: var(--space-3);
-  border-inline-start: 2px solid var(--accent);
   color: var(--fg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;

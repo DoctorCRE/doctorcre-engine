@@ -41,7 +41,7 @@
 .mono { font-family: var(--font-mono); font-size: var(--font-size-1); overflow-wrap: anywhere; }
 
 .btn { min-height: var(--touch); }
-.chip { min-height: var(--touch); overflow-wrap: anywhere; }
+.chip { overflow-wrap: anywhere; }
 .field input, .field select { min-height: var(--touch); }
 
 /* The slice's central distinction: a word, a glyph and a border style, never a hue alone. */
@@ -49,16 +49,14 @@
 .visibility-badge[data-visibility="private"] { border: var(--hairline-width) solid var(--fg); color: var(--fg); background: var(--surface-2); }
 .visibility-badge[data-visibility="shared"] { border: 3px double var(--hairline-strong); color: var(--fg); background: transparent; }
 .visibility-badge[data-visibility="none"] { border: var(--hairline-width) dashed var(--hairline-strong); color: var(--fg-muted); background: transparent; }
-.lock-glyph { font-size: var(--font-size-2); line-height: 1; }
 
 .hero-facts { display: grid; gap: var(--space-1); margin: 0; padding: 0; color: var(--fg-muted); font-size: var(--font-size-1); list-style: none; }
 .hero-facts li { overflow-wrap: anywhere; }
 
 /* One column, always: a turn is a sentence, not a table row. */
 .turn-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
-.turn { padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-left-width: 3px; border-radius: var(--radius-2); }
-.turn[data-role="human"] { border-left-color: var(--fg); }
-.turn[data-role="assistant"] { border-left-color: var(--hairline-strong); border-left-style: double; }
+.turn { padding: var(--space-3); border-radius: var(--radius-2); }
+.turn[data-role="human"] { background: var(--surface-2); }
 .turn-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
 .turn-role { color: var(--fg); font-weight: var(--font-weight-strong); }
 .turn-body { margin: var(--space-1) 0 0; font: var(--font-weight-regular) var(--font-size-2) / var(--line-height-body) var(--font-text); overflow-wrap: anywhere; white-space: pre-wrap; }
@@ -111,7 +109,7 @@
 
 /* Freshness is the server's own `source_freshness.state`: fresh is a filled
  * dot, stale is hollow. Shape carries it; nothing pulses. */
-.outcome-live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 2px; border: var(--hairline-width) solid var(--status-ok); border-radius: 50%; background: var(--status-ok); vertical-align: middle; }
+.outcome-live-dot { display: inline-block; width: 8px; height: 8px; margin-right: 2px; border: var(--hairline-width) solid var(--status-ok); border-radius: var(--radius-round); background: var(--status-ok); vertical-align: middle; }
 .outcome-live-dot[data-fresh="stale"] { border-color: var(--fg-quiet); background: transparent; }
 
 /* The recommendation → submission → outcome flow line. A reached stage is a
@@ -142,7 +140,7 @@
 .suggestion-content { width: 100%; min-width: 0; }
 .suggestion-heading { display: flex; align-items: flex-start; gap: var(--space-3); }
 .suggestion-heading h3 { margin: 0; font: var(--font-weight-strong) var(--font-size-3) / var(--line-height-heading) var(--font-text); }
-.suggestion-beacon { flex: 0 0 10px; width: 10px; height: 10px; margin-top: 7px; border: 2px solid var(--fg); border-radius: 50%; background: var(--fg); }
+.suggestion-beacon { flex: 0 0 10px; width: 10px; height: 10px; margin-top: 7px; border: 2px solid var(--fg); border-radius: var(--radius-round); background: var(--fg); }
 .suggestion-card[data-disposition="dismissed"] .suggestion-beacon,
 .suggestion-card[data-disposition="snoozed"] .suggestion-beacon { background: transparent; border-color: var(--fg-quiet); }
 .suggestion-uncertainty { margin: var(--space-2) 0; color: var(--status-warn-ink); }
@@ -162,9 +160,9 @@
 .suggestion-fields input { min-height: var(--touch); }
 .suggestion-fields a { padding-bottom: var(--space-3); }
 .suggestion-correction textarea { display: block; width: 100%; min-height: 80px; margin: var(--space-2) 0; }
-.suggestion-conflict { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border-left: 3px solid var(--status-warn); background: var(--surface-2); }
+.suggestion-conflict { margin: var(--space-3) 0; padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, transparent); background: var(--surface-2); }
 .suggestion-conflict p { margin: var(--space-1) 0; }
-.suggestion-conflict-only { grid-template-columns: minmax(0, 1fr); border-left: 3px solid var(--status-warn); background: var(--surface-2); }
+.suggestion-conflict-only { grid-template-columns: minmax(0, 1fr); border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, transparent); background: var(--surface-2); }
 .suggestion-conflict-only p { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
 .suggestion-proposals { margin-top: var(--space-4); padding: var(--space-3) var(--space-4); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); }
 .suggestion-proposals strong { color: var(--fg); }

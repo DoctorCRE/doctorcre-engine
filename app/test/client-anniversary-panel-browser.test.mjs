@@ -56,15 +56,15 @@ for(const width of [390,1440])for(const theme of ['light','dark'])test(`automati
   assert.doesNotMatch(await page.locator('section').innerText(),/Loading/,'a skeleton, not loading text');
   await complete(page,fixtures.more.output);
   await page.getByText('More anniversary rows exist.',{exact:false}).waitFor();
-  assert.equal(await page.locator('li').count(),20);
-  assert.deepEqual(await page.locator('li a:nth-of-type(2)').evaluateAll(links=>links.map(link=>link.getAttribute('href'))),fixtures.more.output.rows.map(row=>`/deals?deal=${encodeURIComponent(row.deal_id)}`));
+  assert.equal(await page.locator('tbody tr').count(),20);
+  assert.deepEqual(await page.locator('tbody tr td:nth-child(2) a').evaluateAll(links=>links.map(link=>link.getAttribute('href'))),fixtures.more.output.rows.map(row=>`/deals?deal=${encodeURIComponent(row.deal_id)}`));
   await page.clock.install();
   await page.clock.fastForward(120000);
   assert.equal(await page.evaluate(()=>window.reads),1);
-  assert.equal(await page.locator('li a').first().getAttribute('href'),'/clients?record=synthetic-client');
-  assert.ok((await page.locator('li').first().innerText()).includes('2020-11-12'));
-  assert.ok((await page.locator('li').first().innerText()).includes('2026-11-12'));
-  assert.ok((await page.locator('li').first().innerText()).includes('6 days until'));
+  assert.equal(await page.locator('tbody tr a').first().getAttribute('href'),'/clients?record=synthetic-client');
+  const first=await page.locator('tbody tr').first().innerText();
+  assert.ok(first.includes('November 12, 2026'),'the anniversary reads in words');
+  assert.ok(first.includes('In 6 days'));
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   if(process.env.ANNIVERSARY_SCREENSHOT_DIR){
     await mkdir(process.env.ANNIVERSARY_SCREENSHOT_DIR,{recursive:true});
@@ -130,7 +130,7 @@ for (const [date, width, label] of [['2025-06-12', 1440, 'Jun 12, 2025'], ['', 3
     const panel = page.getByRole('region', { name: 'Closing anniversaries', exact: true });
     await panel.getByText(`Covers deals closed before ${label}.`, { exact: true }).waitFor({ timeout: 2500 });
     await complete(page, fixtures.ready.output);
-    await panel.locator('ol li').first().waitFor();
+    await panel.locator('tbody tr').first().waitFor();
     assert.doesNotMatch(await panel.innerText(), /first slice|scanned|skipped invalid/i);
   });
 }

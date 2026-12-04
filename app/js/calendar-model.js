@@ -126,11 +126,12 @@ function dayStrip(anchor) {
 /* ---------------------------------------------------------------- URL memory */
 
 /** The view the address names; anything unrecognised falls back, never errors. */
-export function parseCalendarState(search, today) {
+export function parseCalendarState(search, today, fallback = "month") {
   const params = new URLSearchParams(search || "");
   const requested = params.get("view");
-  const view = requested === "list" || CALENDAR_VIEWS.includes(requested) ? requested : "month";
   const day = params.get("day") === UNDATED ? UNDATED : toDay(params.get("day"));
+  // A link to a day opens the month at that day, whatever the opening view.
+  const view = requested === "list" || CALENDAR_VIEWS.includes(requested) ? requested : day ? "month" : fallback;
   const anchor = toDay(params.get("d")) || toDay(day) || today;
   return settleOpenDay({ view, anchor, day });
 }

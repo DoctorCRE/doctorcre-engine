@@ -244,7 +244,7 @@ test('R7 detail outages recover automatically and late failure cannot replace an
  assert.doesNotMatch(await page.locator('#panelBody').textContent(),/Updates temporarily unavailable/);
 });
 for(const width of [1440,390]) test('R8 list history has no persistent Undo at '+width,async t=>{
- const {page}=await open(t,{width});await page.locator('#listView').click();
+ const {page}=await open(t,{width});await page.locator('#dealView').selectOption('list');
  assert.equal(await page.locator('[data-id="d14"] [data-undo]').count(),0);
  assert.equal(await page.locator('[data-id="d14"] .auto-move').count(),1,'automatic history remains visible');
 });

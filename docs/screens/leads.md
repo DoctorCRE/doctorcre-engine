@@ -20,6 +20,7 @@ The [multi-record Claim](../visuals/flows.md#g121--claim-an-eligible-lead) revie
 ## Drawer
 
 - [ ] The lead's name opens its drawer with owner, stage, contact details, plans, timing, research, correspondence and stage history. Older correspondence and stage changes load on request.
+- [ ] A lead at Opportunity, or a qualified lead, shows **Turn into deal** in its drawer. It opens Deals with that prospect and the same Add deal the Prospects lane offers, with the name, newest note and claimed owner filled in. Saving runs the existing conversion; Cancel leaves the lead unchanged.
 - [ ] The lead detail shows the signed-in partner's completed Doc child results for this exact lead. Each result links back to its child in Doc. The engine supplies these as `detail.doc_results` with `job_id`, `text`, and `href`.
 - [ ] Documents lists the versions filed from the lead's **Reach out** chat. Open a file or read its exact extracted pages when available. Removing a chip from the chat leaves the filed version in Documents.
 - [ ] The engine's drawer response and history pages keep the Leads workspace envelope. Its lead rows and market counts cover the selected lead. The board request supplies the full list and market counts.

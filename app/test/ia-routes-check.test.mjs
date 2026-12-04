@@ -14,7 +14,7 @@ const originalPaths = [
   "/", "/workspace", "/deals", "/leads",
   "/clients", "/vendors", "/calendar",
   "/pipeline", "/business", "/status", "/notifications",
-  "/conversations",
+  "/conversations", "/deal-workflow", "/calls", "/calls.html",
 ];
 
 const newHomes = {
@@ -23,6 +23,9 @@ const newHomes = {
   "/business": "/",
   "/notifications": "/updates",
   "/conversations": "/doc-chats",
+  "/deal-workflow": "/knowledge?tab=playbook",
+  "/calls": "/deals",
+  "/calls.html": "/deals",
 };
 
 const html = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
@@ -58,6 +61,12 @@ test("the approved map accounts for every original path with a permanent home", 
       navigationItems.map((item) => item.label), `${path}: identical navigation`,
     );
   }
+});
+
+test("the old Deal workflow address keeps its deal on the Knowledge playbook tab", async () => {
+  const response = await handleDoctorcreRequest(new Request(`${origin}/deal-workflow?deal=demo-deal`), env);
+  assert.equal(response.status, 308);
+  assert.equal(response.headers.get("location"), `${origin}/knowledge?tab=playbook&deal=demo-deal`);
 });
 
 test("the old Tours index leads to the Deals board", async () => {

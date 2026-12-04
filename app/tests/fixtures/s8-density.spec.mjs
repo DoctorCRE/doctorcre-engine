@@ -55,7 +55,7 @@ for (const width of [1440, 390]) for (const theme of ['dark', 'light']) {
     test('Deals lists keep touch targets and metadata readable', async ({ page }) => {
       await page.goto('http://localhost/deals');
       await expect(page.locator('.kanban-card').first()).toBeVisible();
-      await page.locator('#listView').click();
+      await page.locator('#dealView').selectOption('list');
       await capture(page, 'deals-list');
       const row = page.locator('.deal-row').filter({ hasNot: page.locator('.auto-move') }).first();
       const target = row.getByRole('button').first();

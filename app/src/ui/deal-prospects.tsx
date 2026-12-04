@@ -305,6 +305,7 @@ function ProspectDetail({
   turnIntoDeal,
   focusFollowUp,
   stepId,
+  convert,
 }: {
   id: string;
   client: ProspectClient;
@@ -317,8 +318,10 @@ function ProspectDetail({
   turnIntoDeal: (prospect: Parameters<ProspectActions["turnIntoDeal"]>[0]) => void;
   focusFollowUp: boolean;
   stepId: string | null;
+  convert: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const converting = useRef(convert);
   const followUps = useRef<HTMLHeadingElement>(null);
   const linkedStep = useRef<HTMLLIElement>(null);
   const [revision, update] = useState(0);
@@ -342,6 +345,15 @@ function ProspectDetail({
       target?.focus();
     }
   }, [focusFollowUp, loaded]);
+  // The Leads drawer's Turn into deal arrives with convert=1 and opens Add deal once, as the button here does.
+  useEffect(() => {
+    if (!converting.current || !row || !canSave || !filters.actor) return;
+    converting.current = false;
+    const url = new URL(location.href);
+    url.searchParams.delete("convert");
+    history.replaceState(history.state, "", url);
+    turnIntoDeal(row);
+  }, [row, canSave, filters.actor, turnIntoDeal]);
   const reload = () => update((value) => value + 1);
   const saved = () => {
     reload();
@@ -567,6 +579,7 @@ function ProspectLane({
           stepOriginLabel={stepOriginLabel}
           focusFollowUp={initial === opened && query.get("focus") === "follow-up"}
           stepId={initial === opened ? query.get("step") : null}
+          convert={initial === opened && query.get("convert") === "1"}
           turnIntoDeal={(row) => turnIntoDeal(row, () => open(null))}
           close={returnToReview ?? (() => open(null))}
           closeLabel={returnToReview ? "Back to Monday review" : "Back to Deals"}

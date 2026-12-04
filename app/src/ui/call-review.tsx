@@ -663,8 +663,16 @@ export function mountCallReview(container: HTMLElement, options: Options) {
             The call review is still busy. Try Refresh call review in a minute. Your place in this review is kept.
           </p>
         )}
-        {load.state === "unavailable" && <p role="alert">{load.message}</p>}
-        {notice && <p role="alert">{notice}</p>}
+        {load.state === "unavailable" && (
+          <p className="notice" role="alert">
+            {load.message}
+          </p>
+        )}
+        {notice && (
+          <p className="notice" role="alert">
+            {notice}
+          </p>
+        )}
         {["ready", "retrying", "paused"].includes(load.state) && item && (
           <>
             <p className="call-review-meta">
@@ -699,7 +707,7 @@ export function mountCallReview(container: HTMLElement, options: Options) {
                 <dd>{proposalText(item.candidate)}</dd>
               </div>
             </dl>
-            <blockquote aria-label="What was said">
+            <blockquote className="notice" aria-label="What was said">
               {item.candidate.evidence_quote || "No transcript quote included. Check the full report below."}
             </blockquote>
             <div className="call-review-actions">
@@ -1020,8 +1028,16 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
         <link rel="stylesheet" href="/css/call-review.css" />
         {state === "loading" && <p role="status">Loading call review…</p>}
         {state === "saving" && <p role="status">Saving your decision…</p>}
-        {!busy && readFailed && <p role="alert">Could not load all of the call review. Try refreshing.</p>}
-        {showNotice && <p role="alert">{notice}</p>}
+        {!busy && readFailed && (
+          <p className="notice" role="alert">
+            Could not load all of the call review. Try refreshing.
+          </p>
+        )}
+        {showNotice && (
+          <p className="notice" role="alert">
+            {notice}
+          </p>
+        )}
         {ready && !readFailed && !calls.length && <p role="status">No recorded calls found.</p>}
         {ready && calls.length > 0 && !needsDecision && !readFailed && <p role="status">Call review complete.</p>}
         {calls.map((call) => (
@@ -1061,7 +1077,11 @@ export function mountEngineCallReview(container: HTMLElement, options: EngineCal
                 {proposal.owner && <p>Assigned to {partnerNames[proposal.owner] ?? proposal.owner}</p>}
                 {proposal.due_on && <p>Due {options.dateLabel(proposal.due_on) ?? proposal.due_on}</p>}
                 {proposal.phase_on && <p>Effective {options.dateLabel(proposal.phase_on) ?? proposal.phase_on}</p>}
-                {proposal.evidence && <blockquote aria-label="What was said">{proposal.evidence}</blockquote>}
+                {proposal.evidence && (
+                  <blockquote className="notice" aria-label="What was said">
+                    {proposal.evidence}
+                  </blockquote>
+                )}
                 {proposal.status === "pending" && (
                   <>
                     {proposal.currentStep !== undefined && (

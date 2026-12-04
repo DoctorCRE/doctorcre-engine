@@ -704,7 +704,11 @@ for (const [width, height] of laptops)
     const planned = [{ id: "00000000-0000-4000-8000-00000000c005", planned_on: "2026-12-03" }];
     for (const plans of [[], planned]) {
       const { page } = await openDeal(t, width, height, plans);
-      await page.getByRole("tab", { name: "Tours" }).click();
+      await page
+        .getByRole("tab", { name: "Tours", exact: true })
+        .or(page.getByRole("button", { name: "Plan a tour" }))
+        .filter({ visible: true })
+        .click();
       const past = page.getByRole("region", { name: "Past tours" });
       await past.getByRole("heading", { name: "November 20, 2026", exact: true }).waitFor();
       await page.screenshot({ path: `${shots}/tours-${plans.length}-planned-${width}.png` });

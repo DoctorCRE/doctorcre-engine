@@ -32,7 +32,9 @@ App source came from a history-free export of `DoctorCRE/doctorcre-app`, pinned 
 
 ## Releasing the App and Engine
 
-A successful main-push `check` triggers one deploy of the checked commit. GitHub Actions publishes Engine staging, App staging, Engine production, and App production in that order. Staging must pass before production changes. The workflow records each prior Worker version. It verifies the Engine through `/health` and the App through `/app-release`, `/status`, signed-out route checks, and production Chromium smoke.
+A successful main-push `check` triggers one deploy of the checked commit. GitHub Actions publishes Engine staging, App staging, Engine production, and App production in that order. Staging must pass before production changes. The workflow records each prior Worker version. It verifies the Engine through `/health` and the App through `/app-release`, `/status`, signed-out route checks, and production Chromium smoke. `/status` stays ungated for this check. Partners see the same read in Settings under App status, which **Status** in the account menu opens; it shows the build, environment, when the release was published and when it was checked.
+
+The App Worker keeps retired addresses working: `/calls` and `/calls.html` go to Deals, old tour pages go to Deals (or a named deal's Tours tab), and `/deal-workflow` goes to Knowledge's Workflow playbook tab with its `deal`.
 
 App production requires one active version at 100% whose source is the checked commit or an ancestor in this repository. The publisher reads the active version and source again after upload before promoting.
 

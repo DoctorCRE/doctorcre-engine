@@ -172,7 +172,7 @@ function DocLinkSettings({ request }: { request: DocLinkRequest }) {
   }
 
   return (
-    <section className="card glass" aria-labelledby="docLinkTitle">
+    <section className="card" aria-labelledby="docLinkTitle">
       <div className="card-heading">
         <h2 id="docLinkTitle">Doc link</h2>
       </div>
@@ -364,7 +364,7 @@ function DocGrantSettings({ request }: { request: DocLinkRequest }) {
   }
 
   return (
-    <section className="card glass" aria-labelledby="docGrantsTitle">
+    <section className="card" aria-labelledby="docGrantsTitle">
       <h2 id="docGrantsTitle">Doc approvals</h2>
       {grants?.map((scope) => (
         <div key={scope.id}>

@@ -291,10 +291,11 @@ test("partners see and manage prospects from Deals", async (t) => {
       const birchDetail = page.getByRole("dialog", { name: birchProspect.name });
       const turn = birchDetail.getByRole("button", { name: "Turn into deal" });
       await page.goto(`${server.origin}/deals?mode=live`);
+      // A phone's top bar leaves out the Updated time, so wait for the read rather than its label.
       await page
         .locator("#boardAsOf")
         .filter({ hasText: /^Updated / })
-        .waitFor();
+        .waitFor({ state: "attached" });
       const lane = page.locator("#prospectsLane");
       const loadError = page.getByRole("alert").filter({ hasText: "Could not load prospects." });
       assert.equal(await lane.count(), 0, `Prospects lane should be absent at ${width}px before the switch`);
@@ -466,8 +467,7 @@ test("partners see and manage prospects from Deals", async (t) => {
       const tileText = await entries.allTextContents();
       await page.screenshot({ path: `out/test-artifacts/prospect-list-rows/board-${width}.png` });
 
-      const list = page.getByRole("button", { name: "List", exact: true });
-      await list.click();
+      await page.locator("#dealView").selectOption("List");
       await settles(async () =>
         assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), "0px"),
       );
@@ -505,12 +505,12 @@ test("partners see and manage prospects from Deals", async (t) => {
       await dialog.waitFor();
       assert.match((await dialog.textContent()) ?? "", /Referral[\s\S]*Call again[\s\S]*First line/);
       await dialog.getByRole("button", { name: "Back to Deals" }).click();
-      await page.getByRole("button", { name: "Board", exact: true }).click();
+      await page.locator("#dealView").selectOption("Board");
       await settles(async () =>
         assert.equal(await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius), tileRadius),
       );
       assert.deepEqual(await titles(), prospectNames);
-      await list.click();
+      await page.locator("#dealView").selectOption("List");
       await open.click();
       await dialog.getByRole("button", { name: "Turn into deal" }).click();
       const unclaimedForm = page.getByRole("dialog", { name: "Add deal" });
@@ -518,6 +518,18 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.equal(await unclaimedOwner.inputValue(), "");
       assert.equal(await unclaimedOwner.evaluate((control) => control.matches(":invalid")), true);
       await unclaimedForm.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor();
+      // The Leads drawer's Turn into deal lands here and opens the same Add deal, once.
+      const listPage = page.url();
+      await page.goto(`${server.origin}/deals?mode=live&prospect=${party}&convert=1`);
+      await unclaimedForm.waitFor();
+      assert.equal(await unclaimedForm.getByLabel("Deal name").inputValue(), prospect.name);
+      assert.equal(new URL(page.url()).searchParams.get("convert"), null, "a reload does not open Add deal again");
+      await unclaimedForm.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor();
+      assert.equal(await unclaimedForm.isVisible(), false);
+      await page.goto(listPage);
+      await open.click();
       await dialog.waitFor();
       notes = [{ ...note, activity_id: crypto.randomUUID(), summary: "Other partner update" }, ...notes];
       await dialog.getByRole("button", { name: "Reload prospect" }).click();

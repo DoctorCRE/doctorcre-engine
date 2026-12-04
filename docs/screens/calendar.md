@@ -5,7 +5,7 @@ Available items depend on the sign-in and data sources. With legacy sign-in and 
 
 ## What a partner sees and does
 
-- Switch between **Month**, **Week**, **Day**, and **List**. Previous and Next move by one month, week, or day. **Today** opens Day view and focuses today's date.
+- Switch between **Month**, **Week**, **Day**, and **List**. A phone opens on **List** unless the address names a view; a computer opens on **Month**. On a phone the List view keeps its controls on one row and leaves out the period and count, since the agenda names its own days. Month, Week and Day keep Previous, Next, the period, **Today** and the view switcher on one row. Previous and Next move by one month, week, or day. **Today** opens Day view and focuses today's date.
 - Month shows items on each day. On a wide screen, a count opens items that do not fit. On a phone, the day shows all its items. Week shows the days and their items.
 - Day shows a 24-hour timeline in Central time, with timed Outlook meetings at their start times. Overlapping meetings sit side by side. An all-day band above the timeline holds next steps, critical dates, all-day meetings, and date-only planned tours.
 - The Month, Week, and Day toolbar counts items by type for the period shown. It counts each late step once when today is in the period. The count stays readable when the toolbar wraps, and the Updated time stays with Refresh. [Header design rule](../design-principles.md#2-header-height-one-bar-and-one-toolbar-row)

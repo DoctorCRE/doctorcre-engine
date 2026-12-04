@@ -1,0 +1,401 @@
+import type { Browser } from "@e2e-dev/web";
+import { expect, type JsonValue } from "e2e";
+import { examplePlaybook } from "../../test/fixtures/deal-playbook.synthetic.ts";
+import {
+  anniversaries,
+  calendarList,
+  calendarMeetings,
+  chat,
+  chatTurns,
+  homeDashboard,
+  homeMeetings,
+  knowledgeRevisions,
+  populatedDealId,
+  populatedDealRoom,
+  populatedTours,
+  withBusyBoard,
+  withManyAccounts,
+  withManySteps,
+} from "../fixtures/spatial-records.ts";
+import { isPhone, type Layout, measure, seed, settled, spatialTest, stubJson } from "./spatial.ts";
+
+const test = spatialTest();
+type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
+
+/**
+ * Budgets from flows B. `first` is the main view's first row, card or message;
+ * `records` are the record rows, cards or messages whose area makes the data share.
+ * A screen without a data budget only logs its share.
+ */
+type Budget = {
+  id: string;
+  path: string;
+  first: string;
+  records: string;
+  firstRecord: number;
+  data?: number;
+  phoneChrome: number;
+  prepare?: (app: App, browser: Browser) => Promise<void>;
+};
+
+const budgets: Budget[] = [
+  {
+    id: "B1 Home",
+    path: "/",
+    first: ".home-bento-tile [data-inbox-row]",
+    records: ".home-bento-tile :is([data-inbox-row], .kanban-card, li, .home-today-row)",
+    firstRecord: 112,
+    data: 35,
+    phoneChrome: 25,
+    prepare: stubHome,
+  },
+  {
+    id: "B2 Deals board",
+    path: "/deals",
+    first: ".kanban-card",
+    records: ".kanban-card",
+    firstRecord: 112,
+    data: 30,
+    phoneChrome: 25,
+    prepare: busyBoard,
+  },
+  {
+    id: "B3 Deal Overview",
+    path: "/deals?deal=d14",
+    first: "#workspace-overview :is(.critical-date, .deal-path-tile)",
+    records: "#workspace-overview :is(.critical-date, .deal-path-tile, .deal-next-steps li)",
+    firstRecord: 200,
+    phoneChrome: 30,
+  },
+  {
+    id: "B3 Deal Activity",
+    path: "/deals?deal=d14&tab=activity",
+    first: "#workspace-activity :is(.workspace-events > li, .activity-row)",
+    records: "#workspace-activity :is(.workspace-events > li, .activity-row)",
+    firstRecord: 200,
+    data: 30,
+    phoneChrome: 30,
+  },
+  dealTab(
+    "Overview",
+    "overview",
+    "#workspace-overview :is(.critical-date, .deal-path-tile)",
+    30,
+    "#workspace-overview :is(.critical-date, .deal-path-tile:has(.deal-path-fold), .deal-next-steps li:not(:empty), .deal-overview-side .activity-row)",
+  ),
+  dealTab(
+    "Plan",
+    "plan",
+    "#workspace-plan :is(.timeline-row:has(.timeline-name):not(.timeline-group), .deal-plan-item)",
+  ),
+  dealTab("Activity", "activity", "#workspace-activity :is(.activity-row, .workspace-events > li)", 30),
+  dealTab("Tours", "tours", "#workspace-tours :is(.tour-plan, .past-tour)"),
+  dealTab("Documents", "documents", "#workspace-documents :is(.deal-document-list li, [data-document-id])"),
+  dealTab("Client website", "client-portal", "#workspace-client-portal .deal-client-portal-preview"),
+  {
+    id: "B4 Ask Doc",
+    path: `/doc-chats?mode=live&id=${chat.id}`,
+    first: ".doc-chat__turns > li",
+    records: ".doc-chat__turns > li",
+    firstRecord: 160,
+    data: 30,
+    phoneChrome: 30,
+    prepare: stubChat,
+  },
+  {
+    id: "B5 Knowledge revisions",
+    path: "/knowledge",
+    first: ".knowledge-list li",
+    records: ".knowledge-list li",
+    firstRecord: 112,
+    data: 35,
+    phoneChrome: 25,
+    prepare: seedKnowledge,
+  },
+  {
+    id: "B5 Knowledge Playbook",
+    path: "/knowledge?tab=playbook&mode=live",
+    first: ".playbook-step",
+    records: ".playbook-step",
+    firstRecord: 112,
+    data: 35,
+    phoneChrome: 25,
+    prepare: stubPlaybook,
+  },
+  {
+    id: "B6 Closing anniversaries",
+    path: "/leases",
+    first: "[aria-label='Closing anniversaries'] tbody tr",
+    records: "[aria-label='Closing anniversaries'] tbody tr",
+    firstRecord: 112,
+    data: 30,
+    phoneChrome: 25,
+    prepare: stubAnniversaries,
+  },
+  {
+    id: "B7 National Accounts",
+    path: "/deals?view=national&mode=live",
+    first: ".account-grid > *",
+    records: ".account-grid > *",
+    firstRecord: 112,
+    data: 30,
+    phoneChrome: 25,
+    prepare: stubAccounts,
+  },
+  {
+    id: "B8 Calendar",
+    path: "/calendar?mode=live",
+    // A week with days, never the weekday label row; the phone opens on the agenda.
+    first: "#calGrid:not([hidden]) .cal-week:has(.cal-day), #calListLayout:not([hidden]) li",
+    records: "#calGrid:not([hidden]) .cal-week:has(.cal-day), #calListLayout:not([hidden]) li",
+    firstRecord: 112,
+    phoneChrome: 25,
+    prepare: stubCalendarList,
+  },
+  {
+    id: "B9 Invoices",
+    path: "/invoices",
+    first: ".invoice-row",
+    records: ".invoice-row",
+    firstRecord: 112,
+    data: 30,
+    phoneChrome: 30,
+  },
+];
+
+/** One tab of a deal with every tab populated; a tab with `data` also holds the desktop share floor. */
+function dealTab(name: string, tab: string, records: string, data?: number, share = records): Budget {
+  return {
+    id: `B3 populated deal ${name}`,
+    path: `/deals?deal=${populatedDealId}&tab=${tab}&mode=live`,
+    first: records,
+    records: share,
+    firstRecord: 200,
+    ...(data === undefined ? {} : { data }),
+    phoneChrome: 30,
+    prepare: stubDealRoom,
+  };
+}
+
+/** A JSON-RPC reply to one App tool call, as the App Worker's /mcp answers it. */
+async function stubTool(
+  browser: Browser,
+  tool: string,
+  answer: (args: Record<string, JsonValue>) => JsonValue | undefined,
+) {
+  await browser.route(/\/mcp$/, async (route) => {
+    const call = JSON.parse(route.request.postData ?? "{}");
+    const result = call.params?.name === tool ? answer(call.params.arguments ?? {}) : undefined;
+    if (result === undefined) return route.fallback();
+    await route.fulfill({
+      json: { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } },
+    });
+  });
+}
+async function stubDealRoom(app: App, browser: Browser) {
+  await stubTool(browser, "get-deal-room", (args) => (args.deal === populatedDealId ? populatedDealRoom : undefined));
+  await stubJson(app, browser, new RegExp(`/api/engine/deals/${populatedDealId}/tours(\\?.*)?$`), populatedTours);
+  // The Worker marks the page when tours come from the Engine; the fixture server serves the page unmarked.
+  await browser.addInitScript(() => {
+    const mark = () => document.documentElement?.setAttribute("data-deal-tours-from-engine", "");
+    mark();
+    new MutationObserver(mark).observe(document, { childList: true });
+  });
+}
+async function stubAccounts(_app: App, browser: Browser) {
+  await stubTool(browser, "deal-room-board", () =>
+    withManyAccounts({
+      schema_version: "local-deals-board.v2",
+      actor: "joe",
+      as_of: new Date().toISOString(),
+      deals: [],
+      lost_deals: [],
+      closed_deals: [],
+      accounts: [],
+    }),
+  );
+}
+
+async function stubHome(app: App, browser: Browser) {
+  await seed(app, browser, "large");
+  await stubJson(app, browser, /\/api\/engine\/home\/inbox\?view=dashboard/, homeDashboard);
+  await stubJson(app, browser, "/api/engine/home/today", {
+    ok: true,
+    schema_version: "home-today.v1",
+    today: "2026-12-03",
+    viewer: "joe",
+    meetings: { state: "ready", items: homeMeetings },
+    reminders: { state: "empty", late: [], upcoming: [] },
+  });
+  await stubJson(app, browser, /\/api\/engine\/weekly-reviews\?/, {
+    items: [],
+    open_deals: { count: 160, parked_count: 0, unit: "deals", revision: 1 },
+  });
+}
+async function busyBoard(app: App, browser: Browser) {
+  const seedUrl = new URL("/data/board-seed.json", app.baseUrl);
+  const busy = withBusyBoard(await (await fetch(seedUrl)).json());
+  await browser.route(seedUrl.href, (route) => route.fulfill({ json: busy }));
+}
+async function stubChat(app: App, browser: Browser) {
+  await stubJson(app, browser, /\/api\/engine\/doc\/conversations(\?.*)?$/, {
+    conversations: [chat],
+    next_before: null,
+  });
+  await stubJson(app, browser, new RegExp(`/api/engine/doc/conversations/${chat.id}(\\?.*)?$`), {
+    conversation: chat,
+    turns: chatTurns,
+  });
+}
+async function seedKnowledge(_app: App, browser: Browser) {
+  await browser.addInitScript(
+    (rows) => sessionStorage.setItem("doctorcre.fixture.knowledge", JSON.stringify({ revisions: rows })),
+    knowledgeRevisions,
+  );
+}
+async function stubCalendarList(app: App, browser: Browser) {
+  await seed(app, browser, "large");
+  await stubJson(app, browser, /\/api\/engine\/calendar\/list\?/, calendarList);
+  await stubJson(app, browser, /\/api\/engine\/calendar\/meetings\?/, calendarMeetings);
+}
+async function stubPlaybook(app: App, browser: Browser) {
+  // A JSON round trip turns the typed playbook into the plain JSON the route serves.
+  const playbook: JsonValue = withManySteps(JSON.parse(JSON.stringify(examplePlaybook())));
+  await stubJson(app, browser, /\/api\/engine\/knowledge\/workflow-playbook/, playbook);
+}
+async function stubAnniversaries(app: App, browser: Browser) {
+  await stubJson(app, browser, "/api/engine/closing-anniversaries", anniversaries);
+}
+
+for (const budget of budgets) {
+  test(`${budget.id} meets its density budget`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    await budget.prepare?.(app, browser);
+    await app.open(budget.path);
+    await expect(browser.locator(budget.first).first()).toBeVisible();
+    await settled(browser);
+    const phone = await isPhone(browser);
+    const first: Layout = await measure(browser, budget.first);
+    const data: Layout = await measure(browser, budget.records);
+    const round = (value: number | null) => (value === null ? "none" : value.toFixed(1));
+    const report = `${budget.id} ${phone ? "phone" : "desktop"}: first ${round(first.firstRecord)}px, data ${round(data.dataShare)}%, chrome ${round(first.chrome)}%, page ${first.pageHeight}/${first.fold.height}px, overflow ${first.overflow}px`;
+    expect(first.overflow, report).toBe(0);
+    if (phone) {
+      expect(first.firstRecord ?? Number.POSITIVE_INFINITY, report).toBeLessThanOrEqual(
+        (first.fold.height * budget.phoneChrome) / 100,
+      );
+      return;
+    }
+    expect(first.firstRecord ?? Number.POSITIVE_INFINITY, report).toBeLessThanOrEqual(budget.firstRecord);
+    expect(first.pageHeight, report).toBeLessThanOrEqual(first.fold.height);
+    if (budget.data !== undefined) expect(data.dataShare, report).toBeGreaterThanOrEqual(budget.data);
+  });
+}
+
+test("B3 a phase tile's height follows its own content", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await app.open("/deals?deal=d14");
+  await expect(browser.locator(".deal-path")).toBeVisible();
+  const heights = await browser.evaluate(() => {
+    const tiles = [...document.querySelectorAll(".deal-path-tile")];
+    const longer = document.createElement("p");
+    longer.textContent = "Example first to-do\nExample second to-do\nExample third to-do";
+    longer.style.whiteSpace = "pre-line";
+    tiles[0]?.append(longer);
+    return tiles.map((tile) => tile.getBoundingClientRect().height);
+  });
+  const [longest, ...rest] = heights;
+  expect(rest.length, "the deal shows more than one phase tile").toBeGreaterThan(0);
+  for (const height of rest) expect(height, JSON.stringify(heights)).toBeLessThan(longest ?? 0);
+});
+
+test("B3 Deal tab strip ends within 200px at 1280×640", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await browser.setViewport({ width: 1280, height: 640 });
+  await app.open("/deals?deal=d14");
+  await expect(browser.locator(".workspace-tab").first()).toBeVisible();
+  const bottom = await browser.evaluate(
+    () => document.getElementById("workspaceTabs")?.getBoundingClientRect().bottom ?? Number.POSITIVE_INFINITY,
+  );
+  expect(bottom).toBeLessThanOrEqual(200);
+});
+
+test("B8 Calendar shows the whole month on a computer and opens on the agenda on a phone", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await app.open("/calendar");
+  await expect(browser.locator("#calGrid, #calListLayout").first()).toBeAttached();
+  if (await isPhone(browser)) {
+    await expect(browser.locator("#calListLayout")).toBeVisible();
+    return;
+  }
+  await expect(browser.locator(".cal-day-open").first()).toBeVisible();
+  const lastWeek = await browser.evaluate(() =>
+    Math.round(
+      Math.max(...[...document.querySelectorAll(".cal-day-open")].map((day) => day.getBoundingClientRect().bottom)),
+    ),
+  );
+  expect(lastWeek).toBeLessThanOrEqual(900);
+});
+
+test("B7 National Accounts shows fewer than four accounts as rows", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await app.open("/deals?view=national");
+  await expect(browser.locator(".account-grid > *").first()).toBeVisible();
+  const accounts = await browser.evaluate(() =>
+    [...document.querySelectorAll(".account-grid > *")].map((node) => Math.round(node.getBoundingClientRect().width)),
+  );
+  expect(accounts.length).toBeLessThan(4);
+  const main = await browser.evaluate(() =>
+    Math.round(document.querySelector(".account-grid")?.getBoundingClientRect().width ?? 0),
+  );
+  for (const width of accounts) expect(width, `account ${width}px of ${main}px`).toBeGreaterThanOrEqual(main - 2);
+});
+
+test("B2 an empty board column ends after its heading and Add deal", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await app.open("/deals");
+  await expect(browser.locator(".kanban-card").first()).toBeVisible();
+  const empty = await browser.evaluate(() =>
+    [...document.querySelectorAll(".kanban-column")]
+      .filter((column) => !column.querySelector(".kanban-card"))
+      .map((column) => Math.round(column.getBoundingClientRect().height)),
+  );
+  expect(empty.length).toBeGreaterThan(0);
+  for (const height of empty) expect(height, `empty column ${height}px`).toBeLessThanOrEqual(96);
+});
+
+test("B4 a new Ask Doc chat shows one line under the top bar and the composer at the bottom", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await stubJson(app, browser, /\/api\/engine\/doc\/conversations(\?.*)?$/, { conversations: [], next_before: null });
+  await app.open("/doc-chats?mode=live");
+  await expect(browser.locator(".doc-chat__empty")).toBeVisible();
+  const place = await browser.evaluate(() => ({
+    line: Math.round(document.querySelector(".doc-chat__empty")?.getBoundingClientRect().top ?? 9999),
+    composer: Math.round(document.querySelector("#docQuestion")?.getBoundingClientRect().bottom ?? 0),
+    fold: innerHeight,
+  }));
+  expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(160);
+  expect(place.composer, JSON.stringify(place)).toBeGreaterThanOrEqual(place.fold - 120);
+});

@@ -105,7 +105,7 @@ test('deal detail refresh replaces vendors and removes empty groups without losi
 
 for (const width of [390, 1280]) test(`list, parked and archived cards retain vendor groups at ${width}px`, async t => {
   const { page, errors } = await open(t, width);
-  await page.getByRole('button', { name: 'List', exact: true }).click();
+  await page.locator('#dealView').selectOption('List');
   const listCard = page.locator('.deal-list [data-id="d14"]');
   assert.equal(await listCard.locator('.deal-vendor-group').count(), 2);
   await listCard.locator('.deal-vendor-details summary').first().click();
@@ -124,7 +124,7 @@ for (const width of [390, 1280]) test(`list, parked and archived cards retain ve
     state.lostDeals = [{ ...deal, outcome: 'lost' }];
   });
   for (const name of ['Closed deals', 'Lost deals']) {
-    await page.getByRole('button', { name, exact: true }).click();
+    await page.locator('#dealView').selectOption(name);
     const card = page.locator('#closedDealsList [data-id="d14"]');
     assert.equal(await card.locator('.deal-vendor-group').count(), 2);
     await card.locator('.deal-vendor-details summary').first().click();
