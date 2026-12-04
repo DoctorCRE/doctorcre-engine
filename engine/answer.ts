@@ -27,6 +27,14 @@ const HINTS = {
 	file_not_uploaded: "Upload the file before attaching it.",
 	link_conflict: "Use the deal binding a partner reviewed.",
 	object_mismatch: "Upload the matching file before attaching it.",
+	pdf_text_missing:
+		"Save the PDF page text before sending structured readings.",
+	parsing_sufficient: "Use the lease candidate already read from the PDF text.",
+	extraction_attempted: "Review the existing structured readings.",
+	document_not_lease: "Choose a lease document.",
+	document_not_executed:
+		"Choose a lease signed by both parties with an execution date.",
+	property_unresolved: "Choose a deal property and suites on that property.",
 	already_filed: "Open the existing filing for this file.",
 	predecessor_not_found: "Choose a document on this deal to replace.",
 	predecessor_kind_differs: "Choose a document of the same kind to replace.",
@@ -356,6 +364,7 @@ export type Verb =
 	| "read-deal-document-text"
 	| "read-deal-email-thread"
 	| "read-deal-tour"
+	| "read-lease-candidate"
 	| "read-deal-workflow-playbook"
 	| "read-held-invoices"
 	| "read-home-card"

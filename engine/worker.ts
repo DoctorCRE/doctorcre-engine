@@ -31,6 +31,11 @@ import { closingAnniversaries } from "./deals/closing-anniversaries.ts";
 import { criticalDates } from "./deals/critical-dates.ts";
 import { contractDateWarningJobs } from "./deals/date-warnings.ts";
 import { dealFieldRestore } from "./deals/field-restore.ts";
+import {
+	leaseCandidates,
+	leaseExtractions,
+	leaseSaves,
+} from "./deals/lease-intake.ts";
 import { marketTerms } from "./deals/market-terms.ts";
 import { nationalAccounts } from "./deals/national-accounts.ts";
 import {
@@ -247,6 +252,8 @@ export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", dealSourceReads);
+partnerApi.route("/api/engine", leaseCandidates);
+partnerApi.route("/api/engine", leaseSaves);
 partnerApi.route("/api/engine", dealFieldRestore);
 partnerApi.route("/api/engine", recordVisitReads);
 partnerApi.route("/api/engine", recordVisitSaves);
@@ -411,6 +418,8 @@ app.route("/jobs", dealNoteDoor);
 app.route("/jobs", filedEmails);
 app.route("/jobs", attachmentFiles);
 app.route("/jobs", attachments);
+app.route("/jobs", leaseExtractions);
+app.route("/jobs", leaseSaves);
 app.route("/jobs", replyJobs);
 app.route("/jobs", mailContactPolicy);
 app.route("/jobs", invoiceEvidence);
