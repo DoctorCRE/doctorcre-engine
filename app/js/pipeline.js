@@ -2071,11 +2071,15 @@ const emptyDealTabs = new Set();
 let toursEmpty = null;
 function foldEmptyTabs(detail = state.panelDetail) {
   if (!detail) return;
-  if (!isEngineDealDetail(detail)) return void ($('tab-tours').hidden = $('tab-documents').hidden = false);
-  foldEmptyTab('documents', !detail.documents?.length && !detail.offers?.length);
-  // Tours and Documents wait out of the strip until their reads land, so a tab never shows and then folds.
-  if (toursEmpty === null) $('tab-tours').hidden = (pendingWorkspaceTab ?? workspaceTab) !== 'tours';
-  else foldEmptyTab('tours', toursEmpty);
+  if (!isEngineDealDetail(detail)) $('tab-tours').hidden = $('tab-documents').hidden = false;
+  else {
+    foldEmptyTab('documents', !detail.documents?.length && !detail.offers?.length);
+    // Tours and Documents wait out of the strip until their reads land, so a tab never shows and then folds.
+    if (toursEmpty === null) $('tab-tours').hidden = (pendingWorkspaceTab ?? workspaceTab) !== 'tours';
+    else foldEmptyTab('tours', toursEmpty);
+  }
+  // A tab that joins the strip can push the open tab out of view.
+  revealSelectedTab();
 }
 const emptyTabCopy = { tours: ['No tours planned', 'Plan a tour'], documents: ['No files', 'Add a document'] };
 const emptyTabRowsHtml = () => [...emptyDealTabs].filter(id => $(`tab-${id}`)?.hidden)
@@ -2102,6 +2106,7 @@ function selectWorkspaceTab(id) {
     $(`tab-${tab.id}`).tabIndex = selected ? 0 : -1;
     if ($(`workspace-${tab.id}`)) $(`workspace-${tab.id}`).hidden = !selected;
   }
+  revealSelectedTab();
   placeFreshness(id);
   // Leaving a tab that is known to be empty folds it back into its Overview row.
   foldEmptyTabs();
@@ -2170,6 +2175,14 @@ function mountChecklist(detail) {
   }).catch(() => { if (!retired) host.textContent = 'Checklist unavailable. Reopen the deal to try again.'; });
 }
 
+// A phone's sideways tab strip shows the open tab; scrollIntoView would also move the page.
+function revealSelectedTab() {
+  const strip = $('workspaceTabs');
+  const tab = strip.querySelector('[aria-selected="true"]');
+  if (!tab) return;
+  const [box, edge] = [tab.getBoundingClientRect(), strip.getBoundingClientRect()];
+  strip.scrollLeft += Math.min(0, box.left - edge.left) + Math.max(0, box.right - edge.right);
+}
 // A phone's path opens on the current phase; scrollIntoView would also move the page.
 function revealCurrentPhase() {
   const path = $('panelBody').querySelector('.deal-path');

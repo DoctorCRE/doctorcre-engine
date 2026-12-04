@@ -237,3 +237,30 @@ test("Documents takes a file by keyboard, click or drop and names it", async (t)
         );
       });
 });
+
+test("a sparse deal keeps its Updates heading at the top of the pane while the updates scroll", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1024, height: 768 } });
+  await page.goto(`${server.origin}/deals?mode=fixture&deal=d14`);
+  const pane = page.locator(".deal-overview-grid > .deal-overview-side");
+  const updates = pane.locator(".deal-updates");
+  await updates.locator(".updates-history > summary").click();
+  await updates.locator(".updates-history[open]").waitFor();
+  const probe = await pane.evaluate((pane) => {
+    pane.scrollTop = 90;
+    const heading = pane.querySelector(".deal-updates > h3");
+    return {
+      scrolled: pane.scrollTop,
+      headingTop: Math.round(heading?.getBoundingClientRect().top ?? Number.NEGATIVE_INFINITY),
+      paneTop: Math.round(pane.getBoundingClientRect().top),
+    };
+  });
+  assert.equal(probe.scrolled, 90, "the expanded updates scroll the pane");
+  assert.ok(probe.headingTop >= probe.paneTop - 1, `the heading stays in the pane: ${JSON.stringify(probe)}`);
+});

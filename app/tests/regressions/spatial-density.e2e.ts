@@ -528,6 +528,14 @@ for (const [theme, assist] of [
       [theme, assist] as const,
     );
     await settled(browser);
+    // The Add critical date panel's fields are Overview fields too; only the panel's own opening is awaited.
+    await browser.locator('#workspace-overview [popovertarget="addDatePanel"]').first().click();
+    await expect(browser.locator("#addDatePanel #criticalDateKind")).toBeVisible();
+    await browser.evaluate(async () => {
+      const panel = document.getElementById("addDatePanel");
+      await Promise.all((panel?.getAnimations({ subtree: true }) ?? []).map((run) => run.finished.catch(() => null)));
+      return null;
+    });
     const { text, marks } = await overviewContrast(browser);
     expect(text, "text under 4.5:1").toEqual([]);
     expect(marks, "controls, checkboxes, fields and fold cues under 3:1").toEqual([]);
@@ -670,7 +678,11 @@ function overviewContrast(browser: Browser) {
       ...[...(root?.querySelectorAll("[data-todo] summary") ?? [])].map(
         (box) => ["to-do mark", edge(box, getComputedStyle(box, "::before").borderTopColor)] as const,
       ),
-      ...[...(root?.querySelectorAll(".deal-overview-grid :is(textarea, select, input:not([type='hidden']))") ?? [])]
+      ...[
+        ...(root?.querySelectorAll(
+          ":is(.deal-overview-grid, #addDatePanel) :is(textarea, select, input:not([type='hidden']))",
+        ) ?? []),
+      ]
         .filter((field) => field.checkVisibility())
         .map((field) => [`${field.tagName} edge`, edge(field, getComputedStyle(field).borderTopColor)] as const),
       [

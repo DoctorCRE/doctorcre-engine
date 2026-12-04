@@ -42,7 +42,7 @@ With fewer than four national accounts, show hairline rows with the same metrics
 
 The deal page is the working record. Its header identifies one deal and makes its place in the board or review clear. Use the record name once and preserve where the partner came from.
 
-Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone facts and tabs scroll horizontally, and Quick add is in the deal top bar or the board bottom menu.
+Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, facts and tabs each keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
 
 <a name="L201"></a>
 

@@ -86,7 +86,7 @@ async function openDeal(
     rejectNote?: () => Promise<Response | undefined>;
     [fact: string]: unknown;
   } = {},
-  { theme }: { theme?: "light" | "dark" } = {},
+  { theme, touch = false }: { theme?: "light" | "dark"; touch?: boolean } = {},
   tourFixture?: { actor(): string; respond(request: Request): Promise<Response | undefined> },
 ) {
   const server = await startWorkerFixture({
@@ -98,7 +98,8 @@ async function openDeal(
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width, height } });
+  // A touch phone reports no hover and a coarse pointer, which the shell's phone layout keys on.
+  const page = await browser.newPage({ viewport: { width, height }, ...(touch && { isMobile: true, hasTouch: true }) });
   t.after(async () => {
     try {
       await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -2088,6 +2089,71 @@ test("Overview Communication enforces partner-scoped summaries, deduplication, e
   await comm.getByText("Dell summary: Sam confirmed tour time.", { exact: true }).waitFor();
   assert.ok(detailReads > readsBeforeFailRetry, "initial failure Retry performed a new read");
 });
+
+for (const [width, height] of [
+  [390, 844],
+  [320, 568],
+] as const)
+  test(`a phone opened on Client website at ${width}x${height} shows that tab in the strip`, async (t) => {
+    const { page, origin } = await openDeal(t, width, height, [], fourDates(), { ...sideFacts, plan: signingPlan });
+    await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=client-portal`);
+    await page.waitForLoadState("networkidle");
+    const strip = page.locator("#workspaceTabs");
+    const tab = strip.getByRole("tab", { name: "Client website", exact: true });
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    assert.deepEqual(
+      await strip.getByRole("tab").allTextContents(),
+      ["Overview", "Plan", "Activity", "Tours", "Documents", "Client website"],
+      "all six tabs are offered",
+    );
+    const [tabBox, stripBox] = [await tab.boundingBox(), await strip.boundingBox()];
+    assert.ok(tabBox && stripBox);
+    assert.ok(
+      tabBox.x >= stripBox.x - 1 && tabBox.x + tabBox.width <= stripBox.x + stripBox.width + 1,
+      `the open tab shows whole without scrolling the strip: ${JSON.stringify({ tabBox, stripBox })}`,
+    );
+  });
+
+// A landscape touch phone reads the deal header like a portrait one: one line of facts that scrolls sideways.
+for (const [width, height] of [
+  [390, 844],
+  [700, 390],
+  [740, 360],
+  [844, 390],
+] as const)
+  test(`a touch screen at ${width}x${height} reaches a long client name and taps it`, async (t) => {
+    const client = "Example Exceptionally Long Dental Practice and Medical Group of the Greater Example Valley";
+    const { page } = await openDeal(t, width, height, [], fourDates(), { client_name: client }, { touch: true });
+    const strip = page.locator("#workspaceFacts .workspace-facts");
+    const name = strip.getByRole("link", { name: client });
+    await name.waitFor();
+    const rows = await strip.evaluate((node) => {
+      const tops = [...node.children].map((fact) => Math.round(fact.getBoundingClientRect().top));
+      return { rows: new Set(tops).size, overflow: getComputedStyle(node).overflowX };
+    });
+    assert.deepEqual(rows, { rows: 1, overflow: "auto" }, "the facts keep one line and scroll sideways");
+    // The name may be wider than the screen, so each end in turn scrolls into the strip.
+    for (const inline of ["end", "start"] as const) {
+      const ends = await name.evaluate((node, inline) => {
+        node.scrollIntoView({ block: "nearest", inline });
+        const [box, strip] = [node.getBoundingClientRect(), node.closest(".workspace-facts")?.getBoundingClientRect()];
+        return strip ? { start: box.left - strip.left, end: strip.right - box.right } : null;
+      }, inline);
+      assert.ok(ends && ends[inline] >= -1, `the client name's ${inline} scrolls into view: ${JSON.stringify(ends)}`);
+    }
+    const nameBox = await name.boundingBox();
+    assert.ok(nameBox);
+    assert.ok(nameBox.height >= 44, `the client link is a ${nameBox.height}px touch target`);
+    const hit = await name.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      return [box.top + 2, box.bottom - 2].every((y) => {
+        const top = document.elementFromPoint(box.left + box.width / 2, y);
+        return top !== null && node.contains(top);
+      });
+    });
+    assert.equal(hit, true, "taps across the link's full height reach it");
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  });
 
 test("a long client name fits a 360px screen", async (t) => {
   const client = "Example Exceptionally Long Dental Practice and Medical Group";
