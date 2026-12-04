@@ -41,6 +41,25 @@ jobs:
           fi
           echo "app=$app" >> "$GITHUB_OUTPUT"
 
+  engine-static:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &setup-engine
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run dead
+      - run: npm run build
+
   engine:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -60,14 +79,8 @@ jobs:
     env:
       TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: npm
-          cache-dependency-path: package-lock.json
+      - *checkout
+      - *setup-engine
       - run: npm ci
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -76,7 +89,7 @@ jobs:
             out/engine.tsbuildinfo
           key: engine-compilers-${{ runner.os }}-${{ hashFiles('.node-version', 'package-lock.json') }}-${{ github.sha }}
           restore-keys: engine-compilers-${{ runner.os }}-${{ hashFiles('.node-version', 'package-lock.json') }}-
-      - run: npm run check:engine
+      - run: node scripts/database-check.ts
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -85,7 +98,7 @@ jobs:
             out/engine.tsbuildinfo
           key: engine-compilers-${{ runner.os }}-${{ hashFiles('.node-version', 'package-lock.json') }}-${{ github.sha }}
 
-  app:
+  app-static:
     needs: changes
     if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-24.04
@@ -94,10 +107,9 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - *checkout
+      - &setup-app
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 26.12.1
           cache: npm
@@ -118,11 +130,7 @@ jobs:
           npm run privacy:check
         env:
           DOCTORCRE_PRIVACY_CORPUS_JSON: ${{ secrets.DOCTORCRE_PRIVACY_CORPUS_JSON }}
-      - run: npm run check
-      - run: npm run build
-      - run: npm run artifact:verify
-      - run: npm run deployment:check
-      - run: node --test test/client-lint-check.test.mjs
+      - run: npm run check:static
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -131,6 +139,46 @@ jobs:
             app/out/app.tsbuildinfo
             app/out/worker.tsbuildinfo
           key: app-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
+
+  app-unit:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - *checkout
+      - *setup-app
+      - run: npm ci
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/node-compile-cache
+          key: app-unit-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
+          restore-keys: app-unit-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-
+      - run: npm run check:unit
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/node-compile-cache
+          key: app-unit-compilers-${{ runner.os }}-${{ hashFiles('app/package-lock.json') }}-${{ github.sha }}
+
+  app-build:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - *checkout
+      - *setup-app
+      - run: npm ci
+      - run: npm run build
+      - run: npm run artifact:verify
+      - run: npm run deployment:check
 
   app-browser:
     name: app-browser (${{ matrix.lane }}${{ matrix.shard }})
@@ -153,14 +201,8 @@ jobs:
       run:
         working-directory: app
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 26.12.1
-          cache: npm
-          cache-dependency-path: app/package-lock.json
+      - *checkout
+      - *setup-app
       - run: npm ci
       - uses: ./.github/actions/setup-browsers
         with:
@@ -172,7 +214,11 @@ jobs:
         run: |
           npm run pretest
           mkdir -p out/browser-results
-          node --test --test-shard="$SHARD/4" --test-concurrency=2 --test-timeout=180000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=out/browser-results/junit.xml test/*.test.mjs test/*.browser.ts
+          files=()
+          for file in test/*.test.mjs test/*.browser.ts; do
+            [[ "$file" == *-check.test.mjs ]] || files+=("$file")
+          done
+          node --test --test-shard="$SHARD/4" --test-concurrency=2 --test-timeout=180000 --test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=out/browser-results/junit.xml "${files[@]}"
         env:
           SHARD: ${{ matrix.shard }}
       - name: Require critical scenarios in their native shard
@@ -265,23 +311,38 @@ jobs:
 
   check:
     if: always()
-    needs: [changes, engine, app, app-browser]
+    needs:
+      [
+        changes,
+        engine-static,
+        engine,
+        app-static,
+        app-unit,
+        app-build,
+        app-browser,
+      ]
     runs-on: ubuntu-24.04
     steps:
       - name: Require all applicable jobs to pass
         env:
           CHANGES: ${{ needs.changes.result }}
+          ENGINE_STATIC: ${{ needs.engine-static.result }}
           ENGINE: ${{ needs.engine.result }}
           RUN_APP: ${{ needs.changes.outputs.app }}
-          APP: ${{ needs.app.result }}
+          APP_STATIC: ${{ needs.app-static.result }}
+          APP_UNIT: ${{ needs.app-unit.result }}
+          APP_BUILD: ${{ needs.app-build.result }}
           APP_BROWSER: ${{ needs.app-browser.result }}
         run: |
           test "$CHANGES" = success
+          test "$ENGINE_STATIC" = success
           test "$ENGINE" = success
           case "$RUN_APP" in
             true) expected=success ;;
             false) expected=skipped ;;
             *) exit 1 ;;
           esac
-          test "$APP" = "$expected"
+          test "$APP_STATIC" = "$expected"
+          test "$APP_UNIT" = "$expected"
+          test "$APP_BUILD" = "$expected"
           test "$APP_BROWSER" = "$expected"

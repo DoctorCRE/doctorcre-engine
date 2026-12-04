@@ -9,7 +9,9 @@
   "scripts": {
     "build": "node scripts/build-artifact.mjs build",
     "artifact:verify": "node scripts/build-artifact.mjs verify",
-    "check": "export PYTHONDONTWRITEBYTECODE=1 && npm run typecheck && node scripts/check-typescript.ts && node scripts/check-cdp-fixtures.ts && knip && node scripts/prepare-offline-tour.mjs && node --test --test-concurrency=4 ${APP_TEST_JUNIT:+--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=\"$APP_TEST_JUNIT\"} \"**/*.test.ts\" \"test/*-check.test.mjs\" && node scripts/check-javascript.ts && node scripts/check-client-safety.ts && node scripts/check-repository.mjs && node scripts/check-fixture-servers.mjs && npm run copy:check",
+    "check": "npm run check:static && npm run check:unit",
+    "check:static": "export PYTHONDONTWRITEBYTECODE=1 && npm run typecheck && node scripts/check-typescript.ts && node scripts/check-cdp-fixtures.ts && knip && node scripts/check-javascript.ts && node scripts/check-client-safety.ts && node scripts/check-repository.mjs && node scripts/check-fixture-servers.mjs && npm run copy:check",
+    "check:unit": "export PYTHONDONTWRITEBYTECODE=1 && node scripts/prepare-offline-tour.mjs && node --test --test-concurrency=4 ${APP_TEST_JUNIT:+--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=\"$APP_TEST_JUNIT\"} \"**/*.test.ts\" \"test/*-check.test.mjs\"",
     "deployment:check": "npm run deployment:check:staging && npm run deployment:check:production",
     "deployment:check:staging": "wrangler versions upload --env staging --strict --dry-run --var GIT_SHA:0000000000000000000000000000000000000000",
     "deployment:check:production": "wrangler versions upload --env \"\" --strict --dry-run --var GIT_SHA:0000000000000000000000000000000000000000",

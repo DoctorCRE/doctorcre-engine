@@ -124,7 +124,8 @@ class ResultsTest(unittest.TestCase):
             results.verify(output, self.files, 1)
 
     def test_native_shards_partition_working_tree_inventory_once(self):
-        self.files = sorted(str(p.relative_to(ROOT)) for pattern in ('*.test.mjs', '*.browser.ts') for p in (ROOT / 'test').glob(pattern))
+        self.files = sorted(str(p.relative_to(ROOT)) for pattern in ('*.test.mjs', '*.browser.ts')
+                            for p in (ROOT / 'test').glob(pattern) if not p.name.endswith('-check.test.mjs'))
         for file in self.files:
             (self.root / file).write_text("import test from 'node:test'; test(" + json.dumps(file) + ",()=>{});")
         union = []
