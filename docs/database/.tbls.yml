@@ -70,6 +70,7 @@ viewpoints:
       - next.deal_party
       - next.deal_phase_change
       - next.deal_plan_date
+      - next.deal_state
       - next.deal_town_history
       - next.deal_town_history_agent
       - next.deal_reason

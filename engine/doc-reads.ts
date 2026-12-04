@@ -2,11 +2,11 @@ import { type NotNull, sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { BusinessRefusal, readNextClient } from "./clients/read.ts";
 import type { JsonObject } from "./database.d.ts";
-import { selectNextDeals } from "./deals/next-board.ts";
 import {
 	nextDealDetailQuery,
 	readNextDealDetail,
 } from "./deals/next-detail.ts";
+import { workflowSettlementsOf } from "./deals/plan-read.ts";
 import { readBrokerageContext } from "./doc-knowledge-gates.ts";
 import { docChoice } from "./doc-models.ts";
 import type { RecordSkill } from "./doc-skill-results.ts";
@@ -15,6 +15,7 @@ import { readNextLeadDetail } from "./leads/detail.ts";
 import type { DB } from "./next-database.d.ts";
 import { ACTING_USER } from "./next-save.ts";
 import { readOldRecordNames } from "./old-record-names.ts";
+import { selectDealPathState } from "./ontology/connections.ts";
 import { isArguments } from "./save-door.ts";
 import {
 	partySearchDealIds,
@@ -485,8 +486,8 @@ export async function describeDocMatches(
 	const hints = deals.length
 		? await sql<{ id: string; phase: string | null; owner: string | null }>`
 			select d.id, coalesce(p.label, matches.phase) as phase, owner.name as owner
-			from (${selectNextDeals(db).where("d.id", "in", deals)}) matches
-			join deal d on d.id = matches.id
+			from (${selectDealPathState(db).where("state.deal_id", "in", deals)}) matches
+			join deal d on d.id = matches.deal_id
 			left join phase p on p.slug = matches.phase
 			left join party owner on owner.id = d.owner_user_id
 		`.execute(db)
@@ -577,6 +578,10 @@ async function recordFacts(
 			return {
 				owner,
 				phase: deal.phase,
+				outcome: deal.outcome,
+				closed_on: deal.closed_on,
+				invoiced_on: deal.invoiced_on,
+				workflow_steps: workflowSettlementsOf(deal.checklist),
 				brokerage_context: await readBrokerageContext(db, id),
 				client:
 					client_id !== null && client_name !== null

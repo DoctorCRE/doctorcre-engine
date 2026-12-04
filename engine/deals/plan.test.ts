@@ -1116,14 +1116,14 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 			.flatMap(({ items }) => items)
 			.find(({ id }) => id === "move_in");
 	assert.partialDeepStrictEqual(await moveIn(), {
-		status: "complete",
+		status: "skipped",
 		skip_reason: "Example temporary waiver",
 	});
 	await db.query("update deal set kind = 'purchase' where id = $1", [deal]);
 	assert.equal(await moveIn(), undefined);
 	await db.query("update deal set kind = 'lease' where id = $1", [deal]);
 	assert.partialDeepStrictEqual(await moveIn(), {
-		status: "complete",
+		status: "skipped",
 		skip_reason: "Example temporary waiver",
 	});
 	await db.query(

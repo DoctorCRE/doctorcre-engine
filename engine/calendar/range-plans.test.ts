@@ -223,7 +223,7 @@ test("Calendar meetings and tours degrade independently when table grants are re
 	}
 
 	const toursOnlyRange = { from: "2026-01-16", to: "2026-01-25" };
-	for (const table of ["imported_deal_board", "commission_payment"]) {
+	for (const table of ["deal", "deal_state"]) {
 		await db.query(`revoke select on ${table} from engine_reader`);
 		try {
 			const degraded = await readWithPlans(

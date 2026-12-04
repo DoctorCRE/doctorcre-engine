@@ -1,6 +1,6 @@
 # Deals
 
-Each line shows a connection. The foreign keys below name the exact columns.
+Each line shows a connection. The foreign keys below name the exact columns. The [deal state view](next.deal_state.md) supplies the current position for board, detail and attention reads.
 
 ### Deal
 
@@ -507,6 +507,7 @@ Numbers count foreign keys between the two areas.
 - [Deal open name](next.deal_open_name.md)
 - [Deal party](next.deal_party.md)
 - [Deal phase change](next.deal_phase_change.md)
+- [Deal state](next.deal_state.md)
 - [Deal plan date](next.deal_plan_date.md)
 - [Deal town history](next.deal_town_history.md)
 - [Deal town history agent](next.deal_town_history_agent.md)

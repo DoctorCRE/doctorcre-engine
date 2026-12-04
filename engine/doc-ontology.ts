@@ -2,6 +2,7 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { readClientDeals } from "./clients/deals.ts";
 import { nextDealDetailQuery } from "./deals/next-detail.ts";
+import { planChecklist, workflowSettlementsOf } from "./deals/plan-read.ts";
 import { matchingDealScope, phaseOfDeal } from "./doc-knowledge.ts";
 import { readDocRecordPick } from "./doc-reads.ts";
 import { checkInWording } from "./home-steps.ts";
@@ -210,6 +211,18 @@ export async function readDocPaths(
 			"properties",
 			"phase",
 			"owner",
+			"outcome",
+			"closed_on",
+			"invoiced_on",
+			"id",
+			"kind",
+			"reason",
+			"type",
+			"renewal_lease_unrecorded",
+			"workflow",
+			"step_evidence",
+			"critical_dates",
+			"today",
 		])
 		.executeTakeFirst();
 	if (!deal) return;
@@ -265,7 +278,13 @@ export async function readDocPaths(
 	const selected = {
 		deal_owner: {
 			targets: [{ id: owner.owner_user_id }],
-			facts: { owner: deal.owner, phase: deal.phase },
+			facts: {
+				owner: deal.owner,
+				phase: deal.phase,
+				outcome: deal.outcome,
+				closed_on: deal.closed_on,
+				invoiced_on: deal.invoiced_on,
+			},
 		},
 		deal_client: {
 			targets: client ? [{ id: client.ref.id, label: client.label }] : [],
@@ -287,6 +306,7 @@ export async function readDocPaths(
 		deal_open_steps: {
 			targets: steps,
 			facts: {
+				workflow_steps: workflowSettlementsOf(planChecklist(deal)),
 				next_steps: steps.map((step) => ({
 					...step,
 					what: stepNames ? checkInWording(step.what, stepNames) : step.what,

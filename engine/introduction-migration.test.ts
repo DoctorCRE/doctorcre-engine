@@ -40,6 +40,7 @@ test("the introduction migration requires email splits and restores the fresh sc
 		drop policy confirmed_introduction on introduction;
 		drop policy remove_recorded_introduction on introduction;
 		alter table introduction disable row level security;
+		drop function deal_step_evidence(uuid);
 		alter table introduction drop column source, drop column source_job_id, drop column confirmed;
 		drop index doc_judgment_job_one_introduction;
 		drop function keep_recorded_introduction(), queue_introduction(uuid), queue_email_split(uuid);

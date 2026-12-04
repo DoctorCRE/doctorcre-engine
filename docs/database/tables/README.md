@@ -94,6 +94,7 @@
 | [next.deal_plan_date](next.deal_plan_date.md)                                                 | 7       |         | BASE TABLE |
 | [next.deal_property](next.deal_property.md)                                                   | 7       |         | BASE TABLE |
 | [next.deal_reason](next.deal_reason.md)                                                       | 6       |         | BASE TABLE |
+| [next.deal_state](next.deal_state.md)                                                         | 11      |         | VIEW       |
 | [next.deal_todo_progress](next.deal_todo_progress.md)                                         | 9       |         | BASE TABLE |
 | [next.deal_town_history](next.deal_town_history.md)                                           | 18      |         | BASE TABLE |
 | [next.deal_town_history_agent](next.deal_town_history_agent.md)                               | 7       |         | BASE TABLE |
@@ -363,6 +364,7 @@
 | next.deal_parked_or_flagged_by_a_user            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.deal_party_rejoins_after_leaving            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.deal_renews_another_lease                   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.deal_step_evidence                          | record              | wanted_deal uuid                                                                                                                                                                                                            | FUNCTION |
 | next.deal_todo_history                           | jsonb               | wanted_deal uuid                                                                                                                                                                                                            | FUNCTION |
 | next.decide_knowledge_revision                   | knowledge_revision  | wanted_item uuid, wanted_version integer, expected_status text, result_status text, effective_day date DEFAULT NULL::date, checked_day date DEFAULT NULL::date                                                              | FUNCTION |
 | next.decide_proposal                             | trigger             |                                                                                                                                                                                                                             | FUNCTION |

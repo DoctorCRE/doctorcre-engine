@@ -17,33 +17,6 @@ export const isLostDeal = (
 ) => sql<boolean>`case when ${importedPhaseIsCurrent(phaseAt)} then imported.outcome is not distinct from 'lost'
 	else ${phase} is not distinct from 'dead' end`;
 
-// One derivation for the board columns and deal attention. Aliases match selectNextDeals.
-const phaseAt = sql<string | null>`p.happened_at`;
-const boardImportedHistory = importedPhaseIsCurrent(phaseAt);
-export const boardLost = isLostDeal(sql`p.phase`, phaseAt);
-export const boardPhase = sql<
-	string | null
->`case when ${boardImportedHistory} then imported.phase else p.phase end`;
-export const boardOutcome = sql<
-	"won" | "lost" | null
->`case when ${boardLost} then 'lost' when ${boardImportedHistory} then imported.outcome
-	when last_close.happened_at is not null then 'won' end`;
-export const boardClosedOn = sql<
-	string | null
->`case when ${boardImportedHistory} then imported.closed_on
-	when p.phase = 'dead' then (p.happened_at at time zone 'America/Chicago')::date
-	else (last_close.happened_at at time zone 'America/Chicago')::date end`;
-export const boardInvoicedOn = sql<string | null>`invoiced.invoiced_on`;
-
-export const openBoardDeal = (
-	phase: Expression<unknown>,
-	outcome: Expression<unknown>,
-	closedOn: Expression<unknown>,
-	invoicedOn: Expression<unknown>,
-) =>
-	sql<boolean>`${outcome} is null and ${closedOn} is null and ${invoicedOn} is null
-		and (${phase} is null or ${phase} not in (${sql.join(ENDED_PHASES)}))`;
-
 // Over a deal board view aliased "b".
 export const nextStepRequired =
 	sql<boolean>`(${sql.ref("b.next_step")} is null or ${sql.ref("b.next_date")} is null)`.as(

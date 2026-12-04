@@ -21,7 +21,7 @@ import { activeOpenDeal } from "../deals/attention.ts";
 import { nextChecklistStep } from "../deals/checklist.ts";
 import { normalizeBoardPhase, selectDealState } from "../deals/next-board.ts";
 import { planChecklist, planFactsOf } from "../deals/plan-read.ts";
-import { boardClosedOn, ENDED_PHASES } from "../deals/shared.ts";
+import { ENDED_PHASES } from "../deals/shared.ts";
 import { docFileBytes } from "../doc-file-binding.ts";
 import { templateMime } from "../doc-file-templates.ts";
 import { nextPartnerRead } from "../next-connection.ts";
@@ -141,24 +141,23 @@ function selectPlacements(
 
 async function dealFacts(db: Transaction<DB>, id: string) {
 	return selectDealState(db)
-		.select((eb) => {
-			const plan = planFactsOf(db, eb.ref("d.id"), eb.ref("d.kind"));
-			return [
-				"d.name",
-				"p.phase as phase_from",
-				plan.today.as("today"),
-				plan.workflow.as("workflow"),
-				plan.lease.as("lease"),
-				plan.commissions.as("commissions"),
-				plan.critical_dates.as("critical_dates"),
-				sql<number>`(select coalesce(max(ch.id), 0)::float8 from change ch
-					where ch.table_name = 'deal' and ch.record = jsonb_build_object('id', d.id))`.as(
-					"seen",
-				),
-				sql<string | null>`(${boardClosedOn})::text`.as("closed_on"),
-				activeOpenDeal.as("can_move"),
-			];
-		})
+		.crossJoinLateral((eb) =>
+			planFactsOf(db, eb.ref("d.id"), eb.ref("d.kind")).as("facts"),
+		)
+		.select([
+			"d.name",
+			"p.phase as phase_from",
+			"facts.today",
+			"facts.workflow",
+			"facts.step_evidence",
+			"facts.critical_dates",
+			sql<number>`(select coalesce(max(ch.id), 0)::float8 from change ch
+				where ch.table_name = 'deal' and ch.record = jsonb_build_object('id', d.id))`.as(
+				"seen",
+			),
+			sql<string | null>`state.closed_on::text`.as("closed_on"),
+			activeOpenDeal.as("can_move"),
+		])
 		.where("d.id", "=", id)
 		.executeTakeFirst();
 }
@@ -328,16 +327,19 @@ export async function readDealPlaybook(
 		const kind = selected?.kind ?? "fallback";
 		const statuses: PlaybookDeal["progress"] = Object.fromEntries(
 			live.map((row) => {
-				const { todo_key, completion_mode } = row;
+				const { todo_key } = row;
 				const placement = add(row, kind);
 				const item = items.get(todo_key);
-				const finished =
-					item?.status === "complete" || item?.status === "received";
-				const status: PlaybookStatus = finished
-					? completion_mode
-					: item?.status === "skipped"
-						? "skipped"
-						: "open";
+				const settlement = item?.settlement;
+				const status: PlaybookStatus =
+					settlement?.state === "partner_checked"
+						? "partner_checked"
+						: settlement?.state === "partner_skipped"
+							? "skipped"
+							: settlement?.state === "proved_on_day" ||
+									settlement?.state === "proved_day_unknown"
+								? "evidence"
+								: "open";
 				return [
 					todo_key,
 					{
@@ -346,6 +348,7 @@ export async function readDealPlaybook(
 						finished_on: item?.finished_on ?? null,
 						evidence: item?.evidence_ref ?? null,
 						skip_reason: item?.skip_reason ?? null,
+						...(settlement && { settlement }),
 					},
 				];
 			}),

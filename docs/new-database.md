@@ -34,7 +34,7 @@ A deal is the brokerage engagement. Its kind describes the transaction, its reas
 
 ### Deals reads for the app
 
-The board answers what the partners can work now. It groups active work by its current phase and keeps parked work visible in its own lane. History and the lease record answer questions that current board position cannot answer. [Deals screen](screens/deals.md)
+The board answers what the partners can work now. It groups active work by its current phase and keeps parked work visible in its own lane. The board and Plan share one read of deal state. An imported phase position without a move does not establish when the deal entered the phase. [Deals screen](screens/deals.md), [Shared deal state migration](../schema/add-deal-state-and-step-evidence.sql).
 
 ### When a deal falls apart
 

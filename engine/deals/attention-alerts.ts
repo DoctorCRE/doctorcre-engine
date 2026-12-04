@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
-import { jsonBuildObject } from "kysely/helpers/postgres";
+import { jsonObjectFrom } from "kysely/helpers/postgres";
 import { Refusal, refuse } from "../answer.ts";
 import { queueQuietDrafts, quietDealsToQueue } from "../follow-up-queue.ts";
 import type { DB } from "../next-database.d.ts";
@@ -106,9 +106,7 @@ async function evaluateDeals(
 						eb("d.forecast_candidate", "=", true),
 					]),
 				)
-				.then(
-					jsonBuildObject(planFactsOf(tx, eb.ref("d.id"), eb.ref("d.kind"))),
-				)
+				.then(jsonObjectFrom(planFactsOf(tx, eb.ref("d.id"), eb.ref("d.kind"))))
 				.end()
 				.as("facts"),
 		])

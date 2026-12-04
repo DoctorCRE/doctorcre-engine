@@ -9,6 +9,8 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop view next.deal_state;
+		drop function next.deal_step_evidence(uuid);
 		drop function next.marketing_week(uuid,date), next.marketing_day_7_averages(timestamptz);
 		drop function next.post_latest_quality_checks(uuid), next.post_rotation_conflicts(uuid), next.posts_at_day_7(timestamptz);
 		drop function next.post_day_7(timestamptz);

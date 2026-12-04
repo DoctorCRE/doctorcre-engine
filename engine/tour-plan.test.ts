@@ -33,6 +33,7 @@ for (const migrated of [false, true]) {
 				await db.query(`
 					drop view portal_tours;
 					alter table portal_tour_revision drop constraint portal_tour_revision_tour_plan_id_fkey;
+					drop function deal_step_evidence(uuid);
 					drop table tour_stop, tour_plan;
 				`);
 			}

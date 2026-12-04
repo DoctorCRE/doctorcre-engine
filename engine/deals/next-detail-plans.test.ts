@@ -3,12 +3,15 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { Kysely, PostgresDialect, sql } from "kysely";
 import pg from "pg";
+import { describeDocMatches } from "../doc-reads.ts";
 import { setNextReadViewer } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { planNodes, readWithPlans } from "../test-read-plan.ts";
-import { readNextDealDetail } from "./next-detail.ts";
+import { readFlaggedBoardDeals, readNextBoard } from "./next-board.ts";
+import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
+import { readWorkflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
 const { db, setup, cleanup, connectionString, readerUrl, save } = doorTest();
 const id = (n: number) =>
@@ -31,6 +34,20 @@ const guidanceItemId = id(50);
 const multiRuleIds = Array.from({ length: 6 }, (_, i) => id(51 + i));
 const offerOne = id(70);
 const offerTwo = id(71);
+
+const evidenceDeal = id(73);
+const evidenceTour = id(74);
+const evidenceMeeting = id(75);
+const unrelatedTour = id(76);
+const unrelatedMeeting = id(77);
+const evidenceLease = id(78);
+const evidenceFile = id(79);
+const acceptedOffer = id(80);
+const unknownOffer = id(81);
+const lender = id(82);
+const introduction = id(83);
+const evidenceVersion = id(84);
+const evidenceInvoice = id(85);
 
 const decide = (
 	item: string,
@@ -451,4 +468,192 @@ test("readNextDealDetail batches offers, claims, and sender labels inside the si
 		"detail CTE must stay materialized and scanned once with offers and claims",
 	);
 	assert.equal(detailScans[0]?.["Actual Loops"], 1);
+});
+
+test("one settled workflow drives Plan, the board, Doc and suggestions without saving state", async () => {
+	await db.query(`begin;
+		set local engine.user_id = '${joe}';
+		set local engine.job = 'old_system';
+		insert into deal_reason (slug, label) values ('relocation', 'Relocation') on conflict do nothing;
+		insert into typical_length (deal_kind, todo, days) values ('lease', 'market_survey', 13)
+			on conflict (deal_kind, todo) do update set days = excluded.days;
+		insert into role (slug, label, category_of) values ('lender', 'Lender', 'vendor') on conflict do nothing;
+		insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
+		insert into party (id, kind, name) values ('${lender}', 'company', 'Example Lender');
+		insert into party_role (party_id, role) values ('${lender}', 'vendor');
+		insert into deal (id, name, reason, owner_user_id) values
+			('${evidenceDeal}', 'Example deal with linked evidence', 'relocation', '${joe}'),
+			('${evidenceInvoice}', 'Example deal with imported invoice', 'relocation', '${joe}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${evidenceDeal}', '${client}', 'client'),
+			('${evidenceDeal}', '${lender}', 'lender'),
+			('${evidenceInvoice}', '${client}', 'client');
+		insert into deal_property (deal_id, property_id) values ('${evidenceDeal}', '${property}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values
+			('${evidenceDeal}', '2026-02-01T15:00:00Z', 'site_selection');
+		insert into document (id, name, r2_key) values ('${evidenceFile}', 'Example executed lease', 'example-wave1-lease');
+		insert into lease (id, party_id, property_id, deal_id) values
+			('${evidenceLease}', '${client}', '${property}', '${evidenceDeal}');
+		insert into lease_version (id, lease_id, version, document_id, executed_on, expiration_on) values
+			('${evidenceVersion}', '${evidenceLease}', 1, '${evidenceFile}', '2026-02-15', '2036-02-15');
+		insert into activity (id, kind, happened_at) values
+			('${evidenceMeeting}', 'meeting', '2026-02-03T16:00:00Z'),
+			('${unrelatedMeeting}', 'meeting', '2026-02-04T16:00:00Z');
+		insert into activity_about (activity_id, deal_id) values
+			('${evidenceMeeting}', '${evidenceDeal}'), ('${unrelatedMeeting}', '${evidenceInvoice}');
+		insert into tour_plan (id, deal_id, planned_on) values
+			('${evidenceTour}', '${evidenceDeal}', '2026-02-02'),
+			('${unrelatedTour}', '${evidenceInvoice}', '2026-02-04');
+		insert into tour_stop (tour_plan_id, property_id, position) values
+			('${evidenceTour}', '${property}', 1),
+			('${unrelatedTour}', '${property}', 1);
+		update tour_plan set completed_activity_id = '${evidenceMeeting}' where id = '${evidenceTour}';
+		update tour_plan set completed_activity_id = '${unrelatedMeeting}' where id = '${unrelatedTour}';
+		insert into introduction (id, vendor_id, made_by, introduced_party_id, deal_id, introduced_on) values
+			('${introduction}', '${lender}', 'vendor', '${client}', '${evidenceDeal}', '2026-02-06');
+		insert into offer (id, deal_id, property_id, round, from_party_id, from_role, offered_at, status,
+			import_source, import_id, import_record) values
+			('${unknownOffer}', '${evidenceDeal}', '${property}', 1, '${client}', 'client',
+				'2026-02-06T16:00:00Z', 'unknown', 'example', 'unknown-example', '{}'),
+			('${acceptedOffer}', '${evidenceDeal}', '${property}', 2, '${client}', 'client',
+				'2026-02-07T16:00:00Z', 'accepted', null, null, null);
+		insert into imported_deal_invoiced (deal_id, invoiced_on) values ('${evidenceInvoice}', '2026-02-18');
+		set local engine.job = '';
+		select write_deal_todo_skip('${evidenceDeal}', 'market_survey', 'Example research already supplied');
+		commit;`);
+
+	const reads = () =>
+		readWithPlans(
+			readerUrl,
+			joe,
+			async (tx) => {
+				const detail = await readNextDealDetail(tx, evidenceDeal, joe);
+				assert.ok(!("error" in detail));
+				const board = await readNextBoard(tx, { partner: "joe" });
+				const picked = await nextDealDetailQuery(
+					tx,
+					evidenceDeal,
+				).executeTakeFirstOrThrow();
+				const suggestions = await readWorkflowSuggestionStep(tx, evidenceDeal);
+				await readFlaggedBoardDeals(tx, { workspace: "all", account: null });
+				const hints = await describeDocMatches(
+					tx,
+					[
+						{
+							ref: { kind: "deal", id: evidenceDeal },
+							label: "Example deal with linked evidence",
+							href: "/deals",
+							city: null,
+						},
+					],
+					true,
+				);
+				return { detail, board, picked, suggestions, hints };
+			},
+			() => false,
+		);
+	const observedTables =
+		"'deal_todo_progress', 'playbook_completion', 'deal_plan_date', 'critical_date', 'deal_phase_change'";
+	const changeSnapshot = () =>
+		db.query(
+			`select id from change where table_name in (${observedTables}) order by id`,
+		);
+	const before = await changeSnapshot();
+	const {
+		result: { detail, board, picked, suggestions, hints },
+	} = await reads();
+	const after = await changeSnapshot();
+	assert.deepEqual(after.rows, before.rows);
+	assert.equal(picked.kind, null);
+	assert.equal(picked.workflow?.forecast_kind, "lease");
+	assert.equal(picked.typical_lengths.market_survey, 13);
+	assert.ok(picked.workflow?.steps.length);
+	assert.ok(
+		picked.workflow.steps.every(
+			({ track }) => track === "main" || track === "alongside",
+		),
+	);
+	assert.partialDeepStrictEqual(hints, [{ phase: "site_selection" }]);
+	assert.equal(suggestions, null);
+	const items = detail.checklist.phases.flatMap(({ items }) => items);
+	const skipped = items.find(({ id }) => id === "market_survey")?.settlement;
+	const proved = items.find(({ id }) => id === "tour_notes")?.settlement;
+	assert.deepEqual(skipped, {
+		todo_key: "market_survey",
+		state: "partner_skipped",
+		by: "joe",
+		skip_reason: "Example research already supplied",
+	});
+	assert.deepEqual(proved, {
+		todo_key: "tour_notes",
+		state: "proved_on_day",
+		corroborating: [],
+		source: {
+			source_kind: "tour_activity",
+			source_id: evidenceMeeting,
+			occurred_on: "2026-02-03",
+		},
+	});
+	for (const rows of [
+		detail.plan.rows,
+		board.deals.find(({ id }) => id === evidenceDeal)?.timeline?.rows,
+	]) {
+		assert.partialDeepStrictEqual(rows, [
+			{ id: "market_survey", settlement: skipped },
+			{ id: "tour_notes", settlement: proved },
+		]);
+	}
+	assert.deepEqual(
+		picked.step_evidence.map(({ todo_key, source_id }) => [
+			todo_key,
+			source_id,
+		]),
+		[
+			["business_terms", acceptedOffer],
+			["executed_lease", evidenceVersion],
+			["expiration_recorded", evidenceVersion],
+			["introduce_lenders", introduction],
+			["plan_tour_route", evidenceTour],
+			["tour_notes", evidenceMeeting],
+		],
+	);
+	const { rows } = await db.query(
+		"select source_id, occurred_on::text from deal_step_evidence($1) where todo_key = 'invoice_recorded'",
+		[evidenceInvoice],
+	);
+	assert.deepEqual(rows, [
+		{ source_id: `imported:${evidenceInvoice}`, occurred_on: "2026-02-18" },
+	]);
+	const [jobStatus] = await save(
+		{ job: "workflow_suggestions" },
+		"deals/workflow-suggestions",
+		{
+			idempotency_key: randomUUID(),
+		},
+	);
+	assert.equal(jobStatus, 200);
+	const { rows: proposals } = await db.query(
+		"select todo_key from workflow_suggestion where deal_id = $1",
+		[evidenceDeal],
+	);
+	assert.deepEqual(proposals, []);
+	assert.deepEqual((await changeSnapshot()).rows, before.rows);
+
+	await db.query(
+		"insert into deal_todo_progress (deal_id, todo_key, completed_at) values ($1, 'tour_notes', '2026-02-05T12:00Z')",
+		[evidenceDeal],
+	);
+	const checked = (await reads()).result.detail.checklist.phases
+		.flatMap(({ items }) => items)
+		.find(({ id }) => id === "tour_notes");
+	assert.partialDeepStrictEqual(checked, {
+		finished_on: "2026-02-05",
+		evidence_ref: "Legacy attestation",
+		settlement: { todo_key: "tour_notes", state: "partner_checked", by: "joe" },
+	});
+	await db.query("select reopen_deal_todo($1, 'tour_notes')", [evidenceDeal]);
+	const reopened = (await reads()).result.detail.checklist.phases
+		.flatMap(({ items }) => items)
+		.find(({ id }) => id === "tour_notes");
+	assert.deepEqual(reopened?.settlement, proved);
 });

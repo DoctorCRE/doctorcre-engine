@@ -56,12 +56,12 @@ import {
 	planForRead,
 	planVersionOf,
 	seededWithoutMove,
+	stepEvidenceOf,
 	stepsOf,
 	typicalLengthsOf,
+	workflowForRead,
 	workflowGuidanceOf,
-	workflowPlanOf,
 } from "./plan-read.ts";
-import { ENDED_PHASES } from "./shared.ts";
 import { dealEmailSummary } from "./side-panel-comm.ts";
 import { workflowSuggestionStep } from "./workflow-suggestion-read.ts";
 
@@ -91,6 +91,7 @@ export function nextDealDetailQuery(
 	userId?: string,
 ) {
 	return selectNextDealsWithFacts(db)
+		.crossJoinLateral(workflowForRead(sql.ref("d.id")))
 		.select((eb) => [
 			sql
 				.lit<typeof DEAL_TIMELINE_VERSION>(DEAL_TIMELINE_VERSION)
@@ -138,10 +139,14 @@ export function nextDealDetailQuery(
 					.select(["s.repeat_cadence", "items.step_items"]),
 			).as("next_actions"),
 			phaseSpansOf(eb.ref("d.id")).as("phase_spans"),
-			typicalLengthsOf(eb.ref("d.kind")).as("typical_lengths"),
+			typicalLengthsOf(
+				eb.ref("selected_workflow.workflow"),
+				eb.ref("d.kind"),
+			).as("typical_lengths"),
+			stepEvidenceOf(eb.ref("d.id")).as("step_evidence"),
 			ownDatesOf(eb.ref("d.id")).as("own_dates"),
 			planVersionOf(eb.ref("d.id")).as("plan_version"),
-			workflowPlanOf(eb.ref("d.id")).as("workflow"),
+			"selected_workflow.workflow",
 			sql<TodoHistoryEntry[]>`deal_todo_history(d.id)`.as("todo_history"),
 			jsonArrayFrom(
 				selectDealParties(db, eb.ref("d.id"))
@@ -414,6 +419,7 @@ export async function readNextDealDetail(
 		plan_version,
 		todo_history,
 		workflow,
+		step_evidence,
 		workflow_guidance,
 		workflow_suggestion_context,
 		workflow_suggestions,
@@ -428,7 +434,7 @@ export async function readNextDealDetail(
 	} = planForRead(
 		{
 			...detail,
-			commissions,
+			step_evidence,
 			critical_dates,
 			steps: detail.next_actions,
 			lengths: typical_lengths,
@@ -436,18 +442,13 @@ export async function readNextDealDetail(
 			today,
 			workflow,
 		},
-		detail.operating_state === "active" &&
-			!detail.closed_on &&
-			!detail.invoiced_on &&
-			!detail.outcome &&
-			!ENDED_PHASES.includes(detail.phase ?? ""),
+		detail.cohort === "open" && !detail.parked,
 	);
 	const suggested = workflow_suggestion_context
 		? workflowSuggestionStep({
 				...detail,
 				workflow,
-				commissions,
-				lease: detail.lease,
+				step_evidence,
 				...workflow_suggestion_context,
 			})
 		: null;
