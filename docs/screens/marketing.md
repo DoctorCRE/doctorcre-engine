@@ -1,21 +1,39 @@
 # Marketing
 
-Partners review the week's social posts, keep LinkedIn day-7 numbers complete and approve what the brain learns. The screen holds no marketing rule. Approval modes, rotation, review windows and refusals come from the Engine. [Marketing engine drawing](../marketing-engine/README.md)
+Partners plan and review the week's social posts, keep LinkedIn day-7 numbers complete, browse the Campaign Book and approve what the brain learns. The screen holds no marketing rule. Approval modes, rotation, rest dates, freshness, review windows and refusals come from the Engine. [Marketing engine drawing](../marketing-engine/README.md) · [Control room drawing](../marketing-ui-v2/README.md)
 
-Marketing opens in **Mine** with the signed-in partner's accounts and shared company accounts. When other owners are available, the toolbar offers **All partners** and a button for each other partner or company. **All partners** is a read-only snapshot that names the owner on each post and account. The selected view carries across Queue, LinkedIn day 7, and Scorecard in the `partner` URL query. With the query omitted or set to `mine`, the screen opens in **Mine**.
+Marketing opens in **Mine** with the signed-in partner's accounts and shared company accounts. When other owners are available, the toolbar offers **All partners** and a button for each other partner or company, named from the Engine's partner list. **All partners** and each owner view are read only. The selected view carries across every tab in the `partner` URL query. The partner buttons stay on screen while another week loads.
+
+The address keeps only values the screen can use. An unknown `partner`, `tab`, `view`, `format`, `approval` or `post` value is removed once without adding a history entry, and the screen shows the default.
+
+## Status strip and team snapshot
+
+**Mine** opens Queue on four cells: posts awaiting your approval, your next automatic post, your own LinkedIn sync, and how many Mine accounts have a post this week. The counts include shared company accounts, so they match the Mine queue below. Each cell opens its view: the needs-approval filter, that post's review, LinkedIn day 7, or the full week.
+
+**All partners** opens Queue on a team snapshot with one row per partner and company: awaiting approval, scheduled, published, next automatic post, accounts posting, LinkedIn sync and day-7 numbers. Companies keep no LinkedIn sign-in. Below the table sit the shared Meta sync and any office Mac sync that belongs to no partner. On a phone each row becomes a card.
 
 ## Sync notice
 
-A LinkedIn Chrome sync that stopped at a sign-in page asks a partner to sign in on the office Mac. A sync stopped by a changed page says so with its reason. A working sync shows no notice.
+A partner's LinkedIn Chrome sync that stopped at a sign-in page asks that partner, in **Mine**, to sign in on the office Mac. Another partner's view names whose sync needs a sign-in. A sync stopped by a changed page says so with its reason. No other partner's notice appears in **Mine**, and **All partners** shows sync states in the snapshot instead of a notice.
 
 ## Queue
 
-Posts are grouped by day and filtered by platform or by those that need approval. The detail shows what will go out, why this angle was chosen and each check's result. The status says when a post auto-publishes or why it needs approval. Editing a post that needed explicit approval sends it back for approval. When another edit lands first, the partner keeps their typed text and saves it onto the new version. Only the account owner or a partner using a shared company account can change a post.
+Queue opens as a Monday-to-Sunday **Calendar** in Central time, with today marked. Each card shows the platform, time, first image or a PDF or video tag, the status and, outside **Mine**, the owner. **List** (`view=list`) keeps the day-grouped list. The platform and needs-approval filters apply to both.
+
+A card or row opens the review workspace (`post`): a side panel on a wide screen and a sheet on smaller ones. Escape or Close returns to the card. A carousel steps by Previous, Next, the thumbnails or the arrow keys. Each check opens to its score, threshold and findings. Why this angle names each approved source and links it to Knowledge. While editing, Changes shows the words removed and added. Editing a post that needed explicit approval sends it back for approval. When another edit lands first, the partner keeps their typed text and saves it onto the new version. Only the account owner or a partner using a shared company account can change a post, and only in **Mine**.
 
 ## LinkedIn day 7
 
-The Chrome sync is the normal source. While it is current and nothing is missing, the tab shows the sync lines and any measured posts in a collapsed list. A post past day 7 without its numbers asks its owner or a partner using a shared company account for each number or the reason it was not measured. All fields are required. A Chrome-measured post can be corrected once. A hand entry is final.
+The Chrome sync is the normal source. Each view shows its own partners' sync lines and the Meta sync. While a sync is current and nothing is missing, the tab shows those lines and any measured posts in a collapsed list. A post past day 7 without its numbers asks its owner or a partner using a shared company account for each number or the reason it was not measured. All fields are required. A Chrome-measured post can be corrected once. A hand entry is final.
+
+## Templates
+
+The current Campaign Book designs, newest first, filtered by format (`format`) and approval (`approval`). An HTML design shows a live preview drawn in a sandbox that runs no script and reaches no other site. Each card shows its approval, whether it is new in the last 60 days, the accounts resting from it until a date, filtered to the partner view, and its day-7 result. The gallery is read only.
 
 ## Scorecard
 
-Last week's day-7 coverage and best format follow the selected partner view, as do the top and bottom posts by account. Idea and template averages, attributed leads, link clicks, the AI writing check pass rate, and cold audiences describe the team. Approve or decline proposed lessons from **Mine**. An approved lesson takes effect that day.
+Last week's day-7 coverage and best format follow the selected partner view, as do the top and bottom posts by account. Idea and template averages carry their real names. Attributed leads, link clicks, the AI writing check pass rate and cold audiences describe the team.
+
+## Brain & voice
+
+The approved claims, playbook and visual rules the writer uses, each linked to its Knowledge revision. **Your voice** shows the signed-in partner's private voice guide in **Mine** only. Proposed lessons are approved or declined here from **Mine**. An approved lesson takes effect that day.

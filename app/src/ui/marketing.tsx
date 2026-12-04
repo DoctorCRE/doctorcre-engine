@@ -5,10 +5,15 @@ import { z } from "zod";
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { businessDay } from "../../js/business-date.js";
 import { fetchRead } from "../../js/live-client.js";
-import { words } from "./knowledge-values.tsx";
+import { Brain } from "./marketing-brain.tsx";
+import { resolveQueueView } from "./marketing-calendar-model.ts";
+import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
 import { LinkedInDay7 } from "./marketing-linkedin.tsx";
-import { Queue } from "./marketing-queue.tsx";
+import { type Platform, Queue } from "./marketing-queue.tsx";
 import { Scorecard } from "./marketing-scorecard.tsx";
+import { Templates } from "./marketing-templates.tsx";
+import { templateApproval, templateFormat } from "./marketing-templates-model.ts";
+import { type PartnerView, resolvePartnerView } from "./marketing-view.ts";
 
 const text = z.string();
 const nullableText = text.nullable();
@@ -51,7 +56,7 @@ const queuePost = z.object({
       is_exploration: z.boolean(),
       builds_on_idea_id: nullableText,
       what_changed: nullableText,
-      sources: z.array(z.object({ item_id: nullableText, spike_key: nullableText })),
+      sources: z.array(z.object({ item_id: nullableText, spike_key: nullableText, title: nullableText })),
     })
     .nullable(),
   quality_checks: z.array(qualityCheck),
@@ -97,6 +102,7 @@ const syncSchema = z.object({
       error: nullableText,
       started_at: text,
       finished_at: text,
+      owner: accountOwner.nullable(),
     }),
   ),
 });
@@ -124,8 +130,6 @@ const weekSchema = z.object({
     accounts: z.array(
       z.object({ id: text, platform: text, handle: text, posts: z.number(), best: comparedPost, worst: comparedPost }),
     ),
-    ideas: z.array(average.extend({ idea_id: text })),
-    templates: z.array(average.extend({ design_template_id: text })),
   }),
   cold: z.object({
     practice_types: z.array(text),
@@ -150,12 +154,60 @@ const weekSchema = z.object({
   }),
   stale_sources: z.array(text),
 });
+const templatesSchema = z.object({
+  as_of: text,
+  templates: z.array(
+    z.object({
+      id: text,
+      name: text,
+      format: text,
+      is_approved: z.boolean(),
+      introduced_on: text,
+      retired_on: nullableText,
+      fresh: z.boolean(),
+      preview: z.boolean(),
+      uses: z.object({ total: z.number(), last_used_at: nullableText }),
+      cooldowns: z.array(
+        z.object({
+          social_account_id: text,
+          platform: text,
+          handle: text,
+          owner: accountOwner,
+          last_used_at: text,
+          free_after: text,
+        }),
+      ),
+      day_7: z.object({ posts: z.number(), engagement_per_view: z.number() }).nullable(),
+    }),
+  ),
+});
+const brainSchema = z.object({
+  week_start: text,
+  averages: z.object({
+    ideas: z.array(average.extend({ idea_id: text, angle: text, hook: nullableText, pillar: nullableText })),
+    templates: z.array(average.extend({ design_template_id: text, name: text, format: text })),
+  }),
+  knowledge: z.array(
+    z.object({
+      item_id: text,
+      version: z.number(),
+      title: text,
+      notes: nullableText,
+      topic: z.enum(["marketing_claims", "marketing_playbook", "marketing_visuals", "marketing_voice"]),
+      effective_on: text,
+      is_private: z.boolean(),
+    }),
+  ),
+});
 
 export type QueuePost = z.infer<typeof queuePost>;
 export type LinkedInPost = z.infer<typeof linkedInPost>;
 export type MarketingQueue = z.infer<typeof queueSchema>;
+export type MarketingPartner = z.infer<typeof marketingPartner>;
 export type Sync = z.infer<typeof syncSchema>["syncs"][number];
 export type Week = z.infer<typeof weekSchema>;
+export type Template = z.infer<typeof templatesSchema>["templates"][number];
+export type MarketingBrain = z.infer<typeof brainSchema>;
 export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 export type Saved = { ok: true; data: unknown } | { ok: false; error: string };
 export type Api = {
@@ -164,14 +216,20 @@ export type Api = {
   reloadWeek: () => void;
   today: string;
 };
+type Params = Record<string, string | null>;
 
 const central = (options: Intl.DateTimeFormatOptions) =>
   new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", ...options });
 const dayFormat = central({ weekday: "short", month: "short", day: "numeric" });
 const timeFormat = central({ hour: "numeric", minute: "2-digit" });
+const weekdayFormat = central({ weekday: "short" });
+const monthDayFormat = central({ month: "short", day: "numeric" });
 export const centralDay = (instant: string) => dayFormat.format(new Date(instant));
 export const centralTime = (instant: string) => timeFormat.format(new Date(instant));
+export const centralWeekday = (instant: string) => weekdayFormat.format(new Date(instant));
+export const centralMonthDay = (instant: string) => monthDayFormat.format(new Date(instant));
 export const dateLabel = (day: string, today: string) => (day === today ? "Today" : centralDay(`${day}T12:00:00Z`));
+export const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
 export const platformLabels: Record<string, string> = {
   linkedin: "LinkedIn",
@@ -197,6 +255,26 @@ async function readJson<T>(path: string, schema: z.ZodType<T>) {
   const parsed = schema.safeParse(await response.json(), { jitless: true });
   if (!parsed.success) throw new Error(`${path} shape`);
   return parsed.data;
+}
+
+/** Reads `path` once it is set and again whenever it changes. A reload of the same path keeps showing the last answer. */
+function useRead<T>(path: string | null, schema: z.ZodType<T>): [Read<T>, () => void] {
+  const [state, setState] = useState<{ path: string; read: Read<T> } | null>(null);
+  const load = useCallback(() => {
+    if (!path) return;
+    setState((current) =>
+      current?.path === path && current.read.state === "ready" ? current : { path, read: { state: "loading" } },
+    );
+    const settle = (read: Read<T>) => setState((current) => (current?.path === path ? { path, read } : current));
+    readJson(path, schema).then(
+      (data) => settle({ state: "ready", data }),
+      () => settle({ state: "failed" }),
+    );
+  }, [path, schema]);
+  useEffect(() => {
+    if (path && state?.path !== path) load();
+  }, [path, state?.path, load]);
+  return [state && state.path === path ? state.read : { state: "loading" }, load];
 }
 
 // A request whose outcome is unknown keeps its idempotency key, so trying again cannot save twice.
@@ -225,22 +303,12 @@ async function save(path: string, body: object): Promise<Saved> {
 const tabs = [
   { id: "queue", label: "Queue" },
   { id: "linkedin", label: "LinkedIn day 7" },
+  { id: "templates", label: "Templates" },
   { id: "scorecard", label: "Scorecard" },
+  { id: "brain", label: "Brain & voice" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
-const isTab = (value: string | null): value is Tab => tabs.some((tab) => tab.id === value);
-
-type MarketingPartner = z.infer<typeof marketingPartner>;
-type PartnerView = { kind: "mine" } | { kind: "all" } | { kind: "owner"; id: string };
-
-function resolvePartnerView(selection: string | null, partners: MarketingPartner[]): PartnerView {
-  if (partners.length > 1 && selection === "all") return { kind: "all" };
-  if (selection && selection !== "mine") {
-    const owner = partners.find(({ id, slug }) => selection === id || selection === slug);
-    if (owner && !owner.is_self) return { kind: "owner", id: owner.id };
-  }
-  return { kind: "mine" };
-}
+const resolveTab = (value: string | null): Tab => tabs.find((tab) => tab.id === value)?.id ?? "queue";
 
 function selectPartnerQueue(queue: Read<MarketingQueue>, view: PartnerView): Read<MarketingQueue> {
   if (queue.state !== "ready" || view.kind === "all") return queue;
@@ -270,11 +338,11 @@ function PartnerSwitcher({
 }: {
   partners: MarketingPartner[];
   view: PartnerView;
-  choose: (selection: string) => void;
+  choose: (selection: string | null) => void;
 }) {
   if (partners.length <= 1) return null;
   const options = [
-    { id: "mine", value: "mine", label: "Mine", pressed: view.kind === "mine" },
+    { id: "mine", value: null, label: "Mine", pressed: view.kind === "mine" },
     { id: "all", value: "all", label: "All partners", pressed: view.kind === "all" },
     ...partners
       .filter((partner) => !partner.is_self)
@@ -302,85 +370,78 @@ function PartnerSwitcher({
   );
 }
 
-export function latestSync(syncs: Sync[], source: Sync["source"]) {
-  return syncs.find((sync) => sync.source === source);
-}
-
-function SyncNotice({ syncs }: { syncs: Sync[] }) {
-  const linkedin = latestSync(syncs, "linkedin_chrome");
-  if (linkedin?.outcome === "needs_sign_in")
-    return (
-      <p className="marketing-notice" role="status">
-        Sign in to LinkedIn in Chrome on the office Mac so day-7 numbers keep syncing.
-      </p>
-    );
-  if (linkedin?.outcome === "failed")
-    return (
-      <p className="marketing-notice" role="status">
-        LinkedIn's page changed, so the Chrome sync stopped ({words(linkedin.error).toLowerCase()}).
-      </p>
-    );
-  return null;
-}
+const optional = (value: string, fallback: string) => (value === fallback ? null : value);
 
 function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const today = businessDay();
-  const [tab, setTab] = useState<Tab>(() => {
-    const requested = new URLSearchParams(location.search).get("tab");
-    return isTab(requested) ? requested : "queue";
-  });
-  const [partner, setPartner] = useState(() => new URLSearchParams(location.search).get("partner"));
+  const [search, setSearch] = useState(() => location.search);
+  const params = new URLSearchParams(search);
+  const setParams = useCallback((changes: Params) => {
+    const url = new URL(location.href);
+    for (const [key, value] of Object.entries(changes))
+      if (value === null) url.searchParams.delete(key);
+      else url.searchParams.set(key, value);
+    history.replaceState(history.state, "", url);
+    setSearch(url.search);
+  }, []);
+  const tab = resolveTab(params.get("tab"));
+  const [opened, setOpened] = useState<ReadonlySet<Tab>>(() => new Set([tab]));
   const [week, setWeek] = useState(() => mondayOf(today));
   const [queue, setQueue] = useState<Read<MarketingQueue>>({ state: "loading" });
-  const [brief, setBrief] = useState<Read<Week>>({ state: "loading" });
-  const [syncs, setSyncs] = useState<Read<Sync[]>>({ state: "loading" });
+  // The last loaded partner list keeps the switcher on screen while another week loads or a read fails.
+  const [partners, setPartners] = useState<MarketingPartner[] | null>(null);
+  const [platform, setPlatform] = useState<Platform>("all");
+  const [needsApproval, setNeedsApproval] = useState(false);
+  const [brief, reloadWeek] = useRead(`/api/engine/marketing/week?week=${week}`, weekSchema);
+  const [syncRead, reloadSyncs] = useRead("/api/engine/marketing/syncs", syncSchema);
+  const [brain, reloadBrain] = useRead(
+    opened.has("scorecard") || opened.has("brain") ? `/api/engine/marketing/brain?week=${week}` : null,
+    brainSchema,
+  );
+  const [templates, reloadTemplates] = useRead(
+    opened.has("templates") ? "/api/engine/marketing/templates" : null,
+    templatesSchema,
+  );
+  const syncs: Read<Sync[]> = syncRead.state === "ready" ? { state: "ready", data: syncRead.data.syncs } : syncRead;
 
   const reloadQueue = useCallback(async () => {
     try {
       const data = await readJson(`/api/engine/marketing/queue?week=${week}`, queueSchema);
       setQueue({ state: "ready", data });
+      setPartners(data.partners);
       return data;
     } catch {
       setQueue({ state: "failed" });
     }
   }, [week]);
-  const reloadWeek = useCallback(() => {
-    readJson(`/api/engine/marketing/week?week=${week}`, weekSchema).then(
-      (data) => setBrief({ state: "ready", data }),
-      () => setBrief({ state: "failed" }),
-    );
-  }, [week]);
-  const reloadSyncs = useCallback(() => {
-    readJson("/api/engine/marketing/syncs", syncSchema).then(
-      ({ syncs }) => setSyncs({ state: "ready", data: syncs }),
-      () => setSyncs({ state: "failed" }),
-    );
-  }, []);
-
   useEffect(() => {
     setQueue({ state: "loading" });
-    setBrief({ state: "loading" });
     void reloadQueue();
-    reloadWeek();
-  }, [reloadQueue, reloadWeek]);
-  useEffect(reloadSyncs, [reloadSyncs]);
+  }, [reloadQueue]);
+  useEffect(() => setOpened((current) => (current.has(tab) ? current : new Set(current).add(tab))), [tab]);
 
-  const choose = (next: Tab) => {
-    setTab(next);
-    const url = new URL(location.href);
-    url.searchParams.set("tab", next);
-    history.replaceState(history.state, "", url);
-  };
-  const choosePartner = (next: string) => {
-    setPartner(next);
-    const url = new URL(location.href);
-    if (next === "mine") url.searchParams.delete("partner");
-    else url.searchParams.set("partner", next);
-    history.replaceState(history.state, "", url);
-  };
-  const partners = queue.state === "ready" ? queue.data.partners : [];
-  const view = resolvePartnerView(partner, partners);
+  const view = resolvePartnerView({ selection: params.get("partner"), partners: partners ?? [] });
+  const queueView = resolveQueueView({ selection: params.get("view") });
   const selectedQueue = selectPartnerQueue(queue, view);
+  const postId = params.get("post");
+
+  // Each value the screen cannot use is rewritten once to its canonical form; nothing adds a history entry.
+  useEffect(() => {
+    const canonical: Params = {
+      tab: optional(tab, "queue"),
+      view: queueView.canonical,
+      format: optional(templateFormat(params.get("format")), "all"),
+      approval: optional(templateApproval(params.get("approval")), "all"),
+    };
+    if (partners) canonical.partner = view.canonical;
+    if (postId && selectedQueue.state === "ready" && !selectedQueue.data.posts.some(({ id }) => id === postId))
+      canonical.post = null;
+    const changes = Object.fromEntries(Object.entries(canonical).filter(([key, value]) => params.get(key) !== value));
+    if (Object.keys(changes).length) setParams(changes);
+  });
+
+  const choose = (next: Tab) => setParams({ tab: optional(next, "queue") });
+  const openQueue = (changes: Params) => setParams({ tab: null, ...changes });
   const allPartners = view.kind === "all";
   const api: Api = { save, reloadQueue, reloadWeek, today };
   const weekLabel = week === mondayOf(today) ? "This week" : `Week of ${centralDay(`${week}T12:00:00Z`)}`;
@@ -418,19 +479,64 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   return (
     <>
       {tabsHost ? createPortal(tabList, tabsHost) : tabList}
-      {syncs.state === "ready" && <SyncNotice syncs={syncs.data} />}
+      {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
       <div id="marketing-panel" role="tabpanel" aria-labelledby={`marketing-tab-${tab}`} className="marketing-panel">
         <div className="marketing-toolbar">
-          <PartnerSwitcher partners={partners} view={view} choose={choosePartner} />
+          <PartnerSwitcher
+            partners={partners ?? []}
+            view={view}
+            choose={(selection) => setParams({ partner: selection })}
+          />
           {weekControl}
         </div>
+        {tab === "queue" && view.kind === "mine" && selectedQueue.state === "ready" && partners && (
+          <StatusStrip
+            queue={selectedQueue.data}
+            partners={partners}
+            syncs={syncs}
+            today={today}
+            onApprovals={() => {
+              setNeedsApproval(true);
+              openQueue({ post: null });
+            }}
+            onPost={(id) => openQueue({ post: id })}
+            onSync={() => choose("linkedin")}
+            onCoverage={() => {
+              setNeedsApproval(false);
+              setPlatform("all");
+              openQueue({ view: null, post: null });
+            }}
+          />
+        )}
+        {tab === "queue" && allPartners && queue.state === "ready" && (
+          <TeamSnapshot
+            queue={queue.data}
+            syncs={syncs.state === "ready" ? syncs.data : []}
+            day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
+            today={today}
+          />
+        )}
         {tab === "queue" && (
-          <Queue read={selectedQueue} api={api} allPartners={allPartners} reload={() => void reloadQueue()} />
+          <Queue
+            read={selectedQueue}
+            api={api}
+            allPartners={allPartners}
+            reload={() => void reloadQueue()}
+            week={week}
+            mode={queueView.mode}
+            setMode={(mode) => setParams({ view: optional(mode, "calendar") })}
+            platform={platform}
+            setPlatform={setPlatform}
+            needsApproval={needsApproval}
+            setNeedsApproval={setNeedsApproval}
+            postId={postId}
+            setPostId={(id) => setParams({ post: id })}
+          />
         )}
         {tab === "linkedin" && (
           <LinkedInDay7
             queue={selectedQueue}
-            allPartners={allPartners}
+            view={view}
             syncs={syncs}
             api={api}
             reload={() => {
@@ -439,15 +545,40 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             }}
           />
         )}
+        {tab === "templates" && (
+          <Templates
+            read={templates}
+            queue={selectedQueue}
+            format={templateFormat(params.get("format"))}
+            approval={templateApproval(params.get("approval"))}
+            setFilter={(key, value) => setParams({ [key]: optional(value, "all") })}
+            reload={() => {
+              reloadTemplates();
+              void reloadQueue();
+            }}
+          />
+        )}
         {tab === "scorecard" && (
           <Scorecard
             brief={brief}
+            brain={brain}
             queue={selectedQueue}
             allPartners={allPartners}
-            canDecide={view.kind === "mine"}
-            api={api}
             reload={() => {
               void reloadQueue();
+              reloadWeek();
+              reloadBrain();
+            }}
+          />
+        )}
+        {tab === "brain" && (
+          <Brain
+            brain={brain}
+            brief={brief}
+            mine={view.kind === "mine"}
+            api={api}
+            reload={() => {
+              reloadBrain();
               reloadWeek();
             }}
           />
