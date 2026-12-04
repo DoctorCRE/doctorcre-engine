@@ -22,6 +22,18 @@ import { isPhone, type Layout, measure, seed, settled, spatialTest, stubJson } f
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 
+test.beforeEach(async ({ browser }) => {
+  await browser.addInitScript(() => {
+    const fixedTime = Date.parse("2026-12-03T18:00:00Z");
+    globalThis.Date = new Proxy(Date, {
+      construct: (target, args) => Reflect.construct(target, args.length ? args : [fixedTime]),
+      apply: (target) => new target(fixedTime).toString(),
+      get: (target, property, receiver) =>
+        property === "now" ? () => fixedTime : Reflect.get(target, property, receiver),
+    });
+  });
+});
+
 /**
  * Budgets from flows B. `first` is the main view's first row, card or message;
  * `records` are the record rows, cards or messages whose area makes the data share.
