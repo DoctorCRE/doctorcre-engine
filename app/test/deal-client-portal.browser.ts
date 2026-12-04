@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import type { Locator, Page } from "playwright";
+import type { Locator, Page, Request as PlaywrightRequest } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
@@ -54,7 +54,11 @@ async function openPortal(
 ) {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
-    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
+    env: {
+      PARTNER_APP: { fetch: async () => Response.json(session) },
+      ENGINE_ROUTING: { get: async () => "on" },
+      CLIENT_PORTAL_ORIGIN: clientPortal,
+    },
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -326,18 +330,18 @@ test("the client website opens unlocked and the portal copies its link and opens
     `${clientPortal}/deals/${dealId}`,
     "the copied link is the portal deep link",
   );
-  const [tab] = await Promise.all([page.context().waitForEvent("page"), viewAs.click()]);
-  const form = tab.locator(`form[method="post"][action="${clientPortal}/preview/exchange"]`);
-  await form.waitFor({ state: "attached" });
+  const context = page.context();
+  const exchangeRequest = Promise.withResolvers<PlaywrightRequest>();
+  await context.route(`${clientPortal}/preview/exchange**`, (route) => {
+    exchangeRequest.resolve(route.request());
+    return route.fulfill({ contentType: "text/html", body: "<title>Broker preview</title>" });
+  });
+  const [tab, exchange] = await Promise.all([context.waitForEvent("page"), exchangeRequest.promise, viewAs.click()]);
   assert.deepEqual(previews, [{ party: contactId }]);
-  assert.deepEqual(
-    await form
-      .locator("input")
-      .evaluateAll((inputs) =>
-        inputs.map((input) => [input.getAttribute("type"), input.getAttribute("name"), input.getAttribute("value")]),
-      ),
-    [["hidden", "grant", previewGrant]],
-  );
+  assert.equal(exchange.method(), "POST");
+  assert.equal(exchange.url(), `${clientPortal}/preview/exchange`);
+  assert.equal(exchange.postData(), `grant=${previewGrant}`);
+  await tab.waitForURL(`${clientPortal}/preview/exchange`);
   assert.ok(!tab.url().includes(previewGrant), "no URL carries the grant");
   await tab.close();
 
