@@ -1,15 +1,8 @@
 import { useState } from "react";
 import { words } from "./knowledge-values.tsx";
-import {
-  type Api,
-  centralDay,
-  dateLabel,
-  type LinkedInPost,
-  latestSync,
-  type MarketingQueue,
-  type Read,
-  type Sync,
-} from "./marketing.tsx";
+import { type Api, centralDay, type LinkedInPost, type MarketingQueue, type Read, type Sync } from "./marketing.tsx";
+import { syncLine } from "./marketing-header.tsx";
+import { type PartnerView, syncFor } from "./marketing-view.ts";
 
 const metrics = ["views", "reactions", "comments", "shares", "clicks", "follows"] as const;
 type Metric = (typeof metrics)[number];
@@ -29,14 +22,6 @@ const shownReading = (reading: LinkedInPost["readings"][number] | undefined) =>
     : reading?.not_measured_reason
       ? words(reading.not_measured_reason)
       : "Missing";
-
-function syncLine(label: string, sync: Sync | undefined, today: string) {
-  if (!sync) return `${label}: no run yet`;
-  const when = dateLabel(sync.run_on, today);
-  return sync.outcome === "ok" || sync.outcome === "partial"
-    ? `${label}: ${when}`
-    : `${label}: ${words(sync.outcome).toLowerCase()} ${when === "Today" ? "today" : `on ${when}`}`;
-}
 
 function Readings({ post }: { post: LinkedInPost }) {
   return (
@@ -198,15 +183,31 @@ function PostRow({
   );
 }
 
+/** Each partner's own Chrome sync; a company keeps no LinkedIn sign-in of its own. */
+function linkedInSyncLines(queue: MarketingQueue, view: PartnerView, syncs: Sync[], today: string) {
+  const partners = queue.partners.filter(
+    (partner) =>
+      partner.slug !== null &&
+      (view.kind === "all" || (view.kind === "mine" ? partner.is_self : partner.id === view.id)),
+  );
+  return partners.map((partner) =>
+    syncLine(
+      view.kind === "mine" ? "LinkedIn Chrome sync" : `${partner.name}'s LinkedIn Chrome sync`,
+      syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id }),
+      today,
+    ),
+  );
+}
+
 export function LinkedInDay7({
   queue,
-  allPartners,
+  view,
   syncs,
   api,
   reload,
 }: {
   queue: Read<MarketingQueue>;
-  allPartners: boolean;
+  view: PartnerView;
   syncs: Read<Sync[]>;
   api: Api;
   reload: () => void;
@@ -223,6 +224,7 @@ export function LinkedInDay7({
       </p>
     );
 
+  const allPartners = view.kind === "all";
   const posts = queue.data.linkedin_day_7;
   const missing = posts.filter(missingDay7);
   const onSaved = (message: string) => {
@@ -231,10 +233,14 @@ export function LinkedInDay7({
   };
   return (
     <section className="marketing-linkedin" aria-label="LinkedIn day 7">
+      {linkedInSyncLines(queue.data, view, syncs.data, api.today).map((line) => (
+        <p key={line} className="marketing-muted">
+          {line}
+        </p>
+      ))}
       <p className="marketing-muted">
-        {syncLine("LinkedIn Chrome sync", latestSync(syncs.data, "linkedin_chrome"), api.today)}
+        {syncLine("Meta sync", syncFor({ syncs: syncs.data, source: "meta_insights", ownerId: null }), api.today)}
       </p>
-      <p className="marketing-muted">{syncLine("Meta sync", latestSync(syncs.data, "meta_insights"), api.today)}</p>
       {notice && (
         <p className="marketing-feedback" role="status">
           {notice}

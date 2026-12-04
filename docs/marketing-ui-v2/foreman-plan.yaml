@@ -1,0 +1,24 @@
+base: "ff2a593d39182ce0bcfa1b6e9cafa4935dc3dff9"
+brief: "docs/marketing-ui-v2/README.md"
+drawing: "docs/marketing-ui-v2/flows.md"
+glossary: "docs/marketing-ui-v2/glossary.md"
+decisions: "docs/marketing-ui-v2/decisions.md"
+projection: "docs/marketing-ui-v2/verification.md"
+keep_or_drop: "docs/marketing-ui-v2/current-state.md"
+slices: "docs/marketing-ui-v2/slices.yaml"
+fixture: "docs/marketing-ui-v2/replay-fixture.json"
+starting_state: "docs/marketing-ui-v2/replay-starting-state.json"
+lanes:
+  - id: "engine-queue"
+    slices:
+      - "Queue read names the approved sources behind each post"
+  - id: "engine-studio"
+    slices:
+      - "Engine serves the template gallery, safe template previews and the named marketing brain"
+  - id: "app-screen"
+    slices:
+      - "Partners open Marketing to their own status strip, a team snapshot and only their own sync notice"
+      - "Partners plan the week on a calendar and review each post in a richer workspace"
+      - "Partners browse Campaign Book templates and read the marketing brain beside a named scorecard"
+integration:
+  projection_check: "repository_check"

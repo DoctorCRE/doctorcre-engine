@@ -1,0 +1,145 @@
+- title: "Queue read names the approved sources behind each post"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "MU-9: each posts[].idea.sources[] entry from GET /api/engine/marketing/queue carries title, the highest-version approved or retired revision title of item_id read under row security; a spike source gives null."
+      proof: { kind: test }
+    - text: "MU-9: a source whose item is private to another partner returns title null and the same entry order as at the pin."
+      proof: { kind: test }
+    - text: "MU-9: every other queue field and refusal is unchanged; ?week=2026-12-01 still returns 400 invalid_week before any binding is read."
+      proof: { kind: test }
+  non_goals:
+    - "No new queue fields beyond sources[].title."
+    - "No schema, grant or migration change."
+    - "No App change; the App reads title in the calendar and review slice."
+  removed_tests: []
+  files:
+    - engine/marketing/queue.ts
+    - engine/marketing/queue.test.ts
+  depends_on: []
+
+- title: "Engine serves the template gallery, safe template previews and the named marketing brain"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "MU-10: GET /api/engine/marketing/templates returns active templates ordered by introduced_on desc, name, id with fresh, preview, uses, cooldowns and day_7 exactly as drawn; 503 database_unavailable without DATABASE; 400 unknown_owner for a non-partner."
+      proof: { kind: test }
+    - text: "MU-10: cooldowns list only accounts whose latest active use plus 504 hours is after now, and day_7 equals the template's marketing_week day_7.templates entry or null."
+      proof: { kind: test }
+    - text: "MU-11: GET /api/engine/marketing/templates/:id/preview returns 404 not_found for a non-UUID before reading any binding, 404 for a CSS, missing or non-post_media document, and 200 HTML bytes with Content-Type text/html; charset=utf-8, Content-Security-Policy default-src 'none'; style-src 'unsafe-inline'; img-src data:, X-Content-Type-Options nosniff and Cache-Control private, no-store."
+      proof: { kind: test }
+    - text: "MU-13: GET /api/engine/marketing/brain?week= returns 400 invalid_week for a non-Monday before reading any binding, 503 without DATABASE, and averages joined to idea and template names in engagement order."
+      proof: { kind: test }
+    - text: "MU-13: knowledge lists current approved claims, playbook, visuals and voice revisions in topic, title, item order; Partner B's private voice item never appears in Partner A's read."
+      proof: { kind: test }
+    - text: "Both routers are mounted with one partnerApi.route line each and answer through the signed-in partner door on the local Worker."
+      proof: { kind: drive, not_drivable: null }
+  non_goals:
+    - "No schema, grant or migration change; averages come through marketing_week."
+    - "No template approval, retirement or upload."
+    - "No App change."
+  removed_tests: []
+  files:
+    - engine/marketing/templates.ts
+    - engine/marketing/templates.test.ts
+    - engine/marketing/brain.ts
+    - engine/marketing/brain.test.ts
+    - engine/worker.ts
+  depends_on: []
+
+- title: "Partners open Marketing to their own status strip, a team snapshot and only their own sync notice"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "MU-1: resolvePartnerView maps absent, mine, the self slug, unknown values and all-with-one-partner to {kind: mine, canonical: null}; an invalid ?partner= or ?tab= is rewritten once with history.replaceState."
+      proof: { kind: test }
+    - text: "MU-1: changing weeks keeps the partner switcher on screen with the last loaded partners while the new week loads."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-3: syncNoticeFor returns none in Mine for Partner A when only Partner B's LinkedIn sync needs a sign-in, and needs_sign_in in Partner B's owner view; a LinkedIn row with no owner never shows in Mine."
+      proof: { kind: test }
+    - text: "MU-2: Mine shows the four-cell status strip (awaiting approval, next auto-publish, your LinkedIn sync, posting coverage) and each cell opens its drawn view."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-14 craft: every status pill on the Marketing screen meets 4.5:1 text contrast in the light and dark themes after lowering the tint to at most 9%."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-4: teamSnapshot returns one row per partners entry in Engine order with the drawn fields, null linkedin_sync for a company, and best_engagement_per_view from the brief's day_7.accounts; All partners renders it for three partners and a company with no hard-coded names."
+      proof: { kind: test }
+  non_goals:
+    - "No Engine change; the syncs read already returns owner."
+    - "No calendar, review workspace, templates or brain tab."
+    - "No change to how posts are saved."
+  removed_tests: []
+  files:
+    - app/src/ui/marketing.tsx
+    - app/src/ui/marketing-view.ts
+    - app/src/ui/marketing-header.tsx
+    - app/src/ui/marketing-linkedin.tsx
+    - app/test/marketing-view.test.ts
+    - app/test/marketing.browser.ts
+    - app/css/marketing.css
+    - docs/screens/marketing.md
+  depends_on: []
+
+- title: "Partners plan the week on a calendar and review each post in a richer workspace"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "MU-5: ?view= resolves to calendar by default and list on request; an invalid value is rewritten away; filters apply to both views."
+      proof: { kind: test }
+    - text: "MU-6: calendarDays returns exactly seven Central days Monday to Sunday with posts ordered by scheduled_at then id and out-of-week posts dropped."
+      proof: { kind: test }
+    - text: "MU-8: captionDiff returns merged word-level same, added and removed runs that rebuild both texts exactly."
+      proof: { kind: test }
+    - text: "MU-6 and MU-8: a calendar card opens the review workspace with ?post=, the slide switcher steps through a three-slide carousel by button and arrow key, check rows expand to their findings, and Escape returns focus to the card."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-8: Why this angle shows each source title from the queue read and links it to Knowledge; editing shows the Changes diff and a version conflict still keeps the typed text."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-6: the calendar holds seven columns at 1440px and 1280px and a stacked day agenda at 390px with no horizontal page scroll, in light and dark themes."
+      proof: { kind: drive, not_drivable: null }
+  non_goals:
+    - "No drag-to-reschedule or new save route."
+    - "No Engine change."
+  removed_tests: []
+  files:
+    - app/src/ui/marketing-queue.tsx
+    - app/src/ui/marketing-calendar.tsx
+    - app/src/ui/marketing-review.tsx
+    - app/src/ui/marketing-calendar-model.ts
+    - app/test/marketing-calendar-model.test.ts
+    - app/src/ui/marketing.tsx
+    - app/test/marketing.browser.ts
+    - app/css/marketing.css
+    - docs/screens/marketing.md
+  depends_on:
+    - "Partners open Marketing to their own status strip, a team snapshot and only their own sync notice"
+
+- title: "Partners browse Campaign Book templates and read the marketing brain beside a named scorecard"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "MU-12: filterTemplates applies format all, document, photo_set, photo and approval all, approved, needs_first_approval in Engine order; invalid values act as all."
+      proof: { kind: test }
+    - text: "MU-12: the Templates tab renders each previewable template in an iframe with an empty sandbox attribute, shows freshness, approval, resting and day-7 tags, and filters resting tags by the partner view."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-14: Scorecard shows the brain read's idea angles and template names and never prints Earlier idea or Earlier template."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-14: Brain & voice lists claims, playbook and visual rules with Knowledge links, shows Your voice only in Mine, and approves or declines a proposed lesson on the existing decision route only in Mine."
+      proof: { kind: drive, not_drivable: null }
+    - text: "MU-14: Templates and Brain & voice hold at 1440px, 1280px and 390px in light and dark themes with no horizontal page scroll."
+      proof: { kind: drive, not_drivable: null }
+  non_goals:
+    - "No template approval or upload from the gallery."
+    - "No editing of knowledge in Marketing; editing stays in Knowledge."
+    - "No Engine change."
+  removed_tests: []
+  files:
+    - app/src/ui/marketing-templates.tsx
+    - app/src/ui/marketing-templates-model.ts
+    - app/src/ui/marketing-brain.tsx
+    - app/src/ui/marketing-scorecard.tsx
+    - app/test/marketing-templates-model.test.ts
+    - app/src/ui/marketing.tsx
+    - app/test/marketing.browser.ts
+    - app/css/marketing.css
+    - docs/screens/marketing.md
+  depends_on:
+    - "Partners plan the week on a calendar and review each post in a richer workspace"

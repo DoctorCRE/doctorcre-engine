@@ -1,0 +1,35 @@
+flowchart TD
+	n1(["Partner opens Marketing"])
+	n2{{"Which view is chosen?"}}
+	n3["Mine: your status strip and your own posts"]
+	n4["All partners: a team snapshot, read only"]
+	n5["One partner's view, read only"]
+	n6["Queue: the week as a calendar or a list"]
+	n7(["Partner approves, edits or cancels their own post"])
+	n8["Templates: Campaign Book designs with safe previews"]
+	n9["Scorecard: day-7 results with real names"]
+	n10["Brain and voice: approved rules, your voice, lessons"]
+	n11(["Partner approves or declines a lesson"])
+	n12(["Next week's writing starts from what was approved"])
+	n1 -->|Opens| n2
+	n2 -->|Mine, or an unknown choice| n3
+	n2 -->|All partners| n4
+	n2 -->|A named partner| n5
+	n3 -->|Open the week| n6
+	n4 -->|See everyone's week| n6
+	n5 -->|See their week| n6
+	n6 -->|Pick a post you own| n7
+	n6 -->|Pick a design to reuse| n8
+	n6 -->|See how last week did| n9
+	n9 -->|See what we learned| n10
+	n10 -->|Lessons waiting for you| n11
+	n11 -->|Approved today| n12
+	class n1,n7,n11,n12 terminal
+	class n3,n4,n5 stage
+	class n6,n8,n9,n10 step
+	class n2 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
