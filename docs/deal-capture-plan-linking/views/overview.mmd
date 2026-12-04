@@ -1,0 +1,31 @@
+flowchart TD
+	n1(["Everyday deal work: mail, files, meetings, calls and invoices"])
+	n2(["Past deals: open, parked, won and lost"])
+	n3["Captured once and tied to the right deal"]
+	n4{{"Is the deal certain?"}}
+	n5(["Partner picks the deal once"])
+	n6["Checked deal facts, each with its source and day"]
+	n7["One shared picture of each deal"]
+	n8(["Plan tab: done work, set dates and honest estimates"])
+	n9(["Ask Doc answers and cites the facts"])
+	n10(["Ontology and counts use the same facts"])
+	n1 -->|Arrives as it happens| n3
+	n2 -->|Filled in once, safely| n3
+	n3 --> n4
+	n4 -->|Yes| n6
+	n4 -->|More than one fits| n5
+	n5 -->|Choice remembered| n6
+	n6 --> n7
+	n7 --> n8
+	n7 --> n9
+	n7 --> n10
+	class n1,n2,n8,n9,n10 terminal
+	class n3,n7 stage
+	class n6 step
+	class n5 worker
+	class n4 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

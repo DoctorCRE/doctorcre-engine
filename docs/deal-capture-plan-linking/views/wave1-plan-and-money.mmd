@@ -1,0 +1,55 @@
+flowchart TD
+	a1(["Partner opens a deal"])
+	a2["Gather every saved fact for this deal"]
+	a3{{"Did a partner already check or skip this step?"}}
+	a4(["Shown as the partner's choice, with who and why"])
+	a5{{"Does a saved fact prove the step?"}}
+	a6{{"Do two sources disagree?"}}
+	a7(["Partner settles the disagreement once"])
+	a8["Step shown done, with its source and day"]
+	a9["Step stays open and names the missing proof"]
+	a10["Forecast follows the workflow's main path"]
+	a11{{"Is a target date confirmed?"}}
+	a12["Target date anchors the steps after it"]
+	a13["Typical length estimates the date"]
+	a14(["Plan shows expected signing and a named gap, never a blank"])
+	b1(["Invoice or payment arrives"])
+	b2["Recorded against its own installment"]
+	b3{{"Is the total fee known?"}}
+	b4["Payments must add up to the fee"]
+	b5["Known part shown, the rest marked unknown"]
+	b6{{"Are the partners' splits set up?"}}
+	b7(["Money is recorded; the split waits"])
+	b8(["Split is calculated"])
+	a1 --> a2
+	a2 --> a3
+	a3 -->|Yes| a4
+	a3 -->|No| a5
+	a5 -->|Yes| a6
+	a5 -->|No| a9
+	a6 -->|Yes| a7
+	a6 -->|No| a8
+	a8 --> a10
+	a9 --> a10
+	a10 --> a11
+	a11 -->|Yes| a12
+	a11 -->|No| a13
+	a12 --> a14
+	a13 --> a14
+	b1 --> b2
+	b2 --> b3
+	b3 -->|Yes| b4
+	b3 -->|Not yet| b5
+	b4 --> b6
+	b5 --> b6
+	b6 -->|Not yet| b7
+	b6 -->|Yes| b8
+	class a1,a4,a7,a14,b1,b7,b8 terminal
+	class a2,a10 stage
+	class a8,a9,a12,a13,b2,b4,b5 step
+	class a3,a5,a6,a11,b3,b6 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

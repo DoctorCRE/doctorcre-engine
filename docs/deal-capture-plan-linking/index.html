@@ -1,0 +1,354 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Deal capture drawing</title>
+	<script>
+		(() => {
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939;
+			--muted-ink: #435d6f;
+			--line: #cbd9e2;
+			--page: #ffffff;
+			--panel: #f4f8fb;
+			--card: #f8fbfd;
+			--canvas-dot: #d9e4eb;
+			--diagram: #ffffff;
+			--diagram-filter: none;
+			--button: #ffffff;
+			--hover: #e7f1f7;
+			--link: #184f68;
+			--focus: #196482;
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5;
+			--muted-ink: #b5c7d3;
+			--line: #3b4f60;
+			--page: #141d27;
+			--panel: #1b2733;
+			--card: #1b2733;
+			--canvas-dot: #2a3a48;
+			--diagram: #141d27;
+			--diagram-filter: invert(0.9) hue-rotate(180deg);
+			--button: #22313f;
+			--hover: #2b3e4f;
+			--link: #a7d8f1;
+			--focus: #a7d8f1;
+		}
+
+		* { box-sizing: border-box; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1120px; margin: 0 auto; }
+		header { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 65ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 28px; }
+		nav { align-self: start; position: sticky; top: 16px; display: grid; gap: 8px; }
+		nav a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav a[aria-current="location"], nav a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 500px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; }
+		.decisions li { margin-top: 6px; }
+		.decisions p { margin-top: 10px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; }
+		footer a + a { margin-left: 12px; }
+
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav a { border: 1px solid var(--line); }
+			.canvas { height: 420px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header>
+			<h1>Deal capture and plan linking</h1>
+			<p>Everything a deal already has, and everything that arrives later, becomes checked facts on that deal. Every screen, Ask Doc and the Ontology read the same facts, so the Plan shows what is done, what is missing and when signing is expected.</p>
+		</header>
+		<div class="layout">
+			<nav aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">The whole picture</a>
+				<a href="#wave1">Wave 1: plan and money</a>
+				<a href="#wave2">Wave 2: live capture</a>
+				<a href="#wave3">Wave 3: past deals</a>
+				<a href="#decisions">Key decisions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>The whole picture</h2>
+					<p>Daily work and past deals flow into checked facts. One shared picture of each deal feeds the Plan tab, Ask Doc and the Ontology.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="The whole picture diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="The whole picture diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/overview.svg" alt="Everyday deal work and past deals are captured once and tied to the right deal. When more than one deal fits, a partner picks once. Checked facts form one shared picture of each deal that feeds the Plan tab, Ask Doc and the Ontology.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Mail, files, meetings, calls and invoices are captured once and tied to their deal. Each becomes a checked fact with its source and day, and every screen reads the same picture.</p></article>
+						<article><h3>Why it matters</h3><p>Today a deal can have a signed lease and an invoice and still show an empty Plan. Partners stop repeating work the system already knows, and Doc answers from the same facts the screens show.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Nothing is guessed. When a deal is uncertain, a partner decides once and the choice is remembered. A fact without a source never counts.</p></article>
+					</div>
+				</section>
+				<section class="view" id="wave1" hidden>
+					<h2>Wave 1: plan and money</h2>
+					<p>The first build uses facts already saved. Steps show done with their source, the forecast follows the main path, and real money records before the splits are set up.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Wave 1: plan and money diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Wave 1: plan and money diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/wave1-plan-and-money.svg" alt="Opening a deal gathers its saved facts. A partner's check or skip comes first, then saved proof, otherwise the step stays open and names what is missing. The forecast follows the main path, using confirmed target dates and typical lengths. Separately, an invoice or payment is recorded against its own installment, the unknown part of the fee is shown as unknown, and the split waits until it is set up.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>A partner's choice is shown first. Otherwise a saved fact such as a signed lease or an invoice marks the step done with its day. The forecast follows the main path. A payment is recorded against its own installment.</p></article>
+						<article><h3>Why it matters</h3><p>The board, deal page, Doc and the suggestion job stop disagreeing. Expected signing stops disappearing when a new untimed check is added. A real payment can be recorded today.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A partner's skip is never overwritten. Two sources that disagree are shown once to settle. Side tasks never hold up signing. Payments must add up once the fee is known.</p></article>
+					</div>
+				</section>
+				<section class="view" id="wave2" hidden>
+					<h2>Wave 2: live capture</h2>
+					<p>New mail, files, meetings, calls and invoice mail reach the right deal by fixed rules, or wait for a partner.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Wave 2: live capture diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Wave 2: live capture diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/wave2-live-capture.svg" alt="New mail links to a deal when the same conversation and people already belong to one deal, or when exactly one deal matches the people and property. Otherwise a partner reviews it. Linked attachments are filed. A signed lease or LOI is read with page references, and once the property is certain a lease version is saved and its key dates are proposed. Meetings count once a partner confirms they happened, calls count only for the deal they were about, and invoice mail is matched to one installment overnight.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Mail joins a deal only by fixed rules. Its files follow. A signed lease is read, saved as a version and proposes its key dates. Meetings, calls and invoice mail add proof the same way.</p></article>
+						<article><h3>Why it matters</h3><p>Signed leases, LOIs and invoices stop sitting unread in an inbox. Lease dates appear for confirmation without retyping.</p></article>
+						<article><h3>How edge cases are protected</h3><p>One mailbox never sees another's mail. An unlink is remembered. Drafts never become final terms. Calendar invitations never count as meetings held.</p></article>
+					</div>
+				</section>
+				<section class="view" id="wave3" hidden>
+					<h2>Wave 3: past deals</h2>
+					<p>Every past deal is filled in once, rehearsed first, applied one deal at a time, with no messages to clients.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Wave 3: past deals diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Wave 3: past deals diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/wave3-portfolio-backfill.svg" alt="Every deal, whether open, parked, won or lost, has its past mail, files, meetings, calls and invoices gathered. A rehearsal on a staging copy changes nothing. Exceptions go to a partner once, then the rehearsal runs again. Approved changes apply one deal at a time. A deal that changed since the rehearsal is re-checked. Each saved deal sends no messages, and a second run must change nothing.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>All past sources are gathered for every deal, rehearsed on a copy, reviewed once in groups, then applied deal by deal.</p></article>
+						<article><h3>Why it matters</h3><p>Ended deals stop looking empty, and every count and comparison uses complete history.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A partner's newer work always wins. Nothing is sent to clients. A crash resumes where it stopped. A second run must change nothing.</p></article>
+					</div>
+				</section>
+				<section class="decisions" id="decisions" hidden>
+					<h2>Key decisions</h2>
+					<p>Five choices are open for the owner. Wave 1 is drawn on each recommendation and keeps today's partner check rules, so it can be built while the rest is decided.</p>
+					<ul>
+						<li><strong>Who decides a step is done.</strong> Recommended: a partner's check or skip comes first, then saved proof. New proof sources are added one at a time. Lease term review becomes an explicit partner check.</li>
+						<li><strong>What holds up signing.</strong> Recommended: only main steps set the expected signing day. Side tasks and partner checks run alongside. A Renewal uses its own timing, then the Lease timing. Land stays a reviewed fallback.</li>
+						<li><strong>Money before splits.</strong> Recommended: record real invoices and payments now, show the unknown part of the fee, and calculate splits once the fee and the partners' splits are set up. Today's invoice rule for moving a deal stays as it is.</li>
+						<li><strong>Automatic linking.</strong> Recommended: link only by fixed rules. Anything new, shared or uncertain waits for a partner. Finance, signed legal facts and recorded calls stay in partner review.</li>
+						<li><strong>Filling in past deals.</strong> Recommended: rehearse on staging, review grouped exceptions once, then apply deal by deal. Newer partner work wins and missing facts stay marked as unknown.</li>
+					</ul>
+					<p>Already settled: commissions are recorded once with the split kept separate, expected dates are computed and never saved as commitments, workflow gates advise rather than block, and everything in this drawing uses made-up examples.</p>
+				</section>
+				<footer>
+					<a href="README.md">Drawing packet</a>
+					<a href="questions.md">Owner decisions</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(
+					1,
+					(canvas.clientWidth - 24) / diagram.naturalWidth,
+					(canvas.clientHeight - 24) / diagram.naturalHeight,
+				);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+
+		for (const view of document.querySelectorAll(".view")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) {
+					link.setAttribute("aria-current", "location");
+				} else {
+					link.removeAttribute("aria-current");
+				}
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+</body>
+</html>
