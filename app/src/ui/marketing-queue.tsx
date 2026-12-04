@@ -30,6 +30,7 @@ export function Queue({
   read,
   api,
   allPartners,
+  mine,
   reload,
   week,
   mode,
@@ -44,6 +45,7 @@ export function Queue({
   read: Read<MarketingQueue>;
   api: Api;
   allPartners: boolean;
+  mine: boolean;
   reload: () => void;
   week: string;
   mode: Mode;
@@ -126,31 +128,41 @@ export function Queue({
   const posts = read.data.posts.filter(
     (post) => (platform === "all" || post.platform === platform) && (!needsApproval || post.status === "drafted"),
   );
-  const review = (post: QueuePost, onClose?: () => void) => (
-    <Review
-      key={post.id}
-      post={post}
-      allPartners={allPartners}
-      api={api}
-      draft={draft}
-      setDraft={setDraft}
-      notice={notice}
-      setNotice={setNotice}
-      now={now}
-      {...(onClose ? { onClose } : {})}
-    />
-  );
   const open = (id: string) => {
     setPostId(id);
     setNotice("");
   };
+  // The address picks the post from the whole view, so a filter never swaps in a different post.
+  const current = read.data.posts.find((post) => post.id === postId);
+  const workspace = current && (
+    <aside className="marketing-workspace" aria-label="Review workspace">
+      <Review
+        key={current.id}
+        post={current}
+        allPartners={allPartners}
+        mine={mine}
+        api={api}
+        draft={draft}
+        setDraft={setDraft}
+        notice={notice}
+        setNotice={setNotice}
+        now={now}
+        onClose={() => {
+          returnTo.current = current.id;
+          setPostId(null);
+        }}
+      />
+    </aside>
+  );
+  const days = new Map<string, QueuePost[]>();
+  for (const post of posts)
+    days.set(centralDay(post.scheduled_at), [...(days.get(centralDay(post.scheduled_at)) ?? []), post]);
 
-  if (mode === "calendar") {
-    const current = read.data.posts.find((post) => post.id === postId);
-    return (
-      <>
-        {toolbar}
-        <div className={current ? "marketing-board is-open" : "marketing-board"}>
+  return (
+    <>
+      {toolbar}
+      <div className={current ? "marketing-board is-open" : "marketing-board"}>
+        {mode === "calendar" ? (
           <Calendar
             week={week}
             posts={posts}
@@ -160,30 +172,9 @@ export function Queue({
             open={open}
             now={now}
           />
-          {current && (
-            <aside className="marketing-workspace" aria-label="Review workspace">
-              {review(current, () => {
-                returnTo.current = current.id;
-                setPostId(null);
-              })}
-            </aside>
-          )}
-        </div>
-      </>
-    );
-  }
-
-  const days = new Map<string, QueuePost[]>();
-  for (const post of posts)
-    days.set(centralDay(post.scheduled_at), [...(days.get(centralDay(post.scheduled_at)) ?? []), post]);
-  const current = posts.find((post) => post.id === postId) ?? posts[0];
-  return (
-    <>
-      {toolbar}
-      {posts.length === 0 ? (
-        <p>No posts this week.</p>
-      ) : (
-        <div className="marketing-split">
+        ) : posts.length === 0 ? (
+          <p>No posts this week.</p>
+        ) : (
           <nav className="marketing-list" aria-label="Posts">
             {[...days].map(([day, rows]) => (
               <section key={day} aria-label={day}>
@@ -194,7 +185,7 @@ export function Queue({
                       <button
                         type="button"
                         data-post-card={post.id}
-                        aria-current={post.id === current?.id}
+                        aria-current={post.id === postId}
                         onClick={() => open(post.id)}
                       >
                         <span className="marketing-row-title">
@@ -210,9 +201,9 @@ export function Queue({
               </section>
             ))}
           </nav>
-          {current && review(current)}
-        </div>
-      )}
+        )}
+        {workspace}
+      </div>
     </>
   );
 }

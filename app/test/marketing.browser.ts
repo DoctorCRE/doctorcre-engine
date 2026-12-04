@@ -317,6 +317,8 @@ type Engine = {
   brain: typeof brain;
   templates: typeof templates;
   nextWeek: Promise<void>;
+  /** Holds a GET until the returned promise settles. */
+  gate: (pathname: string) => Promise<void>;
   writes: { path: string; body: Record<string, unknown> }[];
 };
 
@@ -371,6 +373,7 @@ function freshEngine(): Engine {
     brain: structuredClone(brain),
     templates: structuredClone(templates),
     nextWeek: Promise.resolve(),
+    gate: () => Promise.resolve(),
     writes: [],
   };
 }
@@ -379,6 +382,7 @@ async function answer(engine: Engine, route: Route) {
   const request = route.request();
   const url = new URL(request.url());
   if (request.method() === "GET") {
+    await engine.gate(url.pathname);
     if (url.pathname === pdfPath) return route.fulfill({ contentType: "application/pdf", body: previewPdf });
     if (url.pathname.startsWith("/api/engine/marketing/media/"))
       return route.fulfill({ contentType: "image/png", body: previewPng });
@@ -515,6 +519,7 @@ for (const layout of viewports) {
   test(`approving a drafted post moves it to auto-publish on ${layout.name}`, async (t) => {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
+    await queueRow(page, /Example post 1 for/).click();
     await detail(page).getByText("Needs approval: new template", { exact: true }).waitFor();
     const preview = detail(page).getByRole("img", { name: "Slide 1", exact: true });
     await preview.waitFor();
@@ -571,6 +576,8 @@ for (const layout of viewports) {
       await row.getByText(`Cancelled: ${label}`, { exact: true }).waitFor();
       await row.click();
       await detail(page).getByText(`Cancelled: ${label}`, { exact: true }).waitFor();
+      await page.keyboard.press("Escape");
+      await detail(page).waitFor({ state: "detached" });
     }
     assert.equal(await page.getByText(/approval_missing|handoff_missing/).count(), 0);
   });
@@ -650,7 +657,9 @@ for (const layout of viewports) {
     const switcher = page.getByRole("group", { name: "Partner view" });
     const choose = (name: string) => switcher.getByRole("button", { name, exact: true }).click();
     const tab = (name: string) => page.getByRole("tab", { name, exact: true }).click();
+    await queueRow(page, /Example post 1 for/).click();
     await detail(page).getByRole("button", { name: "Approve", exact: true }).waitFor();
+    await page.keyboard.press("Escape");
     assert.equal(
       await switcher.getByRole("button", { name: "Mine", exact: true }).getAttribute("aria-pressed"),
       "true",
@@ -686,7 +695,8 @@ for (const layout of viewports) {
     await queueRow(page, /Example post 3 for/).click();
     await detail(page).getByText(ownerB.name, { exact: true }).waitFor();
     await detail(page).getByText(`Read only. Owned by ${ownerB.name}.`, { exact: true }).waitFor();
-    assert.equal(await detail(page).getByRole("button").count(), 0);
+    assert.deepEqual(await detail(page).getByRole("button").allTextContents(), ["Close"]);
+    await page.keyboard.press("Escape");
     await tab("LinkedIn day 7");
     const missingNumbers = page.getByRole("list", { name: "Missing day-7 numbers" });
     for (const owner of [ownerB, ownerC, company])
@@ -1079,10 +1089,12 @@ for (const layout of viewports) {
     assert.equal(await page.getByRole("navigation", { name: "Posts" }).getByRole("button").count(), 2);
     await queueRow(page, /Example post 7 for/).click();
     assert.equal(param(page, "post"), id(7));
-    await detail(page).getByText("Instagram · example-instagram-a").waitFor();
+    await workspace(page).getByText("Instagram · example-instagram-a").waitFor();
+    await page.keyboard.press("Escape");
+    await workspace(page).waitFor({ state: "detached" });
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-post-card")), id(7));
     await page.getByRole("button", { name: "Calendar", exact: true }).click();
     assert.equal(param(page, "view"), null);
-    await workspace(page).getByText("Instagram · example-instagram-a").waitFor();
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
 
@@ -1243,3 +1255,168 @@ for (const width of [1440, 1280, 390])
       await page.getByRole("region", { name: "Averages" }).waitFor();
       await checkpoint("scorecard");
     });
+
+const nextFrames = (page: Page) =>
+  page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+const hold = () => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
+};
+
+test("a late answer for another week never replaces the week on screen", async (t) => {
+  const engine = controlRoomEngine();
+  const next = hold();
+  engine.nextWeek = next.held;
+  const page = await openMarketing(t, viewports[0], engine, "");
+  await card(page, /Example post 6 for/).waitFor();
+  const isStale = (request: Request) => request.url().includes("/queue?week=2026-12-07");
+  const stale = page.waitForRequest(isStale);
+  const settled = new Promise<void>((resolve) => {
+    const done = (request: Request) => isStale(request) && resolve();
+    page.on("requestfinished", done);
+    page.on("requestfailed", done);
+  });
+  await page.getByRole("button", { name: "Next week", exact: true }).click();
+  await stale;
+  await page.getByRole("button", { name: "Previous week", exact: true }).click();
+  await card(page, /Example post 6 for/).waitFor();
+  next.release();
+  await settled;
+  await nextFrames(page);
+  await page.getByText("This week", { exact: true }).waitFor();
+  await card(page, /Example post 6 for/).waitFor();
+  await cell(page, "Awaiting your approval 2").waitFor();
+});
+
+for (const layout of viewports)
+  test(`a List row opens the review workspace and the address picks the post on ${layout.name}`, async (t) => {
+    const engine = controlRoomEngine();
+    const page = await openMarketing(t, layout, engine, "view=list");
+    await queueRow(page, /Example post 1 for/).waitFor();
+    assert.equal(await workspace(page).count(), 0, "List opens nothing until a row is chosen");
+
+    await cell(page, "Awaiting your approval").click();
+    await page.getByRole("button", { name: "Needs approval", exact: true, pressed: true }).waitFor();
+    assert.equal(await queueRow(page, /Example post 5 for/).count(), 0);
+    await cell(page, "Next auto-publish").click();
+    assert.equal(param(page, "post"), id(5));
+    await workspace(page).getByText("LinkedIn · example-company").waitFor();
+    await page.keyboard.press("Escape");
+    await workspace(page).waitFor({ state: "detached" });
+    await page.getByRole("button", { name: "Needs approval", exact: true }).click();
+
+    await queueRow(page, /Example post 1 for/).click();
+    assert.equal(param(page, "post"), id(1));
+    const panel = workspace(page);
+    await panel.getByText("Needs approval: new template", { exact: true }).waitFor();
+    assert.equal(
+      await panel.evaluate((element) => getComputedStyle(element).position),
+      layout.viewport.width >= 1280 ? "sticky" : "fixed",
+    );
+    await page.keyboard.press("Escape");
+    await panel.waitFor({ state: "detached" });
+    assert.equal(param(page, "post"), null);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-post-card")), id(1));
+    await page.keyboard.press("Enter");
+    await panel.getByRole("button", { name: "Close", exact: true }).click();
+    await panel.waitFor({ state: "detached" });
+    assert.equal(param(page, "post"), null);
+    assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("data-post-card")), id(1));
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
+
+test("a company post is read only in its owner view and reviewable in Mine", async (t) => {
+  const engine = controlRoomEngine();
+  engine.posts.push(
+    post(8, {
+      social_account_id: id(99),
+      account_handle: "example-company",
+      owner: company,
+      status: "drafted",
+      approval_mode: "explicit_required",
+      approval_reasons: ["video"],
+    }),
+  );
+  const page = await openMarketing(t, viewports[0], engine, `partner=${company.id}&post=${id(8)}`);
+  const panel = workspace(page);
+  await panel.getByText("Needs approval: video", { exact: true }).waitFor();
+  assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Close"]);
+  await queueRow(page, /Example post 5 for/)
+    .or(card(page, /Example post 5 for/))
+    .click();
+  await panel.getByText(/Auto-publishes in/).waitFor();
+  assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Close"]);
+
+  await partnerButton(page, "Mine").click();
+  await panel.getByRole("button", { name: "Edit text", exact: true }).waitFor();
+  await panel.getByRole("button", { name: "Cancel post", exact: true }).waitFor();
+  assert.equal(engine.writes.length, 0);
+});
+
+test("a short AI writing check keeps its threshold and word count", async (t) => {
+  const engine = controlRoomEngine();
+  engine.posts.push(
+    post(9, {
+      quality_checks: [{ ...check("ai_writing_detector", "not_scored_short"), threshold: 0.5, word_count: 32 }],
+    }),
+  );
+  const page = await openMarketing(t, viewports[0], engine, `post=${id(9)}`);
+  const row = workspace(page).getByRole("listitem").filter({ hasText: "AI writing: too short to score" });
+  await row.getByText("AI writing: too short to score", { exact: true }).click();
+  await row.getByText("Threshold 50% · 32 words", { exact: true }).waitFor();
+  assert.equal(await row.getByText("No findings", { exact: true }).count(), 0);
+});
+
+test("shared Brain sections leave out the reader's private revisions", async (t) => {
+  const engine = controlRoomEngine();
+  const privateTitles = ["Example private claim", "Example private playbook", "Example private visual rule"];
+  engine.brain.knowledge.push(
+    knowledgeRow(41, "marketing_claims", privateTitles[0] ?? "", true),
+    knowledgeRow(42, "marketing_playbook", privateTitles[1] ?? "", true),
+    knowledgeRow(43, "marketing_visuals", privateTitles[2] ?? "", true),
+  );
+  const page = await openMarketing(t, viewports[0], engine, "tab=brain");
+  for (const [section, row] of [
+    ["Claims we can make", brain.knowledge[0]],
+    ["Playbook", brain.knowledge[1]],
+    ["Visual rules", brain.knowledge[2]],
+  ] as const) {
+    assert.ok(row);
+    await page.getByRole("region", { name: section }).getByRole("listitem", { name: row.title }).waitFor();
+  }
+  await page.getByRole("region", { name: "Your voice" }).getByText(voiceTitle, { exact: true }).waitFor();
+  for (const title of privateTitles) assert.equal(await page.getByText(title).count(), 0, `${title} stays out`);
+});
+
+test("an owner Brain link shows no Mine content while the partner list loads", async (t) => {
+  const engine = controlRoomEngine();
+  const queue = hold();
+  const reads = hold();
+  const brainReads = /\/marketing\/(brain|week)$/;
+  engine.gate = (pathname) =>
+    pathname.endsWith("/marketing/queue") ? queue.held : brainReads.test(pathname) ? reads.held : Promise.resolve();
+  const page = await openMarketing(t, viewports[0], engine, "tab=brain&partner=partner_b");
+  const finished = new Set<string>();
+  const bothRead = new Promise<void>((resolve) =>
+    page.on("requestfinished", (request) => {
+      const { pathname } = new URL(request.url());
+      if (brainReads.test(pathname)) finished.add(pathname);
+      if (finished.size === 2) resolve();
+    }),
+  );
+  reads.release();
+  await bothRead;
+  await nextFrames(page);
+  await page.getByText("Reading the brain…", { exact: true }).waitFor();
+  assert.equal(await page.getByText(voiceTitle).count(), 0);
+  assert.equal(await page.getByRole("button", { name: /^(Approve|Decline)$/ }).count(), 0);
+
+  queue.release();
+  await page.getByText("Each partner's voice guide is private.", { exact: true }).waitFor();
+  await page.getByRole("listitem", { name: lesson.title }).waitFor();
+  assert.equal(await page.getByRole("listitem", { name: lesson.title }).getByRole("button").count(), 0);
+  assert.equal(await page.getByText(voiceTitle).count(), 0);
+});

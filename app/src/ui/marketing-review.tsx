@@ -98,18 +98,15 @@ function checks(post: QueuePost): Check[] {
     ...post.quality_checks.map((check): Check => {
       const label = checkLabels[check.check_kind] ?? words(check.check_kind);
       const findings = findingTexts(check.findings);
-      if (check.result === "not_scored_short")
-        return { badge: { tone: "quiet", label: `${label}: too short to score` }, facts: [], findings };
-      const score = check.score === null ? "" : ` ${Math.round(check.score * 100)}`;
-      const facts = [
-        ...(check.score === null ? [] : [`Score ${share(check.score)}`]),
-        ...(check.check_kind === "ai_writing_detector" && check.threshold !== null
-          ? [`Threshold ${share(check.threshold)}`]
-          : []),
-        ...(check.check_kind === "ai_writing_detector" && check.word_count !== null
-          ? [`${check.word_count} words`]
-          : []),
+      const detector = check.check_kind === "ai_writing_detector";
+      const detectorFacts = [
+        ...(detector && check.threshold !== null ? [`Threshold ${share(check.threshold)}`] : []),
+        ...(detector && check.word_count !== null ? [`${check.word_count} words`] : []),
       ];
+      if (check.result === "not_scored_short")
+        return { badge: { tone: "quiet", label: `${label}: too short to score` }, facts: detectorFacts, findings };
+      const score = check.score === null ? "" : ` ${Math.round(check.score * 100)}`;
+      const facts = [...(check.score === null ? [] : [`Score ${share(check.score)}`]), ...detectorFacts];
       return {
         badge:
           check.result === "passed"
@@ -248,6 +245,7 @@ export type Draft = { postId: string; baseVersion: number; body: string };
 export function Review({
   post,
   allPartners,
+  mine,
   api,
   draft,
   setDraft,
@@ -258,34 +256,33 @@ export function Review({
 }: {
   post: QueuePost;
   allPartners: boolean;
+  mine: boolean;
   api: Api;
   draft: Draft | null;
   setDraft: (draft: Draft | null) => void;
   notice: string;
   setNotice: (notice: string) => void;
   now: number;
-  onClose?: () => void;
+  onClose: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
   const root = useRef<HTMLElement>(null);
-  const open = !allPartners && post.can_review && (post.status === "drafted" || post.status === "scheduled");
+  const open = mine && post.can_review && (post.status === "drafted" || post.status === "scheduled");
   const editing = open && draft?.postId === post.id ? draft : null;
   const path = (action: string) => `/api/engine/marketing/posts/${encodeURIComponent(post.id)}/${action}`;
 
   const close = useRef(onClose);
   close.current = onClose;
-  const closable = Boolean(onClose);
   useEffect(() => {
-    if (!closable) return;
     root.current?.focus();
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !event.defaultPrevented) close.current?.();
+      if (event.key === "Escape" && !event.defaultPrevented) close.current();
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [closable]);
+  }, []);
 
   const run = async (action: string, body: object, done: string) => {
     setBusy(true);
@@ -316,11 +313,9 @@ export function Review({
           {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
         </h2>
         <BadgeView badge={statusBadge(post, now)} />
-        {onClose && (
-          <button className="btn btn-quiet" type="button" onClick={onClose}>
-            Close
-          </button>
-        )}
+        <button className="btn btn-quiet" type="button" onClick={onClose}>
+          Close
+        </button>
       </header>
       <p className="marketing-muted">
         {centralDay(post.scheduled_at)} · {centralTime(post.scheduled_at)} · {words(post.format)}

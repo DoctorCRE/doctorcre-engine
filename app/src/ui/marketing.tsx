@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { businessDay } from "../../js/business-date.js";
-import { fetchRead } from "../../js/live-client.js";
+import { createCurrentRead, fetchRead } from "../../js/live-client.js";
 import { Brain } from "./marketing-brain.tsx";
 import { resolveQueueView } from "./marketing-calendar-model.ts";
 import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
@@ -249,8 +249,8 @@ function shiftWeek(week: string, weeks: number) {
   return date.toISOString().slice(0, 10);
 }
 
-async function readJson<T>(path: string, schema: z.ZodType<T>) {
-  const response = await fetchRead(path, { headers: { accept: "application/json" } });
+async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSignal) {
+  const response = await fetchRead(path, { headers: { accept: "application/json" }, ...(signal ? { signal } : {}) });
   if (!response.ok) throw new Error(`${path} ${response.status}`);
   const parsed = schema.safeParse(await response.json(), { jitless: true });
   if (!parsed.success) throw new Error(`${path} shape`);
@@ -404,16 +404,26 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   );
   const syncs: Read<Sync[]> = syncRead.state === "ready" ? { state: "ready", data: syncRead.data.syncs } : syncRead;
 
-  const reloadQueue = useCallback(async () => {
-    try {
-      const data = await readJson(`/api/engine/marketing/queue?week=${week}`, queueSchema);
-      setQueue({ state: "ready", data });
-      setPartners(data.partners);
-      return data;
-    } catch {
-      setQueue({ state: "failed" });
-    }
-  }, [week]);
+  // Only the newest queue read may settle, so a late answer for another week never replaces the selected one.
+  const queueRead = useMemo(() => createCurrentRead(), []);
+  const reloadQueue = useCallback(
+    () =>
+      queueRead.run(
+        ({ signal, read }) => read(readJson(`/api/engine/marketing/queue?week=${week}`, queueSchema, signal)),
+        {
+          success: (data): MarketingQueue | undefined => {
+            setQueue({ state: "ready", data });
+            setPartners(data.partners);
+            return data;
+          },
+          failure: () => {
+            setQueue({ state: "failed" });
+            return undefined;
+          },
+        },
+      ),
+    [queueRead, week],
+  );
   useEffect(() => {
     setQueue({ state: "loading" });
     void reloadQueue();
@@ -421,6 +431,13 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   useEffect(() => setOpened((current) => (current.has(tab) ? current : new Set(current).add(tab))), [tab]);
 
   const view = resolvePartnerView({ selection: params.get("partner"), partners: partners ?? [] });
+  // A partner named in the address is known only once a partner list has loaded.
+  const mine: Read<boolean> =
+    partners || !params.get("partner")
+      ? { state: "ready", data: view.kind === "mine" }
+      : queue.state === "failed"
+        ? { state: "failed" }
+        : { state: "loading" };
   const queueView = resolveQueueView({ selection: params.get("view") });
   const selectedQueue = selectPartnerQueue(queue, view);
   const postId = params.get("post");
@@ -521,6 +538,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             read={selectedQueue}
             api={api}
             allPartners={allPartners}
+            mine={view.kind === "mine"}
             reload={() => void reloadQueue()}
             week={week}
             mode={queueView.mode}
@@ -575,11 +593,12 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           <Brain
             brain={brain}
             brief={brief}
-            mine={view.kind === "mine"}
+            mine={mine}
             api={api}
             reload={() => {
               reloadBrain();
               reloadWeek();
+              if (mine.state === "failed") void reloadQueue();
             }}
           />
         )}

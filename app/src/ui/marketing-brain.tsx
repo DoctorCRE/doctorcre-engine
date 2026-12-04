@@ -110,12 +110,13 @@ export function Brain({
 }: {
   brain: Read<MarketingBrain>;
   brief: Read<Week>;
-  mine: boolean;
+  mine: Read<boolean>;
   api: Api;
   reload: () => void;
 }) {
-  if (brain.state === "loading" || brief.state === "loading") return <p role="status">Reading the brain…</p>;
-  if (brain.state === "failed" || brief.state === "failed")
+  if (brain.state === "loading" || brief.state === "loading" || mine.state === "loading")
+    return <p role="status">Reading the brain…</p>;
+  if (brain.state === "failed" || brief.state === "failed" || mine.state === "failed")
     return (
       <p role="status">
         The brain is unavailable.{" "}
@@ -131,12 +132,15 @@ export function Brain({
       {sharedSections.map(({ topic, label }) => (
         <section key={topic} aria-label={label}>
           <h2>{label}</h2>
-          <Items items={knowledge.filter((item) => item.topic === topic)} empty="Nothing approved yet." />
+          <Items
+            items={knowledge.filter((item) => item.topic === topic && !item.is_private)}
+            empty="Nothing approved yet."
+          />
         </section>
       ))}
       <section aria-label="Your voice">
         <h2>Your voice</h2>
-        {mine ? (
+        {mine.data ? (
           <Items
             items={knowledge.filter((item) => item.topic === "marketing_voice")}
             empty="No voice guide approved yet."
@@ -147,7 +151,7 @@ export function Brain({
       </section>
       <section aria-label="Proposed lessons">
         <h2>Proposed lessons</h2>
-        <Lessons lessons={proposed} api={api} canDecide={mine} />
+        <Lessons lessons={proposed} api={api} canDecide={mine.data} />
       </section>
     </div>
   );

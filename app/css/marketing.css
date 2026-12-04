@@ -16,7 +16,6 @@
 @media (hover: hover) { .marketing-filter:hover { background: var(--surface-2); color: var(--fg); } }
 .marketing :is(button, a, input, select, textarea):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 
-.marketing-split { display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: var(--space-4); block-size: calc(100dvh - 200px); min-block-size: 360px; }
 .marketing-list, .marketing-detail { min-block-size: 0; overflow: auto; }
 .marketing-day { padding-block: var(--space-2) var(--space-1); }
 .marketing-list button { display: grid; gap: var(--space-1); inline-size: 100%; min-block-size: 40px; padding: var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
@@ -123,7 +122,6 @@
 
 @media (max-width: 760px) {
   .marketing-week { margin-inline-start: 0; }
-  .marketing-split { grid-template-columns: minmax(0, 1fr); block-size: auto; min-block-size: 0; }
   .marketing-list, .marketing-detail { overflow: visible; }
   .marketing-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .marketing-table thead { display: none; }
