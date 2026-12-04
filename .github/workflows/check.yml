@@ -58,6 +58,7 @@ jobs:
       - run: npm run build
 
   engine:
+    name: engine (shard ${{ matrix.shard }})
     needs: changes
     strategy:
       fail-fast: false

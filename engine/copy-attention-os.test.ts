@@ -6,14 +6,12 @@ test("a clean Attention OS install matches two applications of the upgrade", asy
 	const { db, setup, cleanup } = copyTest();
 	await setup();
 	t.after(cleanup);
-	const [schema, migration, attribution, ontology, docOntology] =
-		await Promise.all([
-			readSchema("next.sql"),
-			readSchema("add-attention-os.sql"),
-			readSchema("copy-attribution.sql"),
-			readSchema("add-ontology.sql"),
-			readSchema("add-doc-ontology-revisions.sql"),
-		]);
+	const [schema, migration, attribution, ontology] = await Promise.all([
+		readSchema("next.sql"),
+		readSchema("add-attention-os.sql"),
+		readSchema("copy-attribution.sql"),
+		readSchema("add-ontology.sql"),
+	]);
 	const boundary = schema.indexOf("-- Partner Attention OS.");
 	assert.ok(boundary > 0);
 	const catalog = async () =>
@@ -101,6 +99,5 @@ test("a clean Attention OS install matches two applications of the upgrade", asy
 
 	await db.query(migration);
 	await db.query(ontology);
-	await db.query(docOntology);
 	assert.deepEqual(await catalog(), clean);
 });

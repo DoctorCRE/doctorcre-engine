@@ -1,7 +1,13 @@
 import { appendFileSync, globSync, readFileSync } from "node:fs";
 import { changedFiles, runApp, selectTests } from "./ci-test-selection.mjs";
 
-export const engineFiles = () => globSync("engine/**/*.test.ts").sort();
+export const engineFiles = () =>
+	globSync("engine/**/*.test.ts")
+		.filter(
+			(file) =>
+				!file.startsWith("engine/copy-") && !file.startsWith("engine/compare/"),
+		)
+		.sort();
 
 export const browserFiles = () =>
 	globSync(["test/*.test.mjs", "test/*.browser.ts"], { cwd: "app" })

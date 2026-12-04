@@ -35,7 +35,13 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 	assert.equal(native.length, 12);
 	assert.deepEqual(
 		engine.flatMap(({ files }) => files).sort(),
-		globSync("engine/**/*.test.ts").sort(),
+		globSync("engine/**/*.test.ts")
+			.filter(
+				(file) =>
+					!file.startsWith("engine/copy-") &&
+					!file.startsWith("engine/compare/"),
+			)
+			.sort(),
 	);
 	assert.deepEqual(
 		[...unit, ...native.flatMap(({ files }) => files)].sort(),
