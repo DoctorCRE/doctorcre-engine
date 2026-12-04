@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { DatabaseEnv } from "../reader.ts";
 import type { WriterEnv } from "../save.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -43,12 +43,30 @@ function partner(slug: string, env = bindings) {
 		authenticated.request(path, request, env);
 }
 
+const owner = z.strictObject({
+	id: z.string(),
+	slug: z.string().nullable(),
+	name: z.string(),
+});
 const queueShape = z.strictObject({
 	week_start: z.string(),
-	posts: z.array(z.looseObject({ id: z.string(), can_review: z.boolean() })),
+	partners: z.array(owner.extend({ is_self: z.boolean() })),
+	accounts: z.array(
+		z.strictObject({
+			id: z.string(),
+			platform: z.string(),
+			handle: z.string(),
+			owner,
+		}),
+	),
+	posts: z.array(
+		z.looseObject({ id: z.string(), can_review: z.boolean(), owner }),
+	),
 	linkedin_day_7: z.array(
 		z.looseObject({
 			post_id: z.string(),
+			can_review: z.boolean(),
+			owner,
 			readings: z.array(z.looseObject({ metric: z.string() })),
 		}),
 	),
@@ -63,21 +81,26 @@ async function queue(slug = "partner_a", date = week) {
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
+		alter table app_user alter column is_account_partner
+			set expression as (slug in ('partner_a', 'partner_b', 'partner_c'));
 		insert into party (id, kind, name) values
 			('${id(1)}', 'person', 'Example Partner A'),
 			('${id(2)}', 'person', 'Example Partner B'),
 			('${id(3)}', 'company', 'Example Dental'),
-			('${id(4)}', 'person', 'Example Nonpartner');
+			('${id(4)}', 'person', 'Example Nonpartner'),
+			('${id(14)}', 'person', 'Example Partner C');
 		insert into app_user (id, slug) values
-			('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b'), ('${id(4)}', 'example_nonpartner');
+			('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b'), ('${id(4)}', 'example_nonpartner'),
+			('${id(14)}', 'partner_c');
 		insert into social_account (id, platform, owner_party_id, handle) values
 			('${id(5)}', 'linkedin', '${id(1)}', 'example-linkedin-a'),
 			('${id(6)}', 'linkedin', '${id(2)}', 'example-linkedin-b'),
-			('${id(7)}', 'facebook', '${id(3)}', 'example-company-facebook');
+			('${id(7)}', 'facebook', '${id(3)}', 'example-company-facebook'),
+			('${id(15)}', 'linkedin', '${id(14)}', 'example-linkedin-c'),
+			('${id(16)}', 'linkedin', '${id(3)}', 'example-company-linkedin');
 		insert into design_template (id, name, format) values
 			('${id(8)}', 'Example card', 'photo_set');
 		insert into idea (id, angle, hook, pillar, is_exploration) values
@@ -116,10 +139,12 @@ before(async () => {
 			('${id(22)}', '${id(7)}', 'facebook', 'text', '2025-03-10 04:59:59+00', 'published', '22', '2025-03-10 04:59:59+00'),
 			('${id(23)}', '${id(7)}', 'facebook', 'text', '2025-03-10 05:00:00+00', 'published', '23', '2025-03-10 05:00:00+00'),
 			('${id(24)}', '${id(7)}', 'facebook', 'text', '2025-03-03 05:59:59+00', 'published', '24', '2025-03-03 05:00:00+00'),
+			('${id(28)}', '${id(15)}', 'linkedin', 'text', '2025-03-05 13:00:00+00', 'published', '28', '2025-03-05 13:00:00+00'),
 			('${id(25)}', '${id(7)}', 'facebook', 'text', '2025-02-08 04:59:59+00', 'published', '25', '2025-02-08 04:59:59+00'),
 			('${id(26)}', '${id(7)}', 'facebook', 'text', '2025-02-08 05:00:00+00', 'published', '26', '2025-02-08 05:00:00+00'),
 			('${id(27)}', '${id(7)}', 'facebook', 'text', '2025-03-05 12:00:00+00', 'published', '27', '2025-03-05 12:00:00+00'),
 			('${id(31)}', '${id(6)}', 'linkedin', 'text', '2025-03-03 05:00:00+00', 'published', '31', '2025-03-03 05:00:00+00'),
+			('${id(37)}', '${id(15)}', 'linkedin', 'text', '2025-03-02 05:00:00+00', 'published', '37', '2025-03-02 05:00:00+00'),
 			('${id(30)}', '${id(5)}', 'linkedin', 'text', '2025-03-03 05:00:00+00', 'published', '30', '2025-03-03 05:00:00+00'),
 			('${id(32)}', '${id(5)}', 'linkedin', 'text', '2025-02-10 05:00:00+00', 'published', '32', '2025-02-10 05:00:00+00'),
 			('${id(33)}', '${id(5)}', 'linkedin', 'text', '2025-02-10 04:59:59+00', 'published', '33', '2025-02-10 04:59:59+00'),
@@ -177,25 +202,92 @@ test("the queue requires partner access and a Monday calendar date", async () =>
 	assert.deepEqual(await response.json(), { error: "unknown_owner" });
 });
 
-test("the queue uses Central midnights across a clock change and reports review access for both partners", async () => {
+const ownerA = { id: id(1), slug: "partner_a", name: "Example Partner A" };
+const ownerB = { id: id(2), slug: "partner_b", name: "Example Partner B" };
+const ownerC = { id: id(14), slug: "partner_c", name: "Example Partner C" };
+const company = { id: id(3), slug: null, name: "Example Dental" };
+
+test("the queue names three partners and the shared company, with the signed-in partner first", async () => {
+	const { partners, accounts, posts, linkedin_day_7 } =
+		await queue("partner_c");
+	assert.deepEqual(partners, [
+		{ ...ownerC, is_self: true },
+		{ ...ownerA, is_self: false },
+		{ ...ownerB, is_self: false },
+		{ ...company, is_self: false },
+	]);
+	assert.deepEqual(accounts, [
+		{
+			id: id(7),
+			platform: "facebook",
+			handle: "example-company-facebook",
+			owner: company,
+		},
+		{
+			id: id(16),
+			platform: "linkedin",
+			handle: "example-company-linkedin",
+			owner: company,
+		},
+		{
+			id: id(5),
+			platform: "linkedin",
+			handle: "example-linkedin-a",
+			owner: ownerA,
+		},
+		{
+			id: id(6),
+			platform: "linkedin",
+			handle: "example-linkedin-b",
+			owner: ownerB,
+		},
+		{
+			id: id(15),
+			platform: "linkedin",
+			handle: "example-linkedin-c",
+			owner: ownerC,
+		},
+	]);
+	assert.deepEqual(
+		posts.map(({ owner, can_review }) => [owner, can_review]),
+		[
+			[ownerA, false],
+			[ownerB, false],
+			[company, true],
+			[ownerC, true],
+			[company, true],
+		],
+	);
+	assert.deepEqual(
+		linkedin_day_7.map(({ owner, can_review }) => [owner, can_review]),
+		[
+			[ownerA, false],
+			[ownerB, false],
+			[ownerC, true],
+			[ownerA, false],
+		],
+	);
+});
+
+test("the queue uses Central midnights across a clock change and reports each partner's review access", async () => {
 	const a = await queue();
 	const b = await queue("partner_b");
 	assert.equal(a.week_start, week);
 	assert.deepEqual(
 		a.posts.map((post) => post.id),
-		[id(20), id(21), id(27), id(22)],
+		[id(20), id(21), id(27), id(28), id(22)],
 	);
 	assert.deepEqual(
 		b.posts.map((post) => post.id),
-		[id(20), id(21), id(27), id(22)],
+		[id(20), id(21), id(27), id(28), id(22)],
 	);
 	assert.deepEqual(
 		a.posts.map((post) => post.can_review),
-		[true, false, true, true],
+		[true, false, true, false, true],
 	);
 	assert.deepEqual(
 		b.posts.map((post) => post.can_review),
-		[false, true, true, true],
+		[false, true, true, false, true],
 	);
 	assert.equal(a.posts.find((post) => post.id === id(27))?.text, null);
 });
@@ -206,6 +298,7 @@ test("a queue entry expands the latest text, checks, media, template and idea", 
 		id: id(20),
 		social_account_id: id(5),
 		account_handle: "example-linkedin-a",
+		owner: ownerA,
 		platform: "linkedin",
 		format: "photo_set",
 		scheduled_at: "2025-03-03T06:00:00+00:00",
@@ -352,11 +445,12 @@ test("LinkedIn day 7 includes both age boundaries and picks effective hand readi
 	const { linkedin_day_7: linkedin } = await queue();
 	assert.deepEqual(
 		linkedin.map((post) => post.post_id),
-		[id(30), id(31), id(32)],
+		[id(30), id(31), id(37), id(32)],
 	);
 	assert.deepEqual(linkedin[0], {
 		post_id: id(30),
 		account_handle: "example-linkedin-a",
+		owner: ownerA,
 		published_at: "2025-03-03T05:00:00+00:00",
 		text_preview: caption.slice(0, 140),
 		can_review: true,
@@ -438,7 +532,7 @@ test("the detector summary counts only the last version-one attempt in the prece
 		flagged: 1,
 		not_scored_short: 1,
 	});
-	assert.deepEqual(await queue("partner_a", "2025-01-06"), {
+	assert.partialDeepStrictEqual(await queue("partner_a", "2025-01-06"), {
 		week_start: "2025-01-06",
 		posts: [],
 		linkedin_day_7: [],

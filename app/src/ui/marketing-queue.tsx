@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { useState } from "react";
 import { words } from "./knowledge-values.tsx";
 import {
   type Api,
@@ -104,6 +104,7 @@ type Draft = { postId: string; baseVersion: number; body: string };
 
 function Detail({
   post,
+  allPartners,
   api,
   draft,
   setDraft,
@@ -112,6 +113,7 @@ function Detail({
   now,
 }: {
   post: QueuePost;
+  allPartners: boolean;
   api: Api;
   draft: Draft | null;
   setDraft: (draft: Draft | null) => void;
@@ -122,8 +124,8 @@ function Detail({
   const [busy, setBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [reason, setReason] = useState("");
-  const editing = draft?.postId === post.id ? draft : null;
-  const open = post.can_review && (post.status === "drafted" || post.status === "scheduled");
+  const open = !allPartners && post.can_review && (post.status === "drafted" || post.status === "scheduled");
+  const editing = open && draft?.postId === post.id ? draft : null;
   const path = (action: string) => `/api/engine/marketing/posts/${encodeURIComponent(post.id)}/${action}`;
 
   const run = async (action: string, body: object, done: string) => {
@@ -152,6 +154,7 @@ function Detail({
       <header className="marketing-detail-head">
         <h2>
           {platformLabels[post.platform] ?? words(post.platform)} · {post.account_handle}
+          {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
         </h2>
         <BadgeView badge={statusBadge(post, now)} />
       </header>
@@ -215,7 +218,7 @@ function Detail({
           {notice}
         </p>
       )}
-      {!post.can_review && <p className="marketing-muted">Read only. This post is on the other partner's account.</p>}
+      {!post.can_review && <p className="marketing-muted">Read only. Owned by {post.owner.name}.</p>}
       {open && !editing && (
         <div className="marketing-actions">
           {post.status === "drafted" && post.text && (
@@ -317,12 +320,12 @@ function Detail({
 export function Queue({
   read,
   api,
-  week,
+  allPartners,
   reload,
 }: {
   read: Read<MarketingQueue>;
   api: Api;
-  week: ReactNode;
+  allPartners: boolean;
   reload: () => void;
 }) {
   const [platform, setPlatform] = useState<Platform>("all");
@@ -354,7 +357,6 @@ export function Queue({
           Needs approval
         </button>
       </div>
-      {week}
     </div>
   );
   if (read.state === "loading")
@@ -411,6 +413,7 @@ export function Queue({
                         <span className="marketing-row-title">
                           {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
                         </span>
+                        {allPartners && <span className="marketing-muted">{post.owner.name}</span>}
                         <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
                         <BadgeView badge={statusBadge(post, now)} />
                       </button>
@@ -424,6 +427,7 @@ export function Queue({
             <Detail
               key={current.id}
               post={current}
+              allPartners={allPartners}
               api={api}
               draft={draft}
               setDraft={setDraft}

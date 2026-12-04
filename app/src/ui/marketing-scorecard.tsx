@@ -10,7 +10,7 @@ const platformCounts = (counts: Record<string, number>) =>
 
 type Lesson = Week["lessons"]["revisions"][number];
 
-function Lessons({ lessons, api }: { lessons: Lesson[]; api: Api }) {
+function Lessons({ lessons, api, canDecide }: { lessons: Lesson[]; api: Api; canDecide: boolean }) {
   const [decided, setDecided] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState("");
   const decide = async (lesson: Lesson, decision: "approve" | "decline") => {
@@ -52,24 +52,26 @@ function Lessons({ lessons, api }: { lessons: Lesson[]; api: Api }) {
                 {decided[key]}
               </p>
             ) : (
-              <div className="marketing-actions">
-                <button
-                  className="btn"
-                  type="button"
-                  disabled={busy === key}
-                  onClick={() => void decide(lesson, "approve")}
-                >
-                  Approve
-                </button>
-                <button
-                  className="btn btn-quiet"
-                  type="button"
-                  disabled={busy === key}
-                  onClick={() => void decide(lesson, "decline")}
-                >
-                  Decline
-                </button>
-              </div>
+              canDecide && (
+                <div className="marketing-actions">
+                  <button
+                    className="btn"
+                    type="button"
+                    disabled={busy === key}
+                    onClick={() => void decide(lesson, "approve")}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    className="btn btn-quiet"
+                    type="button"
+                    disabled={busy === key}
+                    onClick={() => void decide(lesson, "decline")}
+                  >
+                    Decline
+                  </button>
+                </div>
+              )
             )}
           </li>
         );
@@ -81,11 +83,15 @@ function Lessons({ lessons, api }: { lessons: Lesson[]; api: Api }) {
 export function Scorecard({
   brief,
   queue,
+  allPartners,
+  canDecide,
   api,
   reload,
 }: {
   brief: Read<Week>;
   queue: Read<MarketingQueue>;
+  allPartners: boolean;
+  canDecide: boolean;
   api: Api;
   reload: () => void;
 }) {
@@ -101,14 +107,18 @@ export function Scorecard({
     );
 
   const week = brief.data;
-  const { detector_summary: detector, posts: queued } = queue.data;
-  const published = week.posts.filter((post) => post.status === "published");
+  const { accounts, detector_summary: detector, posts: queued } = queue.data;
+  const accountIds = new Set(accounts.map(({ id }) => id));
+  const published = week.posts.filter((post) => post.status === "published" && accountIds.has(post.social_account_id));
   const covered = published.filter(
     (post) => post.day_7 && Object.values(post.day_7).every((reading) => reading.value !== null),
   );
-  const formatOf = (id: string) => week.posts.find((post) => post.id === id)?.format;
-  const best = [...week.day_7.accounts].sort((a, b) => b.best.engagement_per_view - a.best.engagement_per_view)[0];
-  const bestFormat = best && formatOf(best.best.id);
+  const results = new Map(week.day_7.accounts.map((account) => [account.id, account]));
+  const publishedById = new Map(published.map((post) => [post.id, post]));
+  const best = week.day_7.accounts
+    .filter(({ best }) => publishedById.has(best.id))
+    .sort((a, b) => b.best.engagement_per_view - a.best.engagement_per_view)[0];
+  const bestFormat = best && publishedById.get(best.best.id)?.format;
   const templateName = (id: string) =>
     queued.find((post) => post.template?.id === id)?.template?.name ?? "Earlier template";
   const ideaName = (id: string) => queued.find((post) => post.idea?.id === id)?.idea?.angle ?? "Earlier idea";
@@ -132,6 +142,39 @@ export function Scorecard({
           </dd>
           <dt>Best format</dt>
           <dd>{bestFormat ? words(bestFormat) : "Not enough day-7 numbers"}</dd>
+        </dl>
+      </section>
+      <section aria-label="Top and bottom posts">
+        <h2>Top and bottom posts</h2>
+        {accounts.length === 0 ? (
+          <p className="marketing-muted">No posts with complete day-7 numbers.</p>
+        ) : (
+          <ul className="marketing-rows">
+            {accounts.map((account) => {
+              const result = results.get(account.id);
+              return (
+                <li key={account.id}>
+                  <span className="marketing-row-title">
+                    {platformLabels[account.platform] ?? words(account.platform)} · {account.handle}
+                    {allPartners && <span className="marketing-owner">{account.owner.name}</span>}
+                  </span>
+                  {result ? (
+                    <span>
+                      Top {percent(result.best.engagement_per_view)} on {centralDay(result.best.published_at)} · Bottom{" "}
+                      {percent(result.worst.engagement_per_view)} on {centralDay(result.worst.published_at)}
+                    </span>
+                  ) : (
+                    <span className="marketing-muted">No posts with complete day-7 numbers.</span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+      <section aria-label="Team totals">
+        <h2>Team totals</h2>
+        <dl className="marketing-facts">
           <dt>Attributed leads</dt>
           <dd>{week.demand.attributions.length}</dd>
           <dt>Link clicks</dt>
@@ -143,28 +186,8 @@ export function Scorecard({
           </dd>
         </dl>
       </section>
-      <section aria-label="Top and bottom posts">
-        <h2>Top and bottom posts</h2>
-        {week.day_7.accounts.length === 0 ? (
-          <p className="marketing-muted">No posts with complete day-7 numbers.</p>
-        ) : (
-          <ul className="marketing-rows">
-            {week.day_7.accounts.map((account) => (
-              <li key={account.id}>
-                <span className="marketing-row-title">
-                  {platformLabels[account.platform] ?? words(account.platform)} · {account.handle}
-                </span>
-                <span>
-                  Top {percent(account.best.engagement_per_view)} on {centralDay(account.best.published_at)} · Bottom{" "}
-                  {percent(account.worst.engagement_per_view)} on {centralDay(account.worst.published_at)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
       <section aria-label="Averages">
-        <h2>Ideas and templates</h2>
+        <h2>Team averages for ideas and templates</h2>
         <ul className="marketing-rows">
           {week.day_7.ideas.map((idea) => (
             <li key={idea.idea_id}>
@@ -193,7 +216,7 @@ export function Scorecard({
       </section>
       <section aria-label="Proposed lessons">
         <h2>Proposed lessons</h2>
-        <Lessons lessons={proposed} api={api} />
+        <Lessons lessons={proposed} api={api} canDecide={canDecide} />
       </section>
     </div>
   );

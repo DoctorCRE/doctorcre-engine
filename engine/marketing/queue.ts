@@ -1,6 +1,10 @@
 import { Hono } from "hono";
 import { type Expression, sql, type Transaction } from "kysely";
-import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
+import {
+	jsonArrayFrom,
+	jsonBuildObject,
+	jsonObjectFrom,
+} from "kysely/helpers/postgres";
 import { isCalendarDate } from "../calendar-date.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
@@ -23,11 +27,50 @@ function isMonday(week: string | undefined): week is string {
 	);
 }
 
-function postsWithLatestText(db: Transaction<DB>) {
+function accountsWithOwners(db: Transaction<DB>) {
 	return db
-		.selectFrom("post as p")
-		.innerJoin("social_account as a", "a.id", "p.social_account_id")
+		.selectFrom("social_account as a")
 		.innerJoin("party as owner", "owner.id", "a.owner_party_id")
+		.leftJoin("app_user as owner_user", "owner_user.id", "owner.id")
+		.select((eb) =>
+			jsonBuildObject({
+				id: eb.ref("owner.id"),
+				slug: eb.ref("owner_user.slug"),
+				name: eb.ref("owner.name"),
+			}).as("owner"),
+		);
+}
+
+function readPartners(db: Transaction<DB>, self: string) {
+	return db
+		.selectFrom("party as owner")
+		.leftJoin("app_user as owner_user", "owner_user.id", "owner.id")
+		.select(["owner.id", "owner_user.slug", "owner.name"])
+		.select((eb) => eb("owner.id", "=", self).as("is_self"))
+		.where((eb) =>
+			eb.or([
+				eb("owner_user.is_account_partner", "=", true),
+				eb.and([
+					eb("owner.kind", "=", "company"),
+					eb.exists(
+						eb
+							.selectFrom("social_account")
+							.select("id")
+							.whereRef("owner_party_id", "=", "owner.id"),
+					),
+				]),
+			]),
+		)
+		.orderBy("is_self", "desc")
+		.orderBy(sql`owner.kind = 'company'`)
+		.orderBy("owner.name")
+		.orderBy("owner.id")
+		.execute();
+}
+
+function postsWithLatestText(db: Transaction<DB>) {
+	return accountsWithOwners(db)
+		.innerJoin("post as p", "p.social_account_id", "a.id")
 		.leftJoinLateral(
 			(eb) =>
 				eb
@@ -295,6 +338,12 @@ export const partnerMarketingQueue = new Hono<QueueEnv>().get(
 				const endsAt = sql<string>`(${week}::date + 7)::timestamp at time zone 'America/Chicago'`;
 				return {
 					week_start: week,
+					partners: await readPartners(db, owner),
+					accounts: await accountsWithOwners(db)
+						.select(["a.id", "a.platform", "a.handle"])
+						.orderBy("a.platform")
+						.orderBy("a.handle")
+						.execute(),
 					posts: await readPosts(db, startsAt, endsAt),
 					linkedin_day_7: await readLinkedInDay7(
 						db,

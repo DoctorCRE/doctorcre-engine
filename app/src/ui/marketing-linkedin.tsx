@@ -18,6 +18,7 @@ type Entry = { value: string; reason: string };
 const refusals: Record<string, string> = {
   before_day_7: "This post is not at day 7 yet.",
   metrics_incomplete: "Every number needs a value or a reason.",
+  not_your_account: "Only the account owner can log these numbers.",
   not_sent: "Not sent. Check the connection and try again.",
 };
 
@@ -158,19 +159,31 @@ function NumbersForm({ post, api, done }: { post: LinkedInPost; api: Api; done: 
   );
 }
 
-function PostRow({ post, api, onSaved }: { post: LinkedInPost; api: Api; onSaved: (message: string) => void }) {
+function PostRow({
+  post,
+  api,
+  allPartners,
+  onSaved,
+}: {
+  post: LinkedInPost;
+  api: Api;
+  allPartners: boolean;
+  onSaved: (message: string) => void;
+}) {
   const [correcting, setCorrecting] = useState(false);
   const missing = missingDay7(post);
+  const canEnter = !allPartners && post.can_review && !post.has_hand_entry;
   return (
     <li className="marketing-linkedin-post">
       <p className="marketing-row-title">
         {post.account_handle} · published {centralDay(post.published_at)}
+        {allPartners && <span className="marketing-owner">{post.owner.name}</span>}
       </p>
       <p className="marketing-row-text">{post.text_preview}</p>
       {post.has_hand_entry && <p className="marketing-muted">Logged by hand</p>}
-      {!(missing && post.can_review) && <Readings post={post} />}
-      {missing && !post.can_review && <p className="marketing-muted">Waiting on the account owner's numbers.</p>}
-      {post.can_review && !post.has_hand_entry && !missing && (
+      {!(missing && canEnter) && <Readings post={post} />}
+      {missing && !post.can_review && <p className="marketing-muted">Waiting on {post.owner.name}'s numbers.</p>}
+      {canEnter && !missing && (
         <button
           className="btn btn-quiet"
           type="button"
@@ -180,20 +193,20 @@ function PostRow({ post, api, onSaved }: { post: LinkedInPost; api: Api; onSaved
           Correct numbers
         </button>
       )}
-      {post.can_review && !post.has_hand_entry && (missing || correcting) && (
-        <NumbersForm post={post} api={api} done={onSaved} />
-      )}
+      {canEnter && (missing || correcting) && <NumbersForm post={post} api={api} done={onSaved} />}
     </li>
   );
 }
 
 export function LinkedInDay7({
   queue,
+  allPartners,
   syncs,
   api,
   reload,
 }: {
   queue: Read<MarketingQueue>;
+  allPartners: boolean;
   syncs: Read<Sync[]>;
   api: Api;
   reload: () => void;
@@ -230,7 +243,7 @@ export function LinkedInDay7({
       {missing.length > 0 && (
         <ul className="marketing-linkedin-list" aria-label="Missing day-7 numbers">
           {missing.map((post) => (
-            <PostRow key={post.post_id} post={post} api={api} onSaved={onSaved} />
+            <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
           ))}
         </ul>
       )}
@@ -241,7 +254,7 @@ export function LinkedInDay7({
             {posts
               .filter((post) => !missingDay7(post))
               .map((post) => (
-                <PostRow key={post.post_id} post={post} api={api} onSaved={onSaved} />
+                <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
               ))}
           </ul>
         </details>
