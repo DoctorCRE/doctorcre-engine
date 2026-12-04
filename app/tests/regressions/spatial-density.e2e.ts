@@ -7,8 +7,12 @@ import {
   calendarMeetings,
   chat,
   chatTurns,
+  homeCriticalDates,
   homeDashboard,
+  homeHeavyDashboard,
+  homeHeavyMeetings,
   homeMeetings,
+  homeSweepDashboard,
   knowledgeRevisions,
   populatedDealId,
   populatedDealRoom,
@@ -228,21 +232,26 @@ async function stubAccounts(_app: App, browser: Browser) {
   );
 }
 
-async function stubHome(app: App, browser: Browser) {
+async function stubHome(app: App, browser: Browser, dashboard = homeDashboard, meetings = homeMeetings) {
   await seed(app, browser, "large");
-  await stubJson(app, browser, /\/api\/engine\/home\/inbox\?view=dashboard/, homeDashboard);
+  await stubJson(app, browser, /\/api\/engine\/home\/inbox\?view=dashboard/, dashboard);
   await stubJson(app, browser, "/api/engine/home/today", {
     ok: true,
     schema_version: "home-today.v1",
     today: "2026-12-03",
     viewer: "joe",
-    meetings: { state: "ready", items: homeMeetings },
+    meetings: { state: "ready", items: meetings },
     reminders: { state: "empty", late: [], upcoming: [] },
   });
   await stubJson(app, browser, /\/api\/engine\/weekly-reviews\?/, {
     items: [],
     open_deals: { count: 160, parked_count: 0, unit: "deals", revision: 1 },
   });
+}
+/** Every Home tile over-full: more rows than any tile's frame holds. */
+async function stubHeavyHome(app: App, browser: Browser) {
+  await stubHome(app, browser, homeHeavyDashboard, homeHeavyMeetings);
+  await stubJson(app, browser, /\/api\/engine\/calendar\/critical-dates/, homeCriticalDates);
 }
 async function busyBoard(app: App, browser: Browser) {
   const seedUrl = new URL("/data/board-seed.json", app.baseUrl);
@@ -305,6 +314,87 @@ for (const budget of budgets) {
     expect(first.pageHeight, report).toBeLessThanOrEqual(first.fold.height);
     if (budget.data !== undefined) expect(data.dataShare, report).toBeGreaterThanOrEqual(budget.data);
   });
+}
+
+// The owner's rule for Home (2026-12-04): on a computer it never scrolls, however much it holds;
+// its tiles meet flush, keep their frames and scroll their own rows.
+for (const [state, prepare] of [
+  ["sparse", undefined],
+  ["populated", stubHome],
+  ["heavy", stubHeavyHome],
+] as const)
+  test(`B1 Home fills a computer screen without scrolling when ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await prepare?.(app, browser);
+    for (const viewport of [
+      { width: 1280, height: 720 },
+      { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await browser.setViewport(viewport);
+      await app.open("/");
+      await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-attention')).toBeVisible();
+      await settled(browser);
+      const fit = await homeFit(browser);
+      const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expectHomeFits(fit, report);
+      // The tiles reach the main region's padded edges: a wide screen leaves no empty gutter beside them.
+      expect(fit.gutter, report).toBeLessThanOrEqual(1);
+    }
+  });
+
+test("B1 Home keeps an open long attention sweep inside a computer screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubHome(app, browser, homeSweepDashboard);
+  await browser.setViewport({ width: 1280, height: 720 });
+  await app.open("/");
+  await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-attention')).toBeVisible();
+  await browser.locator("summary").filter({ hasText: "Sample sweep" }).click();
+  await expect(browser.locator("details[open] li").nth(41)).toBeAttached();
+  await settled(browser);
+  const fit = await homeFit(browser);
+  const report = `open sweep 1280x720: ${JSON.stringify(fit)}`;
+  expectHomeFits(fit, report);
+  // The tiles keep most of the screen; the sweep's list scrolls inside its own frame.
+  expect(fit.gridHeight, report).toBeGreaterThanOrEqual(360);
+});
+
+type HomeFit = Awaited<ReturnType<typeof homeFit>>;
+function homeFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const grid = document.querySelector(".home-bento-grid")?.getBoundingClientRect();
+    const tiles = [...document.querySelectorAll(".home-bento-grid > *")].map((tile) => tile.getBoundingClientRect());
+    const box = slot?.getBoundingClientRect();
+    const style = slot && getComputedStyle(slot);
+    const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
+    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      gridBottom: grid ? grid.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      gridHeight: grid?.height ?? 0,
+      gutter: grid ? Math.max(grid.left - left, right - grid.right) : Number.POSITIVE_INFINITY,
+      spill: Math.max(0, ...tiles.map((tile) => tile.bottom - (grid?.bottom ?? 0))),
+      // Tiles cover the grid but for its hairline seams: an omitted tile leaves no hole.
+      cover: grid ? tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0) / (grid.width * grid.height) : 0,
+    };
+  });
+}
+function expectHomeFits(fit: HomeFit, report: string) {
+  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.gridBottom, report).toBeLessThanOrEqual(0);
+  expect(fit.spill, report).toBeLessThanOrEqual(1);
+  expect(fit.cover, report).toBeGreaterThanOrEqual(0.97);
 }
 
 test("B3 a phase tile's height follows its own content", {

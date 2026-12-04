@@ -194,8 +194,8 @@ test("a long Reminders title shows at least 40 characters on its first line at 1
   const left = (await reminders.boundingBox()) ?? assert.fail("Reminders is not drawn");
   const middle = (await inbox.boundingBox()) ?? assert.fail("Inbox is not drawn");
   const right = (await side.boundingBox()) ?? assert.fail("the day column is not drawn");
-  assert.ok(middle.x + middle.width <= right.x, "Action Queue sits beside Today's Schedule");
-  assert.ok(middle.y + middle.height <= left.y, "Action Queue sits above Your Moves");
+  assert.ok(middle.x + middle.width <= left.x, "Action Queue sits beside Your Moves");
+  assert.ok(left.x + left.width <= right.x, "Your Moves sits beside Today's Schedule");
 
   const row = reminders.locator("article.inbox-row").filter({ hasText: title });
   await row.getByRole("button", { name: "Snooze", exact: true }).waitFor();
@@ -272,9 +272,15 @@ test("a click on the right of a Reminders title opens it, and the sticky header 
   );
   assert.match(hit ?? "", /^\/inbox\/card\//, "a click there lands on the title link, not on Snooze");
   assert.equal(
-    await region.evaluate((node) => node.scrollHeight <= node.clientHeight + 1),
+    await page.evaluate(() => {
+      const slot = document.getElementById("appMainSlot");
+      return (
+        document.documentElement.scrollHeight <= innerHeight + 1 &&
+        (slot?.scrollHeight ?? 0) <= (slot?.clientHeight ?? 0) + 1
+      );
+    }),
     true,
-    "preview tile has no inner scroll",
+    "Home never scrolls; the tile scrolls its own rows",
   );
   await region.locator(".home-tile-title-btn").click();
   const dialog = page.getByRole("dialog", { name: "Your Moves" });

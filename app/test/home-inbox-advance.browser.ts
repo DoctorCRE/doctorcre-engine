@@ -550,10 +550,10 @@ for (const [width, height] of [
       const page = await openHome(t, remote.cards, remote, { width, height }, theme);
       const queue = page.getByRole("region", { name: "Action Queue", exact: true });
       const waiting = page.getByRole("region", { name: "In motion and waiting", exact: true });
-      await t.test("Wake stays visible with the queue folded", async () => {
+      await t.test("Wake stays visible beside a full queue", async () => {
         assert.ok(await waiting.getByRole("button", { name: "Wake", exact: true }).isVisible());
         const activeCount = await queue.locator("[data-inbox-row]").count();
-        assert.equal(activeCount, 4);
+        assert.equal(activeCount, width === 390 ? 4 : 6, "a phone previews four queue rows; a computer lists all six");
       });
       await queue.getByRole("link", { name: replyTitle, exact: true }).click();
       await pane(page, replyTitle).getByRole("button", { name: "Send reply", exact: true }).click();

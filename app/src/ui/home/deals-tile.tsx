@@ -5,6 +5,8 @@ import { pageScroller, TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import { mountRecordPanel } from "../record-panel";
 import { ATTENTION_PREVIEW_LIMIT } from "./bento.ts";
 import { dealsAtAGlance, reviewCounts, reviewWeek } from "./deal-tiles";
+import { useStacked } from "./sections";
+import { TileIcon } from "./tile-icon.tsx";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
@@ -145,6 +147,7 @@ export function DealsAttention({
   const reopen = useRef<HTMLButtonElement>(null);
   const [evidence, setEvidence] = useState<{ target: HTMLElement; content: ReactNode } | null>(null);
   const rows = useRef<readonly AttentionDeal[]>(noAttention);
+  const stacked = useStacked();
   const loaded = Boolean(data);
   useLayoutEffect(() => {
     rows.current = data?.attention ?? noAttention;
@@ -245,16 +248,12 @@ export function DealsAttention({
   }, [controller, loaded, panelRef, partner, readItem]);
 
   const attention = data?.attention ?? noAttention;
-  const preview = attention.slice(0, ATTENTION_PREVIEW_LIMIT);
+  const preview = stacked ? attention.slice(0, ATTENTION_PREVIEW_LIMIT) : attention;
   const review = data?.review;
 
   return (
     <>
-      <section
-        className="home-slice home-bento-tile home-span-6 home-attention"
-        ref={section}
-        aria-label="Deals Needing Attention"
-      >
+      <section className="home-slice home-bento-tile home-attention" ref={section} aria-label="Deals Needing Attention">
         <header className="home-tile-head">
           <div className="home-tile-title-group">
             <h2 id="home-deal-attention" tabIndex={-1} ref={heading}>
@@ -263,6 +262,7 @@ export function DealsAttention({
                 className="home-tile-title-btn"
                 onClick={(event) => onOpenModal(event.currentTarget)}
               >
+                <TileIcon name="attention" />
                 Deals Needing Attention{" "}
                 {data && (
                   <span className={attention.length ? "home-count-pill amber" : "home-count-pill"}>
@@ -308,11 +308,9 @@ export function DealsAttention({
                       )
                     }
                   >
-                    <span className="home-deal-row-top">
-                      <span className="home-deal-name">{deal.name}</span>
-                      <span className="home-deal-badge">{missing ? "Missing step" : "Needs attention"}</span>
-                    </span>
-                    <span className="home-deal-reason">{deal.reason}</span>
+                    <span className="home-deal-name">{deal.name}</span>
+                    {missing && <span className="home-deal-badge">Missing step</span>}
+                    <span className="home-deal-reason">{deal.reason.replace(/\.$/, "")}</span>
                   </button>
                 </li>
               );

@@ -243,6 +243,78 @@ export const homeMeetings: Json[] = Array.from({ length: 4 }, (_, index) => ({
   end: `2026-12-03T${14 + index}:30:00Z`,
 }));
 
+/** A production-sized Home: every tile holds more rows than its frame, so each must scroll inside itself. */
+export const homeHeavyDashboard: Json = {
+  ok: true,
+  schema_version: "home-inbox.v6",
+  reminders: group(
+    Array.from({ length: 16 }, (_, index) =>
+      homeCard(40 + index, {
+        title: `Example heavy step ${index + 1} for the sample practice`,
+        due_on: index % 4 === 3 ? null : day(index % 3),
+        days_late: index % 4 === 0 ? 2 : null,
+      }),
+    ),
+  ),
+  inbox: group(
+    Array.from({ length: 14 }, (_, index) =>
+      homeCard(60 + index, {
+        item_id: `suggestion:${uuid(6060 + index)}`,
+        card_id: `suggestion:${uuid(6060 + index)}`,
+        source_type: "email_proposal",
+        action_id: null,
+        action_version: null,
+        deal_id: null,
+        open_url: null,
+        kind_label: "Suggestion",
+        primary_action: "Review suggestions",
+        tile: "inbox",
+        title: `Review the sample landlord's reply ${index + 1}`,
+      }),
+    ),
+  ),
+  waiting: group(
+    Array.from({ length: 5 }, (_, index) =>
+      homeCard(80 + index, {
+        title: `Waiting on the sample landlord ${index + 1}`,
+        section: "snoozed",
+        disposition: "snoozed",
+        snoozed_until: "2026-12-07T14:00:00Z",
+        returns_at: "2026-12-07T14:00:00Z",
+        waiting_reason: "Snoozed",
+        primary_action: null,
+        tile: "waiting",
+      }),
+    ),
+  ),
+};
+/** The heavy Home with a long attention sweep, whose open list must scroll inside its own frame. */
+export const homeSweepDashboard: Json = {
+  ...homeHeavyDashboard,
+  attention_sweep: {
+    scheduled_at: "2026-12-03T14:00:00Z",
+    label: "Sample sweep",
+    item_count: 42,
+    item_ids: Array.from({ length: 42 }, (_, index) => `suggestion:${uuid(9000 + index)}`),
+  },
+};
+export const homeHeavyMeetings: Json[] = Array.from({ length: 8 }, (_, index) => ({
+  title: `Sample planning meeting ${index + 1}`,
+  start: `2026-12-03T${String(13 + index).padStart(2, "0")}:00:00Z`,
+  end: `2026-12-03T${String(13 + index).padStart(2, "0")}:45:00Z`,
+}));
+export const homeCriticalDates: Json = {
+  schema_version: "calendar-critical-dates.v1",
+  critical_dates: Array.from({ length: 7 }, (_, index) => ({
+    id: uuid(6900 + index),
+    deal_id: uuid(6500),
+    deal_name: `Example Dental ${index + 1}`,
+    kind: index % 2 ? "Rent starts" : "Due diligence ends",
+    due_on: day(2 + index * 2),
+    done: false,
+  })),
+};
+
 /** One deal with every workspace tab full, the representative population for flows B3 (owner, F30). */
 export const populatedDealId = uuid(9001);
 const dealPhase = { phase: "research", from_on: day(-7), to_on: null, expected_from_on: null, expected_to_on: day(16) };

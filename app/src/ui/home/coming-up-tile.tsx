@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { DATES_PREVIEW_LIMIT } from "./bento.ts";
 import { type CriticalDate, comingUp, parseCriticalDates } from "./deal-tiles";
-import { lateDays } from "./sections";
+import { lateDays, useStacked } from "./sections";
+import { TileIcon } from "./tile-icon.tsx";
 
 const weekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 
@@ -85,19 +86,17 @@ export function ComingUpTile({
   isError: boolean;
   onOpen: (opener: HTMLElement) => void;
 }) {
+  const stacked = useStacked();
   if (!rows.length && !isError) return null;
-  const preview = rows.slice(0, DATES_PREVIEW_LIMIT);
+  const preview = stacked ? rows.slice(0, DATES_PREVIEW_LIMIT) : rows;
   return (
-    <section
-      className="home-slice home-bento-tile home-span-12 home-coming-up"
-      aria-label="Critical Dates · Next 14 Days"
-    >
+    <section className="home-slice home-bento-tile home-coming-up" aria-label="Critical Dates · Next 14 Days">
       <header className="home-tile-head">
         <div className="home-tile-title-group">
           <h2 tabIndex={-1}>
             <button type="button" className="home-tile-title-btn" onClick={(event) => onOpen(event.currentTarget)}>
-              Critical Dates · Next 14 Days{" "}
-              {rows.length > 0 && <span className="home-count-pill amber">{rows.length}</span>}
+              <TileIcon name="dates" />
+              Critical Dates {rows.length > 0 && <span className="home-count-pill amber">{rows.length}</span>}
             </button>
           </h2>
         </div>

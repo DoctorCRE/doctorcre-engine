@@ -179,6 +179,12 @@ for (const [width, height] of [
       assert.equal(await plus.count(), 1);
       await page.locator(`html[data-theme=${theme}]`).waitFor();
       if (width === 390) {
+        await page.getByRole("link", { name: "Ask Doc: Catch me up", exact: true }).waitFor();
+        assert.equal(
+          await page.getByRole("button", { name: "+ Add", exact: true }).isVisible(),
+          false,
+          "Home shows the one + in the top bar",
+        );
         const box = await plus.boundingBox();
         assert.ok(box && box.width >= 44 && box.height >= 44 && box.y + box.height <= height);
         await plus.tap();
