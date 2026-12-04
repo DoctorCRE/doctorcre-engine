@@ -17,7 +17,7 @@ jobs:
   changes:
     runs-on: ubuntu-24.04
     outputs:
-      app: ${{ steps.paths.outputs.app }}
+      app: ${{ steps.shards.outputs.app }}
       engine: ${{ steps.shards.outputs.engine }}
       browser: ${{ steps.shards.outputs.browser }}
     steps:
@@ -25,28 +25,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - id: paths
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
-        run: |
-          paths="$RUNNER_TEMP/check-paths"
-          app=true
-          if [[ "$BASE_SHA" =~ ^[a-f0-9]{40}$ ]] &&
-             git diff --no-renames --name-only -z "$BASE_SHA" HEAD -- > "$paths"; then
-            app=false
-            while IFS= read -r -d '' path; do
-              case "$path" in
-                engine/*|schema/*|scripts/*|docs/*) ;;
-                *) app=true; break ;;
-              esac
-            done < "$paths"
-          fi
-          echo "app=$app" >> "$GITHUB_OUTPUT"
-
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - if: github.event_name == 'pull_request'
+        run: npm ci --ignore-scripts
       - id: shards
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: node scripts/ci-test-shards.mjs
 
   engine-static:
@@ -66,7 +54,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run dead
-      - run: node --test scripts/ci-test-shards.test.mjs
+      - run: node --test scripts/ci-test-*.test.mjs
       - run: npm run build
 
   engine:
