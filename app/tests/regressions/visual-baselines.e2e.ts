@@ -33,12 +33,14 @@ for (const { name, path, ready, phone } of screens) {
     await expect(browser.locator(ready).first()).toBeVisible();
     await browser.evaluate(() => document.fonts.ready.then(() => null));
     await settled(browser);
+    // Baselines are Linux font renders, compared on the Linux CI runner only.
+    if (process.platform !== "linux") return;
     await expect(screen).toHaveScreenshot(`${name}.png`, {
       // The fixture server's clock keeps running through the suite, so its "Updated" times move.
       mask: [browser.locator("#boardAsOf, #detailUpdated, #calAsOf")],
       maskColor: "#808080",
-      // Anti-aliasing drift between runs on the CI runner stays under this share.
-      maxDiffPixelRatio: 0.002,
+      // Small enough that a missing tile or badge fails; anti-aliasing drift stays under it.
+      maxDiffPixels: 100,
     });
   });
 }
