@@ -25,7 +25,7 @@ import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { foldEmailBody } from './ui-email-fold.generated.js';
 import { mountActivityEmailQuote, openActivityFind, renderDealActivity, renderLatestActivity, renderOverviewNoteForm, showActivityFilter } from './ui-deal-activity.generated.js';
 import { filedSendOutcomeHtml } from './ui-send-outcome.generated.js';
-import { dealInvoiceHtml, dealOverviewCatchUpSlotHtml, dealPeopleHtml, dealProposalHolders, hasPendingProposalAsk, mountDealCatchUp, mountDealDate, mountDealSkills } from './ui-deal-overview-side.generated.js';
+import { dealInvoiceHtml, dealOverviewCatchUpSlotHtml, dealPeopleHtml, dealProposalHolders, hasPendingProposalAsk, mountDealCatchUp, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
 import { renderDealVendors } from './deal-vendors.js';
 import { openEngineClientWebsite, renderClientPortalLink } from './client-portal-link.js';
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
@@ -2015,7 +2015,10 @@ function selectWorkspaceTab(id) {
   }
   placeFreshness(id);
   dealSinceLastVisitPanel?.setVisible(!$('recordPanel').hidden && id === 'overview');
-  if (id === 'overview') void dealCatchUpPanel?.refresh();
+  if (id === 'overview') {
+    void dealCatchUpPanel?.refresh();
+    void heldInvoicePanel?.refresh();
+  }
   if (['overview', 'client-portal', 'tours'].includes(id)) void dealSkillsPanel?.refresh();
   if (id === 'plan') renderPlan(state.panelDetail);
   if (id === 'documents') void dealDocumentsPanel?.load();
@@ -2045,9 +2048,10 @@ function workspaceEventsHtml(detail, nextItem) {
   if (!events.some(event => event.type === timelineType)) timelineType = '';
   return `<h2>Dated events</h2><label for="timelineType">Filter by kind</label><select id="timelineType"><option value="">All types</option>${[...new Set(events.map(e => e.type))].map(type => `<option${type === timelineType ? ' selected' : ''}>${esc(type)}</option>`).join('')}</select><ol class="workspace-events">${events.map(e => `<li data-event-type="${esc(e.type)}"${timelineType && e.type !== timelineType ? ' hidden' : ''}>${e.actor ? `<b>${esc(e.actor)}</b> ` : ''}<time datetime="${esc(e.when)}">${esc(e.caption)}</time><small>${esc(e.type)}</small><p class="note-original">${linkRecordNames(e.text, detail.record_links)}</p></li>`).join('')}</ol>${events.length ? '' : '<p>No dated events recorded.</p>'}`;
 }
-let dealToursPanel, dealDocumentsPanel;
+let dealToursPanel, dealDocumentsPanel, heldInvoicePanel;
 let checklistPanel, dealCatchUpPanel, dealSkillsPanel, dealFieldHistoryPanel, dealSinceLastVisitPanel;
 function disposeOverviewPanels() {
+  heldInvoicePanel?.dispose(); heldInvoicePanel = null;
   checklistPanel?.dispose(); checklistPanel = null;
   dealCatchUpPanel?.dispose(); dealCatchUpPanel = null;
   dealSkillsPanel?.dispose(); dealSkillsPanel = null;
@@ -2841,6 +2845,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       <div class="deal-overview-details">
         ${engineMode ? '<section class="deal-side-tile" aria-label="Ask Doc about this deal"><h2>Ask Doc to</h2><div id="dealSkills"></div></section>' : ''}
         <div data-detail-read="invoice">${dealInvoiceHtml(detail.invoice, dateCaption)}</div>
+        ${engineMode ? '<div id="dealHeldInvoices"></div>' : ''}
         <div data-detail-read="vendors">${dealPeopleHtml(d, detail.participants)}</div>
         ${ownerHtml}${prospectHtml}${requirementEmailHtml(d)}
         ${detail.next_deal_saves ? '<details class="deal-side-tile deal-field-history-disclosure" id="dealFieldHistoryDetails"><summary>Earlier values &amp; restore</summary><div id="dealFieldHistory"></div></details>' : ''}
@@ -3208,6 +3213,7 @@ async function readPanel(id) {
       void dealDocumentsPanel?.refresh();
       void dealCatchUpPanel?.refresh();
       void dealSkillsPanel?.refresh();
+      if (workspaceTab === 'overview') void heldInvoicePanel?.refresh();
       readProposalAsks(detail);
       if ($('panelEvidenceSection')?.open) await refreshEvidence(detail, id, seq);
     }
@@ -3330,6 +3336,20 @@ function paintPanel(detail) {
   enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
   mountPanelClientCopy(detail);
   mountChecklist(detail);
+  const heldInvoices = $('dealHeldInvoices');
+  if (heldInvoices && state.client.getHeldInvoices) {
+    const client = state.client;
+    const { id } = detail.deal;
+    heldInvoicePanel = mountHeldInvoices(heldInvoices, {
+      read: signal => client.getHeldInvoices(id, signal),
+      apply: (invoice, selection) => client.applyHeldInvoice(id, invoice, selection),
+      dateWords: dateCaption,
+      onApplied() {
+        state.boardSync.requestRefresh('deal-update');
+        if (state.panelDeal === id) void refreshPanel({ fresh: true });
+      },
+    });
+  }
   const catchUp = $('dealCatchUp');
   const session = privateSession();
   if (catchUp && session) {

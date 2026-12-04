@@ -309,6 +309,14 @@ export function createLiveClient(opts = {}) {
     // to. It passes through untouched: it is the record layer's own identity for
     // an event, in the record layer's own field vocabulary, and translating or
     // rebuilding it would be inventing one.
+    async getHeldInvoices(deal, signal) {
+      const path = `/api/engine/deals/${encodeURIComponent(deal)}/held-invoices`;
+      return engineAnswer(await fetchReadImpl(path, { signal, headers: { accept: 'application/json' } }));
+    },
+    async applyHeldInvoice(deal, invoice, selection) {
+      const path = `/api/engine/deals/${encodeURIComponent(deal)}/held-invoices/${encodeURIComponent(invoice)}/apply`;
+      return this.savePartnerRecordOnce(path, 'invoice_id', selection);
+    },
     async getInvoiceTracker({ signal } = {}) { return rpc('read-invoice-tracker', {}, signal); },
     async markInvoicePaid(args) { return write('record-commission-receipt', args, opts.writeTimeoutMs || 10_000); },
     async undoAutomaticPhaseMove(args) { return write('undo-automatic-phase-move', args); },
