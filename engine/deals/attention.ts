@@ -10,7 +10,6 @@ import {
 // The deal and board reads share this. It uses selectDealState's aliases
 // and unqualified table names, so a partner read
 // hits the partner views and a job read hits the tables.
-// First match wins, in the order in docs/new-database.md#deal-attention.
 // A parked or ended deal stays on its list and answers null. The stored
 // needs_attention flag is not read.
 export const activeOpenDeal = sql<boolean>`d.parking_reason is null and ${openBoardDeal(

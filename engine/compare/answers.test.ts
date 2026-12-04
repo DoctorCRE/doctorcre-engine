@@ -346,11 +346,15 @@ test("no value or data-made key from either answer reaches the result", () => {
 });
 
 test("a client fit profile compares by position, so a changed field names its evidence row", () => {
-	const fit = (deal_name: string) => ({
+	const clientFitAnswer = (deal_name: string) => ({
 		profiles: [{ vertical: null, evidence: [{ deal_id: d1, deal_name }] }],
 	});
 	assert.deepEqual(
-		compareAnswers(fit("Old"), fit("New"), clientFitShape).differences,
+		compareAnswers(
+			clientFitAnswer("Old"),
+			clientFitAnswer("New"),
+			clientFitShape,
+		).differences,
 		[
 			{
 				path: "profiles[].evidence[].deal_name",

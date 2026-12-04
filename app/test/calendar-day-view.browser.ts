@@ -357,7 +357,7 @@ test("A meeting's name fills its block, and a resize refits it", async (t) => {
     `a 15-minute meeting takes half an hour so its name fits: ${quick}px in a ${hour}px hour`,
   );
 
-  const fit = () =>
+  const measureChipLabel = () =>
     page.locator('.cal-blocks [title*="Quarterly planning"] .cal-chip-label').evaluate((label) => {
       const block = label.parentElement;
       if (!block) return "no block";
@@ -368,15 +368,17 @@ test("A meeting's name fills its block, and a resize refits it", async (t) => {
       const shown = Math.round(label.getBoundingClientRect().height / line);
       return shown === Math.min(room, Math.round(label.scrollHeight / line)) ? "fits" : `${shown} of ${room} lines`;
     });
-  expect(await fit()).toBe("fits");
+  expect(await measureChipLabel()).toBe("fits");
   const quickChip = page.getByRole("button", { name: /Quick call/ });
   const owner = quickChip.locator(".cal-chip-deal");
   await expect(owner).toBeHidden();
   await page.setViewportSize({ width: 390, height: 844 });
-  await expect.poll(fit, { message: "a phone's taller hour shows more of the name" }).toBe("fits");
+  await expect.poll(measureChipLabel, { message: "a phone's taller hour shows more of the name" }).toBe("fits");
   await expectOwnerLine(quickChip);
   await page.setViewportSize({ width: 1280, height: 640 });
-  await expect.poll(fit, { message: "back on a computer the name ends on its block's last line" }).toBe("fits");
+  await expect
+    .poll(measureChipLabel, { message: "back on a computer the name ends on its block's last line" })
+    .toBe("fits");
   await expect(owner).toBeHidden();
 });
 

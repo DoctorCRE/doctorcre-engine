@@ -121,7 +121,7 @@ const profile = (
 	hypothesis: "Historical fit, not a prediction or qualification rule.",
 });
 
-const fit = (profiles: ReturnType<typeof profile>[]) => ({
+const clientFitAnswer = (profiles: ReturnType<typeof profile>[]) => ({
 	schema_version: "ideal-client-profile.v1",
 	coverage: "recorded_closed_won_only",
 	profiles,
@@ -146,7 +146,7 @@ test("Client Fit keeps the five copied groups and counts the newly recorded wins
 	assert.equal(response.status, 200);
 	assert.deepEqual(
 		await response.json(),
-		fit([
+		clientFitAnswer([
 			...copied.map(({ id, name, city }) =>
 				profile(["Dental", city, "IL"], id, name, "2024-06-01"),
 			),
@@ -172,8 +172,8 @@ test("Client Fit keeps its exact filters, counts and source link fields", async 
 	const response = await get(`${path}MO`);
 	assert.equal(response.status, 200);
 	assert.equal(response.headers.get("Cache-Control"), "no-store");
-	assert.deepEqual(await response.json(), fit([newWin]));
-	assert.deepEqual(await (await get(`${path}mo`)).json(), fit([]));
+	assert.deepEqual(await response.json(), clientFitAnswer([newWin]));
+	assert.deepEqual(await (await get(`${path}mo`)).json(), clientFitAnswer([]));
 });
 
 test("Client Fit returns 1,000 groups and refuses 1,001", async (t) => {
