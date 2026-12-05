@@ -712,7 +712,7 @@ for (const [width, height] of laptops)
   });
 
 for (const [width, height] of laptops)
-  test(`Tours lists past tours under the planned ones at ${width}`, async (t) => {
+  test(`Tours lists past tours beside the planned ones at ${width}`, async (t) => {
     const planned = [{ id: "00000000-0000-4000-8000-00000000c005", planned_on: "2026-12-03" }];
     for (const plans of [[], planned]) {
       const { page } = await openDeal(t, width, height, plans);
@@ -730,13 +730,16 @@ for (const [width, height] of laptops)
         "200 Sample Road",
       ]);
       assert.equal(await past.getByRole("button").count(), 0, "past tours are read-only");
-      assert.equal(await page.getByText("No planned tours.").count(), 0, "a past tour means the list is not empty");
+      // The planned pane names its own emptiness beside the past tours.
+      assert.equal(await page.getByText("No planned tours.").count(), plans.length ? 0 : 1);
       const plan = await box(page.getByRole("button", { name: "Plan tour" }));
       const heading = await box(past.getByRole("heading", { name: "Past tours" }));
-      assert.ok(heading.y - (plan.y + plan.height) >= 16, "Past tours has room under Plan tour");
+      const bar = await box(page.locator("#workspace-tours .deal-tours-bar"));
+      assert.ok(plan.y >= bar.y && plan.y + plan.height <= bar.y + bar.height, "Plan tour sits in the bar");
+      assert.ok(heading.y >= bar.y + bar.height, "Past tours starts below the bar");
       if (plans.length) {
         const plannedRow = await box(page.getByText("December 3, 2026", { exact: true }));
-        assert.ok(plannedRow.y < (await box(past)).y, "past tours sit under the planned ones");
+        assert.ok(plannedRow.x + plannedRow.width <= (await box(past)).x, "past tours sit beside the planned ones");
       }
     }
   });

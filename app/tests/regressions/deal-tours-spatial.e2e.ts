@@ -175,6 +175,61 @@ test("B3 Deal Tours keeps an edited tour with every stop inside a computer scree
   }
 });
 
+test("B3 Deal Tours keeps every field and ring clear of the heading when Shift+Tab climbs an edited tour", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser, screen }) => {
+  if (await isPhone(browser)) return;
+  await stubTours(app, browser, populatedTours);
+  for (const viewport of computerSizes) {
+    await browser.setViewport(viewport);
+    await openTours(app, browser);
+    await openFirstTour(browser, screen);
+    await screen.getByRole("button", "Edit tour", { exact: true }).click();
+    await expect(browser.locator(`${tours} .tour-stops li`)).toHaveCount(10);
+    await settled(browser);
+    await screen.getByRole("button", "Back to tours", { exact: true }).focus();
+    const stops: string[] = [];
+    const hidden: string[] = [];
+    for (let press = 0; press < 60; press++) {
+      await browser.keyboard.press("Shift+Tab");
+      const stop = await browser.evaluate(() => {
+        const node = document.activeElement;
+        const pane = node?.closest(".tour-editor-pane");
+        if (!node || !pane) return null;
+        const name = node.textContent?.trim().slice(0, 30) || node.getAttribute("name") || node.tagName;
+        const style = getComputedStyle(node);
+        const reach = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
+        const box = node.getBoundingClientRect();
+        const frame = pane.getBoundingClientRect();
+        const heading = document.querySelector("#workspace-tours h2")?.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        const why = [
+          box.top - reach < frame.top - 0.5 && `ring top ${(box.top - reach - frame.top).toFixed(1)} past the pane`,
+          box.bottom + reach > frame.bottom + 0.5 &&
+            `ring bottom ${(box.bottom + reach - frame.bottom).toFixed(1)} past the pane`,
+          heading && box.top - reach < heading.bottom && "ring under the heading",
+          !(hit === node || node.contains(hit)) &&
+            `center hits ${hit?.closest("[class], [id]")?.className || hit?.tagName}`,
+        ].filter(Boolean);
+        return { name, why: why.join(", ") };
+      });
+      if (!stop) {
+        if (stops.length) break;
+        continue;
+      }
+      stops.push(stop.name);
+      if (stop.why) hidden.push(`${stop.name}: ${stop.why}`);
+    }
+    const report = `${viewport.width}x${viewport.height}`;
+    // Up through every stop's actions, the notes and the date: the climb that once hid rings and the notes.
+    expect(stops.filter((name) => name === "Remove").length, report).toBe(10);
+    expect(stops, report).toEqual(expect.arrayContaining(["notes", "date"]));
+    expect(hidden, report).toEqual([]);
+  }
+});
+
 for (const [theme, assist] of [
   ["dark", "off"],
   ["light", "off"],

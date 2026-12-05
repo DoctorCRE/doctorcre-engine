@@ -153,7 +153,10 @@
     min-height: 0;
     background: var(--hairline);
   }
-  .deal-tour-plans .tour-editor-pane { padding: 0 var(--space-3) var(--space-3); }
+  /* Keyboard focus scrolls a field and its ring clear of the pane's top edge, under the heading. */
+  .deal-tour-plans .tour-editor-pane { padding: 0 var(--space-3) var(--space-3); scroll-padding-block: var(--space-3); }
+  /* Chrome reveals a focused note's caret, not the note, so a note whose top is hidden behind a shown last line stays put; room for a full note above the caret scrolls it wholly into view. */
+  .deal-tour-plans .tour-editor-pane:has(textarea:focus) { scroll-padding-block-start: calc(8lh + var(--space-3)); }
   .deal-tour-plans .tour-editor-pane > .tour-fields:first-child { margin-block-start: var(--space-2); }
   .deal-tour-plans .tour-editor-dock {
     position: static;

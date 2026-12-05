@@ -1883,8 +1883,8 @@ for (const { width, height, touch } of [
         true,
       );
     } else {
-      assert.ok(properties.x + properties.width <= date.x, "the website cards are left of the tour");
-      assert.ok(properties.y < date.y + date.height, "the website cards and tour share the same row");
+      assert.ok(stop.x + stop.width <= properties.x, "the website cards are in the pane right of the tour");
+      assert.ok(properties.y < stop.y + stop.height, "the website cards and tour stops share the same row");
     }
   });
 }
@@ -2050,7 +2050,7 @@ test("tour planner keeps Search and the main actions in view on desktop and phon
     ]);
     const choicesBox = await suggestions.boundingBox();
     const searchBox = await tourButton(page, "Search properties").boundingBox();
-    assert.ok(choicesBox && searchBox && choicesBox.y < searchBox.y);
+    assert.ok(choicesBox && searchBox && searchBox.y < choicesBox.y, "Search heads the property choices");
     await tourButton(page, "Add 49 Example Way").click({ timeout: 5000 });
     await page.getByRole("list", { name: "Tour stops" }).getByText("49 Example Way").waitFor();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
