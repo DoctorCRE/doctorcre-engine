@@ -516,3 +516,65 @@ test("the bridge resolves personal LinkedIn destinations by saved account ID or 
 		{ post_id: fallback.id, external_id: "submit-account-linkedin-fallback" },
 	]);
 });
+
+test("the bridge submits Instagram posts by handle when the account has a saved Meta ID", async (t) => {
+	const fixture = copyTest();
+	t.after(fixture.cleanup);
+	await fixture.setup();
+	const postId = randomUUID();
+	const personId = randomUUID();
+	const photoId = randomUUID();
+	await fixture.db.query(`
+		set engine.job = 'intake';
+		insert into party (id, kind, name) values ('${personId}', 'person', 'Example Partner');
+		insert into app_user (id, slug) values ('${personId}', 'partner_ig');
+		insert into social_account (owner_party_id, platform, handle, platform_account_id)
+		values ('${personId}', 'instagram', 'Partner_IG', 'meta-ig-200');
+		insert into post (id, social_account_id, platform, format, scheduled_at, external_publisher)
+		select '${postId}', id, 'instagram', 'photo', '2026-06-02T14:00Z', 'blotato'
+		from social_account where owner_party_id = '${personId}';
+		insert into post_text (post_id, version, body) values ('${postId}', 1, 'Inspect the lease.');
+		insert into document (id, name, content_type, r2_key)
+		values ('${photoId}', 'Example photo', 'image/jpeg', 'example.jpg');
+		insert into post_media (post_id, format, position, document_id, content_type)
+		values ('${postId}', 'photo', 1, '${photoId}', 'image/jpeg');
+		insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, word_count)
+		select '${postId}', 1, kind, 'example', 1,
+			case when kind = 'ai_writing_detector' then 'not_scored_short' else 'passed' end,
+			case when kind = 'ai_writing_detector' then 3 end
+		from unnest(array['writing_lint', 'compliance_firewall', 'ai_writing_detector', 'visual_layout', 'visual_critic']) kind;
+	`);
+	const fetcher: typeof fetch = async (input, init) => {
+		assert.ok(input instanceof URL);
+		switch (input.pathname) {
+			case "/v2/users/me/accounts":
+				assert.equal(input.searchParams.get("platform"), "instagram");
+				return Response.json({
+					items: [{ id: "blotato-ig-1", username: "partner_ig" }],
+				});
+			case "/v2/media":
+				return Response.json({ url: "https://example.com/example.jpg" });
+			case "/v2/posts":
+				assert.equal(init?.method, "POST");
+				assert.equal(
+					JSON.parse(String(init.body)).post.accountId,
+					"blotato-ig-1",
+				);
+				return Response.json({ postSubmissionId: "submit-ig-1" });
+		}
+		throw new Error(`Unexpected Blotato request ${input.pathname}`);
+	};
+	await runPublisher(
+		{
+			...bindings,
+			DATABASE_WRITER: { connectionString: fixture.connectionString },
+		},
+		new Date("2026-06-02T12:00Z"),
+		fetcher,
+	);
+	const { rows } = await fixture.db.query(
+		"select external_id from post_handoff where post_id = $1 and action = 'submit'",
+		[postId],
+	);
+	assert.deepEqual(rows, [{ external_id: "submit-ig-1" }]);
+});
