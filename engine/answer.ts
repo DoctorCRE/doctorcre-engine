@@ -104,6 +104,8 @@ const HINTS = {
 	email_summary_result_conflict:
 		"The source and generator version already have a different summary result.",
 	version_conflict: "Re-read the record and ask the human before retrying.",
+	revision_read_only:
+		"This generated marketing lesson cannot be edited or retired.",
 	hidden_rows: "This revision has source or scope rows outside your access.",
 	knowledge_source_unavailable: "Use a source you can access.",
 	knowledge_concept_links_unavailable:

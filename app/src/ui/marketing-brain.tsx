@@ -2,102 +2,336 @@ import { useState } from "react";
 import { knowledgeDate } from "./knowledge-values.tsx";
 import type { Api, MarketingBrain, Read, Week } from "./marketing.tsx";
 
-type Lesson = Week["lessons"]["revisions"][number];
 type Item = MarketingBrain["knowledge"][number];
+type Pending = MarketingBrain["pending"][number];
+type Revision = Item | Pending;
+type Fields = { title: string; notes: string };
+type Editor = Fields & ({ mode: "add"; topic: Item["topic"] } | { mode: "edit"; item: Revision });
+type Decision = "approve" | "decline" | "retire";
 
-const sharedSections = [
-  { topic: "marketing_claims", label: "Claims we can make" },
-  { topic: "marketing_playbook", label: "Playbook" },
-  { topic: "marketing_visuals", label: "Visual rules" },
-] as const;
+const brainPath = "/api/engine/marketing/brain";
+const sections = {
+  marketing_claims: "Claims we can make",
+  marketing_playbook: "Playbook",
+  marketing_visuals: "Visual rules",
+  marketing_voice: "Your voice",
+} satisfies Record<Item["topic"], string>;
+const sectionTopics = Object.keys(sections).filter((topic): topic is Item["topic"] => Object.hasOwn(sections, topic));
+const tags = { ...sections, marketing_claims: "Claims", marketing_learning: "Lesson" };
+const revisionKey = ({ item_id, version }: Revision) => `${item_id}:${version}`;
+const itemPath = ({ item_id }: Revision) => `${brainPath}/${encodeURIComponent(item_id)}`;
 
-function Lessons({ lessons, api, canDecide }: { lessons: Lesson[]; api: Api; canDecide: boolean }) {
-  const [decided, setDecided] = useState<Record<string, string>>({});
-  const [busy, setBusy] = useState("");
-  const decide = async (lesson: Lesson, decision: "approve" | "decline") => {
-    const key = `${lesson.item_id}:${lesson.version}`;
-    setBusy(key);
-    // An approved lesson feeds drafting from its effective day, so approval starts it today.
-    const dates = decision === "approve" ? { effective_on: api.today, last_checked_on: api.today } : {};
-    const result = await api.save(
-      `/api/engine/knowledge/${encodeURIComponent(lesson.item_id)}/${lesson.version}/decision`,
-      { decision, ...dates },
-    );
-    setBusy("");
-    setDecided({
-      ...decided,
-      [key]: result.ok
-        ? decision === "approve"
-          ? "Approved."
-          : "Declined."
-        : result.error === "version_conflict"
-          ? "Someone already decided this lesson."
-          : "Not saved. Try again.",
-    });
-    if (result.ok || result.error === "version_conflict") api.reloadWeek();
-  };
-  if (!lessons.length) return <p className="marketing-muted">No proposed lessons.</p>;
+function pendingRevisions(brain: MarketingBrain, brief: Week, mine: boolean) {
+  const pending = new Map(brain.pending.map((item) => [revisionKey(item), item]));
+  for (const lesson of brief.lessons.revisions) {
+    if (lesson.status !== "proposed") continue;
+    const item: Pending = {
+      item_id: lesson.item_id,
+      version: lesson.version,
+      title: lesson.title,
+      notes: lesson.notes,
+      is_private: lesson.private_to_user_id !== null,
+      topic: lesson.private_to_user_id ? "marketing_voice" : "marketing_learning",
+      status: "proposed",
+      kind: "lesson",
+    };
+    if (!pending.has(revisionKey(item))) pending.set(revisionKey(item), item);
+  }
+  return [...pending.values()].filter((item) => mine || !item.is_private);
+}
+
+function RuleForm({
+  editor,
+  busy,
+  feedback,
+  change,
+  save,
+  cancel,
+}: {
+  editor: Editor;
+  busy: boolean;
+  feedback: string;
+  change: (editor: Editor) => void;
+  save: () => Promise<void>;
+  cancel: () => void;
+}) {
   return (
-    <ul className="marketing-lessons">
-      {lessons.map((lesson) => {
-        const key = `${lesson.item_id}:${lesson.version}`;
-        return (
-          <li key={key} aria-label={lesson.title}>
-            <p className="marketing-row-title">
-              {lesson.title}
-              <span className="marketing-muted"> · {lesson.private_to_user_id ? "Your voice" : "Shared"}</span>
-            </p>
-            {lesson.notes && <p className="marketing-row-text">{lesson.notes}</p>}
-            {decided[key] ? (
-              <p className="marketing-feedback" role="status">
-                {decided[key]}
-              </p>
-            ) : (
-              canDecide && (
-                <div className="marketing-actions">
-                  <button
-                    className="btn"
-                    type="button"
-                    disabled={busy === key}
-                    onClick={() => void decide(lesson, "approve")}
-                  >
-                    Approve
-                  </button>
-                  <button
-                    className="btn btn-quiet"
-                    type="button"
-                    disabled={busy === key}
-                    onClick={() => void decide(lesson, "decline")}
-                  >
-                    Decline
-                  </button>
-                </div>
-              )
-            )}
-          </li>
-        );
-      })}
-    </ul>
+    <form
+      className="marketing-editor marketing-brain-form"
+      aria-label={editor.mode === "add" ? "Add rule" : "Edit rule"}
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save();
+      }}
+    >
+      {editor.mode === "add" && (
+        <label>
+          Section
+          <select
+            value={editor.topic}
+            disabled={busy}
+            onChange={(event) => {
+              const topic = sectionTopics.find((topic) => topic === event.currentTarget.value);
+              if (topic) change({ ...editor, topic });
+            }}
+          >
+            {sectionTopics.map((topic) => (
+              <option key={topic} value={topic}>
+                {sections[topic]}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <label>
+        Title
+        <input
+          required
+          value={editor.title}
+          disabled={busy}
+          onChange={(event) => change({ ...editor, title: event.currentTarget.value })}
+        />
+      </label>
+      <label>
+        Rule text
+        <textarea
+          required
+          rows={4}
+          value={editor.notes}
+          disabled={busy}
+          onChange={(event) => change({ ...editor, notes: event.currentTarget.value })}
+        />
+      </label>
+      {feedback && (
+        <p className="marketing-feedback" role="status">
+          {feedback}
+        </p>
+      )}
+      <div className="marketing-actions">
+        <button className="btn" type="submit" disabled={busy || !editor.title.trim() || !editor.notes.trim()}>
+          {editor.mode === "add" ? "Save rule" : "Save"}
+        </button>
+        <button className="btn btn-quiet" type="button" disabled={busy} onClick={cancel}>
+          Cancel
+        </button>
+      </div>
+    </form>
   );
 }
 
-function Items({ items, empty }: { items: Item[]; empty: string }) {
-  if (!items.length) return <p className="marketing-muted">{empty}</p>;
+function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief: Week; mine: boolean; api: Api }) {
+  const [editor, setEditor] = useState<Editor | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [formFeedback, setFormFeedback] = useState("");
+  const pending = pendingRevisions(brain, brief, mine);
+  const reload = () => Promise.all([api.reloadBrain(), api.reloadWeek()]);
+  const openEditor = (editor: Editor) => {
+    setFeedback("");
+    setFormFeedback("");
+    setEditor(editor);
+  };
+  const save = async () => {
+    if (!editor) return;
+    setBusy(true);
+    setFormFeedback("");
+    const { title, notes } = editor;
+    const result =
+      editor.mode === "add"
+        ? await api.save(`${brainPath}/rules`, { topic: editor.topic, title, notes })
+        : await api.save(`${itemPath(editor.item)}/edit`, { base_version: editor.item.version, title, notes });
+    if (result.ok) {
+      setEditor(null);
+      setFeedback(editor.mode === "add" ? "Rule added." : "Changes saved.");
+      await reload();
+    } else if (result.error === "version_conflict" && editor.mode === "edit") {
+      const [latest, latestWeek] = await reload();
+      const revisions = latest ? [...latest.knowledge, ...pendingRevisions(latest, latestWeek ?? brief, true)] : [];
+      const replacement = revisions
+        .filter((item) => item.item_id === editor.item.item_id && item.version > editor.item.version)
+        .sort((a, b) => b.version - a.version)[0];
+      if (replacement) setEditor({ ...editor, item: replacement });
+      setFormFeedback(
+        replacement
+          ? "The rule changed. Your text is still here. Save again to apply it to the latest version."
+          : "This revision changed or is no longer available. Your text is still here.",
+      );
+    } else {
+      setFormFeedback(
+        result.error === "revision_read_only"
+          ? "Generated lessons can be approved or declined. To change the guidance, add a rule."
+          : result.error === "hidden_rows"
+            ? "This rule has sources outside your access. Ask the partner who added them to edit it."
+            : "Could not save. Try again.",
+      );
+    }
+    setBusy(false);
+  };
+  const decide = async (items: Revision[], decision: Decision) => {
+    setBusy(true);
+    setFeedback("");
+    let saved = 0;
+    let error = "";
+    // eslint-disable-next-line no-restricted-syntax -- Only one save per selected revision, in sequence to avoid competing scope locks.
+    for (const item of items) {
+      const result = await api.save(`${itemPath(item)}/${item.version}/decision`, { decision });
+      if (result.ok) saved++;
+      else error = result.error;
+    }
+    const completed = { approve: "Approved", decline: "Declined", retire: "Retired" }[decision];
+    if (saved === items.length) setFeedback(items.length === 1 ? `${completed}.` : `Approved ${saved} items.`);
+    else if (items.length > 1)
+      setFeedback(`Approved ${saved} of ${items.length} items. Review anything still waiting.`);
+    else if (error === "version_conflict") setFeedback("This revision changed. Review the latest version.");
+    else if (error === "revision_read_only") setFeedback("Generated lessons stay in the revision history.");
+    else setFeedback("Could not save. Try again.");
+    await reload();
+    setBusy(false);
+  };
+
+  const form = mine && editor && (
+    <RuleForm
+      editor={editor}
+      busy={busy}
+      feedback={formFeedback}
+      change={setEditor}
+      save={save}
+      cancel={() => setEditor(null)}
+    />
+  );
+  const editing = mine && editor?.mode === "edit" ? editor.item : null;
+  const isEditing = (item: Revision) => editing && revisionKey(editing) === revisionKey(item);
+  const list = (items: Revision[], empty: string) =>
+    items.length ? (
+      <ul className="marketing-rows">
+        {items.map((item) => {
+          const pending = "status" in item;
+          const editable = item.kind !== "lesson";
+          return (
+            <li key={revisionKey(item)} aria-label={item.title}>
+              <span className="marketing-row-title">{item.title}</span>
+              {pending ? (
+                <div className="marketing-badges">
+                  <span className="marketing-muted">{tags[item.topic]}</span>
+                  <span className={`marketing-badge ${item.status === "draft" ? "is-info" : "is-warn"}`}>
+                    {item.status === "draft" ? "Draft" : "Proposed"}
+                  </span>
+                </div>
+              ) : (
+                <span className="marketing-muted">Since {knowledgeDate(item.effective_on)}</span>
+              )}
+              {item.notes && <span className="marketing-row-text">{item.notes}</span>}
+              {isEditing(item)
+                ? form
+                : mine &&
+                  (pending || editable) && (
+                    <div className="marketing-actions">
+                      {pending && (
+                        <button
+                          className="btn"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => void decide([item], "approve")}
+                        >
+                          Approve
+                        </button>
+                      )}
+                      {editable && (
+                        <button
+                          className="btn btn-quiet"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openEditor({ mode: "edit", item, title: item.title, notes: item.notes ?? "" })}
+                        >
+                          Edit
+                        </button>
+                      )}
+                      <button
+                        className="btn btn-quiet"
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void decide([item], pending ? "decline" : "retire")}
+                      >
+                        {pending ? "Decline" : "Retire"}
+                      </button>
+                    </div>
+                  )}
+            </li>
+          );
+        })}
+      </ul>
+    ) : (
+      <p className="marketing-muted">{empty}</p>
+    );
+  const shared = brain.knowledge.filter((item) => item.topic !== "marketing_voice" && !item.is_private);
+  const voice = brain.knowledge.filter((item) => item.topic === "marketing_voice");
   return (
-    <ul className="marketing-rows">
-      {items.map((item) => (
-        <li key={item.item_id} aria-label={item.title}>
-          <span className="marketing-row-title">{item.title}</span>
-          {item.notes && <span className="marketing-row-text">{item.notes}</span>}
-          <span className="marketing-muted">
-            Since {knowledgeDate(item.effective_on)} ·{" "}
-            <a href={`/knowledge?item=${encodeURIComponent(item.item_id)}&version=${item.version}`}>
-              Open in Knowledge
-            </a>
-          </span>
-        </li>
+    <div className="marketing-brain marketing-scorecard">
+      {mine && (
+        <div className="marketing-brain-wide marketing-editor">
+          <div className="marketing-actions">
+            <button
+              className="btn"
+              type="button"
+              disabled={busy}
+              aria-expanded={editor?.mode === "add"}
+              onClick={() =>
+                editor?.mode === "add"
+                  ? setEditor(null)
+                  : openEditor({
+                      mode: "add",
+                      topic: "marketing_claims",
+                      title: "",
+                      notes: "",
+                    })
+              }
+            >
+              Add rule
+            </button>
+          </div>
+          {feedback && (
+            <p className="marketing-feedback" role="status">
+              {feedback}
+            </p>
+          )}
+          {editor?.mode === "add" && form}
+          {editing && ![...pending, ...shared, ...voice].some(isEditing) && form}
+        </div>
+      )}
+      <section className="marketing-brain-wide" aria-label="Needs your review">
+        <div className="marketing-detail-head">
+          <h2>Needs your review</h2>
+          {mine && pending.length > 1 && (
+            <button
+              className="btn"
+              type="button"
+              disabled={busy || editor !== null}
+              onClick={() => void decide(pending, "approve")}
+            >
+              Approve all ({pending.length})
+            </button>
+          )}
+        </div>
+        {list(pending, "Nothing waiting for review.")}
+      </section>
+      {sectionTopics.map((topic) => (
+        <section key={topic} aria-label={sections[topic]}>
+          <h2>{sections[topic]}</h2>
+          {topic === "marketing_voice" ? (
+            mine ? (
+              list(voice, "No voice guide approved yet.")
+            ) : (
+              <p className="marketing-muted">Each partner's voice guide is private.</p>
+            )
+          ) : (
+            list(
+              shared.filter((item) => item.topic === topic),
+              "Nothing approved yet.",
+            )
+          )}
+        </section>
       ))}
-    </ul>
+    </div>
   );
 }
 
@@ -106,52 +340,21 @@ export function Brain({
   brief,
   mine,
   api,
-  reload,
 }: {
   brain: Read<MarketingBrain>;
   brief: Read<Week>;
   mine: boolean;
   api: Api;
-  reload: () => void;
 }) {
   if (brain.state === "loading" || brief.state === "loading") return <p role="status">Reading the brain…</p>;
   if (brain.state === "failed" || brief.state === "failed")
     return (
       <p role="status">
         The brain is unavailable.{" "}
-        <button className="btn" type="button" onClick={reload}>
+        <button className="btn" type="button" onClick={() => void Promise.all([api.reloadBrain(), api.reloadWeek()])}>
           Try again
         </button>
       </p>
     );
-  const { knowledge } = brain.data;
-  const proposed = brief.data.lessons.revisions.filter((lesson) => lesson.status === "proposed");
-  return (
-    <div className="marketing-scorecard">
-      {sharedSections.map(({ topic, label }) => (
-        <section key={topic} aria-label={label}>
-          <h2>{label}</h2>
-          <Items
-            items={knowledge.filter((item) => item.topic === topic && !item.is_private)}
-            empty="Nothing approved yet."
-          />
-        </section>
-      ))}
-      <section aria-label="Your voice">
-        <h2>Your voice</h2>
-        {mine ? (
-          <Items
-            items={knowledge.filter((item) => item.topic === "marketing_voice")}
-            empty="No voice guide approved yet."
-          />
-        ) : (
-          <p className="marketing-muted">Each partner's voice guide is private.</p>
-        )}
-      </section>
-      <section aria-label="Proposed lessons">
-        <h2>Proposed lessons</h2>
-        <Lessons lessons={proposed} api={api} canDecide={mine} />
-      </section>
-    </div>
-  );
+  return <BrainPanel key={String(mine)} brain={brain.data} brief={brief.data} mine={mine} api={api} />;
 }
