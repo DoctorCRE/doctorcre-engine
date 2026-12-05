@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="/css/system.css">
   <link rel="stylesheet" href="/css/business-workspace.css">
   <link rel="stylesheet" href="/css/app-shell.css">
+  <link rel="stylesheet" href="/css/charts-page.css">
 </head>
 <body>
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
@@ -18,14 +19,16 @@
     <div data-layout-slot="sidebar" class="hero"><div><h1>Charts</h1>
       <nav data-layout-slot="tabs" class="page-views" aria-label="Home pages"><a href="/">Overview</a><a href="/?view=charts" aria-current="page">Charts</a></nav>
     </div></div>
-    <section class="card glass" data-charts="read" aria-labelledby="chartsTitle">
-      <div class="card-heading"><div><h2 id="chartsTitle">Board snapshot</h2></div><span class="caption" id="chartsReadAt">Reading the board…</span></div>
-      <p class="caption" id="chartsOneRead"></p><p class="caption" id="chartsSnapshot"></p><p class="caption" id="chartsForecast"></p>
-    </section>
-    <p class="sr-only" id="chartsLive" aria-live="polite" role="status"></p>
-    <div class="state-block" id="chartsState" data-state="loading" hidden></div>
-    <div id="chartsCanvas" class="charts-canvas" aria-busy="false"></div>
-    <div id="historicalClientFit"></div>
+    <div class="charts-surface">
+      <section class="charts-bar" data-charts="read" aria-labelledby="chartsTitle">
+        <h2 id="chartsTitle">Board snapshot</h2><span class="caption" id="chartsReadAt">Reading the board…</span>
+        <p class="caption" id="chartsOneRead"></p><p class="caption" id="chartsSnapshot"></p><p class="caption" id="chartsForecast"></p>
+      </section>
+      <p class="sr-only" id="chartsLive" aria-live="polite" role="status"></p>
+      <div class="state-block" id="chartsState" data-state="loading" hidden></div>
+      <div id="chartsCanvas" class="charts-canvas" aria-busy="false"></div>
+      <div id="historicalClientFit" class="charts-fit"></div>
+    </div>
   </main>
   <script type="module" src="/js/charts-page.js"></script>
 </body>
