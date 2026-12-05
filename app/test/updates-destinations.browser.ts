@@ -985,7 +985,12 @@ for (const [width, height] of [
       0,
     );
     const column = await widthOf(page.locator("#quietHoursBlock"));
-    assert.ok(column <= 720, `the settings column is ${column}px wide`);
+    const paneOverflow = await page.locator("#quietHoursBlock").evaluate((el) => {
+      const group = el.getBoundingClientRect();
+      const pane = el.closest(".settings-pane")?.getBoundingClientRect();
+      return pane ? Math.max(pane.left - group.left, group.right - pane.right) : Number.NaN;
+    });
+    assert.ok(paneOverflow <= 0, `the settings column overflows its pane by ${paneOverflow}px`);
     assert.ok((await widthOf(saveButton(page))) < column / 2 || width < 560, "Save is a button, not a full-width bar");
     const overflow = await page.evaluate(() => ({
       x: document.documentElement.scrollWidth > innerWidth,

@@ -174,10 +174,11 @@ function searchProperties(
       const { properties } = await findProperties(read, term);
       for (const property of properties)
         results.append(propertyChoice(property, () => pick(property, { property_id: property.id })));
+      results.firstElementChild?.scrollIntoView({ block: "center" });
       noMatch.hidden = properties.length > 0;
       if (!noMatch.hidden) {
         status.textContent = "No properties match your search.";
-        control(form, ".tour-editor").scrollIntoView({ block: "end" });
+        noMatch.scrollIntoView({ block: "center" });
         address.focus({ preventScroll: true });
       }
     } catch {
@@ -234,29 +235,31 @@ function planForm(
   const notesField = '<label>Tour notes (optional)<textarea name="notes" rows="2"></textarea></label>';
   const form = element("form");
   form.innerHTML = `<fieldset class="tour-editor">
-    <div data-tour-layout>
-      <div data-linked-properties></div>
-      <div data-tour-destination>
+    <div class="tour-editor-panes" data-tour-layout>
+      <div class="tour-editor-pane" data-tour-destination>
         <div class="tour-fields">
           <label>${complete ? "Visit date" : "Tour date"}<input type="date" name="date" required></label>
           ${complete ? visitTime : `<label>Start time (optional)<input type="time" name="start"></label>${notesField}`}
         </div>
         <ol class="tour-stops" aria-label="${complete ? "Visited properties" : "Tour stops"}"></ol>
       </div>
+      <div class="tour-editor-pane tour-editor-add">
+        <p role="status" data-search-status></p>
+        <div data-results class="deal-tour-actions"></div>
+        <div data-new-property hidden><div class="tour-fields">
+          <label>New property address<input data-address></label>
+          <label>Property name (optional)<input data-name></label>
+          <button type="button" class="btn">Add property</button>
+        </div></div>
+        <div data-linked-properties></div>
+      </div>
     </div>
-    <div data-new-property hidden><div class="tour-fields">
-      <label>New property address<input data-address></label>
-      <label>Property name (optional)<input data-name></label>
-      <button type="button" class="btn">Add property</button>
-    </div></div>
     <div class="tour-editor-dock">
       <fieldset class="tour-fields" aria-label="${complete ? "Add a visited property" : "Add a stop"}">
         <div class="tour-search-row">
-          <label>Property name or address<input data-query maxlength="100"></label>
+          <label>Property name or address<input data-query maxlength="100" placeholder="Name or street address"></label>
           <button type="button" class="btn" data-search>Search properties</button>
         </div>
-        <p role="status" data-search-status></p>
-        <div data-results class="deal-tour-actions"></div>
       </fieldset>
       <p role="alert"></p>
       <div class="deal-tour-actions"><button class="btn btn-primary" type="submit">${complete ? "Save meeting" : "Save tour"}</button>
@@ -357,6 +360,8 @@ function planForm(
       linked.append(element("li", button));
     }
     propertySource.append(element("h3", heading), linked);
+    // The deal's own properties come before the date, so the first one shows above the footer on a phone.
+    control(form, "[data-tour-destination]").before(control(form, ".tour-editor-add"));
   }
 
   function showWebsiteProperties(properties: WebsiteProperty[]) {
@@ -364,11 +369,9 @@ function planForm(
     const cards = element("ul");
     cards.className = "tour-linked-properties";
     cards.setAttribute("aria-label", heading);
-    control(form, "[data-tour-layout]").classList.add("field-grid");
     let dragging: WebsiteProperty | undefined;
     const add = (property: WebsiteProperty) => addDraftStop(property, { property_id: property.property_id });
     const target = control(form, "[data-tour-destination]");
-    target.after(propertySource);
     target.ondragover = (event) => {
       if (dragging && !fields.disabled) event.preventDefault();
     };
@@ -620,7 +623,9 @@ function tourRow(
 }
 
 function pastTours(tours: z.infer<typeof plans>["past_tours"]) {
-  const list = element("ul");
+  const list = tours.length
+    ? element("ul")
+    : Object.assign(element("p", "No past tours."), { className: "tour-empty" });
   for (const { happened_at, properties } of tours) {
     const stops = properties.length
       ? element("ol", ...properties.map((property) => element("li", label(property))))
@@ -660,9 +665,17 @@ export function mountDealTourPlans(
   const path = `/api/engine/deals/${encodeURIComponent(options.dealId)}/tours`;
   const heading = element("h2", "Planned tours");
   heading.tabIndex = -1;
+  const actions = element("div");
+  actions.className = "deal-tours-bar";
   const body = element("div");
-  const panel = Object.assign(element("section", heading, body), { className: "deal-tours" });
+  body.className = "deal-tours-body";
+  const panel = Object.assign(element("section", actions, body), { className: "deal-tours deal-tour-plans" });
   host.replaceChildren(panel);
+  /** The bar holds the heading and, on the list, Plan tour; the body below it shows one view. */
+  function show(view: "loading" | "list" | "editor" | "unavailable", ...controls: HTMLElement[]) {
+    panel.dataset.view = view;
+    actions.replaceChildren(heading, ...controls);
+  }
   let dirty = false;
   let editorForm: HTMLFormElement | undefined;
   function confirmLeave() {
@@ -698,6 +711,7 @@ export function mountDealTourPlans(
     const linked = propertyList.safeParse(options.properties).data ?? [];
     const form = planForm(read, endpoint, editor, { dealId: options.dealId, linked }, finish, markDirty);
     editorForm = form;
+    show("editor");
     body.replaceChildren(form);
     if (editor.mode === "plan") {
       heading.focus({ preventScroll: true });
@@ -713,23 +727,29 @@ export function mountDealTourPlans(
   async function load(saved?: string, changed = false) {
     heading.textContent = "Planned tours";
     const loading = element("p", "Loading tours…");
+    show("loading");
     body.replaceChildren(loading);
     try {
       const { tours, past_tours } = await read(plans, path);
       if (!loading.isConnected) return;
       options.counted(tours.length + past_tours.length);
-      body.replaceChildren(action("Plan tour", () => open({ mode: "plan" })));
+      show(
+        "list",
+        action("Plan tour", () => open({ mode: "plan" })),
+      );
+      const planned = Object.assign(element("div"), { className: "tour-plan-list" });
       for (const { id, planned_on, planned_start_time } of tours) {
         const title = tourWhen(planned_on, planned_start_time);
         const row = tourRow(read, `${path}/${id}`, title, open, reconcile);
-        body.append(row);
+        planned.append(row);
         row.open = id === saved;
       }
-      if (!tours.length && !past_tours.length) body.append(element("p", "No planned tours."));
-      if (past_tours.length) body.append(pastTours(past_tours));
+      if (!tours.length) planned.append(Object.assign(element("p", "No planned tours."), { className: "tour-empty" }));
+      body.replaceChildren(planned, pastTours(past_tours));
     } catch {
       if (!loading.isConnected) return;
       const message = changed ? "Tour updated. Reload tours to see the change." : "Could not load tours.";
+      show("unavailable");
       body.replaceChildren(
         element("p", message),
         action("Reload tours", () => void load(saved, changed)),

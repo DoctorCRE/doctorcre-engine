@@ -60,7 +60,9 @@ type PortalResult =
 type Handler = (
 	ctx: PortalRouteContext,
 ) => PortalResult | Promise<PortalResult>;
-type Route = { method: "GET" | "POST"; pattern: RegExp; handler: Handler };
+type Route =
+	| { method: "GET" | "POST"; pattern: RegExp; handler: Handler }
+	| { method: "POST"; pattern: RegExp; upload: typeof portalUpload };
 
 const uuid = "([0-9a-fA-F-]{36})";
 const dealPath = `/deals/${uuid}`;
@@ -81,7 +83,7 @@ const routes: Route[] = [
 	{
 		method: "POST",
 		pattern: new RegExp(`^${dealPath}/requests/${uuid}/upload$`),
-		handler: portalUpload,
+		upload: portalUpload,
 	},
 	{
 		method: "GET",
@@ -134,6 +136,19 @@ const routes: Route[] = [
 		handler: portalMessageLink,
 	},
 ];
+
+function matchRoute(method: string, resource: string) {
+	for (const route of routes) {
+		if (method !== route.method) continue;
+		const match = route.pattern.exec(resource);
+		if (!match?.slice(1).every(isUuid)) continue;
+		const [, first, second] = match;
+		const [deal, id] = resource.startsWith("/deals/")
+			? [first, second]
+			: [undefined, first];
+		return { route, deal, id };
+	}
+}
 
 export async function routePortal(
 	request: Request,
@@ -201,77 +216,69 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 			: portalNotFound();
 	}
 
-	for (const route of routes) {
-		if (method !== route.method) continue;
-		const match = route.pattern.exec(resource);
-		if (!match?.slice(1).every(isUuid)) continue;
-		const [, first, second] = match;
-		const [deal, id] = resource.startsWith("/deals/")
-			? [first, second]
-			: [undefined, first];
-		const session = await readSession(request, env.PORTAL_SESSION_SECRET, kind);
-		const ended = () =>
-			kind === "preview"
-				? Response.json(
-						{ error: "not_found", message: "This preview ended" },
-						{ status: 404 },
-					)
-				: redirectPortal(
-						`/sign-in${resource.match(/^\/(?:w|m)\//) && id ? `?next=${id}` : ""}`,
-						portalCookie(cookieNames.client, "", 0),
-					);
-		if (!session) return ended();
-		if (method === "POST") {
-			const refused = await validatePortalWrite(
-				request,
-				env.CLIENT_PORTAL_ORIGIN,
-				session,
-			);
-			if (refused) return refused;
-		}
-		// An upload may stream for a while. Release the session row before reading its body.
-		const touchSeparately =
-			kind === "preview" || route.handler === portalUpload;
-		if (
-			touchSeparately &&
-			!(await portalTransaction(connection, "client", null, (db) =>
-				touchSession(db, session),
-			))
-		)
-			return ended();
-		const result = await portalTransaction(
-			connection,
-			kind,
-			session.digest,
-			async (db) => {
-				if (!touchSeparately && !(await touchSession(db, session)))
-					return ended();
-				const identity = await db
-					.selectFrom("portal_identity")
-					.select("party_id")
-					.executeTakeFirst();
-				if (!identity?.party_id) return ended();
-				const result = await route.handler({
-					...context,
-					db,
-					session,
-					party: identity.party_id,
-					deal,
-					id,
-				});
-				const response = result instanceof Response ? result : result.response;
-				if (method === "GET" && response.ok)
-					response.headers.set("X-Portal-CSRF", session.csrf);
-				return result;
-			},
+	const matched = matchRoute(method, resource);
+	if (!matched) return portalNotFound();
+	const { route, deal, id } = matched;
+	const session = await readSession(request, env.PORTAL_SESSION_SECRET, kind);
+	const ended = () =>
+		kind === "preview"
+			? Response.json(
+					{ error: "not_found", message: "This preview ended" },
+					{ status: 404 },
+				)
+			: redirectPortal(
+					`/sign-in${resource.match(/^\/(?:w|m)\//) && id ? `?next=${id}` : ""}`,
+					portalCookie(cookieNames.client, "", 0),
+				);
+	if (!session) return ended();
+	if (method === "POST") {
+		const refused = await validatePortalWrite(
+			request,
+			env.CLIENT_PORTAL_ORIGIN,
+			session,
 		);
-		if (result instanceof Response) return result;
-		waitUntil(
-			result.afterCommit().catch(() => {
-				console.warn("Portal notice unavailable");
-			}),
-		);
-		return result.response;
+		if (refused) return refused;
 	}
-	return portalNotFound();
+	if ("upload" in route)
+		return route.upload({ ...context, session, deal, id }, ended);
+	if (
+		kind === "preview" &&
+		!(await portalTransaction(connection, "client", null, (db) =>
+			touchSession(db, session),
+		))
+	)
+		return ended();
+	const result = await portalTransaction(
+		connection,
+		kind,
+		session.digest,
+		async (db) => {
+			if (kind === "client" && !(await touchSession(db, session)))
+				return ended();
+			const identity = await db
+				.selectFrom("portal_identity")
+				.select("party_id")
+				.executeTakeFirst();
+			if (!identity?.party_id) return ended();
+			const result = await route.handler({
+				...context,
+				db,
+				session,
+				party: identity.party_id,
+				deal,
+				id,
+			});
+			const response = result instanceof Response ? result : result.response;
+			if (method === "GET" && response.ok)
+				response.headers.set("X-Portal-CSRF", session.csrf);
+			return result;
+		},
+	);
+	if (result instanceof Response) return result;
+	waitUntil(
+		result.afterCommit().catch(() => {
+			console.warn("Portal notice unavailable");
+		}),
+	);
+	return result.response;
 }

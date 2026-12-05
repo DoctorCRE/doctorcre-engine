@@ -25,67 +25,88 @@
 
   <main id="main" class="shell settings">
     <h1 class="sr-only">Settings</h1>
-    <section class="settings-group" id="app-status" aria-labelledby="appStatusTitle">
-      <h2 id="appStatusTitle">App status</h2>
-      <div class="setting-row">
-        <div class="setting-text">
-          <span class="setting-name" id="appStatusHeadline" role="status">Updating…</span>
-          <span class="setting-hint" id="appStatusDetail">App build unknown</span>
+    <nav class="settings-nav" aria-label="Settings sections">
+      <ul aria-label="Account and alerts">
+        <li><a href="#app-status">App status</a></li>
+        <li><a href="#openOn">Open on</a></li>
+        <li><a href="#quietHoursBlock">Notifications</a></li>
+        <li><a href="#dateReminderSettings">Date reminders</a></li>
+        <li><a href="#signIns">Sign-ins</a></li>
+        <li><a href="#claudeConnections">Claude connections</a></li>
+        <li><a href="#phonePush">Phone alerts</a></li>
+      </ul>
+      <ul aria-label="Doc">
+        <li><a href="#docLink">Doc link</a></li>
+        <li><a href="#standingJobs">Standing jobs</a></li>
+        <li><a href="#docAssistant">Assistant</a></li>
+        <li><a href="#docPreferences">Doc preferences</a></li>
+        <li><a href="#docApprovals">Doc approvals</a></li>
+      </ul>
+    </nav>
+    <div class="settings-panes">
+      <div class="settings-pane">
+        <section class="settings-group" id="app-status" aria-labelledby="appStatusTitle">
+          <h2 id="appStatusTitle">App status</h2>
+          <div class="setting-row">
+            <div class="setting-text">
+              <span class="setting-name" id="appStatusHeadline" role="status">Updating…</span>
+              <span class="setting-hint" id="appStatusDetail">App build unknown</span>
+            </div>
+            <button class="btn" type="button" id="appStatusRefresh">Refresh</button>
+          </div>
+        </section>
+        <div class="settings-group" id="openOn">
+          <div class="setting-row">
+            <div class="setting-text">
+              <label class="setting-name" for="openingPage">Open on</label>
+              <span class="setting-hint" id="openingPageHint">Applies on this device</span>
+            </div>
+            <select id="openingPage" aria-describedby="openingPageHint" disabled>
+              <option value="/">Home</option>
+              <option value="/deals">Deals</option>
+              <option value="/calendar">Calendar</option>
+            </select>
+          </div>
+          <p class="caption pref-message" id="openingPageMessage" role="status"></p>
         </div>
-        <button class="btn" type="button" id="appStatusRefresh">Refresh</button>
+        <section class="settings-group" data-section="quiet_hours" id="quietHoursBlock" aria-labelledby="quietHoursTitle">
+          <h2 id="quietHoursTitle">Notifications</h2>
+          <div class="state-block" id="prefState" data-state="loading">
+            <h3 id="prefStateTitle">Reading your preferences…</h3>
+            <button class="btn" type="button" id="retryPreference" hidden>Retry</button>
+          </div>
+          <form class="pref-form" id="prefForm" novalidate hidden>
+            <label class="setting-row" for="deviceOptIn">
+              <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Send a device push when something is addressed to me</span></span>
+              <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
+            </label>
+            <div class="setting-row" role="group" aria-labelledby="quietHoursName">
+              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint">Device pushes wait until quiet hours end</span></span>
+              <span class="quiet-range">
+                <label class="sr-only" for="quietStart">Quiet hours start</label><input id="quietStart" type="text" autocomplete="off" placeholder="Not set">
+                <span aria-hidden="true">to</span>
+                <label class="sr-only" for="quietEnd">Quiet hours end</label><input id="quietEnd" type="text" autocomplete="off" placeholder="Not set">
+              </span>
+            </div>
+            <div class="setting-row" id="sweepSchedule" hidden>
+              <span class="setting-text"><label class="setting-name" for="sweepTimes">Sweep times (Central)</label><span class="setting-hint" id="sweepTimesHint">Use one to four times in 24-hour format, separated by commas.</span></span>
+              <input class="sweep-times" id="sweepTimes" type="text" size="24" autocomplete="off" aria-describedby="sweepTimesHint">
+            </div>
+            <div class="pref-act">
+              <button class="btn btn-primary" type="submit" id="prefSave">Save preferences</button>
+              <button class="btn" type="button" id="prefClear" hidden>Clear quiet hours</button>
+              <p class="caption pref-summary" id="prefSummary"></p>
+            </div>
+          </form>
+          <p class="caption pref-message" id="prefMessage" role="status" aria-live="polite" aria-atomic="true"></p>
+        </section>
+        <div id="dateReminderSettings"></div>
+        <section id="signIns" class="settings-group" aria-label="Sign-ins"></section>
+        <section id="claudeConnections" class="settings-group" aria-label="Claude connections"></section>
+        <div id="phonePush"></div>
       </div>
-    </section>
-    <div class="settings-group">
-      <div class="setting-row">
-        <div class="setting-text">
-          <label class="setting-name" for="openingPage">Open on</label>
-          <span class="setting-hint" id="openingPageHint">Applies on this device</span>
-        </div>
-        <select id="openingPage" aria-describedby="openingPageHint" disabled>
-          <option value="/">Home</option>
-          <option value="/deals">Deals</option>
-          <option value="/calendar">Calendar</option>
-        </select>
-      </div>
-      <p class="caption pref-message" id="openingPageMessage" role="status"></p>
+      <div class="settings-pane" id="docLinkSettings"></div>
     </div>
-    <section class="settings-group" data-section="quiet_hours" id="quietHoursBlock" aria-labelledby="quietHoursTitle">
-      <h2 id="quietHoursTitle">Notifications</h2>
-      <div class="state-block" id="prefState" data-state="loading">
-        <h3 id="prefStateTitle">Reading your preferences…</h3>
-        <button class="btn" type="button" id="retryPreference" hidden>Retry</button>
-      </div>
-      <form class="pref-form" id="prefForm" novalidate hidden>
-        <label class="setting-row" for="deviceOptIn">
-          <span class="setting-text"><span class="setting-name" id="deviceOptInName">Device push</span><span class="setting-hint" id="deviceOptInHint">Send a device push when something is addressed to me</span></span>
-          <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
-        </label>
-        <div class="setting-row" role="group" aria-labelledby="quietHoursName">
-          <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint">Device pushes wait until quiet hours end</span></span>
-          <span class="quiet-range">
-            <label class="sr-only" for="quietStart">Quiet hours start</label><input id="quietStart" type="text" autocomplete="off" placeholder="Not set">
-            <span aria-hidden="true">to</span>
-            <label class="sr-only" for="quietEnd">Quiet hours end</label><input id="quietEnd" type="text" autocomplete="off" placeholder="Not set">
-          </span>
-        </div>
-        <div class="setting-row" id="sweepSchedule" hidden>
-          <span class="setting-text"><label class="setting-name" for="sweepTimes">Sweep times (Central)</label><span class="setting-hint" id="sweepTimesHint">Use one to four times in 24-hour format, separated by commas.</span></span>
-          <input class="sweep-times" id="sweepTimes" type="text" size="24" autocomplete="off" aria-describedby="sweepTimesHint">
-        </div>
-        <div class="pref-act">
-          <button class="btn btn-primary" type="submit" id="prefSave">Save preferences</button>
-          <button class="btn btn-quiet" type="button" id="prefClear" hidden>Clear quiet hours</button>
-          <p class="caption pref-summary" id="prefSummary"></p>
-        </div>
-      </form>
-      <p class="caption pref-message" id="prefMessage" role="status" aria-live="polite" aria-atomic="true"></p>
-    </section>
-
-    <div id="dateReminderSettings"></div>
-    <section id="signIns" class="settings-group" aria-label="Sign-ins"></section>
-    <section id="claudeConnections" class="settings-group" aria-label="Claude connections"></section>
-    <div id="phonePush"></div>
-    <div id="docLinkSettings"></div>
   </main>
 
   <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>

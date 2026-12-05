@@ -6,6 +6,7 @@ import {
 	type AttachmentEnv,
 	documentDisposition,
 	fileDealVersion,
+	uploadedMetadata,
 } from "./attachments.ts";
 import {
 	createWebsiteRevision,
@@ -420,17 +421,13 @@ async function fileSkillDocument(
 		stored.bytes !== bytes.length
 	)
 		return fail(409, "target_changed");
-	const { document } = await fileDealVersion(
-		tx,
-		() => bucket,
-		proposal.deal_id,
-		{
-			sha256: proposal.sha256,
-			name: proposal.name,
-			kind: proposal.document_kind,
-			...(proposal.supersedes_id && { supersedes_id: proposal.supersedes_id }),
-		},
-	);
+	const upload = await uploadedMetadata(bucket, proposal.sha256);
+	const { document } = await fileDealVersion(tx, upload, proposal.deal_id, {
+		sha256: proposal.sha256,
+		name: proposal.name,
+		kind: proposal.document_kind,
+		...(proposal.supersedes_id && { supersedes_id: proposal.supersedes_id }),
+	});
 	return {
 		kind: proposal.kind,
 		deal_id: proposal.deal_id,
@@ -456,16 +453,23 @@ function renderWebsitePreview(properties: z.infer<typeof websiteProperties>) {
 			.replaceAll("<", "&lt;")
 			.replaceAll(">", "&gt;")
 			.replaceAll('"', "&quot;");
-	return `<!doctype html><h1>Deal website</h1><ol>${properties
+	const items = properties
 		.map((property) => {
 			const { name, address, size_sf, rate, photo } = property;
-			return `<li><h2>${escapeHtml(name ?? address)}</h2>
-			${photo ? `<img alt="" src="data:${photo.type};base64,${photo.content_base64}">` : ""}
-			${name ? `<p>${escapeHtml(address)}</p>` : ""}
-			${size_sf === null ? "" : `<p>${size_sf.toLocaleString("en-US")} sq ft</p>`}
-			${rate ? `<p>${escapeHtml(rate)}</p>` : ""}</li>`;
+			const size = size_sf?.toLocaleString("en-US");
+			return [
+				`<li><h2>${escapeHtml(name ?? address)}</h2>`,
+				photo
+					? `<img alt="" src="data:${escapeHtml(photo.type)};base64,${escapeHtml(photo.content_base64)}">`
+					: "",
+				name ? `<p>${escapeHtml(address)}</p>` : "",
+				size === undefined ? "" : `<p>${escapeHtml(size)} sq ft</p>`,
+				rate ? `<p>${escapeHtml(rate)}</p>` : "",
+				"</li>",
+			].join("");
 		})
-		.join("")}</ol>`;
+		.join("");
+	return ["<!doctype html><h1>Deal website</h1><ol>", items, "</ol>"].join("");
 }
 
 export async function publishDocSkillWebsite(

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import test from "node:test";
 import { drainPhonePush } from "../phone-push/outbox.ts";
 import { FILE_LIMIT } from "./file-check.ts";
+import { portalNotFound } from "./session.ts";
 import {
 	laneCFixture,
 	sampleJpeg,
@@ -22,6 +23,177 @@ const withBytes = (bytes: Buffer, mime: string) => ({
 	headers: { "Content-Type": mime },
 	body: Uint8Array.from(bytes),
 });
+
+async function openTransactions({
+	db,
+}: Awaited<ReturnType<typeof laneCFixture>>) {
+	const { rows } = await db.query<{ count: number }>(
+		`select count(*)::int as count from pg_stat_activity
+		 where datname = current_database() and pid <> pg_backend_pid()
+		 and xact_start is not null`,
+	);
+	return rows[0]?.count;
+}
+
+test("uploads and cleans up in R2 without an open portal transaction", async (t) => {
+	const f = await laneCFixture(t);
+	const { bucket } = f.r2;
+	const observed: Record<string, number | undefined> = {};
+	const create = bucket.createMultipartUpload.bind(bucket);
+	const get = bucket.get.bind(bucket);
+	const del = bucket.delete.bind(bucket);
+	t.mock.method(
+		bucket,
+		"createMultipartUpload",
+		async (...args: Parameters<typeof create>) => {
+			observed.create = await openTransactions(f);
+			return create(...args);
+		},
+	);
+	t.mock.method(bucket, "get", async (key: string) => {
+		observed.get = await openTransactions(f);
+		const object = await get(key);
+		if (object) {
+			const read = object.arrayBuffer.bind(object);
+			t.mock.method(object, "arrayBuffer", async () => {
+				observed.read = await openTransactions(f);
+				return read();
+			});
+		}
+		return object;
+	});
+	t.mock.method(bucket, "delete", async (...args: Parameters<typeof del>) => {
+		observed.delete = await openTransactions(f);
+		return del(...args);
+	});
+	const result = await f.client(
+		path(f, "pdf"),
+		withBytes(Buffer.from("Not a PDF"), "application/pdf"),
+	);
+	assert.equal(result.status, 415);
+	assert.deepEqual(observed, { create: 0, get: 0, read: 0, delete: 0 });
+});
+
+test("partner upload downloads read R2 after the database transaction closes", async (t) => {
+	const f = await laneCFixture(t);
+	const bytes = samplePdf();
+	const uploaded = await f.client(
+		path(f, "pdf"),
+		withBytes(bytes, "application/pdf"),
+	);
+	assert.equal(uploaded.status, 201);
+	const { upload_id } = await uploaded.json<{ upload_id: string }>();
+	await f.pending();
+
+	const { bucket } = f.r2;
+	const head = bucket.head.bind(bucket);
+	const get = bucket.get.bind(bucket);
+	const checked: [string, number | undefined][] = [];
+	t.mock.method(bucket, "head", async (key: string) => {
+		checked.push(["head", await openTransactions(f)]);
+		return head(key);
+	});
+	t.mock.method(bucket, "get", async (key: string, options?: R2GetOptions) => {
+		checked.push(["get", await openTransactions(f)]);
+		return get(key, options);
+	});
+
+	const target = `requests/${upload_id}/file`;
+	const full = await f.partner(target);
+	assert.equal(full.status, 200);
+	assert.equal(full.headers.get("content-type"), "application/pdf");
+	assert.match(
+		full.headers.get("content-disposition") ?? "",
+		/attachment; filename="Requested example file"/,
+	);
+	assert.deepEqual(Buffer.from(await full.arrayBuffer()), bytes);
+
+	const partial = await f.partner(target, { headers: { Range: "bytes=1-3" } });
+	assert.equal(partial.status, 206);
+	assert.equal(
+		partial.headers.get("content-range"),
+		`bytes 1-3/${bytes.length}`,
+	);
+	assert.deepEqual(
+		Buffer.from(await partial.arrayBuffer()),
+		bytes.subarray(1, 4),
+	);
+
+	const metadata = await f.partner(target, { method: "HEAD" });
+	assert.equal(metadata.status, 200);
+	assert.equal(metadata.headers.get("content-length"), String(bytes.length));
+	assert.equal(metadata.body, null);
+
+	const invalidRange = await f.partner(target, {
+		headers: { Range: `bytes=${bytes.length}-` },
+	});
+	assert.equal(invalidRange.status, 416);
+	assert.equal(
+		invalidRange.headers.get("content-range"),
+		`bytes */${bytes.length}`,
+	);
+	assert.equal((await f.partner(target, {}, f.siblingDeal)).status, 404);
+	assert.deepEqual(checked, [
+		["get", 0],
+		["head", 0],
+		["get", 0],
+		["head", 0],
+		["head", 0],
+	]);
+});
+
+for (const duplicate of ["valid", "invalid"]) {
+	test(`a concurrent ${duplicate} retry preserves the first file for the same attempt`, async (t) => {
+		const f = await laneCFixture(t);
+		const target = path(f, "pdf");
+		const { bucket } = f.r2;
+		const put = bucket.put.bind(bucket);
+		const placed = Promise.withResolvers<string>();
+		const finish = Promise.withResolvers<void>();
+		let paused = false;
+		t.mock.method(bucket, "put", async (...args: Parameters<typeof put>) => {
+			const object = await put(...args);
+			if (object && !paused) {
+				paused = true;
+				placed.resolve(object.key);
+				await finish.promise;
+			}
+			return object;
+		});
+		const original = samplePdf();
+		const first = f.client(target, withBytes(original, "application/pdf"));
+		const key = await Promise.race([
+			placed.promise,
+			first.then(({ status }) =>
+				assert.fail(`Upload finished before placement: ${status}`),
+			),
+		]);
+		let second: Response;
+		try {
+			const retry =
+				duplicate === "valid"
+					? samplePdf("/Example true")
+					: Buffer.from("Not a PDF");
+			second = await f.client(target, withBytes(retry, "application/pdf"));
+		} finally {
+			finish.resolve();
+		}
+		const result = await first;
+		assert.equal(result.status, duplicate === "valid" ? 200 : 201);
+		assert.equal(second.status, duplicate === "valid" ? 201 : 415);
+		if (duplicate === "valid")
+			assert.deepEqual(await second.json(), await result.json());
+		assert.deepEqual(f.r2.objects.get(key)?.data, original);
+		assert.equal(
+			[...f.r2.objects.keys()].filter((object) =>
+				object.startsWith("portal-quarantine/"),
+			).length,
+			1,
+		);
+		await f.pending();
+		assert.equal(f.notices.length, 1);
+	});
+}
 
 for (const { bytes, mime, extension } of [
 	{ bytes: samplePdf(), mime: "application/pdf", extension: "pdf" },
@@ -194,12 +366,15 @@ for (const scope of ["enrollment", "session"]) {
 test("Q09 holds a quarantined file until the optional clean verdict without storing or exposing it early", async (t) => {
 	const f = await laneCFixture(t);
 	const target = path(f, "pdf");
-	const held = await f.context(
-		target,
-		(ctx) => portalUpload(ctx, async () => "checking"),
-		withBytes(samplePdf(), "application/pdf"),
+	const scans: (number | undefined)[] = [];
+	const held = await portalUpload(
+		await f.context(target, withBytes(samplePdf(), "application/pdf")),
+		portalNotFound,
+		async () => {
+			scans.push(await openTransactions(f));
+			return "checking";
+		},
 	);
-	assert.ok(held instanceof Response);
 	assert.equal(held.status, 202);
 	assert.deepEqual(await held.json(), {
 		state: "checking",
@@ -207,22 +382,21 @@ test("Q09 holds a quarantined file until the optional clean verdict without stor
 	});
 	assert.equal((await f.db.query("select from portal_upload")).rowCount, 0);
 	assert.equal(f.notices.length, 0);
-	const ready = await f.context(
-		target,
-		(ctx) => portalUpload(ctx, async () => "clean"),
-		{ method: "POST", headers: { "Content-Type": "application/pdf" } },
+	const ready = await portalUpload(
+		await f.context(target, {
+			method: "POST",
+			headers: { "Content-Type": "application/pdf" },
+		}),
+		portalNotFound,
+		async () => {
+			scans.push(await openTransactions(f));
+			return "clean";
+		},
 	);
-	assert.ok(
-		ready &&
-			typeof ready === "object" &&
-			"response" in ready &&
-			ready.response instanceof Response &&
-			"afterCommit" in ready &&
-			typeof ready.afterCommit === "function",
-	);
-	assert.equal(ready.response.status, 201);
+	assert.equal(ready.status, 201);
+	assert.deepEqual(scans, [0, 0]);
 	assert.equal(f.r2.calls.opened, 1);
-	await ready.afterCommit();
+	await f.pending();
 	assert.equal(f.notices.length, 1);
 });
 

@@ -9,6 +9,7 @@ import {
 	revokeAllClientSessions,
 	tokenDigest,
 } from "./session.ts";
+import { verifyTurnstile } from "./turnstile.ts";
 
 const origin = "https://client.example.test";
 const partnerOrigin = "https://partner.example.test";
@@ -17,6 +18,50 @@ const alternate = "second@example.test";
 const revoked = "revoked@example.test";
 const shared = "shared@example.test";
 const ip = "192.0.2.17";
+
+test("Turnstile verification sends a five-second deadline and refuses on timeout", async (t) => {
+	const controller = new AbortController();
+	const timeout = t.mock.method(
+		AbortSignal,
+		"timeout",
+		() => controller.signal,
+	);
+	const warning = t.mock.method(console, "warn", () => {});
+	const send = t.mock.fn(
+		async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+			controller.abort(new DOMException("fixture deadline", "TimeoutError"));
+			init?.signal?.throwIfAborted();
+			return Response.json({
+				success: true,
+				hostname: "client.example.test",
+				action: "portal_magic_link",
+				cdata: "fixture",
+			});
+		},
+	);
+	assert.equal(
+		await verifyTurnstile(
+			{
+				secret: "fixture-secret",
+				token: "fixture-token",
+				ip,
+				hostname: "client.example.test",
+				nonce: "fixture",
+			},
+			send,
+		),
+		false,
+	);
+	assert.equal(send.mock.calls[0]?.arguments[1]?.signal, controller.signal);
+	assert.deepEqual(
+		timeout.mock.calls.map(({ arguments: args }) => args),
+		[[5_000]],
+	);
+	assert.deepEqual(
+		warning.mock.calls.map(({ arguments: args }) => args),
+		[["Turnstile verification failed:", "TimeoutError"]],
+	);
+});
 
 function cookie(response: Response, name: string) {
 	const value = response.headers

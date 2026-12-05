@@ -1003,6 +1003,8 @@ async function boot() {
   for (const button of tabButtons) button.addEventListener("click", () => {
     if (button.dataset.updatesTab !== view.tab || $("updateRecord").open) selectScope(button.dataset.updatesTab);
   });
+  // Chrome leaves a view half past the edge of the shell's sideways bar when Tab reaches it, clipping its ring.
+  $("updatesTabs")?.addEventListener("focusin", (event) => event.target.scrollIntoView({ block: "nearest", inline: "nearest" }));
   $("activityMore")?.addEventListener("click", () => takeMoreChanges());
   $("prefForm")?.addEventListener("submit", (event) => {
     event.preventDefault();

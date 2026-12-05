@@ -20,8 +20,10 @@ const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => 
 }[char]));
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-/** css/calendar.css uses `(width > 640px)`, the exact inverse, for the sheet beside the grid. */
 const PHONE_SHEET = window.matchMedia("(width <= 640px)");
+/** css/calendar.css spells these exactly: narrower than 1024px a day opens as a bottom sheet, and a phone or a turned touch screen reads month and week as an agenda. */
+const MODAL_SHEET = window.matchMedia("(width < 1024px)");
+const AGENDA = window.matchMedia("(max-width: 640px), (hover: none) and (pointer: coarse) and (max-width: 1023px) and (max-height: 500px)");
 // A phone opens on the agenda list; the month stays one tap away in the view switcher.
 const openingView = () => (PHONE_SHEET.matches ? "list" : "month");
 
@@ -118,7 +120,7 @@ function chipHtml(entry, { withDeal, overflow, place, day = entry.day }) {
 }
 
 const moreHtml = (day, more, readable) => more > 0
-  ? `<button class="cal-more" type="button" data-more="${day}" aria-label="${escapeHtml(`${more} more on ${readable}`)}">+${more} more</button>` : "";
+  ? `<button class="cal-more" type="button" data-more="${day}" aria-label="${escapeHtml(`${more} more on ${readable}`)}">+${more}<span class="cal-more-word"> more</span></button>` : "";
 
 /** A day's late group, which only today has, and its own items. */
 const dayRows = day => ({ late: day === view.today ? view.late : [], rows: view.byDay.get(day) || [] });
@@ -253,14 +255,14 @@ function paintSelection() {
 
 function measureMonthLines() {
   const cell = $("calGrid").querySelector(".cal-day");
-  if (!cell || view.state.view !== "month" || PHONE_SHEET.matches) return view.monthLines;
+  if (!cell || view.state.view !== "month" || AGENDA.matches) return view.monthLines;
   const style = getComputedStyle(cell);
   const room = cell.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom) - cell.querySelector(".cal-day-open").offsetHeight;
   const line = parseFloat(style.getPropertyValue("--cal-chip")) + parseFloat(style.rowGap);
   return Math.max(1, Math.floor(room / line));
 }
 
-const sheetMode = () => !view.state.day ? "closed" : PHONE_SHEET.matches ? "modal" : "beside";
+const sheetMode = () => !view.state.day ? "closed" : MODAL_SHEET.matches ? "modal" : "beside";
 
 /** The sheet follows the open day and the phone query; nothing else opens, closes or swaps it. */
 function paintSheet() {
@@ -875,7 +877,7 @@ function wire() {
     event.stopPropagation();
     closeDay();
   });
-  PHONE_SHEET.addEventListener("change", paintSheet);
+  MODAL_SHEET.addEventListener("change", paintSheet);
   new ResizeObserver(() => {
     if (view.state.view === "list") return;
     const timeline = $("calGrid").querySelector(".cal-timeline");

@@ -23,6 +23,7 @@ export async function revokeLiveSession(
 	const response = await binding.getByName("partners").fetch(
 		new Request("https://live-channel.internal/session", {
 			method: "DELETE",
+			signal: AbortSignal.timeout(5_000),
 			headers: tabSessionHeaders(session),
 		}),
 	);

@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
@@ -186,6 +186,11 @@ function CounterofferModeler({
   onClose,
 }: CounterofferModelerProps) {
   const idPrefix = useId();
+  const section = useRef<HTMLElement>(null);
+  // The modeler opens below every round, so the round's button may have scrolled it out of the pane.
+  useEffect(() => {
+    section.current?.scrollIntoView?.({ block: "nearest" });
+  }, []);
   const defaults = useMemo(
     () => ({
       squareFeet: squareFeet ?? null,
@@ -277,7 +282,7 @@ function CounterofferModeler({
   }
 
   return (
-    <section className="offer-counter-modeler" aria-label="Try counteroffer terms">
+    <section ref={section} className="offer-counter-modeler" aria-label="Try counteroffer terms">
       <div className="offer-counter-head">
         <div>
           <h3>Try counteroffer terms</h3>

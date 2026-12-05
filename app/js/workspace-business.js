@@ -1000,6 +1000,13 @@ function renderEmpty(phase) {
   paintList(`<li class="record-empty"><p class="empty-title">${escapeHtml(emptyCopy(view.dataset, phase))}</p>${hasActiveFilters(view.query) ? `<button type="button" class="action secondary-action" data-chip="all">${clear}</button>` : ""}</li>`);
 }
 
+// These lists scroll inside their frame, so their sentinel follows the list.
+function placeScrollSentinel() {
+  const sentinel = document.querySelector("#scrollSentinel");
+  if (view.dataset === "vendors" || view.dataset === "clients") dom.listRegion.append(sentinel);
+  else dom.listRegion.after(sentinel);
+}
+
 let pagerObserver = null;
 
 function renderPager(payload) {
@@ -2000,7 +2007,7 @@ function applyLocation({ reason = "initial", restoreScroll = null, relationshipR
   view.recordView = parsed.recordView;
   view.email = email;
   view.filedEmail = filedEmail;
-  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); }
+  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); placeScrollSentinel(); }
   if (parsed.recordView !== "page") pageOriginHref = null;
   document.title = `${DATASET_LABEL[parsed.dataset]} · DoctorCRE`;
   if (dom.footer) dom.footer.textContent = `DoctorCRE · ${DATASET_LABEL[parsed.dataset]}`;

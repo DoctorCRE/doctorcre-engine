@@ -58,8 +58,14 @@ export function testDatabaseName() {
 	return (prefix || "engine_test_") + randomUUID().replaceAll("-", "");
 }
 
+function dropTestDatabaseSql(name: string) {
+	if (!/^engine_(?:test|[a-f0-9]{20})_[a-f0-9]{32}$/.test(name))
+		throw new Error("Invalid test database name");
+	return `drop database if exists ${pg.escapeIdentifier(name)} with (force)`;
+}
+
 export function dropTestDatabase(name: string) {
-	return asAdmin(`drop database if exists "${name}" with (force)`);
+	return asAdmin(dropTestDatabaseSql(name));
 }
 
 export async function withCheckDatabases(run: () => Promise<void>) {
@@ -84,7 +90,7 @@ export async function withCheckDatabases(run: () => Promise<void>) {
 				[`^${prefix}[a-f0-9]{32}$`],
 			);
 			for (const { datname } of rows)
-				await admin.query(`drop database if exists "${datname}" with (force)`);
+				await admin.query(dropTestDatabaseSql(datname));
 		});
 	}
 }
@@ -134,10 +140,12 @@ export async function loadNextSection(url: string) {
 			),
 			readFile(new URL("../schema/client-portal.sql", import.meta.url), "utf8"),
 		]);
-		// Auth migrations in separate databases share this role.
 		await db.query(`alter default privileges revoke execute on functions from public;
-			create schema next; ${schema}; ${attribution};
-			do $$ begin
+			create schema next;`);
+		await db.query(schema);
+		await db.query(attribution);
+		// Auth migrations in separate databases share this role.
+		await db.query(`do $$ begin
 				create role engine_partner_auth nologin;
 			exception when duplicate_object or unique_violation then null;
 			end $$`);
