@@ -721,6 +721,12 @@ async function main() {
 			pool: new pg.Pool({
 				connectionString: url,
 				options: "-c search_path=next,pg_temp -c timezone=UTC",
+				types: {
+					getTypeParser: (oid, format) =>
+						oid === pg.types.builtins.DATE && format !== "binary"
+							? (value: string) => value
+							: pg.types.getTypeParser(oid, format),
+				},
 			}),
 		}),
 	});
