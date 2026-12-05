@@ -354,6 +354,8 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
 
 /* Touch layout: the directory leads, the network map gives way to it, and the filters fold behind one control. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  /* Focus scrolled into view lands clear of the sticky tab bar. */
+  html:has(.relationship-page) { scroll-padding-block-start: calc(var(--tabbar-height) + var(--focus-width)); }
   .relationship-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); width: 100%; }
   #networkSearch { flex: 1 1 0; }
   #networkFilters > summary { display: flex; align-items: center; min-width: var(--touch); min-height: var(--touch); padding-inline: var(--space-2); color: var(--fg); cursor: pointer; }

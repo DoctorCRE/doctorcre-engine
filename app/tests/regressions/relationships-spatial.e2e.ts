@@ -218,6 +218,11 @@ test("R1 Relationships reads top to bottom on a phone and a small touch screen",
     expect(await touchRules(browser), `${size}: touch rules switched on`).toEqual({ touch: "44px", rewritten: true });
     await settled(browser);
     expect(await sideways(browser), `${size} touch sideways`).toEqual({ page: 0, panes: [] });
+    await browser.locator("#networkMoreNodes").focus();
+    await browser.keyboard.press("Shift+Tab");
+    const back = await underTabBar(browser);
+    expect(back.row, `${size} reverse Tab lands on a Directory row`).toBe(true);
+    expect(back.gap, `${size} reverse Tab row clears the sticky tab bar`).toBeGreaterThanOrEqual(0);
     const summary = browser.locator("#networkFilters > summary");
     if ((await summary.isVisible()) && !(await browser.locator("#networkTerritory").isVisible())) await summary.click();
     await expect(browser.locator("#networkTerritory")).toBeVisible();
@@ -260,6 +265,18 @@ test("R1 Relationships reads top to bottom on a phone and a small touch screen",
     await expect(browser.locator(".relationship-dialog")).toBeHidden();
   }
 });
+
+/** Whether focus sits on a Directory row, and how far that row's top edge clears the sticky tab bar, as drawn. */
+function underTabBar(browser: Browser) {
+  return browser.evaluate(() => {
+    const row = document.activeElement;
+    const bar = document.querySelector(".app-layout-tabbar");
+    return {
+      row: Boolean(row?.matches("#networkNodes .relationship-card")),
+      gap: row && bar ? row.getBoundingClientRect().top - bar.getBoundingClientRect().bottom : -1,
+    };
+  });
+}
 
 type Fit = Awaited<ReturnType<typeof surfaceFit>>;
 /** The computer layout's geometry: scroll, the shell's inset, the toolbar, the panes' shared seam and their folds. */
