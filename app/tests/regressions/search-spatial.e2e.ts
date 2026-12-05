@@ -26,7 +26,7 @@ const touchSizes = [
   { width: 740, height: 390 },
   { width: 844, height: 390 },
 ];
-type State = { path: string; answer?: SearchRecords; recents?: boolean; views?: boolean };
+type State = { path: string; answer?: SearchRecords; refuse?: boolean; recents?: boolean; views?: boolean };
 const recent: State = { path: "/search?mode=live", recents: true, views: true };
 const heavy: State = { path: "/search?mode=live&q=Example", answer: heavySearch, recents: true, views: true };
 const filtered: State = {
@@ -35,6 +35,7 @@ const filtered: State = {
   recents: true,
   views: true,
 };
+const refused: State = { path: "/search?mode=live&q=Example", refuse: true, recents: true, views: true };
 const states: Record<string, State> = {
   empty: { path: "/search?mode=live" },
   "showing recent searches": recent,
@@ -54,14 +55,14 @@ async function prepare(app: App, browser: Browser, state: State) {
     },
     [state.recents ? recentQueries : [], state.views ? savedViews : []],
   );
-  const answer = state.answer;
-  if (!answer) return;
+  const { answer, refuse } = state;
+  if (!answer && !refuse) return;
   await browser.route(/\/mcp$/, async (route) => {
     const call = JSON.parse(route.request.postData ?? "{}");
     if (call.params?.name !== "find") return route.fallback();
-    await route.fulfill({
-      json: { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: JSON.stringify(answer) }] } },
-    });
+    // A refusal is the tool's own answer, not a lost session, so the page offers Sign in rather than signing out.
+    const text = JSON.stringify(refuse ? { error: "forbidden" } : answer);
+    await route.fulfill({ json: { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text }] } } });
   });
 }
 
@@ -69,6 +70,7 @@ async function openSearch(app: App, browser: Browser, state: State) {
   await app.open(state.path);
   await expect(browser.locator("#savedViewNote")).toHaveText("Saved on this device");
   if (state.answer) await expect(browser.locator(".search-row").first()).toBeVisible();
+  if (state.refuse) await expect(browser.locator('#searchState[data-state="refused"] a')).toBeVisible();
   if (state.recents) await expect(browser.locator("#recentSearches .chip").first()).toBeVisible();
   await settled(browser);
 }
@@ -183,15 +185,35 @@ test("Search reads top to bottom on a phone and a small touch screen", {
     await browser.setViewport(viewport);
     await openSearch(app, browser, state);
     await coarsePointer(browser);
-    const phone = await searchPhone(browser);
+    const { measured, ...phone } = await searchPhone(browser);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
     expect(phone.sideways, report).toBeLessThanOrEqual(0);
     expect(phone.chipRows, report).toEqual({ scope: 1, recent: 1, views: 1 });
     expect(phone.clipped, report).toEqual([]);
     expect(phone.small, report).toEqual([]);
+    // The one-letter recent search and saved view are the narrowest targets on the screen.
+    expect(measured, report).toEqual(expect.arrayContaining(["Q", "A"]));
     expect(phone.scopeFold, report).toBe(true);
     // The last row and Save clear the bottom menu once the page scrolls to them.
     expect(phone.covered, report).toEqual([]);
+  }
+});
+
+test("Search offers a finger-sized Sign in when a search is refused", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await prepare(app, browser, refused);
+  for (const viewport of touchSizes) {
+    await browser.setViewport(viewport);
+    await openSearch(app, browser, refused);
+    await coarsePointer(browser);
+    const { small, measured } = await searchPhone(browser);
+    const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(small)}`;
+    expect(small, report).toEqual([]);
+    expect(measured, report).toContain("Sign in");
   }
 });
 
@@ -221,8 +243,9 @@ for (const [theme, assist] of [
     );
     await browser.locator("#searchQuery").focus();
     await settled(browser);
-    const { text, marks, measured } = await searchContrast(browser);
-    expect(text, "text under 4.5:1").toEqual([]);
+    const { text, marks, measured, unpainted } = await searchContrast(browser);
+    expect(text, "text and placeholders under 4.5:1").toEqual([]);
+    expect(unpainted, "edges and focus rings that draw nothing").toEqual([]);
     expect(marks, "fields, buttons, chosen chips, dividers, fold cues and focus under 3:1").toEqual([]);
     expect(measured).toEqual(
       expect.arrayContaining([
@@ -234,10 +257,21 @@ for (const [theme, assist] of [
         "chosen scope",
         "result divider",
         "focus ring",
+        "search field placeholder",
+        "view name field placeholder",
         // A phone slides the scope chips; a computer folds the results and the saved views.
         ...(phone ? ["scope fold"] : ["results fold", "views fold"]),
       ]),
     );
+    // Tab from a name to its first linked deal: the ring is painted, holds 3:1 and nothing around the link clips it.
+    await browser.locator(".search-row:has(.search-deal-links) h3 a").first().focus();
+    await browser.keyboard.press("Tab");
+    await settled(browser);
+    const deal = await dealFocus(browser);
+    expect(deal.focused, JSON.stringify(deal)).toBe(true);
+    expect(deal.painted, JSON.stringify(deal)).toBe(true);
+    expect(deal.ratio, JSON.stringify(deal)).toBeGreaterThanOrEqual(3);
+    expect(deal.clippedBy, JSON.stringify(deal)).toEqual([]);
   });
 
 /** Frame, page and main-region fit on a computer, plus each chip row's line count and the results fold. */
@@ -348,6 +382,9 @@ function searchPhone(browser: Browser) {
       return node.getBoundingClientRect().bottom > floor + 1 ? [selector] : [];
     });
     const scope = document.getElementById("searchChips");
+    const targets = [
+      ...(page?.querySelectorAll("input, button, .chip, .search-row, .search-deal-links a, .search-state a") ?? []),
+    ].filter((node) => visible(node) && !node.closest(".sr-only"));
     return {
       sideways: document.documentElement.scrollWidth - innerWidth,
       chipRows: {
@@ -361,9 +398,13 @@ function searchPhone(browser: Browser) {
       ]
         .filter((node) => visible(node) && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
-      small: [...(page?.querySelectorAll("input, button, .chip, .search-row, .search-deal-links a") ?? [])]
-        .filter((node) => visible(node) && !node.closest(".sr-only") && node.getBoundingClientRect().height < 44)
+      small: targets
+        .filter((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          return width < 44 || height < 44;
+        })
         .map((node) => node.textContent?.trim() || node.id),
+      measured: targets.map((node) => node.textContent?.trim() || node.id),
       // Scope chips that run past the row's edge show a fold there.
       scopeFold: Boolean(
         scope && (scope.scrollWidth <= scope.clientWidth || getComputedStyle(scope, "::after").display !== "none"),
@@ -420,10 +461,21 @@ function searchContrast(browser: Browser) {
       .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(node)) }))
       .filter(({ value }) => value < 4.5)
       .map(({ node, value }) => `${node.textContent?.trim().slice(0, 40)} ${value.toFixed(2)}`);
+    const placeholders = shown("#searchQuery, #saveViewName").map((node): [string, number] => [
+      `${node.id === "searchQuery" ? "search field" : "view name field"} placeholder`,
+      ratio(channels(getComputedStyle(node, "::placeholder").color), backdrop(node)),
+    ]);
+    text.push(...placeholders.filter(([, value]) => value < 4.5).map(([name, value]) => `${name} ${value.toFixed(2)}`));
     // An edge against the surface behind the control, and against the control's own fill when that differs.
     const edge = (node: Element, color: string) =>
       Math.min(ratio(channels(color), backdrop(node.parentElement)), ratio(channels(color), backdrop(node)));
-    const border = (node: Element) => getComputedStyle(node).borderTopColor;
+    const unpainted: string[] = [];
+    const border = (node: Element) => {
+      const style = getComputedStyle(node);
+      if (Number.parseFloat(style.borderTopWidth) <= 0 || style.borderTopStyle === "none")
+        unpainted.push(`${node.id || node.textContent?.trim()} edge`);
+      return style.borderTopColor;
+    };
     const cue = (node: Element) => {
       const after = getComputedStyle(node, "::after");
       return after.display === "none"
@@ -445,22 +497,87 @@ function searchContrast(browser: Browser) {
         mark(`${node.textContent?.trim()} edge`, ratio(channels(border(node)), backdrop(node.parentElement))),
       ),
       ...shown('#searchChips .chip[aria-pressed="true"]').map((node) => mark("chosen scope", edge(node, border(node)))),
-      ...shown(".search-row").map((node) =>
-        mark("result divider", ratio(channels(getComputedStyle(node).borderBottomColor), backdrop(node.parentElement))),
-      ),
+      ...shown(".search-row").map((node) => {
+        const style = getComputedStyle(node);
+        if (Number.parseFloat(style.borderBottomWidth) <= 0 || style.borderBottomStyle === "none")
+          unpainted.push("result divider");
+        return mark("result divider", ratio(channels(style.borderBottomColor), backdrop(node.parentElement)));
+      }),
       ...shown("#searchChips").map((node) => mark("scope fold", cue(node))),
       ...shown("#savedViewList").map((node) => mark("views fold", cue(node))),
       ...shown("#searchResults").map((node) => mark("results fold", cue(node))),
-      ...shown("#searchQuery:focus-visible, #searchQuery:focus").map((node) =>
-        mark("focus ring", ratio(channels(getComputedStyle(node).outlineColor), backdrop(node.parentElement))),
-      ),
+      ...shown("#searchQuery:focus-visible, #searchQuery:focus").map((node) => {
+        const style = getComputedStyle(node);
+        if (Number.parseFloat(style.outlineWidth) <= 0 || style.outlineStyle === "none") unpainted.push("focus ring");
+        return mark("focus ring", ratio(channels(style.outlineColor), backdrop(node.parentElement)));
+      }),
     ];
     return {
       text,
       marks: marks
         .filter(([, value]) => value !== null && value < 3)
         .map(([name, value]) => `${name} ${value?.toFixed(2)}`),
-      measured: [...new Set(marks.filter(([, value]) => value !== null).map(([name]) => name))],
+      measured: [...new Set([...marks, ...placeholders].filter(([, value]) => value !== null).map(([name]) => name))],
+      unpainted,
     };
+  });
+}
+
+/**
+ * The focused linked deal's ring: painted, its contrast against what is behind it, and every ancestor that would
+ * cut the ring's outer edge.
+ */
+function dealFocus(browser: Browser) {
+  return browser.evaluate(() => {
+    const link = document.activeElement;
+    const focused = Boolean(link?.matches(".search-deal-links a:focus-visible"));
+    if (!link || !focused) return { focused, painted: false, ratio: 0, clippedBy: ["no focused deal"] };
+    const style = getComputedStyle(link);
+    const width = Number.parseFloat(style.outlineWidth);
+    const painted = style.outlineStyle !== "none" && width > 0;
+    const reach = width + Number.parseFloat(style.outlineOffset);
+    const own = link.getBoundingClientRect();
+    const ring = { top: own.top - reach, right: own.right + reach, bottom: own.bottom + reach, left: own.left - reach };
+    const clippedBy: string[] = [];
+    for (let node = link.parentElement; node && node !== document.body; node = node.parentElement) {
+      const { overflowX, overflowY } = getComputedStyle(node);
+      if (overflowX === "visible" && overflowY === "visible") continue;
+      const box = node.getBoundingClientRect();
+      const left = box.left + node.clientLeft;
+      const top = box.top + node.clientTop;
+      if (
+        ring.left < left - 0.5 ||
+        ring.top < top - 0.5 ||
+        ring.right > left + node.clientWidth + 0.5 ||
+        ring.bottom > top + node.clientHeight + 0.5
+      )
+        clippedBy.push(node.className || node.tagName);
+    }
+    const channels = (color: string) => {
+      const probe = document.createElement("canvas").getContext("2d");
+      if (!probe) return [0, 0, 0, 0];
+      probe.fillStyle = "#000";
+      probe.fillStyle = color;
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
+    };
+    const backdrop = (node: Element | null): number[] => {
+      if (!node) return channels(getComputedStyle(document.body).backgroundColor);
+      const [r = 0, g = 0, b = 0, a = 0] = channels(getComputedStyle(node).backgroundColor);
+      if (a >= 1) return [r, g, b, 1];
+      const [br = 0, bg = 0, bb = 0] = backdrop(node.parentElement);
+      return [r * a + br * (1 - a), g * a + bg * (1 - a), b * a + bb * (1 - a), 1];
+    };
+    const luminance = (rgb: number[]) => {
+      const [r = 0, g = 0, b = 0] = rgb.slice(0, 3).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const [high = 0, low = 0] = [luminance(channels(style.outlineColor)), luminance(backdrop(link))].sort(
+      (a, b) => b - a,
+    );
+    return { focused, painted, ratio: (high + 0.05) / (low + 0.05), clippedBy };
   });
 }

@@ -92,11 +92,13 @@ export const populatedSearch: SearchRecords = {
   deals: heavySearch.deals.slice(1, 2),
 };
 
-export const recentQueries = ["Example", "Sampleton dentist", "Avery", "example-lab.test", "Pediatric"];
+// One-letter labels draw the narrowest chips a finger has to hit.
+export const recentQueries = ["Example", "Sampleton dentist", "Avery", "example-lab.test", "Q"];
 export const savedViews = [
   { name: "Example clients", query: "Example", kinds: ["clients"] },
   { name: "Sample leads in Testburg", query: "Testburg", kinds: ["leads"] },
   { name: "Vendors", query: "Example", kinds: ["vendors"] },
   { name: "Every Example deal", query: "Example", kinds: ["deals"] },
   { name: "Avery", query: "Avery", kinds: [] },
+  { name: "A", query: "A", kinds: [] },
 ];

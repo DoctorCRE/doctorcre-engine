@@ -58,8 +58,10 @@
 .search-row mark { padding: 0; border-radius: var(--radius-1); background: color-mix(in srgb, var(--accent) 38%, transparent); color: var(--fg); font: inherit; }
 .search-meta { min-width: 0; margin: 0; overflow: hidden; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; text-overflow: ellipsis; }
 .search-deal-links { display: flex; flex-wrap: wrap; grid-column: 1 / -1; gap: 0 var(--space-4); min-width: 0; }
-.search-deal-links li { min-width: 0; max-width: 100%; overflow: hidden; font-size: var(--font-size-1); white-space: nowrap; text-overflow: ellipsis; }
-.search-deal-links a { position: relative; z-index: 1; color: var(--fg-muted); text-underline-offset: 0.2em; }
+.search-deal-links li { display: flex; min-width: 0; max-width: 100%; font-size: var(--font-size-1); white-space: nowrap; }
+/* The link cuts its own long name, so its focus ring sits inside it and nothing around it clips the ring. */
+.search-deal-links a { position: relative; z-index: 1; min-width: 0; overflow: hidden; color: var(--fg-muted); text-overflow: ellipsis; text-underline-offset: 0.2em; }
+.search-deal-links a:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-width)); }
 @media (hover: hover) { .search-deal-links a:hover { color: var(--fg); } }
 
 /* Saved views: what is saved, then a name and Save; Reset clears them. */
@@ -101,7 +103,8 @@
   .search-views { padding-top: var(--space-3); border-top: var(--hairline-width) solid var(--hairline); }
 }
 @media (pointer: coarse) {
-  .search-deal-links a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
+  :is(.search-state, .search-deal-links) a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
+  :is(#searchChips, #recentSearches, #savedViewList) .chip { justify-content: center; min-width: var(--touch); }
 }
 
 /*
