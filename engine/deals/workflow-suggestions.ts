@@ -16,6 +16,15 @@ import {
 
 const JOB = "workflow_suggestions";
 
+type Suggestion = {
+	deal_id: string;
+	what: string;
+	todo_key: string;
+	evidence: string;
+	today: string;
+	days: number | null;
+};
+
 async function propose(db: Transaction<DB>) {
 	// A decision locks its proposal before the deal. Skip rows another decision already holds.
 	const { rows: pending } = await sql<{ id: string; deal_id: string }>`
@@ -35,7 +44,8 @@ async function propose(db: Transaction<DB>) {
 		db,
 	);
 	const deals = await workflowSuggestionDeals(db, ids).execute();
-	let proposed = 0;
+	const withdrawIds: string[] = [];
+	const suggestions: Suggestion[] = [];
 	let already_proposed = 0;
 	for (const deal of deals) {
 		const step = workflowSuggestionStep(deal);
@@ -46,33 +56,38 @@ async function propose(db: Transaction<DB>) {
 				continue;
 			}
 			if (!locked.has(pending.id)) continue;
-			await db
-				.updateTable("proposal")
-				.set({ status: "withdrawn" })
-				.where("id", "=", pending.id)
-				.execute();
+			withdrawIds.push(pending.id);
 		}
 		if (!step) continue;
-		const evidence = `From the checklist · ${step.label} is next in ${step.phaseLabel}`;
-		const {
-			rows: [proposal],
-		} = await sql<{
-			id: string;
-			ball_user_id: string | null;
-			created_at: string;
-		}>`
-			insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key, due_on)
-			values ('workflow_step', ${evidence}, ${JOB}, ${deal.id}::uuid, ${step.label},
-				${step.todo}, ${deal.today}::date + ${deal.lengths[step.todo] ?? null}::int)
-			on conflict (deal_id) where kind = 'workflow_step' and status = 'pending' do nothing
-			returning id, ball_user_id, created_at
-		`.execute(db);
-		if (proposal) {
-			await assignProposalRelease(db, proposal);
-			proposed += 1;
-		} else already_proposed += 1;
+		suggestions.push({
+			deal_id: deal.id,
+			what: step.label,
+			todo_key: step.todo,
+			evidence: `From the checklist · ${step.label} is next in ${step.phaseLabel}`,
+			today: deal.today,
+			days: deal.lengths[step.todo] ?? null,
+		});
 	}
-	return { proposed, already_proposed };
+	if (withdrawIds.length > 0) {
+		await sql`update proposal set status = 'withdrawn' where id = any(${withdrawIds}::uuid[])`.execute(
+			db,
+		);
+	}
+	if (suggestions.length === 0) return { proposed: 0, already_proposed };
+	const { rows } = await sql<Parameters<typeof assignProposalRelease>[1]>`
+		insert into proposal (kind, evidence, proposed_by_job, deal_id, what, todo_key, due_on)
+		select 'workflow_step', evidence, ${JOB}, deal_id, what, todo_key, today + days
+		from jsonb_to_recordset(${JSON.stringify(suggestions)}::jsonb)
+			as suggestion(deal_id uuid, what text, todo_key text, evidence text, today date, days int)
+		order by deal_id
+		on conflict (deal_id) where kind = 'workflow_step' and status = 'pending' do nothing
+		returning id, ball_user_id, created_at
+	`.execute(db);
+	for (const proposal of rows) await assignProposalRelease(db, proposal);
+	return {
+		proposed: rows.length,
+		already_proposed: already_proposed + suggestions.length - rows.length,
+	};
 }
 
 const draftText = z.string().refine(isStoredText);

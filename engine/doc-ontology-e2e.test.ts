@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import pg from "pg";
 import { z } from "zod";
+import { canReadOntologyBinding } from "./doc-ontology.ts";
+import { nextPartnerRead } from "./next-connection.ts";
 import { definitionIdentity } from "./ontology/connections.ts";
 import { readSchema } from "./test-copy.ts";
 import {
@@ -1002,5 +1005,44 @@ test("an existing shared prefix rechecks cited mail for exact review and canonic
 	await assertShortened();
 	await recipient(`/shares/${share_id}/continue`, 409, {
 		review_token: original.review_token,
+	});
+});
+
+test("a deal path checks all recorded activity in one target query", async (t) => {
+	const { ref: deal } = await sharedDeal("Example activity path");
+	const first = randomUUID();
+	const second = randomUUID();
+	const email = await replyEmail();
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into activity (id, kind, happened_at) values
+			('${first}', 'note', now()), ('${second}', 'note', now());
+		insert into activity_about (activity_id, deal_id) values
+			('${first}', '${deal.id}'), ('${second}', '${deal.id}'), ('${email}', '${deal.id}');
+		commit;`);
+
+	await nextPartnerRead(connectionString, "joe", async (tx) => {
+		const query = t.mock.method(pg.Client.prototype, "query");
+		const check = async (...ids: string[]) => {
+			query.mock.resetCalls();
+			const allowed = await canReadOntologyBinding(tx, {
+				kind: "path",
+				path: "deal_recent_activity",
+				start: deal.id,
+				targets: ids.map((id) => ({ id })),
+			});
+			return { allowed, queries: query.mock.callCount() };
+		};
+		assert.deepEqual(await check(), { allowed: true, queries: 1 });
+		assert.deepEqual(await check(first), { allowed: true, queries: 2 });
+		assert.deepEqual(await check(first, second), { allowed: true, queries: 2 });
+		assert.deepEqual(await check(first, randomUUID()), {
+			allowed: false,
+			queries: 2,
+		});
+		assert.deepEqual(await check(email, second), {
+			allowed: false,
+			queries: 2,
+		});
 	});
 });
