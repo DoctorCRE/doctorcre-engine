@@ -266,7 +266,11 @@ test("territory tiles combine with search and clear in place", async (t) => {
   const dellMobile = `${dell}&market=${mobile.id}`;
   await expectVendorScreen(page, screenFor(marketRoster, { view: dellMobile }));
   await page.getByRole("button", { name: "People worth meeting" }).click();
-  assert.equal(await page.locator(".app-layout-main").evaluate((main) => getComputedStyle(main).overflowY), "auto");
+  // The territory list's fixed frame lets go: People worth meeting scrolls inside its own frame.
+  assert.equal(
+    await page.locator("#vendor-meetings-results").evaluate((list) => getComputedStyle(list).overflowY),
+    "auto",
+  );
   await expectVendorScreen(page, screenFor(marketRoster, { view: dellMobile, meetings: true }));
 });
 
