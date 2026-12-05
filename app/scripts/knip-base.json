@@ -70,6 +70,7 @@
     "tests/regressions/search-spatial.e2e.ts",
     "tests/regressions/spatial-density.e2e.ts",
     "tests/regressions/spatial-journeys.e2e.ts",
+    "tests/regressions/spatial-leads.e2e.ts",
     "tests/regressions/spatial-navigation.e2e.ts",
     "tests/regressions/spatial-overflow.e2e.ts",
     "tests/regressions/spatial-parity.e2e.ts",
