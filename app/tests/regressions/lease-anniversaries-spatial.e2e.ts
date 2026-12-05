@@ -397,6 +397,53 @@ for (const fill of ["full", "sparse", "empty", "error"] as const)
     }
   });
 
+/** Where the focused link's ring sits against the sticky header's bottom edge, or null once focus leaves the rows. */
+function focusUnderHead(browser: Browser) {
+  return browser.evaluate((selector) => {
+    const node = document.activeElement;
+    const head = document.querySelector(`${selector} thead th`);
+    if (!(node instanceof HTMLAnchorElement) || !node.closest(`${selector} tbody`) || !head) return null;
+    const style = getComputedStyle(node);
+    const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth);
+    return {
+      link: node.textContent?.trim().slice(0, 24) ?? "",
+      ringTop: node.getBoundingClientRect().top - reach,
+      headBottom: head.getBoundingClientRect().bottom,
+    };
+  }, panel);
+}
+
+test("Closing anniversaries keeps every link clear of the header when tabbing backwards", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubFill(browser, "full");
+  for (const viewport of desktops) {
+    await browser.setViewport(viewport);
+    await open(app, browser);
+    if (viewport.height <= 800)
+      expect((await desktopShape(browser)).overflows, `${viewport.width}x${viewport.height}`).toBe(true);
+    await browser.evaluate((selector) => {
+      const links = document.querySelectorAll<HTMLAnchorElement>(`${selector} tbody a`);
+      links[links.length - 1]?.focus();
+      return links.length;
+    }, panel);
+    let visited = 0;
+    for (let press = 0; press < 60; press++) {
+      await browser.keyboard.press("Shift+Tab");
+      const spot = await focusUnderHead(browser);
+      if (!spot) break;
+      visited++;
+      expect(spot.ringTop, `${viewport.width}x${viewport.height}: ${JSON.stringify(spot)}`).toBeGreaterThanOrEqual(
+        spot.headBottom - 0.5,
+      );
+    }
+    expect(visited, `${viewport.width}x${viewport.height}`).toBe(39);
+  }
+});
+
 test("Closing anniversaries reads at AA contrast with a clear focus ring in all four themes", {
   tags: ["regression", "spatial"],
   requires: ["browser"],

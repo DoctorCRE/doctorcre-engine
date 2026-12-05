@@ -42,6 +42,8 @@
     flex: 1;
     min-height: 0;
     overflow-y: auto;
+    /* Focus scrolling stops below the sticky header row and its focus ring, so Shift+Tab never lands a link under it. */
+    scroll-padding-block-start: calc(var(--font-size-1) * var(--line-height-body) + var(--space-2) * 2 + var(--hairline-width) + var(--focus-width) + 2px);
     overscroll-behavior: contain;
     scrollbar-width: thin;
     scrollbar-color: var(--hairline-strong) transparent;
