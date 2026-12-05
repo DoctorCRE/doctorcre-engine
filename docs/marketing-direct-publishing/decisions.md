@@ -51,4 +51,4 @@ Confirmed by the owner before this drawing (2026-12-04 and 2026-12-05) and not r
 
 **D-18 The App gets one tab now.** Batch 2C redesigns Marketing; until then **Accounts** is a sixth tab, and Mine, owner and All partners views follow the existing partner view rules.
 
-**D-19 KV namespaces are created before dispatch.** The coordinator creates `doctorcre-social-tokens` and `doctorcre-social-tokens-staging` with `wrangler kv namespace create` and puts their IDs in the E3 dispatch. Namespace IDs are not secrets.
+**D-19 KV namespaces are created before dispatch.** Created before dispatch with `wrangler kv namespace create`: production `SOCIAL_TOKENS` id `d5b36e81489243c48e0490cb02fdd395`, staging `SOCIAL_TOKENS` id `59bc67e6983041808c1aae21f32e89fb`. Namespace IDs are not secrets.

@@ -97,7 +97,7 @@
       proof: { kind: test }
     - text: "DP-6: freshToken returns an unexpired token unchanged, refreshes an X token once under the advisory lock when two calls race and saves the rotated refresh token, throws NeedsSignIn for an expired LinkedIn token without a refresh token, and drops the token on invalid_grant."
       proof: { kind: test }
-    - text: "The socialSignIn router is mounted with one partnerApi.route line, wrangler.jsonc binds SOCIAL_TOKENS in both environments with the namespace IDs recorded on this slice's issue, and GET /api/engine/marketing/accounts answers through the signed-in partner door on the local Worker."
+    - text: "The socialSignIn router is mounted with one partnerApi.route line, wrangler.jsonc binds SOCIAL_TOKENS in both environments (production id d5b36e81489243c48e0490cb02fdd395, staging id 59bc67e6983041808c1aae21f32e89fb), and GET /api/engine/marketing/accounts answers through the signed-in partner door on the local Worker."
       proof: { kind: drive, not_drivable: null }
   non_goals:
     - "No publishing, preparing or platform post calls."
