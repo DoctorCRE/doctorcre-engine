@@ -425,20 +425,19 @@ async function canReadPath(
 			}
 		}
 	};
-	return (
-		await Promise.all(
-			targets.map(async ({ id, version }) => {
-				const query = lookup(id, version);
-				if (!query) return false;
-				const {
-					rows: [row],
-				} = await sql<{
-					allowed: boolean;
-				}>`select exists (${query}) as allowed`.execute(db);
-				return row?.allowed === true;
-			}),
-		)
-	).every(Boolean);
+	if (targets.length === 0) return true;
+	const checks = [];
+	for (const { id, version } of targets) {
+		const query = lookup(id, version);
+		if (!query) return false;
+		checks.push(sql`exists (${query})`);
+	}
+	const {
+		rows: [row],
+	} = await sql<{ allowed: boolean }>`
+		select (${sql.join(checks, sql` and `)}) as allowed
+	`.execute(db);
+	return row?.allowed === true;
 }
 
 export function canReadOntologyBinding(
