@@ -42,7 +42,7 @@ const fact = z.discriminatedUnion("kind", [
 
 function nextStepCandidate(value: unknown): Candidate {
 	const row = fact.parse(value);
-	const { deal, source, vacancy } = row;
+	const { deal, source } = row;
 	if (row.kind === "mail_action") {
 		const key = { id: hydrationUuid("next_step", source) };
 		return {
@@ -63,6 +63,7 @@ function nextStepCandidate(value: unknown): Candidate {
 					.executeTakeFirst();
 				return {
 					state: "unresolved",
+					issue: filed ? "needs_partner_save" : "unverified_source",
 					reason: filed
 						? "use the authenticated partner action save"
 						: "no accessible filed contribution",
@@ -121,6 +122,7 @@ export async function legacyStepCandidate(
 			) {
 				return {
 					state: "unresolved",
+					issue: "missing_identity",
 					reason: "missing or conflicting deal or partner identity",
 				};
 			}
@@ -155,6 +157,7 @@ export async function legacyStepCandidate(
 			) {
 				return {
 					state: "unresolved",
+					issue: "unverified_source",
 					reason:
 						"source does not prove an open ordinary action and its own day",
 				};

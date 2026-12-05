@@ -1,15 +1,13 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, writeFile } from "node:fs/promises";
+import { URL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { AwsClient } from "aws4fetch";
 import { Kysely, PostgresDialect, sql, type Transaction } from "kysely";
 import pg from "pg";
 import { z } from "zod";
-import {
-	countsAsOpenDeal,
-	selectNextDeals,
-} from "../engine/deals/next-board.ts";
+import { selectNextDeals } from "../engine/deals/next-board.ts";
 import { lockDeal } from "../engine/deals/next-change.ts";
 import type { DB } from "../engine/next-database.d.ts";
 import {
@@ -21,9 +19,16 @@ import { linkCandidate } from "./deal-data-hydration/links.ts";
 import { legacyStepCandidate } from "./deal-data-hydration/next-steps.ts";
 import { planCandidates } from "./deal-data-hydration/plans.ts";
 import {
+	bundleOutcome,
+	exceptionGroups,
+	pinDifferences,
+	portfolioSummary,
+	type RulePins,
+	type Scope,
+} from "./deal-data-hydration/portfolio.ts";
+import {
 	applyConstraint,
 	type Candidate,
-	type Cohort,
 	candidateIdentity,
 	committedAfter,
 	compareCandidate,
@@ -42,28 +47,51 @@ import {
 } from "./deal-data-hydration/workflow.ts";
 
 const factKind = z.object({ kind: sourceKey });
-const manifestSchema = z.strictObject({
-	sourceSnapshot: sourceKey,
-	destination: sourceKey,
-	businessDate: day,
-	deals: z.array(uuid),
-	facts: z.array(z.unknown()),
-});
+const sourceKind = z.string().regex(/^[a-z][a-z0-9_]{0,39}$/);
+const sha256 = z.hash("sha256");
+const referencedSource = z.object({ source: z.object({ kind: sourceKind }) });
+const manifestSchema = z
+	.strictObject({
+		sourceSnapshot: sourceKey,
+		destination: sourceKey,
+		businessDate: day,
+		cutoff: z.iso.datetime({ offset: true }),
+		rules: z.strictObject({
+			workflows: z.array(
+				z.strictObject({ workflow: uuid, version: z.int().positive() }),
+			),
+			link: sha256,
+			parse: sha256,
+		}),
+		sources: z.array(z.strictObject({ kind: sourceKind, digest: sha256 })),
+		unavailable: z.array(
+			z.strictObject({
+				deal: uuid,
+				source: sourceKind,
+				reason: z.enum(["unreadable", "out_of_retention", "unsupported"]),
+				locator: z.string().min(1),
+			}),
+		),
+		facts: z.array(z.unknown()),
+	})
+	.refine(({ sources, facts, unavailable }) => {
+		const kinds = new Set(sources.map(({ kind }) => kind));
+		return (
+			kinds.size === sources.length &&
+			unavailable.every(({ source }) => kinds.has(source)) &&
+			facts.every((fact) => {
+				const source = referencedSource.safeParse(fact);
+				return source.success && kinds.has(source.data.source.kind);
+			})
+		);
+	}, "Each fact and gap must name one listed source");
 type Manifest = z.infer<typeof manifestSchema>;
-type CohortEntry = {
-	cohort: Cohort;
-	client: string | null;
-	account: string | null;
-	phase: string | null;
-	stepId: string | null;
-	stepDay: string | null;
-};
-type Scope = Record<string, CohortEntry>;
 type Prepare = (tx: Transaction<DB>, facts: unknown[]) => Promise<Candidate[]>;
 export type Build = {
 	manifest: Manifest;
 	sourceDigest: string;
 	revision: string;
+	code: Pick<RulePins, "link" | "parse">;
 	prepare: Prepare;
 	preflight: (tx: Transaction<DB>) => Promise<void>;
 };
@@ -75,61 +103,62 @@ type ApplyResult = {
 	constraint?: string;
 };
 
-function cohortOf(scope: Scope, deal: string) {
-	return scope[deal]?.cohort ?? null;
-}
+const dealCohort = z.enum(["open", "closed_won", "lost"]);
 
 async function scopeOf(
 	tx: Transaction<DB>,
-	manifest: Manifest,
+	businessDate: string,
+	deal?: string,
 ): Promise<Scope> {
-	if (!manifest.deals.length) return {};
-	const board = selectNextDeals(tx, manifest.businessDate)
-		.where("d.id", "in", manifest.deals)
+	const board = selectNextDeals(tx, businessDate)
+		.clearSelect()
+		.select(["d.id", "c.party_id as client_id", "a.account_client_id"])
 		.as("board");
-	const rows = await tx
-		.selectFrom(board)
-		.leftJoinLateral(
-			(eb) =>
-				eb
-					.selectFrom("next_step as step")
-					.select([
-						"step.id as step_id",
-						sql<string | null>`step.due_on::text`.as("step_day"),
-					])
-					.whereRef("step.deal_id", "=", "board.id")
-					.where("step.status", "=", "open")
-					.where("step.item_title", "is", null)
-					.where("step.call_activity_id", "is", null)
-					.orderBy("step.created_at", "desc")
-					.orderBy("step.id", "desc")
-					.limit(1)
-					.as("ordinary"),
-			(join) => join.onTrue(),
-		)
+	const portfolio = tx
+		.selectFrom("deal_state as state")
+		.leftJoin(board, "board.id", "state.deal_id")
 		.select([
-			"board.id",
-			"client_id",
-			"account_client_id",
-			"phase",
-			"step_id",
-			"step_day",
+			"state.deal_id",
+			"state.phase",
+			"state.cohort",
+			"state.parked",
+			"board.client_id",
+			"board.account_client_id",
 		])
-		.where(countsAsOpenDeal)
-		.orderBy("board.id")
-		.execute();
-	const scope: Scope = {};
-	for (const row of rows) {
-		scope[row.id] = {
-			cohort: row.account_client_id ? "national" : "local",
-			client: row.client_id,
-			account: row.account_client_id,
-			phase: row.phase,
-			stepId: row.step_id,
-			stepDay: row.step_day,
-		};
-	}
-	return scope;
+		.orderBy("state.deal_id");
+	const rows = await (deal === undefined
+		? portfolio
+		: portfolio.where("state.deal_id", "=", deal)
+	).execute();
+	return Object.fromEntries(
+		rows.map((row) => [
+			uuid.parse(row.deal_id),
+			{
+				cohort: dealCohort.parse(row.cohort),
+				parked: row.parked ?? false,
+				phase: row.phase,
+				client: row.client_id,
+				account: row.account_client_id,
+			},
+		]),
+	);
+}
+
+async function rulesDiffer(tx: Transaction<DB>, build: Build) {
+	const { rows: workflows } = await sql<RulePins["workflows"][number]>`
+		select w.id as workflow, r.version from workflow w
+		cross join lateral current_knowledge_revision(w.id) r order by w.id
+	`.execute(tx);
+	return (
+		pinDifferences({
+			pinned: build.manifest.rules,
+			current: { ...build.code, workflows },
+		}).length > 0
+	);
+}
+
+async function requirePinnedRules(tx: Transaction<DB>, build: Build) {
+	if (await rulesDiffer(tx, build)) throw new Error("Pinned rules differ");
 }
 
 async function compare(
@@ -141,7 +170,7 @@ async function compare(
 	const picked = new Map(
 		[...byTarget].flatMap(([key, group]) => {
 			const candidate =
-				group.find((item) => cohortOf(scope, item.deal)) ?? group[0];
+				group.find((item) => Object.hasOwn(scope, item.deal)) ?? group[0];
 			return candidate ? [[key, candidate]] : [];
 		}),
 	);
@@ -165,11 +194,11 @@ async function compare(
 	const pending = new Set(byTarget.keys());
 	const collisions = new Set<string>();
 	const currentSlots = new Map<string, string>();
-	for (const [key, group] of byTarget) {
-		const candidate = picked.get(key);
-		if (!candidate || !cohortOf(scope, candidate.deal)) continue;
+	for (const candidate of candidates) {
+		if (!Object.hasOwn(scope, candidate.deal)) continue;
+		const key = targetIdentity(candidate);
 		if (
-			group.length > 1 ||
+			(byTarget.get(key)?.length ?? 0) > 1 ||
 			(bySource.get(candidateIdentity(candidate.table, candidate.source))
 				?.length ?? 0) > 1
 		) {
@@ -193,10 +222,10 @@ async function compare(
 			const dependencies = candidate.dependencies ?? [];
 			if (dependencies.some((parent) => pending.has(dependencyKey(parent))))
 				continue;
-			const decision = await compareCandidate(
+			let decision = await compareCandidate(
 				tx,
 				candidate,
-				cohortOf(scope, candidate.deal),
+				Object.hasOwn(scope, candidate.deal),
 				collisions.has(key),
 			);
 			if (decision.state === "insert") {
@@ -209,9 +238,12 @@ async function compare(
 						(!dependency && (await targetExists(tx, parent)))
 					)
 						continue;
-					decision.state = "unresolved";
-					decision.reason = `missing prerequisite ${targetIdentity(parent)}`;
-					decision.owner = "operator";
+					decision = {
+						...decision,
+						state: "unresolved",
+						issue: "missing_prerequisite",
+						reason: `missing prerequisite ${targetIdentity(parent)}`,
+					};
 					break;
 				}
 			}
@@ -226,32 +258,41 @@ async function compare(
 				const decision = await compareCandidate(
 					tx,
 					candidate,
-					cohortOf(scope, candidate.deal),
+					Object.hasOwn(scope, candidate.deal),
 					true,
 				);
-				decisions.set(key, {
-					...decision,
-					reason: "cyclic or blocked dependency",
-				});
+				decisions.set(
+					key,
+					decision.state === "unresolved"
+						? {
+								...decision,
+								issue: "missing_prerequisite",
+								reason: "cyclic or blocked dependency",
+							}
+						: decision,
+				);
 			}
 			break;
 		}
 	}
 	const atomic = Map.groupBy(
-		[...decisions.values()].filter((row) => row.atomic),
-		(row) => `${row.deal}/${row.atomic}`,
+		[...decisions].filter(([, row]) => row.atomic),
+		([, row]) => `${row.deal}/${row.atomic}`,
 	);
 	let changed = true;
 	while (changed) {
 		changed = false;
-		for (const row of decisions.values()) {
+		for (const [key, row] of decisions) {
 			if (row.state !== "insert") continue;
 			const blocked =
 				atomic
 					.get(`${row.deal}/${row.atomic}`)
-					?.find(
+					?.map(([sibling]) => decisions.get(sibling))
+					.find(
 						(sibling) =>
-							sibling.state !== "insert" && sibling.state !== "already_present",
+							sibling &&
+							sibling.state !== "insert" &&
+							sibling.state !== "already_present",
 					) ??
 				row.dependencies
 					?.map((parent) => decisions.get(dependencyKey(parent)))
@@ -262,14 +303,31 @@ async function compare(
 							parent.state !== "already_present",
 					);
 			if (blocked) {
-				row.state = "unresolved";
-				row.reason = `missing prerequisite ${targetIdentity(blocked)}`;
-				row.owner = "operator";
+				decisions.set(key, {
+					...row,
+					state: "unresolved",
+					issue: "missing_prerequisite",
+					reason: `missing prerequisite ${targetIdentity(blocked)}`,
+				});
 				changed = true;
 			}
 		}
 	}
-	return [...decisions.values()];
+	const results = [...decisions.values()];
+	for (const [key, group] of byTarget) {
+		for (const candidate of group) {
+			if (candidate === picked.get(key)) continue;
+			results.push(
+				await compareCandidate(
+					tx,
+					candidate,
+					Object.hasOwn(scope, candidate.deal),
+					true,
+				),
+			);
+		}
+	}
+	return results;
 }
 
 async function databaseIdentity(tx: Transaction<DB>) {
@@ -286,40 +344,27 @@ async function preview(tx: Transaction<DB>, build: Build) {
 	)
 		throw new Error("Destination identity mismatch");
 	await build.preflight(tx);
-	const scope = await scopeOf(tx, build.manifest);
-	const candidates = await build.prepare(tx, build.manifest.facts);
-	const decisions = await compare(tx, candidates, scope);
-	const groups: Record<string, number> = {};
-	for (const row of decisions) {
-		const group = [row.cohort ?? "outside", row.table, row.state].join("/");
-		groups[group] = (groups[group] ?? 0) + 1;
-	}
-	const coverage = (["local", "national"] satisfies Cohort[]).map((cohort) => {
-		const eligible = Object.values(scope).filter(
-			(entry) => entry.cohort === cohort,
-		);
-		const covered = eligible.filter(
-			(entry) => entry.stepId && entry.stepDay,
-		).length;
-		return {
-			cohort,
-			eligible: eligible.length,
-			covered,
-			missing: eligible.length - covered,
-		};
-	});
+	await requirePinnedRules(tx, build);
+	const scope = await scopeOf(tx, build.manifest.businessDate);
+	const prepared = await build.prepare(tx, build.manifest.facts);
+	const candidates = await compare(tx, prepared, scope);
+	const { cutoff, rules, unavailable } = build.manifest;
+	const portfolio = { scope, decisions: candidates, unavailable };
 	return {
 		sourceSnapshot: build.manifest.sourceSnapshot,
 		sourceDigest: build.sourceDigest,
 		revision: build.revision,
 		destination: build.manifest.destination,
 		businessDate: build.manifest.businessDate,
+		cutoff,
+		rules,
 		scope,
-		candidates: decisions,
-		groups,
-		coverage,
+		candidates,
+		unavailable,
+		exceptions: exceptionGroups(portfolio),
+		summary: portfolioSummary(portfolio),
 		rawFacts: build.manifest.facts.length,
-		rawCandidates: candidates.reduce(
+		rawCandidates: prepared.reduce(
 			(count, candidate) => count + 1 + (candidate.aliases?.length ?? 0),
 			0,
 		),
@@ -332,20 +377,6 @@ export function dryRun(db: Kysely<DB>, build: Build) {
 		.setAccessMode("read only")
 		.setIsolationLevel("repeatable read")
 		.execute((tx) => preview(tx, build));
-}
-
-function sameEligibility(
-	before: CohortEntry | undefined,
-	after: CohortEntry | undefined,
-) {
-	return (
-		before &&
-		after &&
-		before.cohort === after.cohort &&
-		before.client === after.client &&
-		before.account === after.account &&
-		before.phase === after.phase
-	);
 }
 
 async function lockShared(tx: Transaction<DB>, candidates: Candidate[]) {
@@ -401,6 +432,7 @@ export async function applyReviewed(
 					)
 						throw new Error("Destination identity mismatch");
 					await build.preflight(tx);
+					await requirePinnedRules(tx, build);
 				});
 			const outcomes: ApplyResult[] = [];
 			const deals = Map.groupBy(
@@ -424,11 +456,16 @@ export async function applyReviewed(
 								throw new StaleDeal();
 							await lockDeal(tx, deal);
 							await build.preflight(tx);
-							const scope = await scopeOf(tx, {
-								...build.manifest,
-								deals: [deal],
-							});
-							if (!sameEligibility(report.scope[deal], scope[deal]))
+							if (await rulesDiffer(tx, build)) throw new StaleDeal();
+							const scope = await scopeOf(
+								tx,
+								build.manifest.businessDate,
+								deal,
+							);
+							if (
+								!scope[deal] ||
+								!isDeepStrictEqual(report.scope[deal], scope[deal])
+							)
 								throw new StaleDeal();
 							const candidates = await build.prepare(tx, build.manifest.facts);
 							await lockShared(
@@ -449,59 +486,45 @@ export async function applyReviewed(
 									candidate,
 								]),
 							);
-							const plannedKeys = new Set(planned.map(targetIdentity));
-							const writes: Candidate[] = [];
-							const recovered: string[] = [];
+							const currentDeal = current.filter((row) => row.deal === deal);
+							const byDecision = new Map(
+								currentDeal.map((row) => [targetIdentity(row), row]),
+							);
+							const committed: string[] = [];
 							for (const review of planned) {
 								const key = targetIdentity(review);
 								const candidate = byTarget.get(key);
-								const next = current.find((row) => targetIdentity(row) === key);
 								if (
-									!candidate ||
-									!next ||
-									next.id !== review.id ||
-									(next.state !== "insert" &&
-										next.state !== "already_present") ||
-									!isDeepStrictEqual(next.after, review.after) ||
-									!isDeepStrictEqual(next.source, review.source) ||
-									!isDeepStrictEqual(next.dependencies, review.dependencies)
-								)
-									throw new StaleDeal();
-								if (
-									next.state === "already_present" &&
+									candidate &&
+									byDecision.get(key)?.state === "already_present" &&
 									(await committedAfter(tx, candidate, review))
 								)
-									recovered.push(key);
-								else if (!isDeepStrictEqual(next, review))
-									throw new StaleDeal();
+									committed.push(key);
 							}
-							if (recovered.length) {
-								if (recovered.length !== planned.length) throw new StaleDeal();
-								return { deal, status: "already_committed", keys: recovered };
-							}
-							for (const candidate of current) {
-								if (!plannedKeys.has(targetIdentity(candidate))) continue;
-								const write = byTarget.get(targetIdentity(candidate));
-								if (write) writes.push(write);
-							}
+							const bundle = bundleOutcome({
+								planned,
+								current: currentDeal,
+								committed,
+							});
+							if (bundle.status === "stale") throw new StaleDeal();
+							if (bundle.status === "already_committed")
+								return { deal, ...bundle };
 							await sql`select set_config('engine.user_id', '', true), set_config('engine.job', 'old_system', true)`.execute(
 								tx,
 							);
-							for (const write of writes) await insertCandidate(tx, write);
-							if (
-								!sameEligibility(
-									scope[deal],
-									(await scopeOf(tx, { ...build.manifest, deals: [deal] }))[
-										deal
-									],
-								)
-							)
-								throw new StaleDeal();
-							return {
+							for (const key of bundle.keys) {
+								const candidate = byTarget.get(key);
+								if (!candidate) throw new StaleDeal();
+								await insertCandidate(tx, candidate);
+							}
+							const after = await scopeOf(
+								tx,
+								build.manifest.businessDate,
 								deal,
-								status: "committed",
-								keys: writes.map(targetIdentity),
-							};
+							);
+							if (!isDeepStrictEqual(scope[deal], after[deal]))
+								throw new StaleDeal();
+							return { deal, status: "committed", keys: bundle.keys };
 						});
 					outcomes.push(outcome);
 				} catch (error) {
@@ -638,7 +661,6 @@ const authorizationSchema = z.strictObject({
 	quietWindow: sourceKey.optional(),
 });
 
-// Invoked with explicit paths in restricted storage. stdout carries evidence-free counts only.
 async function main() {
 	const [
 		mode,
@@ -679,6 +701,18 @@ async function main() {
 		revision: execFileSync("git", ["rev-parse", "HEAD"], {
 			encoding: "utf8",
 		}).trim(),
+		code: {
+			link: digest(
+				await readFile(
+					new URL("../engine/activity/link-ladder.ts", import.meta.url),
+				),
+			),
+			parse: digest(
+				await readFile(
+					new URL("../engine/deals/lease-candidate.ts", import.meta.url),
+				),
+			),
+		},
 		prepare: prepareHydration(objectReader()),
 		preflight,
 	};
@@ -687,6 +721,12 @@ async function main() {
 			pool: new pg.Pool({
 				connectionString: url,
 				options: "-c search_path=next,pg_temp -c timezone=UTC",
+				types: {
+					getTypeParser: (oid, format) =>
+						oid === pg.types.builtins.DATE && format !== "binary"
+							? (value: string) => value
+							: pg.types.getTypeParser(oid, format),
+				},
 			}),
 		}),
 	});
@@ -696,11 +736,7 @@ async function main() {
 			const text = JSON.stringify(report);
 			await writeFile(reviewedPath, text, { mode: 0o600, flag: "wx" });
 			process.stdout.write(
-				JSON.stringify({
-					groups: report.groups,
-					coverage: report.coverage,
-					digest: digest(text),
-				}) + "\n",
+				`${JSON.stringify({ summary: report.summary, digest: digest(text) })}\n`,
 			);
 		} else if (outputPath && authorizationPath) {
 			const text = await readFile(reviewedPath, "utf8");
@@ -714,7 +750,6 @@ async function main() {
 			) {
 				throw new Error("Approved report or release prerequisites differ");
 			}
-			// The private authorization pins the exact bytes written by preview.
 			const report: Report = JSON.parse(text);
 			const results = await applyReviewed(db, build, report);
 			await writeFile(outputPath, JSON.stringify(results), {
@@ -727,7 +762,7 @@ async function main() {
 					rows.length,
 				]),
 			);
-			process.stdout.write(JSON.stringify({ outcomes: counts }) + "\n");
+			process.stdout.write(`${JSON.stringify({ outcomes: counts })}\n`);
 			if (
 				results.some(
 					(row) =>
