@@ -707,7 +707,7 @@ config:
 flowchart LR
   a-social-accounts["Social accounts"]
   a-users-jobs["Users and jobs"]
-  a-social-accounts ---|4| a-users-jobs
+  a-social-accounts ---|5| a-users-jobs
   click a-social-accounts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-social-accounts.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```

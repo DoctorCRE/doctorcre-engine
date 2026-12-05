@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
 const id = (n: number) =>
@@ -14,6 +14,9 @@ const template = id(6);
 const photo = id(7);
 const png = id(8);
 const sourceItem = id(9);
+const x = id(10);
+const company = id(11);
+const nonPartner = id(12);
 
 before(async () => {
 	await setup();
@@ -22,12 +25,16 @@ before(async () => {
 		set engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${partner}', 'person', 'Example Partner One'),
-			('${otherPartner}', 'person', 'Example Partner Two');
-		insert into app_user (id, slug) values ('${partner}', 'partner_a'), ('${otherPartner}', 'partner_b');
+			('${otherPartner}', 'person', 'Example Partner Two'),
+			('${company}', 'company', 'Example Company'),
+			('${nonPartner}', 'person', 'Example User');
+		insert into app_user (id, slug) values ('${partner}', 'partner_a'), ('${otherPartner}', 'partner_b'),
+			('${nonPartner}', 'example_user');
 		insert into social_account (id, owner_party_id, platform, handle) values
 			('${linkedin}', '${partner}', 'linkedin', 'example-one'),
 			('${facebook}', '${partner}', 'facebook', 'example-two'),
-			('${instagram}', '${partner}', 'instagram', 'example-three');
+			('${instagram}', '${partner}', 'instagram', 'example-three'),
+			('${x}', '${partner}', 'x', 'example-four');
 		insert into document (id, name, r2_key, content_type) values
 			('${photo}', 'Example photo', 'example.jpg', 'image/jpeg'),
 			('${png}', 'Example PNG', 'example.png', 'image/png');
@@ -54,6 +61,195 @@ function transaction(run: () => Promise<void>) {
 		}
 	};
 }
+
+test("the direct publishing migration matches the fresh schema and rolls back a repeat", async () => {
+	const { db, setup, cleanup } = copyTest();
+	const catalog = async () =>
+		(
+			await db.query(`select
+			array(select c.relname || ':' || coalesce(c.relacl::text, '')
+				from pg_class c where c.relnamespace = 'next'::regnamespace and c.relkind = 'r'
+				order by c.relname) as tables,
+			array(select c.relname || ':' || a.attname || ':' || format_type(a.atttypid, a.atttypmod)
+				|| ':' || a.attnotnull || ':' || a.attgenerated::text || ':'
+				|| coalesce(pg_get_expr(d.adbin, d.adrelid), '') || ':' || coalesce(a.attacl::text, '')
+				from pg_class c join pg_attribute a on a.attrelid = c.oid
+				left join pg_attrdef d on d.adrelid = c.oid and d.adnum = a.attnum
+				where c.relnamespace = 'next'::regnamespace and c.relkind = 'r'
+				and a.attnum > 0 and not a.attisdropped order by c.relname, a.attnum) as columns,
+			array(select conrelid::regclass::text || ':' || conname || ':' || pg_get_constraintdef(oid)
+				from pg_constraint where connamespace = 'next'::regnamespace
+				order by conrelid::regclass::text, conname) as constraints,
+			array(select pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid
+				where c.relnamespace = 'next'::regnamespace and not t.tgisinternal
+				order by c.relname, t.tgname) as triggers,
+			array(select pg_get_functiondef(oid) from pg_proc where pronamespace = 'next'::regnamespace
+				and proname in ('post_blotato_before_engine_publishes_from', 'social_account_one_publisher', 'posts_at_day_7')
+				order by proname) as publishing_functions,
+			array(select platform || ':' || format from platform_format order by platform, format) as formats`)
+		).rows[0];
+	const migration = await readSchema("add-direct-publishing.sql");
+	try {
+		await setup();
+		const fresh = await catalog();
+		// Recreate the pre-migration shape without relying on Git history in CI.
+		await db.query(`
+			drop table brand_term;
+			drop trigger post_blotato_before_engine_publishes_from on post;
+			drop trigger social_account_one_publisher on social_account;
+			drop function post_blotato_before_engine_publishes_from(), social_account_one_publisher();
+			alter table social_account drop column x_owned_by_partner;
+			alter table post drop column x_reply_to;
+			alter table post_handoff drop constraint post_handoff_action_check,
+				add constraint post_handoff_action_check check (action in ('submit', 'cancel'));
+			delete from platform_format where (platform, format) = ('facebook', 'photo_set');
+			insert into platform_format values ('x', 'video');
+		`);
+		await db.query(migration);
+		assert.deepEqual(await catalog(), fresh);
+		await assert.rejects(db.query(migration), { code: "42701" });
+		await assert.rejects(db.query("select 1"), { code: "25P02" });
+		await db.query("rollback");
+		assert.deepEqual(await catalog(), fresh);
+	} finally {
+		await cleanup();
+	}
+});
+
+const beforeCutOver = "2027-02-01T11:59:59Z";
+const atCutOver = "2027-02-01T12:00:00Z";
+const afterCutOver = "2027-02-01T12:00:01Z";
+
+async function moveCutOver(time: string | null) {
+	await db.query("set local role none");
+	await db.query(
+		"update social_account set engine_publishes_from = $1 where id = $2",
+		[time, linkedin],
+	);
+	await db.query("set local role engine");
+}
+
+function publisherPost(time: string, publisher: "blotato" | null) {
+	return db.query(
+		`insert into post (id, social_account_id, platform, format, scheduled_at, external_publisher)
+		values ($1, $2, 'linkedin', 'text', $3, $4)`,
+		[id(20), linkedin, time, publisher],
+	);
+}
+
+for (const [time, cutOver, allowed] of [
+	[atCutOver, atCutOver, false],
+	[afterCutOver, atCutOver, false],
+	[beforeCutOver, atCutOver, true],
+	[atCutOver, null, true],
+] as const) {
+	test(
+		`Blotato post at ${time} ${allowed ? "saves" : "is refused"} with cut-over ${cutOver}`,
+		transaction(async () => {
+			await moveCutOver(cutOver);
+			if (allowed)
+				assert.equal((await publisherPost(time, "blotato")).rowCount, 1);
+			else
+				await assert.rejects(publisherPost(time, "blotato"), {
+					constraint: "post_blotato_before_engine_publishes_from",
+				});
+		}),
+	);
+}
+
+for (const update of [
+	"external_publisher = 'blotato'",
+	`scheduled_at = '${atCutOver}'`,
+]) {
+	test(
+		`updating ${update} cannot put Blotato at the cut-over`,
+		transaction(async () => {
+			await moveCutOver(atCutOver);
+			const changesPublisher = update.startsWith("external_publisher");
+			await publisherPost(
+				changesPublisher ? atCutOver : beforeCutOver,
+				changesPublisher ? null : "blotato",
+			);
+			await db.query("set local role none");
+			await assert.rejects(
+				db.query(`update post set ${update} where id = $1`, [id(20)]),
+				{
+					constraint: "post_blotato_before_engine_publishes_from",
+				},
+			);
+		}),
+	);
+}
+
+for (const publisher of ["blotato", null] as const) {
+	for (const status of [
+		"drafted",
+		"scheduled",
+		"publishing",
+		"published",
+		"failed",
+		"cancelled",
+	]) {
+		test(
+			`moving the cut-over across a ${status} ${publisher ?? "Engine"} post`,
+			transaction(async () => {
+				await moveCutOver(publisher ? afterCutOver : beforeCutOver);
+				await db.query(
+					`
+					insert into post (id, social_account_id, platform, format, scheduled_at, external_publisher, status, approval_reasons)
+					values ($1, $2, 'linkedin', 'text', $3, $4, $5, $6)
+				`,
+					[
+						id(20),
+						linkedin,
+						atCutOver,
+						publisher,
+						status === "drafted" ? "drafted" : "scheduled",
+						status === "drafted" ? ["new_template"] : [],
+					],
+				);
+				if (["publishing", "published", "failed"].includes(status))
+					await db.query(
+						"update post set status = 'publishing' where id = $1",
+						[id(20)],
+					);
+				if (status === "published")
+					await db.query(
+						"update post set status = 'published', platform_post_id = 'example-post', published_at = now() where id = $1",
+						[id(20)],
+					);
+				if (status === "failed" || status === "cancelled")
+					await db.query(
+						"update post set status = $2, reason = 'Example outcome' where id = $1",
+						[id(20), status],
+					);
+				const snapshot = await db.query(
+					"select status from post where id = $1",
+					[id(20)],
+				);
+				assert.deepEqual(snapshot.rows, [{ status }]);
+				const move = () => moveCutOver(publisher ? atCutOver : afterCutOver);
+				if (["drafted", "scheduled", "publishing"].includes(status)) {
+					await assert.rejects(move(), {
+						constraint: "social_account_one_publisher",
+					});
+				} else await move();
+			}),
+		);
+	}
+}
+
+test(
+	"a live Engine post allows an equal cut-over and prevents clearing it",
+	transaction(async () => {
+		await moveCutOver(beforeCutOver);
+		await publisherPost(atCutOver, null);
+		await moveCutOver(atCutOver);
+		await assert.rejects(moveCutOver(null), {
+			constraint: "social_account_one_publisher",
+		});
+	}),
+);
 
 type DraftOptions = {
 	account?: string;
@@ -89,6 +285,123 @@ async function addPost(n: number, options: DraftOptions = {}) {
 	await db.query(
 		"insert into post_text (post_id, version, body) values ($1, 1, 'Example advice')",
 		[id(n)],
+	);
+}
+
+for (const owner of [company, nonPartner]) {
+	test(
+		`X refuses a ${owner === company ? "company" : "non-partner"} owner`,
+		transaction(async () => {
+			await assert.rejects(
+				db.query(
+					"insert into social_account (platform, owner_party_id, handle) values ('x', $1, 'example-invalid')",
+					[owner],
+				),
+				{ constraint: "social_account_x_personal" },
+			);
+		}),
+	);
+}
+
+test(
+	"LinkedIn accepts a company owner and Facebook offers photo sets",
+	transaction(async () => {
+		assert.equal(
+			(
+				await db.query(
+					"insert into social_account (platform, owner_party_id, handle) values ('linkedin', $1, 'example-company')",
+					[company],
+				)
+			).rowCount,
+			1,
+		);
+		await addPost(20, {
+			account: facebook,
+			format: "photo_set",
+			reasons: ["new_template"],
+		});
+		await medium(20);
+		await check();
+	}),
+);
+
+test(
+	"X does not offer video posts",
+	transaction(async () => {
+		await assert.rejects(addPost(20, { account: x, format: "video" }), {
+			constraint: "post_platform_format_fkey",
+		});
+	}),
+);
+
+for (const [account, reply, constraint] of [
+	[x, "1870000000000000002", null],
+	[x, "abc", "post_x_reply_to_check"],
+	[linkedin, "1870000000000000002", "post_reply_only_on_x"],
+] as const) {
+	test(
+		`${account === x ? "X" : "LinkedIn"} ${constraint ? "refuses" : "saves"} reply ID ${reply}`,
+		transaction(async () => {
+			const save = db.query(
+				`
+				insert into post (social_account_id, platform, format, scheduled_at, external_publisher, x_reply_to)
+				select id, platform, 'text', now() + interval '2 hours', 'blotato', $2 from social_account where id = $1
+				returning x_reply_to`,
+				[account, reply],
+			);
+			if (constraint) await assert.rejects(save, { constraint });
+			else assert.deepEqual((await save).rows, [{ x_reply_to: reply }]);
+		}),
+	);
+}
+
+test(
+	"a handoff saves submit, cancel and prepare actions and refuses others",
+	transaction(async () => {
+		await addPost(20);
+		const save = (action: string) =>
+			db.query(
+				"insert into post_handoff (post_id, action, text_version, external_id) values ($1, $2, 1, $3)",
+				[id(20), action, '{"ids":["example-upload"]}'],
+			);
+		for (const action of ["submit", "cancel", "prepare"])
+			assert.equal((await save(action)).rowCount, 1);
+		await assert.rejects(save("send"), {
+			constraint: "post_handoff_action_check",
+		});
+	}),
+);
+
+for (const term of ["", " ", " Example", "Example\t", "a".repeat(81)]) {
+	test(
+		`the owner cannot save brand term ${JSON.stringify(term)}`,
+		transaction(async () => {
+			await db.query("set local role none");
+			await assert.rejects(
+				db.query("insert into brand_term values ($1)", [term]),
+				{ constraint: "brand_term_term_check" },
+			);
+		}),
+	);
+}
+
+for (const statement of [
+	"insert into brand_term values ('Example two')",
+	"update brand_term set term = 'Example two'",
+	"delete from brand_term",
+]) {
+	test(
+		`the engine reads brand terms and cannot ${statement.split(" ")[0]} them`,
+		transaction(async () => {
+			await db.query(
+				"set local role none; insert into brand_term values ('Example one')",
+			);
+			await db.query("set local role engine");
+			assert.deepEqual((await db.query("select term from brand_term")).rows, [
+				{ term: "Example one" },
+			]);
+			await assert.rejects(db.query(statement), { code: "42501" });
+		}),
 	);
 }
 

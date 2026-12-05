@@ -17,16 +17,16 @@
 
 ## Constraints
 
-| Name                                   | Type        | Definition                                                                 |
-| -------------------------------------- | ----------- | -------------------------------------------------------------------------- |
-| post_handoff_action_check              | CHECK       | CHECK ((action = ANY (ARRAY['submit'::text, 'cancel'::text])))             |
-| post_handoff_action_not_null           | n           | NOT NULL action                                                            |
-| post_handoff_external_id_check         | CHECK       | CHECK ((external_id ~ '\S'::text))                                         |
-| post_handoff_external_id_not_null      | n           | NOT NULL external_id                                                       |
-| post_handoff_pkey                      | PRIMARY KEY | PRIMARY KEY (post_id, action, text_version)                                |
-| post_handoff_post_id_not_null          | n           | NOT NULL post_id                                                           |
-| post_handoff_post_id_text_version_fkey | FOREIGN KEY | FOREIGN KEY (post_id, text_version) REFERENCES post_text(post_id, version) |
-| post_handoff_text_version_not_null     | n           | NOT NULL text_version                                                      |
+| Name                                   | Type        | Definition                                                                      |
+| -------------------------------------- | ----------- | ------------------------------------------------------------------------------- |
+| post_handoff_action_check              | CHECK       | CHECK ((action = ANY (ARRAY['submit'::text, 'cancel'::text, 'prepare'::text]))) |
+| post_handoff_action_not_null           | n           | NOT NULL action                                                                 |
+| post_handoff_external_id_check         | CHECK       | CHECK ((external_id ~ '\S'::text))                                              |
+| post_handoff_external_id_not_null      | n           | NOT NULL external_id                                                            |
+| post_handoff_pkey                      | PRIMARY KEY | PRIMARY KEY (post_id, action, text_version)                                     |
+| post_handoff_post_id_not_null          | n           | NOT NULL post_id                                                                |
+| post_handoff_post_id_text_version_fkey | FOREIGN KEY | FOREIGN KEY (post_id, text_version) REFERENCES post_text(post_id, version)      |
+| post_handoff_text_version_not_null     | n           | NOT NULL text_version                                                           |
 
 ## Indexes
 

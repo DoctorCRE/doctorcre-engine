@@ -1,0 +1,72 @@
+{
+	"now": "2027-01-07T14:00:00Z",
+	"partners": [
+		{
+			"id": "00000000-0000-4000-8000-000000000091",
+			"slug": "partner_a",
+			"name": "Example Partner A",
+			"is_self": true
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000092",
+			"slug": "partner_b",
+			"name": "Example Partner B",
+			"is_self": false
+		}
+	],
+	"accounts": [
+		{
+			"id": "00000000-0000-4000-8000-000000000101",
+			"platform": "linkedin",
+			"handle": "example-partner-a",
+			"owner_party_id": "00000000-0000-4000-8000-000000000091",
+			"platform_account_id": "example-member-a",
+			"engine_publishes_from": "2027-01-04T06:00:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000102",
+			"platform": "linkedin",
+			"handle": "example-partner-b",
+			"owner_party_id": "00000000-0000-4000-8000-000000000092",
+			"platform_account_id": "example-member-b",
+			"engine_publishes_from": null
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000103",
+			"platform": "instagram",
+			"handle": "example_partner_a",
+			"owner_party_id": "00000000-0000-4000-8000-000000000091",
+			"platform_account_id": "17840000000000001",
+			"engine_publishes_from": "2027-01-11T06:00:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000104",
+			"platform": "x",
+			"handle": "partner_a_x",
+			"owner_party_id": "00000000-0000-4000-8000-000000000091",
+			"platform_account_id": "1700000000000000001",
+			"engine_publishes_from": "2027-01-04T06:00:00Z"
+		}
+	],
+	"cutover_from": "2027-01-04T06:00:00Z",
+	"account_a_linkedin": "00000000-0000-4000-8000-000000000101",
+	"account_b_linkedin": "00000000-0000-4000-8000-000000000102",
+	"token_key": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+	"wrong_key": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0A=",
+	"sealed_token": "v1.oKGio6Slpqeoqaqr.wvNNFJLDM2AafIBR0-lJ6jyy1HA2SkymRji2mCE9h0FeuvymzeiSUVUXrenKU2NGetUVt7-2irojge3doxQrSt4nxZbLWCSurv8tkWz4wbG483pnWpcxFayBtWWCvyXIdrtxAiCVepOGu35EREvM9MziaCPg5ebh9Nt4hrBlHveI6CCNVLaDrCQNhy5gR5z5hAevSL63PwhMLLdtUwY-JgHrwfk06UZ1LIwfMUYM_isG8mvwMS_8FGTsLk0Uld8IcnWcwoG9xZII1FaKupcTf0EAe29llKQAs2DMHgqmoE-G6iOLZbf-GdEfJ4vEu-Rc5yWwvQndyET7w9J00xAg-TiiSRbw9TELwV3Z4pnFuJagmRy6JQ",
+	"tampered_token": "v1.oKGio6Slpqeoqaqr.wvNNFJLCM2AafIBR0-lJ6jyy1HA2SkymRji2mCE9h0FeuvymzeiSUVUXrenKU2NGetUVt7-2irojge3doxQrSt4nxZbLWCSurv8tkWz4wbG483pnWpcxFayBtWWCvyXIdrtxAiCVepOGu35EREvM9MziaCPg5ebh9Nt4hrBlHveI6CCNVLaDrCQNhy5gR5z5hAevSL63PwhMLLdtUwY-JgHrwfk06UZ1LIwfMUYM_isG8mvwMS_8FGTsLk0Uld8IcnWcwoG9xZII1FaKupcTf0EAe29llKQAs2DMHgqmoE-G6iOLZbf-GdEfJ4vEu-Rc5yWwvQndyET7w9J00xAg-TiiSRbw9TELwV3Z4pnFuJagmRy6JQ",
+	"pkce_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+	"sign_in_state": "ZXhhbXBsZS1zdGF0ZS1mb3ItcGFydG5lci1hLTAwMDE",
+	"sign_in_record": {
+		"social_account_id": "00000000-0000-4000-8000-000000000104",
+		"user_id": "00000000-0000-4000-8000-000000000091",
+		"provider": "x",
+		"code_verifier": "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk",
+		"expires_at": "2027-01-07T14:10:00Z"
+	},
+	"brand": {
+		"company_terms": ["Example Brokerage", "examplebrokerage.test"],
+		"x_handles": ["partner_a_x"]
+	},
+	"post_time": "2027-01-07T15:00:00Z"
+}
