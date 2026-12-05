@@ -1,3 +1,4 @@
+import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
 import {
 	admitDocPhonePush,
@@ -25,7 +26,12 @@ export async function runPhonePushAlarm(
 	const writer = env.DATABASE_WRITER?.connectionString;
 	if (!writer) return;
 	const now = fixedTime ?? new Date();
-	const config = await phonePushConfig(env).catch(() => null);
+	const config = await phonePushConfig(env).catch((error) => {
+		console.warn("Phone push configuration failed", {
+			kind: failureKind(error),
+		});
+		return null;
+	});
 	const target = {
 		origin: config?.origin ?? "",
 		keyVersion: config?.keyVersion ?? "",

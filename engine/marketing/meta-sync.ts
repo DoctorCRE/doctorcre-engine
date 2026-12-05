@@ -127,6 +127,7 @@ async function readGraph(post: MetaPost, token: string, request: typeof fetch) {
 	const response = await request(url, {
 		headers: { Authorization: `Bearer ${token}` },
 		redirect: "error",
+		signal: AbortSignal.timeout(10_000),
 	}).catch(() => {
 		throw new Error("graph_unreachable");
 	});

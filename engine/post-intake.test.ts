@@ -78,18 +78,32 @@ after(async () => {
 	await dropTestDatabase(name);
 });
 
-const stored = new Map<string, string>();
+const stored = new Map<
+	string,
+	{
+		size: number;
+		httpMetadata: { contentType: string };
+		customMetadata?: Record<string, string>;
+	}
+>();
 const env = () => ({
 	NEXT_DATABASE: { connectionString: target.href },
 	POST_MEDIA: {
 		async put(
 			key: string,
 			file: ReadableStream<Uint8Array>,
-			options: { httpMetadata: { contentType: string } },
+			options: {
+				httpMetadata: { contentType: string };
+				customMetadata?: Record<string, string>;
+			},
 		) {
-			await new Response(file).arrayBuffer();
-			stored.set(key, options.httpMetadata.contentType);
+			const bytes = await new Response(file).arrayBuffer();
+			if (stored.has(key)) return null;
+			stored.set(key, { size: bytes.byteLength, ...options });
 			return {};
+		},
+		async head(key: string) {
+			return stored.get(key) ?? null;
 		},
 		async delete(key: string) {
 			stored.delete(key);
@@ -106,13 +120,17 @@ const upload = (
 	length = file.length,
 	query = "?name=x",
 	bindings: object = env(),
+	key?: string,
 ) =>
 	intake.request(
 		`/media${query}`,
 		{
 			method: "POST",
 			body: file,
-			headers: { "content-length": String(length) },
+			headers: {
+				"content-length": String(length),
+				...(key === undefined ? {} : { "idempotency-key": key }),
+			},
 		},
 		bindings,
 	);
@@ -196,7 +214,7 @@ test("a file is stored under a new document id and recorded with its type", asyn
 		content_type: string;
 	};
 	assert.equal(content_type, "image/jpeg");
-	assert.equal(stored.get(document_id), "image/jpeg");
+	assert.equal(stored.get(document_id)?.httpMetadata.contentType, "image/jpeg");
 	const rows = await documents();
 	assert.deepEqual(
 		rows.filter((row) => row.id === document_id),
@@ -211,6 +229,72 @@ test("a file is stored under a new document id and recorded with its type", asyn
 	);
 });
 
+test("media replay returns one document, including concurrent delivery", async () => {
+	const name = "?name=Replay.jpg";
+	const key = id(600);
+	const files = stored.size;
+	const uploadOnce = () => upload(jpeg, jpeg.length, name, env(), key);
+	const replies = await Promise.all([uploadOnce(), uploadOnce()]);
+	const expected = { document_id: key, content_type: "image/jpeg" };
+	for (const reply of [...replies, await uploadOnce()]) {
+		assert.equal(reply.status, 201);
+		assert.deepEqual(await reply.json(), expected);
+	}
+	assert.equal(stored.size, files + 1);
+	assert.equal((await documents()).filter((row) => row.id === key).length, 1);
+	assert.equal(
+		(await upload(jpeg, jpeg.length, "?name=Different.jpg", env(), key)).status,
+		409,
+	);
+});
+
+test("a media replay finishes recording an already stored file after a database failure", async (t) => {
+	t.mock.method(console, "error", () => {});
+	const key = id(601);
+	const name = "?name=Recover.jpg";
+	const readOnly = new URL(target.href);
+	readOnly.searchParams.set(
+		"options",
+		`${readOnly.searchParams.get("options")} -c default_transaction_read_only=on`,
+	);
+	const failed = await upload(
+		jpeg,
+		jpeg.length,
+		name,
+		{
+			...env(),
+			NEXT_DATABASE: { connectionString: readOnly.href },
+		},
+		key,
+	);
+	assert.equal(failed.status, 500);
+	assert.equal(stored.get(key)?.httpMetadata.contentType, "image/jpeg");
+	const replay = await upload(jpeg, jpeg.length, name, env(), key);
+	assert.equal(replay.status, 201);
+	assert.deepEqual(await replay.json(), {
+		document_id: key,
+		content_type: "image/jpeg",
+	});
+	assert.equal((await documents()).filter((row) => row.id === key).length, 1);
+});
+
+test("media rejects repeated names and malformed replay keys", async () => {
+	assert.equal((await upload(jpeg, jpeg.length, "?name=x&name=y")).status, 400);
+	assert.equal(
+		(await upload(jpeg, jpeg.length, "?name=x", env(), "not-a-key")).status,
+		400,
+	);
+});
+
+test("intake returns a 400 for malformed JSON", async () => {
+	const response = await intake.request(
+		"/posts",
+		{ method: "POST", body: "[" },
+		env(),
+	);
+	assert.deepEqual(await refusal(response), [400, "invalid_post"]);
+});
+
 test("a post goes in with its text and picture, and reads back alone and in its week", async () => {
 	const upload1 = await upload(jpeg);
 	assert.equal(upload1.status, 201);
@@ -219,7 +303,7 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 		content_type: string;
 	};
 	assert.equal(content_type, "image/jpeg");
-	assert.equal(stored.get(document_id), "image/jpeg");
+	assert.equal(stored.get(document_id)?.httpMetadata.contentType, "image/jpeg");
 	const expected = {
 		id: id(10),
 		social_account_id: LINKEDIN,
@@ -411,6 +495,35 @@ test("a file whose row cannot be written is removed again", async () => {
 	assert.equal(stored.size, files);
 });
 
+test("intake reports a cleanup failure without logging storage details", async (t) => {
+	const warnings = t.mock.method(console, "warn", () => {});
+	t.mock.method(console, "error", () => {});
+	const readOnly = new URL(target.href);
+	readOnly.searchParams.set(
+		"options",
+		`${readOnly.searchParams.get("options")} -c default_transaction_read_only=on`,
+	);
+	const bucket = env().POST_MEDIA;
+	let orphan: string | undefined;
+	const answer = await upload(jpeg, jpeg.length, "?name=Example.jpg", {
+		NEXT_DATABASE: { connectionString: readOnly.href },
+		POST_MEDIA: {
+			...bucket,
+			async delete(key: string) {
+				orphan = key;
+				throw new Error("storage details");
+			},
+		},
+	});
+	assert.equal(answer.status, 500);
+	assert.ok(orphan);
+	assert.deepEqual(warnings.mock.calls.at(-1)?.arguments, [
+		"Post media cleanup failed",
+		{ document_id: orphan, failure: "Error" },
+	]);
+	await bucket.delete(orphan);
+});
+
 test("intake answers only through its own Access application", async () => {
 	const ask = (bindings: object) =>
 		app.request(
@@ -509,7 +622,11 @@ test("Friday intake publishes committed media and post changes once and skips a 
 	});
 	const save = (body: typeof post) =>
 		send("/posts", { method: "POST", body: JSON.stringify(body) });
-	assert.equal((await save(post)).status, 201);
+	const deliveries = await Promise.all([save(post), save(post)]);
+	assert.deepEqual(
+		deliveries.map((delivery) => delivery.status).sort(),
+		[201, 409],
+	);
 	assert.equal(batches.length, 2);
 	const [, postBatch] = batches;
 	assert.ok(postBatch);
@@ -531,6 +648,10 @@ test("Friday intake publishes committed media and post changes once and skips a 
 		"unknown_document",
 	]);
 	assert.equal((await send(`/posts/${rejected.id}`)).status, 404);
+	assert.deepEqual(
+		await refusal(await save({ ...post, social_account_id: id(99) })),
+		[409, "post_exists"],
+	);
 	assert.equal(batches.length, 2);
 });
 

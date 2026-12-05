@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import type { UpdateChanges } from "../shared/updates.ts";
-import { answerNextRead, Refusal } from "./answer.ts";
+import { answerNextRead, checkFields, Refusal } from "./answer.ts";
 import { dealStepUrl } from "./home-steps.ts";
 import type { DB } from "./next-database.d.ts";
 import type { DatabaseEnv } from "./reader.ts";
@@ -340,11 +340,22 @@ async function readChanges(
 }
 
 export const changes = new Hono<DatabaseEnv>().get("/updates/changes", (c) => {
-	const scope = c.req.query("scope");
+	const params = new URL(c.req.url).searchParams;
 	return answerNextRead(c, "read-changes", async (db, viewer) => {
+		const invalid = checkFields(params, ["scope", "before"]);
+		if (invalid) return invalid;
+		const [scope, ...extraScopes] = params.getAll("scope");
+		const [before, ...extraCursors] = params.getAll("before");
+		if (extraScopes.length || extraCursors.length)
+			return new Refusal(400, "invalid_field_value", {
+				fields: [
+					...(extraScopes.length ? ["scope"] : []),
+					...(extraCursors.length ? ["before"] : []),
+				],
+			});
 		if (scope !== undefined && scope !== "partner")
 			return new Refusal(400, "invalid_field_value", { fields: ["scope"] });
-		const cursor = parseCursor(c.req.query("before"), scope === "partner");
+		const cursor = parseCursor(before, scope === "partner");
 		return cursor instanceof Refusal
 			? cursor
 			: readChanges(db, cursor, scope === "partner" ? viewer : undefined);

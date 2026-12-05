@@ -1,9 +1,11 @@
+import { createHash } from "node:crypto";
 import { type Context, Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { jsonArrayFrom, jsonObjectFrom } from "kysely/helpers/postgres";
 import pg from "pg";
 import { z } from "zod";
 import { isInstant } from "./calendar-date.ts";
+import { failureKind } from "./failure.ts";
 import { brandFirewall, readBrandTerms } from "./marketing/brand-firewall.ts";
 import { publisherFor } from "./marketing/cut-over.ts";
 import { scanPostIdentifiers } from "./marketing/identifier-scan.ts";
@@ -11,8 +13,10 @@ import { mintPostLinks, postLinks } from "./marketing/links.ts";
 import { platformRefusals } from "./marketing/platforms/rules.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
+import { saveNextChange } from "./next-save.ts";
 import { storeMedia } from "./post-media.ts";
 import { asText, DATABASE_UNAVAILABLE } from "./reader.ts";
+import { SaveRefusal } from "./save.ts";
 import { isUuid } from "./uuid.ts";
 
 export type IntakeEnv = {
@@ -28,6 +32,11 @@ const uuid = z
 	.refine(isUuid)
 	.transform((id) => id.toLowerCase());
 const nonblank = z.string().refine((value) => /\S/.test(value));
+const mediaName = z
+	.string()
+	.trim()
+	.min(1)
+	.refine((name) => !name.includes("\0"));
 const scope = z.union([
 	z.strictObject({ practice_type: nonblank }),
 	z.strictObject({ practice_stage: nonblank }),
@@ -275,24 +284,30 @@ async function inTransaction<T>(
 			},
 		);
 	} catch (error) {
-		const refusal =
-			error instanceof Refused
-				? error.message
-				: error instanceof pg.DatabaseError && REFUSALS[error.constraint ?? ""];
-		if (!refusal) throw error;
-		if (refusal === "rotation_conflict") {
-			const rules =
-				error instanceof pg.DatabaseError &&
-				error.constraint === "post_rotation" &&
-				error.detail
-					? z.array(z.int()).parse(JSON.parse(error.detail))
-					: [];
-			return c.json({ error: refusal, rules }, 422);
-		}
-		const status =
-			refusal === "post_exists" ? 409 : refusal === "invalid_post" ? 400 : 422;
-		return c.json({ error: refusal }, status);
+		return intakeRefusal(c, error);
 	}
+}
+
+function intakeRefusal(c: Context<IntakeEnv>, error: unknown) {
+	if (error instanceof SaveRefusal && error.refusal.error === "key_reuse")
+		return c.json({ error: "key_reuse" }, 409);
+	const refusal =
+		error instanceof Refused
+			? error.message
+			: error instanceof pg.DatabaseError && REFUSALS[error.constraint ?? ""];
+	if (!refusal) throw error;
+	if (refusal === "rotation_conflict") {
+		const rules =
+			error instanceof pg.DatabaseError &&
+			error.constraint === "post_rotation" &&
+			error.detail
+				? z.array(z.int()).parse(JSON.parse(error.detail))
+				: [];
+		return c.json({ error: refusal, rules }, 422);
+	}
+	const status =
+		refusal === "post_exists" ? 409 : refusal === "invalid_post" ? 400 : 422;
+	return c.json({ error: refusal }, status);
 }
 
 export const intake = new Hono<IntakeEnv>();
@@ -302,52 +317,104 @@ intake.post("/media", async (c) => {
 	const body = c.req.raw.body;
 	if (!body || !Number.isSafeInteger(length) || length <= 0)
 		return c.json({ error: "length_required" }, 411);
-	const name = c.req.query("name")?.trim();
-	if (!name) return c.json({ error: "name_required" }, 400);
+	const names = new URL(c.req.url).searchParams.getAll("name");
+	const nameInput = mediaName.safeParse(names[0]);
+	if (names.length !== 1 || !nameInput.success)
+		return c.json({ error: "name_required" }, 400);
+	const name = nameInput.data;
+	const replay = uuid
+		.optional()
+		.safeParse(c.req.raw.headers.get("idempotency-key") ?? undefined);
+	if (!replay.success) return c.json({ error: "invalid_idempotency_key" }, 400);
 	if (!intakeDatabase(c)) return c.json(DATABASE_UNAVAILABLE, 503);
-	const id = crypto.randomUUID();
+
+	const id = replay.data ?? crypto.randomUUID();
+	const bucket = c.env.POST_MEDIA;
+	const nameHash =
+		replay.data && createHash("sha256").update(name).digest("hex");
 	const stored = await storeMedia(
 		{
 			put: (key, file, options) =>
-				c.env.POST_MEDIA.put(
-					key,
-					file.pipeThrough(new FixedLengthStream(length)),
-					options,
-				),
-			delete: (key) => c.env.POST_MEDIA.delete(key),
+				bucket.put(key, file.pipeThrough(new FixedLengthStream(length)), {
+					...options,
+					...(nameHash && { customMetadata: { intake_name_hash: nameHash } }),
+				}),
+			delete: (key) => bucket.delete(key),
 		},
 		id,
 		body,
 		length,
 	);
-	if ("refused" in stored) return c.json({ error: stored.refused }, 422);
-	// Stored before its row, so a document never names a missing file.
+	let contentType: string;
+	if ("refused" in stored) {
+		if (stored.refused !== "already_stored" || !nameHash)
+			return c.json({ error: stored.refused }, 422);
+		const original = await bucket.head(id);
+		const type = original?.httpMetadata?.contentType;
+		if (
+			!type ||
+			original.size !== length ||
+			original.customMetadata?.intake_name_hash !== nameHash
+		)
+			return c.json({ error: "media_key_conflict" }, 409);
+		contentType = type;
+	} else {
+		contentType = stored.type;
+	}
+
+	// A keyed upload can finish its database save after losing the first response.
 	try {
 		return await inTransaction(c, "save", async (db) => {
-			await db
+			const created = await db
 				.insertInto("document")
 				.values({
 					id,
 					name,
-					r2_key: stored.key,
-					content_type: stored.type,
+					r2_key: id,
+					content_type: contentType,
 					changed_at: sql<string>`now()`,
 				})
-				.execute();
-			return c.json({ document_id: id, content_type: stored.type }, 201);
+				.onConflict((conflict) => conflict.column("id").doNothing())
+				.returning("id")
+				.executeTakeFirst();
+			if (!created) {
+				const existing = await db
+					.selectFrom("document")
+					.select("id")
+					.where("id", "=", id)
+					.where("name", "=", name)
+					.where("r2_key", "=", id)
+					.where("r2_bucket", "=", "post_media")
+					.where("content_type", "=", contentType)
+					.executeTakeFirst();
+				if (!existing) return c.json({ error: "media_key_conflict" }, 409);
+			}
+			return c.json({ document_id: id, content_type: contentType }, 201);
 		});
 	} catch (error) {
-		// Best effort: a file no row names is never read, only kept.
-		await c.env.POST_MEDIA.delete(stored.key).catch(() => {});
+		if (!replay.data) {
+			await bucket.delete(id).catch((cleanupError: unknown) => {
+				console.warn("Post media cleanup failed", {
+					document_id: id,
+					failure: failureKind(cleanupError),
+				});
+			});
+		}
 		throw error;
 	}
 });
 
 intake.post("/posts", async (c) => {
-	const parsed = postInput.safeParse(await c.req.json().catch(() => undefined));
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const parsed = postInput.safeParse(body);
 	if (!parsed.success) return c.json({ error: "invalid_post" }, 400);
 	const post = parsed.data;
 	return inTransaction(c, "save", async (db) => {
+		const samePost = db
+			.selectFrom("post")
+			.select("id")
+			.where("id", "=", post.id);
+		if (await samePost.executeTakeFirst()) throw new Refused("post_exists");
 		const matches = await scanPostIdentifiers(db, [
 			post.text,
 			post.idea?.angle ?? "",
@@ -357,7 +424,6 @@ intake.post("/posts", async (c) => {
 		]);
 		if (matches.length)
 			return c.json({ error: "identifier_found", matches }, 422);
-
 		const account = await db
 			.selectFrom("social_account")
 			.select("platform")
@@ -389,77 +455,95 @@ intake.post("/posts", async (c) => {
 		if (refusals.length)
 			return c.json({ error: "platform_rules", refusals }, 422);
 
-		if (post.idea) await saveIdea(db, post.idea);
-		await db
-			.insertInto("post")
-			.values({
-				id: post.id,
-				social_account_id: post.social_account_id,
-				platform,
-				format: post.format,
-				scheduled_at,
-				changed_at: sql<string>`now()`,
-				status: post.approval_reasons.length ? "drafted" : "scheduled",
-				idea_id: post.idea?.id ?? null,
-				design_template_id: post.design_template_id ?? null,
-				approval_reasons: post.approval_reasons,
-				rotation_override_note: post.rotation_override_note ?? null,
-				external_publisher:
-					publisherFor(account) === "blotato" ? "blotato" : null,
-				x_reply_to: post.x_reply_to ?? null,
-			})
-			.execute();
-		await db
-			.insertInto("post_text")
-			.values({
-				post_id: post.id,
-				version: 1,
-				body: await mintPostLinks(
-					db,
-					post.id,
-					post.text,
-					new URL(c.req.url).host,
-					post.links,
-				),
-				changed_at: sql<string>`now()`,
-			})
-			.execute();
-		if (post.quality_checks.length) {
-			await db
-				.insertInto("post_quality_check")
-				.values(
-					post.quality_checks.map(({ findings, ...receipt }) => ({
-						...receipt,
+		const result = await saveNextChange(
+			db,
+			{
+				stamp: { job: "intake" },
+				verb: "intake-post",
+				args: { idempotency_key: post.id },
+			},
+			async (tx) => {
+				if (post.idea) await saveIdea(tx, post.idea);
+				await tx
+					.insertInto("post")
+					.values({
+						id: post.id,
+						social_account_id: post.social_account_id,
+						platform,
+						format: post.format,
+						scheduled_at,
+						changed_at: sql<string>`now()`,
+						status: post.approval_reasons.length ? "drafted" : "scheduled",
+						idea_id: post.idea?.id ?? null,
+						design_template_id: post.design_template_id ?? null,
+						approval_reasons: post.approval_reasons,
+						rotation_override_note: post.rotation_override_note ?? null,
+						external_publisher:
+							publisherFor(account) === "blotato" ? "blotato" : null,
+						x_reply_to: post.x_reply_to ?? null,
+					})
+					.execute();
+				await tx
+					.insertInto("post_text")
+					.values({
 						post_id: post.id,
-						text_version: 1,
-						findings: sql`${JSON.stringify(findings === undefined ? [] : findings)}::jsonb`,
-					})),
-				)
-				.execute();
-		}
-		const requested = sql<{ document_id: string; position: string }>`
-			unnest(${post.media}::uuid[]) with ordinality
-		`.as<"requested">(sql`requested(document_id, position)`);
-		const media = await db
-			.insertInto("post_media")
-			.columns(["post_id", "format", "position", "document_id", "content_type"])
-			.expression((eb) =>
-				eb
-					.selectFrom(requested)
-					.innerJoin("document", "document.id", "requested.document_id")
-					.select([
-						eb.val(post.id).as("post_id"),
-						eb.val(post.format).as("format"),
-						"requested.position",
-						"document.id as document_id",
-						"document.content_type",
+						version: 1,
+						body: await mintPostLinks(
+							tx,
+							post.id,
+							post.text,
+							new URL(c.req.url).host,
+							post.links,
+						),
+						changed_at: sql<string>`now()`,
+					})
+					.execute();
+				if (post.quality_checks.length) {
+					await tx
+						.insertInto("post_quality_check")
+						.values(
+							post.quality_checks.map(({ findings, ...receipt }) => ({
+								...receipt,
+								post_id: post.id,
+								text_version: 1,
+								findings: sql`${JSON.stringify(findings === undefined ? [] : findings)}::jsonb`,
+							})),
+						)
+						.execute();
+				}
+				const requested = sql<{ document_id: string; position: string }>`
+					unnest(${post.media}::uuid[]) with ordinality
+				`.as<"requested">(sql`requested(document_id, position)`);
+				const media = await tx
+					.insertInto("post_media")
+					.columns([
+						"post_id",
+						"format",
+						"position",
+						"document_id",
+						"content_type",
 					])
-					.where("document.content_type", "is not", null),
-			)
-			.executeTakeFirstOrThrow();
-		// Only a file intake stored has a type.
-		if (media.numInsertedOrUpdatedRows !== BigInt(post.media.length))
-			throw new Refused("unknown_document");
+					.expression((eb) =>
+						eb
+							.selectFrom(requested)
+							.innerJoin("document", "document.id", "requested.document_id")
+							.select([
+								eb.val(post.id).as("post_id"),
+								eb.val(post.format).as("format"),
+								"requested.position",
+								"document.id as document_id",
+								"document.content_type",
+							])
+							.where("document.content_type", "is not", null),
+					)
+					.executeTakeFirstOrThrow();
+				// Only a file intake stored has a type.
+				if (media.numInsertedOrUpdatedRows !== BigInt(post.media.length))
+					throw new Refused("unknown_document");
+				return { post_id: post.id };
+			},
+		);
+		if (result.replayed === true) throw new Refused("post_exists");
 		const saved = await selectPosts(db)
 			.where("post.id", "=", post.id)
 			.executeTakeFirstOrThrow();
