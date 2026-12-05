@@ -10,6 +10,13 @@ const reasonLabels: Record<string, string> = {
   quality_warning: "quality warning",
   ai_detector_warning: "AI writing check",
 };
+const failureLabels: Record<string, string> = {
+  needs_sign_in: "the account needed a new sign-in",
+  delivery_unconfirmed: "we could not confirm it went out. Check the platform before posting again.",
+  brand_firewall: "it crossed the brand firewall",
+  media_not_ready: "the video was still processing",
+  media_refused: "the platform refused the media",
+};
 const checkLabels: Record<string, string> = {
   compliance_firewall: "Firewall",
   writing_lint: "Writing",
@@ -47,8 +54,16 @@ export function statusBadge(post: QueuePost, now: number): Badge {
       return { tone: "quiet", label: "Publishing" };
     case "published":
       return { tone: "quiet", label: "Published" };
-    case "failed":
-      return { tone: "danger", label: post.reason ? `Failed: ${words(post.reason).toLowerCase()}` : "Failed" };
+    case "failed": {
+      if (!post.reason) return { tone: "danger", label: "Failed" };
+      const platform = /^(linkedin|facebook|instagram|x)_refused_[0-9]{3}$/.exec(post.reason)?.[1];
+      const reason = platform
+        ? `${platformLabels[platform]} refused it`
+        : Object.hasOwn(failureLabels, post.reason)
+          ? failureLabels[post.reason]
+          : words(post.reason).toLowerCase();
+      return { tone: "danger", label: `Failed: ${reason}` };
+    }
     case "cancelled": {
       const reason =
         post.reason === "approval_missing"

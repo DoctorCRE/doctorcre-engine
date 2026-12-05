@@ -1661,3 +1661,55 @@ test("generated lessons hide Edit and Retire in both Needs your review and Your 
   await activeLessonRow.waitFor();
   assert.equal(await activeLessonRow.getByRole("button").count(), 0);
 });
+
+test("a refused disconnect leaves the social account connected", async (t) => {
+  const accountsPath = "/api/engine/marketing/accounts";
+  const disconnectPath = `${accountsPath}/${id(90)}/disconnect`;
+  const page = await openMarketing(t, viewports[0], controlRoomEngine(), "", [`403 ${disconnectPath}`]);
+  await page.route(`**${accountsPath}`, (route) =>
+    route.fulfill({
+      json: {
+        accounts: [
+          {
+            id: id(90),
+            platform: "linkedin",
+            handle: "example-dental-co",
+            owner: { ...ownerA, kind: "person" },
+            publisher: { direct_from: null },
+            connection: {
+              state: "connected",
+              signed_in_by: { slug: ownerA.slug, name: ownerA.name },
+              signed_in_at: "2026-12-01T16:00:00Z",
+              expires_at: null,
+              scopes: ["w_member_social"],
+            },
+            can_connect: true,
+          },
+        ],
+      },
+    }),
+  );
+  let disconnects = 0;
+  await page.route(`**${disconnectPath}`, (route) => {
+    assert.equal(route.request().method(), "POST");
+    disconnects++;
+    return route.fulfill({ status: 403, json: { error: "not_your_account" } });
+  });
+
+  await page.getByRole("tab", { name: "Accounts" }).click();
+  const panel = page.getByRole("tabpanel", { name: "Accounts" });
+  const disconnectButton = panel.getByRole("button", { name: "Disconnect", exact: true });
+  await disconnectButton.click();
+  await panel.getByRole("button", { name: "Keep connected" }).click();
+  assert.equal(disconnects, 0);
+
+  await disconnectButton.click();
+  await panel.getByText("Direct posts stop until you connect this account again.").waitFor();
+  await disconnectButton.click();
+  const alert = panel.getByRole("alert");
+  await alert.waitFor();
+  assert.equal(await alert.textContent(), "Could not disconnect the account. Try again.");
+  await panel.getByText("Connected", { exact: true }).waitFor();
+  assert.equal(await page.getByText("Account disconnected.", { exact: true }).count(), 0);
+  assert.equal(disconnects, 1);
+});

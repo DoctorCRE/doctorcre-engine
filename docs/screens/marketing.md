@@ -39,3 +39,9 @@ Last week's day-7 coverage and best format follow the selected partner view, as 
 **Needs your review** lists drafts and proposals above the active rules. In **Mine**, approve or decline a revision in one click, edit a draft or proposed rule, or approve all waiting revisions together. Generated lessons support approval and decline. Approved revisions take effect that day.
 
 In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, or a private voice guide. Edit and retire active rules in their own sections. If someone saves a newer version while you edit, the form keeps your text. **All partners** and individual owner views show shared guidance and shared waiting revisions. Each partner can see their private voice guide and private drafts only in **Mine**.
+
+## Accounts
+
+**Mine** shows your social accounts and the shared company social accounts. Each card shows the connection, the last sign-in while connected, and when the Engine takes over from Blotato. Dates use Central time. Use **Connect** or **Sign in again** where the card offers it. Before you confirm **Disconnect**, the card tells you that direct posts stop until you reconnect. **All partners** and individual owner views can read the cards.
+
+When a direct post fails, open the post in Queue to see the reason. If delivery could not be confirmed, check the platform before posting again.

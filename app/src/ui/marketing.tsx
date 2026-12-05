@@ -5,6 +5,8 @@ import { z } from "zod";
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { businessDay } from "../../js/business-date.js";
 import { createCurrentRead, fetchRead } from "../../js/live-client.js";
+import { Accounts } from "./marketing-accounts.tsx";
+import { signInNotice, socialAccountsSchema } from "./marketing-accounts-model.ts";
 import { Brain } from "./marketing-brain.tsx";
 import { resolveQueueView } from "./marketing-calendar-model.ts";
 import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
@@ -326,6 +328,7 @@ const tabs = [
   { id: "templates", label: "Templates" },
   { id: "scorecard", label: "Scorecard" },
   { id: "brain", label: "Brain & voice" },
+  { id: "accounts", label: "Accounts" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
 const resolveTab = (value: string | null): Tab => tabs.find((tab) => tab.id === value)?.id ?? "queue";
@@ -396,6 +399,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const today = businessDay();
   const [search, setSearch] = useState(() => location.search);
   const params = new URLSearchParams(search);
+  const [notice, setNotice] = useState(() => signInNotice(new URLSearchParams(location.search).get("sign_in")));
   const setParams = useCallback((changes: Params) => {
     const url = new URL(location.href);
     for (const [key, value] of Object.entries(changes))
@@ -421,6 +425,10 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const [templates, reloadTemplates] = useRead(
     opened.has("templates") ? "/api/engine/marketing/templates" : null,
     templatesSchema,
+  );
+  const [accounts, reloadAccounts] = useRead(
+    opened.has("accounts") ? "/api/engine/marketing/accounts" : null,
+    socialAccountsSchema,
   );
   const syncs: Read<Sync[]> = syncRead.state === "ready" ? { state: "ready", data: syncRead.data.syncs } : syncRead;
 
@@ -464,6 +472,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   useEffect(() => {
     const canonical: Params = {
       tab: optional(tab, "queue"),
+      sign_in: null,
       view: queueView.canonical,
       format: optional(templateFormat(params.get("format")), "all"),
       approval: optional(templateApproval(params.get("approval")), "all"),
@@ -515,6 +524,11 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
     <>
       {tabsHost ? createPortal(tabList, tabsHost) : tabList}
       {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
+      {notice && (
+        <p className="marketing-notice" role="status">
+          {notice}
+        </p>
+      )}
       <div id="marketing-panel" role="tabpanel" aria-labelledby={`marketing-tab-${tab}`} className="marketing-panel">
         <div className="marketing-toolbar">
           <PartnerSwitcher
@@ -522,7 +536,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             view={view}
             choose={(selection) => setParams({ partner: selection })}
           />
-          {weekControl}
+          {tab !== "accounts" && weekControl}
         </div>
         {tab === "queue" && view.kind === "mine" && selectedQueue.state === "ready" && partners && (
           <StatusStrip
@@ -608,6 +622,17 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           />
         )}
         {tab === "brain" && <Brain brain={brain} brief={brief} mine={mine} api={api} />}
+        {tab === "accounts" && (
+          <Accounts
+            key={view.canonical}
+            read={!mine && view.kind === "mine" ? { state: "loading" } : accounts}
+            view={view}
+            onDisconnected={async () => {
+              setNotice("Account disconnected.");
+              await reloadAccounts();
+            }}
+          />
+        )}
       </div>
     </>
   );
