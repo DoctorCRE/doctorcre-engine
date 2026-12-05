@@ -8,13 +8,13 @@ The page stays fixed while the conversation and chat list scroll independently; 
 
 Keep the question, answer and composer available as the partner reads the conversation. Conversation selection stays in the surrounding workspace. Long answers and artifacts scroll in their own context. Keep record context visible without filling the answer with system steps.
 
-Ask Doc is one flush surface, like Home and a deal's tabs: the chats, the conversation and any lead jobs sit side by side on hairline seams under one heading line, and the page never scrolls. Each pane scrolls itself and a solid line marks what is hidden past its edge. A wide table slides sideways rather than breaking words.
+Ask Doc is one flush surface, like Home and a deal's tabs: the chats, the conversation and any lead jobs sit side by side on hairline seams under one heading line, and the page never scrolls. Each pane scrolls itself and a solid line marks what is hidden past its edge. A wide table, written in an answer or drawn as a visual, slides sideways rather than breaking words.
 
 ## On a phone
 
 Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
-Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed. On a turned phone the composer's tools share the text's line.
+Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line.
 
 ## A new chat
 
