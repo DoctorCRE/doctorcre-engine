@@ -71,6 +71,7 @@
     "tests/regressions/spatial-overflow.e2e.ts",
     "tests/regressions/spatial-parity.e2e.ts",
     "tests/regressions/spatial-surfaces.e2e.ts",
+    "tests/regressions/updates-spatial.e2e.ts",
     "tests/regressions/visual-baselines.e2e.ts",
     "tests/staging/auth.setup.ts",
     "tests/staging/engine.global-setup.ts",
