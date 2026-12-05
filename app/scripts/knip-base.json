@@ -73,6 +73,7 @@
     "tests/regressions/calendar-spatial.e2e.ts",
     "tests/regressions/charts-spatial.e2e.ts",
     "tests/regressions/deal-documents-spatial.e2e.ts",
+    "tests/regressions/deal-tours-spatial.e2e.ts",
     "tests/regressions/invoices-spatial.e2e.ts",
     "tests/regressions/knowledge-spatial.e2e.ts",
     "tests/regressions/lease-anniversaries-spatial.e2e.ts",

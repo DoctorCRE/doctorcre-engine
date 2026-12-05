@@ -1883,8 +1883,8 @@ for (const { width, height, touch } of [
         true,
       );
     } else {
-      assert.ok(properties.x + properties.width <= date.x, "the website cards are left of the tour");
-      assert.ok(properties.y < date.y + date.height, "the website cards and tour share the same row");
+      assert.ok(stop.x + stop.width <= properties.x, "the website cards are in the pane right of the tour");
+      assert.ok(properties.y < stop.y + stop.height, "the website cards and tour stops share the same row");
     }
   });
 }
