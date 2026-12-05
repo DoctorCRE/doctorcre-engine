@@ -1,4 +1,5 @@
 import type { Browser } from "@e2e-dev/web";
+import { chromium } from "@playwright/test";
 import type { Screen } from "e2e";
 import { expect, type JsonValue } from "e2e";
 import {
@@ -11,7 +12,7 @@ import {
   tourDetail,
 } from "../fixtures/deal-tours-spatial.ts";
 import { populatedDealId, populatedDealRoom } from "../fixtures/spatial-records.ts";
-import { isPhone, settled, spatialTest, stubJson } from "./spatial.ts";
+import { isPhone, seed, settled, spatialTest, stubJson } from "./spatial.ts";
 
 // The owner's rule for a deal's tabs (2026-12-04): on a computer the page never scrolls, however full the deal and
 // whatever is open. Tours is one flush surface whose panes scroll themselves; a phone reads it top to bottom.
@@ -319,6 +320,83 @@ test("B3 Deal Tours reads top to bottom on a phone and a small touch screen", {
       expect(phone.small, report).toEqual([]);
       expect(phone.unreachable, report).toEqual([]);
     }
+  }
+});
+
+test("B3 Deal Tours immediately taps a matching property on touch screens", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  const baseUrl = app.baseUrl;
+  if (!baseUrl) throw Error("The spatial suite needs the fixture app's address");
+  const { cookie } = await seed(app, browser, "realistic");
+  const match = { id: "00000000-0000-4000-8000-000000009970", name: "Example Place", address: "300 Example Way" };
+  const touchBrowser = await chromium.launch();
+  try {
+    for (const viewport of [
+      { width: 320, height: 568 },
+      { width: 390, height: 700 },
+      { width: 390, height: 844 },
+      { width: 420, height: 800 },
+      { width: 740, height: 390 },
+      { width: 844, height: 390 },
+    ]) {
+      const context = await touchBrowser.newContext({ viewport, hasTouch: true, isMobile: true });
+      try {
+        await context.addCookies([cookie]);
+        await context.addInitScript(() => {
+          const mark = () => document.documentElement?.setAttribute("data-deal-tours-from-engine", "");
+          mark();
+          new MutationObserver(mark).observe(document, { childList: true });
+        });
+        await context.route("**/*", async (route) => {
+          const url = new URL(route.request().url());
+          if (url.origin !== new URL(baseUrl).origin) return route.abort();
+          if (url.pathname === "/mcp") {
+            const call = route.request().postDataJSON();
+            if (call.params?.name === "get-deal-room")
+              return route.fulfill({
+                json: {
+                  jsonrpc: "2.0",
+                  id: call.id,
+                  result: { content: [{ type: "text", text: JSON.stringify(populatedDealRoom) }] },
+                },
+              });
+          }
+          if (url.pathname === `/api/engine/deals/${populatedDealId}/tours`)
+            return route.fulfill({ json: populatedTours });
+          if (url.pathname === `/api/engine/deals/${populatedDealId}/client-website`)
+            return route.fulfill({ json: clientWebsite });
+          if (url.pathname === "/api/engine/properties/search") return route.fulfill({ json: { properties: [match] } });
+          return route.continue();
+        });
+        const page = await context.newPage();
+        await page.goto(new URL(toursPath, baseUrl).href);
+        await page.getByRole("button", { name: "Plan tour", exact: true }).click();
+        await page.getByLabel("Property name or address").fill("Example");
+        await page.getByRole("button", { name: "Search properties", exact: true }).click();
+        const result = page.locator(`${tours} [data-results] button`);
+        await result.waitFor({ state: "visible" });
+        const point = await result.evaluate((node) => {
+          const box = node.getBoundingClientRect();
+          const x = box.left + box.width / 2;
+          const y = box.top + box.height / 2;
+          const hit = document.elementFromPoint(x, y);
+          return { x, y, reachable: !!hit && (node === hit || node.contains(hit)), hit: hit?.outerHTML.slice(0, 150) };
+        });
+        expect(point.reachable, `${viewport.width}x${viewport.height}: ${JSON.stringify(point)}`).toBe(true);
+        await page.touchscreen.tap(point.x, point.y);
+        await page.locator(`${tours} .tour-stops li`).waitFor({ state: "visible" });
+        expect(await page.locator(`${tours} .tour-stops li`).count()).toBe(1);
+        expect(await page.locator(`${tours} .tour-stops li`).first().textContent()).toContain(match.address);
+      } finally {
+        await context.close();
+      }
+    }
+  } finally {
+    await touchBrowser.close();
   }
 });
 

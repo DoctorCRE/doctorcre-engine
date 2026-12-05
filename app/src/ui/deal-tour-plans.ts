@@ -174,7 +174,7 @@ function searchProperties(
       const { properties } = await findProperties(read, term);
       for (const property of properties)
         results.append(propertyChoice(property, () => pick(property, { property_id: property.id })));
-      results.scrollIntoView({ block: "nearest" });
+      results.firstElementChild?.scrollIntoView({ block: "center" });
       noMatch.hidden = properties.length > 0;
       if (!noMatch.hidden) {
         status.textContent = "No properties match your search.";
