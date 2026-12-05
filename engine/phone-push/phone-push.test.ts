@@ -16,6 +16,11 @@ import {
 } from "./outbox.ts";
 import { phonePushRoutes } from "./routes.ts";
 import { evaluateDealWatches, setDealWatch } from "./watches.ts";
+import {
+	isSubscriptionKey,
+	phonePushConfig,
+	sendPhonePush,
+} from "./web-push.ts";
 
 const {
 	db,
@@ -438,7 +443,20 @@ test("partner routes require an Engine session and its write proof", async () =>
 		(await post("register", { ...input, session_id: principal.id })).status,
 		400,
 	);
-	assert.equal((await post("register", input)).status, 200);
+	const registrations = await Promise.all([
+		post("register", input),
+		post("register", {
+			...input,
+			idempotency_key: input.idempotency_key.toUpperCase(),
+		}),
+	]);
+	for (const response of registrations) {
+		assert.equal(response.status, 200);
+		assert.partialDeepStrictEqual(await response.json(), {
+			generation: 1,
+			state: "active",
+		});
+	}
 	const result = await request("devices", { headers });
 	assert.equal(result.status, 200);
 	const listed: unknown = await result.json();
@@ -446,23 +464,36 @@ test("partner routes require an Engine session and its write proof", async () =>
 		subscriptions: [{ state: "active" }],
 	});
 	assert.doesNotMatch(JSON.stringify(listed), /"endpoint"|"p256dh"|"auth":/);
-	assert.equal(
-		(
-			await post("revoke", {
-				installation_id: input.installation_id,
-				idempotency_key: randomUUID(),
-				base_generation: 1,
-			})
-		).status,
-		200,
-	);
+	const revoke = {
+		installation_id: input.installation_id,
+		idempotency_key: randomUUID(),
+		base_generation: 1,
+	};
+	const revoked = await post("revoke", revoke);
+	assert.equal(revoked.status, 200);
+	const replayed = await post("revoke", {
+		...revoke,
+		idempotency_key: revoke.idempotency_key.toUpperCase(),
+	});
+	assert.equal(replayed.status, 200);
+	assert.partialDeepStrictEqual(await replayed.json(), {
+		generation: 2,
+		state: "revoked",
+		replayed: true,
+	});
 	await db.query("delete from doctorcre_auth.session where id = $1", [
 		session.id,
 	]);
 	assert.equal((await request("devices", { headers })).status, 401);
 });
 
-test("a committed Doc event wakes the native alarm and a dropped provider response stays terminal", async () => {
+test("a committed Doc event wakes the native alarm and a provider timeout stays terminal", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	const deadline = new AbortController();
+	t.mock.method(AbortSignal, "timeout", (ms: number) => {
+		assert.ok(ms > 0 && ms <= 10_000);
+		return deadline.signal;
+	});
 	await register();
 	const turn = await workingDocTurn(
 		db,
@@ -479,10 +510,14 @@ test("a committed Doc event wakes the native alarm and a dropped provider respon
 			armEarlier: async (due) => {
 				armed.push(due);
 			},
-			http: async (request) => {
-				assert.ok(request instanceof Request);
+			http: async (input, init) => {
+				const request = new Request(input, init);
 				requests.push(request);
-				throw Error("response dropped");
+				deadline.abort(
+					new DOMException("fixture private timeout details", "TimeoutError"),
+				);
+				request.signal.throwIfAborted();
+				return new Response(null, { status: 201 });
 			},
 		});
 	await commitWithPhonePushWake(
@@ -501,6 +536,12 @@ test("a committed Doc event wakes the native alarm and a dropped provider respon
 	await Promise.all(pending);
 	assert.equal(requests.length, 1);
 	assert.equal(requests[0]?.redirect, "manual");
+	assert.equal(requests[0]?.signal.reason?.name, "TimeoutError");
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/fixture private timeout details/,
+	);
 	assert.equal(requests[0]?.headers.get("content-encoding"), "aes128gcm");
 	assert.match(requests[0]?.headers.get("authorization") ?? "", /^vapid t=/);
 	assert.ok(armed.includes(at.getTime() + 60_000));
@@ -513,4 +554,71 @@ test("a committed Doc event wakes the native alarm and a dropped provider respon
 	assert.deepEqual(rows, [
 		{ state: "unknown", attempts: 1, next_due_at: null },
 	]);
+});
+
+test("invalid push configuration is reported without exposing credentials", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	await runPhonePushAlarm(
+		{ ...bindings, PHONE_PUSH_VAPID_PRIVATE_KEY: "synthetic-private-key" },
+		{
+			now: at,
+			armEarlier: async () =>
+				assert.fail("Unconfigured push should not arm delivery"),
+		},
+	);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/synthetic-private-key/,
+	);
+});
+
+test("invalid subscription keys are diagnosed without logging the key", (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	const invalid = "B".padEnd(87, "A");
+	assert.equal(isSubscriptionKey(invalid), false);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		new RegExp(invalid),
+	);
+});
+
+test("push keeps an accepted status when response cleanup fails", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	const config = await phonePushConfig(bindings);
+	assert.ok(config);
+	const http: typeof fetch = async () =>
+		new Response(
+			new ReadableStream({
+				cancel() {
+					throw new Error("synthetic private response body");
+				},
+			}),
+			{ status: 201 },
+		);
+	assert.deepEqual(
+		await sendPhonePush(
+			config,
+			{
+				id: randomUUID(),
+				device_id: randomUUID(),
+				user_id: randomUUID(),
+				generation: 1,
+				attempts: 1,
+				endpoint: "https://web.push.apple.com/example",
+				p256dh: devicePublic,
+				auth: "A".repeat(22),
+				target_ref: null,
+			},
+			at,
+			http,
+		),
+		{ kind: "accepted" },
+	);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/synthetic private/,
+	);
 });

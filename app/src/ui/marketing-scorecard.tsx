@@ -28,10 +28,14 @@ export function Scorecard({
   reload: () => void;
 }) {
   if (brief.state === "loading" || brain.state === "loading" || queue.state === "loading")
-    return <p role="status">Reading the scorecard…</p>;
+    return (
+      <p className="marketing-state" role="status">
+        Reading the scorecard…
+      </p>
+    );
   if (brief.state === "failed" || brain.state === "failed" || queue.state === "failed")
     return (
-      <p role="status">
+      <p className="marketing-state" role="status">
         The scorecard is unavailable.{" "}
         <button className="btn" type="button" onClick={reload}>
           Try again
@@ -63,7 +67,7 @@ export function Scorecard({
 
   return (
     <div className="marketing-scorecard">
-      <section aria-label="Last week">
+      <section className="marketing-pane marketing-score-week" aria-label="Last week">
         <h2>Last week</h2>
         <dl className="marketing-facts">
           <dt>Day-7 coverage</dt>
@@ -74,7 +78,7 @@ export function Scorecard({
           <dd>{bestFormat ? words(bestFormat) : "Not enough day-7 numbers"}</dd>
         </dl>
       </section>
-      <section aria-label="Top and bottom posts">
+      <section className="marketing-pane marketing-score-posts" aria-label="Top and bottom posts">
         <h2>Top and bottom posts</h2>
         {accounts.length === 0 ? (
           <p className="marketing-muted">No posts with complete day-7 numbers.</p>
@@ -102,7 +106,7 @@ export function Scorecard({
           </ul>
         )}
       </section>
-      <section aria-label="Team totals">
+      <section className="marketing-pane marketing-score-totals" aria-label="Team totals">
         <h2>Team totals</h2>
         <dl className="marketing-facts">
           <dt>Attributed leads</dt>
@@ -116,7 +120,7 @@ export function Scorecard({
           </dd>
         </dl>
       </section>
-      <section aria-label="Averages">
+      <section className="marketing-pane marketing-score-averages" aria-label="Averages">
         <h2>Team averages for ideas and templates</h2>
         <ul className="marketing-rows">
           {ideas.map((idea) => (
@@ -138,7 +142,7 @@ export function Scorecard({
         </ul>
         {ideas.length + templates.length === 0 && <p className="marketing-muted">No averages yet.</p>}
       </section>
-      <section aria-label="Cold audiences">
+      <section className="marketing-pane marketing-score-cold" aria-label="Cold audiences">
         <h2>Cold audiences</h2>
         <p>{cold.length ? cold.join(", ") : "Every audience had a post in the last four weeks."}</p>
       </section>

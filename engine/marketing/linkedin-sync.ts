@@ -19,11 +19,16 @@ const runDate = new Intl.DateTimeFormat("en-CA", {
 	month: "2-digit",
 	day: "2-digit",
 });
-const instant = z.string().refine(isInstant);
+const isRunDate = (value: unknown): value is string =>
+	isCalendarDate(value) && !value.startsWith("0000-");
+const instant = z
+	.string()
+	.refine((value) => isInstant(value) && !value.startsWith("0000-"));
 const reason = z.string().regex(/\S/);
+const ownerQuery = z.tuple([z.string().regex(/\S/)]).optional();
 const submission = z.strictObject({
 	owner: z.string().optional(),
-	run_on: z.string().refine(isCalendarDate),
+	run_on: z.string().refine(isRunDate),
 	started_at: instant,
 	finished_at: instant,
 	outcome: z.enum(["ok", "partial", "failed", "needs_sign_in"]),
@@ -153,7 +158,8 @@ async function saveRun(db: Transaction<DB>, run: z.infer<typeof submission>) {
 		)
 		.returningAll()
 		.executeTakeFirst();
-	if (!saved || !readings.length) return saved;
+	if (!saved) return;
+	if (!readings.length) return saved;
 
 	const required = await db
 		.selectFrom("platform_metric")
@@ -198,16 +204,17 @@ async function saveRun(db: Transaction<DB>, run: z.infer<typeof submission>) {
 export const linkedinSync = new Hono<LinkedInEnv>();
 linkedinSync.get("/linkedin-due", async (c) => {
 	const runOn = c.req.query("on");
-	if (!isCalendarDate(runOn)) return c.json({ error: "invalid_run" }, 400);
+	if (!isRunDate(runOn)) return c.json({ error: "invalid_run" }, 400);
+	const owner = ownerQuery.safeParse(c.req.queries("owner"));
+	if (!owner.success) return c.json({ error: "unknown_owner" }, 400);
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return c.json(DATABASE_UNAVAILABLE, 503);
-	const owner = c.req.query("owner");
 	const posts = await nextTransaction(
 		writer.connectionString,
 		"job",
 		async (db) => {
 			await sql`set local engine.job = 'intake'`.execute(db);
-			const ownerId = await partnerOwner(db, owner);
+			const ownerId = await partnerOwner(db, owner.data?.[0]);
 			return ownerId === undefined ? undefined : readDue(db, runOn, ownerId);
 		},
 	);

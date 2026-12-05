@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { EncryptJWT, jwtDecrypt } from "jose";
+import { EncryptJWT, errors, jwtDecrypt } from "jose";
 import { sql } from "kysely";
 import { nextTransaction } from "../next-connection.ts";
 import { portalTransaction } from "./transaction.ts";
@@ -87,8 +87,9 @@ export async function openCookie(
 ) {
 	const sealed = readCookie(request, cookieNames[purpose]);
 	if (!sealed) return;
+	const key = await sealKey(secret);
 	try {
-		const { payload } = await jwtDecrypt(sealed, await sealKey(secret), {
+		const { payload } = await jwtDecrypt(sealed, key, {
 			audience: purpose,
 			keyManagementAlgorithms: ["dir"],
 			contentEncryptionAlgorithms: ["A256GCM"],
@@ -99,18 +100,27 @@ export async function openCookie(
 			/^[A-Za-z0-9_-]{22}$/.test(payload.nonce)
 		)
 			return { nonce: payload.nonce, token: payload.token };
-	} catch {
-		return;
+	} catch (error) {
+		if (!(error instanceof errors.JOSEError)) throw error;
 	}
 }
 
-export function readForm(request: Request) {
+function validateForm(form: FormData) {
+	const names = [...form.keys()];
+	if (names.length === new Set(names).size) return form;
+}
+
+export async function readForm(request: Request) {
 	if (
 		request.headers.get("content-type")?.split(";")[0] !==
 		"application/x-www-form-urlencoded"
 	)
 		return;
-	return request.formData().catch(() => undefined);
+	try {
+		return validateForm(await request.formData());
+	} catch (error) {
+		if (!(error instanceof TypeError)) throw error;
+	}
 }
 
 export function portalResponse(body: Response, headers?: HeadersInit) {

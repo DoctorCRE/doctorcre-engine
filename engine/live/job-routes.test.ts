@@ -87,6 +87,19 @@ test("job sockets isolate reply approvals and published recording notices, inclu
 		assert.deepEqual(socket.attachment, { jobSlug: caller.job });
 		return socket;
 	};
+	for (const query of ["after=epoch%3A-1", "after=epoch%3A0&after=epoch%3A1"]) {
+		const response = await request(
+			outbox,
+			`live?${query}`,
+			{ headers: upgrade },
+			{
+				LIVE_CHANNEL: {
+					getByName: () => assert.fail("Malformed cursor reached the channel"),
+				},
+			},
+		);
+		assert.equal(response.status, 400);
+	}
 	const outboxSocket = await connect(outbox);
 	const captureSocket = await connect(capture);
 	const mailSocket = await connect(mailCapture);

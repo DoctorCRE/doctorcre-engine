@@ -154,7 +154,15 @@ function basicProof(value: string) {
 			client_id: decode(raw.slice(0, split)),
 			client_secret: decode(raw.slice(split + 1)),
 		};
-	} catch {
+	} catch (error) {
+		if (
+			!(
+				error instanceof URIError ||
+				(error instanceof DOMException &&
+					error.name === "InvalidCharacterError")
+			)
+		)
+			throw error;
 		return null;
 	}
 }

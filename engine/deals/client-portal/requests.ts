@@ -207,27 +207,16 @@ async function reviewUpload(
 	});
 }
 
-async function downloadUpload(
-	db: Db,
-	request: Request,
-	deal: string,
-	id: string,
-	bucket?: R2Bucket,
-) {
-	const file = await db
+function uploadFile(db: Db, deal: string, id: string) {
+	return db
 		.selectFrom("portal_upload as u")
+		.innerJoin("deal as d", "d.id", "u.deal_id")
 		.innerJoin("portal_document_request as r", "r.id", "u.request_id")
 		.select(["u.quarantine_key", "u.mime", "r.label"])
 		.where("u.deal_id", "=", deal)
 		.where("u.id", "=", id)
 		.where("u.state", "in", ["in_review", "accepted", "needs_reupload"])
 		.executeTakeFirst();
-	return file && bucket
-		? streamPortalObject(request, bucket, file.quarantine_key, {
-				label: file.label,
-				mime: file.mime,
-			})
-		: portalNotFound();
 }
 
 export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
@@ -239,6 +228,22 @@ export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
 	const connection = c.env.DATABASE_WRITER?.connectionString;
 	if (!connection)
 		return Response.json({ error: "portal_unavailable" }, { status: 503 });
+	if (
+		(request.method === "GET" || request.method === "HEAD") &&
+		isUuid(id) &&
+		action === "file" &&
+		suffix.length === 2
+	) {
+		const file = await nextTransaction(connection, "save", (db) =>
+			uploadFile(db, deal, id),
+		);
+		return file && c.env.DEAL_DOCUMENTS
+			? streamPortalObject(request, c.env.DEAL_DOCUMENTS, file.quarantine_key, {
+					label: file.label,
+					mime: file.mime,
+				})
+			: portalNotFound();
+	}
 	return nextTransaction(connection, "save", async (db) => {
 		if (
 			!(await db
@@ -254,13 +259,6 @@ export async function partnerPortalRequests(c: Context<PartnerRequestsEnv>) {
 			suffix.length <= 1
 		)
 			return listRequests(db, deal);
-		if (
-			(request.method === "GET" || request.method === "HEAD") &&
-			isUuid(id) &&
-			action === "file" &&
-			suffix.length === 2
-		)
-			return downloadUpload(db, request, deal, id, c.env.DEAL_DOCUMENTS);
 		if (request.method !== "POST") return portalNotFound();
 		await stampNextSave(db, { user: c.get("partner").slug });
 		if ((!id || id === "create") && suffix.length <= 1)

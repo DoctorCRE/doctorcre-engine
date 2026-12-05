@@ -110,7 +110,16 @@ export function pageAfter(
 			isId(after[1])
 			? [after[0], after[1]]
 			: null;
-	} catch {
+	} catch (error) {
+		if (
+			!(
+				error instanceof SyntaxError ||
+				error instanceof URIError ||
+				(error instanceof DOMException &&
+					error.name === "InvalidCharacterError")
+			)
+		)
+			throw error;
 		return null;
 	}
 }

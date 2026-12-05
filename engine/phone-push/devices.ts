@@ -68,6 +68,26 @@ export async function pushDevices(
 
 export class PushDeviceConflict extends Error {}
 
+async function replayPushCommand(
+	tx: Transaction<DB>,
+	sessionId: string,
+	request: DeviceCommand,
+	fingerprint: string,
+) {
+	const {
+		rows: [prior],
+	} = await sql<Receipt & { fingerprint: string }>`
+		select installation_id, generation, state, fingerprint from partner_push_command
+		where session_id = ${sessionId} and command_id = ${request.input.idempotency_key}::uuid
+	`.execute(tx);
+	if (!prior) return;
+	const { fingerprint: recorded, ...receipt } = prior;
+	// Older receipts hashed the command key with the caller's original casing.
+	if (recorded !== fingerprint && recorded !== digest(request))
+		throw new PushDeviceConflict("key_reuse");
+	return { ...receipt, replayed: true };
+}
+
 export async function writePushDevice(
 	tx: Transaction<DB>,
 	session: PushSession,
@@ -75,7 +95,10 @@ export async function writePushDevice(
 	now: Date,
 ) {
 	const { installation_id, idempotency_key, base_generation } = request.input;
-	const fingerprint = digest(request);
+	const fingerprint = digest({
+		...request,
+		input: { ...request.input, idempotency_key: idempotency_key.toLowerCase() },
+	});
 	await sql`select pg_advisory_xact_lock(hashtextextended('push-session:' || ${session.id}, 0))`.execute(
 		tx,
 	);
@@ -83,22 +106,8 @@ export async function writePushDevice(
 		rows: [proof],
 	} = await sql`${currentSession(session, now)}`.execute(tx);
 	if (!proof) throw new PushDeviceConflict("session_changed");
-	const {
-		rows: [prior],
-	} = await sql<Receipt & { fingerprint: string }>`
-		select installation_id, generation, state, fingerprint from partner_push_command
-		where session_id = ${session.id} and command_id = ${idempotency_key}::uuid
-	`.execute(tx);
-	if (prior) {
-		if (prior.fingerprint !== fingerprint)
-			throw new PushDeviceConflict("key_reuse");
-		return {
-			installation_id,
-			generation: prior.generation,
-			state: prior.state,
-			replayed: true,
-		};
-	}
+	const prior = await replayPushCommand(tx, session.id, request, fingerprint);
+	if (prior) return prior;
 
 	const {
 		rows: [device],
@@ -151,9 +160,12 @@ export async function writePushDevice(
 		returning id
 	`.execute(tx);
 	if (!saved.rows.length) throw new PushDeviceConflict("session_changed");
-	await sql`
+	const command = await sql`
 		insert into partner_push_command (session_id, command_id, fingerprint, installation_id, generation, state)
 		values (${session.id}, ${idempotency_key}::uuid, ${fingerprint}, ${installation_id}::uuid, ${generation}, ${state})
+		on conflict (session_id, command_id) do nothing
+		returning command_id
 	`.execute(tx);
+	if (!command.rows.length) throw new PushDeviceConflict("key_reuse");
 	return { installation_id, generation, state, replayed: false };
 }

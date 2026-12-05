@@ -17,7 +17,11 @@ export async function scanPostIdentifiers(
 			...postTextLinks(text).flatMap((link) => {
 				try {
 					return [decodeURIComponent(link)];
-				} catch {
+				} catch (error) {
+					if (!(error instanceof URIError)) throw error;
+					console.warn("Marketing link could not be decoded", {
+						kind: "URIError",
+					});
 					return [];
 				}
 			}),

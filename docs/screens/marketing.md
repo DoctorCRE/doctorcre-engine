@@ -6,11 +6,15 @@ Marketing opens in **Mine** with the signed-in partner's accounts and shared com
 
 The address keeps only values the screen can use. An unknown `partner`, `tab`, `view`, `format`, `approval` or `post` value is removed once without adding a history entry, and the screen shows the default.
 
+## Layout
+
+On a computer (1024px and wider) Marketing is one bordered surface under the tabs, and the page never scrolls. The partner buttons and the week sit in one bar, then the sync notice, then Mine's four cells or the team snapshot, then the tab's own filters. These rows hold their place when a post opens. The work fills the rest: each calendar day, the List, an open post, the LinkedIn posts, the Campaign Book, each scorecard section and each brain column scrolls itself, and a hairline marks more below. Below 1024px the page scrolls, sections stack, and the partner, view and filter choices each keep one row that slides sideways. On a touch screen every control is at least 44px tall.
+
 ## Status strip and team snapshot
 
 **Mine** opens Queue on four cells: posts awaiting your approval, your next automatic post, your own LinkedIn sync, and how many Mine accounts have a post this week. The counts include shared company accounts, so they match the Mine queue below. Each cell opens its view: the needs-approval filter, that post's review, LinkedIn day 7, or the full week.
 
-**All partners** opens Queue on a team snapshot with one row per partner and company: awaiting approval, scheduled, published, next automatic post, accounts posting, LinkedIn sync and day-7 numbers. Companies keep no LinkedIn sign-in. Below the table sit the shared Meta sync and any office Mac sync that belongs to no partner. On a phone each row becomes a card.
+**All partners** opens Queue on a team snapshot with one row per partner and company: awaiting approval, scheduled, published, next automatic post, accounts posting, LinkedIn sync and day-7 numbers. Companies keep no LinkedIn sign-in. Below the table sit the shared Meta sync and any office Mac sync that belongs to no partner. The snapshot scrolls inside its frame when there are many owners. Below 1024px each row becomes a card.
 
 ## Sync notice
 
@@ -20,7 +24,7 @@ A partner's LinkedIn Chrome sync that stopped at a sign-in page asks that partne
 
 Queue opens as a Monday-to-Sunday **Calendar** in Central time, with today marked. Each card shows the platform, time, first image or a PDF or video tag, the status and, outside **Mine**, the owner. **List** (`view=list`) keeps the day-grouped list. The platform and needs-approval filters apply to both.
 
-A card or row opens the review workspace (`post`): a side panel on a wide screen and a sheet on smaller ones. Escape or Close returns to the card. A carousel steps by Previous, Next, the thumbnails or the arrow keys. Each check opens to its score, threshold and findings. Why this angle names each approved source and links it to Knowledge. While editing, Changes shows the words removed and added. Editing a post that needed explicit approval sends it back for approval. When another edit lands first, the partner keeps their typed text and saves it onto the new version. Only the account owner or a partner using a shared company account can change a post, and only in **Mine**.
+A card or row opens the review workspace (`post`): beside the week on a computer, where the calendar slides to keep the card in view, and a sheet above the bottom menu on smaller screens. Escape or Close returns to the card. A carousel steps by Previous, Next, the thumbnails or the arrow keys. Each check opens to its score, threshold and findings. Why this angle names each approved source and links it to Knowledge. While editing, Changes shows the words removed and added. Editing a post that needed explicit approval sends it back for approval. When another edit lands first, the partner keeps their typed text and saves it onto the new version. Only the account owner or a partner using a shared company account can change a post, and only in **Mine**.
 
 ## LinkedIn day 7
 
@@ -28,7 +32,7 @@ The Chrome sync is the normal source. Each view shows its own partners' sync lin
 
 ## Templates
 
-The current Campaign Book designs, newest first, filtered by format (`format`) and approval (`approval`). An HTML design shows a live preview drawn in a sandbox that runs no script and reaches no other site. Each card shows its approval, whether it is new in the last 60 days, the accounts resting from it until a date, filtered to the partner view, and its day-7 result. The gallery is read only.
+The current Campaign Book designs, newest first, filtered by format (`format`) and approval (`approval`). An HTML design shows a live preview drawn in a sandbox that runs no script and reaches no other site. Each card shows its approval, whether it is new in the last 60 days, the accounts resting from it until a date, filtered to the partner view, and its day-7 result. The design count sits beside the filters. The gallery is read only.
 
 ## Scorecard
 
@@ -36,6 +40,6 @@ Last week's day-7 coverage and best format follow the selected partner view, as 
 
 ## Brain & voice
 
-**Needs your review** lists drafts and proposals above the active rules. In **Mine**, approve or decline a revision in one click, edit a draft or proposed rule, or approve all waiting revisions together. Generated lessons support approval and decline. Approved revisions take effect that day.
+**Needs your review** lists drafts and proposals beside the active rules on a computer and above them on a phone. In **Mine**, approve or decline a revision in one click, edit a draft or proposed rule, or approve all waiting revisions together. Generated lessons support approval and decline. Approved revisions take effect that day.
 
 In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, or a private voice guide. Edit and retire active rules in their own sections. If someone saves a newer version while you edit, the form keeps your text. **All partners** and individual owner views show shared guidance and shared waiting revisions. Each partner can see their private voice guide and private drafts only in **Mine**.

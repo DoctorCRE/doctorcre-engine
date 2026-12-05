@@ -1,5 +1,6 @@
 import { type Context, Hono } from "hono";
 import { createMiddleware } from "hono/factory";
+import { z } from "zod";
 import { Refusal, refuse } from "../answer.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
@@ -12,7 +13,12 @@ import {
 import { SaveRefusal } from "../save.ts";
 import { sessionRefusals } from "../session.ts";
 import { isWebSocketUpgrade, jobSlugHeader, tabHeaders } from "./channel.ts";
+import { parseCursor } from "./core.ts";
 import { type LiveChannelBinding, tabSessionHeaders } from "./session.ts";
+
+const replayCursor = z
+	.tuple([z.string().refine((value) => parseCursor(value) !== null)])
+	.optional();
 
 const requireLiveUpgrade = createMiddleware<PartnerSessionEnv>(
 	async (c, next) => {
@@ -33,12 +39,13 @@ const requireLiveUpgrade = createMiddleware<PartnerSessionEnv>(
 async function connectPartnerTab(
 	c: Context<PartnerSessionEnv>,
 ): Promise<Response> {
+	const cursor = replayCursor.safeParse(c.req.queries("after"));
+	if (!cursor.success) return c.json({ error: "invalid_cursor" }, 400);
 	const stub = c.env.LIVE_CHANNEL?.getByName("partners");
 	if (!stub) return c.json(sessionRefusals[503](), 503);
 	const session = c.get("partnerSession");
 	const url = new URL("https://live-channel.internal/tab");
-	const after = c.req.query("after");
-	if (after !== undefined) url.searchParams.set("after", after);
+	if (cursor.data) url.searchParams.set("after", cursor.data[0]);
 	return stub.fetch(
 		new Request(url, {
 			headers: {
@@ -66,6 +73,8 @@ export const jobLive = new Hono<JobLiveEnv>().get("/live", async (c) => {
 		return c.body(null, 426, { Upgrade: "websocket" });
 	const stamp = c.get("stamp");
 	if (!stamp.job) return refuse(c, new Refusal(403, "unknown_job"));
+	const cursor = replayCursor.safeParse(c.req.queries("after"));
+	if (!cursor.success) return c.json({ error: "invalid_cursor" }, 400);
 	const { DATABASE_WRITER, LIVE_CHANNEL } = c.env;
 	if (!DATABASE_WRITER || !LIVE_CHANNEL)
 		return refuse(c, new Refusal(503, "database_unavailable"));
@@ -79,8 +88,7 @@ export const jobLive = new Hono<JobLiveEnv>().get("/live", async (c) => {
 		return refuse(c, new Refusal(503, "database_unavailable"));
 	}
 	const url = new URL("https://live-channel.internal/job");
-	const after = c.req.query("after");
-	if (after !== undefined) url.searchParams.set("after", after);
+	if (cursor.data) url.searchParams.set("after", cursor.data[0]);
 	return LIVE_CHANNEL.getByName("partners").fetch(
 		new Request(url, {
 			headers: { Upgrade: "websocket", [jobSlugHeader]: stamp.job },
