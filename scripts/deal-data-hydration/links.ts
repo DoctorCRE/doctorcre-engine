@@ -97,6 +97,7 @@ export async function linkCandidate(
 				) {
 					return {
 						state: "unresolved",
+						issue: "missing_identity",
 						reason:
 							"premises has no exact existing property survivor for this deal",
 					};
@@ -129,6 +130,7 @@ export async function linkCandidate(
 				) {
 					return {
 						state: "unresolved",
+						issue: "missing_identity",
 						reason: "participant or role is unresolved",
 					};
 				}
@@ -215,6 +217,7 @@ export async function linkCandidate(
 			if (!row.approved || !mapped || !other || mapped === other)
 				return {
 					state: "unresolved",
+					issue: "missing_identity",
 					reason: "relationship lacks exact reviewed endpoints",
 				};
 			if (row.endedOn)

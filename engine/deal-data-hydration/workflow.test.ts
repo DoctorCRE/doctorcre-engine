@@ -92,7 +92,7 @@ test("Wave 0 retains accepted and dismissed keys as settlement, and a cleared ta
 	});
 	const decision = await db
 		.transaction()
-		.execute((tx) => compareCandidate(tx, target, "local"));
+		.execute((tx) => compareCandidate(tx, target, true));
 	assert.equal(decision.state, "protected");
 	assert.equal(decision.before?.target_on, null);
 });
@@ -144,7 +144,7 @@ test("hydration checks the current workflow in both dry run and apply", async (t
 			.setAccessMode("read only")
 			.setIsolationLevel("repeatable read");
 	const beforeWave0 = await readOnly().execute((tx) =>
-		compareCandidate(tx, target, "local"),
+		compareCandidate(tx, target, true),
 	);
 	assert.equal(beforeWave0.state, "unresolved");
 	await fixture.db.query(await readSchema("enforce-workflow-proposal-key.sql"));
@@ -162,18 +162,18 @@ test("hydration checks the current workflow in both dry run and apply", async (t
 	});
 	const check = async (tx: Transaction<DB>) => {
 		for (const candidate of applicable) {
-			const decision = await compareCandidate(tx, candidate, "local");
+			const decision = await compareCandidate(tx, candidate, true);
 			assert.equal(decision.state, "insert", decision.reason);
 		}
 		for (const candidate of inapplicable) {
-			const rejected = await compareCandidate(tx, candidate, "local");
+			const rejected = await compareCandidate(tx, candidate, true);
 			assert.equal(rejected.state, "unresolved");
 			assert.equal(
 				rejected.reason,
 				"workflow revision is not current and applicable",
 			);
 		}
-		const unsettled = await compareCandidate(tx, settlement, "local");
+		const unsettled = await compareCandidate(tx, settlement, true);
 		assert.equal(unsettled.state, "unresolved");
 		assert.equal(
 			unsettled.reason,

@@ -167,6 +167,7 @@ export function evidenceCandidate(
 				if ((row.version === 1) !== (row.supersedes === null))
 					return {
 						state: "unresolved",
+						issue: "contradictory_fact",
 						reason: "file version and predecessor disagree",
 					};
 				const earlier =
@@ -184,6 +185,7 @@ export function evidenceCandidate(
 				) {
 					return {
 						state: "unresolved",
+						issue: "contradictory_fact",
 						reason: "document predecessor belongs to another file chain",
 					};
 				}
@@ -195,6 +197,7 @@ export function evidenceCandidate(
 				) {
 					return {
 						state: "unresolved",
+						issue: "unverified_source",
 						reason: "file bytes, size or content type could not be verified",
 					};
 				}
@@ -247,6 +250,7 @@ export function evidenceCandidate(
 				)
 					return {
 						state: "unresolved",
+						issue: "missing_prerequisite",
 						reason: "lease has no executed first version",
 					};
 			},
@@ -294,6 +298,7 @@ export function evidenceCandidate(
 				)
 					return {
 						state: "unresolved",
+						issue: "unverified_source",
 						reason: "lease signature or dates are unresolved",
 					};
 				const lease = await tx
@@ -319,6 +324,7 @@ export function evidenceCandidate(
 				) {
 					return {
 						state: "unresolved",
+						issue: "contradictory_fact",
 						reason: "lease and signed document require the same deal",
 					};
 				}
@@ -358,6 +364,7 @@ export function evidenceCandidate(
 				) {
 					return {
 						state: "unresolved",
+						issue: "missing_identity",
 						reason: "suite has no exact signed lease and property",
 					};
 				}
@@ -383,6 +390,7 @@ export function evidenceCandidate(
 				if (!row.noticeOn)
 					return {
 						state: "unresolved",
+						issue: "unverified_source",
 						reason: "signed option has no unambiguous notice day",
 					};
 				const version = await versionOnDeal(tx, row.leaseVersion, deal);
@@ -395,6 +403,7 @@ export function evidenceCandidate(
 				if (version ? version.expiration_on < row.noticeOn : !pendingVersion) {
 					return {
 						state: "unresolved",
+						issue: "contradictory_fact",
 						reason:
 							"option needs an exact version and notice no later than expiry",
 					};
@@ -452,6 +461,7 @@ export function evidenceCandidate(
 			) {
 				return {
 					state: "unresolved",
+					issue: "contradictory_fact",
 					reason: "date has incompatible evidence anchors",
 				};
 			}
@@ -467,6 +477,7 @@ export function evidenceCandidate(
 			)
 				return {
 					state: "unresolved",
+					issue: "contradictory_fact",
 					reason: "offer is not open on this deal",
 				};
 			if (
@@ -479,7 +490,11 @@ export function evidenceCandidate(
 					.executeTakeFirst()) &&
 				!matching((item) => item.kind === "file" && item.id === row.file)
 			)
-				return { state: "unresolved", reason: "document is outside this deal" };
+				return {
+					state: "unresolved",
+					issue: "contradictory_fact",
+					reason: "document is outside this deal",
+				};
 			const existing = await tx
 				.selectFrom("critical_date")
 				.select("status")

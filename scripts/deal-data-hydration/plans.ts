@@ -80,6 +80,7 @@ export function planCandidates(value: unknown): Candidate[] {
 					) {
 						return {
 							state: "unresolved",
+							issue: "ambiguous_match",
 							reason: "space need requires exactly one applicable deal",
 						};
 					}
@@ -94,6 +95,7 @@ export function planCandidates(value: unknown): Candidate[] {
 					)
 						return {
 							state: "unresolved",
+							issue: "missing_identity",
 							reason: "vendor requirement has no mapped vendor",
 						};
 				},
@@ -144,6 +146,7 @@ export function planCandidates(value: unknown): Candidate[] {
 				if (!row.approved || !row.stops.length)
 					return {
 						state: "unresolved",
+						issue: "unverified_source",
 						reason: "a tour requires a reviewed, nonempty itinerary",
 					};
 				if (
@@ -152,6 +155,7 @@ export function planCandidates(value: unknown): Candidate[] {
 				) {
 					return {
 						state: "unresolved",
+						issue: "unverified_source",
 						reason: "itinerary time lacks an exact Central time",
 					};
 				}
