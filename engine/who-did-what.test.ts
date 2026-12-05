@@ -237,6 +237,19 @@ test("A malformed cursor is refused", async () => {
 	assert.equal(response.status, 400);
 });
 
+test("The changes feed refuses ambiguous and unknown query fields", async () => {
+	for (const query of [
+		"scope=partner&scope=partner",
+		"before=first&before=second",
+		"owner=example",
+	]) {
+		const response = await request(joe, `updates/changes?${query}`, {
+			method: "GET",
+		});
+		assert.equal(response.status, 400, query);
+	}
+});
+
 test("A failed feed setup drops its database and any created role", async (t) => {
 	const feed = feedTest((cleanup) => t.after(cleanup));
 	const database = new URL(feed.connectionString).pathname.slice(1);

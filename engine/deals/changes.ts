@@ -30,7 +30,15 @@ export function decodeCursor(text: string): Cursor | undefined {
 		value = JSON.parse(
 			atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "=")),
 		);
-	} catch {
+	} catch (error) {
+		if (
+			!(
+				error instanceof SyntaxError ||
+				(error instanceof DOMException &&
+					error.name === "InvalidCharacterError")
+			)
+		)
+			throw error;
 		return undefined;
 	}
 	if (

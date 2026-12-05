@@ -268,7 +268,8 @@ function objectIn(text: string): Record<string, unknown> | undefined {
 		return parsed && typeof parsed === "object" && !Array.isArray(parsed)
 			? (parsed as Record<string, unknown>)
 			: undefined;
-	} catch {
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
 		return undefined;
 	}
 }
