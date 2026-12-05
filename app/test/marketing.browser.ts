@@ -41,6 +41,63 @@ const accounts = [
   { id: id(99), platform: "linkedin", handle: "example-company", owner: company },
   { id: id(100), platform: "instagram", handle: "example-instagram-a", owner: ownerA },
 ];
+const person = (owner: typeof ownerA) => ({ ...owner, kind: "person" });
+const connection = (state: string, parts: Record<string, unknown> = {}) => ({
+  state,
+  signed_in_at: state === "not_connected" ? null : "2026-10-09T16:00:00+00:00",
+  expires_at: null,
+  signed_in_by: state === "not_connected" ? null : { slug: ownerA.slug, name: ownerA.name },
+  scopes: state === "not_connected" ? [] : ["openid", "profile", "w_member_social"],
+  ...parts,
+});
+const socialAccount = (
+  sequence: number,
+  platform: string,
+  handle: string,
+  owner: Record<string, unknown>,
+  direct_from: string | null,
+  linked: ReturnType<typeof connection>,
+  can_connect: boolean,
+) => ({ id: id(sequence), platform, handle, owner, publisher: { direct_from }, connection: linked, can_connect });
+const socialAccounts = [
+  socialAccount(
+    201,
+    "linkedin",
+    "example-partner-a",
+    person(ownerA),
+    "2026-12-07T06:00:00+00:00",
+    connection("expiring", { expires_at: "2026-12-08T00:30:00+00:00" }),
+    true,
+  ),
+  socialAccount(202, "linkedin", "example-partner-b", person(ownerB), null, connection("connected"), false),
+  socialAccount(
+    203,
+    "facebook",
+    "example-company-page",
+    { ...company, kind: "company" },
+    "2026-11-30T06:00:00+00:00",
+    connection("connected"),
+    true,
+  ),
+  socialAccount(
+    204,
+    "instagram",
+    "example-company-photos",
+    { ...company, kind: "company" },
+    null,
+    connection("not_connected"),
+    true,
+  ),
+  socialAccount(
+    205,
+    "x",
+    "example-partner-a-x",
+    person(ownerA),
+    null,
+    connection("expired", { expires_at: "2026-11-28T16:00:00+00:00" }),
+    true,
+  ),
+];
 const post = (sequence: number, parts: Record<string, unknown>) => ({
   id: id(sequence),
   social_account_id: id(90),
@@ -343,12 +400,13 @@ type Engine = {
   brief: typeof brief;
   brain: typeof brain;
   templates: typeof templates;
+  socialAccounts: typeof socialAccounts;
   nextWeek: Promise<void>;
   /** Holds a GET until the returned promise settles. */
   gate: (pathname: string) => Promise<void>;
   failQueue?: boolean;
   legacyBrain?: boolean;
-  writes: { path: string; body: Record<string, unknown> }[];
+  writes: { path: string; body: Record<string, unknown>; csrf: string | undefined }[];
 };
 
 function freshEngine(): Engine {
@@ -401,6 +459,7 @@ function freshEngine(): Engine {
     brief: structuredClone(brief),
     brain: structuredClone(brain),
     templates: structuredClone(templates),
+    socialAccounts: structuredClone(socialAccounts),
     nextWeek: Promise.resolve(),
     gate: () => Promise.resolve(),
     writes: [],
@@ -476,6 +535,8 @@ async function answer(engine: Engine, route: Route) {
       return route.fulfill({ json: engine.brain });
     }
     if (url.pathname === "/api/engine/marketing/syncs") return route.fulfill({ json: { syncs: engine.syncs } });
+    if (url.pathname === "/api/engine/marketing/accounts")
+      return route.fulfill({ json: { accounts: engine.socialAccounts } });
     if (url.pathname === "/api/engine/marketing/week")
       return route.fulfill({ json: url.searchParams.get("week") === week ? engine.brief : emptyBrief() });
     if (url.pathname === "/api/engine/marketing/queue") {
@@ -491,8 +552,15 @@ async function answer(engine: Engine, route: Route) {
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   }
   const body: Record<string, unknown> = request.postDataJSON();
-  engine.writes.push({ path: url.pathname, body });
+  engine.writes.push({ path: url.pathname, body, csrf: request.headers()["x-carr-csrf"] });
   if (url.pathname.startsWith(`${brainPath}/`)) return answerBrain(engine, route, url.pathname, body);
+  const disconnected = engine.socialAccounts.find(
+    (account) => url.pathname === `/api/engine/marketing/accounts/${account.id}/disconnect`,
+  );
+  if (disconnected) {
+    disconnected.connection = connection("not_connected");
+    return route.fulfill({ json: { disconnected: true } });
+  }
   const [, action] = /\/posts\/[^/]+\/([a-z0-9-]+)$/.exec(url.pathname) ?? [];
   const target = engine.posts.find((row) => url.pathname.includes(row.id));
   if (target && action === "approval") {
@@ -1363,6 +1431,13 @@ for (const width of [1440, 1280, 390])
       await page.getByRole("tab", { name: "Scorecard", exact: true }).click();
       await page.getByRole("region", { name: "Averages" }).waitFor();
       await checkpoint("scorecard");
+      await page.getByRole("tab", { name: "Accounts", exact: true }).click();
+      await accountCard(page, "example-company-page").getByRole("button", { name: "Disconnect" }).click();
+      await accountCard(page, "example-company-page").getByRole("button", { name: "Yes, disconnect" }).waitFor();
+      await checkpoint("Mine accounts");
+      await partnerButton(page, "All partners").click();
+      await accountCard(page, "example-partner-b").waitFor();
+      await checkpoint("All partners accounts");
     });
 
 const nextFrames = (page: Page) =>
@@ -1660,4 +1735,142 @@ test("generated lessons hide Edit and Retire in both Needs your review and Your 
   });
   await activeLessonRow.waitFor();
   assert.equal(await activeLessonRow.getByRole("button").count(), 0);
+});
+
+const accountList = (page: Page) => page.getByRole("list", { name: "Social accounts" });
+const accountCard = (page: Page, handle: string) =>
+  accountList(page).getByRole("listitem", { name: new RegExp(`· ${handle}$`) });
+const accountHandles = (page: Page) =>
+  accountList(page)
+    .getByRole("listitem")
+    .evaluateAll((items) => items.map((item) => item.getAttribute("aria-label")));
+const connectPath = (sequence: number) => `/api/engine/marketing/accounts/${id(sequence)}/connect`;
+
+for (const layout of viewports)
+  test(`Accounts lists Mine's own and company accounts with connect and an inline disconnect on ${layout.name}`, async (t) => {
+    const engine = freshEngine();
+    const page = await openMarketing(t, layout, engine, "tab=accounts");
+    let dialogs = 0;
+    page.on("dialog", (dialog) => {
+      dialogs++;
+      void dialog.dismiss();
+    });
+    await accountCard(page, "example-partner-a").waitFor();
+    assert.deepEqual(await accountHandles(page), [
+      "LinkedIn · example-partner-a",
+      "Facebook · example-company-page",
+      "Instagram · example-company-photos",
+      "X · example-partner-a-x",
+    ]);
+
+    const expiring = accountCard(page, "example-partner-a");
+    await expiring.getByText("Sign in again by Mon Dec 7", { exact: true }).waitFor();
+    await expiring.getByText("Blotato until Mon Dec 7, then posts directly", { exact: true }).waitFor();
+    await expiring.getByText("Signed in by Example Partner A on Fri Oct 9", { exact: true }).waitFor();
+    assert.equal(await expiring.getByRole("link", { name: "Sign in again" }).getAttribute("href"), connectPath(201));
+    assert.equal(await expiring.getByText("Example Partner A", { exact: true }).count(), 0, "Mine names no owner");
+
+    const unconnected = accountCard(page, "example-company-photos");
+    await unconnected.getByText("Not connected", { exact: true }).waitFor();
+    await unconnected.getByText("Posts through Blotato", { exact: true }).waitFor();
+    assert.equal(await unconnected.getByRole("link", { name: "Connect" }).getAttribute("href"), connectPath(204));
+    assert.equal(await unconnected.getByRole("button", { name: "Disconnect" }).count(), 0);
+
+    const expired = accountCard(page, "example-partner-a-x");
+    await expired.getByText("Sign-in expired", { exact: true }).waitFor();
+    assert.equal(await expired.getByRole("link", { name: "Sign in again" }).getAttribute("href"), connectPath(205));
+
+    const page203 = accountCard(page, "example-company-page");
+    await page203.getByText("Connected", { exact: true }).waitFor();
+    await page203.getByText("Posts directly since Mon Nov 30", { exact: true }).waitFor();
+    await page203.getByRole("button", { name: "Disconnect" }).click();
+    await page203
+      .getByText("Direct posts from this account stop until it is connected again.", { exact: true })
+      .waitFor();
+    await page203.getByRole("button", { name: "Keep connected" }).click();
+    await page203.getByRole("button", { name: "Yes, disconnect" }).waitFor({ state: "detached" });
+    assert.equal(engine.writes.length, 0, "keeping the account sends nothing");
+
+    await page203.getByRole("button", { name: "Disconnect" }).click();
+    await page203.getByRole("button", { name: "Yes, disconnect" }).click();
+    await page.getByText("Account disconnected.", { exact: true }).waitFor();
+    await page203.getByText("Not connected", { exact: true }).waitFor();
+    assert.equal(await page203.getByRole("link", { name: "Connect" }).getAttribute("href"), connectPath(203));
+    assert.deepEqual(
+      engine.writes.map(({ path, csrf }) => ({ path, csrf })),
+      [{ path: `/api/engine/marketing/accounts/${id(203)}/disconnect`, csrf: "synthetic" }],
+    );
+    assert.equal(dialogs, 0, "no browser dialog");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
+
+test("an owner view and All partners list accounts read only with their owners", async (t) => {
+  const engine = freshEngine();
+  const page = await openMarketing(t, viewports[0], engine, "tab=accounts&partner=partner_b");
+  const own = accountCard(page, "example-partner-b");
+  await own.getByText("Connected", { exact: true }).waitFor();
+  await own.getByText("Example Partner B", { exact: true }).waitFor();
+  assert.deepEqual(await accountHandles(page), ["LinkedIn · example-partner-b"]);
+  const noActions = async (label: string) => {
+    for (const name of ["Connect", "Sign in again"])
+      assert.equal(await accountList(page).getByRole("link", { name }).count(), 0, `${label}: no ${name}`);
+    assert.equal(await accountList(page).getByRole("button").count(), 0, `${label}: no buttons`);
+  };
+  await noActions("owner view");
+
+  await partnerButton(page, "All partners").click();
+  await accountCard(page, "example-partner-a-x").waitFor();
+  assert.equal((await accountHandles(page)).length, socialAccounts.length);
+  await accountCard(page, "example-company-photos").getByText("Example Company", { exact: true }).waitFor();
+  await noActions("All partners");
+});
+
+test("a sign_in result shows once, leaves the address and keeps the Accounts tab", async (t) => {
+  const engine = freshEngine();
+  const page = await openMarketing(t, viewports[0], engine, "tab=accounts&sign_in=connected");
+  await page.getByRole("status").getByText("Account connected.", { exact: true }).waitFor();
+  await page.waitForFunction(() => !new URL(location.href).searchParams.has("sign_in"));
+  assert.equal(param(page, "tab"), "accounts");
+  const depth = await page.evaluate(() => history.length);
+  await page.getByRole("tab", { name: "Accounts", exact: true }).waitFor();
+  assert.equal(await page.getByRole("tab", { name: "Accounts", exact: true }).getAttribute("aria-selected"), "true");
+
+  await page.reload();
+  await accountCard(page, "example-partner-a").waitFor();
+  assert.equal(await page.getByText("Account connected.", { exact: true }).count(), 0, "shown only once");
+  assert.equal(new URL(page.url()).search, "?mode=live&tab=accounts");
+  assert.ok((await page.evaluate(() => history.length)) >= depth);
+
+  await page.goto(`${new URL(page.url()).origin}/marketing?mode=live&tab=accounts&sign_in=denied`);
+  await accountCard(page, "example-partner-a").waitFor();
+  await page.waitForFunction(() => !new URL(location.href).searchParams.has("sign_in"));
+  assert.equal(param(page, "tab"), "accounts");
+  assert.equal(
+    await page.getByText(/^Account connected\.|Sign-in cancelled/).count(),
+    0,
+    "an unknown value shows nothing",
+  );
+});
+
+test("failed posts say why in plain words", async (t) => {
+  const engine = freshEngine();
+  const reasons = [
+    ["needs_sign_in", "Failed: the account needed a new sign-in"],
+    ["delivery_unconfirmed", "Failed: we could not confirm it went out. Check the platform before posting again."],
+    ["brand_firewall", "Failed: it crossed the brand firewall"],
+    ["media_not_ready", "Failed: the video was still processing"],
+    ["media_refused", "Failed: the platform refused the media"],
+    ["x_refused_403", "Failed: X refused it"],
+    ["linkedin_refused_422", "Failed: LinkedIn refused it"],
+    ["too_many_images", "Failed: too many images"],
+  ] as const;
+  engine.posts = reasons.map(([reason], index) => post(index + 1, { status: "failed", reason }));
+  const page = await openMarketing(t, viewports[0], engine);
+  for (const [index, [, label]] of reasons.entries()) {
+    const row = queueRow(page, new RegExp(`Example post ${index + 1} for`));
+    await row.getByText(label, { exact: true }).waitFor();
+  }
+  await queueRow(page, /Example post 6 for/).click();
+  await detail(page).getByText("Failed: X refused it", { exact: true }).waitFor();
+  assert.equal(await page.getByText(/_refused_|needs_sign_in|delivery_unconfirmed/).count(), 0);
 });

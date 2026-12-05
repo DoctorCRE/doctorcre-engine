@@ -125,6 +125,17 @@
 .marketing-template-tile { display: grid; place-items: center; background: var(--surface-3); color: var(--fg-muted); font-size: var(--font-size-1); }
 .marketing-rows a { color: var(--accent-ink); }
 
+/* Accounts */
+.marketing-accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-3); }
+.marketing-account { display: grid; align-content: start; gap: var(--space-1); min-inline-size: 0; padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
+.marketing-account p { margin: 0; }
+.marketing-account .marketing-badge.is-quiet { background: var(--surface-3); }
+.marketing-account-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--space-2); }
+.marketing-account-head h3 { min-inline-size: 0; margin: 0; color: var(--fg); font-size: var(--font-size-2); }
+.marketing-account .marketing-actions { margin-block-start: var(--space-2); }
+.marketing-confirm { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
+.marketing-notice + .marketing-accounts { margin-block-start: var(--space-3); }
+
 @media (max-width: 760px) {
   .marketing-week { margin-inline-start: 0; }
   .marketing-list, .marketing-detail { overflow: visible; }

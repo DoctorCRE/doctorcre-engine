@@ -5,6 +5,8 @@ import { z } from "zod";
 import { markPageEntryLoaded, resolveDealroomBoot } from "../../js/boot-mode.js";
 import { businessDay } from "../../js/business-date.js";
 import { createCurrentRead, fetchRead } from "../../js/live-client.js";
+import { Accounts } from "./marketing-accounts.tsx";
+import { accountsFor, signInNotice } from "./marketing-accounts-model.ts";
 import { Brain } from "./marketing-brain.tsx";
 import { resolveQueueView } from "./marketing-calendar-model.ts";
 import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
@@ -181,6 +183,25 @@ const templatesSchema = z.object({
     }),
   ),
 });
+const accountsSchema = z.object({
+  accounts: z.array(
+    z.object({
+      id: text,
+      platform: text,
+      handle: text,
+      owner: accountOwner.extend({ kind: z.enum(["person", "company"]) }),
+      publisher: z.object({ direct_from: nullableText }),
+      connection: z.object({
+        state: z.enum(["connected", "expiring", "expired", "not_connected"]),
+        signed_in_at: nullableText,
+        expires_at: nullableText,
+        signed_in_by: z.object({ slug: text, name: text }).nullable(),
+        scopes: z.array(text),
+      }),
+      can_connect: z.boolean(),
+    }),
+  ),
+});
 const brainRuleTopic = z.enum(["marketing_claims", "marketing_playbook", "marketing_visuals", "marketing_voice"]);
 const brainRevision = z.object({
   item_id: text,
@@ -221,6 +242,7 @@ export type Sync = z.infer<typeof syncSchema>["syncs"][number];
 export type Week = z.infer<typeof weekSchema>;
 export type Template = z.infer<typeof templatesSchema>["templates"][number];
 export type MarketingBrain = z.infer<typeof brainSchema>;
+export type SocialAccount = z.infer<typeof accountsSchema>["accounts"][number];
 export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 export type Saved = { ok: true; data: unknown } | { ok: false; error: string };
 export type Api = {
@@ -326,6 +348,7 @@ const tabs = [
   { id: "templates", label: "Templates" },
   { id: "scorecard", label: "Scorecard" },
   { id: "brain", label: "Brain & voice" },
+  { id: "accounts", label: "Accounts" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
 const resolveTab = (value: string | null): Tab => tabs.find((tab) => tab.id === value)?.id ?? "queue";
@@ -422,6 +445,12 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
     opened.has("templates") ? "/api/engine/marketing/templates" : null,
     templatesSchema,
   );
+  const [accountsRead, reloadAccounts] = useRead(
+    opened.has("accounts") ? "/api/engine/marketing/accounts" : null,
+    accountsSchema,
+  );
+  // The sign-in callback's result is read once; the canonical rule then drops it from the address.
+  const [accountsNotice, setAccountsNotice] = useState(() => signInNotice(params.get("sign_in")));
   const syncs: Read<Sync[]> = syncRead.state === "ready" ? { state: "ready", data: syncRead.data.syncs } : syncRead;
 
   // Only the newest queue read may settle, so a late answer for another week never replaces the selected one.
@@ -458,6 +487,12 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const mine = (!partnerParam || partnerParam === "mine" || partners !== null) && view.kind === "mine";
   const queueView = resolveQueueView({ selection: params.get("view") });
   const selectedQueue = selectPartnerQueue(queue, view);
+  const accounts: Read<SocialAccount[]> =
+    accountsRead.state !== "ready"
+      ? accountsRead
+      : view.kind === "mine" && !mine
+        ? { state: "loading" }
+        : { state: "ready", data: accountsFor({ accounts: accountsRead.data.accounts, view }) };
   const postId = params.get("post");
 
   // Each value the screen cannot use is rewritten once to its canonical form; nothing adds a history entry.
@@ -467,6 +502,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
       view: queueView.canonical,
       format: optional(templateFormat(params.get("format")), "all"),
       approval: optional(templateApproval(params.get("approval")), "all"),
+      sign_in: null,
     };
     if (partners) canonical.partner = view.canonical;
     if (postId && selectedQueue.state === "ready" && !selectedQueue.data.posts.some(({ id }) => id === postId))
@@ -522,7 +558,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             view={view}
             choose={(selection) => setParams({ partner: selection })}
           />
-          {weekControl}
+          {tab !== "accounts" && weekControl}
         </div>
         {tab === "queue" && view.kind === "mine" && selectedQueue.state === "ready" && partners && (
           <StatusStrip
@@ -608,6 +644,17 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           />
         )}
         {tab === "brain" && <Brain brain={brain} brief={brief} mine={mine} api={api} />}
+        {tab === "accounts" && (
+          <Accounts
+            read={accounts}
+            mine={mine}
+            now={new Date().toISOString()}
+            notice={accountsNotice}
+            setNotice={setAccountsNotice}
+            api={api}
+            reload={reloadAccounts}
+          />
+        )}
       </div>
     </>
   );
