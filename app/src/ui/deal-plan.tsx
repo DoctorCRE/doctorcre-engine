@@ -9,6 +9,7 @@ import {
   dateAfter,
   dayText,
   forecastGapNotice,
+  forwardLinks,
   PHASES,
   type Plan,
   partner,
@@ -253,7 +254,7 @@ function PlanScreen(props: Inputs) {
           milestones.push({ group: span.phase, row: row.id, day: row.on, label: row.label });
         }
     }
-    links.push(...chartLinks(plan.arrows, plan.rows));
+    links.push(...forwardLinks(chartLinks(plan.arrows, plan.rows), rowsById));
     const signed = signingRecorded(plan);
     if (plan.expected_signing_on && (!recorded || signed) && groups.some((group) => group.id === "closing")) {
       milestones.push({

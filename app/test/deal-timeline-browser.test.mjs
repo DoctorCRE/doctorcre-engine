@@ -948,3 +948,49 @@ for (const [width, height] of [[1280, 640], [1440, 900]]) {
   assert.deepEqual(errors, []);
  });
 }
+
+const recordedPair=[
+ {id:'early',kind:'todo',phase:'legal',label:'Order the survey',state:'finished',from_on:'2026-10-03',to_on:'2026-10-03'},
+ {id:'late',kind:'todo',phase:'legal',label:'Review the survey',state:'finished',from_on:'2026-10-04',to_on:'2026-10-04'},
+];
+const pairArrows=[{from:'late',to:'early',at_risk:false},{from:'early',to:'late',at_risk:false}];
+const drawnLinks=chart=>chart.locator('.timeline-link').evaluateAll(links=>links.map(link=>`${link.dataset.from}>${link.dataset.to}`).sort());
+
+test('Plan opens a short deal at Day and never links a recorded item back to an earlier one, at any zoom',async t=>{
+ const {page,errors}=await open(t,{width:1920,height:1080});
+ await providePlan(page,{...plan,phases:[{...planPhase,expected_to_on:null}],rows:recordedPair,arrows:pairArrows,expected_signing_on:null,forecast_gap:null});
+ await page.getByRole('tab',{name:'Plan',exact:true}).click();
+ const tab=page.getByRole('tabpanel',{name:'Plan'});
+ const chart=tab.locator('.timeline');
+ await chart.locator('.timeline-link').first().waitFor();
+ assert.equal(await chart.getAttribute('data-day-width'),'28','a short deal opens at Day');
+ for (const zoom of ['Day','Week','Month']) {
+  await tab.getByRole('group',{name:'Zoom'}).getByRole('button',{name:zoom,exact:true}).click();
+  assert.deepEqual(await drawnLinks(chart),['early>late'],zoom);
+ }
+ assert.deepEqual(errors,[]);
+});
+
+test('Deals Timeline keeps every link between recorded items in an expanded deal',async t=>{
+ const {page,errors}=await open(t,{width:1440,height:900});
+ await page.evaluate(async ({planPhase,recordedPair,pairArrows})=>{
+  const {state}=await import('/js/pipeline.js');
+  const get=state.client.getBoard.bind(state.client);
+  const timeline={phase_spans:[planPhase],rows:recordedPair,arrows:pairArrows,dates:[],at_risk_count:0,expected_signing_on:'2026-10-17',stale:null};
+  state.client.getBoard=async (...args)=>{
+   const board=await get(...args);
+   return {...board,board_from_engine:true,deals:board.deals.filter(row=>row.id==='d14').map(row=>({...row,timeline}))};
+  };
+ },{planPhase,recordedPair,pairArrows});
+ await page.getByRole('button',{name:'Back to deals',exact:true}).click();
+ await page.getByRole('button',{name:'Refresh',exact:true}).click();
+ await page.locator('#dealView').selectOption('Timeline');
+ const chart=page.locator('#boardTimeline');
+ await chart.getByRole('button',{name:/Show rows for/}).click();
+ await chart.locator('.timeline-link').first().waitFor();
+ for (const zoom of ['Week','Month']) {
+  await page.getByRole('button',{name:zoom,exact:true}).click();
+  assert.deepEqual(await drawnLinks(chart),['d14/early>d14/late','d14/late>d14/early'],zoom);
+ }
+ assert.deepEqual(errors,[]);
+});

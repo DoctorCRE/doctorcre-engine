@@ -208,7 +208,7 @@ const FIT_TAIL_DAYS = 28;
 function fitView(focus: { from: string; to: string }, visible: number): { zoom: Zoom; middle: number } {
   const first = dayOf(focus.from) - FIT_LEAD_DAYS;
   const last = dayOf(focus.to) + 1 + FIT_TAIL_DAYS;
-  const zoom = (["week", "month"] as const).find((z) => (last - first) * DAY_WIDTH[z] <= visible) ?? "month";
+  const zoom = ZOOMS.find((z) => (last - first) * DAY_WIDTH[z] <= visible) ?? "month";
   const middle =
     zoom === "month" && (last - first) * DAY_WIDTH.month > visible
       ? last - visible / DAY_WIDTH.month / 2
@@ -782,10 +782,6 @@ function noteForRow(
   };
 }
 
-// Two recorded marks are history, so a link from the later to the earlier one would only loop back on itself.
-const recorded = (box: RowBox) =>
-  box.kind === "bar" && (box.spec.mark === "todo-done" || box.spec.mark === "step-done");
-
 function Arrows({
   links,
   boxes,
@@ -809,7 +805,7 @@ function Arrows({
     .flatMap((link) => {
       const from = boxes.get(link.from);
       const to = boxes.get(link.to);
-      if (!from || !to || (recorded(from) && recorded(to) && to.right <= from.left)) return [];
+      if (!from || !to) return [];
       const atRisk = isDeadline(link) && Boolean(link.atRisk);
       const active = hoveredId !== null && (link.from === hoveredId || link.to === hoveredId);
       return [

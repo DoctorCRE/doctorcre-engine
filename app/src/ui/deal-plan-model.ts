@@ -193,6 +193,18 @@ export function chartLinks(arrows: Arrow[], rows: PlanRow[]): TimelineLink[] {
   );
 }
 
+// Two recorded items are history, so a link from the later back to one that ended before it would only loop back on itself.
+export function forwardLinks(links: TimelineLink[], rows: ReadonlyMap<string, TimelineRow>) {
+  const done = (id: string) => {
+    const row = rows.get(id);
+    return row && row.kind !== "date" && row.state === "done" ? row : undefined;
+  };
+  return links.filter((link) => {
+    const [from, to] = [done(link.from), done(link.to)];
+    return !(from && to && to.end < from.start);
+  });
+}
+
 export function rowDay(row: TimelineRow) {
   if (row.kind === "date") return row.day;
   if ("end" in row) return row.end;
@@ -207,7 +219,7 @@ const barsOf = (group: TimelineGroup) => group.bars ?? (group.bar ? [group.bar] 
  */
 export function range(groups: TimelineGroup[], today: string, horizon?: number) {
   const from = [dateAfter(today, -21)];
-  const to = [dateAfter(today, 100)];
+  const to: string[] = [];
   const dates: string[] = [];
   for (const group of groups) {
     for (const bar of barsOf(group)) {
@@ -225,8 +237,9 @@ export function range(groups: TimelineGroup[], today: string, horizon?: number) 
     }
   }
   to.sort();
+  // The horizon counts from the last work, not from the room the chart keeps after today.
   const limit = horizon === undefined ? null : dateAfter(to.at(-1) ?? today, horizon);
-  to.push(...dates.filter((day) => limit === null || day <= limit));
+  to.push(dateAfter(today, 100), ...dates.filter((day) => limit === null || day <= limit));
   from.sort();
   to.sort();
   // A deal's own chart leaves room after its last mark for that mark's name.

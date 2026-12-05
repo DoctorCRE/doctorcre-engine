@@ -879,6 +879,9 @@ for (const [state, path, prepare] of planStates)
       await settled(browser);
       // The chart opens on the deal's work, not on an empty stretch around today.
       const opening = await planFit(browser);
+      // The chart starts right under the tabs, however many phases came before; at 1024px the deal header wraps.
+      if (viewport.width >= 1280)
+        expect(opening.firstRow, `${state} ${viewport.width}x${viewport.height}`).toBeLessThanOrEqual(200);
       await expandPlan(browser);
       const fit = await planFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify({ opening, fit })}`;
@@ -937,17 +940,7 @@ for (const viewport of [
   }, async ({ app, browser }) => {
     if (await isPhone(browser)) return;
     await stubActivePlan(app, browser);
-    await stubJson(app, browser, /\/api\/engine\/typical-lengths/, {
-      items: Array.from({ length: 24 }, (_, index) => ({
-        phase: "legal",
-        todo: `demo_length_${index}`,
-        label: `Demo length ${index + 1}`,
-        days: 7,
-        base_version: 1,
-        measured_days: null,
-        measured_count: 0,
-      })),
-    });
+    await stubTypicalLengths(app, browser, 24);
     await browser.setViewport(viewport);
     await app.open(planPath(activePlanId));
     await expect(browser.locator("#workspace-plan .deal-plan-gap")).toBeVisible();
@@ -983,6 +976,7 @@ for (const [theme, assist] of [
     if (await isPhone(browser)) return;
     await stubFullPlan(app, browser);
     await stubActivePlan(app, browser);
+    await stubTypicalLengths(app, browser, 3);
     await browser.setViewport({ width: 1440, height: 900 });
     for (const id of [fullPlanId, activePlanId]) {
       await app.open(planPath(id));
@@ -1001,6 +995,14 @@ for (const [theme, assist] of [
       expect(text, `${id} text under 4.5:1`).toEqual([]);
       expect(marks, `${id} bars, dates, links, fields and fold cues under 3:1`).toEqual([]);
     }
+    await browser.locator("#workspace-plan .deal-plan-typical").click();
+    await expect(browser.locator("#workspace-plan .deal-plan-lengths input").first()).toBeVisible();
+    const { lengths } = await planContrast(browser);
+    expect(lengths.length, "Typical lengths shows its fields").toBe(3);
+    expect(
+      lengths.filter((value) => value < 3).map((value) => value.toFixed(2)),
+      "Typical lengths field edges under 3:1",
+    ).toEqual([]);
   });
 
 test("B3 Deal Plan reads top to bottom on a phone and a small touch screen", {
@@ -1066,6 +1068,19 @@ async function stubFullPlan(app: App, browser: Browser) {
 async function stubActivePlan(app: App, browser: Browser) {
   await stubRoom(app, browser, activePlanId, activePlanRoom, { tours: [], past_tours: [] });
 }
+function stubTypicalLengths(app: App, browser: Browser, count: number) {
+  return stubJson(app, browser, /\/api\/engine\/typical-lengths/, {
+    items: Array.from({ length: count }, (_, index) => ({
+      phase: "legal",
+      todo: `demo_length_${index}`,
+      label: `Demo length ${index + 1}`,
+      days: 7,
+      base_version: 1,
+      measured_days: null,
+      measured_count: 0,
+    })),
+  });
+}
 /** Opens every phase of the Plan chart, one at a time so each fold saves on its own. */
 function expandPlan(browser: Browser) {
   return browser.evaluate(async () => {
@@ -1107,6 +1122,7 @@ function planFit(browser: Browser) {
       surfaceBottom: surface ? surface.bottom - innerHeight : Number.POSITIVE_INFINITY,
       gutter: surface ? Math.max(surface.left - left, right - surface.right) : Number.POSITIVE_INFINITY,
       chartHeight: view?.height ?? 0,
+      firstRow: rows[0]?.getBoundingClientRect().top ?? Number.POSITIVE_INFINITY,
       // The share of phase bars that show in the chart's visible track.
       framed: bars.length
         ? bars.filter((bar) => bar.right > track.left && bar.left < track.right).length / bars.length
@@ -1224,7 +1240,11 @@ function planContrast(browser: Browser) {
     ]
       .filter(([, value]) => value < 3)
       .map(([name, value]) => `${name} ${value.toFixed(2)}`);
-    return { text: [...new Set(text)], marks: [...new Set(marks)] };
+    // A Typical lengths field sits on its pane, not on the chart.
+    const lengths = all(".deal-plan-lengths input").map((field) =>
+      ratio(channels(getComputedStyle(field).borderTopColor), backdrop(field.parentElement)),
+    );
+    return { text: [...new Set(text)], marks: [...new Set(marks)], lengths };
   });
 }
 
