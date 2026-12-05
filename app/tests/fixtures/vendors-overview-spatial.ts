@@ -1,7 +1,8 @@
 import type { MeetingPage, VendorSummary } from "../../../shared/directory.ts";
 
 // Made-up Vendors landing data shaped like a full directory: twenty tiles, names up to 36 characters, every
-// relationship on the busiest tiles and a quiet count on each; five people worth meeting with uneven details.
+// relationship on the busiest tiles and a quiet count on each; five people worth meeting with uneven details, one
+// with a two-letter name.
 type Relationship = VendorSummary["all"]["relationship"];
 type Mix = Partial<Relationship>;
 
@@ -77,8 +78,10 @@ export const overviewMeetings: MeetingPage = {
   next_cursor: "demo-cursor",
   calendar: { state: "partial" },
   items: [
-    // Only a name and a company: nothing yet to reach them by.
-    person(0, {}),
+    // Only a short name and a company: nothing yet to reach them by, and a name narrower than a fingertip.
+    person(0, {
+      contact: { id: "20000000-0000-4000-8000-000000000001", name: "Li", email: null, phone: null, cell: null },
+    }),
     person(1, {
       reason: "Healthcare real estate counsel for lease review, entity setup and closings",
       missing: ["verified_office"],

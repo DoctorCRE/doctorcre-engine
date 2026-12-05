@@ -117,7 +117,7 @@ body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-
 body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-list > li:last-child { border-block-end: var(--hairline-width) solid var(--hairline); }
 body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-list > li > a {
   justify-self: start;
-  min-width: 0;
+  min-width: var(--touch);
   min-height: var(--touch);
   color: var(--fg);
   font-size: var(--font-size-2);
@@ -175,15 +175,24 @@ body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-
 /* With a mouse the name is a line of text, so the details beside it start level with it. */
 @media (pointer: fine) {
   @container (min-width: 48rem) {
-    body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-list > li > a { display: flex; min-height: 0; margin-block-end: 2px; }
+    body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-list > li > a { display: flex; min-width: 0; min-height: 0; margin-block-end: 2px; }
   }
 }
 
 /* --- the toggles and search that lead into both views ---------------------------------------------------------- */
-/* The chosen view and owner carry an edge, not only a tint, so they read as chosen in every theme. */
+/*
+ * The chosen view and owner carry an edge, not only a tint, so they read as chosen in every theme. The edge is a
+ * shadow so the focus outline still draws over it; the top bar clears chosen tabs' shadows with !important.
+ */
 body[data-directory="vendors"]:is([data-directory-view="meetings"], :has(#directoryTiles:not([hidden]))) :is(#directoryViews, #scopeSwitch) [aria-pressed="true"] {
-  outline: var(--hairline-width) solid var(--vendors-edge);
-  outline-offset: calc(-1 * var(--hairline-width));
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--vendors-edge) !important;
+}
+/* The Views and New vendor dialogs and the tiles' Refresh after a failed load: each field and button keeps a 3:1 edge. */
+body[data-directory="vendors"]:is([data-directory-view="meetings"], :has(#directoryTiles:not([hidden])))
+  :is(dialog.saved-list-views[open], dialog.party-editor[open])
+  :is(input:not([type="checkbox"], [type="radio"]), select, textarea, button),
+body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles [data-retry="tiles"] {
+  border: var(--hairline-width) solid var(--vendors-edge);
 }
 body[data-directory="vendors"]:not([data-directory-view="meetings"]):has(#directoryTiles:not([hidden])) .field-search input { border-color: var(--vendors-edge); }
 
