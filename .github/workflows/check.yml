@@ -41,9 +41,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - &setup-engine
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -54,6 +54,25 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run dead
+      - run: npm run probe:self-test
+      - name: Run static code audit
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: |
+          mkdir -p out
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            scope=(--all)
+          else
+            scope=(--diff "$BASE_SHA")
+          fi
+          report=out/code-probe-report.json
+          status=0
+          node scripts/code-probe/code-probe.mjs --dir . "${scope[@]}" --baseline .code-audit-baseline.json --out "$report" || status=$?
+          if [[ "$status" -le 1 ]]; then
+            jq -r '"Static code audit found \(.summary.new_findings) new finding(s).",
+              (.findings[:20][] | "\(.severity) \(.path):\(.line) \(.rule)")' "$report"
+          fi
+          exit "$status"
       - run: node --test scripts/ci-test-*.test.mjs
       - run: npm run build
 
@@ -82,7 +101,10 @@ jobs:
       TEST_FILES: ${{ toJSON(matrix.files) }}
       TEST_DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
     steps:
-      - *checkout
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - *setup-engine
       - if: matrix.shard == 1 || matrix.files[0]
         run: npm ci
