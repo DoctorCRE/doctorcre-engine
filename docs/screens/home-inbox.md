@@ -32,6 +32,10 @@ Pipeline Pulse shows the same active phase and attention facts that open on Deal
 
 The Home critical-date tile includes confirmed commitments. Show the related date on Calendar and keep proposals in their deal-review path. [Calendar](calendar.md#critical-dates)
 
+## Charts
+
+Charts is Home's second tab: counts of the open board by phase, deal type, segment, market and attention, operating state, coverage, accounts and owner, plus Historical client fit. Choosing a row filters the counts in hand without reading the board again. On a computer from 1024px wide Charts is one flush surface and the page never scrolls (owner, #2167): the snapshot bar and slice strip sit on top, the tiles meet at hairline seams, and each tile scrolls its own rows with a fold cue. Beside an open side panel the tiles pair up two to a row. On a phone the tiles stack in reading order, every control is a 44px target, and parked deals list one per line with their reason.
+
 ## Every item
 
 Open the exact item and return focus to its position. Group true copies of an open step only when the responsibility, wording and Home state agree. Each copy retains its own source. Completion under review stands alone. A held or snoozed copy must not silently finish another. Use the instruction as the step title when a separate title was not recorded.
