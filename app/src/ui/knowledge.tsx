@@ -655,6 +655,9 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const rows = useRef<HTMLUListElement>(null);
   const filterButton = useRef<HTMLButtonElement>(null);
   const returning = useRef<string | null>(null);
+  const views = useRef<HTMLFieldSetElement>(null);
+  // The revision the address names now; a save that lands after another is opened must not reopen its own.
+  const current = useRef(selected && revisionId(selected));
   const revision = detail.state === "ready" ? detail.data : null;
   const editLabel = revision && editAction(revision);
   const openingEditor = editor?.state === "loading" && Boolean(editLabel);
@@ -740,9 +743,12 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   // Closing a revision returns focus to its row, in clear view on a phone whose list was hidden.
   useEffect(() => {
     if (opened || list.state !== "ready" || !returning.current) return;
-    const row = [...(rows.current?.querySelectorAll<HTMLButtonElement>("[data-revision]") ?? [])].find(
-      (button) => button.dataset.revision === returning.current,
-    );
+    const listed = [...(rows.current?.querySelectorAll<HTMLButtonElement>("[data-revision]") ?? [])];
+    // A view chosen while the revision was open may leave its row out; focus then stays in the list or its view.
+    const row =
+      listed.find((button) => button.dataset.revision === returning.current) ??
+      listed[0] ??
+      views.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]');
     returning.current = null;
     row?.focus({ preventScroll: !wide });
     if (!wide) row?.scrollIntoView({ block: "center" });
@@ -755,11 +761,19 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
     }
     setFilters({ ...filters });
   };
+  const decided = (key: RevisionKey, label: string) => {
+    setFilters((shown) => ({ ...shown }));
+    if (current.current !== revisionId(key)) return;
+    setMessage(label);
+    setDetail({ state: "loading" });
+    setSelected({ item_id: key.item_id, version: key.version });
+  };
   const open = (key: RevisionKey | null) => {
     setEditor(null);
     setMessage("");
     setDetail({ state: "loading" });
     setSelected(key);
+    current.current = key && revisionId(key);
     setConfirmation(null);
     const address = new URL(location.href);
     for (const field of ["item", "version", "edit", "confirmation"]) address.searchParams.delete(field);
@@ -804,7 +818,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
   const applied = Object.keys(filters).length;
   const tabSlot = document.getElementById("appTabsSlot");
   const bar = (
-    <fieldset className="knowledge-bar" aria-label="Revision views">
+    <fieldset ref={views} className="knowledge-bar" aria-label="Revision views">
       <button type="button" aria-pressed={!stale} onClick={() => chooseView(false)}>
         All revisions
       </button>
@@ -935,6 +949,7 @@ function Knowledge({ client, today }: { client: Client; today: string }) {
           {...{ client, today, detail, editor, busy, message, heading, editLabel, openingEditor }}
           close={close}
           reload={update}
+          decided={decided}
           submit={submit}
           setMessage={setMessage}
           setEditor={setEditor}
@@ -957,6 +972,7 @@ function RevisionReview({
   openingEditor,
   close,
   reload,
+  decided,
   submit,
   setMessage,
   setEditor,
@@ -973,6 +989,7 @@ function RevisionReview({
   openingEditor: boolean;
   close: () => void;
   reload: () => void;
+  decided: (key: RevisionKey, label: string) => void;
   submit: (operation: () => Promise<void>, conflictMessage?: () => ReactNode) => Promise<void>;
   setMessage: (message: ReactNode) => void;
   setEditor: (editor: Read<Revision> | null) => void;
@@ -993,8 +1010,7 @@ function RevisionReview({
       : {};
     void submit(async () => {
       await client.decideKnowledge(revision.item_id, revision.version, { decision, ...dates });
-      setMessage(savedLabels[decision]);
-      reload();
+      decided(revision, savedLabels[decision]);
     });
   }
   return (
