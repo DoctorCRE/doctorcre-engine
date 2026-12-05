@@ -1606,6 +1606,60 @@ commit;`);
 		assert.equal((await ownerAction(d, "send-now"))[0], 200);
 		const [claimed, lease] = await call("claim", { version: 2 });
 		assert.equal(claimed, 200);
+		const attachmentPath = (document: string) =>
+			`reply-drafts/${d}/documents/${document}?version=2&claim_token=${lease.claim_token}`;
+		const fetchAttachment = (document: string, bindings?: object) =>
+			request(
+				managedJob,
+				attachmentPath(document),
+				{ method: "GET" },
+				bindings,
+			);
+		const transactions: number[] = [];
+		const downloadBucket = {
+			async get(key: string) {
+				const { rows } = await db.query<{ count: number }>(
+					`select count(*)::int as count from pg_stat_activity
+					 where datname = current_database() and pid <> pg_backend_pid()
+					 and xact_start is not null`,
+				);
+				assert.ok(rows[0]);
+				transactions.push(rows[0].count);
+				return bucket.get(key);
+			},
+		};
+		const download = await fetchAttachment(firstFile.document_id, {
+			DEAL_DOCUMENTS: downloadBucket,
+		});
+		assert.equal(download.status, 200);
+		assert.equal(await download.text(), savedBytes);
+		assert.equal(download.headers.get("content-type"), firstFile.content_type);
+		assert.equal(
+			download.headers.get("content-length"),
+			String(firstFile.bytes),
+		);
+		assert.match(
+			download.headers.get("content-disposition") ?? "",
+			/^attachment;/,
+		);
+		assert.equal(download.headers.get("x-content-type-options"), "nosniff");
+		assert.equal(download.headers.get("cache-control"), "no-store");
+		assert.equal(
+			(await fetchAttachment(id(322), { DEAL_DOCUMENTS: downloadBucket }))
+				.status,
+			404,
+		);
+		assert.equal((await fetchAttachment(firstFile.document_id)).status, 503);
+		files.delete(missingKey);
+		const missing = await fetchAttachment(firstFile.document_id, {
+			DEAL_DOCUMENTS: downloadBucket,
+		});
+		assert.equal(missing.status, 422);
+		assert.partialDeepStrictEqual(await missing.json(), {
+			error: "reply_attachment_unavailable",
+		});
+		files.set(missingKey, savedBytes);
+		assert.deepEqual(transactions, [0, 0]);
 		assert.partialDeepStrictEqual(lease.manifest, { attachments: manifest });
 		assert.ok(isArguments(lease.manifest));
 		assert.equal(sortedHash(lease.manifest), approved.manifest_sha256);

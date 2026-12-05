@@ -325,9 +325,13 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	);
 
 	await t.test(
-		"SH-1 the optional invite names no deal and carries no credential",
+		"SH-1 concurrent and retried invites send once without a deal name or credential",
 		async () => {
 			sent.length = 0;
+			await Promise.all([
+				sendPortalInvite(env, deal, contactA),
+				sendPortalInvite(env, deal, contactA),
+			]);
 			await sendPortalInvite(env, deal, contactA);
 			const [invite] = sent;
 			assert.ok(invite);
