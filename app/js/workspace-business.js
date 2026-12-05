@@ -1282,9 +1282,9 @@ async function loadTiles() {
 
 const FOCUSABLE = 'summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-// Only a list's card is a drawer; the tiles and People worth meeting keep the phone-only dialog.
+// Clients cards and vendor list cards are drawers; vendor tiles and People worth meeting keep the phone-only dialog.
 function listDrawer() {
-  return drawerWidth.matches && !showsTiles(view.query)
+  return drawerWidth.matches && (view.dataset === "clients" || !showsTiles(view.query))
     && document.body.dataset.directoryView !== "meetings" && !cardSection?.stage.childElementCount;
 }
 

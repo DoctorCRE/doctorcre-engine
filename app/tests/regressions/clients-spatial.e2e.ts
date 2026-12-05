@@ -69,6 +69,25 @@ const computerSizes = [
 ];
 const states: Read[] = ["loading", "failed", "empty", "sparse", "typical", "heavy"];
 
+test("#2206 a direct client link keeps keyboard focus in the drawer", tags, async ({ app, browser }) => {
+  const stub = await stubClients(app, browser);
+  await browser.setViewport({ width: 844, height: 390 });
+  await open(app, browser, stub, "heavy", `/clients?record=${richClientId}`);
+  for (const key of ["Tab", "Shift+Tab"]) {
+    for (let i = 0; i < 30; i++) {
+      await browser.keyboard.press(key);
+      expect(
+        await browser.evaluate(() => Boolean(document.getElementById("recordPanel")?.contains(document.activeElement))),
+      ).toBe(true);
+    }
+  }
+  expect(await browser.locator("#recordPanel").getAttribute("aria-modal")).toBe("true");
+  await browser.locator("#recordBack").click();
+  await expect(browser.locator("#recordPanel")).toBeHidden();
+  await browser.locator("#searchInput").focus();
+  expect(await browser.evaluate(() => document.activeElement?.id ?? null)).toBe("searchInput");
+});
+
 type Fit = Awaited<ReturnType<typeof clientsFit>>;
 function clientsFit(browser: Browser) {
   return browser.evaluate(() => {
