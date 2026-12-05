@@ -29,7 +29,10 @@ import {
 	emailSuggestionTitle,
 	savedEmailAction,
 } from "../home-email-title.ts";
-import { readHomeReviewCards } from "../home-inbox-review.ts";
+import {
+	authorizedProposalRoutes,
+	readHomeReviewCards,
+} from "../home-inbox-review.ts";
 import { type StepItem, stepCopy, stepItemFields } from "../home-steps.ts";
 import type { DB, JsonObject } from "../next-database.d.ts";
 import {
@@ -336,10 +339,73 @@ type WorkflowSuggestionContext = {
 	proposals: Parameters<typeof workflowSuggestionStep>[0]["proposals"];
 };
 
+type ProposalBallHolder = {
+	proposal_id: string;
+	user_id: string;
+	display_name: string;
+	routing_revision: string;
+};
+
+const proposalBallHolders = (deal: Expression<string>) => sql<
+	ProposalBallHolder[]
+>`(select coalesce(json_agg(json_build_object('proposal_id', route.proposal_id,
+		'user_id', route.ball_user_id, 'display_name', route.ball_display_name,
+		'routing_revision', route.routing_revision) order by route.proposal_id), '[]')
+	from ${authorizedProposalRoutes} route where route.deal_id = ${deal})`;
+
+const notFound = { error: "not_found" } as const;
+
 export async function readNextDealDetail(
 	db: Transaction<DB>,
 	deal: string,
 	userId?: string,
+) {
+	const read = await readDealTimeline(db, deal, userId, false);
+	return read?.timeline ?? notFound;
+}
+
+// The Deal page shows only the proposals whose ball the viewer holds.
+export async function readNextDealPage(
+	db: Transaction<DB>,
+	deal: string,
+	userId: string,
+) {
+	const read = await readDealTimeline(db, deal, userId, true);
+	if (!read) return notFound;
+	const { timeline, holders } = read;
+	const actions = new Map(
+		holders
+			.filter(({ user_id }) => user_id === userId)
+			.map((route) => [
+				route.proposal_id,
+				{
+					ball_user_id: route.user_id,
+					ball_display_name: route.display_name,
+					routing_revision: route.routing_revision,
+				},
+			]),
+	);
+	function project<T extends { proposal_id: string | null }>(proposals: T[]) {
+		return proposals.flatMap((proposal) => {
+			if (!proposal.proposal_id) return [proposal];
+			const route = actions.get(proposal.proposal_id);
+			return route ? [{ ...proposal, ...route }] : [];
+		});
+	}
+	const page = {
+		...timeline,
+		proposal_ball_holders: holders,
+		email_follow_ups: project(timeline.email_follow_ups),
+		workflow_suggestions: project(timeline.workflow_suggestions),
+	};
+	return page satisfies NextDealTimeline;
+}
+
+async function readDealTimeline(
+	db: Transaction<DB>,
+	deal: string,
+	userId: string | undefined,
+	withHolders: boolean,
 ) {
 	const record = await db
 		.with(
@@ -406,9 +472,13 @@ export async function readNextDealDetail(
 					where ws.deal_id = detail.id
 				), '[]'::jsonb)
 			) end`.as("workflow_suggestion_context"),
+			(withHolders
+				? proposalBallHolders(sql.ref("detail.id"))
+				: sql<ProposalBallHolder[]>`'[]'::json`
+			).as("proposal_ball_holders"),
 		])
 		.executeTakeFirst();
-	if (!record) return { error: "not_found" as const };
+	if (!record) return null;
 	const {
 		today,
 		commissions,
@@ -424,6 +494,7 @@ export async function readNextDealDetail(
 		workflow_suggestion_context,
 		workflow_suggestions,
 		latest_released,
+		proposal_ball_holders,
 		...detail
 	} = record;
 	const {
@@ -581,7 +652,10 @@ export async function readNextDealDetail(
 			...(checklist.workflow && { workflow: checklist.workflow }),
 		},
 	};
-	return timeline satisfies NextDealTimeline;
+	return {
+		timeline: timeline satisfies NextDealTimeline,
+		holders: proposal_ball_holders,
+	};
 }
 
 const correspondenceOf = (
