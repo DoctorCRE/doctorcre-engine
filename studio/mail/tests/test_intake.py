@@ -1,0 +1,198 @@
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier, Lock, get_ident
+from types import SimpleNamespace
+import unittest
+
+from studio.mail.engine import JobError, Reply
+from studio.mail.intake import Intake, LEAD_LABELS, capture
+from studio.mail.state import key, read, save
+
+from test_lease_text import pdf
+from test_runtime import CONFIG, DEAL, DRAFT, Engine, NOW, SENDER
+
+
+def message(mid, **fields):
+    return {"id": mid, "message_id": f"{mid}@example.test", "sent_unix": NOW.timestamp(),
+            "subject": "Re: Sample deal", "sender": SENDER, "body_kind": "full", "body": "Sample email",
+            **fields}
+
+
+def snapshot(*messages, attachments=()):
+    return SimpleNamespace(messages=messages, sent=[], events=[], meta={}, attachments=attachments)
+
+
+class MailBatchTests(unittest.TestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(TemporaryDirectory())) / "state.json"
+        self.flushes = 0
+        self.thread = get_ident()
+
+    def intake(self, state, door, config=CONFIG):
+        def flush():
+            self.assertEqual(get_ident(), self.thread)
+            save(self.path, state)
+            self.flushes += 1
+
+        return Intake(config, state, flush, door, NOW)
+
+    def test_twenty_emails_overlap_and_flush_once(self):
+        joined = Barrier(4, timeout=3)
+        threads = set()
+        lock = Lock()
+
+        def submit(request):
+            with lock:
+                threads.add(get_ident())
+            joined.wait()
+            return Reply(201, {"activity_id": request["email"]["message_id"]})
+
+        door = Engine(**{"/jobs/activities": submit})
+        worker = self.intake({}, door)
+        messages = [message(f"mail-{i}") for i in range(20)]
+        worker.stage(snapshot(*messages), {}, Counter())
+        worker.send_mail({})
+
+        self.assertEqual(len(threads), 4)
+        self.assertEqual(self.flushes, 1)
+        self.assertFalse(worker.failed)
+        self.assertCountEqual([request["idempotency_key"] for _, _, request in door.calls],
+                              [key("engine", CONFIG.owner, CONFIG.account, mail["message_id"], "activity")
+                               for mail in messages])
+        stored = read(self.path)["engine_mail"]["emails"]
+        self.assertEqual({mid: (row["outcome"], row["activity_id"]) for mid, row in stored.items()},
+                         {mail["message_id"]: ("stored", mail["message_id"]) for mail in messages})
+
+    def test_next_batch_starts_after_the_previous_receipts_are_durable(self):
+        def submit(request):
+            if request["email"]["message_id"] == "mail-20@example.test":
+                saved = read(self.path)["engine_mail"]["emails"]
+                self.assertEqual(sum(row.get("outcome") == "stored" for row in saved.values()), 20)
+            return Reply(201)
+
+        worker = self.intake({}, Engine(**{"/jobs/activities": submit}))
+        worker.stage(snapshot(*(message(f"mail-{i}") for i in range(21))), {}, Counter())
+        worker.send_mail({})
+        self.assertEqual(self.flushes, 2)
+
+    def test_partial_batch_keeps_acknowledged_emails_and_replays_pending_keys(self):
+        for problem, expected_failed, outcome in [(Reply(503), True, None),
+                (Reply(409, {"error": "email_not_stored"}), True, None),
+                (Reply(422), False, "refused"), (JobError("lost reply"), False, None)]:
+            with self.subTest(problem=problem):
+                blocked = "blocked@example.test"
+
+                def submit(request):
+                    if request["email"]["message_id"] != blocked:
+                        return Reply(201, {"status": "stored", "activity_id": DRAFT})
+                    if isinstance(problem, JobError):
+                        raise problem
+                    return problem
+
+                door = Engine(**{"/jobs/activities": submit})
+                worker = self.intake({}, door)
+                worker.stage(snapshot(message("blocked"), message("acknowledged")), {}, Counter())
+                worker.save()
+                if isinstance(problem, JobError):
+                    with self.assertRaisesRegex(JobError, "lost reply"):
+                        worker.send_mail({})
+                else:
+                    worker.send_mail({})
+                self.assertEqual(worker.failed, expected_failed)
+                saved = read(self.path)
+                emails = saved["engine_mail"]["emails"]
+                ack = emails["acknowledged@example.test"]
+                self.assertEqual((ack["outcome"], ack["activity_id"]), ("stored", DRAFT))
+                self.assertEqual(emails[blocked].get("outcome"), outcome)
+                original = next(request for _, _, request in door.calls if request["email"]["message_id"] == blocked)
+
+                retry = Engine(**{"/jobs/activities": {"status": "stored"}})
+                self.intake(saved, retry).send_mail({})
+                self.assertEqual(retry.calls, [] if outcome
+                                 else [("POST", "/jobs/activities", original)])
+
+    def test_lead_fallback_is_durable_before_post_and_after_reply(self):
+        for split in (True, False):
+            with self.subTest(split=split):
+                config = SimpleNamespace(**(vars(CONFIG) | {"owner": "dell", "account": "dell@example.test"}))
+                body = "Name: Example Prospect\nEmail: prospect@example.test\nRequest: Find a suite"
+                mail = message("lead", body=body, authored=body, history="Earlier email")
+                mid = mail["message_id"]
+                sources = {SENDER: LEAD_LABELS}
+
+                def fallback(request):
+                    row = read(self.path)["engine_mail"]["emails"][mid]
+                    self.assertEqual(row["request"], request)
+                    self.assertNotIn("outcome", row)
+                    return Reply(201, {"activity_id": DRAFT})
+
+                door = Engine(**{"/jobs/leads/email-intake": lambda _: Reply(422),
+                                 "/jobs/activities": fallback})
+                worker = self.intake({}, door, config)
+                worker.stage(snapshot(mail), sources, Counter())
+                if not split:
+                    worker.emails[mid].pop("send_lead_split")
+                staged = worker.emails[mid]["request"]
+                worker.send_mail(sources)
+                lead = {**staged, "idempotency_key": key("engine", "dell", config.account, mid, "lead-intake")}
+                if not split:
+                    lead["email"] = {k: v for k, v in lead["email"].items() if k not in {"authored", "history"}}
+                activity = {"kind": "email", "idempotency_key": key("engine", "dell", config.account, mid, "activity"),
+                            "email": staged["email"], "happened_at": NOW.isoformat()}
+                self.assertEqual(door.calls, [("POST", "/jobs/leads/email-intake", lead),
+                                             ("POST", "/jobs/activities", activity)])
+                row = read(self.path)["engine_mail"]["emails"][mid]
+                self.assertEqual((row["request"], row["outcome"], row["activity_id"]), (activity, "stored", DRAFT))
+                self.assertEqual(row.get("send_lead_split"), True if split else None)
+
+    def test_lead_key_reuse_records_refusal_without_fallback(self):
+        door = Engine(**{"/jobs/leads/email-intake": lambda _: Reply(409, {"error": "key_reuse"})})
+        worker = self.intake({}, door)
+        sources = {SENDER: LEAD_LABELS}
+        worker.stage(snapshot(message("lead", body="Name: Example Prospect\nEmail: prospect@example.test\nRequest: Space")),
+                     sources, Counter())
+        worker.send_mail(sources)
+        row = read(self.path)["engine_mail"]["emails"]["lead@example.test"]
+        self.assertEqual(row["outcome"], "refused")
+        self.assertEqual(row["request"]["kind"], "lead_source")
+        self.assertFalse(worker.failed)
+
+    def test_capture_finishes_email_batch_before_invoice_attachment_and_pdf(self):
+        data = pdf("LEASE AGREEMENT")
+        digest = sha256(data).hexdigest()
+        lease = message("lease")
+        attach = {"id": 1, "message_id": lease["id"], "name": "example.pdf", "size": len(data),
+                  "name_verified": True, "path": "example.pdf"}
+        copied = snapshot(lease, message("other", sender="other@example.net"), attachments=[attach])
+        links_path = "/jobs/filed-emails?limit=200"
+        file_path = f"/jobs/files/{digest}"
+        extraction_path = f"/jobs/deals/{DEAL}/documents/{DRAFT}/extractions"
+
+        def invoice_senders(_):
+            emails = read(self.path)["engine_mail"]["emails"]
+            self.assertEqual({mid: row["outcome"] for mid, row in emails.items()},
+                             {"lease@example.test": "stored", "other@example.test": "stored"})
+            return Reply(200, {"senders": [SENDER]})
+
+        door = Engine(**{
+            "/jobs/leads/sources": {"senders": []}, "/jobs/activities": {"status": "stored"},
+            "/jobs/invoice-emails/senders": invoice_senders, "/jobs/invoice-emails": {},
+            file_path: {}, "/jobs/attachments": {"status": "filed", "deal_id": DEAL, "document_id": DRAFT},
+            extraction_path: {}, links_path: {"emails": [{"activity_id": DRAFT, "deal_ids": [DEAL],
+                "happened_at": NOW.isoformat(), "body": "See https://loopnet.com/example"}], "next_cursor": "next"},
+            "/jobs/calendar/agenda": {},
+        })
+        state = {}
+        self.assertTrue(capture(CONFIG, state, lambda: save(self.path, state), door, copied, NOW, lambda _: data))
+        self.assertEqual([path for _, path, _ in door.calls],
+                         ["/jobs/leads/sources", "/jobs/activities", "/jobs/activities", "/jobs/invoice-emails/senders",
+                          "/jobs/invoice-emails", file_path, "/jobs/attachments", extraction_path, links_path,
+                          "/jobs/activities", "/jobs/calendar/agenda"])
+        saved = read(self.path)
+        self.assertEqual(saved["engine_mail"]["emails"][lease["message_id"]]["invoice"], "stored")
+        self.assertEqual(saved["engine_links_cursor"], "next")
+        note = saved["engine_mail"]["notes"][f"{DRAFT}|{DEAL}"]
+        self.assertEqual(note["outcome"], "stored")
+        self.assertEqual(note["request"]["idempotency_key"], key("engine", CONFIG.owner, CONFIG.account, "links", DRAFT, DEAL))
