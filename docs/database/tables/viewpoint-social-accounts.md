@@ -2,6 +2,19 @@
 
 Each line shows a connection. The foreign keys below name the exact columns.
 
+### Brand term
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Brand term"]
+```
+
 ### Social account
 
 ```mermaid
@@ -47,6 +60,7 @@ flowchart LR
 | [post](next.post.md) (`social_account_id`, `platform`)                                | [social_account](next.social_account.md) (`id`, `platform`)            |
 | [social_account](next.social_account.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                                    |
 | [social_account](next.social_account.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                                    |
+| [social_account](next.social_account.md) (`owner_party_id`, `x_owned_by_partner`)     | [app_user](next.app_user.md) (`id`, `is_account_partner`)              |
 | [social_account](next.social_account.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                            |
 | [social_account](next.social_account.md) (`owner_party_id`)                           | [party](next.party.md) (`id`)                                          |
 | [social_sign_in](next.social_sign_in.md) (`signed_in_by_user_id`)                     | [app_user](next.app_user.md) (`id`)                                    |
@@ -56,9 +70,10 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Marketing posts](viewpoint-marketing-posts.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (4)
+[Marketing posts](viewpoint-marketing-posts.md) (1) · [People](viewpoint-people.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (5)
 
 ## Tables
 
+- [Brand term](next.brand_term.md)
 - [Social account](next.social_account.md)
 - [Social sign in](next.social_sign_in.md)

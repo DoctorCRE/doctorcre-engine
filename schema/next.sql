@@ -2959,9 +2959,9 @@ create table platform_format (
 
 insert into platform_format
 select platform, unnest(formats) from (values
-	('x', array['text', 'photo', 'photo_set', 'video']),
+	('x', array['text', 'photo', 'photo_set']),
 	('linkedin', array['text', 'photo', 'photo_set', 'document', 'video']),
-	('facebook', array['text', 'photo', 'video']),
+	('facebook', array['text', 'photo', 'photo_set', 'video']),
 	('instagram', array['photo', 'photo_set', 'video'])
 ) as offered (platform, formats);
 
@@ -3057,6 +3057,43 @@ end $$;
 -- The external bridge has its own publisher.
 create trigger post_engine_publishes_from before insert or update of status, external_publisher on post
 	for each row when (new.external_publisher is null and new.status in ('scheduled', 'publishing')) execute function post_engine_publishes_from();
+
+create function post_blotato_before_engine_publishes_from() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+declare
+	cut_over timestamptz;
+begin
+	-- Lock the account even before it cuts over, so its time cannot move until this save ends.
+	select engine_publishes_from into cut_over from social_account where id = new.social_account_id for share;
+	if new.scheduled_at >= cut_over then
+		raise exception 'Blotato holds only posts scheduled before the account cuts over'
+			using errcode = 'check_violation', constraint = 'post_blotato_before_engine_publishes_from';
+	end if;
+	return new;
+end $$;
+
+create trigger post_blotato_before_engine_publishes_from
+	before insert or update of status, external_publisher, scheduled_at, social_account_id on post
+	for each row when (new.external_publisher = 'blotato' and new.status in ('drafted', 'scheduled', 'publishing'))
+	execute function post_blotato_before_engine_publishes_from();
+
+create function social_account_one_publisher() returns trigger
+language plpgsql set search_path = pg_catalog, next, pg_temp as $$
+begin
+	if exists (
+		select from post
+		where social_account_id = new.id and status in ('drafted', 'scheduled', 'publishing')
+		and case when external_publisher = 'blotato' then scheduled_at >= new.engine_publishes_from
+			else new.engine_publishes_from is null or scheduled_at < new.engine_publishes_from end
+	) then
+		raise exception 'live posts would be assigned to the wrong publisher at the new cut-over'
+			using errcode = 'check_violation', constraint = 'social_account_one_publisher';
+	end if;
+	return new;
+end $$;
+
+create trigger social_account_one_publisher before update of engine_publishes_from on social_account
+	for each row execute function social_account_one_publisher();
 
 -- An edit is a new version, never an overwrite; the latest version is the one posted.
 create table post_text (
@@ -3526,12 +3563,17 @@ create constraint trigger marketing_attribution_party_found_by_post after insert
 
 create table post_handoff (
 	post_id uuid not null,
-	action text not null check (action in ('submit', 'cancel')),
+	action text not null check (action in ('submit', 'cancel', 'prepare')),
 	text_version smallint not null,
 	external_id text not null check (external_id ~ '\S'),
 	primary key (post_id, action, text_version),
 	foreign key (post_id, text_version) references post_text
 );
+
+create table brand_term (
+	term text primary key check (term ~ '^\S(.*\S)?$' and char_length(term) <= 80)
+);
+
 -- Commissions (walkthrough 4, topic E). Real shares and thresholds are the partners' rows, never in this repo.
 -- A deal's commission, once: what it is expected to bring while open, and the gross the brokerage collects.
 create table commission (
@@ -4303,6 +4345,15 @@ begin
 	end loop;
 end $$;
 
+alter table social_account
+	add column x_owned_by_partner boolean generated always as (case when platform = 'x' then true end) stored,
+	add constraint social_account_x_personal foreign key (owner_party_id, x_owned_by_partner)
+		references app_user (id, is_account_partner);
+
+alter table post
+	add column x_reply_to text constraint post_x_reply_to_check check (x_reply_to ~ '^[0-9]{1,19}$'),
+	add constraint post_reply_only_on_x check (x_reply_to is null or platform = 'x');
+
 do $$
 declare
 	acting_job text := coalesce(current_setting('engine.job', true), '');
@@ -4473,7 +4524,7 @@ begin atomic
 	)
 	select jsonb_build_object(
 		'accounts', (
-			select coalesce(jsonb_agg(to_jsonb(a) || jsonb_build_object(
+			select coalesce(jsonb_agg(to_jsonb(a) - 'x_owned_by_partner' || jsonb_build_object(
 				'posts', r.posts, 'best', r.best - 'social_account_id', 'worst', r.worst - 'social_account_id'
 			) order by a.platform, a.handle), '[]')
 			from social_account a join ranked r on r.social_account_id = a.id
@@ -4895,7 +4946,7 @@ do $$ begin
 		grant select, insert on all tables in schema %1$I to engine', current_schema());
 end $$;
 -- Which metrics and formats a platform offers, and the relationship levels, are schema decisions.
-revoke insert on platform_metric, platform_format, relationship_level, practice_type from engine;
+revoke insert on platform_metric, platform_format, relationship_level, practice_type, brand_term from engine;
 revoke insert on census_county from engine;
 -- Only the owner adds a user or a job, because every change is signed with one.
 revoke insert on app_user, job from engine;

@@ -45,6 +45,14 @@ before(async () => {
 		drop table next.idea_scope, next.idea_source, next.rotation_rule, next.post_quality_check;
 		drop trigger post_approved_before_scheduled on next.post;
 		drop trigger post_engine_publishes_from on next.post;
+		drop trigger post_blotato_before_engine_publishes_from on next.post;
+		drop trigger social_account_one_publisher on next.social_account;
+		drop function next.post_blotato_before_engine_publishes_from(), next.social_account_one_publisher();
+		alter table next.social_account drop column x_owned_by_partner;
+		alter table next.post drop column x_reply_to;
+		drop table next.brand_term;
+		delete from next.platform_format where (platform, format) = ('facebook', 'photo_set');
+		insert into next.platform_format values ('x', 'video');
 		alter table next.idea drop column builds_on_idea_id, drop column what_changed, drop column is_exploration;
 		alter table next.design_template drop column format, drop column document_id, drop column introduced_on,
 			drop column retired_on, drop column is_approved;
