@@ -96,12 +96,52 @@ test("DC-2 and DC-7 show the addressed contact only their own request beside sha
 
 test("DC-8 serves attachments with UTF-8 filenames and checks each requested byte range", async (t) => {
 	const f = await laneCFixture(t);
+	const { bucket, objects } = f.r2;
+	const calls: { method: string; key: string; transactions: number }[] = [];
+	async function observe(method: string, key: string) {
+		const { rows } = await f.db.query<{ count: number }>(
+			`select count(*)::int as count from pg_stat_activity
+			 where datname = current_database() and pid <> pg_backend_pid()
+			 and xact_start is not null`,
+		);
+		const row = rows[0];
+		assert.ok(row);
+		calls.push({ method, key, transactions: row.count });
+	}
+	const headObject = bucket.head.bind(bucket);
+	t.mock.method(bucket, "head", async (key: string) => {
+		await observe("head", key);
+		return headObject(key);
+	});
+	const getObject = bucket.get.bind(bucket);
+	t.mock.method(bucket, "get", async (key: string, options?: R2GetOptions) => {
+		await observe("get", key);
+		return getObject(key, options);
+	});
+	await f.db.query("set engine.job = 'old_system'");
+	await f.db.query(
+		`insert into document (deal_id, kind, name, r2_key, r2_bucket, content_type, bytes, sha256, version, supersedes_id)
+		 select document.deal_id, document.kind, 'Replacement.pdf', 'example/replacement', r2_bucket,
+			content_type, 3, repeat('b', 64), 2, subject_id
+		 from portal_release join document on document.id = subject_id where portal_release.id = $1`,
+		[f.fileRelease],
+	);
+	objects.set("example/replacement", { data: Buffer.from("new") });
+
 	const path = `/files/${f.fileRelease}`;
 	const response = await f.client(path);
 	assert.equal(response.status, 200);
 	assert.equal(await response.text(), "abcdef");
 	assert.equal(response.headers.get("x-content-type-options"), "nosniff");
 	assert.equal(response.headers.get("cache-control"), "private, no-store");
+	assert.equal(response.headers.get("content-type"), "application/pdf");
+	assert.equal(response.headers.get("content-length"), "6");
+	assert.equal(response.headers.get("accept-ranges"), "bytes");
+	assert.equal(
+		response.headers.get("content-security-policy"),
+		"sandbox; default-src 'none'",
+	);
+	assert.ok(response.headers.get("x-portal-csrf"));
 	assert.equal(
 		response.headers.get("content-disposition"),
 		"attachment; filename=\"Ex_mple report.pdf\"; filename*=UTF-8''Ex%C3%A4mple%20report.pdf",
@@ -109,12 +149,18 @@ test("DC-8 serves attachments with UTF-8 filenames and checks each requested byt
 	const range = await f.client(path, { headers: { Range: "bytes=1-3" } });
 	assert.equal(range.status, 206);
 	assert.equal(range.headers.get("content-range"), "bytes 1-3/6");
+	assert.equal(range.headers.get("content-length"), "3");
 	assert.equal(await range.text(), "bcd");
 	const unsatisfiable = await f.client(path, {
 		headers: { Range: "bytes=9-" },
 	});
 	assert.equal(unsatisfiable.status, 416);
 	assert.equal(unsatisfiable.headers.get("content-range"), "bytes */6");
+	assert.equal(unsatisfiable.headers.get("x-portal-csrf"), null);
+	const fullHead = await f.client(path, { method: "HEAD" });
+	assert.equal(fullHead.status, 200);
+	assert.deepEqual([...fullHead.headers], [...response.headers]);
+	assert.equal(await fullHead.text(), "");
 	const head = await f.client(path, {
 		method: "HEAD",
 		headers: { Range: "bytes=-2" },
@@ -122,7 +168,34 @@ test("DC-8 serves attachments with UTF-8 filenames and checks each requested byt
 	assert.equal(head.status, 206);
 	assert.equal(head.headers.get("content-range"), "bytes 4-5/6");
 	assert.equal(await head.text(), "");
-	const reads = f.r2.calls.reads;
+
+	const photo = await f.client(`/files/${f.propertyRelease}?photo=1`);
+	assert.equal(photo.status, 200);
+	assert.equal(photo.headers.get("content-type"), "image/png");
+	assert.equal(photo.headers.get("content-disposition"), null);
+	await photo.arrayBuffer();
+
+	await f.db.query(
+		`insert into deal_party (deal_id, party_id, role) values ($1, $2, 'client_contact')`,
+		[f.siblingDeal, f.other],
+	);
+	await f.db.query(
+		`insert into portal_enrollment (deal_id, party_id, deal_party_role, enrolled_by)
+		 values ($1, $2, 'client_contact', $3)`,
+		[f.siblingDeal, f.other, f.owner],
+	);
+	await f.db.query(
+		"update portal_enrollment set revoked_at = now() where deal_id = $1 and party_id = $2",
+		[f.deal, f.other],
+	);
+	assert.equal((await f.client(path, {}, "other")).status, 404);
+
+	objects.delete("example/shared");
+	const missing = await f.client(path);
+	assert.equal(missing.status, 404);
+	assert.equal(missing.headers.get("x-portal-csrf"), null);
+	assert.equal((await f.client(path, { method: "HEAD" })).status, 404);
+
 	await f.db.query(
 		"update portal_release set withdrawn_at = now() where id = $1",
 		[f.fileRelease],
@@ -131,5 +204,14 @@ test("DC-8 serves attachments with UTF-8 filenames and checks each requested byt
 		(await f.client(path, { headers: { Range: "bytes=0-" } })).status,
 		404,
 	);
-	assert.equal(f.r2.calls.reads, reads);
+	assert.deepEqual(calls, [
+		...["get", "head", "get", "head", "head", "head"].map((method) => ({
+			method,
+			key: "example/shared",
+			transactions: 0,
+		})),
+		{ method: "get", key: "example/photo", transactions: 0 },
+		{ method: "get", key: "example/shared", transactions: 0 },
+		{ method: "head", key: "example/shared", transactions: 0 },
+	]);
 });
