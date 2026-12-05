@@ -225,28 +225,22 @@ dialog::backdrop { background: var(--scrim); }
 .stage-dialog form { display: grid; gap: var(--space-4); }
 .stage-dialog label { display: grid; gap: var(--space-2); }
 .stage-dialog textarea { width: 100%; min-height: 90px; }
-#saveStage { justify-self: start; min-width: 130px; border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
-#saveStage:hover { border-color: var(--accent-hover); background: var(--accent-hover); }
+/* The accent fill alone holds under 3:1 against a light dialog, so the button keeps an ink edge in every theme. */
+#saveStage { justify-self: start; min-width: 130px; border-color: var(--accent-ink); background: var(--accent); color: var(--on-accent); }
+#saveStage:hover { background: var(--accent-hover); }
 .maplibregl-ctrl-attrib { display: none; }
 .maplibregl-canvas:focus-visible { outline-offset: -4px; }
 
 /* --- responsive ---------------------------------------------------------------- */
 .stages-hidden { display: none; }
 .lane-cue { display: none; }
-/*
- * Computer: one bordered surface holds the stage lanes, meeting at hairline seams, and the Territory docked along
- * the bottom; each lane scrolls its own cards and the page never scrolls (owner, 2026-11-24 and 2026-12-04).
- */
-@media (min-width: 1024px) {
-  .leads-body .app-layout-main { display: flex; flex-direction: column; }
-  .leads-workspace { flex: 1; min-height: 0; }
-  .leads-workspace > * { flex: none; }
-  /* One toolbar row: search, the filters (which slide sideways when the row runs out), Stage and refresh. */
-  .leads-toolbar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
-  .leads-toolbar > .search { flex: 1 1 0; min-width: 10rem; max-width: 22rem; }
+/* A computer, a turned phone or a short screen keeps the filters on one row that slides sideways when it runs out. */
+@media (min-width: 1024px), (max-height: 500px) {
   .controls {
     --ring: calc(var(--focus-width) + 2px);
     container-type: scroll-state;
+    /* Holds the filters' hidden captions inside the sliding row, so they never widen the page. */
+    position: relative;
     display: flex;
     flex: 3 1 0;
     flex-wrap: nowrap;
@@ -281,6 +275,18 @@ dialog::backdrop { background: var(--scrim); }
   @container scroll-state(scrollable: inline-end) {
     .controls::after { display: block; }
   }
+}
+/*
+ * Computer: one bordered surface holds the stage lanes, meeting at hairline seams, and the Territory docked along
+ * the bottom; each lane scrolls its own cards and the page never scrolls (owner, 2026-11-24 and 2026-12-04).
+ */
+@media (min-width: 1024px) {
+  .leads-body .app-layout-main { display: flex; flex-direction: column; }
+  .leads-workspace { flex: 1; min-height: 0; }
+  .leads-workspace > * { flex: none; }
+  /* One toolbar row: search, the filters (which slide sideways when the row runs out), Stage and refresh. */
+  .leads-toolbar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+  .leads-toolbar > .search { flex: 1 1 0; min-width: 10rem; max-width: 22rem; }
   :is(.controls > label, .stage-nav) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .stage-nav { flex: 0 1 9rem; width: auto; margin: 0; }
   .board-status { flex: none; margin: 0; }
@@ -337,6 +343,23 @@ dialog::backdrop { background: var(--scrim); }
   .lead-card { padding: var(--space-1) var(--space-2) var(--space-2); }
   .stage-empty { padding: var(--space-2) var(--space-1); }
   #leadBoard :is(.filtered-list, .filtered-empty) { flex: 1; min-height: 0; align-content: start; padding: var(--space-3); overflow-y: auto; }
+  /* A chosen stage's list carries the lanes' solid fold over the leads hidden below its frame. */
+  #leadBoard > .filtered-list { container-type: scroll-state; }
+  #leadBoard > .filtered-list::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: none;
+    grid-column: 1 / -1;
+    height: var(--space-1);
+    margin-block-start: calc(-1 * (var(--space-3) + var(--space-1)));
+    border-top: var(--hairline-width) solid var(--fg-quiet);
+    background: var(--lane-ground);
+  }
+  @container scroll-state(scrollable: bottom) {
+    #leadBoard > .filtered-list::after { display: block; }
+  }
   /* The Territory docks along the bottom of the surface, on the seam under the lanes. */
   .territory {
     position: relative;
@@ -366,7 +389,7 @@ dialog::backdrop { background: var(--scrim); }
   @container scroll-state(scrollable: bottom) {
     .territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts::after { display: block; }
   }
-  #marketCounts button { flex: none; background: var(--surface-2); }
+  #marketCounts button { flex: none; border-color: var(--leads-edge); background: var(--surface-2); }
   #moreMarkets { grid-area: 1 / 3; border-radius: var(--radius-round); }
   #showTerritory { grid-area: 1 / 4; }
   .territory:has(#moreMarkets[aria-expanded="true"]) > :is(.section-heading, #moreMarkets, #showTerritory) { align-self: start; min-height: var(--touch); }
@@ -407,13 +430,14 @@ dialog::backdrop { background: var(--scrim); }
   .detail-overview, .detail-columns { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .stage-proposal { font-size: var(--font-size-2); }
 }
-/* A turned phone or a short screen: Stage joins the search row and stops pinning, and the filters take one row, so a lead shows on the first screen. */
+/* A turned phone or a short screen: the filters and Stage join the search row and Stage stops pinning, so a lead's name and owner show above the bottom menu. */
 @media (max-width: 1023px) and (max-height: 500px) {
-  .leads-workspace { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto; }
-  .stage-nav { grid-area: 1 / 2; position: static; width: auto; margin-bottom: var(--space-2); padding: 0; border: 0; background: none; }
+  .leads-workspace { grid-template-columns: minmax(7.5rem, 1fr) minmax(0, 2fr) minmax(7.5rem, 1fr) auto; }
+  .controls { grid-area: 1 / 2; margin: calc(-1 * var(--ring)) 0 calc(var(--space-2) - var(--ring)); }
+  .controls > label { flex: 0 0 9.5rem; }
+  .stage-nav { grid-area: 1 / 3; position: static; width: auto; margin-bottom: var(--space-2); padding: 0; border: 0; background: none; }
   .stage-nav > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .board-status { grid-area: 1 / 3; }
-  .controls { grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); }
+  .board-status { grid-area: 1 / 4; }
   .stage-column[data-expanded="true"] .stage-head { top: var(--leads-header-offset, 0px); }
 }
 @media (prefers-reduced-motion: reduce) {

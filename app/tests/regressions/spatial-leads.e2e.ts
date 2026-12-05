@@ -94,6 +94,23 @@ for (const [state, board] of boards)
       }
       expect(fits.filtered?.quiet, "the quiet status shows in the toolbar").toBe(true);
       expect(fits.territory?.map, "the map shows").toBe(true);
+      // A chosen stage's list that runs past its frame carries the solid fold, which clears at its last lead.
+      await browser.locator("#stageFilter").selectOption({ value: "archived" });
+      await settled(browser);
+      const archived = await listFold(browser);
+      const report = `${state} archived ${viewport.width}x${viewport.height}: ${JSON.stringify(archived)}`;
+      expect(archived.overflows ? archived.cue : "none", report).toBe(archived.overflows ? "solid" : "none");
+      if (archived.overflows) {
+        await browser.evaluate(() => {
+          const list = document.querySelector("#leadBoard > .filtered-list");
+          list?.scrollTo(0, list.scrollHeight);
+          return null;
+        });
+        await settled(browser);
+        expect((await listFold(browser)).cue, `${report} at its end`).toBe("none");
+      }
+      if (state === "heavy" && viewport.height <= 800) expect(archived.overflows, report).toBe(true);
+      await browser.locator("#stageFilter").selectOption({ value: "" });
     }
   });
 
@@ -125,6 +142,22 @@ test("B5 Leads keeps an open lead beside the board and a connection warning insi
     expectLeadsFit(warning, `warning ${viewport.width}x${viewport.height}: ${JSON.stringify(warning)}`);
   }
 });
+
+/** Whether the chosen stage's list runs past its frame, and the fold it paints: its solid edge, or none. */
+function listFold(browser: Browser) {
+  return browser.evaluate(() => {
+    const list = document.querySelector("#leadBoard > .filtered-list");
+    if (!list) return { overflows: false, cue: "missing" };
+    const fold = getComputedStyle(list, "::after");
+    return {
+      overflows: list.scrollHeight - list.clientHeight > 1,
+      cue:
+        fold.display !== "none" && fold.borderTopStyle === "solid" && Number.parseFloat(fold.borderTopWidth) > 0
+          ? "solid"
+          : "none",
+    };
+  });
+}
 
 type LeadsFit = Awaited<ReturnType<typeof leadsFit>>;
 function leadsFit(browser: Browser) {
@@ -196,9 +229,9 @@ function leadsFit(browser: Browser) {
   });
 }
 function expectLeadsFit(fit: LeadsFit, report: string) {
-  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.page, report).toBeLessThanOrEqual(0);
   expect(fit.sideways, report).toBeLessThanOrEqual(0);
-  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.region, report).toBeLessThanOrEqual(0);
   expect(fit.surfaceBottom, report).toBeLessThanOrEqual(0);
   expect(fit.toolbarRows, report).toBe(1);
   expect(fit.ragged, report).toBeLessThanOrEqual(1);
@@ -239,6 +272,13 @@ for (const [theme, assist] of [
     // filter and a chosen market.
     await openTerritory(browser);
     const board = await leadsContrast(browser);
+    // The keyboard walks from search across the filters, Stage, refresh and into the lanes; every ring it paints is measured.
+    await browser.locator("#leadSearch").click();
+    const rings = [await leadsContrast(browser, true)];
+    for (let step = 0; step < 16; step++) {
+      await browser.keyboard.press("Tab");
+      rings.push(await leadsContrast(browser, true));
+    }
     if (phone) await browser.locator("#leadBoard .lead-open").first().click();
     await expect(browser.locator("#leadDetail[open] #detailStage")).toBeVisible();
     await settled(browser);
@@ -254,30 +294,43 @@ for (const [theme, assist] of [
     await browser.locator("#marketCounts [data-market]").first().click();
     await settled(browser);
     const filters = await leadsContrast(browser);
-    for (const [state, { text, marks }] of Object.entries({ board, filters, detail, stage })) {
+    const focus = {
+      text: rings.flatMap((ring) => ring.text),
+      marks: rings.flatMap((ring) => ring.marks),
+      measured: rings.flatMap((ring) => ring.measured),
+    };
+    for (const [state, { text, marks }] of Object.entries({ board, focus, filters, detail, stage })) {
       expect(text, `text under 4.5:1 on the ${state}`).toEqual([]);
       expect(marks, `fields, buttons, chosen filters, cues and rings under 3:1 on the ${state}`).toEqual([]);
     }
     expect([...board.measured, ...filters.measured], "the open board's controls were measured").toEqual(
       expect.arrayContaining([
         "Search leads edge",
+        "Search leads placeholder",
         "Quiet leads pressed",
         "chosen market",
-        "focus ring",
-        ...(phone ? [] : ["chosen lead", "lane fold cue", "filter fold cue", "market fold cue"]),
+        ...(phone ? [] : ["chosen lead", "lane fold cue", "filter fold cue", "market fold cue", "market edge"]),
+      ]),
+    );
+    expect(focus.measured, "the keyboard's rings were measured on real controls").toEqual(
+      expect.arrayContaining([
+        "leadSearch focus ring",
+        "quietFilter focus ring",
+        "Refresh leads focus ring",
+        "lead focus ring",
       ]),
     );
     expect(detail.measured, "the open lead's controls were measured").toEqual(
       expect.arrayContaining(["copyLeadLink edge", "detailStage edge"]),
     );
     expect(stage.measured, "the stage review's controls were measured").toEqual(
-      expect.arrayContaining(["Cancel stage change edge"]),
+      expect.arrayContaining(["Cancel stage change edge", "saveStage edge"]),
     );
   });
 
 /** Text against what is behind it; every bordered field and button, pressed filter, chosen lead and fold cue against its own ground. */
-function leadsContrast(browser: Browser) {
-  return browser.evaluate(() => {
+function leadsContrast(browser: Browser, focusOnly = false) {
+  return browser.evaluate((focusOnly) => {
     const channels = (color: string) => {
       const probe = document.createElement("canvas").getContext("2d");
       if (!probe) return [0, 0, 0, 0];
@@ -325,17 +378,45 @@ function leadsContrast(browser: Browser) {
     const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
     const name = (node: Element) =>
       node.getAttribute("aria-label") || node.id || node.textContent?.trim() || node.getAttribute("placeholder");
-    // A bordered control's edge against what is behind it; a borderless quiet control and a filled one carry none.
+    // A painted line: a width, a style and a colour; anything less is no edge at all.
+    const painted = (style: CSSStyleDeclaration, side: "borderTop" | "outline") =>
+      Number.parseFloat(style[`${side}Width`]) > 0 &&
+      style[`${side}Style`] !== "none" &&
+      (channels(style[`${side}Color`])[3] ?? 0) > 0;
+    // The ring the keyboard paints on the focused control, or on the lead card's cover when the control is a lead.
+    const focused = document.activeElement;
+    const focusMarks: (readonly [string, number])[] =
+      focused?.matches(":focus-visible") && focused.closest(".leads-workspace, dialog[open]")
+        ? [focused].map((node) => {
+            const own = getComputedStyle(node);
+            const ring = painted(own, "outline") ? own : getComputedStyle(node, "::after");
+            return [
+              `${node.matches(".lead-open") ? "lead" : name(node)} focus ring`,
+              painted(ring, "outline") ? edge(node, ring.outlineColor) : 0,
+            ] as const;
+          })
+        : [];
+    const noText: string[] = [];
+    if (focusOnly)
+      return {
+        text: noText,
+        marks: focusMarks.filter(([, value]) => value < 3).map(([label, value]) => `${label} ${value.toFixed(2)}`),
+        measured: focusMarks.map(([label]) => label),
+      };
+    // Placeholder text is text: it holds 4.5:1 against its field.
+    const placeholders = all("input[placeholder], textarea[placeholder]")
+      .filter((node) => (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) && !node.value)
+      .map(
+        (node) =>
+          [
+            `${node.matches("#leadSearch") ? "Search leads" : name(node)} placeholder`,
+            ratio(channels(getComputedStyle(node, "::placeholder").color), backdrop(node)),
+          ] as const,
+      );
+    // A bordered control's edge against what is behind it, filled ones included; a borderless quiet control carries none.
     const bordered = all("button:not(:disabled), input, select, textarea, a.territory-entry, .lane-cue").filter(
-      (node) => {
-        const style = getComputedStyle(node);
-        return (
-          !node.matches(".market-marker, .sr-only") &&
-          Number.parseFloat(style.borderTopWidth) > 0 &&
-          (channels(style.borderTopColor)[3] ?? 0) > 0 &&
-          style.borderTopColor !== style.backgroundColor
-        );
-      },
+      (node) =>
+        !node.matches(".market-marker, .sr-only, #marketCounts button") && painted(getComputedStyle(node), "borderTop"),
     );
     const pressed = (selector: string, label: string) =>
       all(selector).map((node) => [label, edge(node, getComputedStyle(node).borderTopColor)] as const);
@@ -349,6 +430,14 @@ function leadsContrast(browser: Browser) {
       ),
       ...pressed('#quietFilter[aria-pressed="true"]', "Quiet leads pressed"),
       ...pressed('#marketCounts [aria-pressed="true"]', "chosen market"),
+      // On a computer every market chip in the dock is a bordered control, so an unpainted edge scores 0.
+      ...(innerWidth >= 1024 ? all('#marketCounts button:not([aria-pressed="true"])') : []).map(
+        (node) =>
+          [
+            "market edge",
+            painted(getComputedStyle(node), "borderTop") ? edge(node, getComputedStyle(node).borderTopColor) : 0,
+          ] as const,
+      ),
       ...all('.lead-card[data-selected="true"]').map(
         (card) => ["chosen lead", edge(card, getComputedStyle(card).outlineColor)] as const,
       ),
@@ -373,20 +462,19 @@ function leadsContrast(browser: Browser) {
               ratio(channels(getComputedStyle(list, "::after").borderTopColor), backdrop(list)),
             ] as const,
         ),
-      [
-        "focus ring",
-        ratio(
-          channels(getComputedStyle(document.documentElement).getPropertyValue("--focus-ring")),
-          backdrop(document.querySelector("#leadBoard .lead-card")),
-        ),
-      ] as const,
+      ...focusMarks,
     ];
     return {
-      text: [...new Set(text)],
+      text: [
+        ...new Set([
+          ...text,
+          ...placeholders.filter(([, value]) => value < 4.5).map(([label, value]) => `${label} ${value.toFixed(2)}`),
+        ]),
+      ],
       marks: marks.filter(([, value]) => value < 3).map(([label, value]) => `${label} ${value.toFixed(2)}`),
-      measured: [...new Set(marks.map(([label]) => label))],
+      measured: [...new Set([...marks, ...placeholders].map(([label]) => label))],
     };
-  });
+  }, focusOnly);
 }
 
 test("B5 Leads reads top to bottom on a phone and a small touch screen", {
@@ -409,6 +497,7 @@ test("B5 Leads reads top to bottom on a phone and a small touch screen", {
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(first)}`;
     // A lead's name and its owner line show on the first screen, above the bottom menu.
     expect(first.firstLeadShown, report).toBe(true);
+    expect(first.target, report).toBe(first.coarse ? 44 : 32);
     // A short screen pins nothing of the page's own, so the pinned bars never fill it.
     if (viewport.height <= 500) expect(first.stagePinned, report).toBe(false);
     await openTerritory(browser);
@@ -462,19 +551,29 @@ function leadsPhone(browser: Browser, top: boolean) {
       clipped: [...(scope?.querySelectorAll("button, h2, h3, .stage-head, .work-card-meta, a, summary") ?? [])]
         .filter((node) => visible(node) && !node.closest(".sr-only") && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim().slice(0, 40)),
-      // Every control a finger can reach is a whole 44px target, links and disclosures included.
-      small: !matchMedia("(pointer: coarse)").matches
-        ? []
-        : [...(scope?.querySelectorAll("button, a[href], input, select, textarea, summary, [data-drag-handle]") ?? [])]
-            .filter((node) => visible(node) && !node.closest(".sr-only, .maplibregl-ctrl"))
-            .filter((node) => {
-              const rect = node.getBoundingClientRect();
-              return rect.height < 44 || rect.width < 44;
-            })
-            .map(
-              (node) =>
-                `${node.textContent?.trim().slice(0, 30) || node.getAttribute("aria-label") || node.id} ${Math.round(node.getBoundingClientRect().width)}x${Math.round(node.getBoundingClientRect().height)}`,
-            ),
+      // The page's own target size: 44px under a coarse pointer, 32px with a mouse. A coarse pointer's 44px is also
+      // proven with real touch in test/leads-touch-browser.test.mjs, since this engine cannot emulate one.
+      coarse: matchMedia("(pointer: coarse)").matches,
+      target: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--touch")),
+      // Every control a finger can reach is a whole target in both directions, links and disclosures included; with a
+      // mouse, a link inside a line of text keeps the line's height (WCAG 2.5.8's inline exception).
+      small: [
+        ...(scope?.querySelectorAll(
+          matchMedia("(pointer: coarse)").matches
+            ? "button, a[href], input, select, textarea, summary, [data-drag-handle]"
+            : "button, input, select, textarea, summary, [data-drag-handle]",
+        ) ?? []),
+      ]
+        .filter((node) => visible(node) && !node.closest(".sr-only, .maplibregl-ctrl"))
+        .filter((node) => {
+          const rect = node.getBoundingClientRect();
+          const target = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--touch"));
+          return rect.height < target || rect.width < target;
+        })
+        .map(
+          (node) =>
+            `${node.textContent?.trim().slice(0, 30) || node.getAttribute("aria-label") || node.id} ${Math.round(node.getBoundingClientRect().width)}x${Math.round(node.getBoundingClientRect().height)}`,
+        ),
     };
   }, top);
 }
