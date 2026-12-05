@@ -85,22 +85,20 @@
         </div>
         <dialog id="calListRecord"></dialog>
       </div>
+      <div class="cal-extras">
+        <section class="cal-coming" id="calComing" aria-labelledby="agendaTitle" hidden>
+          <h3 id="agendaTitle">Coming up</h3>
+          <ol class="cal-agenda" id="calAgenda"></ol>
+        </section>
+      </div>
+      <dialog class="dialog cal-day-sheet" id="dayPanel" aria-labelledby="dayPanelTitle">
+        <header>
+          <h2 id="dayPanelTitle">Choose a day</h2>
+          <button class="cal-icon" type="button" id="dayPanelClose" aria-label="Close day"><span aria-hidden="true">×</span></button>
+        </header>
+        <div class="cal-day-sheet-body" id="dayPanelBody"></div>
+      </dialog>
     </section>
-
-    <dialog class="dialog cal-day-sheet" id="dayPanel" aria-labelledby="dayPanelTitle">
-      <header>
-        <h2 id="dayPanelTitle">Choose a day</h2>
-        <button class="cal-icon" type="button" id="dayPanelClose" aria-label="Close day"><span aria-hidden="true">×</span></button>
-      </header>
-      <div class="cal-day-sheet-body" id="dayPanelBody"></div>
-    </dialog>
-
-    <div class="cal-extras">
-      <section class="cal-coming" id="calComing" aria-labelledby="agendaTitle" hidden>
-        <h3 id="agendaTitle">Coming up</h3>
-        <ol class="cal-agenda" id="calAgenda"></ol>
-      </section>
-    </div>
   </main>
 
   <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>

@@ -33,6 +33,7 @@
         <summary>Filter</summary>
         <div>
           <div id="networkKindFilter"></div>
+          <div id="networkOwner" role="group" aria-label="Owner" hidden></div>
           <label for="networkTerritory">Territory</label
           ><select id="networkTerritory">
             <option value="">All territories</option></select
@@ -88,10 +89,10 @@
           <h2 id="networkHeading" class="sr-only" tabindex="-1">Relationship network</h2>
           <div class="relationship-graph-head">
             <div id="networkLegend" class="relationship-legend">
-              <span data-kind="vendor">◇ Vendors</span
-              ><span data-kind="client">○ Clients</span
-              ><span data-kind="lead">◎ Leads</span
-              ><span data-kind="deal">▣ Deals</span>
+              <span data-kind="vendor"><span aria-hidden="true">◇</span> Vendors</span
+              ><span data-kind="client"><span aria-hidden="true">○</span> Clients</span
+              ><span data-kind="lead"><span aria-hidden="true">◎</span> Leads</span
+              ><span data-kind="deal"><span aria-hidden="true">▣</span> Deals</span>
             </div>
             <div class="relationship-graph-tools">
               <button id="networkZoomOut" type="button" aria-label="Zoom out">

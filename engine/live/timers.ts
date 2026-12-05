@@ -30,6 +30,7 @@ export async function requestTimers(
 	const response = await binding.getByName("partners").fetch(
 		new Request("https://live-channel.internal/timers", {
 			method: "POST",
+			signal: AbortSignal.timeout(5_000),
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(timers),
 		}),

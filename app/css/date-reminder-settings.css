@@ -3,7 +3,6 @@
 
 #dateReminderSettings:not(:empty) {
   display: grid;
-  gap: var(--space-6);
 }
 
 .date-reminder-settings {
@@ -21,7 +20,7 @@
 
 .date-reminder-settings__meta {
   margin: 0;
-  color: var(--fg-quiet);
+  color: var(--fg-muted);
   font-size: var(--font-size-1);
   line-height: var(--line-height-body);
 }
@@ -48,7 +47,7 @@ label.date-reminder-settings__row {
   max-width: 100%;
   min-height: var(--touch);
   padding: var(--space-1) var(--space-3);
-  border: var(--hairline-width) solid var(--hairline-strong);
+  border: var(--hairline-width) solid color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
   border-radius: var(--radius-2);
   background: var(--surface-1);
   color: var(--fg);
@@ -66,7 +65,8 @@ label.date-reminder-settings__row {
 }
 
 .date-reminder-settings__input::placeholder {
-  color: var(--fg-quiet);
+  color: var(--fg-muted);
+  opacity: 1;
 }
 
 @media (hover: hover) {
@@ -76,21 +76,16 @@ label.date-reminder-settings__row {
   }
 }
 
-.date-reminder-settings__input:focus-visible,
-.date-reminder-settings__time:focus-visible {
-  outline: var(--focus-width) solid var(--focus-ring);
-  outline-offset: 1px;
-}
-
+/* An invalid field shows its error as an edge, so the focus ring stays the only outline. */
 .date-reminder-settings__input[aria-invalid="true"],
 .date-reminder-settings__time[aria-invalid="true"] {
-  outline: var(--focus-width) solid var(--status-danger);
-  outline-offset: 1px;
+  border-color: var(--status-danger);
+  box-shadow: inset 0 0 0 var(--hairline-width) var(--status-danger);
 }
 
 .date-reminder-settings__input:disabled,
 .date-reminder-settings__time:disabled {
-  color: var(--fg-quiet);
+  color: var(--fg-muted);
   border-style: dashed;
 }
 

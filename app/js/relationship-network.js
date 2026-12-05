@@ -1,4 +1,5 @@
 import { BUSINESS_TIME_ZONE } from "./business-date.js";
+import { partnerName } from "./visual-system.js";
 import { mountIntroductionRequest, mountRelationshipKindFilter, relationshipKind } from "./ui-relationship-kind-filter.generated.js";
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { mountLocalTicker } from './visibility-poll.mjs';
@@ -48,13 +49,16 @@ export function mountRelationshipNetwork({
     limit = 12,
     listed = DIRECTORY_PAGE,
     zoom = 1,
+    drawnWidth = 0,
     positions = new Map();
+  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / 200));
   const params = new URLSearchParams(window.location.search);
   const currentFilters = {
     q: params.get("q") || "",
     territory: params.get("territory") || "",
     vertical: params.get("vertical") || "",
     kind: relationshipKind(params.get("kind")),
+    owner: params.get("owner") || "",
   };
   $("networkSearch").value = currentFilters.q;
   focus = params.get("node");
@@ -97,6 +101,11 @@ export function mountRelationshipNetwork({
     $("networkCanvas")
       .querySelectorAll("[data-node]")
       .forEach((n) => n.classList.toggle("selected", n.dataset.node === id));
+    // The directory marks the opened record, not a node the pointer passes over.
+    for (const row of $("networkNodes").querySelectorAll("[data-node]")) {
+      if (row.dataset.node === focus) row.setAttribute("aria-current", "true");
+      else row.removeAttribute("aria-current");
+    }
     $("networkCanvas")
       .querySelectorAll("[data-edge-from]")
       .forEach((n) =>
@@ -147,16 +156,18 @@ export function mountRelationshipNetwork({
       selected,
       phone ? Math.max(6, limit - 6) : limit,
     );
-    const height = phone
-        ? Math.max(155, Math.ceil(graph.nodes.length / 2) * 125 + 30)
-        : Math.max(155, Math.ceil(graph.nodes.length / 4) * 125 + 30),
-      width = phone ? 400 : 820;
+    // As many columns as the pane fits at full size, so the network never slides sideways.
+    // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
+    const cols = networkColumns(),
+      height = Math.max(155, Math.ceil(graph.nodes.length / cols) * 125 + 30),
+      width = Math.max(cols * 200 + 20, $("networkCanvas").clientWidth),
+      left = (width - cols * 200 + 40) / 2;
+    drawnWidth = $("networkCanvas").clientWidth;
     const visiblePositions = new Map(
       graph.nodes.map((n, i) => {
-        const cols = phone ? 2 : 4,
-          x = phone ? 20 + (i % cols) * 190 : 20 + (i % cols) * 200,
+        const x = left + (i % cols) * 200,
           y = 35 + Math.floor(i / cols) * 125;
-        return [n.id, positions.get(`${phone}:${n.id}`) || { x, y }];
+        return [n.id, positions.get(`${cols}:${n.id}`) || { x, y }];
       }),
     );
     const lines = graph.edges
@@ -196,7 +207,7 @@ export function mountRelationshipNetwork({
         const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
         return `<button type="button" class="relationship-card" data-node="${E(n.id)}"><strong>${E(n.name)}</strong><span>${E(NODE_LABELS[n.kind])}${n.territory ? ` · ${E(n.territory)}` : ""} · ${count} ${count === 1 ? "connection" : "connections"}</span></button>`;
       })
-      .join("");
+      .join("") || '<p class="relationship-empty">No matching relationships</p>';
     const intros = introductionSuggestions(view, { limit: 6 });
     $("networkIntroductions").innerHTML =
       intros
@@ -250,7 +261,7 @@ export function mountRelationshipNetwork({
               x: Math.max(0, Math.min(width - 160, p.x + dx)),
               y: Math.max(0, Math.min(height - 74, p.y + dy)),
             };
-            positions.set(`${phone}:${g.dataset.node}`, next);
+            positions.set(`${cols}:${g.dataset.node}`, next);
             g.setAttribute("transform", `translate(${next.x} ${next.y})`);
           };
           g.onpointerup = () => {
@@ -271,7 +282,25 @@ export function mountRelationshipNetwork({
     paintNetwork();
     restoreFocus();
   };
+  const paintOwners = () => {
+    const host = $("networkOwner");
+    const owners = [...new Set((snapshot?.nodes || []).map((n) => n.owner).filter(Boolean))].sort();
+    if (currentFilters.owner && !owners.includes(currentFilters.owner)) owners.push(currentFilters.owner);
+    // Rebuilding only when the owners change keeps focus on a chosen chip across refreshes.
+    if (host.dataset.owners !== owners.join(",")) {
+      host.dataset.owners = owners.join(",");
+      host.innerHTML = owners.length
+        ? ["", ...owners]
+            .map((v) => `<button type="button" class="chip" data-owner="${E(v)}">${E(v ? partnerName(v) : "All")}</button>`)
+            .join("")
+        : "";
+    }
+    host.hidden = !owners.length;
+    for (const chip of host.querySelectorAll("[data-owner]"))
+      chip.setAttribute("aria-pressed", String(chip.dataset.owner === currentFilters.owner));
+  };
   const facets = () => {
+    paintOwners();
     for (const [id, field, label] of [
       ["networkTerritory", "territory", "All territories"],
       ["networkVertical", "verticals", "All verticals"],
@@ -420,8 +449,16 @@ export function mountRelationshipNetwork({
   $("networkReset").onclick = () => {
     for (const id of ["networkSearch", "networkTerritory", "networkVertical"])
       $(id).value = "";
-    Object.assign(currentFilters, { q: "", territory: "", vertical: "", kind: "" });
+    Object.assign(currentFilters, { q: "", territory: "", vertical: "", kind: "", owner: "" });
     kindControl.setValue("");
+    paintOwners();
+    applyFilters();
+  };
+  $("networkOwner").onclick = (event) => {
+    const chip = event.target.closest("[data-owner]");
+    if (!chip || chip.dataset.owner === currentFilters.owner) return;
+    currentFilters.owner = chip.dataset.owner;
+    paintOwners();
     applyFilters();
   };
   $("networkRefresh").onclick = auto.refresh;
@@ -450,6 +487,14 @@ export function mountRelationshipNetwork({
   };
   const resize = () => render();
   window.addEventListener("resize", resize);
+  // The network pane also narrows when a side panel opens, with no window resize.
+  const paneWidth = window.ResizeObserver
+    ? new window.ResizeObserver(([entry]) => {
+        // A signed-out page removes the canvas, which reports one last size.
+        if (snapshot && entry?.target.isConnected && entry.target.clientWidth !== drawnWidth) render();
+      })
+    : null;
+  paneWidth?.observe($("networkCanvas"));
   let expiryReadPending = false;
   const expiry = mountLocalTicker({ document, window, intervalMs: 1000, tick: () => {
     const expired = snapshot;
@@ -478,6 +523,7 @@ export function mountRelationshipNetwork({
       intro.dispose();
       expiry.dispose();
       window.removeEventListener("resize", resize);
+      paneWidth?.disconnect();
     },
   };
 }
