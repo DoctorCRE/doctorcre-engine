@@ -1,8 +1,8 @@
 import { sql, type Transaction } from "kysely";
-import { failureKind } from "../failure.ts";
 import type { DB } from "../next-database.d.ts";
 import { ACTING_USER } from "../next-save.ts";
 import type { NoticeInput } from "./core.ts";
+import { publishLiveNotices } from "./publish.ts";
 import type { LiveChannelBinding } from "./session.ts";
 import {
 	backupGraceMinutes,
@@ -146,26 +146,19 @@ export class DocNotices {
 		return result;
 	}
 
-	async publish() {
-		const binding = this.#binding;
-		if (!binding || !this.#notices.length) return;
-		const body = JSON.stringify({ notices: this.#notices });
-		for (let attempt = 0; ; attempt++) {
-			try {
-				const response = await binding.getByName("partners").fetch(
-					new Request("https://live-channel.internal/publish", {
-						method: "POST",
-						headers: { "Content-Type": "application/json" },
-						body,
-					}),
-				);
-				if (!response.ok) throw new Error("Live publish refused");
-				return;
-			} catch (error) {
-				if (attempt < 2) continue;
-				console.warn("live_publish_failed", failureKind(error));
-				return;
-			}
-		}
+	publish() {
+		return publishLiveNotices(
+			{ LIVE_CHANNEL: this.#binding },
+			this.#notices,
+			undefined,
+			undefined,
+			{
+				reportFailure: (failure) =>
+					console.warn(
+						failure.event,
+						"error" in failure ? failure.error : "Error",
+					),
+			},
+		);
 	}
 }
