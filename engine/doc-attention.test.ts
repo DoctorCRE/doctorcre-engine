@@ -198,8 +198,8 @@ test("Doc counts a handed-off workflow suggestion once for the recipient", async
 		set local engine.job = '';
 		set local engine.user_id = '${owner}';
 		update proposal set ball_user_id = '${other}' where id = '${suggestion}';
-		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind, deal_id)
-		values (gen_random_uuid(), '${suggestion}', '${owner}', '${other}', 'deal', '${deal}');
+		insert into partner_ask (id, proposal_id, author_id, recipient_id, target_kind, deal_id, created_at)
+		values (gen_random_uuid(), '${suggestion}', '${owner}', '${other}', 'deal', '${deal}', now() - interval '1 minute');
 		commit;
 	`);
 
