@@ -3111,8 +3111,21 @@ function showActivityItem(key) {
   current.replaceWith(fresh);
   fresh.querySelector('.activity-list').scrollTop = scroll;
   mountActivityPane(detail);
-  if (key) $('activityPaneTitle')?.focus();
-  else fresh.querySelector(`[data-activity-open="${CSS.escape(current.querySelector('.activity-open[aria-current]')?.dataset.activityOpen ?? '')}"]`)?.focus();
+  const target = key ? $('activityPaneTitle')
+    : fresh.querySelector(`[data-activity-open="${CSS.escape(current.querySelector('.activity-open[aria-current]')?.dataset.activityOpen ?? '')}"]`);
+  target?.focus({ preventScroll: true });
+  revealUnderDealHeader(key ? target?.closest('.activity-pane') : target);
+}
+// A phone's page scrolls under the pinned top bar and deal header, so an item it opens or returns to starts just below them.
+function revealUnderDealHeader(node) {
+  if (!node) return;
+  const floor = Math.max(0, ...[$('appTopbar'), $('recordPanel')?.querySelector(':scope > .workspace-header')]
+    .filter(bar => bar && ['sticky', 'fixed'].includes(getComputedStyle(bar).position))
+    .map(bar => bar.getBoundingClientRect().bottom));
+  const { top, bottom } = node.getBoundingClientRect();
+  const scroller = pageScroller();
+  if (top < floor) scroller.scrollTop -= floor - top + 8;
+  else if (bottom > innerHeight && top > floor + innerHeight / 2) scroller.scrollTop += top - floor - 8;
 }
 function dealUpdateFormHtml(stepEditor, engine = false) {
   const stepFields = `<div class="deal-next-step-fields"><label for="dealUpdateStep">${stepEditor ? 'Your next step' : 'Next step'}</label><textarea id="dealUpdateStep" name="step" maxlength="10000" autocomplete="off"></textarea><label for="dealUpdateDate">Next date</label><input id="dealUpdateDate" name="date" type="date" min="${businessDay()}"><small id="detailUpdateDateHint" hidden>Current next date is overdue.</small></div>`;

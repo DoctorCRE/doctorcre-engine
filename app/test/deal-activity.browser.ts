@@ -1272,3 +1272,75 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   await pane.getByText("This email's text isn't in your mailbox.").waitFor();
   assert.equal(await pane.locator("[data-email-quote-source]").count(), 0);
 });
+
+test("on a touch screen every Activity control is a 44px target, listed or opened", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { PARTNER_APP: { fetch: async () => Response.json(session) }, ENGINE_ROUTING: { get: async () => "on" } },
+  });
+  t.after(() => server.close());
+  const env = {
+    GIT_SHA: "0".repeat(40),
+    APP_ENV: "fixture",
+    ENGINE_ROUTING: { get: async () => "on" },
+    PARTNER_APP: {
+      async fetch(request: Request) {
+        const path = new URL(request.url).pathname;
+        if (path === "/auth/session") return Response.json(session);
+        if (path === `/api/engine/deals/${dealId}`) return Response.json(many());
+        if (path === "/api/engine/deals")
+          return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [many()] });
+        return Response.json({ error: "not_found" }, { status: 404 });
+      },
+    },
+  };
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height] of [
+    [390, 844],
+    [320, 568],
+    [700, 900],
+    [740, 390],
+    [844, 390],
+  ] as const) {
+    const context = await browser.newContext({ viewport: { width, height }, hasTouch: true, isMobile: true });
+    t.after(() => context.close());
+    const page = await context.newPage();
+    await page.clock.setFixedTime(new Date(now));
+    await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
+      const request = route.request();
+      const body = request.postData();
+      const reply = await worker.fetch(
+        new Request(request.url(), {
+          method: request.method(),
+          headers: await request.allHeaders(),
+          ...(body === null ? {} : { body }),
+        }),
+        env,
+      );
+      await route.fulfill({
+        status: reply.status,
+        headers: Object.fromEntries(reply.headers),
+        body: Buffer.from(await reply.arrayBuffer()),
+      });
+    });
+    await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity`);
+    const panel = page.getByRole("tabpanel", { name: "Activity" });
+    await panel.locator(".activity-row").first().waitFor();
+    const small = () =>
+      panel.evaluate((root) =>
+        [...root.querySelectorAll("button, a, input, textarea, .chip")]
+          .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 44)
+          .map(
+            (node) =>
+              `${node.textContent?.trim() || node.getAttribute("aria-label")} ${node.getBoundingClientRect().height}`,
+          ),
+      );
+    assert.deepEqual(await small(), [], `listed at ${width}x${height}`);
+    await panel.getByRole("button", { name: /^Called the landlord/ }).tap();
+    await panel.locator(".activity-pane").waitFor();
+    assert.deepEqual(await small(), [], `opened at ${width}x${height}`);
+    await panel.getByRole("button", { name: "Back" }).tap();
+    await panel.locator(".activity-list").waitFor();
+  }
+});

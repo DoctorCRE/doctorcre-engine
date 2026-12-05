@@ -2182,7 +2182,8 @@ for (const width of [360, 1280]) {
       refresh.boundingBox(),
       activity.getByRole("heading", { name: "Activity", exact: true }).boundingBox(),
       activity.locator(".deal-freshness").boundingBox(),
-      activity.locator(".workspace-tab-heading").boundingBox(),
+      // The heading's pieces sit in Activity's own grid, so the panel's edge is the row's edge.
+      activity.boundingBox(),
     ]);
     assert.ok(
       findBox && refreshBox && titleBox && freshnessBox && headingBox,
@@ -2197,6 +2198,7 @@ for (const width of [360, 1280]) {
     );
     const refreshRight = refreshBox.x + refreshBox.width;
     assert.ok(refreshRight <= width, "Refresh stays within the page");
-    assert.ok(Math.abs(refreshRight - (headingBox.x + headingBox.width)) <= 1, "Refresh aligns with the right edge");
+    const inset = headingBox.x + headingBox.width - refreshRight;
+    assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
   });
 }

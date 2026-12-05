@@ -9,6 +9,9 @@ import {
   calendarMeetings,
   chat,
   chatTurns,
+  fullActivityId,
+  fullActivityRoom,
+  fullActivityThread,
   fullDealId,
   fullDealRoom,
   fullPlanId,
@@ -23,6 +26,8 @@ import {
   populatedDealId,
   populatedDealRoom,
   populatedTours,
+  sparseActivityId,
+  sparseActivityRoom,
   withBusyBoard,
   withFullBoard,
   withManyAccounts,
@@ -1245,6 +1250,443 @@ function planContrast(browser: Browser) {
       ratio(channels(getComputedStyle(field).borderTopColor), backdrop(field.parentElement)),
     );
     return { text: [...new Set(text)], marks: [...new Set(marks)], lengths };
+  });
+}
+
+// The owner's rule for a deal's Activity (2026-12-04): on a computer the page never scrolls, however full the deal
+// and whatever is open. One bar holds the heading, filters, note box, Find and the time and never moves; the list and
+// an opened item scroll themselves beside each other inside one flush surface.
+const activityPath = (id: string) => `/deals?deal=${id}&tab=activity&mode=live`;
+const activityStates = [
+  ["sparse", activityPath(sparseActivityId), stubSparseActivity],
+  ["populated", activityPath(populatedDealId), stubDealRoom],
+  ["full", activityPath(fullActivityId), stubFullActivity],
+] as const;
+const computerSizes = [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 720 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+];
+for (const [state, path, prepare] of activityStates)
+  test(`B3 Deal Activity fills a computer screen without scrolling when ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await prepare(app, browser);
+    for (const viewport of computerSizes) {
+      await browser.setViewport(viewport);
+      await app.open(path);
+      await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+      await settled(browser);
+      const list = await activityFit(browser);
+      await browser.locator("#workspace-activity .activity-row .activity-open").first().click();
+      await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
+      await settled(browser);
+      const open = await activityFit(browser);
+      const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify({ list, open })}`;
+      expectActivityFits(list, report);
+      expectActivityFits(open, report);
+      expect(list.gutter, report).toBeLessThanOrEqual(1);
+      // The bar never moves or wraps when an item opens.
+      expect(open.bar, report).toEqual(list.bar);
+      expect(list.barRows, report).toBe(1);
+      // The list starts where it did, and the opened item takes a fair share beside it.
+      expect(open.list?.[1], report).toBe(list.list?.[1]);
+      expect(open.list?.[2] ?? 0, report).toBeGreaterThanOrEqual(320);
+      expect(open.paneShare, report).toBeGreaterThanOrEqual(0.45);
+      expect(open.selected, report).toBe(1);
+    }
+  });
+
+test("B3 Deal Activity keeps every opened item inside a computer screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubFullActivity(app, browser);
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 720 },
+  ]) {
+    await browser.setViewport(viewport);
+    await app.open(activityPath(fullActivityId));
+    await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+    const fits: Record<string, ActivityFit> = {};
+    const open = async (kind: string, name: string, row: "first" | "last" = "first") => {
+      await browser.locator(`#workspace-activity [data-activity-kind="${kind}"] .activity-open`)[row]().click();
+      await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
+      await settled(browser);
+      fits[name] = await activityFit(browser);
+    };
+    await open("notes", "long note");
+    await open("calls", "long call", "last");
+    await browser.locator("#workspace-activity .activity-pane [data-attribution-id]").click();
+    await expect(
+      browser.locator('#workspace-activity .activity-pane [aria-label="Activity deal attribution"]'),
+    ).toBeVisible();
+    fits.attribution = await activityFit(browser);
+    await open("emails", "conversation");
+    await expect(browser.locator("#workspace-activity .activity-message").first()).toBeVisible();
+    await browser.locator("#workspace-activity [data-activity-full]").click();
+    await expect(browser.locator("#workspace-activity .activity-earlier").first()).toBeVisible();
+    fits["full conversation"] = await activityFit(browser);
+    await selectQuote(browser);
+    await expect(browser.locator("#workspace-activity .activity-quote-toolbar")).toBeVisible();
+    fits.quote = await activityFit(browser);
+    // A long note being typed grows the bar a few lines at most, never the page.
+    await browser
+      .locator("#activityNote")
+      .fill(Array.from({ length: 30 }, (_, line) => `Demo line ${line}`).join("\n"));
+    fits.typing = await activityFit(browser);
+    for (const [name, fit] of Object.entries(fits)) {
+      const report = `${name} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expectActivityFits(fit, report);
+      if (name !== "typing") expect(fit.bar, report).toEqual(fits["long note"]?.bar);
+    }
+    // The long items outgrow the pane, so the pane scrolls inside while the list keeps its place.
+    for (const name of ["long call", "full conversation"]) expect(fits[name]?.paneScrolls, name).toBe(true);
+    expect(fits.typing?.noteHeight ?? 0, JSON.stringify(fits.typing)).toBeLessThanOrEqual(200);
+    await browser.locator("#activityNote").fill("");
+    await browser.keyboard.press("Escape");
+    await expect(browser.locator("#workspace-activity .activity-pane")).toHaveCount(0);
+  }
+});
+
+for (const [theme, assist] of [
+  ["dark", "off"],
+  ["light", "off"],
+  ["dark", "on"],
+  ["light", "on"],
+] as const)
+  test(`B3 Deal Activity holds WCAG AA contrast in ${theme} with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    await stubFullActivity(app, browser);
+    const phone = await isPhone(browser);
+    if (!phone) await browser.setViewport({ width: 1440, height: 900 });
+    await app.open(activityPath(fullActivityId));
+    await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    await settled(browser);
+    // A phone shows the list or the opened item, so each is measured as it shows.
+    const list = await activityContrast(browser);
+    await browser.locator('#workspace-activity [data-activity-kind="emails"] .activity-open').first().click();
+    await expect(browser.locator("#workspace-activity .activity-message").first()).toBeVisible();
+    await selectQuote(browser);
+    await expect(browser.locator("#workspace-activity .activity-quote-toolbar")).toBeVisible();
+    await settled(browser);
+    const opened = await activityContrast(browser);
+    for (const [state, { text, marks }] of Object.entries({ list, opened })) {
+      expect(text, `text under 4.5:1 in the ${state}`).toEqual([]);
+      expect(marks, `fields, chosen filter and row, quote and fold cues under 3:1 in the ${state}`).toEqual([]);
+    }
+    expect([...list.measured, ...opened.measured], "the open controls were measured").toEqual(
+      // A phone's opened item replaces the list, so only a computer shows the chosen row.
+      expect.arrayContaining([
+        "note edge",
+        "chosen filter",
+        "quote edge",
+        "focus ring",
+        ...(phone ? [] : ["chosen row"]),
+      ]),
+    );
+    await browser.locator("#workspace-activity [data-activity-find]").click();
+    await expect(browser.locator(".activity-find input")).toBeVisible();
+    await settled(browser);
+    const find = await activityContrast(browser);
+    expect(find.text, "Find text under 4.5:1").toEqual([]);
+    expect(find.marks, "Find field under 3:1").toEqual([]);
+    expect(find.measured).toEqual(expect.arrayContaining(["find edge"]));
+  });
+
+test("B3 Deal Activity reads top to bottom on a phone and a small touch screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await stubFullActivity(app, browser);
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+    { width: 700, height: 900 },
+    { width: 740, height: 390 },
+    { width: 844, height: 390 },
+  ]) {
+    await browser.setViewport(viewport);
+    await app.open(activityPath(fullActivityId));
+    await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+    await settled(browser);
+    const phone = await activityPhone(browser);
+    const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
+    expect(phone.sideways, report).toBeLessThanOrEqual(0);
+    expect(phone.chipRows, report).toBe(1);
+    expect(phone.clipped, report).toEqual([]);
+    expect(phone.small, report).toEqual([]);
+    // The last row clears a docked note box and the bottom menu.
+    expect(phone.lastCovered, report).toBe(false);
+    // The oldest call sits far down the list, so opening it moves the page.
+    const row = browser.locator('#workspace-activity [data-activity-kind="calls"] .activity-open').last();
+    await row.click();
+    await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
+    const opened = await activityPhone(browser);
+    expect(opened.listShown, `${report} opened`).toBe(false);
+    expect(opened.sideways, `${report} opened`).toBeLessThanOrEqual(0);
+    expect(opened.clipped, `${report} opened`).toEqual([]);
+    expect(opened.paneBelowHeader, `${report} opened`).toBe(true);
+    await browser.locator("#workspace-activity [data-activity-close]").click();
+    await expect(browser.locator("#workspace-activity .activity-list")).toBeVisible();
+    await expect(row).toBeFocused();
+    expect((await activityPhone(browser)).focusedInView, `${report} back`).toBe(true);
+  }
+});
+
+async function stubFullActivity(app: App, browser: Browser) {
+  await stubRoom(app, browser, fullActivityId, fullActivityRoom, { tours: [], past_tours: [] });
+  await stubJson(app, browser, new RegExp(`/api/engine/deals/${fullActivityId}/emails/[^/]+$`), fullActivityThread);
+}
+async function stubSparseActivity(app: App, browser: Browser) {
+  await stubRoom(app, browser, sparseActivityId, sparseActivityRoom, { tours: [], past_tours: [] });
+}
+/** Selects a phrase of the open email, as a partner does to quote it to Doc. */
+function selectQuote(browser: Browser) {
+  return browser.evaluate(() => {
+    const body = document.querySelector("#workspace-activity .activity-message-body");
+    const text = body?.querySelector("p")?.firstChild;
+    if (!body || !text?.textContent) throw new Error("No email text to quote");
+    const range = document.createRange();
+    range.setStart(text, 0);
+    range.setEnd(text, Math.min(5, text.textContent.length));
+    const selection = getSelection();
+    selection?.removeAllRanges();
+    selection?.addRange(range);
+    document.dispatchEvent(new Event("selectionchange"));
+    body.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    return null;
+  });
+}
+
+type ActivityFit = Awaited<ReturnType<typeof activityFit>>;
+function activityFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const root = document.getElementById("workspace-activity");
+    const surface = root?.getBoundingClientRect();
+    const rect = (node: Element | null | undefined) => {
+      const box = node?.getBoundingClientRect();
+      return box ? [box.x, box.y, box.width, box.height].map(Math.round) : null;
+    };
+    const bar = ["h2", ".chip-bar", ".activity-note", "[data-activity-find]", ".deal-freshness"].map(
+      (selector) => root?.querySelector(selector) ?? null,
+    );
+    const list = root?.querySelector(".activity-list");
+    const pane = root?.querySelector(".activity-pane");
+    const box = slot?.getBoundingClientRect();
+    const style = slot && getComputedStyle(slot);
+    const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
+    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    const scrolls = (node: Element | null | undefined) => (node ? node.scrollHeight > node.clientHeight : false);
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      surfaceBottom: surface ? surface.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      gutter: surface ? Math.max(surface.left - left, right - surface.right) : Number.POSITIVE_INFINITY,
+      bar: bar.map(rect),
+      // One row: every piece of the bar shares its centre line.
+      barRows: new Set(
+        bar.map((node) => {
+          const own = node?.getBoundingClientRect();
+          return own ? Math.round((own.top + own.bottom) / 2) : -1;
+        }),
+      ).size,
+      list: rect(list),
+      pane: rect(pane),
+      paneShare: pane && surface ? pane.getBoundingClientRect().width / surface.width : 0,
+      // Panes stay inside the surface's frame and scroll on their own.
+      spill: Math.max(
+        0,
+        ...[list, pane].map((node) => (node && surface ? node.getBoundingClientRect().bottom - surface.bottom : 0)),
+      ),
+      contained: [list, pane].every((node) => !node || getComputedStyle(node).overscrollBehaviorY === "contain"),
+      paneScrolls: scrolls(pane),
+      listHeight: list?.getBoundingClientRect().height ?? 0,
+      noteHeight: root?.querySelector(".activity-note")?.getBoundingClientRect().height ?? 0,
+      selected: root?.querySelectorAll('.activity-open[aria-current="true"]').length ?? 0,
+      clipped: [...(root?.querySelectorAll(".chip, button, h2, .activity-pane h3") ?? [])]
+        .filter(
+          (node) => node.checkVisibility() && !node.closest(".chip-bar") && node.scrollWidth > node.clientWidth + 1,
+        )
+        .map((node) => node.textContent?.trim()),
+    };
+  });
+}
+function expectActivityFits(fit: ActivityFit, report: string) {
+  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.sideways, report).toBeLessThanOrEqual(0);
+  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.surfaceBottom, report).toBeLessThanOrEqual(0);
+  expect(fit.spill, report).toBeLessThanOrEqual(1);
+  expect(fit.contained, report).toBe(true);
+  expect(fit.listHeight, report).toBeGreaterThanOrEqual(240);
+  expect(fit.clipped, report).toEqual([]);
+}
+
+function activityPhone(browser: Browser) {
+  return browser.evaluate(() => {
+    const root = document.getElementById("workspace-activity");
+    const visible = (node: Element) => node.checkVisibility();
+    const chips = [...(root?.querySelectorAll(".chip-bar > .chip") ?? [])];
+    // The lowest edge of the pinned top bar and deal header, read before anything scrolls.
+    const floor = Math.max(
+      0,
+      ...[document.getElementById("appTopbar"), document.querySelector("#recordPanel > .workspace-header")]
+        .filter((bar) => bar && ["sticky", "fixed"].includes(getComputedStyle(bar).position))
+        .map((bar) => bar?.getBoundingClientRect().bottom ?? 0),
+    );
+    const pane = root?.querySelector(".activity-pane")?.getBoundingClientRect();
+    const focused = document.activeElement?.getBoundingClientRect();
+    const rows = [...(root?.querySelectorAll(".activity-row:not([hidden])") ?? [])];
+    const last = rows.at(-1);
+    last?.scrollIntoView({ block: "end" });
+    const lastBox = last?.getBoundingClientRect();
+    const covers = [
+      root?.querySelector(".activity-note"),
+      document.querySelector(".app-layout-bottom, nav[aria-label]"),
+    ]
+      .filter((node): node is Element => node instanceof Element && getComputedStyle(node).position === "fixed")
+      .map((node) => node.getBoundingClientRect().top);
+    const coarse = matchMedia("(pointer: coarse)").matches;
+    return {
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      chipRows: new Set(chips.map((node) => Math.round(node.getBoundingClientRect().top))).size,
+      listShown: Boolean(root?.querySelector(".activity-list")?.checkVisibility()),
+      // An opened item starts below the pinned bars, and the row Back returns to shows below them.
+      paneBelowHeader: Boolean(pane && pane.top >= floor - 1 && pane.top < innerHeight),
+      focusedInView: Boolean(focused && focused.top >= floor - 1 && focused.bottom <= innerHeight + 1),
+      lastCovered: Boolean(lastBox && covers.some((top) => lastBox.bottom > top + 1)),
+      clipped: [...(root?.querySelectorAll(".chip, button, h2, .activity-pane h3, time") ?? [])]
+        // Text kept only for screen readers is a 1px box, not a clipped label.
+        .filter((node) => visible(node) && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
+      small: coarse
+        ? [...(root?.querySelectorAll("button, a, input, textarea, .chip") ?? [])]
+            .filter((node) => visible(node) && node.getBoundingClientRect().height < 44)
+            .map((node) => node.textContent?.trim() || node.getAttribute("aria-label"))
+        : [],
+    };
+  });
+}
+
+/** Text against what is behind it; fields, the chosen filter and row, the quote and fold cues against their pane. */
+function activityContrast(browser: Browser) {
+  return browser.evaluate(() => {
+    const channels = (color: string) => {
+      const probe = document.createElement("canvas").getContext("2d");
+      if (!probe) return [0, 0, 0, 0];
+      probe.fillStyle = "#000";
+      probe.fillStyle = color;
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
+    };
+    const over = ([r, g, b, a]: number[], [br, bg, bb]: number[]) => [
+      (r ?? 0) * (a ?? 1) + (br ?? 0) * (1 - (a ?? 1)),
+      (g ?? 0) * (a ?? 1) + (bg ?? 0) * (1 - (a ?? 1)),
+      (b ?? 0) * (a ?? 1) + (bb ?? 0) * (1 - (a ?? 1)),
+      1,
+    ];
+    const backdrop = (node: Element | null): number[] => {
+      if (!node) return channels(getComputedStyle(document.body).backgroundColor);
+      const own = channels(getComputedStyle(node).backgroundColor);
+      return (own[3] ?? 0) >= 1 ? own : over(own, backdrop(node.parentElement));
+    };
+    const luminance = (rgb: number[]) => {
+      const [r, g, b] = rgb.slice(0, 3).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    };
+    const ratio = (front: number[], back: number[]) => {
+      const [high, low] = [luminance(over(front, back)), luminance(back)].sort((a, b) => b - a);
+      return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
+    };
+    const dialog = document.querySelector("dialog.activity-find[open]");
+    const root = dialog ?? document.getElementById("workspace-activity");
+    const text = [...(root?.querySelectorAll("*") ?? [])]
+      .filter(
+        (node) =>
+          node.checkVisibility() &&
+          !node.closest(".sr-only, [aria-hidden='true'], :disabled") &&
+          [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()),
+      )
+      .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(node)) }))
+      .filter(({ value }) => value < 4.5)
+      .map(({ node, value }) => `${node.textContent?.trim().slice(0, 40)} ${value.toFixed(2)}`);
+    const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
+    const pick = (selector: string) =>
+      [...(root?.querySelectorAll(selector) ?? [])].filter((node) => node.checkVisibility());
+    const marks: (readonly [string, number])[] = dialog
+      ? pick("input").map((field) => ["find edge", edge(field, getComputedStyle(field).borderTopColor)] as const)
+      : [
+          ...pick("textarea").map(
+            (field) => ["note edge", edge(field, getComputedStyle(field).borderTopColor)] as const,
+          ),
+          ...pick('.chip[aria-pressed="true"]').map(
+            (chip) =>
+              [
+                "chosen filter",
+                edge(chip, getComputedStyle(chip).boxShadow.match(/^(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent"),
+              ] as const,
+          ),
+          ...pick('.activity-open[aria-current="true"]').map(
+            (row) =>
+              [
+                "chosen row",
+                ratio(
+                  channels(getComputedStyle(row).boxShadow.match(/^(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent"),
+                  backdrop(row),
+                ),
+              ] as const,
+          ),
+          ...pick(".activity-quote-toolbar").map(
+            (quote) => ["quote edge", edge(quote, getComputedStyle(quote).borderTopColor)] as const,
+          ),
+          ...pick(".activity-list, .activity-pane, .chip-bar").map(
+            (pane) =>
+              [
+                `${pane.className} fold cue`,
+                edge(pane.firstElementChild ?? pane, getComputedStyle(pane, "::after").borderTopColor),
+              ] as const,
+          ),
+          [
+            "focus ring",
+            edge(
+              root?.querySelector(".activity-list") ?? document.body,
+              getComputedStyle(document.documentElement).getPropertyValue("--focus-ring"),
+            ),
+          ] as const,
+        ];
+    return {
+      text: [...new Set(text)],
+      marks: marks.filter(([, value]) => value < 3).map(([name, value]) => `${name} ${value.toFixed(2)}`),
+      measured: [...new Set(marks.map(([name]) => name))],
+    };
   });
 }
 

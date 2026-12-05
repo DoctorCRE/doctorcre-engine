@@ -475,7 +475,7 @@ export function renderDealActivity(
       ([id, label]) =>
         `<button type="button" class="chip" data-activity-filter="${id}" aria-pressed="${selected === id}">${label}</button>`,
     ).join("")}</div>
-    ${known ? "" : '<p>Emails and meetings unavailable.</p><button class="btn" type="button" data-refresh-detail>Retry emails and meetings</button>'}
+    ${known ? "" : '<div class="activity-unavailable"><p>Emails and meetings unavailable.</p><button class="btn" type="button" data-refresh-detail>Retry emails and meetings</button></div>'}
     <div class="activity-list">${body}${emptyLine}</div></div>${pane}</div>`;
   return { html, filter: selected, open: opened?.key ?? null };
 }
