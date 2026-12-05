@@ -63,6 +63,7 @@
     "tests/regressions/qa-019-client-failure-review.e2e.ts",
     "tests/regressions/qa-020-cleared-search-address.e2e.ts",
     "tests/regressions/qa-021-singular-lead-count.e2e.ts",
+    "tests/regressions/relationships-spatial.e2e.ts",
     "tests/regressions/round2/qa-027-deal-owner-reload.e2e.ts",
     "tests/regressions/round2/qa-029-singular-client-count.e2e.ts",
     "tests/regressions/round2/qa-034-national-market-agent.e2e.ts",
