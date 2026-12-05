@@ -108,6 +108,7 @@
     "tests/regressions/spatial-parity.e2e.ts",
     "tests/regressions/spatial-surfaces.e2e.ts",
     "tests/regressions/updates-spatial.e2e.ts",
+    "tests/regressions/vendors-category-spatial.e2e.ts",
     "tests/regressions/vendors-overview-spatial.e2e.ts",
     "tests/regressions/visual-baselines.e2e.ts",
     "tests/staging/auth.setup.ts",

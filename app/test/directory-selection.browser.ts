@@ -714,7 +714,7 @@ for (const [width, theme] of [
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`Banking keeps 11 whole vendor rows with three territory rows and 20 results in ${theme}`, async (t) => {
+  test(`Banking keeps 11 whole vendor rows with one sideways territory row and 20 results in ${theme}`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
@@ -729,7 +729,7 @@ for (const theme of ["light", "dark"] as const) {
     await territories.last().waitFor();
     assert.equal(
       await territories.evaluateAll((tiles) => new Set(tiles.map((tile) => tile.getBoundingClientRect().top)).size),
-      3,
+      1,
     );
     const table = page.locator(".list-region");
     const wholeRows = () =>
@@ -763,6 +763,7 @@ for (const theme of ["light", "dark"] as const) {
       filters.evaluateAll((buttons) =>
         buttons
           .filter((button) => {
+            button.scrollIntoView({ block: "nearest", inline: "nearest" });
             const { x, y, width, height } = button.getBoundingClientRect();
             return !button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
           })
