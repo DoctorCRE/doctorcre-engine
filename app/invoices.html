@@ -16,8 +16,7 @@
 <div data-layout-slot="tabs" id="invoiceTabs" class="invoice-tabs" role="group" aria-label="Invoice status"><button type="button" data-status="all" aria-pressed="true">All</button><button type="button" data-status="unpaid" aria-pressed="false">Unpaid</button><button type="button" data-status="awaiting" aria-pressed="false">Awaiting invoice</button><button type="button" data-status="paid" aria-pressed="false">Paid</button></div>
 <p id="invoiceNotice" class="notice" data-tone="warn" role="status" hidden></p>
 <div data-layout-slot="actions" class="invoice-updated"><div data-layout-slot="status"><span id="invoiceUpdated" role="status">Updating…</span><button id="refreshInvoices" type="button" data-layout-refresh aria-label="Refresh invoices" title="Refresh">↻</button></div></div>
-<section class="invoice-ledger" aria-labelledby="invoiceCount"><div class="invoice-table"><div class="invoice-column-head"><span class="invoice-head-count"><h2 id="invoiceCount">Invoices</h2><span id="invoiceFiltered" aria-live="polite"></span><span id="invoiceTotals" class="invoice-totals"></span></span><span aria-hidden="true">Invoiced</span><span aria-hidden="true">DoctorCRE commission</span><span aria-hidden="true">Status</span><span aria-hidden="true">Outstanding</span></div><div id="invoiceRows" aria-busy="true"><p>Updating…</p></div></div></section>
-</main>
+<section class="invoice-ledger" aria-labelledby="invoiceCount"><div class="invoice-table"><div class="invoice-column-head"><span class="invoice-head-count"><h2 id="invoiceCount">Invoices</h2><span id="invoiceFiltered" aria-live="polite"></span><span id="invoiceTotals" class="invoice-totals"></span></span><span aria-hidden="true">Invoiced</span><span aria-hidden="true">Commission</span><span aria-hidden="true">Status</span><span aria-hidden="true">Outstanding</span></div><div id="invoiceRows" aria-busy="true"><p>Updating…</p></div></div>
 <dialog id="invoiceDetail" class="invoice-detail" aria-labelledby="invoiceDetailTitle">
   <article>
     <div class="invoice-detail-heading">
@@ -47,5 +46,7 @@
     </div>
   </article>
 </dialog>
+</section>
+</main>
 <script type="module" src="/js/invoice-tracker.js"></script>
 </body></html>

@@ -112,28 +112,34 @@ test("Charts keeps every market reachable when the Market × Attention legend wr
     const legend = tile?.querySelector(".market-attention-legend")?.getBoundingClientRect();
     const markets = tile?.querySelector(".market-attention-markets")?.getBoundingClientRect();
     if (!tile || !legend || !markets) return { wrapped: false, scrolled: 0, reached: 0, covered: ["no market tile"] };
-    tile.scrollTop = legend.height + 1;
     const frame = tile.getBoundingClientRect();
     const head = tile.querySelector(".chart-head")?.getBoundingClientRect().bottom ?? frame.top;
     // Every market button whose centre is inside the tile's frame, below its heading, is the one a click lands on.
-    const centres = [...tile.querySelectorAll(".market-attention-pick")]
-      .map((pick) => ({ pick, box: pick.getBoundingClientRect() }))
-      .map(({ pick, box }) => ({ pick, x: box.left + box.width / 2, y: box.top + box.height / 2 }))
-      .filter(({ x, y }) => y > head && y < frame.bottom && x > frame.left && x < frame.right);
-    return {
-      wrapped: markets.top >= legend.bottom,
-      scrolled: tile.scrollTop,
-      reached: centres.length,
-      covered: centres
-        .filter(({ pick, x, y }) => !pick.contains(document.elementFromPoint(x, y)))
-        .map(({ pick }) => pick.textContent?.trim()),
-    };
+    const checks = [legend.height + 1, 150].map((scrollTop) => {
+      tile.scrollTop = scrollTop;
+      const centres = [...tile.querySelectorAll(".market-attention-pick")]
+        .map((pick) => ({ pick, box: pick.getBoundingClientRect() }))
+        .map(({ pick, box }) => ({ pick, x: box.left + box.width / 2, y: box.top + box.height / 2 }))
+        .filter(({ x, y }) => y > head && y < frame.bottom && x > frame.left && x < frame.right);
+      return {
+        scrolled: tile.scrollTop,
+        reached: centres.length,
+        covered: centres
+          .filter(({ pick, x, y }) => !pick.contains(document.elementFromPoint(x, y)))
+          .map(({ pick }) => pick.textContent?.trim()),
+      };
+    });
+    return { wrapped: markets.top >= legend.bottom, checks };
   });
   const report = JSON.stringify(market);
   expect(market.wrapped, report).toBe(true);
-  expect(market.scrolled, report).toBeGreaterThan(0);
-  expect(market.reached, report).toBeGreaterThan(0);
-  expect(market.covered, report).toEqual([]);
+  if (!("checks" in market)) throw new Error(report);
+  expect(market.checks[1].scrolled, report).toBe(150);
+  for (const check of market.checks) {
+    expect(check.scrolled, report).toBeGreaterThan(0);
+    expect(check.reached, report).toBeGreaterThan(0);
+    expect(check.covered, report).toEqual([]);
+  }
 });
 
 for (const [theme, assist] of [

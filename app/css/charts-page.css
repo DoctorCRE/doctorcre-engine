@@ -182,6 +182,7 @@
   .charts-fit::after {
     content: "";
     position: sticky;
+    pointer-events: none;
     bottom: calc(-1 * var(--space-2));
     z-index: 2;
     display: none;
