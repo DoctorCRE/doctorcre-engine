@@ -1288,6 +1288,8 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
         const path = new URL(request.url).pathname;
         if (path === "/auth/session") return Response.json(session);
         if (path === `/api/engine/deals/${dealId}`) return Response.json(many());
+        if (path.endsWith("/deal-attribution"))
+          return Response.json({ kind: "credited", deal: { id: dealId, name: "Example Activity Deal" } });
         if (path === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [many()] });
         return Response.json({ error: "not_found" }, { status: 404 });
@@ -1340,6 +1342,9 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
     await panel.getByRole("button", { name: /^Called the landlord/ }).tap();
     await panel.locator(".activity-pane").waitFor();
     assert.deepEqual(await small(), [], `opened at ${width}x${height}`);
+    await panel.getByRole("button", { name: "Show deal attribution" }).tap();
+    await panel.getByRole("link", { name: "Example Activity Deal" }).waitFor();
+    assert.deepEqual(await small(), [], `credited attribution at ${width}x${height}`);
     await panel.getByRole("button", { name: "Back" }).tap();
     await panel.locator(".activity-list").waitFor();
   }

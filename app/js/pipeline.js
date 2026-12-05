@@ -3006,7 +3006,7 @@ function activityPanel(detail, planTours) {
 
 // A filed email's cleaned conversation by deal and email: null while its read runs, 'failed' when it could not be read.
 const activityThreads = new Map();
-let activityOpen = null, activityFullEmails = false, activityAttributionPane = null, activityQuotePane = null;
+let activityOpen = null, activityFullEmails = false, activityAttributionPane = null, activityQuotePane = null, activityChipScroll = 0;
 let closeActivityFind;
 function showActivityFind() {
   if (!state.panelDetail || closeActivityFind) return;
@@ -3102,6 +3102,9 @@ function showActivityItem(key) {
   const detail = state.panelDetail;
   if (!current || !detail) return;
   const scroll = current.querySelector('.activity-list')?.scrollTop ?? 0;
+  // A phone hides the filters while an item is open, so their slide is kept from the last time they showed.
+  const chips = current.querySelector('.chip-bar');
+  if (chips?.checkVisibility()) activityChipScroll = chips.scrollLeft;
   if (key !== activityOpen) activityFullEmails = false;
   activityOpen = key;
   disposeActivityPane();
@@ -3110,22 +3113,53 @@ function showActivityItem(key) {
   const fresh = template.firstElementChild;
   current.replaceWith(fresh);
   fresh.querySelector('.activity-list').scrollTop = scroll;
+  showChosenFilter(fresh.querySelector('.chip-bar'));
   mountActivityPane(detail);
   const target = key ? $('activityPaneTitle')
     : fresh.querySelector(`[data-activity-open="${CSS.escape(current.querySelector('.activity-open[aria-current]')?.dataset.activityOpen ?? '')}"]`);
   target?.focus({ preventScroll: true });
-  revealUnderDealHeader(key ? target?.closest('.activity-pane') : target);
+  if (key) revealOpenedItem(target?.closest('.activity-pane'));
+  else if (target) revealRow(target);
 }
-// A phone's page scrolls under the pinned top bar and deal header, so an item it opens or returns to starts just below them.
-function revealUnderDealHeader(node) {
-  if (!node) return;
-  const floor = Math.max(0, ...[$('appTopbar'), $('recordPanel')?.querySelector(':scope > .workspace-header')]
+function showChosenFilter(chips) {
+  if (!chips?.checkVisibility()) return;
+  chips.scrollLeft = activityChipScroll;
+  const chosen = chips.querySelector('.chip[aria-pressed="true"]')?.getBoundingClientRect();
+  const { left, right } = chips.getBoundingClientRect();
+  if (chosen && chosen.left < left) chips.scrollLeft -= left - chosen.left;
+  else if (chosen && chosen.right > right) chips.scrollLeft += chosen.right - right;
+}
+// A phone's page scrolls under the pinned top bar and deal header, so an item it opens starts just below them.
+function revealOpenedItem(pane) {
+  if (!pane) return;
+  const floor = pinnedFloor();
+  const { top, bottom } = pane.getBoundingClientRect();
+  if (top < floor || (bottom > innerHeight && top > floor + innerHeight / 2)) pageScroller().scrollTop += top - floor - 8;
+}
+// A computer's list scrolls in its frame under the month heading; a phone's page scrolls over the docked note box and menu.
+function revealRow(row) {
+  const list = row.closest('.activity-list');
+  const box = row.getBoundingClientRect();
+  if (['auto', 'scroll'].includes(getComputedStyle(list).overflowY) && list.scrollHeight > list.clientHeight) {
+    const frame = list.getBoundingClientRect();
+    const heading = row.closest('section')?.querySelector(':scope > h3')?.getBoundingClientRect().height ?? 0;
+    list.scrollTop += clearance(box, frame.top + heading, frame.bottom);
+    return;
+  }
+  const note = list.closest('.activity-side')?.querySelector('.activity-note');
+  const docked = note?.checkVisibility() && getComputedStyle(note).position === 'fixed' ? note.getBoundingClientRect().top : innerHeight;
+  pageScroller().scrollTop += clearance(box, pinnedFloor(), Math.min(docked, innerHeight - parseFloat(getComputedStyle(document.body).paddingBottom)));
+}
+function pinnedFloor() {
+  return Math.max(0, ...[$('appTopbar'), $('recordPanel')?.querySelector(':scope > .workspace-header')]
     .filter(bar => bar && ['sticky', 'fixed'].includes(getComputedStyle(bar).position))
     .map(bar => bar.getBoundingClientRect().bottom));
-  const { top, bottom } = node.getBoundingClientRect();
-  const scroller = pageScroller();
-  if (top < floor) scroller.scrollTop -= floor - top + 8;
-  else if (bottom > innerHeight && top > floor + innerHeight / 2) scroller.scrollTop += top - floor - 8;
+}
+// How far to scroll so a box clears both edges with a little room.
+function clearance({ top, bottom }, floor, ceiling) {
+  if (top < floor + 8) return top - floor - 8;
+  if (bottom > ceiling - 8) return bottom - ceiling + 8;
+  return 0;
 }
 function dealUpdateFormHtml(stepEditor, engine = false) {
   const stepFields = `<div class="deal-next-step-fields"><label for="dealUpdateStep">${stepEditor ? 'Your next step' : 'Next step'}</label><textarea id="dealUpdateStep" name="step" maxlength="10000" autocomplete="off"></textarea><label for="dealUpdateDate">Next date</label><input id="dealUpdateDate" name="date" type="date" min="${businessDay()}"><small id="detailUpdateDateHint" hidden>Current next date is overdue.</small></div>`;
@@ -3771,6 +3805,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   dealSharedNotes.get(state.panelDeal)?.unmount();
   activityOpen = linkedNote ? `notes:${linkedNote}` : linkedEmail ? `emails:${linkedEmail}` : null;
   activityFullEmails = false;
+  activityChipScroll = 0;
   ++panelReadSequence;
   automaticPhase.setOpenDeal(dealId);
   state.panelDeal = dealId; state.panelDetail = null; updateDraft = null;

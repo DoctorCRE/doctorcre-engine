@@ -1384,16 +1384,31 @@ for (const [theme, assist] of [
     await settled(browser);
     // A phone shows the list or the opened item, so each is measured as it shows.
     const list = await activityContrast(browser);
+    await browser.locator('#workspace-activity [data-activity-kind="calls"] .activity-open').last().click();
+    await browser.locator("#workspace-activity .activity-pane [data-attribution-id]").click();
+    await expect(
+      browser.locator('#workspace-activity .activity-pane [aria-label="Activity deal attribution"] .btn').first(),
+    ).toBeVisible();
+    await settled(browser);
+    const attribution = await activityContrast(browser);
+    if (phone) {
+      await browser.locator("#workspace-activity [data-activity-close]").click();
+      await expect(browser.locator("#workspace-activity .activity-list")).toBeVisible();
+    }
     await browser.locator('#workspace-activity [data-activity-kind="emails"] .activity-open').first().click();
     await expect(browser.locator("#workspace-activity .activity-message").first()).toBeVisible();
     await selectQuote(browser);
     await expect(browser.locator("#workspace-activity .activity-quote-toolbar")).toBeVisible();
     await settled(browser);
     const opened = await activityContrast(browser);
-    for (const [state, { text, marks }] of Object.entries({ list, opened })) {
+    for (const [state, { text, marks }] of Object.entries({ list, attribution, opened })) {
       expect(text, `text under 4.5:1 in the ${state}`).toEqual([]);
-      expect(marks, `fields, chosen filter and row, quote and fold cues under 3:1 in the ${state}`).toEqual([]);
+      expect(marks, `fields, buttons, chosen filter and row, quote and fold cues under 3:1 in the ${state}`).toEqual(
+        [],
+      );
     }
+    expect(attribution.measured, "the attribution's buttons were measured").toContain("Close attribution edge");
+    expect(opened.measured, "the quote's buttons were measured").toContain("Clear edge");
     expect([...list.measured, ...opened.measured], "the open controls were measured").toEqual(
       // A phone's opened item replaces the list, so only a computer shows the chosen row.
       expect.arrayContaining([
@@ -1409,8 +1424,8 @@ for (const [theme, assist] of [
     await settled(browser);
     const find = await activityContrast(browser);
     expect(find.text, "Find text under 4.5:1").toEqual([]);
-    expect(find.marks, "Find field under 3:1").toEqual([]);
-    expect(find.measured).toEqual(expect.arrayContaining(["find edge"]));
+    expect(find.marks, "Find field and buttons under 3:1").toEqual([]);
+    expect(find.measured).toEqual(expect.arrayContaining(["find edge", "Find edge"]));
   });
 
 test("B3 Deal Activity reads top to bottom on a phone and a small touch screen", {
@@ -1453,6 +1468,79 @@ test("B3 Deal Activity reads top to bottom on a phone and a small touch screen",
     await expect(row).toBeFocused();
     expect((await activityPhone(browser)).focusedInView, `${report} back`).toBe(true);
   }
+});
+
+test("B3 Deal Activity keeps the chosen filter in view when an item opens and closes", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  const phone = await isPhone(browser);
+  await stubFullActivity(app, browser);
+  await browser.setViewport(phone ? { width: 390, height: 844 } : { width: 1024, height: 768 });
+  await app.open(activityPath(fullActivityId));
+  await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+  const chip = browser.locator('#workspace-activity .chip-bar [data-activity-filter="changes"]');
+  await chip.click();
+  await expect(chip).toHaveAttribute("aria-pressed", "true");
+  await browser.locator("#workspace-activity .activity-row:not([hidden]) .activity-open").first().click();
+  await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
+  if (phone) {
+    await browser.locator("#workspace-activity [data-activity-close]").click();
+    await expect(browser.locator("#workspace-activity .activity-list")).toBeVisible();
+  }
+  const shown = await browser.evaluate(() => {
+    const bar = document.querySelector("#workspace-activity .chip-bar")?.getBoundingClientRect();
+    const chosen = document.querySelector('#workspace-activity .chip[aria-pressed="true"]');
+    const box = chosen?.getBoundingClientRect();
+    return {
+      chosen: chosen?.textContent?.trim() ?? null,
+      inside: Boolean(bar && box && box.left >= bar.left - 1 && box.right <= bar.right + 1),
+    };
+  });
+  expect(shown).toEqual({ chosen: "Changes", inside: true });
+});
+
+test("B3 Deal Activity returns focus to a row in clear view", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  const phone = await isPhone(browser);
+  await stubFullActivity(app, browser);
+  await browser.setViewport(phone ? { width: 320, height: 568 } : { width: 1280, height: 720 });
+  await app.open(activityPath(fullActivityId));
+  await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+  const row = browser.locator("#workspace-activity .activity-row .activity-open").nth(phone ? 3 : 0);
+  await row.click();
+  await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
+  if (phone) await browser.locator("#workspace-activity [data-activity-close]").click();
+  else {
+    await browser.evaluate(() => {
+      const list = document.querySelector("#workspace-activity .activity-list");
+      if (list) list.scrollTop = list.scrollHeight;
+      return null;
+    });
+    await browser.keyboard.press("Escape");
+  }
+  await expect(browser.locator("#workspace-activity .activity-pane")).toHaveCount(0);
+  await expect(row).toBeFocused();
+  const view = await browser.evaluate(() => {
+    const focused = document.activeElement;
+    const box = focused?.getBoundingClientRect();
+    const list = document.querySelector("#workspace-activity .activity-list")?.getBoundingClientRect();
+    const note = document.querySelector("#workspace-activity .activity-note");
+    const docked = note && getComputedStyle(note).position === "fixed" ? note.getBoundingClientRect().top : innerHeight;
+    if (!focused || !box || !list) return { report: "nothing focused" };
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+    return {
+      report: JSON.stringify({ row: [box.top, box.bottom], list: [list.top, list.bottom], docked }),
+      hitsRow: Boolean(hit && focused.contains(hit)),
+      insideList: box.top >= list.top - 1 && box.bottom <= list.bottom + 1,
+      aboveNote: box.bottom <= docked,
+    };
+  });
+  expect(view, view.report).toEqual({ report: view.report, hitsRow: true, insideList: true, aboveNote: true });
 });
 
 async function stubFullActivity(app: App, browser: Browser) {
@@ -1641,9 +1729,27 @@ function activityContrast(browser: Browser) {
     const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
     const pick = (selector: string) =>
       [...(root?.querySelectorAll(selector) ?? [])].filter((node) => node.checkVisibility());
+    // A bordered button's edge against what is behind it; a borderless quiet button and a filled one carry none.
+    const buttons = pick(".btn:not(:disabled)")
+      .filter((button) => {
+        const style = getComputedStyle(button);
+        return (
+          Number.parseFloat(style.borderTopWidth) > 0 &&
+          (channels(style.borderTopColor)[3] ?? 0) > 0 &&
+          style.borderTopColor !== style.backgroundColor
+        );
+      })
+      .map(
+        (button) =>
+          [`${button.textContent?.trim()} edge`, edge(button, getComputedStyle(button).borderTopColor)] as const,
+      );
     const marks: (readonly [string, number])[] = dialog
-      ? pick("input").map((field) => ["find edge", edge(field, getComputedStyle(field).borderTopColor)] as const)
+      ? [
+          ...pick("input").map((field) => ["find edge", edge(field, getComputedStyle(field).borderTopColor)] as const),
+          ...buttons,
+        ]
       : [
+          ...buttons,
           ...pick("textarea").map(
             (field) => ["note edge", edge(field, getComputedStyle(field).borderTopColor)] as const,
           ),
