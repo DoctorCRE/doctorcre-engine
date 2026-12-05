@@ -126,13 +126,14 @@ Deletes `social_token:<id>` and returns `200 {"disconnected":true}`, also when n
 
 ## DP-6 Keeping a token fresh
 
-`freshToken(env, tx, social_account_id)` in `engine/marketing/social-token.ts`, called by the publisher inside its database transaction.
+`freshToken(env, connection, social_account_id)` in `engine/marketing/social-token.ts`, called by the publisher before opening its post transaction.
 
 1. Load and open the token. None → `NeedsSignIn`.
 2. Return it when `access_expires_at` is null or more than 5 minutes away.
 3. Without a `refresh_token` (LinkedIn personal profiles) → `NeedsSignIn`.
-4. Otherwise take `pg_advisory_xact_lock(hashtextextended('social_token ' || social_account_id, 0))`, load again (another run may have refreshed), and refresh only if still due: X `POST https://api.x.com/2/oauth2/token` `grant_type=refresh_token`; LinkedIn `POST https://www.linkedin.com/oauth/v2/accessToken` `grant_type=refresh_token`. Seal and save the new token, including X's rotated refresh token, before the lock is released.
-5. A refresh refused with `invalid_grant` drops the token (DP-4's effect) and throws `NeedsSignIn`. Any other refresh failure throws `NeedsSignIn` and keeps the token.
+4. Otherwise claim the refresh in a short transaction: take `pg_advisory_xact_lock(hashtextextended('social_token ' || social_account_id, 0))`, check hashed `save_receipt` rows for `(social_account_id, refresh_token)` against a 30-second cooldown, insert the next attempt receipt if clear, and commit before calling the provider. Reload from KV: if already refreshed, return it; if another worker holds the cooldown, throw `RefreshInFlight` so the post waits for the next minute's run.
+5. Refresh outside any transaction: X `POST https://api.x.com/2/oauth2/token` `grant_type=refresh_token`; LinkedIn `POST https://www.linkedin.com/oauth/v2/accessToken` `grant_type=refresh_token`. Seal and save the new token, including X's rotated refresh token.
+6. A refresh refused with `invalid_grant` drops the token (DP-4's effect) and throws `NeedsSignIn`. Any other refresh failure throws `NeedsSignIn` and keeps the token so a later run after the 30-second cooldown can retry.
 
 ## DP-7 Each post gets one publisher
 

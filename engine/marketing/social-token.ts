@@ -1,7 +1,8 @@
 import { Buffer } from "node:buffer";
-import { sql, type Transaction } from "kysely";
+import { createHash } from "node:crypto";
+import { sql } from "kysely";
 import { z } from "zod";
-import type { DB } from "../next-database.d.ts";
+import { nextTransaction } from "../next-connection.ts";
 import {
 	type OAuthBindings,
 	OAuthRefused,
@@ -44,6 +45,14 @@ export class NeedsSignIn extends Error {
 	constructor() {
 		super("Social account needs sign-in");
 		this.name = "NeedsSignIn";
+	}
+}
+
+/** Another worker is currently refreshing this account's token. @public */
+export class RefreshInFlight extends Error {
+	constructor() {
+		super("Social account token refresh in flight");
+		this.name = "RefreshInFlight";
 	}
 }
 
@@ -186,10 +195,65 @@ const refreshDue = (token: SocialToken) =>
 	token.access_expires_at !== null &&
 	Date.parse(token.access_expires_at) <= Date.now() + 5 * 60_000;
 
-/** Loads or refreshes the publisher's token inside its transaction. @public */
+const refreshCooldownMs = 30_000;
+const maxRefreshAttempts = 32;
+
+function claimUuid(hash: string, attempt: number) {
+	const hex = createHash("sha256")
+		.update(`${hash}:${attempt}`)
+		.digest("hex")
+		.slice(0, 32);
+	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+async function claimRefresh(
+	connection: string,
+	social_account_id: string,
+	refresh_token: string,
+): Promise<boolean> {
+	const hash = createHash("sha256")
+		.update(`social-token-refresh:${social_account_id}:${refresh_token}`)
+		.digest("hex");
+	const now = new Date();
+	const keys = Array.from({ length: maxRefreshAttempts }, (_, index) =>
+		claimUuid(hash, index),
+	);
+	return nextTransaction(connection, "save", async (tx) => {
+		await sql`select pg_advisory_xact_lock(hashtextextended('social_token ' || ${social_account_id}::text, 0))`.execute(
+			tx,
+		);
+		const rows = await tx
+			.selectFrom("save_receipt")
+			.select(["idempotency_key", "created_at"])
+			.where("idempotency_key", "in", keys)
+			.limit(maxRefreshAttempts)
+			.execute();
+		const latest = rows.reduce(
+			(max, row) => Math.max(max, Date.parse(row.created_at)),
+			Number.NEGATIVE_INFINITY,
+		);
+		if (now.getTime() - latest < refreshCooldownMs) return false;
+		const used = new Set(rows.map((row) => row.idempotency_key));
+		const nextKey = keys.find((key) => !used.has(key));
+		if (!nextKey) return false;
+		await tx
+			.insertInto("save_receipt")
+			.values({
+				idempotency_key: nextKey,
+				created_at: now.toISOString(),
+				verb: "social-token-refresh",
+				request_hash: hash,
+				answer: {},
+			})
+			.execute();
+		return true;
+	});
+}
+
+/** Loads or refreshes the publisher's token outside any open transaction. @public */
 export async function freshToken(
 	env: Partial<TokenStorage> & OAuthBindings,
-	tx: Transaction<DB>,
+	connection: string,
 	social_account_id: string,
 ) {
 	const { SOCIAL_TOKENS, SOCIAL_TOKEN_KEY } = env;
@@ -197,14 +261,18 @@ export async function freshToken(
 	const storage = { SOCIAL_TOKENS, SOCIAL_TOKEN_KEY };
 	const existing = await signedInToken(storage, social_account_id);
 	if (!refreshDue(existing)) return existing;
-	if (!existing.refresh_token) throw new NeedsSignIn();
-	await sql`select pg_advisory_xact_lock(hashtextextended('social_token ' || ${social_account_id}::text, 0))`.execute(
-		tx,
+	const client = oauthClient(env, existing.provider);
+	if (!existing.refresh_token || existing.provider === "meta" || !client)
+		throw new NeedsSignIn();
+	const claimed = await claimRefresh(
+		connection,
+		social_account_id,
+		existing.refresh_token,
 	);
 	const token = await signedInToken(storage, social_account_id);
 	if (!refreshDue(token)) return token;
-	const client = oauthClient(env, token.provider);
-	if (!token.refresh_token || token.provider === "meta" || !client)
+	if (!claimed) throw new RefreshInFlight();
+	if (!token.refresh_token || token.provider === "meta")
 		throw new NeedsSignIn();
 	try {
 		const grant = await refreshGrant(

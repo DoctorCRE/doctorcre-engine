@@ -19,7 +19,12 @@ import { linkedinAdapter } from "./platforms/linkedin.ts";
 import { facebookAdapter, instagramAdapter } from "./platforms/meta.ts";
 import { platformRefusals } from "./platforms/rules.ts";
 import { xAdapter } from "./platforms/x.ts";
-import { freshToken, NeedsSignIn } from "./social-token.ts";
+import {
+	freshToken,
+	NeedsSignIn,
+	RefreshInFlight,
+	type SocialToken,
+} from "./social-token.ts";
 
 const minute = 60_000;
 const prepareWindow = 60 * minute;
@@ -222,7 +227,10 @@ function fail(tx: Transaction<DB>, id: string, reason: string) {
 		.execute();
 }
 
-type Candidate = Pick<Selectable<DB["post"]>, "id" | "status" | "scheduled_at">;
+type Candidate = Pick<
+	Selectable<DB["post"]>,
+	"id" | "status" | "scheduled_at" | "social_account_id"
+>;
 type Send = ReturnType<typeof platformCalls>["send"];
 
 async function finishClaim(
@@ -271,6 +279,7 @@ async function decide(
 	tx: Transaction<DB>,
 	env: PublisherBindings,
 	candidate: Candidate,
+	candidateToken: SocialToken | null,
 	at: Date,
 	fetcher: typeof fetch,
 ): Promise<Send | undefined> {
@@ -327,12 +336,10 @@ async function decide(
 		.where("action", "=", "prepare")
 		.where("text_version", "=", latest.version)
 		.executeTakeFirst();
-	const token = await freshToken(env, tx, post.social_account_id).catch(
-		(error: unknown) => {
-			if (error instanceof NeedsSignIn) return null;
-			throw error;
-		},
-	);
+	const token =
+		post.social_account_id === candidate.social_account_id
+			? candidateToken
+			: null;
 	const platform =
 		token &&
 		platformCalls(
@@ -399,7 +406,7 @@ function candidatePage(
 	return nextTransaction(connection, "job", (tx) => {
 		const page = tx
 			.selectFrom("post")
-			.select(["id", "status", "scheduled_at"])
+			.select(["id", "status", "scheduled_at", "social_account_id"])
 			.where("external_publisher", "is", null)
 			.where((eb) =>
 				eb.or([
@@ -427,6 +434,24 @@ function candidatePage(
 	});
 }
 
+async function loadCandidateToken(
+	env: PublisherBindings,
+	connection: string,
+	candidate: Candidate,
+): Promise<{ skip: true } | { skip: false; token: SocialToken | null }> {
+	if (candidate.status !== "scheduled") return { skip: false, token: null };
+	try {
+		return {
+			skip: false,
+			token: await freshToken(env, connection, candidate.social_account_id),
+		};
+	} catch (error) {
+		if (error instanceof RefreshInFlight) return { skip: true };
+		if (error instanceof NeedsSignIn) return { skip: false, token: null };
+		throw error;
+	}
+}
+
 async function publishCandidates(
 	connection: string,
 	env: PublisherBindings,
@@ -436,9 +461,11 @@ async function publishCandidates(
 ) {
 	for (const candidate of candidates) {
 		try {
+			const loaded = await loadCandidateToken(env, connection, candidate);
+			if (loaded.skip) continue;
 			const send = await nextTransaction(connection, "save", async (tx) => {
 				await stampNextSave(tx, { job: "publisher" });
-				return decide(tx, env, candidate, clock(), fetcher);
+				return decide(tx, env, candidate, loaded.token, clock(), fetcher);
 			});
 			if (!send) continue;
 			const result = await send();

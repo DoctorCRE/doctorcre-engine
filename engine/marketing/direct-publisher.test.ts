@@ -623,3 +623,53 @@ test("the publisher has no work without a database writer", async (t) => {
 	await runDirectPublisher({}, at(), fetcher);
 	assert.equal(fetcher.mock.callCount(), 0);
 });
+
+test("an in-flight X token refresh leaves a due post scheduled for the next run", async (t) => {
+	const { env, addPost, saved } = await fixture(t);
+	t.mock.timers.enable({ apis: ["Date"], now: at() });
+	const { id, account } = await addPost({ token: "missing" });
+	const xEnv = {
+		...env,
+		X_CLIENT_ID: "example-x-client",
+		X_CLIENT_SECRET: "example-x-secret",
+	};
+	await saveToken(xEnv, account, {
+		provider: "x",
+		access_token: "example-x-access",
+		refresh_token: "example-x-refresh",
+		access_expires_at: at(4).toISOString(),
+		refresh_expires_at: null,
+		scopes: ["tweet.read", "tweet.write", "users.read", "offline.access"],
+		platform_account_id: "1700000000000000001",
+		long_posts: false,
+	});
+	let fetchStarted: (() => void) | undefined;
+	let releaseFetch: (() => void) | undefined;
+	const inFlight = new Promise<void>((resolve) => {
+		fetchStarted = resolve;
+	});
+	t.mock.method(globalThis, "fetch", async () => {
+		const gate = new Promise<void>((resolve) => {
+			releaseFetch = resolve;
+		});
+		fetchStarted?.();
+		await gate;
+		return Response.json({
+			token_type: "bearer",
+			access_token: "example-x-access-rotated",
+			refresh_token: "example-x-refresh-rotated",
+			expires_in: 7200,
+			scope: "tweet.read tweet.write users.read offline.access",
+		});
+	});
+	const send: typeof fetch = async () =>
+		Response.json({ data: { id: "1900000000000000009" } }, { status: 201 });
+
+	const first = runDirectPublisher(xEnv, at(), send);
+	await inFlight;
+	await runDirectPublisher(xEnv, at(), noPlatform);
+	assert.equal((await saved(id)).status, "scheduled");
+	releaseFetch?.();
+	await first;
+	assert.equal((await saved(id)).status, "published");
+});

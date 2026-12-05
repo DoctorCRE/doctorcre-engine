@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { Buffer } from "node:buffer";
 import { test } from "node:test";
-import { nextTransaction } from "../next-connection.ts";
 import { copyTest } from "../test-copy.ts";
 
 type Token = {
@@ -55,7 +54,6 @@ function tokenBindings() {
 }
 
 type TokenEnv = ReturnType<typeof tokenBindings>["env"];
-type Transaction = Parameters<Parameters<typeof nextTransaction>[2]>[0];
 const tokenModule = "./social-token.ts";
 
 async function socialTokens(behavior: string) {
@@ -73,7 +71,7 @@ async function socialTokens(behavior: string) {
 			}): Promise<Token>;
 			freshToken(
 				env: TokenEnv,
-				tx: Transaction,
+				connection: string,
 				socialAccountId: string,
 			): Promise<Token>;
 		};
@@ -154,8 +152,7 @@ test("fresh tokens survive a read, serialize X refresh and require sign-in after
 			await sealToken({ key, social_account_id: id, token: value }),
 		);
 	};
-	const fresh = (id: string) =>
-		nextTransaction(connectionString, "save", (tx) => freshToken(env, tx, id));
+	const fresh = (id: string) => freshToken(env, connectionString, id);
 	const scopes = [
 		"tweet.read",
 		"tweet.write",
@@ -173,7 +170,10 @@ test("fresh tokens survive a read, serialize X refresh and require sign-in after
 		platform_account_id: "1700000000000000001",
 		long_posts: true,
 	};
-	let rejectGrant = false;
+	let mode: "ok" | "transient" | "invalid_grant" = "ok";
+	let fetchStarted: (() => void) | undefined;
+	let releaseFetch: (() => void) | undefined;
+	let holdNextFetch = false;
 	const postedRefreshTokens: (string | null)[] = [];
 	t.mock.method(
 		globalThis,
@@ -185,15 +185,28 @@ test("fresh tokens survive a read, serialize X refresh and require sign-in after
 			const form = new URLSearchParams(await request.text());
 			assert.equal(form.get("grant_type"), "refresh_token");
 			postedRefreshTokens.push(form.get("refresh_token"));
-			return rejectGrant
-				? Response.json({ error: "invalid_grant" }, { status: 400 })
-				: Response.json({
-						token_type: "bearer",
-						access_token: "example-x-access-rotated",
-						refresh_token: "example-x-refresh-rotated",
-						expires_in: 7200,
-						scope: scopes.join(" "),
-					});
+			if (holdNextFetch) {
+				holdNextFetch = false;
+				const gate = new Promise<void>((resolve) => {
+					releaseFetch = resolve;
+				});
+				fetchStarted?.();
+				await gate;
+			}
+			if (mode === "invalid_grant")
+				return Response.json({ error: "invalid_grant" }, { status: 400 });
+			if (mode === "transient")
+				return Response.json(
+					{ error: "temporarily_unavailable" },
+					{ status: 503 },
+				);
+			return Response.json({
+				token_type: "bearer",
+				access_token: "example-x-access-rotated",
+				refresh_token: "example-x-refresh-rotated",
+				expires_in: 7200,
+				scope: scopes.join(" "),
+			});
 		},
 	);
 
@@ -205,60 +218,55 @@ test("fresh tokens survive a read, serialize X refresh and require sign-in after
 	assert.deepEqual(postedRefreshTokens, []);
 
 	await save(xAccount, expiringX);
-	await db.query("begin");
-	let racing: Promise<PromiseSettledResult<Token>[]> | undefined;
-	try {
-		await db.query(
-			"select pg_advisory_xact_lock(hashtextextended('social_token ' || $1::text, 0))",
-			[xAccount],
-		);
-		racing = Promise.allSettled([fresh(xAccount), fresh(xAccount)]);
-		const deadline = AbortSignal.timeout(5_000);
-		let waiting = 0;
-		while (
-			!deadline.aborted &&
-			waiting !== 2 &&
-			postedRefreshTokens.length === 0
-		) {
-			const { rows } = await db.query<{ waiting: number }>(`
-				select count(*)::int as waiting from pg_locks
-				where locktype = 'advisory' and not granted
-					and database = (select oid from pg_database where datname = current_database())
-			`);
-			waiting = rows[0]?.waiting ?? 0;
-		}
-		assert.equal(
-			waiting,
-			2,
-			"both refreshes must wait on the account's advisory lock",
-		);
-		assert.deepEqual(postedRefreshTokens, []);
-	} finally {
-		await db.query("rollback");
-		await racing;
-	}
-	assert.ok(racing);
-	const rotated = await peek(xAccount);
+	holdNextFetch = true;
+	const inFlight = new Promise<void>((resolve) => {
+		fetchStarted = resolve;
+	});
+	const first = fresh(xAccount);
+	await inFlight;
+	const { rows: heldLocks } = await db.query<{ held: number }>(`
+		select count(*)::int as held from pg_locks
+		where locktype = 'advisory'
+			and database = (select oid from pg_database where datname = current_database())
+	`);
+	assert.equal(
+		heldLocks[0]?.held ?? 0,
+		0,
+		"claim transaction must commit before external OAuth fetch",
+	);
+	await assert.rejects(fresh(xAccount), { name: "RefreshInFlight" });
+	assert.deepEqual(postedRefreshTokens, ["example-x-refresh"]);
+	releaseFetch?.();
+	const rotated = await first;
+	assert.deepEqual(await peek(xAccount), rotated);
 	assert.partialDeepStrictEqual(rotated, {
 		provider: "x",
 		access_token: "example-x-access-rotated",
 		refresh_token: "example-x-refresh-rotated",
 		platform_account_id: expiringX.platform_account_id,
 	});
-	assert.deepEqual(await racing, [
-		{ status: "fulfilled", value: rotated },
-		{ status: "fulfilled", value: rotated },
-	]);
+	assert.deepEqual(await fresh(xAccount), rotated);
 	assert.deepEqual(postedRefreshTokens, ["example-x-refresh"]);
 
-	rejectGrant = true;
+	mode = "transient";
 	await save(xAccount, {
 		...rotated,
 		access_expires_at: expiringX.access_expires_at,
 	});
 	await assert.rejects(fresh(xAccount), { name: "NeedsSignIn" });
+	assert.equal(values.has(storageKey), true);
+	await assert.rejects(fresh(xAccount), { name: "RefreshInFlight" });
 	assert.deepEqual(postedRefreshTokens, [
 		"example-x-refresh",
+		"example-x-refresh-rotated",
+	]);
+
+	t.mock.timers.tick(30_000);
+	mode = "invalid_grant";
+	await assert.rejects(fresh(xAccount), { name: "NeedsSignIn" });
+	assert.deepEqual(postedRefreshTokens, [
+		"example-x-refresh",
+		"example-x-refresh-rotated",
 		"example-x-refresh-rotated",
 	]);
 	assert.equal(values.has(storageKey), false);
