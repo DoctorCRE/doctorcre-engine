@@ -2050,7 +2050,7 @@ test("tour planner keeps Search and the main actions in view on desktop and phon
     ]);
     const choicesBox = await suggestions.boundingBox();
     const searchBox = await tourButton(page, "Search properties").boundingBox();
-    assert.ok(choicesBox && searchBox && searchBox.y < choicesBox.y, "Search heads the property choices");
+    assert.ok(choicesBox && searchBox && choicesBox.y < searchBox.y);
     await tourButton(page, "Add 49 Example Way").click({ timeout: 5000 });
     await page.getByRole("list", { name: "Tour stops" }).getByText("49 Example Way").waitFor();
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));

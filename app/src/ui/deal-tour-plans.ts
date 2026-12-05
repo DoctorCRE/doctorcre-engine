@@ -174,10 +174,11 @@ function searchProperties(
       const { properties } = await findProperties(read, term);
       for (const property of properties)
         results.append(propertyChoice(property, () => pick(property, { property_id: property.id })));
+      results.scrollIntoView({ block: "nearest" });
       noMatch.hidden = properties.length > 0;
       if (!noMatch.hidden) {
         status.textContent = "No properties match your search.";
-        control(form, ".tour-editor").scrollIntoView({ block: "end" });
+        noMatch.scrollIntoView({ block: "center" });
         address.focus({ preventScroll: true });
       }
     } catch {
@@ -243,14 +244,8 @@ function planForm(
         <ol class="tour-stops" aria-label="${complete ? "Visited properties" : "Tour stops"}"></ol>
       </div>
       <div class="tour-editor-pane tour-editor-add">
-        <fieldset class="tour-fields" aria-label="${complete ? "Add a visited property" : "Add a stop"}">
-          <div class="tour-search-row">
-            <label>Property name or address<input data-query maxlength="100" placeholder="Name or street address"></label>
-            <button type="button" class="btn" data-search>Search properties</button>
-          </div>
-          <p role="status" data-search-status></p>
-          <div data-results class="deal-tour-actions"></div>
-        </fieldset>
+        <p role="status" data-search-status></p>
+        <div data-results class="deal-tour-actions"></div>
         <div data-new-property hidden><div class="tour-fields">
           <label>New property address<input data-address></label>
           <label>Property name (optional)<input data-name></label>
@@ -260,6 +255,12 @@ function planForm(
       </div>
     </div>
     <div class="tour-editor-dock">
+      <fieldset class="tour-fields" aria-label="${complete ? "Add a visited property" : "Add a stop"}">
+        <div class="tour-search-row">
+          <label>Property name or address<input data-query maxlength="100" placeholder="Name or street address"></label>
+          <button type="button" class="btn" data-search>Search properties</button>
+        </div>
+      </fieldset>
       <p role="alert"></p>
       <div class="deal-tour-actions"><button class="btn btn-primary" type="submit">${complete ? "Save meeting" : "Save tour"}</button>
         <button class="btn btn-quiet" type="button" data-back>Back to tours</button></div>
@@ -359,6 +360,8 @@ function planForm(
       linked.append(element("li", button));
     }
     propertySource.append(element("h3", heading), linked);
+    // The deal's own properties come before the date, so the first one shows above the footer on a phone.
+    control(form, "[data-tour-destination]").before(control(form, ".tour-editor-add"));
   }
 
   function showWebsiteProperties(properties: WebsiteProperty[]) {
