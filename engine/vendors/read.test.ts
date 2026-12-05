@@ -465,6 +465,7 @@ test("the Vendors list and drawer keep the same revisions and activity", async (
 								disposition: null,
 							},
 							{ observedAt: new Date(0), correlationId: "example" },
+							joe,
 						);
 						assert.equal(listed.rows.length, PAGE_SIZE);
 						const drawer = await readNextVendor(
@@ -473,6 +474,7 @@ test("the Vendors list and drawer keep the same revisions and activity", async (
 							duplicate,
 							"vendor-directory.v1",
 							{ observedAt: new Date(0), correlationId: "example" },
+							joe,
 						);
 						assert.equal(drawer.record.party_id, survivor);
 						assert.equal(queries.length, 2);
