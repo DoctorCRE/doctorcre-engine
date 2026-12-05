@@ -4686,6 +4686,8 @@ function LeadJobs({
   childKeyStorage(jobId: string): TextDraft | undefined;
 }) {
   const [selected, setSelected] = useState(initialJob);
+  // A phone folds the queue to its heading line so the conversation keeps the screen.
+  const [shown, setShown] = useState(false);
   const [picking, setPicking] = useState(false);
   const [leads, setLeads] = useState<PickerRecord[]>([]);
   const [prompt, setPrompt] = useState("");
@@ -4752,6 +4754,7 @@ function LeadJobs({
         batch.current = null;
         setLeads([]);
         setPrompt("");
+        setShown(true);
         onCloseAdd();
       },
     );
@@ -4775,10 +4778,34 @@ function LeadJobs({
   }
 
   if (!parent && !jobs.length) return null;
+  const expanded = shown || !!parent || !!opened;
+  const waiting = jobs.filter((job) => job.state === "needs_answer").length;
 
   return (
-    <aside className="doc-chat__lead-jobs" aria-label="Lead jobs">
-      <h2>Lead jobs</h2>
+    <aside id="docLeadJobs" className="doc-chat__lead-jobs" aria-label="Lead jobs" data-shown={expanded || undefined}>
+      <div className="doc-chat__jobs-head">
+        <h2>Lead jobs</h2>
+        {jobs.length > 0 && (
+          <span className="doc-chat__jobs-count">
+            {jobs.length}
+            {waiting > 0 && ` · ${waiting} ${childStatus.needs_answer.toLowerCase()}`}
+          </span>
+        )}
+        {!parent && (
+          <button
+            className="btn btn-quiet doc-chat__jobs-toggle"
+            type="button"
+            aria-expanded={expanded}
+            aria-controls="docLeadJobs"
+            onClick={() => {
+              if (expanded) setSelected(undefined);
+              setShown(!expanded);
+            }}
+          >
+            {expanded ? "Hide" : "Show"}
+          </button>
+        )}
+      </div>
       {notice && <p role="alert">{notice}</p>}
       {parent && (
         <form
@@ -5831,9 +5858,10 @@ function DocChat() {
     return (
       <>
         <section aria-label="Conversation">
-          {/* Source, model and visibility share one toolbar row above the conversation (flows B4). */}
+          {/* Source, model and visibility share one toolbar row above the conversation (flows B4); it holds its place while a chat loads. */}
+          {!ready && <div className="doc-chat__actions doc-chat__toolbar" />}
           {ready && (
-            <div className="doc-chat__actions">
+            <div className="doc-chat__actions doc-chat__toolbar">
               {draftId && (
                 <a className="doc-chat__action" href={draftReviewHref(draftId)}>
                   {reviewReason ? "Open fresh review" : "Open reply review"}
@@ -6601,7 +6629,7 @@ function DocChat() {
           data-open={chatsOpen || undefined}
           aria-label="Chats"
         >
-          {newChat("doc-chat__list-new")}
+          <div className="doc-chat__chats-head">{newChat("doc-chat__list-new")}</div>
           <ul>
             {recent.map((chat) => {
               const current = chat.id === id && ready && latest;
