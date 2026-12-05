@@ -60,6 +60,12 @@ export function matrices(engine = engineFiles(), browser = browserFiles()) {
 				browsers: "chromium webkit",
 			})),
 			{ lane: "journeys", browsers: "chromium" },
+			...Array.from({ length: 4 }, (_, index) => ({
+				lane: "regressions",
+				shard: index + 1,
+				total: 4,
+				browsers: "chromium",
+			})),
 			{ lane: "performance", browsers: "chromium webkit" },
 			{ lane: "live", browsers: "chromium" },
 		],
