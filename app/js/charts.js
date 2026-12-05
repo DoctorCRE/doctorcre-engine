@@ -47,7 +47,7 @@ const boardReads = createCurrentRead();
  * the control — a button inside the first cell, so it is reachable by Tab, by
  * Enter and by a 44 px tap, in that one place.
  */
-function chartHtml({ id, title, rows, note = "", group = null }) {
+function chartHtml({ id, title, rows, note = "", group = null, after = "" }) {
   const total = rowTotal(rows);
   const body = rows.map((row) => {
     const share = barShare(row, rows);
@@ -61,21 +61,21 @@ function chartHtml({ id, title, rows, note = "", group = null }) {
       <td class="chart-bar-cell"><span class="chart-bar" aria-hidden="true" data-share="${share}"></span></td>
     </tr>`;
   }).join("");
-  return `<section class="card glass chart-card" id="${escapeHtml(id)}" aria-labelledby="${escapeHtml(id)}Title">
-    <div class="card-heading"><div><h2 id="${escapeHtml(id)}Title">${escapeHtml(title)}</h2></div></div>
+  return `<section class="chart-card" id="${escapeHtml(id)}" aria-labelledby="${escapeHtml(id)}Title">
+    ${tileHead(id, title, `${total} records`)}
     <table class="chart-table">
       <caption class="sr-only">${escapeHtml(title)} — ${escapeHtml(String(total))} records</caption>
       <thead><tr><th scope="col">${escapeHtml(dimensionById(group)?.label || "Row")}</th><th scope="col">Records</th><th scope="col" class="chart-bar-head"><span class="sr-only">Share</span></th></tr></thead>
       <tbody>${body}</tbody>
     </table>
-    <p class="caption">${escapeHtml(String(total))} records in this chart.${note ? ` ${escapeHtml(note)}` : ""}</p>
+    ${note ? `<p class="caption">${escapeHtml(note)}</p>` : ""}${after}
   </section>`;
 }
 
 function marketAttentionHtml(deals) {
   const { rows, cells } = marketAttentionMatrix(deals);
-  return `<section class="card glass chart-card" id="chartMarket" aria-labelledby="chartMarketTitle">
-    <div class="card-heading"><div><h2 id="chartMarketTitle">Market × Attention</h2></div></div>
+  return `<section class="chart-card" id="chartMarket" aria-labelledby="chartMarketTitle">
+    ${tileHead("chartMarket", "Market × Attention", `${rows.length} markets`)}
     <div class="market-attention">
       <div class="market-attention-legend">
         <span class="market-attention-y">↑ Attention</span>
@@ -100,8 +100,8 @@ function marketAttentionHtml(deals) {
 
 function accountsHtml(accounts) {
   if (accounts.length === 0) {
-    return `<section class="card glass chart-card" id="chartAccounts" aria-labelledby="chartAccountsTitle">
-      <div class="card-heading"><div><h2 id="chartAccountsTitle">Accounts</h2></div></div>
+    return `<section class="chart-card" id="chartAccounts" aria-labelledby="chartAccountsTitle">
+      ${tileHead("chartAccounts", "Accounts")}
       <div class="state-block" data-state="empty"><h3>No national accounts on this board</h3></div>
     </section>`;
   }
@@ -111,20 +111,19 @@ function accountsHtml(accounts) {
     <td>${escapeHtml(formatDueStamp(account.review, formatClock(account.review)) || account.review)}</td>
     <td>${account.ref ? `<details class="chart-details" data-account="${escapeHtml(account.ref)}"${view.openAccounts.has(account.ref) ? " open" : ""}><summary data-focus-key="${escapeHtml(`account:${account.ref}`)}">Details<span class="sr-only"> for ${escapeHtml(account.name)}</span></summary><dl><dt>Account reference</dt><dd>${escapeHtml(account.ref)}</dd></dl></details>` : "—"}</td>
   </tr>`).join("");
-  return `<section class="card glass chart-card" id="chartAccounts" aria-labelledby="chartAccountsTitle">
-    <div class="card-heading"><div><h2 id="chartAccountsTitle">Accounts</h2></div></div>
+  return `<section class="chart-card" id="chartAccounts" aria-labelledby="chartAccountsTitle">
+    ${tileHead("chartAccounts", "Accounts", `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"}`)}
     <div class="chart-scroll"><table class="chart-table">
       <thead><tr><th scope="col">Account</th><th scope="col">Open</th><th scope="col">Flagged</th><th scope="col">Overdue</th><th scope="col">Stale</th><th scope="col">Parked</th><th scope="col">Last review</th><th scope="col">Details</th></tr></thead>
       <tbody>${rows}</tbody>
     </table></div>
-
   </section>`;
 }
 
 function ownerHtml(deals) {
   const rows = ownerRows(deals);
-  return `<section class="card glass chart-card" id="chartOwners" aria-labelledby="chartOwnersTitle">
-    <div class="card-heading"><div><h2 id="chartOwnersTitle">Owner split</h2></div></div>
+  return `<section class="chart-card" id="chartOwners" aria-labelledby="chartOwnersTitle">
+    ${tileHead("chartOwners", "Owner split")}
     <details id="ownerDisclosure"${view.ownerOpen ? " open" : ""}>
       <summary data-focus-key="owner-disclosure">Show the owner split</summary>
       <table class="chart-table">
@@ -134,6 +133,13 @@ function ownerHtml(deals) {
     </details>
     <p class="caption">${escapeHtml(OWNER_DISCLOSURE_SENTENCE)}</p>
   </section>`;
+}
+
+/** Each parked record on its own line, with the reason it is parked, rather than one run-on sentence. */
+function parkedHtml(parked) {
+  if (parked.length === 0) return "";
+  return `<h3 class="chart-subhead" id="chartParkedTitle">Parked <span class="chart-total">${escapeHtml(String(parked.length))}</span></h3>
+    <ul class="chart-parked" aria-labelledby="chartParkedTitle">${parked.map((row) => `<li><span>${escapeHtml(row.name)}</span><span class="caption">${escapeHtml(row.reason)}</span></li>`).join("")}</ul>`;
 }
 
 function selectionHtml(deals, all) {
@@ -171,6 +177,9 @@ function renderState(phase) {
 /** The focus key of a slice's row control, shared by every chart and the owner split. */
 const pickFocusKey = (group, pick) => `pick:${group}:${pick}`;
 
+/** A tile's heading row: the title, and the count it holds on the right. */
+const tileHead = (id, title, total = "") => `<div class="chart-head"><h2 id="${escapeHtml(id)}Title">${escapeHtml(title)}</h2>${total ? `<span class="chart-total">${escapeHtml(total)}</span>` : ""}</div>`;
+
 /**
  * Every paint replaces the canvas, so what a person was doing in it is carried
  * across: the account Details they opened and the control that held focus. A
@@ -201,7 +210,7 @@ function render({ focusFallback = null } = {}) {
   if (canvas) {
     canvas.setAttribute("aria-busy", String(phase === "loading"));
     if (phase === "loading") {
-      canvas.innerHTML = '<section class="card glass chart-card" data-skeleton="true" aria-hidden="true"><p class="caption">Updating…</p></section>';
+      canvas.innerHTML = '<section class="chart-card" data-skeleton="true" aria-hidden="true"><p class="caption">Updating…</p></section>';
     } else if (phase === "empty" || phase === "refused" || phase === "unavailable" || phase === "unreadable") {
       // No chart is drawn at all. A chart of zeros here would be a claim.
       canvas.innerHTML = "";
@@ -221,10 +230,10 @@ function render({ focusFallback = null } = {}) {
         marketAttentionHtml(deals),
         chartHtml({
           id: "chartWaiting", title: "By operating state", rows: waiting.states, group: "operating_state",
-          note: `${waiting.attentionLine}.${waiting.parked.length > 0 ? ` Parked: ${waiting.parked.map((row) => `${row.name} — ${row.reason}`).join("; ")}.` : ""}`,
+          note: `${waiting.attentionLine}.`, after: parkedHtml(waiting.parked),
         }),
-        `<section class="card glass chart-card" id="chartCoverage" aria-labelledby="chartCoverageTitle">
-          <div class="card-heading"><div><h2 id="chartCoverageTitle">Coverage</h2></div></div>
+        `<section class="chart-card" id="chartCoverage" aria-labelledby="chartCoverageTitle">
+          ${tileHead("chartCoverage", "Coverage")}
           <p class="count-line">${escapeHtml(coverage.sentence)}</p>
           <p class="caption">${escapeHtml(touch.sentence)}. A record with no last review recorded is "${escapeHtml(NEVER_REVIEWED)}"; this board carried no review time on any record, so no review clock is drawn.</p>
         </section>`,
