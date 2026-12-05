@@ -24,12 +24,12 @@ const withBytes = (bytes: Buffer, mime: string) => ({
 	body: Uint8Array.from(bytes),
 });
 
-async function openPortalTransactions({
+async function openTransactions({
 	db,
 }: Awaited<ReturnType<typeof laneCFixture>>) {
 	const { rows } = await db.query<{ count: number }>(
 		`select count(*)::int as count from pg_stat_activity
-		 where datname = current_database() and usename = 'engine_client_portal'
+		 where datname = current_database() and pid <> pg_backend_pid()
 		 and xact_start is not null`,
 	);
 	return rows[0]?.count;
@@ -46,24 +46,24 @@ test("uploads and cleans up in R2 without an open portal transaction", async (t)
 		bucket,
 		"createMultipartUpload",
 		async (...args: Parameters<typeof create>) => {
-			observed.create = await openPortalTransactions(f);
+			observed.create = await openTransactions(f);
 			return create(...args);
 		},
 	);
 	t.mock.method(bucket, "get", async (key: string) => {
-		observed.get = await openPortalTransactions(f);
+		observed.get = await openTransactions(f);
 		const object = await get(key);
 		if (object) {
 			const read = object.arrayBuffer.bind(object);
 			t.mock.method(object, "arrayBuffer", async () => {
-				observed.read = await openPortalTransactions(f);
+				observed.read = await openTransactions(f);
 				return read();
 			});
 		}
 		return object;
 	});
 	t.mock.method(bucket, "delete", async (...args: Parameters<typeof del>) => {
-		observed.delete = await openPortalTransactions(f);
+		observed.delete = await openTransactions(f);
 		return del(...args);
 	});
 	const result = await f.client(
@@ -72,6 +72,74 @@ test("uploads and cleans up in R2 without an open portal transaction", async (t)
 	);
 	assert.equal(result.status, 415);
 	assert.deepEqual(observed, { create: 0, get: 0, read: 0, delete: 0 });
+});
+
+test("partner upload downloads read R2 after the database transaction closes", async (t) => {
+	const f = await laneCFixture(t);
+	const bytes = samplePdf();
+	const uploaded = await f.client(
+		path(f, "pdf"),
+		withBytes(bytes, "application/pdf"),
+	);
+	assert.equal(uploaded.status, 201);
+	const { upload_id } = await uploaded.json<{ upload_id: string }>();
+	await f.pending();
+
+	const { bucket } = f.r2;
+	const head = bucket.head.bind(bucket);
+	const get = bucket.get.bind(bucket);
+	const checked: [string, number | undefined][] = [];
+	t.mock.method(bucket, "head", async (key: string) => {
+		checked.push(["head", await openTransactions(f)]);
+		return head(key);
+	});
+	t.mock.method(bucket, "get", async (key: string, options?: R2GetOptions) => {
+		checked.push(["get", await openTransactions(f)]);
+		return get(key, options);
+	});
+
+	const target = `requests/${upload_id}/file`;
+	const full = await f.partner(target);
+	assert.equal(full.status, 200);
+	assert.equal(full.headers.get("content-type"), "application/pdf");
+	assert.match(
+		full.headers.get("content-disposition") ?? "",
+		/attachment; filename="Requested example file"/,
+	);
+	assert.deepEqual(Buffer.from(await full.arrayBuffer()), bytes);
+
+	const partial = await f.partner(target, { headers: { Range: "bytes=1-3" } });
+	assert.equal(partial.status, 206);
+	assert.equal(
+		partial.headers.get("content-range"),
+		`bytes 1-3/${bytes.length}`,
+	);
+	assert.deepEqual(
+		Buffer.from(await partial.arrayBuffer()),
+		bytes.subarray(1, 4),
+	);
+
+	const metadata = await f.partner(target, { method: "HEAD" });
+	assert.equal(metadata.status, 200);
+	assert.equal(metadata.headers.get("content-length"), String(bytes.length));
+	assert.equal(metadata.body, null);
+
+	const invalidRange = await f.partner(target, {
+		headers: { Range: `bytes=${bytes.length}-` },
+	});
+	assert.equal(invalidRange.status, 416);
+	assert.equal(
+		invalidRange.headers.get("content-range"),
+		`bytes */${bytes.length}`,
+	);
+	assert.equal((await f.partner(target, {}, f.siblingDeal)).status, 404);
+	assert.deepEqual(checked, [
+		["get", 0],
+		["head", 0],
+		["get", 0],
+		["head", 0],
+		["head", 0],
+	]);
 });
 
 for (const duplicate of ["valid", "invalid"]) {
@@ -303,7 +371,7 @@ test("Q09 holds a quarantined file until the optional clean verdict without stor
 		await f.context(target, withBytes(samplePdf(), "application/pdf")),
 		portalNotFound,
 		async () => {
-			scans.push(await openPortalTransactions(f));
+			scans.push(await openTransactions(f));
 			return "checking";
 		},
 	);
@@ -321,7 +389,7 @@ test("Q09 holds a quarantined file until the optional clean verdict without stor
 		}),
 		portalNotFound,
 		async () => {
-			scans.push(await openPortalTransactions(f));
+			scans.push(await openTransactions(f));
 			return "clean";
 		},
 	);
