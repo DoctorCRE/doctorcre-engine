@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { copyTest } from "../test-copy.ts";
+import { credentialMap } from "./credential-map.ts";
 import { runMetaSync } from "./meta-sync.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -239,4 +240,41 @@ test("Meta selects tokens by account, then owner, and keeps successful readings 
 		).rows,
 		[{ post_id: instagram }],
 	);
+});
+
+test("malformed credential maps report a warning without exposing the configured value", (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	assert.equal(
+		credentialMap('{"example":"synthetic-private-token"'),
+		undefined,
+	);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/synthetic-private-token/,
+	);
+});
+
+test("a Graph deadline settles the sync as unreachable", async (t) => {
+	const deadline = new AbortController();
+	t.mock.method(AbortSignal, "timeout", (ms: number) => {
+		assert.ok(ms > 0 && ms <= 10_000);
+		return deadline.signal;
+	});
+	const signals: (AbortSignal | null | undefined)[] = [];
+	const graph: typeof fetch = async (_url, init) => {
+		signals.push(init?.signal);
+		deadline.abort(new DOMException("deadline", "TimeoutError"));
+		init?.signal?.throwIfAborted();
+		return Response.json(pageResponse);
+	};
+	const runOn = "2026-06-08";
+	await runMetaSync(bindings, new Date(`${runOn}T11:00:00Z`), graph);
+	assert.ok(signals.length > 0);
+	assert.ok(signals.every((signal) => signal?.reason?.name === "TimeoutError"));
+	const { rows } = await db.query(
+		"select outcome, error from metric_sync where run_on = $1",
+		[runOn],
+	);
+	assert.deepEqual(rows, [{ outcome: "failed", error: "graph_unreachable" }]);
 });

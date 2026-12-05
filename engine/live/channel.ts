@@ -516,7 +516,11 @@ function setMacReadiness(socket: ChannelSocket, message: string | ArrayBuffer) {
 	let input: unknown;
 	try {
 		input = JSON.parse(message);
-	} catch {
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+		console.warn("Malformed live Mac readiness message", {
+			kind: "SyntaxError",
+		});
 		return;
 	}
 	const update =

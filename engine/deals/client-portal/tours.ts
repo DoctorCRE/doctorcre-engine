@@ -19,7 +19,8 @@ const publishInput = z
 			try {
 				new Intl.DateTimeFormat("en-US", { timeZone: zone });
 				return !/^[+-]/.test(zone);
-			} catch {
+			} catch (error) {
+				if (!(error instanceof RangeError)) throw error;
 				return false;
 			}
 		}),

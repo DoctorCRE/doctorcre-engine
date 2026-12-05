@@ -223,6 +223,7 @@ test("the Studio and partner doors return the same brief and scope both private 
 	for (const [response, error] of [
 		[await studio("partner_a", "2025-01-21"), "invalid_week"],
 		[await studio("unknown"), "unknown_owner"],
+		[await studio("partner_a&owner=partner_b"), "unknown_owner"],
 		[await partner("partner_a")("2025-02-30"), "invalid_week"],
 		[await partner("unknown")(), "unknown_owner"],
 	] as const) {

@@ -52,3 +52,16 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		assert.ok(Math.max(...weights) < Math.min(...weights) * 1.05, weights);
 	}
 });
+
+test("schedules four Chromium regression shards without native browser files", () => {
+	const { browser } = matrices([], []);
+	assert.deepEqual(
+		browser.filter(({ lane }) => lane === "regressions"),
+		[
+			{ lane: "regressions", shard: 1, total: 4, browsers: "chromium" },
+			{ lane: "regressions", shard: 2, total: 4, browsers: "chromium" },
+			{ lane: "regressions", shard: 3, total: 4, browsers: "chromium" },
+			{ lane: "regressions", shard: 4, total: 4, browsers: "chromium" },
+		],
+	);
+});

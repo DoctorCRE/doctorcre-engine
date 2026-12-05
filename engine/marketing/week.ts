@@ -1,11 +1,14 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import { z } from "zod";
 import { isCalendarDate } from "../calendar-date.ts";
 import type { JsonObject } from "../database.d.ts";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
 import type { WriterEnv } from "../save.ts";
+
+const ownerQuery = z.tuple([z.string().regex(/\S/)]);
 
 function isMonday(week: string | undefined): week is string {
 	return (
@@ -28,8 +31,10 @@ export const studioMarketingWeek = new Hono<WriterEnv>().get(
 	async (c) => {
 		const week = c.req.query("week");
 		if (!isMonday(week)) return c.json({ error: "invalid_week" }, 400);
-		const slug = c.req.query("owner");
-		if (!slug) return c.json({ error: "unknown_owner" }, 400);
+		const ownerQueryResult = ownerQuery.safeParse(c.req.queries("owner"));
+		if (!ownerQueryResult.success)
+			return c.json({ error: "unknown_owner" }, 400);
+		const [slug] = ownerQueryResult.data;
 		const writer = c.env.DATABASE_WRITER;
 		if (!writer) return c.json(DATABASE_UNAVAILABLE, 503);
 		const brief = await nextTransaction(

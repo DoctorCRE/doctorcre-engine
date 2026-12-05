@@ -206,9 +206,18 @@ test("invalid LinkedIn runs leave both the sync log and readings untouched", asy
 	};
 	const { follows: _follows, ...incomplete } = metrics;
 	assert.equal((await due("2027-02-30")).status, 400);
+	assert.equal((await due("0000-01-01")).status, 400);
+	const ambiguous = await due("2027-01-15&owner=partner_a&owner=partner_b");
+	assert.equal(ambiguous.status, 400);
+	assert.deepEqual(await ambiguous.json(), { error: "unknown_owner" });
 	for (const [status, error, overrides] of [
 		[400, "invalid_run", { finished_at: "2027-01-15T12:00:00Z" }],
 		[400, "invalid_run", { source: "entered_by_hand" }],
+		[
+			400,
+			"invalid_run",
+			{ readings: [{ ...good, taken_at: "0000-01-01T12:30:00Z" }] },
+		],
 		[
 			400,
 			"invalid_run",
