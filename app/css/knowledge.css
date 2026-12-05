@@ -152,7 +152,7 @@ body:has(#main.knowledge) #appTabsSlot { container-type: scroll-state; overscrol
 #main.knowledge .knowledge-due { display: inline-block; padding: 0 var(--space-2); border: var(--hairline-width) solid currentColor; border-radius: var(--radius-round); color: var(--status-warn-ink); font-size: var(--font-size-1); }
 #main.knowledge .knowledge-list button > span.knowledge-due { color: var(--status-warn-ink); }
 /* A wide list sets kind, status and last check in columns beside the name. */
-@container knowledge-rows (width >= 44rem) {
+@container knowledge-rows (width >= 52rem) {
   #main.knowledge .knowledge-list button { display: grid; grid-template-columns: minmax(0, 1fr) 9rem 10rem 10rem; align-items: center; column-gap: var(--space-4); }
   #main.knowledge .knowledge-list button > span:not(:first-of-type, .knowledge-due)::before { content: none; }
   #main.knowledge .knowledge-list button > .knowledge-due { grid-area: 2 / 1; justify-self: start; margin: 0; }
@@ -263,10 +263,14 @@ body:has(#main.knowledge) #appTabsSlot { container-type: scroll-state; overscrol
   #main.knowledge .knowledge-review[data-open] > :is(.knowledge-rows, .knowledge-filters) { display: none; }
   #main.knowledge .knowledge-list button { padding-inline: var(--space-1); }
   #main.knowledge .knowledge-rows > :is(p, .knowledge-towns) { padding-inline: var(--space-1); }
+  /* The board already slides sideways here, so lanes widen enough to set step names in whole words. */
+  #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-width: calc(8 * 11rem + 2 * var(--space-4)); }
   #main.knowledge .knowledge-detail-head > h2 { scroll-margin-block-start: calc(var(--mobile-topbar-height, 52px) + var(--touch) + var(--space-4)); }
 }
 
 /* The playbook's lanes and board slide inside their frame; a hairline fold marks steps or phases past its edge. */
+/* Knowledge is where steps are read, so each step shows its whole name. */
+#main.knowledge .playbook-step-copy > span { display: block; -webkit-line-clamp: unset; }
 #main.knowledge .playbook-lane-steps { display: flex; flex-direction: column; container-type: scroll-state; }
 #main.knowledge .playbook-lane-steps > * { flex: none; }
 #main.knowledge .playbook-lane-steps::after { content: ""; position: sticky; bottom: calc(-1 * var(--space-1)); z-index: 1; display: none; flex: none; height: 0; margin: auto calc(-1 * var(--space-1)) 0; border-block-start: var(--hairline-width) solid var(--fg-quiet); }
