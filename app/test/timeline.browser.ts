@@ -1161,7 +1161,7 @@ for (const width of [390, 1440]) {
           assert.ok(await notice.isVisible(), fixture.notice);
           const noticeBox = await box(notice);
           const neighbor =
-            width === 390 ? host.getByRole("list", { name: "Plan items" }) : host.locator(".deal-plan-footer");
+            width === 390 ? host.getByRole("list", { name: "Plan items" }) : host.locator(".timeline-scroll");
           assert.ok(noticeBox.y < (await box(neighbor)).y);
           assert.ok(noticeBox.x >= 0 && noticeBox.x + noticeBox.width <= width);
         } else {
