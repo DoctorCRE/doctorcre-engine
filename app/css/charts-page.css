@@ -8,8 +8,12 @@
   /* A control or mark edge that holds 3:1 against the surface in every theme; the shell's hairline would not. */
   --charts-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
 }
-/* The open page tab carries an edge as well as a tint, so it reads as open in every theme. */
-.page-views a[aria-current="page"] { outline: var(--hairline-width) solid var(--charts-edge); outline-offset: calc(-1 * var(--hairline-width)); }
+/*
+ * The open page tab carries an edge as well as a tint, so it reads as open in every theme. The shell clears the tab's
+ * shadow and its outline is the focus ring, so the edge is drawn by an overlay.
+ */
+.page-views a[aria-current="page"] { position: relative; }
+.page-views a[aria-current="page"]::after { content: ""; position: absolute; inset: 0; border: var(--hairline-width) solid var(--charts-edge); border-radius: inherit; pointer-events: none; }
 .charts-surface {
   /* Every control's height: the system's control height, and a full 44px target below a computer or under a finger. */
   --charts-control: var(--touch);
@@ -25,6 +29,7 @@
 .charts-surface > :is(.charts-bar, .state-block, .charts-fit),
 .charts-canvas > * { min-width: 0; margin: 0; background: var(--surface-1); }
 .charts-surface > .state-block { border: 0; border-radius: 0; }
+.charts-surface > .state-block .btn { border-color: var(--charts-edge); }
 /* Each tile is the containing block for its screen-reader labels, so none of them grows the main region. */
 .charts-canvas > *, .charts-fit { position: relative; }
 
@@ -102,6 +107,10 @@
 .charts-fit .historical-fit form { gap: var(--space-2); margin-block: var(--space-2); }
 .charts-fit .historical-fit :is(input, button, select) { min-height: var(--charts-control); border: var(--hairline-width) solid var(--charts-edge); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; }
 .charts-fit .historical-fit label { color: var(--fg-muted); font-size: var(--font-size-1); }
+/* On a phone each fit row is a card, so the table keeps the tile's width instead of sliding sideways. */
+@media (max-width: 600px) {
+  .charts-surface .historical-fit .chart-scroll > table { flex: 1 1 auto; width: 100%; min-width: 0; }
+}
 .charts-fit .historical-fit :is(input, button, select):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
 
 /* The board's "No national accounts" answer is the Accounts tile's own empty state; a second block would repeat it. */
@@ -190,7 +199,11 @@
     .chart-head,
     .charts-fit > .historical-fit > details > summary { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
   }
-  .market-attention-legend { position: sticky; top: calc(var(--space-2) + 2rem); }
+  /* The legend stays in view beside the markets; once it wraps above them it scrolls away instead of covering them. */
+  .market-attention { container: market-attention / inline-size; }
+  @container market-attention (min-width: 28rem) {
+    .market-attention-legend { position: sticky; top: calc(var(--space-2) + 2rem); }
+  }
   /* A mouse row is the 32px control height; the cell padding goes so the counts sit close together. */
   .charts-surface .chart-table tbody :is(th, td) { padding-block: 0; }
 }

@@ -72,9 +72,10 @@ for (const [state, board] of boards)
       }
       for (const [name, fit] of Object.entries(fits)) {
         const report = `${state} ${name} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
-        expect(fit.page, report).toBeLessThanOrEqual(1);
+        expect(fit.page, report).toBeLessThanOrEqual(0);
         expect(fit.sideways, report).toBeLessThanOrEqual(0);
-        expect(fit.region, report).toBeLessThanOrEqual(1);
+        expect(fit.region, report).toBeLessThanOrEqual(0);
+        expect(fit.regionSideways, report).toBeLessThanOrEqual(0);
         expect(fit.surfaceBottom, report).toBeLessThanOrEqual(0);
         expect(fit.gutter, report).toBeLessThanOrEqual(1);
         expect(fit.spill, report).toBeLessThanOrEqual(1);
@@ -91,6 +92,49 @@ for (const [state, board] of boards)
     }
     release();
   });
+
+test("Charts keeps every market reachable when the Market × Attention legend wraps", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubCharts(browser, fullCharts);
+  await browser.setViewport({ width: 1024, height: 768 });
+  await app.open(chartsPath);
+  await expect(browser.locator("#chartMarket [data-pick]").first()).toBeVisible();
+  if ((await browser.locator("#appTodayToggle").getAttribute("aria-expanded")) !== "true")
+    await browser.locator("#appTodayToggle").click();
+  await expect(browser.locator("#appToday")).toBeVisible();
+  await settled(browser);
+  const market = await browser.evaluate(() => {
+    const tile = document.getElementById("chartMarket");
+    const legend = tile?.querySelector(".market-attention-legend")?.getBoundingClientRect();
+    const markets = tile?.querySelector(".market-attention-markets")?.getBoundingClientRect();
+    if (!tile || !legend || !markets) return { wrapped: false, scrolled: 0, reached: 0, covered: ["no market tile"] };
+    tile.scrollTop = legend.height + 1;
+    const frame = tile.getBoundingClientRect();
+    const head = tile.querySelector(".chart-head")?.getBoundingClientRect().bottom ?? frame.top;
+    // Every market button whose centre is inside the tile's frame, below its heading, is the one a click lands on.
+    const centres = [...tile.querySelectorAll(".market-attention-pick")]
+      .map((pick) => ({ pick, box: pick.getBoundingClientRect() }))
+      .map(({ pick, box }) => ({ pick, x: box.left + box.width / 2, y: box.top + box.height / 2 }))
+      .filter(({ x, y }) => y > head && y < frame.bottom && x > frame.left && x < frame.right);
+    return {
+      wrapped: markets.top >= legend.bottom,
+      scrolled: tile.scrollTop,
+      reached: centres.length,
+      covered: centres
+        .filter(({ pick, x, y }) => !pick.contains(document.elementFromPoint(x, y)))
+        .map(({ pick }) => pick.textContent?.trim()),
+    };
+  });
+  const report = JSON.stringify(market);
+  expect(market.wrapped, report).toBe(true);
+  expect(market.scrolled, report).toBeGreaterThan(0);
+  expect(market.reached, report).toBeGreaterThan(0);
+  expect(market.covered, report).toEqual([]);
+});
 
 for (const [theme, assist] of [
   ["dark", "off"],
@@ -126,9 +170,53 @@ for (const [theme, assist] of [
     await expect(browser.locator('#chartMarket [aria-pressed="true"]')).toBeVisible();
     await settled(browser);
     const market = await chartsContrast(browser);
-    const text = [...sliced.text, ...market.text];
-    const marks = [...sliced.marks, ...market.marks];
-    const measured = [...sliced.measured, ...market.measured];
+    // Keyboard focus on the open page tab draws the focus ring, not the tab's own edge.
+    await browser.locator('.page-views a:not([aria-current="page"])').focus();
+    await browser.keyboard.press("Tab");
+    await settled(browser);
+    const tab = await browser.evaluate(() => {
+      const focused = document.activeElement;
+      const style = focused && getComputedStyle(focused);
+      const ring = getComputedStyle(document.documentElement);
+      return {
+        current: focused?.getAttribute("aria-current") ?? null,
+        visible: focused?.matches(":focus-visible") ?? false,
+        style: style?.outlineStyle ?? "",
+        width: style?.outlineWidth ?? "",
+        expectedWidth: ring.getPropertyValue("--focus-width").trim(),
+        edgeColor: focused ? getComputedStyle(focused, "::after").borderTopColor : "",
+        ringColor: style?.outlineColor ?? "",
+      };
+    });
+    expect(tab, JSON.stringify(tab)).toMatchObject({
+      current: "page",
+      visible: true,
+      style: "solid",
+      width: tab.expectedWidth,
+    });
+    expect(tab.ringColor).not.toEqual(tab.edgeColor);
+    const focusedTab = await chartsContrast(browser);
+    // A failed read offers Refresh, whose edge holds 3:1 like every other control.
+    await browser.route(/\/mcp$/, async (route) => {
+      const call = JSON.parse(route.request.postData ?? "{}");
+      if (call.params?.name === "deal-room-board") return route.abort();
+      return route.fallback();
+    });
+    await app.open(chartsPath);
+    await expect(browser.locator("#chartsRetry")).toBeVisible();
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    await settled(browser);
+    const failed = await chartsContrast(browser);
+    const text = [...sliced.text, ...market.text, ...focusedTab.text, ...failed.text];
+    const marks = [...sliced.marks, ...market.marks, ...focusedTab.marks, ...failed.marks];
+    const measured = [...sliced.measured, ...market.measured, ...focusedTab.measured, ...failed.measured];
     expect(text, "text under 4.5:1").toEqual([]);
     expect(marks, "bars, edges, chosen marks, fold cues and focus under 3:1").toEqual([]);
     // Below 480px the bar column gives way to the counts, so only a wider screen draws bars.
@@ -142,6 +230,7 @@ for (const [theme, assist] of [
         "chosen market",
         "focus ring",
         "page tab",
+        "refresh edge",
       ]),
     );
     if (!phone) expect(measured).toEqual(expect.arrayContaining(["fold cue", "chosen row"]));
@@ -168,6 +257,7 @@ test("Charts reads top to bottom on a phone and a small touch screen", {
     await browser.locator("#chartOwners summary").click();
     await browser.locator(".charts-fit summary").first().click();
     await expect(browser.locator(".charts-fit table")).toBeVisible();
+    await browser.locator(".charts-fit td details summary").first().click();
     await settled(browser);
     const phone = await chartsPhone(browser);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
@@ -175,6 +265,8 @@ test("Charts reads top to bottom on a phone and a small touch screen", {
     expect(phone.outside, report).toEqual([]);
     expect(phone.clipped, report).toEqual([]);
     expect(phone.small, report).toEqual([]);
+    // On a narrow phone a fit row is a card: its labels and values sit inside the tile, with nothing to pan to.
+    if (viewport.width <= 600) expect(phone.fitSideways, report).toBeLessThanOrEqual(0);
     // Tiles stack in reading order: the snapshot first, then every chart, Historical client fit last.
     expect(phone.order, report).toEqual([...phone.order].sort((a, b) => a - b));
   }
@@ -210,6 +302,7 @@ function chartsFit(browser: Browser) {
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
       region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      regionSideways: slot ? slot.scrollWidth - slot.clientWidth : 0,
       surfaceBottom: frame ? frame.bottom - innerHeight : Number.POSITIVE_INFINITY,
       gutter: frame ? Math.max(frame.left - left, right - frame.right) : Number.POSITIVE_INFINITY,
       spill: Math.max(0, ...boxes.map(({ box }) => (frame ? box.bottom - frame.bottom : 0))),
@@ -243,16 +336,17 @@ function chartsPhone(browser: Browser) {
   return browser.evaluate(() => {
     const surface = document.querySelector(".charts-surface");
     const visible = (node: Element) => node.checkVisibility() && node.getBoundingClientRect().width > 1;
-    const coarse = matchMedia("(pointer: coarse)").matches;
     const tiles = [
       ...(surface?.querySelectorAll(":scope > :is(.charts-bar, .charts-fit), :scope > .charts-canvas > *") ?? []),
     ];
-    // The surface's own controls are 44px below a computer's width; the shell's are under a finger.
+    const coarse = matchMedia("(pointer: coarse)").matches;
+    // The surface's own controls are full 44px targets both ways below a computer's width; the shell's are under a finger.
     const controls = [
       ...document.querySelectorAll(
         `.charts-surface :is(button, a, summary, input, select)${coarse ? ", .page-views a, #appTopbar :is(a, button), .app-layout-bottom :is(a, button)" : ""}`,
       ),
     ].filter(visible);
+    const scroll = document.querySelector(".charts-fit .chart-scroll");
     return {
       sideways: document.documentElement.scrollWidth - innerWidth,
       outside: tiles
@@ -264,9 +358,10 @@ function chartsPhone(browser: Browser) {
         .filter((node) => visible(node) && !node.closest(".chart-scroll") && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
       small: controls
-        .filter((node) => node.getBoundingClientRect().height < 44 || node.getBoundingClientRect().width < 24)
+        .filter((node) => node.getBoundingClientRect().height < 44 || node.getBoundingClientRect().width < 44)
         .map((node) => `${node.tagName} ${node.textContent?.trim() || node.getAttribute("aria-label")}`),
       order: tiles.map((node) => Math.round(node.getBoundingClientRect().top + scrollY)),
+      fitSideways: scroll ? scroll.scrollWidth - scroll.clientWidth : Number.POSITIVE_INFINITY,
     };
   });
 }
@@ -334,12 +429,21 @@ function chartsContrast(browser: Browser) {
       const fill = channels(style.backgroundColor)[3] ? style.backgroundColor : shadowColor(style.boxShadow);
       mark("bar", bar, fill, bar.closest("td"));
     }
+    // A border edge counts only where it is painted: a width and a style, as well as a colour.
+    const edge = (label: string, node: Element, style: CSSStyleDeclaration, against?: Element | null) => {
+      if (!node.checkVisibility()) return;
+      if (!(Number.parseFloat(style.borderTopWidth) > 0) || style.borderTopStyle === "none")
+        marks.push(`${label} unpainted ${style.borderTopWidth} ${style.borderTopStyle}`);
+      mark(label, node, style.borderTopColor, against);
+    };
     for (const chip of document.querySelectorAll(".charts-surface .chip"))
-      mark("chip edge", chip, getComputedStyle(chip).borderTopColor);
+      edge("chip edge", chip, getComputedStyle(chip));
     for (const pick of document.querySelectorAll('.market-attention-pick[aria-pressed="false"]'))
-      mark("market edge", pick, getComputedStyle(pick).borderTopColor);
+      edge("market edge", pick, getComputedStyle(pick));
     for (const field of document.querySelectorAll(".charts-fit :is(input, button, select)"))
-      mark("field edge", field, getComputedStyle(field).borderTopColor);
+      edge("field edge", field, getComputedStyle(field));
+    const refresh = document.getElementById("chartsRetry");
+    if (refresh) edge("refresh edge", refresh, getComputedStyle(refresh));
     const chosen = document.querySelector('.market-attention-pick[aria-pressed="true"]');
     if (chosen) mark("chosen market", chosen, getComputedStyle(chosen).borderTopColor);
     const row = document.querySelector('.chart-table tr[data-selected="true"] > th');
@@ -353,7 +457,7 @@ function chartsContrast(browser: Browser) {
     if (focused && getComputedStyle(focused).outlineStyle !== "none")
       mark("focus ring", focused, getComputedStyle(focused).outlineColor);
     const tab = document.querySelector('.page-views a[aria-current="page"]');
-    if (tab && getComputedStyle(tab).outlineStyle !== "none") mark("page tab", tab, getComputedStyle(tab).outlineColor);
+    if (tab) edge("page tab", tab, getComputedStyle(tab, "::after"));
     return { text, marks, measured: [...new Set(measured)] };
   });
 }
