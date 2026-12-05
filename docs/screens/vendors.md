@@ -14,6 +14,10 @@ Use service categories for entry and cross-category search for a known name. Cat
 
 Territory is where a vendor serves, even when their own location is elsewhere. Keep Elsewhere for relevant vendors outside named markets. Distinguish no recorded coverage from a confirmed exclusion.
 
+## Inside a category
+
+On a computer the category fills the screen without page scroll: one framed surface with the search bar, a single sideways row of territories, a single row of filters, the list scrolling on its own and the open card docked beside it. The bar stays still as filters, Quiet, search and the card change. Below a computer's width the card is a drawer over the list with Back, and each vendor reads in two lines on a phone. Territory and filter rows scroll sideways rather than wrap. [Spatial regressions](../../app/tests/regressions/vendors-category-spatial.e2e.ts)
+
 ## A vendor's card
 
 The card gives the next step, Contacts & offices, Conversations, Relationships, Partnership and Where in the context of the exact vendor. Preserve separate Phone and Mobile where recorded and put territory under Where. Use one place for each fact. Filed Conversations opens the exact activity and displays mail in the signed-in partner's scope.

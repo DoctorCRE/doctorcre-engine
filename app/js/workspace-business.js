@@ -106,6 +106,9 @@ phoneWidth.addEventListener("change", event => {
   if (!event.matches) document.querySelector("#secondaryFilters").open = true;
   applyPanelModality();
 });
+// Below a computer's width a vendor's card is a drawer over the list, so the list keeps its width.
+const drawerWidth = window.matchMedia("(max-width: 1023px)");
+drawerWidth.addEventListener("change", () => applyPanelModality());
 
 const directoryViews = [...document.querySelectorAll("[data-directory-view]")];
 let savedViewsTrigger;
@@ -987,6 +990,13 @@ function renderEmpty(phase) {
   paintList(`<li class="record-empty"><p class="empty-title">${escapeHtml(emptyCopy(view.dataset, phase))}</p>${hasActiveFilters(view.query) ? `<button type="button" class="action secondary-action" data-chip="all">${clear}</button>` : ""}</li>`);
 }
 
+// A Vendors list scrolls inside its frame, so its sentinel sits at the end of that scroll and nears only as Joe scrolls.
+function placeScrollSentinel() {
+  const sentinel = document.querySelector("#scrollSentinel");
+  if (view.dataset === "vendors") dom.listRegion.append(sentinel);
+  else dom.listRegion.after(sentinel);
+}
+
 function renderPager(payload) {
   const sentinel = document.querySelector('#scrollSentinel');
   sentinel.hidden = view.loadedPageCount >= payload.page_count;
@@ -1258,7 +1268,9 @@ async function loadTiles() {
 
 const FOCUSABLE = 'summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-function panelIsModal() { return Boolean(view.recordId) && view.recordView !== "page" && phoneWidth.matches; }
+function panelIsModal() {
+  return Boolean(view.recordId) && view.recordView !== "page" && (phoneWidth.matches || (view.dataset === "vendors" && drawerWidth.matches));
+}
 
 const panelBackground = new Map();
 
@@ -1975,7 +1987,7 @@ function applyLocation({ reason = "initial", restoreScroll = null, relationshipR
   view.recordView = parsed.recordView;
   view.email = email;
   view.filedEmail = filedEmail;
-  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); }
+  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); placeScrollSentinel(); }
   if (parsed.recordView !== "page") pageOriginHref = null;
   document.title = `${DATASET_LABEL[parsed.dataset]} · DoctorCRE`;
   if (dom.footer) dom.footer.textContent = `DoctorCRE · ${DATASET_LABEL[parsed.dataset]}`;
