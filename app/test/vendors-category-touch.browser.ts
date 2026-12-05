@@ -10,7 +10,7 @@ import {
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
-/** Controls and links narrower than a fingertip on a touch screen, inside a Vendors category and its card. */
+/** Controls and links narrower or shorter than a fingertip on a touch screen, inside a Vendors category and its card. */
 const smallTargets = (page: Page, scope: string) =>
   page.evaluate(
     (scope) =>
@@ -21,11 +21,14 @@ const smallTargets = (page: Page, scope: string) =>
           ),
         ])
         .filter((node) => node.checkVisibility() && !node.closest("[inert]"))
-        .filter((node) => node.getBoundingClientRect().height < 44)
-        .map(
-          (node) =>
-            `${node.textContent?.trim() || node.getAttribute("aria-label")} ${Math.round(node.getBoundingClientRect().height)}`,
-        ),
+        .filter((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          return width < 44 || height < 44;
+        })
+        .map((node) => {
+          const { width, height } = node.getBoundingClientRect();
+          return `${node.textContent?.trim() || node.getAttribute("aria-label")} ${Math.round(width)}x${Math.round(height)}`;
+        }),
     scope,
   );
 

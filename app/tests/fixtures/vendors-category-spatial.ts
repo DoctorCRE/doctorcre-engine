@@ -32,6 +32,27 @@ const roster: VendorRoster = (() => {
 export const richVendorId = roster.rows[0]?.id ?? "";
 export const vendorCategoryPath = (state: "heavy" | "populated" | "sparse", card = false) =>
   `/vendors?category=${{ heavy, populated, sparse }[state].slug}${card && state === "heavy" ? `&record=${richVendorId}` : ""}`;
+/** The rich lender as the engine's party read answers it, so its relationship menu and Edit form open. */
+export const richVendorParty = {
+  party_id: richVendorId,
+  kind: "company",
+  name: roster.rows[0]?.name ?? "",
+  city: null,
+  email: null,
+  phone: null,
+  company: null,
+  client: null,
+  vendor: {
+    party_id: richVendorId,
+    relationship_level: 2,
+    disposition: null,
+    disposition_reason: null,
+    is_target: false,
+    stage: "warm",
+    offers: null,
+    categories: [heavy.slug],
+  },
+};
 
 type Contact = { contact: Record<string, unknown> };
 const isObject = (value: unknown): value is Record<string, unknown> =>

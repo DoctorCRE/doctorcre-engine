@@ -3,6 +3,7 @@ import { expect } from "e2e";
 import {
   richRelationships,
   richVendorId,
+  richVendorParty,
   vendorCategoryPath,
   vendorCategoryRead,
 } from "../fixtures/vendors-category-spatial.ts";
@@ -12,12 +13,18 @@ const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 const tags = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 } as const;
 
-/** Inside a category, from issue #2161: the Vendors reads answer the synthetic directory, with territory tiles on. */
+/**
+ * Inside a category, from issue #2161: the Vendors reads answer the synthetic directory, with territory tiles on and
+ * the engine's party saves, so a card's relationship menu and Edit form open (they need ?mode=live on a local host).
+ */
 async function stubVendors(app: App, browser: Browser) {
   const origin = new URL(app.baseUrl ?? "").origin;
-  // The production switch marks the page before its scripts run, so the mark lands as soon as the page has a root.
+  // The production switches mark the page before its scripts run, so the marks land as soon as the page has a root.
   await browser.addInitScript(() => {
-    const mark = () => document.documentElement?.setAttribute("data-vendor-territory-tiles", "");
+    const mark = () => {
+      document.documentElement?.setAttribute("data-vendor-territory-tiles", "");
+      document.documentElement?.setAttribute("data-clients-vendors-from-engine", "");
+    };
     if (document.documentElement) return mark();
     new MutationObserver((_, observer) => {
       if (!document.documentElement) return;
@@ -27,6 +34,9 @@ async function stubVendors(app: App, browser: Browser) {
   });
   await browser.route(new RegExp(`^${origin}/api/v1/business/vendors`), (route) =>
     route.fulfill({ body: vendorCategoryRead(route.request.url), contentType: "application/json" }),
+  );
+  await browser.route(new RegExp(`^${origin}/api/engine/parties/${richVendorId}$`), (route) =>
+    route.fulfill({ json: richVendorParty }),
   );
   await browser.route(new RegExp(`^${origin}/api/engine/vendors/[^/]+/relationships`), (route) =>
     route.fulfill({
@@ -85,8 +95,10 @@ for (const state of ["heavy", "populated", "sparse"] as const)
         fits.search = await categoryFit(browser);
         for (const [name, fit] of Object.entries(fits)) {
           const report = `${state} ${name} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
-          expect(fit.page, report).toBeLessThanOrEqual(1);
-          expect(fit.region, report).toBeLessThanOrEqual(1);
+          expect(fit.page, report).toBeLessThanOrEqual(0);
+          expect(fit.region, report).toBeLessThanOrEqual(0);
+          // The surface starts 12px under the top bar, like Home, the Deals board and a deal's tabs.
+          expect(fit.inset, report).toBe(12);
           expect(fit.sideways, report).toBeLessThanOrEqual(0);
           expect(fit.frameBottom, report).toBeLessThanOrEqual(0);
           expect(fit.listHeight, report).toBeGreaterThanOrEqual(200);
@@ -99,7 +111,8 @@ for (const state of ["heavy", "populated", "sparse"] as const)
           if (name === "list") continue;
           // The card is the surface's right pane, beside a table that keeps its one-line columns.
           expect(fit.cardInside, report).toBe(true);
-          expect(fit.cardShare, report).toBeGreaterThanOrEqual(0.24);
+          expect(fit.cardWidth, report).toBeGreaterThanOrEqual(340);
+          expect(fit.cardWidth, report).toBeLessThanOrEqual(420);
           expect(fit.cardShare, report).toBeLessThanOrEqual(0.4);
           expect(fit.listWidth, report).toBeGreaterThanOrEqual(560);
           expect(fit.cardHeadSticky, report).toBe(true);
@@ -125,7 +138,7 @@ for (const [theme, assist] of [
       const phone = await isPhone(browser);
       await stubVendors(app, browser);
       if (!phone) await browser.setViewport({ width: 1280, height: 720 });
-      await openCategory(app, browser, vendorCategoryPath("heavy"));
+      await openCategory(app, browser, `${vendorCategoryPath("heavy")}&mode=live`);
       await browser.evaluate(
         ([theme, assist]) => {
           document.documentElement.dataset.theme = theme;
@@ -147,10 +160,28 @@ for (const [theme, assist] of [
         await settled(browser);
       }
       const card = await categoryContrast(browser);
-      for (const [state, { text, marks }] of Object.entries({ list, quiet, card })) {
+      if (phone) await browser.keyboard.press("Escape");
+      // The open Park question, its reason field focused, and the Edit form with a field focused from the keyboard.
+      await browser.locator("#recordPanel .rel-button").click();
+      await browser.locator('#relationshipMenu [data-rel-ruling="parked"]').click();
+      await expect(browser.locator("#relationshipMenu .rel-reason-form textarea")).toBeFocused();
+      const park = await categoryContrast(browser);
+      await browser.keyboard.press("Escape");
+      // A phone keeps Edit in the card's actions menu.
+      if (phone) await browser.locator("#recordMore").click();
+      await browser.locator("#recordPanel [data-party-edit]").click();
+      await expect(browser.locator("dialog.party-editor[open]")).toBeVisible();
+      await browser.keyboard.press("Tab");
+      const edit = await categoryContrast(browser);
+      await browser.keyboard.press("Escape");
+      for (const [state, { text, marks }] of Object.entries({ list, quiet, card, park, edit })) {
         expect(text, `text under 4.5:1 in the ${state}`).toEqual([]);
         expect(marks, `tiles, chips, fields, shapes, selection and fold cues under 3:1 in the ${state}`).toEqual([]);
       }
+      expect(park.measured).toEqual(expect.arrayContaining(["Park reason edge", "Park edge", "focused control ring"]));
+      expect(edit.measured).toEqual(
+        expect.arrayContaining(["Edit field edge", "Stage edge", "Save changes edge", "focused control ring"]),
+      );
       expect([...list.measured, ...quiet.measured, ...card.measured], "the open controls were measured").toEqual(
         expect.arrayContaining([
           "territory edge",
@@ -159,7 +190,6 @@ for (const [theme, assist] of [
           "chosen filter",
           "search edge",
           "relationship shape",
-          "focus ring",
           "vendorTerritories fold cue",
           // A phone shows the card in place of the list, so only a computer shows the chosen row and the panes' folds.
           ...(phone ? ["actions popover edge"] : ["chosen row", "listRegion fold cue", "recordPanel fold cue"]),
@@ -205,8 +235,101 @@ for (const viewport of [
       await expect(browser.locator("#recordPanel")).toBeHidden();
       await expect(row).toBeVisible();
       expect((await categoryPhone(browser)).sideways).toBeLessThanOrEqual(0);
+      // With the engine's saves on, the card's relationship menu opens.
+      await openCategory(app, browser, `${vendorCategoryPath("heavy")}&mode=live`);
+      await row.click();
+      await expect(browser.locator("#recordPanel .rel-button")).toBeVisible();
+      await settled(browser);
+      // Every relationship choice, Park and below included, scrolls into reach inside the menu and takes a tap.
+      await browser.locator("#recordPanel .rel-button").click();
+      await expect(browser.locator("#relationshipMenu")).toBeVisible();
+      const menu = await relationshipMenu(browser);
+      expect(menu, report(menu)).toMatchObject({ insideScreen: true, unreachable: [] });
+      await browser.locator('#relationshipMenu [data-rel-ruling="parked"]').click();
+      await expect(browser.locator("#relationshipMenu .rel-reason-form textarea")).toBeFocused();
+      await browser.keyboard.press("Escape");
+      await expect(browser.locator("#relationshipMenu")).toBeHidden();
+      // A drawer steps aside for the large relationships view, whose Back takes focus and a tap, then returns.
+      if (viewport.width >= 768) {
+        await browser.locator("#recordPanel .client-deal-open").click();
+        await expect(browser.locator(".client-deal-opened .client-deal-control")).toBeFocused();
+        const opened = await browser.evaluate(() => {
+          const back = document.querySelector<HTMLElement>(".client-deal-opened .client-deal-control");
+          const box = back?.getBoundingClientRect();
+          return {
+            inert: Boolean(back?.closest("[inert]")),
+            hit: Boolean(
+              box && back?.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)),
+            ),
+            modal: document.getElementById("recordPanel")?.getAttribute("aria-modal") ?? null,
+          };
+        });
+        expect(opened, report(opened)).toEqual({ inert: false, hit: true, modal: null });
+        await browser.locator(".client-deal-opened .client-deal-control").click();
+        await expect(browser.locator("#recordPanel .client-deal-open")).toBeFocused();
+        expect((await categoryPhone(browser)).drawer).toEqual({ modal: true, back: true, insideScreen: true });
+      }
     },
   );
+
+test("#2161 the large relationships view marks its sideways fold at 1024x768", tags, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubVendors(app, browser);
+  await browser.setViewport({ width: 1024, height: 768 });
+  await openCategory(app, browser, vendorCategoryPath("heavy"));
+  await openCard(browser, `#row-${richVendorId}`);
+  await browser.locator("#recordPanel .client-deal-open").click();
+  await expect(browser.locator(".client-deal-opened .client-deal-control")).toBeFocused();
+  await settled(browser);
+  const fold = await browser.evaluate(() => {
+    const pane = document.querySelector<HTMLElement>(".client-deal-opened");
+    const head = pane?.querySelector(".client-deal-head");
+    const cue = head ? getComputedStyle(head, "::after") : null;
+    const box = pane?.getBoundingClientRect();
+    const probe = document.createElement("i");
+    probe.style.color = "var(--fg-quiet)";
+    pane?.append(probe);
+    const quiet = getComputedStyle(probe).color;
+    probe.remove();
+    return {
+      overflows: Boolean(pane && pane.scrollWidth > pane.clientWidth),
+      shown: cue?.display === "block",
+      painted: Boolean(cue && Number.parseFloat(cue.borderRightWidth) > 0 && cue.borderRightStyle === "solid"),
+      color: cue?.borderRightColor === quiet,
+      fullHeight: Boolean(box && cue && Math.abs(Number.parseFloat(cue.height) - box.height) <= 1),
+    };
+  });
+  expect(fold, JSON.stringify(fold)).toEqual({
+    overflows: true,
+    shown: true,
+    painted: true,
+    color: true,
+    fullHeight: true,
+  });
+});
+
+function relationshipMenu(browser: Browser) {
+  return browser.evaluate(() => {
+    const menu = document.getElementById("relationshipMenu");
+    const box = menu?.getBoundingClientRect();
+    const unreachable = [...(menu?.querySelectorAll<HTMLElement>(".rel-choice") ?? [])]
+      .filter((choice) => {
+        choice.scrollIntoView({ block: "nearest" });
+        const spot = choice.getBoundingClientRect();
+        const hit = document.elementFromPoint(spot.x + spot.width / 2, spot.y + spot.height / 2);
+        return !hit || !choice.contains(hit);
+      })
+      .map((choice) => choice.textContent?.trim());
+    menu?.scrollTo({ top: 0 });
+    return {
+      box: box ? [box.top, box.bottom, box.left, box.right].map(Math.round) : null,
+      insideScreen: Boolean(
+        box && box.top >= 0 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1,
+      ),
+      unreachable,
+    };
+  });
+}
 
 type CategoryFit = Awaited<ReturnType<typeof categoryFit>>;
 function categoryFit(browser: Browser) {
@@ -227,6 +350,7 @@ function categoryFit(browser: Browser) {
       sideways: document.documentElement.scrollWidth - innerWidth,
       region: slot ? slot.scrollHeight - slot.clientHeight : 0,
       frameBottom: frame ? frame.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      inset: frame && slot ? Math.round(frame.top - slot.getBoundingClientRect().top) : null,
       bar: strips.map(rect),
       stripRows: strips.map(
         (strip) =>
@@ -251,6 +375,7 @@ function categoryFit(browser: Browser) {
           cardBox.left >= frame.left,
       ),
       cardShare: frame && cardBox ? cardBox.width / frame.width : 0,
+      cardWidth: cardBox ? Math.round(cardBox.width) : 0,
       cardScrolls: card ? card.scrollHeight > card.clientHeight : false,
       cardHeadSticky: [card?.querySelector(".record-panel-head")].some(
         (head) => head && getComputedStyle(head).position === "sticky",
@@ -363,7 +488,8 @@ function categoryContrast(browser: Browser) {
     };
     const card = document.getElementById("recordPanel");
     const modal = Boolean(card && !card.hidden && card.getAttribute("aria-modal") === "true");
-    const roots = [modal ? null : document.getElementById("main"), card && !card.hidden ? card : null].filter(
+    const editor = document.querySelector<HTMLElement>("dialog.party-editor[open]");
+    const roots = [modal ? null : document.getElementById("main"), card && !card.hidden ? card : null, editor].filter(
       (root): root is HTMLElement => Boolean(root),
     );
     const pick = (selector: string) =>
@@ -383,7 +509,14 @@ function categoryContrast(browser: Browser) {
         channels(getComputedStyle(node).boxShadow.match(/(rgb|oklab|color)[^)]*\)/)?.[0] ?? "transparent"),
         backdrop(node),
       );
-    const border = (node: Element) => getComputedStyle(node).borderTopColor;
+    // Only a painted edge counts: no width or no style reads as no edge at all.
+    const border = (node: Element) => {
+      const style = getComputedStyle(node);
+      return Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none"
+        ? style.borderTopColor
+        : "transparent";
+    };
+    const focused = document.activeElement;
     const fold = (node: Element, side: "borderTopColor" | "borderRightColor") =>
       edge(node.firstElementChild ?? node, getComputedStyle(node, "::after")[side]);
     const marks: (readonly [string, number])[] = [
@@ -400,8 +533,13 @@ function categoryContrast(browser: Browser) {
       ...pick(".rel-shape").map(
         (shape) => ["relationship shape", ratio(channels(getComputedStyle(shape).color), backdrop(shape))] as const,
       ),
-      ...pick("#recordPanel button.action, #recordPanel .rel-button").map(
+      ...pick("#recordPanel button.action, #recordPanel .rel-button, dialog.party-editor button").map(
         (button) => [`${button.textContent?.trim()} edge`, edge(button, border(button))] as const,
+      ),
+      ...pick(".rel-reason-form textarea").map((field) => ["Park reason edge", edge(field, border(field))] as const),
+      ...pick("dialog.party-editor :is(input:not([type='checkbox'], [type='radio']), select, textarea)").map(
+        (field) =>
+          [`${field.matches("#party-stage") ? "Stage" : "Edit field"} edge`, edge(field, border(field))] as const,
       ),
       ...[document.getElementById("recordActions")]
         .filter((menu): menu is HTMLElement => Boolean(menu?.matches(":popover-open")))
@@ -413,13 +551,13 @@ function categoryContrast(browser: Browser) {
         .concat(card && !card.hidden && !modal ? [card] : [])
         .filter((pane) => getComputedStyle(pane, "::after").display !== "none")
         .map((pane) => [`${pane.id} fold cue`, fold(pane, "borderTopColor")] as const),
-      [
-        "focus ring",
-        edge(
-          document.getElementById("listRegion") ?? document.body,
-          getComputedStyle(document.documentElement).getPropertyValue("--focus-ring"),
-        ),
-      ] as const,
+      ...[focused]
+        .filter((node): node is HTMLElement => node instanceof HTMLElement && node.matches(":focus-visible"))
+        .map((node) => {
+          const style = getComputedStyle(node);
+          const painted = Number.parseFloat(style.outlineWidth) > 0 && style.outlineStyle !== "none";
+          return ["focused control ring", painted ? edge(node, style.outlineColor) : 1] as const;
+        }),
     ];
     return {
       text: [...new Set(text)],

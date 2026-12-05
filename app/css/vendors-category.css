@@ -55,6 +55,10 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
   /* The card's controls and menus hold 3:1 edges too. */
   & #recordPanel :is(.rel-button, .reopen-record, .action:not(.primary-action)) { border-color: var(--vendor-edge); }
   & #recordPanel :is(.rel-menu, .record-panel-actions:popover-open) { border-color: var(--vendor-edge); }
+  & :is(#recordPanel, dialog.party-editor) :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not([aria-invalid="true"]) { border-color: var(--vendor-edge); }
+  /* A light accent fill is too pale for its edge, so a primary button is outlined in the accent's text color. */
+  & dialog.party-editor button { border-color: var(--vendor-edge); }
+  & :is(#recordPanel .primary-action, dialog.party-editor .party-submit) { border-color: var(--accent-ink); }
 }
 
 /*
@@ -66,11 +70,11 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
   body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-view="meetings"], [data-record-view="page"]) {
     --vendor-ground: var(--surface-1);
     /* Wide enough for a card's contacts and conversations at 1024, never so wide the table loses its name column. */
-    --vendor-card: clamp(340px, 30vw, 480px);
+    --vendor-card: clamp(340px, 30vw, 420px);
     /* The opened relationships view needs its three columns, so the card gives way to its narrowest. */
     &:has(.result-column > .client-deal-stage:not(:empty)) { --vendor-card: 340px; }
 
-    & .app-layout-main { display: flex; flex-direction: column; overflow: clip; padding-inline-end: var(--pad); }
+    & .app-layout-main { display: flex; flex-direction: column; overflow: clip; padding-block-start: var(--space-3); padding-inline-end: var(--pad); }
     & .business-shell {
       flex: 1;
       flex-flow: column nowrap;
@@ -112,7 +116,21 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     & #scrollSentinel { height: 0; margin: 0; }
     /* A relationships diagram opened large takes the table's place inside the surface. */
     & .result-column > .client-deal-stage:not(:empty) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-    & .client-deal-opened { flex: 1; height: auto; min-height: 0; border-radius: 0; }
+    & .client-deal-opened { container-type: size scroll-state; flex: 1; height: auto; min-height: 0; border-radius: 0; }
+    /* A diagram wider than its pane marks the fold at the pane's right edge, from top to bottom. */
+    & .client-deal-opened .client-deal-head::after {
+      content: "";
+      position: absolute;
+      top: calc(-1 * var(--space-3));
+      right: calc(-1 * var(--space-4));
+      display: none;
+      height: calc(100cqb + 2 * var(--space-3));
+      border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+      pointer-events: none;
+    }
+    @container scroll-state(scrollable: inline-end) {
+      & .client-deal-opened .client-deal-head::after { display: block; }
+    }
 
     /* An open card is the surface's right pane: its head stays put while its sections scroll. */
     &.has-app-layout aside#recordPanel.record-card {
@@ -177,10 +195,20 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
       & .record-row [data-fact="Territory"] .fact-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       & .record-row [data-fact="Territory"] wbr { display: none; }
     }
-    /* A short, turned screen keeps its rows in reach: nothing above the list stays pinned. */
+    /* A short, turned screen keeps its rows in reach: nothing above the list stays pinned, and the relationship menu
+       opens on the taller side of its button and scrolls within it. */
     @media (height <= 500px) {
       & .search-dock { position: static; }
       & .list-head { position: static; }
+      & #recordPanel .rel-menu {
+        inset: auto;
+        position-area: block-end span-inline-end;
+        position-try-fallbacks: flip-block;
+        position-try-order: most-height;
+        max-height: calc(100% - var(--space-1));
+        overflow-y: auto;
+        overscroll-behavior: contain;
+      }
     }
   }
 }
@@ -197,6 +225,8 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
       border-inline-end: 0;
       border-radius: 0;
     }
+    /* The large relationships view takes the screen, so the drawer steps aside until its Back. */
+    &.has-app-layout:has(.result-column > .client-deal-stage:not(:empty)) aside#recordPanel.record-card { display: none; }
     & .record-card .panel-back { display: inline-flex; grid-row: 1; align-items: center; justify-self: start; min-height: var(--touch); color: var(--fg-muted); font-size: var(--font-size-2); text-decoration: none; }
     & .record-card .panel-back::before { content: "‹" / ""; margin-inline-end: var(--space-2); font-size: var(--font-size-3); }
   }

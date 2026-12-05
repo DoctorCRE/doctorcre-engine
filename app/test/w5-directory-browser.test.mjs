@@ -120,12 +120,12 @@ test('W5 filters, traversal and autonomous refresh recover without losing search
   await page.locator('[data-column-sort="territory"]').click();await resetRead;
   await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>=25 && document.querySelector('#resultSummary').textContent.startsWith('62 '));
   assert.equal(await page.locator('[data-column-sort="relationship"]').getAttribute('aria-pressed'),'true');
-  await page.evaluate(()=>{document.getElementById('appMainSlot').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);const search=await page.locator('.search-dock').boundingBox(),mainTop=await page.locator('#appMainSlot').evaluate(n=>n.getBoundingClientRect().top);assert.ok(search.y>=mainTop&&search.y<mainTop+16);assert.ok(search.height<60);assert.doesNotMatch(page.url(),/page=/);
+  await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);const search=await page.locator('.search-dock').boundingBox(),mainTop=await page.locator('#appMainSlot').evaluate(n=>n.getBoundingClientRect().top);assert.ok(search.y>=mainTop&&search.y<mainTop+16);assert.ok(search.height<60);assert.doesNotMatch(page.url(),/page=/);
   // Scrolling loads the next page only once the search's first page is the list on screen.
   const searchRead=page.waitForResponse(response=>{const url=new URL(response.url());return url.pathname==='/api/v1/business/vendors' && url.searchParams.get('q')==='Demo' && (url.searchParams.get('page')||'1')==='1';});
   await page.locator('#searchInput').fill('Demo');await page.clock.fastForward(400);await searchRead;
   await page.waitForFunction(()=>location.search.includes('q=Demo') && document.querySelectorAll('.record-row').length===25 && document.querySelector('#listRegion').getAttribute('aria-busy')==='false');
-  await page.evaluate(()=>{document.getElementById('appMainSlot').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);
+  await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await page.waitForFunction(()=>document.querySelectorAll('.record-row').length>25);
   const count=await page.locator('.record-row').count(), held=[], lastPage=String(Math.ceil(count/25));
   // Keep the final page pending so retained rows cannot masquerade as a settled poll.
   await page.route('**/api/v1/business/vendors?**',r=>{
@@ -180,7 +180,7 @@ test('W5 failed continuous page is visible and polling retries without scroll',a
   if(new URL(r.request().url()).searchParams.get('page')!=='2'||!fail)return r.fallback();
   failedPage=r;
  });
- await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('appMainSlot').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
+ await page.goto(origin+'/vendors?all=true&mode=live', {waitUntil:'domcontentloaded'});await page.waitForSelector('.record-row');await page.evaluate(()=>{document.getElementById('listRegion').scrollTo(0,1e6);scrollTo(0,1e6);});await settles(()=>assert.ok(failedPage));
  assert.match(await page.locator('#noticeRegion').innerText(),/Loading more/);
  await failedPage.fulfill({status:503,json:{error:'DEPENDENCY_UNAVAILABLE'}});
  await page.getByText('Could not load more',{exact:true}).waitFor();
@@ -382,9 +382,9 @@ for (const width of [390, 1440]) for (const tall of [false, true]) test(`vendor 
   await page.route('**/mcp', r => r.fulfill({ json: { jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: JSON.stringify(recording.research) }] } } }));
   await page.goto(origin + '/vendors?all=true&mode=live');
   await page.locator('.record-row').first().waitFor();
-  await page.evaluate(() => { document.getElementById('appMainSlot').scrollTo(0, 1e6); scrollTo(0, 1e6); });
+  await page.evaluate(() => { document.getElementById('listRegion').scrollTo(0, 1e6); scrollTo(0, 1e6); });
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length >= 50);
-  await page.evaluate(() => { document.getElementById('appMainSlot').scrollTo(0, 1e6); scrollTo(0, 1e6); });
+  await page.evaluate(() => { document.getElementById('listRegion').scrollTo(0, 1e6); scrollTo(0, 1e6); });
   await page.waitForFunction(() => document.querySelectorAll('.record-row').length === 62);
   if (tall) await page.locator('.search-dock').evaluate(el => { el.style.paddingBottom = '160px'; });
   await page.clock.fastForward(50);

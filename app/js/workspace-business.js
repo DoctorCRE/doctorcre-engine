@@ -286,6 +286,7 @@ function cardSectionHost(dataset, record) {
   section.host.className = `record-section ${kind.className}`;
   section.stage.className = "client-deal-stage";
   dom.listRegion.closest(".result-column").append(section.stage);
+  new MutationObserver(() => followCardStage(section)).observe(section.stage, { childList: true });
   kind.mount().then(mount => {
     if (cardSection !== section) return;
     section.handle = mount(section.host, { subject: section.subject, stage: section.stage, doors: kind.doors?.(),
@@ -293,6 +294,15 @@ function cardSectionHost(dataset, record) {
       load: signal => demoWorkflow ? dealroomClient().then(client => client.getFixtureClientDeals(id)) : readCardSection(kind, id, signal) });
   }, () => { section.host.textContent = kind.failed; });
   return section.host;
+}
+
+// A vendor drawer steps aside for the large relationships view, so focus follows to its Back and returns to the opener.
+function followCardStage(section) {
+  if (cardSection !== section) return;
+  applyPanelModality();
+  const opened = section.stage.childElementCount > 0;
+  const home = opened ? section.stage : dom.panel;
+  if (!home.contains(document.activeElement)) (opened ? section.stage : section.host).querySelector(".client-deal-control")?.focus();
 }
 
 async function syncVendorMeetings() {
@@ -997,9 +1007,13 @@ function placeScrollSentinel() {
   else dom.listRegion.after(sentinel);
 }
 
+let pagerObserver = null;
+
 function renderPager(payload) {
   const sentinel = document.querySelector('#scrollSentinel');
   sentinel.hidden = view.loadedPageCount >= payload.page_count;
+  // A Vendors page can end inside its frame, where the sentinel never stops intersecting, so it is watched afresh.
+  if (view.dataset === "vendors" && !sentinel.hidden) { pagerObserver?.unobserve(sentinel); pagerObserver?.observe(sentinel); }
 }
 
 async function loadMore() {
@@ -1268,8 +1282,14 @@ async function loadTiles() {
 
 const FOCUSABLE = 'summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+// Only a vendor list's card is a drawer; the Vendors overview and People worth meeting keep the phone-only dialog.
+function vendorDrawer() {
+  return view.dataset === "vendors" && drawerWidth.matches && !showsTiles(view.query)
+    && document.body.dataset.directoryView !== "meetings" && !cardSection?.stage.childElementCount;
+}
+
 function panelIsModal() {
-  return Boolean(view.recordId) && view.recordView !== "page" && (phoneWidth.matches || (view.dataset === "vendors" && drawerWidth.matches));
+  return Boolean(view.recordId) && view.recordView !== "page" && (phoneWidth.matches || vendorDrawer());
 }
 
 const panelBackground = new Map();
@@ -2084,7 +2104,10 @@ function wireControls() {
   });
   document.querySelector('#recordBackdrop').addEventListener('click', closeRecord);
   const sentinel = document.querySelector('#scrollSentinel');
-  if (typeof IntersectionObserver === 'function') new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) loadMore(); }, { rootMargin: '400px' }).observe(sentinel);
+  if (typeof IntersectionObserver === 'function') {
+    pagerObserver = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) loadMore(); }, { rootMargin: '400px' });
+    pagerObserver.observe(sentinel);
+  }
   document.addEventListener('scroll', () => { if (sentinel.getBoundingClientRect().top < window.innerHeight + 400) loadMore(); }, { capture: true, passive: true });
   dom.form?.addEventListener("submit", (event) => {
     event.preventDefault();
