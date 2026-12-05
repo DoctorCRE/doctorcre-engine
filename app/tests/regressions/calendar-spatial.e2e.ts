@@ -1,5 +1,5 @@
 import type { Browser } from "@e2e-dev/web";
-import { expect } from "e2e";
+import { expect, type JsonValue } from "e2e";
 import { calendarDates, calendarList, calendarMeetings } from "../fixtures/calendar-spatial.ts";
 import { isPhone, settled, spatialTest, stubJson } from "./spatial.ts";
 
@@ -38,8 +38,20 @@ test.beforeEach(async ({ browser }) => {
 async function stubCalendar(app: App, browser: Browser) {
   await stubJson(app, browser, /\/api\/engine\/calendar\/critical-dates/, calendarDates);
   await stubJson(app, browser, /\/api\/engine\/calendar\/meetings\?/, calendarMeetings);
-  await stubJson(app, browser, /\/api\/engine\/calendar\/list\?/, calendarList);
+  // A record opened beside the list reads its one row back by source, as the Engine does.
+  await browser.route(/\/api\/engine\/calendar\/list\?/, (route) => {
+    const source = new URL(route.request.url).searchParams.get("source");
+    return route.fulfill({
+      json: source ? { ...calendarList, items: listRows.filter((row) => besideSource(row) === source) } : calendarList,
+    });
+  });
 }
+
+const listRows = Array.isArray(calendarList.items) ? calendarList.items : [];
+const isRecord = (row: JsonValue): row is { readonly [key: string]: JsonValue } =>
+  typeof row === "object" && row !== null && !Array.isArray(row);
+const field = (row: JsonValue, name: string) => (isRecord(row) ? String(row[name] ?? "") : "");
+const besideSource = (row: JsonValue) => field(row, "beside_source");
 
 async function openCalendar(app: App, browser: Browser, view: View) {
   await app.open(calendarPath(view));
@@ -56,8 +68,13 @@ async function openCalendar(app: App, browser: Browser, view: View) {
 /** Opens today's sheet, or the first List row's record. */
 async function openBeside(browser: Browser, view: View) {
   if (view === "list") {
-    await browser.locator("#calList .cal-list-row").first().click();
+    const row = browser.locator("#calList .cal-list-row").first();
+    const title = (await browser.locator("#calList .cal-list-row strong").first().textContent())?.trim() ?? "";
+    expect(listRows.map((item) => field(item, "title"))).toContain(title);
+    await row.click();
     await expect(browser.locator("#calListRecord")).toBeVisible();
+    // The record reads its own row back, never "Record unavailable".
+    await expect(browser.locator("#calListRecord .shared-record-panel-body h2")).toHaveText(title);
   } else {
     await browser.locator('#calGrid .cal-day-open[data-select-day="2026-12-03"]').first().click();
     await expect(browser.locator("#dayPanel")).toBeVisible();
@@ -192,10 +209,34 @@ function touchFit(browser: Browser) {
         .map((node) => node.textContent?.trim().slice(0, 40)),
       small: coarse
         ? [...(scope?.querySelectorAll("button, a, .cal-chip") ?? [])]
-            .filter((node) => visible(node) && node.getBoundingClientRect().height < 43.5)
+            .filter((node) => {
+              const box = node.getBoundingClientRect();
+              return visible(node) && (box.height < 43.5 || box.width < 43.5);
+            })
             .map((node) => node.textContent?.trim().slice(0, 40) || node.getAttribute("aria-label"))
         : [],
+      // The List filters are 44px both ways on every touch size. The runner's mouse makes the touch token 32px, so it
+      // is set to a touch screen's 44px while they are measured.
+      filters: (() => {
+        const root = document.documentElement.style;
+        root.setProperty("--touch", "44px");
+        const small = [...document.querySelectorAll(".cal-list-filters button")]
+          .filter(visible)
+          .map((node) => [node.textContent?.trim(), node.getBoundingClientRect()] as const)
+          .filter(([, box]) => box.width < 44 || box.height < 44)
+          .map(([name, box]) => `${name} ${box.width.toFixed(1)}x${box.height.toFixed(1)}`);
+        root.removeProperty("--touch");
+        return small;
+      })(),
       reachable: Boolean(lastBox && lastBox.bottom <= floor + 1 && lastBox.height > 0),
+      // An open sheet or record shares no pixel with the fixed menu, whether a bottom bar or a side rail.
+      navOverlap: (() => {
+        const open = document.querySelector("#main dialog[open]")?.getBoundingClientRect();
+        if (!open || !bar) return 0;
+        const across = Math.min(open.right, bar.right) - Math.max(open.left, bar.left);
+        const down = Math.min(open.bottom, bar.bottom) - Math.max(open.top, bar.top);
+        return across > 0.5 && down > 0.5 ? Math.round(across * down) : 0;
+      })(),
       timeline: document.querySelector(".cal-timeline")?.getBoundingClientRect().height ?? null,
     };
   });
@@ -217,6 +258,7 @@ test("B8 Calendar reads on a phone, a small touch screen and a turned phone with
       expect(rest.sideways, `${report} ${JSON.stringify(rest)}`).toBeLessThanOrEqual(0);
       expect(rest.clipped, `${report} ${JSON.stringify(rest)}`).toEqual([]);
       expect(rest.small, `${report} ${JSON.stringify(rest)}`).toEqual([]);
+      expect(rest.filters, `${report} ${JSON.stringify(rest)}`).toEqual([]);
       expect(rest.reachable, `${report} ${JSON.stringify(rest)}`).toBe(true);
       // A day's timeline keeps a usable height on every screen, the turned phone included.
       if (view === "day") expect(rest.timeline ?? 0, `${report} ${JSON.stringify(rest)}`).toBeGreaterThanOrEqual(150);
@@ -229,6 +271,7 @@ test("B8 Calendar reads on a phone, a small touch screen and a turned phone with
       expect(open.sideways, `${report} open ${JSON.stringify(open)}`).toBeLessThanOrEqual(0);
       expect(open.clipped, `${report} open ${JSON.stringify(open)}`).toEqual([]);
       expect(open.small, `${report} open ${JSON.stringify(open)}`).toEqual([]);
+      expect(open.navOverlap, `${report} open ${JSON.stringify(open)}`).toBe(0);
     }
 });
 
@@ -295,6 +338,7 @@ function calendarContrast(browser: Browser) {
       ...pick('.cal-day[data-today="true"] .cal-day-num').map(
         (node) => ["today mark", edge(node, shadow(node))] as const,
       ),
+      ...pick(".cal-chip").map((node) => ["chip edge", edge(node, getComputedStyle(node).borderTopColor)] as const),
       ...pick(".cal-chip > .cal-mark").map((node) => ["kind mark", edge(node, fill(node))] as const),
       ...pick('.cal-pulse:not([data-pulse="attention"])').map(
         (node) => ["nearness mark", edge(node, fill(node))] as const,
@@ -369,7 +413,17 @@ for (const [theme, assist] of [
       const rest = await calendarContrast(browser);
       await openBeside(browser, view);
       const open = await calendarContrast(browser);
-      for (const [state, result] of Object.entries({ rest, open })) {
+      const results: Record<string, Awaited<ReturnType<typeof calendarContrast>>> = { rest, open };
+      // The step editor opens over the page, outside the board, so its edges are measured open.
+      if (view !== "list") {
+        await browser.locator("#calAddStep").click();
+        await expect(browser.locator("#calStepEditor")).toBeVisible();
+        await settled(browser);
+        results.editor = await calendarContrast(browser);
+        await browser.locator("#calStepEditor .cal-step-cancel button").click();
+        await expect(browser.locator("#calStepEditor")).toBeHidden();
+      }
+      for (const [state, result] of Object.entries(results)) {
         expect(result.text, `${view} ${state}: text under 4.5:1`).toEqual([]);
         expect(result.marks, `${view} ${state}: edges, marks and fold cues under 3:1`).toEqual([]);
         for (const name of result.measured) measured.add(name);
@@ -385,6 +439,9 @@ for (const [theme, assist] of [
         "Add step edge",
         "Move step edge",
         "Close record edge",
+        "chip edge",
+        "Search edge",
+        "Cancel edge",
         "filter edge",
         "fold cue",
         "focus ring",
@@ -393,3 +450,62 @@ for (const [theme, assist] of [
       ]),
     );
   });
+
+/** Tabs forward until the selector holds focus, as a keyboard user reaches it. */
+async function tabTo(browser: Browser, selector: string) {
+  for (let step = 0; step < 120; step += 1) {
+    await browser.keyboard.press("Tab");
+    if (await browser.evaluate((target) => document.activeElement?.matches(target) ?? false, selector)) return;
+  }
+  throw Error(`Tab never reached ${selector}`);
+}
+
+/** How far any clipping ancestor cuts into the focused control's ring, in pixels. */
+function focusRing(browser: Browser) {
+  return browser.evaluate(() => {
+    const node = document.activeElement;
+    if (!(node instanceof HTMLElement)) return null;
+    const style = getComputedStyle(node);
+    const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth);
+    const box = node.getBoundingClientRect();
+    let clipped = 0;
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const own = getComputedStyle(parent);
+      if (own.overflowX === "visible" && own.overflowY === "visible") continue;
+      const outer = parent.getBoundingClientRect();
+      const left = outer.left + parent.clientLeft;
+      const top = outer.top + parent.clientTop;
+      clipped = Math.max(
+        clipped,
+        left - (box.left - reach),
+        top - (box.top - reach),
+        box.right + reach - (left + parent.clientWidth),
+        box.bottom + reach - (top + parent.clientHeight),
+      );
+    }
+    return { style: style.outlineStyle, width: Number.parseFloat(style.outlineWidth), clipped: Math.round(clipped) };
+  });
+}
+
+test("B8 Calendar's keyboard focus ring is whole on the first List row and the Day's first all-day chip", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await stubCalendar(app, browser);
+  for (const [view, selector] of [
+    ["list", "#calList .cal-list-row"],
+    ["day", '.cal-grid[data-view="day"] .cal-day > .cal-chips .cal-chip'],
+  ] as const) {
+    await openCalendar(app, browser, view);
+    const first = await browser.evaluate((target) => {
+      const node = document.querySelector(target);
+      node?.setAttribute("data-first-focus", "");
+      return Boolean(node);
+    }, selector);
+    expect(first, `${view} has a first control`).toBe(true);
+    await tabTo(browser, "[data-first-focus]");
+    const ring = await focusRing(browser);
+    expect(ring, `${view} ${JSON.stringify(ring)}`).toEqual({ style: "solid", width: 2, clipped: 0 });
+  }
+});

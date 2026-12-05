@@ -159,10 +159,11 @@ test("Calendar reads once and shows dates and next steps in the visible period",
               sheet: box("dayPanel")?.toJSON(),
               board: document.querySelector(".cal-board")?.getBoundingClientRect().toJSON(),
               viewport: { width: innerWidth, height: innerHeight },
+              menuTop: box("appShell")?.top,
             };
           });
           assert.equal(geometry.arrowsBracketTitle, true);
-          const { sheet, board, viewport } = geometry;
+          const { sheet, board, viewport, menuTop } = geometry;
           if (width === 1440) {
             // A computer's sheet takes the right side of the calendar surface, inside its frame and down to its bottom.
             const frame = JSON.stringify({ sheet, board });
@@ -175,7 +176,7 @@ test("Calendar reads once and shows dates and next steps in the visible period",
               `the day sheet is pinned to the surface's right edge: ${frame}`,
             );
           } else {
-            assert.equal(sheet.bottom, viewport.height, "the day sheet reaches the bottom of the screen");
+            assert.equal(sheet.bottom, menuTop, "the day sheet rests on the bottom menu");
             assert.equal(sheet.width, viewport.width, "the day sheet spans the phone");
           }
           const panel = page.locator("#dayPanelBody");
