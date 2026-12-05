@@ -1,8 +1,10 @@
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from hashlib import sha256
 from html import unescape
 import io
+from itertools import islice
 import json
 import re
 import subprocess
@@ -19,6 +21,8 @@ from .state import key
 LEAD_LABELS = {"name": "Name", "email": "Email", "phone": "Phone",
                "street_address": "Street Address", "city": "City", "request": "Request"}
 KEEP = 30 * 86400
+MAIL_BATCH_SIZE = 20
+MAIL_WORKERS = 4
 
 
 def message_id(mail):
@@ -265,28 +269,51 @@ class Intake:
                 "email": {**request["email"], "sent_capture": sent}}
 
     def send_mail(self, sources):
-        for mid, entry in self.emails.items():
-            request = entry.get("request")
-            if not request or "outcome" in entry:
-                continue
-            if request["kind"] == "lead_source":
-                if sources is None:
+        waiting = ((mid, entry) for mid, entry in self.emails.items()
+                   if entry.get("request") and "outcome" not in entry
+                   and (sources is not None or entry["request"]["kind"] != "lead_source"))
+        with ThreadPoolExecutor(max_workers=MAIL_WORKERS) as pool:
+            while batch := list(islice(waiting, MAIL_BATCH_SIZE)):
+                fallbacks = self.send_mail_batch(pool, batch)
+                if fallbacks:
+                    # The saved request must already point to the activity if its reply is lost.
+                    self.send_mail_batch(pool, fallbacks)
+
+    def send_mail_batch(self, pool, batch):
+        jobs, fallbacks = [], []
+        error = None
+        try:
+            for mid, entry in batch:
+                request = entry["request"]
+                route = "/jobs/activities"
+                if request["kind"] == "lead_source":
+                    route = "/jobs/leads/email-intake"
+                    if not entry.get("send_lead_split"):
+                        request = {**request, "email": {name: value for name, value in request["email"].items()
+                                                        if name not in {"authored", "history"}}}
+                jobs.append((mid, entry, pool.submit(self.door, "POST", route, request)))
+
+            for mid, entry, submitted in jobs:
+                try:
+                    reply = submitted.result()
+                except Exception as raised:
+                    # A sibling request may already have a receipt to save.
+                    if error is None:
+                        error = raised
                     continue
-                lead_request = request
-                if not entry.get("send_lead_split"):
-                    lead_request = {**request, "email": {k: v for k, v in request["email"].items()
-                                                         if k not in {"authored", "history"}}}
-                reply = self.door("POST", "/jobs/leads/email-intake", lead_request)
-                if reply.ok or reply.retry or reply.error == "key_reuse":
+                request = entry["request"]
+                if (request["kind"] == "lead_source"
+                        and not (reply.ok or reply.retry or reply.error == "key_reuse")):
+                    entry["request"] = {"idempotency_key": self.identity(mid, "activity"), "kind": "email",
+                                        "happened_at": request["happened_at"], "email": request["email"]}
+                    fallbacks.append((mid, entry))
+                else:
                     self.answer(entry, reply)
-                    self.save()
-                    continue
-                request = {"idempotency_key": self.identity(mid, "activity"), "kind": "email",
-                           "happened_at": request["happened_at"], "email": request["email"]}
-                entry["request"] = request
-                self.save()
-            self.answer(entry, self.door("POST", "/jobs/activities", request))
+            if error is not None:
+                raise error
+        finally:
             self.save()
+        return fallbacks
 
     def invoices(self):
         reply = self.door("GET", "/jobs/invoice-emails/senders", None)
