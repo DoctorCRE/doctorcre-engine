@@ -4,7 +4,7 @@ import { tabHeaders } from "./channel.ts";
 
 export type LiveChannelBinding = {
 	getByName(name: "partners"): {
-		fetch(request: Request): Promise<Response>;
+		fetch: (request: Request) => Promise<Response>;
 	};
 };
 

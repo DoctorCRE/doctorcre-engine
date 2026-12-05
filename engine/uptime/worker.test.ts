@@ -9,6 +9,11 @@ const APP = "https://app.example.test";
 const ENGINE = "https://engine.example.test";
 const JOBS = "https://jobs.example.test";
 const PING = "https://hc-ping.com/00000000-0000-4000-8000-000000000001";
+const publicConfig = {
+	APP_ORIGIN: APP,
+	APP_ENVIRONMENT: "production",
+	ENGINE_ORIGIN: ENGINE,
+};
 const CADENCE = "/jobs/cadence?collection=next_steps&status=open&limit=1";
 const release = {
 	service: "doctorcre-app",
@@ -32,9 +37,7 @@ function fixture(start = NOON) {
 		alertUnavailable: false,
 	};
 	const config = {
-		APP_ORIGIN: APP,
-		APP_ENVIRONMENT: "production",
-		ENGINE_ORIGIN: ENGINE,
+		...publicConfig,
 		ENGINE_JOBS_ORIGIN: JOBS,
 		ENGINE_ACCESS_CLIENT_ID: "fixture-id",
 		ENGINE_ACCESS_CLIENT_SECRET: "fixture-secret",
@@ -398,4 +401,72 @@ test("the quiet window skips only the database probe and waits for a complete re
 		1,
 	);
 	assert.deepEqual(f.unexpected, []);
+});
+
+test("ledger requests have deadlines and health reads honor caller cancellation", async (t) => {
+	const deadlines: AbortController[] = [];
+	t.mock.method(AbortSignal, "timeout", (ms: number) => {
+		assert.ok(ms > 0 && ms < MINUTE);
+		const deadline = new AbortController();
+		deadlines.push(deadline);
+		return deadline.signal;
+	});
+	const caller = new AbortController();
+	const signals: AbortSignal[] = [];
+	const UPTIME_LEDGER = {
+		getByName: () => ({
+			async fetch(input: Request) {
+				signals.push(input.signal);
+				return new Response(null, { status: 204 });
+			},
+		}),
+	};
+	const env = { ...publicConfig, UPTIME_LEDGER };
+	await worker.scheduled({ scheduledTime: NOON }, env);
+	await worker.fetch(
+		new Request("https://uptime.example.test/healthz", {
+			signal: caller.signal,
+		}),
+		env,
+	);
+	assert.equal(deadlines.length, 2);
+	deadlines[0]?.abort(new DOMException("deadline", "TimeoutError"));
+	assert.equal(signals[0]?.reason?.name, "TimeoutError");
+	assert.equal(signals[1]?.aborted, false);
+	caller.abort();
+	assert.equal(signals[1]?.reason?.name, "AbortError");
+	await worker.fetch(new Request("https://uptime.example.test/healthz"), env);
+	deadlines[2]?.abort(new DOMException("deadline", "TimeoutError"));
+	assert.equal(signals[2]?.reason?.name, "TimeoutError");
+});
+
+test("a tick storage failure is reported and does not poison subsequent ticks", async (t) => {
+	const log = t.mock.method(console, "error", () => {});
+	const storageError = new Error("synthetic private storage details");
+	let fail = true;
+	const ledger = new UptimeLedger(
+		{
+			storage: {
+				async get() {
+					if (fail) throw storageError;
+					return undefined;
+				},
+				async put() {},
+			},
+		},
+		publicConfig,
+		{ fetcher: async () => new Response(null, { status: 503 }) },
+	);
+	const env = { ...publicConfig, UPTIME_LEDGER: { getByName: () => ledger } };
+	await assert.rejects(
+		worker.scheduled({ scheduledTime: NOON }, env),
+		storageError,
+	);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/synthetic private/,
+	);
+	fail = false;
+	await worker.scheduled({ scheduledTime: NOON + MINUTE }, env);
 });
