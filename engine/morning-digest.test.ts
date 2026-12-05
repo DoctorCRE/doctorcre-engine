@@ -960,6 +960,20 @@ test("G15 sender boundary prevents overlapping double-sends, preserves frozen pa
 	};
 	const uncertainRun = await fx.runAt("2026-08-13T16:58:00Z", uncertainSender);
 	assert.equal(uncertainRun.push.held_uncertain, 1);
+	const warnings: unknown[][] = [];
+	t.mock.method(console, "warn", (...args: unknown[]) => warnings.push(args));
+	const failedReconcile = await fx.runAt("2026-08-13T16:59:00Z", {
+		deliver: async () => assert.fail("Uncertain push must remain reserved"),
+		reconcile: async () => {
+			const error = new Error("example@example.test private deal details");
+			error.name = "ExampleSecret";
+			throw error;
+		},
+	});
+	assert.equal(failedReconcile.push.reconciled_delivered, 0);
+	assert.deepEqual(warnings, [
+		[{ message: "Morning summary push reconciliation failed", name: "Error" }],
+	]);
 
 	let afternoonDeliverCalls = 0;
 	const afterNoonReconcile = await dispatchMorningDigestPushes(
@@ -1032,6 +1046,50 @@ test("G15 sender boundary prevents overlapping double-sends, preserves frozen pa
 		push_state: "skipped",
 		push_error: "missed_day",
 	});
+});
+
+test("morning digest reservation retries serialization failures before sending", async (t) => {
+	const fx = await digestFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.db.query(
+		"insert into morning_digest_preference (user_id, enabled) values ($1, true)",
+		[fx.partnerA],
+	);
+	const now = new Date("2026-08-10T12:30:00Z");
+	await fx.runAt(now.toISOString());
+	await fx.db.query(`
+		create function refuse_digest_claim() returns trigger language plpgsql as $$
+		begin raise exception 'Synthetic serialization failure' using errcode = '40001'; end
+		$$;
+		create trigger refuse_digest_claim before update on morning_digest_delivery
+			for each row execute function refuse_digest_claim()
+	`);
+	const delays: number[] = [];
+	let sends = 0;
+	const result = await dispatchMorningDigestPushes(
+		{
+			DATABASE: { connectionString: fx.readerUrl },
+			DATABASE_WRITER: { connectionString: fx.writerUrl },
+			MORNING_DIGEST_PUSH: {
+				deliver: async () => {
+					sends += 1;
+				},
+			},
+		},
+		now,
+		{
+			random: () => 0.5,
+			sleep: async (ms: number) => {
+				delays.push(ms);
+				await fx.db.query(
+					"drop trigger refuse_digest_claim on morning_digest_delivery",
+				);
+			},
+		},
+	);
+	assert.deepEqual(delays, [50]);
+	assert.equal(result.delivered, 1);
+	assert.equal(sends, 1);
 });
 
 test("G15 job route enforces morning_digest job identity and schema/add-morning-digest.sql is idempotent", async (t) => {
@@ -1186,6 +1244,53 @@ test("Morning summary sends earlier on its own and combines only when the sweep 
 			},
 		);
 	}
+});
+
+test("standalone sweep retries a rolled-back reservation before sending", async (t) => {
+	const fx = await digestFixture(t);
+	await fx.setPushPreference(fx.partnerA, {
+		pushToDevice: true,
+		quietFrom: "22:00",
+		quietUntil: "07:00",
+	});
+	const doc = await workingDocTurn(fx.db, fx.writerUrl, fx.partnerA, "deal");
+	assert.equal(await doc.finish("result"), 204);
+	await fx.db.query(`begin; set local engine.user_id = '${fx.partnerA}';
+		update home_update set created_at = '2026-12-02T07:00:00Z' where event_key = '${doc.turn_id}';
+		commit;
+		create function refuse_sweep_claim() returns trigger language plpgsql as $$
+		begin raise exception 'Synthetic deadlock' using errcode = '40P01'; end
+		$$;
+		create trigger refuse_sweep_claim before update of reserved_at on doc_skill_push_event
+			for each row execute function refuse_sweep_claim()
+	`);
+	const delays: number[] = [];
+	const sweeps: AttentionSweepPush[] = [];
+	await dispatchMorningDigestPushes(
+		{
+			DATABASE_WRITER: { connectionString: fx.writerUrl },
+			ATTENTION_SWEEP_PUSH: {
+				deliver: async (payload) => {
+					sweeps.push(payload);
+				},
+			},
+		},
+		new Date("2026-12-02T14:00:00Z"),
+		{
+			random: () => 0.25,
+			sleep: async (ms: number) => {
+				delays.push(ms);
+				await fx.db.query(
+					"drop trigger refuse_sweep_claim on doc_skill_push_event",
+				);
+			},
+		},
+	);
+	assert.deepEqual(delays, [25]);
+	assert.deepEqual(
+		sweeps.map(({ window_at, item_count }) => [window_at, item_count]),
+		[["2026-12-02T14:00:00.000Z", 1]],
+	);
 });
 
 test("An opted-out or expired summary leaves the Morning Sweep independently eligible", async (t) => {
