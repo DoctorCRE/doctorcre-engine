@@ -153,12 +153,21 @@ export async function sendPortalInvite(
 	const { writer, origin, mail } = mailer(env);
 	const recipient = await nextTransaction(writer, "save", async (tx) => {
 		const { rows } = await sql<Recipient>`
-			select p.address, ${ownerAddress} as reply_to
-			from portal_enrollment e
-			join deal d on d.id = e.deal_id
-			join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
-			join party_email p on p.id = c.email_id
-			where (e.deal_id, e.party_id) = (${deal}, ${party}) and e.revoked_at is null`.execute(
+			with recipient as (
+				select p.address, ${ownerAddress} as reply_to,
+					encode(sha256(convert_to('portal-invite:' || e.id::text, 'UTF8')), 'hex') as invite_hash
+				from portal_enrollment e
+				join deal d on d.id = e.deal_id
+				join portal_contact c on c.party_id = e.party_id and c.revoked_at is null
+				join party_email p on p.id = c.email_id
+				where (e.deal_id, e.party_id) = (${deal}, ${party}) and e.revoked_at is null
+			), claimed as (
+				insert into save_receipt (idempotency_key, verb, request_hash, answer)
+				select left(invite_hash, 32)::uuid, 'portal-invite', invite_hash, '{}'::jsonb from recipient
+				on conflict do nothing returning idempotency_key
+			)
+			select r.address, r.reply_to from recipient r
+			join claimed c on c.idempotency_key = left(r.invite_hash, 32)::uuid`.execute(
 			tx,
 		);
 		return rows[0];
