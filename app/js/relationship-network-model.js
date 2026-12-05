@@ -87,11 +87,12 @@ export function validNetwork(value) {
 }
 export function filterNetwork(
   snapshot,
-  { territory = "", vertical = "", q = "", kind = "" } = {},
+  { territory = "", vertical = "", q = "", kind = "", owner = "" } = {},
 ) {
   const nodes = snapshot.nodes.filter(
     (n) =>
       (!kind || n.kind === kind) &&
+      (!owner || n.owner === owner) &&
       (!territory || n.territory === territory) &&
       (!vertical || n.verticals.includes(vertical)) &&
       (!q ||
