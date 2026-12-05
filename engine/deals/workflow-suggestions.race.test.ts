@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
+import pg from "pg";
 import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
@@ -19,7 +20,7 @@ async function suggestionFixture(t: TestContext) {
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Partner A Example');
 		insert into app_user (id, slug) values ('${owner}', 'partner_a');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
-		insert into phase (slug, label) values ('negotiation', 'Negotiating');
+		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('research', 'Research');
 		select set_config('engine.user_id', '${owner}', true);
 		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Race Lease', 'lease', '${owner}');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-01-01T12:00:00Z', 'negotiation');
@@ -50,18 +51,44 @@ async function suggestionFixture(t: TestContext) {
 		assert.equal(suggestion.status, "pending");
 		return suggestion.id;
 	};
-	const park = async () => {
-		await door.db.query("begin");
-		await door.db.query("select set_config('engine.user_id', $1, true)", [
-			owner,
-		]);
-		await door.db.query(
-			"update deal set parking_reason = 'client_paused' where id = $1",
-			[deal],
-		);
-		await door.db.query("commit");
+	const moveToResearch = () =>
+		door.db.query(`begin;
+			select set_config('engine.user_id', '${owner}', true);
+			insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-01-02T12:00:00Z', 'research');
+			commit;`);
+	const hold = async (lock: string) => {
+		const client = new pg.Client({
+			connectionString: door.connectionString,
+			options: "-c search_path=next",
+		});
+		await client.connect();
+		await client.query("begin");
+		await client.query(lock, [deal]);
+		return async () => {
+			await client.query("commit");
+			await client.end();
+		};
 	};
-	return { ...door, propose, decide, suggestions, pending, park };
+	const lockWaiters = async (count: number) => {
+		for (let tries = 0; ; tries++) {
+			const { rows } = await door.db.query<{ waiting: number }>(
+				`select count(*)::int as waiting from pg_stat_activity
+				where datname = current_database() and wait_event_type = 'Lock'`,
+			);
+			if (rows[0]?.waiting === count) return;
+			assert.ok(tries < 10_000, `${count} sessions wait for a lock`);
+		}
+	};
+	return {
+		...door,
+		propose,
+		decide,
+		suggestions,
+		pending,
+		moveToResearch,
+		hold,
+		lockWaiters,
+	};
 }
 
 test("an accept and a dismiss racing on one suggestion decide it once", async (t) => {
@@ -91,21 +118,34 @@ test("an accept and a dismiss racing on one suggestion decide it once", async (t
 test("a stale accept racing the job that withdraws it never saves the step or deadlocks", async (t) => {
 	const fx = await suggestionFixture(t);
 	const id = await fx.pending();
-	await fx.park();
-	const [[decided, body], [proposed]] = await Promise.all([
-		fx.decide(id, "accept"),
-		fx.propose(),
-	]);
-	assert.equal(decided, 409);
-	assert.ok(
-		["version_conflict", "already_decided"].includes(String(body.error)),
-		JSON.stringify(body),
+	await fx.moveToResearch();
+	// The job skips the held suggestion, then waits on the deal behind the second holder.
+	const releaseRow = await fx.hold(
+		"select from proposal where deal_id = $1 and status = 'pending' for update",
 	);
-	assert.equal(proposed, 200);
-	const [raced] = await fx.suggestions();
-	assert.ok(["pending", "withdrawn"].includes(String(raced?.status)));
+	const releaseDeal = await fx.hold(
+		"select from deal where id = $1 for update",
+	);
+	const proposing = fx.propose();
+	await fx.lockWaiters(1);
+	await releaseRow();
+	// The accept locks the suggestion, then queues for the deal behind the job.
+	const deciding = fx.decide(id, "accept");
+	await fx.lockWaiters(2);
+	await releaseDeal();
+	const [[proposed, answer], [decided, body]] = await Promise.all([
+		proposing,
+		deciding,
+	]);
+	assert.equal(proposed, 200, JSON.stringify(answer));
+	assert.deepEqual(answer, { proposed: 0, already_proposed: 0 });
+	assert.equal(decided, 409);
+	assert.equal(body.error, "version_conflict");
+	assert.deepEqual(await fx.suggestions(), [{ id, status: "pending" }]);
 	assert.equal((await fx.propose())[0], 200);
-	assert.deepEqual(await fx.suggestions(), [{ id, status: "withdrawn" }]);
+	const [withdrawn, next] = await fx.suggestions();
+	assert.deepEqual(withdrawn, { id, status: "withdrawn" });
+	assert.equal(next?.status, "pending");
 	const { rowCount } = await fx.db.query(
 		"select from next_step where id = $1",
 		[id],

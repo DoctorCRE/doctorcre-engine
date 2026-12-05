@@ -32,6 +32,28 @@ async function uploaded(f: Fixture) {
 	return (await response.json<{ upload_id: string }>()).upload_id;
 }
 
+// The test session holds the request row so racing writers queue behind it in order.
+async function holdRequest(f: Fixture) {
+	await f.db.query("begin");
+	await f.db.query(
+		"select from portal_document_request where id = $1 for update",
+		[f.request],
+	);
+	return () => f.db.query("commit");
+}
+
+async function lockWaiters(f: Fixture, count: number) {
+	for (let tries = 0; ; tries++) {
+		const { rows } = await f.db.query<{ waiting: number }>(
+			`select count(distinct pid)::int as waiting from pg_locks where not granted
+			and (transactionid = pg_current_xact_id()::xid or (locktype = 'tuple'
+				and database = (select oid from pg_database where datname = current_database())))`,
+		);
+		if (rows[0]?.waiting === count) return;
+		assert.ok(tries < 10_000, `${count} sessions wait for the request`);
+	}
+}
+
 async function coupledState(f: Fixture) {
 	const { rows: requests } = await f.db.query<{ state: string }>(
 		"select state from portal_document_request where id = $1",
@@ -81,7 +103,11 @@ test("an accept and a re-upload request racing on one file settle it once", asyn
 
 test("two new uploads racing on one open request record only one for review", async (t) => {
 	const f = await laneCFixture(t);
-	const answers = await Promise.all([upload(f), upload(f)]);
+	const release = await holdRequest(f);
+	const racing = Promise.all([upload(f), upload(f)]);
+	await lockWaiters(f, 2);
+	await release();
+	const answers = await racing;
 	await f.pending();
 	assert.deepEqual(answers.map(({ status }) => status).sort(), [201, 404]);
 	const state = await coupledState(f);
@@ -100,10 +126,13 @@ test("a late accept of a returned file loses to the client's re-upload", async (
 		review("needs_reupload"),
 	);
 	assert.equal(returned.status, 200);
-	const [lateAccept, reupload] = await Promise.all([
-		f.partner(`requests/${old}/review`, review("accepted")),
-		upload(f),
-	]);
+	const release = await holdRequest(f);
+	const reuploading = upload(f);
+	await lockWaiters(f, 1);
+	const accepting = f.partner(`requests/${old}/review`, review("accepted"));
+	await lockWaiters(f, 2);
+	await release();
+	const [lateAccept, reupload] = await Promise.all([accepting, reuploading]);
 	await f.pending();
 	assert.equal(lateAccept.status, 404);
 	assert.equal(reupload.status, 201);

@@ -5,7 +5,7 @@ description: Check workflow step suggestions when changing proposal decisions, t
 
 # Proposal status
 
-`DecidedOnce` lets one decision commit per proposal. `NoTerminalResurrection` keeps an accepted, dismissed or withdrawn proposal in that state. `AtMostOnePending` keeps one pending suggestion per deal. `AcceptOnlyCurrentStep` accepts only the deal's current checklist to-do. `NeverReproposeDone` keeps a decided to-do out of new suggestions. `NoLockCycle` rules out the job waiting on a row a decision holds while that decision waits on the job's deal lock.
+`DecidedOnce` lets one decision commit per proposal. `NoTerminalResurrection` keeps an accepted, dismissed or withdrawn proposal in that state. `AtMostOnePending` keeps one pending suggestion per deal. `AcceptOnlyCurrentStep` accepts only the deal's current checklist to-do. `NeverReproposeDecided` keeps an accepted or dismissed to-do out of new suggestions. `NoLockCycle` rules out the job waiting on a row a decision holds while that decision waits on the job's deal lock.
 
 ## Run
 
@@ -32,13 +32,13 @@ Start the disposable PostgreSQL 18 server from the [engine verification skill](.
 
 ## Model boundary
 
-TLC explores one deal with two checklist to-dos, three proposal slots, two decision clicks and two suggestion job runs. A click locks its proposal row, then commits under the deal lock. A job locks free pending rows with `skip locked`, takes the deal lock, then withdraws and inserts. Other deal writers move the current to-do under the deal lock.
+TLC explores one deal with two checklist to-dos, three proposal slots, two decision clicks and two suggestion job runs. A click locks its proposal row, then commits under the deal lock. A job locks free pending rows with `skip locked`, takes the deal lock, then withdraws and inserts. Other deal writers move the current to-do under the deal lock. The current to-do follows the fallback checklist, which `workflowSuggestionStep` in [the suggestion read](../../../engine/deals/workflow-suggestion-read.ts) advances past accepted and dismissed to-dos alike.
 
 Follow `lockDecision` and the decision route in [proposals](../../../engine/proposals.ts), `propose` in [workflow suggestions](../../../engine/deals/workflow-suggestions.ts), and `decide_proposal`, `withdraw_workflow_suggestion` and `proposal_one_pending_workflow_step` in [the schema](../../../schema/next.sql). The route's pending check and the `proposal_final` trigger are one guard in the model, because each alone refuses a second decision. The model abstracts sibling grouping, edits, handoffs and the saved next step.
 
 ## Failures and sync
 
-Expect the model and both race cases to pass. On separate scratch copies, let `ClickCommit` decide a non-pending proposal, drop its current to-do check, let `JobLockDeal` withdraw a suggestion the job does not hold, or drop the pending check from `Insert`. TLC should report `DecidedOnce`, `AcceptOnlyCurrentStep`, `NoLockCycle` or `AtMostOnePending` respectively. Recheck the original model.
+Expect the model and both race cases to pass. On separate scratch copies, let `ClickCommit` decide a non-pending proposal, drop its current to-do check, let `JobLockDeal` withdraw a suggestion the job does not hold, drop the pending check from `Insert`, or add the to-do to `decided` only on accept. TLC should report `DecidedOnce`, `AcceptOnlyCurrentStep`, `NoLockCycle`, `AtMostOnePending` or `NeverReproposeDecided` respectively. Recheck the original model.
 
 Compare each counterexample with the production route and database constraints. Report reachable traces with the partner-visible outcome.
 

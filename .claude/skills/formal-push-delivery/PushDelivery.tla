@@ -1,7 +1,7 @@
 ---------------------------- MODULE PushDelivery ----------------------------
 EXTENDS Naturals, FiniteSets
 
-CONSTANTS Workers, Reconcilers, MaxAttempt, Combines
+CONSTANTS Workers, Reconcilers, MaxAttempt, Combines, SenderTimeoutBelowLease
 
 Terminal == {"delivered", "skipped", "cancelled", "combined"}
 Claimable == {"pending", "retry_ready"}
@@ -71,11 +71,12 @@ Finish(w) ==
     /\ worker' = [worker EXCEPT ![w] = Idle]
     /\ UNCHANGED <<recon, sends>>
 
-\* Five minutes pass. A sender call settles inside the lease, so an in-flight reservation never goes stale.
+\* Five minutes pass. AtMostOneSend holds only when the sender call settles or aborts before the
+\* lease expires (web-push.ts aborts at 10 seconds); then an in-flight reservation never goes stale.
 LeaseExpires ==
     /\ row.state = "reserved"
     /\ ~row.stale
-    /\ Sending = {}
+    /\ SenderTimeoutBelowLease => Sending = {}
     /\ row' = [row EXCEPT !.stale = TRUE]
     /\ UNCHANGED <<worker, recon, sends>>
 
