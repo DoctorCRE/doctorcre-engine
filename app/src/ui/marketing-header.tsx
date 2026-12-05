@@ -178,7 +178,14 @@ export function TeamSnapshot({
   ];
   return (
     <section className="marketing-snapshot" aria-label="Team snapshot">
-      <h2>Team snapshot</h2>
+      <div className="marketing-snapshot-head">
+        <h2>Team snapshot</h2>
+        <p className="marketing-muted">
+          {syncLine("Meta sync", syncFor({ syncs, source: "meta_insights", ownerId: null }), today)}
+        </p>
+        {office && <p className="marketing-muted">{syncLine("Office Mac sync (no partner)", office, today)}</p>}
+      </div>
+      <div className="marketing-pane">
       <table className="marketing-table">
         <thead>
           <tr>
@@ -219,10 +226,7 @@ export function TeamSnapshot({
           })}
         </tbody>
       </table>
-      <p className="marketing-muted">
-        {syncLine("Meta sync", syncFor({ syncs, source: "meta_insights", ownerId: null }), today)}
-      </p>
-      {office && <p className="marketing-muted">{syncLine("Office Mac sync (no partner)", office, today)}</p>}
+      </div>
     </section>
   );
 }

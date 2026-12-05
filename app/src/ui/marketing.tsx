@@ -514,9 +514,14 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   return (
     <>
       {tabsHost ? createPortal(tabList, tabsHost) : tabList}
-      {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
-      <div id="marketing-panel" role="tabpanel" aria-labelledby={`marketing-tab-${tab}`} className="marketing-panel">
-        <div className="marketing-toolbar">
+      <div
+        id="marketing-panel"
+        role="tabpanel"
+        aria-labelledby={`marketing-tab-${tab}`}
+        className="marketing-panel"
+        data-tab={tab}
+      >
+        <div className="marketing-bar">
           <PartnerSwitcher
             partners={partners ?? []}
             view={view}
@@ -524,6 +529,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           />
           {weekControl}
         </div>
+        {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
         {tab === "queue" && view.kind === "mine" && selectedQueue.state === "ready" && partners && (
           <StatusStrip
             queue={selectedQueue.data}

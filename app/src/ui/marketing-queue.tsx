@@ -60,6 +60,13 @@ export function Queue({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [notice, setNotice] = useState("");
   const returnTo = useRef<string | null>(null);
+  // An open post narrows the calendar, so its card slides back into view beside the workspace.
+  useEffect(() => {
+    if (postId)
+      document
+        .querySelector(`[data-post-card="${CSS.escape(postId)}"]`)
+        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [postId]);
   useEffect(() => {
     if (postId || !returnTo.current) return;
     document.querySelector<HTMLElement>(`[data-post-card="${CSS.escape(returnTo.current)}"]`)?.focus();
@@ -108,14 +115,16 @@ export function Queue({
     return (
       <>
         {toolbar}
-        <p role="status">Reading the queue…</p>
+        <p className="marketing-state" role="status">
+          Reading the queue…
+        </p>
       </>
     );
   if (read.state === "failed")
     return (
       <>
         {toolbar}
-        <p role="status">
+        <p className="marketing-state" role="status">
           The marketing queue is unavailable.{" "}
           <button className="btn" type="button" onClick={reload}>
             Try again
@@ -135,7 +144,7 @@ export function Queue({
   // The address picks the post from the whole view, so a filter never swaps in a different post.
   const current = read.data.posts.find((post) => post.id === postId);
   const workspace = current && (
-    <aside className="marketing-workspace" aria-label="Review workspace">
+    <aside className="marketing-workspace marketing-pane" aria-label="Review workspace">
       <Review
         key={current.id}
         post={current}
@@ -173,9 +182,9 @@ export function Queue({
             now={now}
           />
         ) : posts.length === 0 ? (
-          <p>No posts this week.</p>
+          <p className="marketing-state">No posts this week.</p>
         ) : (
-          <nav className="marketing-list" aria-label="Posts">
+          <nav className="marketing-list marketing-pane" aria-label="Posts">
             {[...days].map(([day, rows]) => (
               <section key={day} aria-label={day}>
                 <h3 className="marketing-day">{day}</h3>

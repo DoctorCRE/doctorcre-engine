@@ -1123,7 +1123,7 @@ for (const layout of viewports) {
     await panel.getByText("Slide 1 of 3", { exact: true }).waitFor();
     assert.equal(
       await panel.evaluate((element) => getComputedStyle(element).position),
-      layout.viewport.width >= 1280 ? "sticky" : "fixed",
+      layout.viewport.width >= 1024 ? "relative" : "fixed",
     );
     await panel.getByRole("button", { name: "Next", exact: true }).click();
     await panel.getByRole("img", { name: "Slide 2 of 3", exact: true }).waitFor();
@@ -1423,7 +1423,7 @@ for (const layout of viewports)
     await panel.getByText("Needs approval: new template", { exact: true }).waitFor();
     assert.equal(
       await panel.evaluate((element) => getComputedStyle(element).position),
-      layout.viewport.width >= 1280 ? "sticky" : "fixed",
+      layout.viewport.width >= 1024 ? "relative" : "fixed",
     );
     await page.keyboard.press("Escape");
     await panel.waitFor({ state: "detached" });
@@ -1661,3 +1661,50 @@ test("generated lessons hide Edit and Retire in both Needs your review and Your 
   await activeLessonRow.waitFor();
   assert.equal(await activeLessonRow.getByRole("button").count(), 0);
 });
+
+/** Visible Marketing controls shorter than a 44px tap target. */
+const smallTargets = (page: Page) =>
+  page.evaluate(() =>
+    [document.getElementById("marketing"), document.getElementById("marketingTabs")]
+      .flatMap((root) => [...(root?.querySelectorAll("button, a, input, select, textarea, summary") ?? [])])
+      .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 44)
+      .map((node) => node.textContent?.trim() || node.getAttribute("aria-label") || node.tagName),
+  );
+
+for (const viewport of [
+  { width: 390, height: 844 },
+  { width: 740, height: 390 },
+])
+  test(`every Marketing control is a 44px touch target at ${viewport.width}x${viewport.height}`, async (t) => {
+    const engine = controlRoomEngine();
+    engine.linkedin = [...missing, measured];
+    const layout: Layout = { name: "touch", viewport, hasTouch: true };
+    const page = await openMarketing(t, layout, engine, "");
+    assert.ok(await page.evaluate(() => matchMedia("(pointer: coarse)").matches), "a touch screen");
+    const expectTargets = async (state: string) => assert.deepEqual(await smallTargets(page), [], state);
+    await card(page, /Example post 6 for/).waitFor();
+    await expectTargets("Mine calendar");
+    await card(page, /Example post 6 for/).click();
+    await workspace(page).getByText("Slide 1 of 3", { exact: true }).waitFor();
+    await workspace(page).getByText("AI writing: flagged 62").click();
+    await expectTargets("open carousel post");
+    await workspace(page).getByRole("button", { name: "Edit text", exact: true }).click();
+    await expectTargets("edit form");
+    await workspace(page).getByRole("button", { name: "Close", exact: true }).click();
+    await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
+    await page.getByRole("form", { name: /Day-7 numbers/ }).first().waitFor();
+    await page.getByText(/Measured posts/).click();
+    await expectTargets("LinkedIn day 7");
+    await page.getByRole("tab", { name: "Templates", exact: true }).click();
+    await page.getByRole("list", { name: "Campaign Book designs" }).waitFor();
+    await expectTargets("Templates");
+    await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
+    await page.getByRole("button", { name: "Add rule", exact: true }).click();
+    await page.getByRole("form", { name: "Add rule" }).waitFor();
+    await expectTargets("Add rule");
+    await partnerButton(page, "All partners").click();
+    await page.getByRole("tab", { name: "Queue", exact: true }).click();
+    await page.getByRole("region", { name: "Team snapshot" }).waitFor();
+    await expectTargets("team snapshot");
+    assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
