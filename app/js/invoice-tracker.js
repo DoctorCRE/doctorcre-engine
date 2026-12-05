@@ -134,12 +134,12 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     const visible=owned.filter(row=>(status==='all'||row.status===status)&&(age===null||(row.status==='unpaid'&&row.bucket===age))&&row.name.toLocaleLowerCase().includes(term));
     $('invoiceCount').textContent=`Invoices · ${visible.length}`;$('invoiceFiltered').textContent=age===null?'':AGES[age];
     paint($('invoiceRows'), visible.length ? visible.map(row => `
-      <button type="button" class="invoice-row ${row.status}${row.overdue?' overdue':''}" data-age="${row.bucket ?? ''}" data-invoice-key="${E(row.key)}" data-invoice="${E(row.key)}">
+      <button type="button" class="invoice-row ${row.status}${row.overdue?' overdue':''}" data-age="${row.bucket ?? ''}" data-invoice-key="${E(row.key)}" data-invoice="${E(row.key)}"${row.key===selected?' aria-current="true"':''}>
         <span><strong title="${E(row.name)}">${E(row.name)}</strong><span class="invoice-sub">${E(ownerLabel(row.owner))}</span></span>
         <span class="row-date">${row.invoiceDay ? E(invoiceDate(row.invoiceDay)) : ''}</span>
         <span class="row-money">${row.amount === null ? "" : E(invoiceMoney(row.amount))}</span>
         <span class="invoice-state">${statusLabel(row)}</span>
-        <span class="row-age">${row.age === null ? '' : `${row.age}<small>${row.status==='paid'?'days to payment':'days outstanding'}</small>`}</span>
+        <span class="row-age">${row.age === null ? '' : `${row.age}<small>days<span class="row-age-tail"> ${row.status==='paid'?'to payment':'outstanding'}</span></small>`}</span>
       </button>`).join('') : '<p>No invoices match</p>');
     $('allAges').setAttribute('aria-pressed',String(age===null));
     for(const button of $('invoiceTabs').querySelectorAll('[data-status]'))button.setAttribute('aria-pressed',String(button.dataset.status===status));
@@ -188,19 +188,34 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if(intent){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=sending?'Confirming payment…':'Payment confirmation pending.';}
     else $('invoicePaymentNotice').hidden=true;
   }
+  // A computer keeps the table beside the drawer; a phone or small touch screen gives the drawer the screen.
+  const beside=window.matchMedia?.('(min-width: 1024px)');
+  const listening=new window.AbortController();
+  const showDetail=()=>beside?.matches ? $('invoiceDetail').show() : $('invoiceDetail').showModal();
+  const rowButton=key=>[...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node=>node.dataset.invoice===key);
   function openDetail(key,element) {
+    const switching=$('invoiceDetail').open;
+    if(!switching || selected!==key){$('invoicePaidDate').value=today();$('invoiceOriginal').open=false;$('invoicePaymentNotice').hidden=true;}
     selected=key;opener=element || document.activeElement;
-    $('invoicePaidDate').value=today();$('invoiceOriginal').open=false;$('invoicePaymentNotice').hidden=true;
-    renderDetail();$('invoiceDetail').showModal();
+    render();
+    if(!switching)showDetail();
+    rowButton(key)?.scrollIntoView?.({block:'nearest'});
   }
   function returnFocus(){
     if(!selected)return;
     const key=selected;selected=null;
-    const button=[...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node=>node.dataset.invoice===key);
-    focusVisible(button || opener);
+    render();
+    focusVisible(rowButton(key) || opener);
   }
   function closeDetail(){ $('invoiceDetail').close();returnFocus(); }
   onDialogClosed($('invoiceDetail'),returnFocus);
+  // Crossing the computer width moves an open drawer between beside the table and over it.
+  beside?.addEventListener('change',()=>{if(!$('invoiceDetail').open)return;$('invoiceDetail').close();showDetail();},{signal:listening.signal});
+  // Escape closes a drawer open beside the table, as it closes one over it; in the search field it clears the search.
+  document.addEventListener('keydown',event=>{
+    const detail=$('invoiceDetail');
+    if(event.key==='Escape'&&detail.open&&!detail.matches(':modal')&&!event.target.closest?.('#appToolsSlot'))closeDetail();
+  },{signal:listening.signal});
   $('closeInvoiceDetail').addEventListener('click',closeDetail);
   $('invoiceRows').addEventListener('click',event=>{const button=event.target.closest('[data-invoice]');if(button)openDetail(button.dataset.invoice,button);});
   $('invoiceTabs').addEventListener('click',event=>{const button=event.target.closest('[data-status]');if(button){status=button.dataset.status;if(['paid','awaiting'].includes(status))age=null;render();}});
@@ -307,7 +322,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if(refusalMessage){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=refusalMessage;}
   });
   render();const ready=auto.refresh();
-  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;liveRefresh.dispose();auto.dispose();}};
+  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;listening.abort();liveRefresh.dispose();auto.dispose();}};
 }
 if(typeof document!=='undefined'&&document.getElementById('invoiceRows')){
   const boot=resolveDealroomBoot(window.location);
