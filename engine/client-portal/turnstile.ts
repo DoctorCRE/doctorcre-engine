@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { failureKind } from "../failure.ts";
 
 export const turnstileAction = "portal_magic_link";
 
@@ -24,6 +25,7 @@ export async function verifyTurnstile(
 			"https://challenges.cloudflare.com/turnstile/v0/siteverify",
 			{
 				method: "POST",
+				signal: AbortSignal.timeout(5_000),
 				body: new URLSearchParams({
 					secret: input.secret,
 					response: input.token,
@@ -39,7 +41,8 @@ export async function verifyTurnstile(
 			result.data.hostname === input.hostname &&
 			result.data.cdata === input.nonce
 		);
-	} catch {
+	} catch (error) {
+		console.warn("Turnstile verification failed:", failureKind(error));
 		return false;
 	}
 }

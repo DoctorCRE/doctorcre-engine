@@ -2,11 +2,38 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import { type ChannelState, publishNotices } from "./core.ts";
+import { liveMacPresent, revokeLiveMac } from "./mac.ts";
+import { revokeLiveSession } from "./session.ts";
 import { channelTest } from "./test-channel.ts";
+import { requestTimers } from "./timers.ts";
 
 const userId = "00000000-0000-4000-8000-000000000001";
 const workId = "00000000-0000-4000-8000-000000000002";
 const minute = 60_000;
+
+test("live timer, session and Mac requests carry five-second deadlines", async (t) => {
+	const reason = new DOMException("fixture deadline", "TimeoutError");
+	const signal = AbortSignal.abort(reason);
+	const timeout = t.mock.method(AbortSignal, "timeout", () => signal);
+	const fetch = t.mock.fn(async (request: Request) => {
+		assert.equal(
+			request.signal.reason,
+			reason,
+			`${request.method} ${request.url}`,
+		);
+		return new Response(null, { status: 204 });
+	});
+	const binding = { getByName: () => ({ fetch }) };
+	await requestTimers(binding, [{ kind: "sweep", dueAt: 0 }]);
+	await revokeLiveSession(binding, { id: workId, expiresAt: new Date(0) });
+	await revokeLiveMac(binding, workId);
+	assert.equal(await liveMacPresent(binding, workId), true);
+	assert.equal(fetch.mock.callCount(), 4);
+	assert.deepEqual(
+		timeout.mock.calls.map(({ arguments: args }) => args),
+		[[5_000], [5_000], [5_000], [5_000]],
+	);
+});
 
 test("day fires exactly once at Central midnight across daylight saving time", async (t) => {
 	const midnight = Date.parse("2026-03-08T06:00:00Z");
