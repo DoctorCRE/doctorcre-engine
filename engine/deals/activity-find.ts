@@ -35,7 +35,8 @@ export function decodeActivityFindCursor(value: string) {
 		);
 		const parsed = cursorShape.safeParse(json);
 		return parsed.success ? parsed.data : null;
-	} catch {
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
 		return null;
 	}
 }

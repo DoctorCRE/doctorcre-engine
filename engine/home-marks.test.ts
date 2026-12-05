@@ -507,3 +507,22 @@ test("cover refuses marks even if the step now belongs to the signed-in partner"
 	assert.deepEqual(rows, []);
 	assert.equal((await save(alex, path, args))[0], 200);
 });
+
+test("both Home save routes refuse unknown query fields before saving", async () => {
+	const { item_id, base_version } = await fixture("next_action");
+	const key = randomUUID();
+	const [mark] = await save(alex, `${path}?item=other`, {
+		idempotency_key: key,
+		item_id,
+		base_version,
+		action: "snooze",
+		until,
+	});
+	assert.equal(mark, 400);
+	const [ask] = await save(
+		alex,
+		`home/partner-asks/${randomUUID()}/read?item=other`,
+		{ idempotency_key: key },
+	);
+	assert.equal(ask, 400);
+});

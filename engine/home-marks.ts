@@ -3,7 +3,7 @@ import { sql, type Transaction } from "kysely";
 import pg from "pg";
 import type { HomeMarkReceipt } from "../shared/home.ts";
 import { recordActivity } from "./activity/next-record.ts";
-import { Refusal, refuse } from "./answer.ts";
+import { checkFields, Refusal, refuse } from "./answer.ts";
 import { isCalendarDate } from "./calendar-date.ts";
 import type { JsonObject } from "./database.d.ts";
 import { lockHomeReview } from "./home-inbox-review.ts";
@@ -473,13 +473,19 @@ async function saveAskAction(tx: Transaction<DB>, request: AskRequest) {
 
 export const homeMarks = new Hono<NextSaveEnv>()
 	.post("/home/marks", async (c) => {
-		if (c.req.query("cover") !== undefined)
+		const params = new URL(c.req.url).searchParams;
+		if (params.has("cover"))
 			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		const invalid = checkFields(params, []);
+		if (invalid) return refuse(c, invalid);
 		return answerNextSave(c, "save-home-mark", parse, saveMark);
 	})
 	.post("/home/partner-asks/:notice_id/:action", async (c) => {
-		if (c.req.query("cover") !== undefined)
+		const params = new URL(c.req.url).searchParams;
+		if (params.has("cover"))
 			return refuse(c, new Refusal(403, "AUTHORIZATION_REFUSED"));
+		const invalid = checkFields(params, []);
+		if (invalid) return refuse(c, invalid);
 		const { notice_id, action } = c.req.param();
 		if (
 			!isUuid(notice_id) ||
