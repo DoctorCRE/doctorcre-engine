@@ -119,15 +119,22 @@ function snapshotAttachment(request: Request, label: string, content: string) {
 	});
 }
 
+type PortalObjectMetadata = {
+	label: string;
+	mime: string | null;
+	photo?: true;
+};
+
+export type PortalObject = PortalObjectMetadata & {
+	bucket: Pick<R2Bucket, "get" | "head">;
+	key: string;
+};
+
 export async function streamPortalObject(
 	request: Request,
-	bucket: Pick<R2Bucket, "get" | "head">,
+	bucket: PortalObject["bucket"],
 	key: string,
-	file: {
-		label: string;
-		mime: string | null;
-		photo?: true;
-	},
+	file: PortalObjectMetadata,
 ) {
 	const headers = downloadHeaders();
 	const rangeHeader = request.headers.get("range");
@@ -177,7 +184,7 @@ export async function portalFile({
 	env,
 	request,
 	url,
-}: PortalRouteContext) {
+}: PortalRouteContext): Promise<Response | PortalObject> {
 	if (!id) return portalNotFound();
 	if (url.searchParams.get("photo") === "1") {
 		const photo = await db
@@ -188,12 +195,13 @@ export async function portalFile({
 		return photo?.photo_object_key &&
 			!photo.photo_object_key.startsWith("portal-quarantine/") &&
 			env.DEAL_DOCUMENTS
-			? streamPortalObject(
-					request,
-					env.DEAL_DOCUMENTS,
-					photo.photo_object_key,
-					{ label: "Property photo", mime: null, photo: true },
-				)
+			? {
+					bucket: env.DEAL_DOCUMENTS,
+					key: photo.photo_object_key,
+					label: "Property photo",
+					mime: null,
+					photo: true,
+				}
 			: portalNotFound();
 	}
 	const file = await db
@@ -214,10 +222,7 @@ export async function portalFile({
 				? env.POST_MEDIA
 				: undefined;
 	return bucket
-		? streamPortalObject(request, bucket, file.r2_key, {
-				label: file.label,
-				mime: file.content_type,
-			})
+		? { bucket, key: file.r2_key, label: file.label, mime: file.content_type }
 		: portalNotFound();
 }
 
