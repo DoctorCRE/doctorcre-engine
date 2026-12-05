@@ -195,8 +195,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const rowButton=key=>[...$('invoiceRows').querySelectorAll('[data-invoice]')].find(node=>node.dataset.invoice===key);
   function openDetail(key,element) {
     const switching=$('invoiceDetail').open;
+    if(!switching || selected!==key){$('invoicePaidDate').value=today();$('invoiceOriginal').open=false;$('invoicePaymentNotice').hidden=true;}
     selected=key;opener=element || document.activeElement;
-    $('invoicePaidDate').value=today();$('invoiceOriginal').open=false;$('invoicePaymentNotice').hidden=true;
     render();
     if(!switching)showDetail();
     rowButton(key)?.scrollIntoView?.({block:'nearest'});

@@ -161,6 +161,33 @@ test("B9 Invoices keeps a long payment inside the drawer and the column names in
   }
 });
 
+test("B9 Invoices keeps an edited Paid on date when the open invoice's row is clicked again", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubInvoices(browser, populatedInvoices);
+  const sent: JsonValue[] = [];
+  await browser.route(/\/mcp$/, async (route) => {
+    const call = JSON.parse(route.request.postData ?? "{}");
+    if (call.params?.name !== "record-commission-receipt") return route.fallback();
+    sent.push(call.params.arguments?.received_on ?? null);
+    await route.fulfill({ json: { jsonrpc: "2.0", id: call.id, error: { code: -32000, message: "stubbed" } } });
+  });
+  await openInvoices(app, browser);
+  const row = browser.locator("#invoiceRows .invoice-row.unpaid").first();
+  await row.click();
+  await expect(browser.locator("#invoicePayment")).toBeVisible();
+  const earlier = await browser.evaluate(() => document.querySelector<HTMLInputElement>("#invoicePaidDate")?.min ?? "");
+  expect(earlier).not.toBe("");
+  await browser.locator("#invoicePaidDate").fill(earlier);
+  await row.click();
+  await expect(browser.locator("#invoicePaidDate")).toHaveValue(earlier);
+  await browser.locator("#markInvoicePaid").click();
+  await expect.poll(() => sent).toEqual([earlier]);
+});
+
 test("B9 Invoices reads as two-line cards and keeps every control a touch target on a phone", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
@@ -483,9 +510,11 @@ function invoiceContrast(browser: Browser) {
       ...all("#invoicePaidDate").map(
         (field) => ["paid date edge", edge(field, getComputedStyle(field).borderTopColor)] as const,
       ),
-      ...all('.invoice-tabs button[aria-pressed="true"]').map(
-        (tab) => ["chosen tab", edge(tab, getComputedStyle(tab).borderTopColor)] as const,
-      ),
+      ...all('.invoice-tabs button[aria-pressed="true"]').map((tab) => {
+        const style = getComputedStyle(tab);
+        const paints = Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none";
+        return ["chosen tab", paints ? edge(tab, style.borderTopColor) : 0] as const;
+      }),
       ...all('.invoice-chip:not([aria-pressed="true"])').map(
         (chip) => ["age chip edge", edge(chip, getComputedStyle(chip).borderTopColor)] as const,
       ),

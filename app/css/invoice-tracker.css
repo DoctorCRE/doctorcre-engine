@@ -30,10 +30,10 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-controls select { width: auto; }
 .invoice-controls button { background: transparent; color: var(--fg-muted); white-space: nowrap; }
 .invoice-tabs { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
-.invoice-tabs button { font-size: var(--font-size-1); padding: var(--space-1) var(--space-3); border-color: transparent; background: transparent; color: var(--fg-muted); white-space: nowrap; }
+.invoice-tabs button { font-size: var(--font-size-1); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid transparent; background: transparent; color: var(--fg-muted); white-space: nowrap; }
 .invoice-tabs button:hover { background: var(--surface-2); color: var(--fg); }
 /* The chosen tab carries an edge, not only a tint. */
-.invoice-tabs button[aria-pressed="true"] { border-color: var(--invoice-edge); background: var(--surface-3); color: var(--fg); }
+.invoice-tabs button[aria-pressed="true"] { border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-3); color: var(--fg); }
 .invoice-updated, .invoice-updated > div { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .invoice-updated button { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: var(--font-size-2); }
 .invoice-updated button:hover { background: var(--surface-2); color: var(--fg); }
