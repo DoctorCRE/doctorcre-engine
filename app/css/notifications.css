@@ -200,8 +200,8 @@ a.row-lead { font-weight: var(--font-weight-strong); }
     overflow-y: auto;
     overscroll-behavior: contain;
     scrollbar-width: none;
-    /* A row reached from the keyboard keeps its ring clear of the list's lower edge. */
-    scroll-padding-block-end: var(--space-2);
+    /* A control reached from the keyboard keeps its ring clear of the pinned day heading, its hairline and the lower edge. */
+    scroll-padding-block: calc(var(--space-2) + var(--space-1) + var(--font-size-1) * var(--line-height-body) + 2 * var(--hairline-width) + var(--space-2)) var(--space-2);
   }
   .has-app-layout .updates-shell .update-list::-webkit-scrollbar { display: none; }
   .has-app-layout .updates-shell .update-list > * { flex: none; }
@@ -218,10 +218,10 @@ a.row-lead { font-weight: var(--font-weight-strong); }
     z-index: 2;
     display: none;
     flex: none;
-    height: 0;
-    margin-block-start: auto;
-    /* A painted line, not a border: the fold takes no room, so showing it never changes how far the list scrolls. */
-    box-shadow: 0 calc(-1 * var(--hairline-width)) 0 var(--fg-quiet);
+    block-size: var(--hairline-width);
+    /* The negative end margin cancels the line's own height, so showing it never changes how far the list scrolls. */
+    margin-block: auto calc(-1 * var(--hairline-width));
+    background: var(--fg-quiet);
   }
   @container scroll-state(scrollable: bottom) {
     .has-app-layout .updates-shell .update-list::after { display: block; }

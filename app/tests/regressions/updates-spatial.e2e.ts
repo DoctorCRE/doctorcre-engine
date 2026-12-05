@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { inflateSync } from "node:zlib";
 import type { Browser } from "@e2e-dev/web";
 import { expect } from "e2e";
 import {
@@ -14,7 +17,11 @@ import { isPhone, settled, spatialTest, stubJson } from "./spatial.ts";
 // never scrolls, however full the feed and whatever is open. The feed and Who did what sit in one flush surface, each
 // under one toolbar, and each list scrolls itself. Below 1024px the page scrolls and every control is a touch target.
 const test = spatialTest();
-type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
+type App = {
+  open(path: string): Promise<void>;
+  screenshot(label: string): Promise<string>;
+  baseUrl?: string | undefined;
+};
 type State = keyof typeof updatesStates;
 
 const updatesPath = "/updates?mode=live";
@@ -150,6 +157,155 @@ test("Updates keeps the filings day and an outage inside a computer screen", {
   expectFits(outage, `outage ${JSON.stringify(outage)}`);
   await expect(browser.locator("#retryRead")).toHaveText("Retry");
 });
+
+const computerLists = ["#feedList", "#activityList"] as const;
+
+test("Updates keeps each control reached backwards from the keyboard clear of the pinned day heading", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubUpdates(app, browser, "full");
+  await browser.setViewport({ width: 1280, height: 720 });
+  await openUpdates(app, browser);
+  for (const list of computerLists) {
+    // A reader at the end of a full list walks back up it with Shift+Tab.
+    const stops = await browser.evaluate((selector) => {
+      const own = document.querySelector<HTMLElement>(selector);
+      const controls = [
+        ...(own?.querySelectorAll<HTMLElement>("a[href], button, input, select, textarea, summary") ?? []),
+      ].filter((node) => node.checkVisibility());
+      if (own) own.scrollTop = own.scrollHeight;
+      controls.at(-1)?.focus();
+      return controls.length;
+    }, list);
+    expect(stops, `${list} controls`).toBeGreaterThan(10);
+    const covered: string[] = [];
+    for (let press = 1; press < stops; press++) {
+      await browser.keyboard.press("Shift+Tab");
+      const stop = await browser.evaluate(async (selector) => {
+        const own = document.querySelector<HTMLElement>(selector);
+        const node = document.activeElement;
+        if (!own || !(node instanceof HTMLElement) || !own.contains(node)) return `left the list for ${node?.tagName}`;
+        for (let still = 0, last = own.scrollTop, frames = 0; still < 3 && frames < 120; frames++) {
+          await new Promise(requestAnimationFrame);
+          still = own.scrollTop === last ? still + 1 : 0;
+          last = own.scrollTop;
+        }
+        const style = getComputedStyle(node);
+        const reach = Math.max(0, Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth));
+        const box = node.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        // A pinned heading paints over the rows, its hairline included.
+        const under = [...own.querySelectorAll(".day-head")]
+          .map((head) => head.getBoundingClientRect())
+          .find((head) => head.top < box.bottom + reach && head.bottom + 1 > box.top - reach);
+        if (hit && node.contains(hit) && !under) return null;
+        const name = (node.textContent?.trim() || node.getAttribute("aria-label") || node.tagName).slice(0, 30);
+        return `"${name}" ring top ${(box.top - reach).toFixed(1)}, heading bottom ${under ? (under.bottom + 1).toFixed(1) : "none"}, centre hits ${hit?.className}`;
+      }, list);
+      if (stop) covered.push(stop);
+    }
+    expect(covered, `${list} controls under the pinned day heading`).toEqual([]);
+  }
+});
+
+test("Updates draws a visible fold under a full list on a computer until the list is read to its end", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubUpdates(app, browser, "full");
+  await browser.setViewport({ width: 1280, height: 720 });
+  await openUpdates(app, browser);
+  for (const list of computerLists) {
+    const start = await foldPixels(app, browser, list, "start");
+    const end = await foldPixels(app, browser, list, "end");
+    expect(start.share, `${list} fold with rows below ${JSON.stringify(start)}`).toBeGreaterThan(0.9);
+    expect(end.share, `${list} fold at the end ${JSON.stringify(end)}`).toBeLessThan(0.1);
+  }
+  // The fold takes no room: the page and the shell still never scroll.
+  expectFits(await updatesFit(browser), "after the fold checks");
+});
+
+/** The share of the list's last painted pixel row, from a real screenshot, that is the fold's colour. */
+async function foldPixels(app: App, browser: Browser, list: string, at: "start" | "end") {
+  const edge = await browser.evaluate(
+    async ([selector, at]) => {
+      const own = document.querySelector<HTMLElement>(selector);
+      if (!own) return null;
+      own.scrollTop = at === "start" ? 0 : own.scrollHeight;
+      for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
+      const swatch = own.appendChild(document.createElement("i"));
+      swatch.style.color = "var(--fg-quiet)";
+      const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+      if (!probe) return null;
+      probe.fillStyle = getComputedStyle(swatch).color;
+      swatch.remove();
+      probe.fillRect(0, 0, 1, 1);
+      const box = own.getBoundingClientRect();
+      return {
+        colour: [...probe.getImageData(0, 0, 1, 1).data.slice(0, 3)],
+        y: Math.floor(box.bottom * devicePixelRatio) - 1,
+        from: Math.ceil((box.left + 8) * devicePixelRatio),
+        to: Math.floor((box.right - 8) * devicePixelRatio),
+      };
+    },
+    [list, at] as const,
+  );
+  if (!edge) throw Error(`${list} is missing`);
+  const shot = screenshotFile(await app.screenshot(`${list.slice(1)}-fold-${at}`));
+  let matching = 0;
+  for (let x = edge.from; x < edge.to; x++)
+    if (shot.pixel(x, edge.y).every((value, channel) => Math.abs(value - (edge.colour[channel] ?? 0)) <= 6)) matching++;
+  return { ...edge, share: matching / (edge.to - edge.from), sample: shot.pixel(edge.from, edge.y) };
+}
+
+/** Finds a screenshot the runner saved under the run's output and reads its 8-bit, non-interlaced RGB or RGBA pixels. */
+function screenshotFile(relative: string) {
+  const output = process.env.QA_OUTPUT ?? ".e2e/regressions";
+  const file = readdirSync(output, { recursive: true, encoding: "utf8" })
+    .filter((name) => name.endsWith(relative))
+    .map((name) => join(output, name))
+    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs)[0];
+  if (!file) throw Error(`No screenshot ${relative} under ${output}`);
+  const bytes = readFileSync(file);
+  let width = 0;
+  let channels = 0;
+  const chunks: Buffer[] = [];
+  for (let at = 8; at < bytes.length; ) {
+    const size = bytes.readUInt32BE(at);
+    const type = bytes.toString("ascii", at + 4, at + 8);
+    const body = bytes.subarray(at + 8, at + 8 + size);
+    if (type === "IHDR") {
+      width = body.readUInt32BE(0);
+      channels = body[9] === 6 ? 4 : body[9] === 2 ? 3 : 0;
+      if (body[8] !== 8 || body[12] !== 0 || !channels) throw Error(`Unread PNG layout in ${file}`);
+    }
+    if (type === "IDAT") chunks.push(body);
+    at += size + 12;
+  }
+  const raw = inflateSync(Buffer.concat(chunks));
+  const stride = width * channels;
+  const rows = raw.length / (stride + 1);
+  const out = new Uint8Array(rows * stride);
+  for (let y = 0; y < rows; y++) {
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const left = x >= channels ? (out[y * stride + x - channels] ?? 0) : 0;
+      const up = y ? (out[(y - 1) * stride + x] ?? 0) : 0;
+      const corner = x >= channels && y ? (out[(y - 1) * stride + x - channels] ?? 0) : 0;
+      const guess = left + up - corner;
+      const [dl, du, dc] = [Math.abs(guess - left), Math.abs(guess - up), Math.abs(guess - corner)];
+      const paeth = dl <= du && dl <= dc ? left : du <= dc ? up : corner;
+      const predictor = [0, left, up, (left + up) >> 1, paeth][filter ?? 0] ?? 0;
+      out[y * stride + x] = ((raw[y * (stride + 1) + 1 + x] ?? 0) + predictor) & 255;
+    }
+  }
+  return { pixel: (x: number, y: number) => [0, 1, 2].map((channel) => out[y * stride + x * channels + channel] ?? 0) };
+}
 
 for (const [theme, assist] of [
   ["dark", "off"],
@@ -342,11 +498,12 @@ function updatesFit(browser: Browser) {
         const fold = getComputedStyle(list, "::after");
         if (fold.display === "none" || fold.content === "none") return "none";
         if (fold.backgroundImage !== "none") return `gradient ${fold.backgroundImage}`;
-        // The fold is a hard painted line: one shadow, no blur or spread, as thick as it is offset.
-        const shape = fold.boxShadow.replace(/^[a-z]+\([^)]*\)\s*/, "");
-        const [x = "", y = "", blur = "", spread = ""] = shape.split(/\s+/);
-        const solid = x === "0px" && blur === "0px" && spread === "0px" && !shape.includes(",");
-        return solid ? `solid ${Math.abs(Number.parseFloat(y))}` : `shadow ${fold.boxShadow}`;
+        // The fold is a solid painted line, as thick as the negative margin that keeps it from taking room.
+        const thick = Number.parseFloat(fold.blockSize);
+        const solid = fold.boxShadow === "none" && fold.backgroundColor !== "rgba(0, 0, 0, 0)" && thick > 0;
+        return solid && Number.parseFloat(fold.marginBlockEnd) === -thick
+          ? `solid ${thick}`
+          : `line ${fold.blockSize} ${fold.marginBlockEnd} ${fold.boxShadow}`;
       }),
       gradients: [...(shell?.querySelectorAll("*") ?? [])]
         .filter((node) => /gradient/.test(getComputedStyle(node).backgroundImage))
@@ -496,9 +653,9 @@ function updatesContrast(browser: Browser) {
       const fold = getComputedStyle(list, "::after");
       if (fold.display === "none" || fold.content === "none") continue;
       measured.push("fold cue");
-      const value = ratio(channels(fold.boxShadow.match(/^[a-z]+\([^)]*\)/)?.[0] ?? "transparent"), backdrop(list));
+      const value = ratio(channels(fold.backgroundColor), backdrop(list));
       if (value < 3 || fold.backgroundImage !== "none")
-        edges.push(`fold cue ${value.toFixed(2)} ${fold.boxShadow} ${fold.backgroundImage}`);
+        edges.push(`fold cue ${value.toFixed(2)} ${fold.backgroundColor} ${fold.backgroundImage}`);
     }
     return { text: [...new Set(text)], edges, placeholders, focus: [], measured };
   });
