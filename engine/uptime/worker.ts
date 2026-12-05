@@ -1,9 +1,10 @@
+import { failureKind } from "../failure.ts";
 import { runMinute, type StateStore, status } from "./monitor.ts";
 import type { ProbeConfig } from "./probes.ts";
 
 type Env = ProbeConfig & {
 	UPTIME_LEDGER: {
-		getByName(name: string): { fetch(request: Request): Promise<Response> };
+		getByName(name: string): { fetch: (request: Request) => Promise<Response> };
 	};
 };
 
@@ -25,7 +26,7 @@ export class UptimeLedger {
 		this.now = now;
 	}
 
-	async fetch(request: Request): Promise<Response> {
+	fetch = async (request: Request): Promise<Response> => {
 		if (
 			request.method === "POST" &&
 			new URL(request.url).pathname === "/tick"
@@ -36,7 +37,11 @@ export class UptimeLedger {
 			const task = this.tail.then(() =>
 				runMinute(this.storage, this.config, this.fetcher, time, this.now),
 			);
-			this.tail = task.catch(() => {});
+			this.tail = task.catch((error) => {
+				console.error("Uptime ledger tick failed", {
+					kind: failureKind(error),
+				});
+			});
 			await task;
 			return new Response(null, { status: 204 });
 		}
@@ -50,7 +55,7 @@ export class UptimeLedger {
 			status: body.ok ? 200 : 503,
 			headers: { "Cache-Control": "no-store" },
 		});
-	}
+	};
 }
 
 export default {
@@ -62,6 +67,7 @@ export default {
 			new Request("https://ledger/tick", {
 				method: "POST",
 				body: String(controller.scheduledTime),
+				signal: AbortSignal.timeout(30_000),
 			}),
 		);
 		if (!reply.ok) throw new Error("Uptime ledger refused the scheduled tick");
@@ -73,7 +79,9 @@ export default {
 		)
 			return new Response(null, { status: 404 });
 		return env.UPTIME_LEDGER.getByName("production").fetch(
-			new Request("https://ledger/healthz"),
+			new Request("https://ledger/healthz", {
+				signal: AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]),
+			}),
 		);
 	},
 } satisfies ExportedHandler<Env>;
