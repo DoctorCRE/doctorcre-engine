@@ -30,6 +30,7 @@ export async function revokeLiveMac(
 	const response = await binding.getByName("partners").fetch(
 		new Request(macDoor, {
 			method: "DELETE",
+			signal: AbortSignal.timeout(5_000),
 			headers: { [macHeaders.link]: linkId },
 		}),
 	);
@@ -41,6 +42,7 @@ async function readLiveMac(binding: LiveChannelBinding, linkId: string) {
 	const response = await binding.getByName("partners").fetch(
 		new Request(macDoor, {
 			method: "HEAD",
+			signal: AbortSignal.timeout(5_000),
 			headers: { [macHeaders.link]: linkId },
 		}),
 	);

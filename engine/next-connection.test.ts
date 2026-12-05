@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import pg from "pg";
-import { nextTransaction } from "./next-connection.ts";
+import { nextPartnerRead, nextTransaction } from "./next-connection.ts";
 import { copyTest } from "./test-copy.ts";
 import worker from "./test-worker.ts";
 
@@ -68,6 +68,44 @@ test("new-section reads are typed, read-only UTC snapshots without old-table fal
 		),
 		{ code: "25001" },
 	);
+});
+
+test("partner reads disable JIT for the transaction in six driver calls", async (t) => {
+	const connectionString = login(reader);
+	const client = new pg.Client({ connectionString });
+	await client.connect();
+	t.after(() => client.end());
+	await client.query("set jit = on");
+	assert.deepEqual((await client.query("show jit")).rows, [{ jit: "on" }]);
+
+	// Retain the same backend and inspect it before the test pool can reset it.
+	t.mock.property(process, "env", {
+		...process.env,
+		TEST_CONNECTION_POOL: "0",
+	});
+	t.mock.method(pg.Pool.prototype, "connect", async () =>
+		Object.assign(client, { release() {} }),
+	);
+	const query = t.mock.method(client, "query");
+	const rollback = new Error("rollback");
+
+	for (const rollsBack of [false, true]) {
+		query.mock.resetCalls();
+		const read = nextPartnerRead(
+			connectionString,
+			`user-${person}`,
+			async (tx) => {
+				assert.deepEqual((await sql`show jit`.execute(tx)).rows, [
+					{ jit: "off" },
+				]);
+				if (rollsBack) throw rollback;
+			},
+		);
+		if (rollsBack) await assert.rejects(read, (error) => error === rollback);
+		else await read;
+		assert.equal(query.mock.callCount(), 6);
+		assert.deepEqual((await client.query("show jit")).rows, [{ jit: "on" }]);
+	}
 });
 
 test("new-section saves commit and roll back as one transaction", async () => {

@@ -326,19 +326,29 @@ function pngPixels(
 		0,
 	);
 	if (size > 32 * 1024 * 1024) return false;
+	let buffer: Buffer;
 	try {
-		const buffer = inflateSync(data, { maxOutputLength: size });
-		if (buffer.length !== size) return false;
-		let offset = 0;
-		for (const { rows, stride } of scanlines) {
-			for (let row = 0; row < rows; row++, offset += stride) {
-				if (buffer.readUInt8(offset) > 4) return false;
-			}
-		}
-		return true;
-	} catch {
-		return false;
+		buffer = inflateSync(data, { maxOutputLength: size });
+	} catch (error) {
+		if (
+			error instanceof Error &&
+			"code" in error &&
+			(error.code === "Z_DATA_ERROR" ||
+				error.code === "Z_BUF_ERROR" ||
+				error.code === "Z_NEED_DICT" ||
+				error.code === "ERR_BUFFER_TOO_LARGE")
+		)
+			return false;
+		throw error;
 	}
+	if (buffer.length !== size) return false;
+	let offset = 0;
+	for (const { rows, stride } of scanlines) {
+		for (let row = 0; row < rows; row++, offset += stride) {
+			if (buffer.readUInt8(offset) > 4) return false;
+		}
+	}
+	return true;
 }
 
 function png(bytes: Buffer) {

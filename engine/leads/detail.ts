@@ -52,7 +52,8 @@ function correspondenceCursor(text: string) {
 	let cursor: unknown;
 	try {
 		cursor = JSON.parse(text);
-	} catch {
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
 		return undefined;
 	}
 	if (

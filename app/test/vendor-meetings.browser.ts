@@ -66,6 +66,20 @@ test("Unavailable calendar keeps Research rows and retries in place", async (t) 
   assert.equal(meetingReads, 2);
 });
 
+test("a person opened from People worth meeting on a turned phone keeps its card beside the overview", async (t) => {
+  const { page, section } = await setup(t, 844);
+  await page.setViewportSize({ width: 844, height: 390 });
+  await section.getByRole("link", { name: "Ada Synthetic" }).click();
+  await page.getByRole("complementary").getByRole("heading", { name: "Demo Partner 01", exact: true }).waitFor();
+  assert.deepEqual(
+    await page.evaluate(() => ({
+      modal: document.getElementById("recordPanel")?.getAttribute("aria-modal") ?? null,
+      inert: Boolean(document.querySelector(".vendor-meetings-host")?.closest("[inert]")),
+    })),
+    { modal: null, inert: false },
+  );
+});
+
 async function setup(t: import("node:test").TestContext, width = 1440, path = "/vendors") {
   const recording = JSON.parse(
     await readFile(new URL("./fixtures/vendor-meetings/recordings.json", import.meta.url), "utf8"),

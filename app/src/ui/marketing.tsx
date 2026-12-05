@@ -374,18 +374,21 @@ function PartnerSwitcher({
       })),
   ];
   return (
-    <fieldset className="marketing-filters marketing-partners" aria-label="Partner view">
-      {options.map(({ id, value, label, pressed }) => (
-        <button
-          key={id}
-          type="button"
-          className="marketing-filter"
-          aria-pressed={pressed}
-          onClick={() => choose(value)}
-        >
-          {label}
-        </button>
-      ))}
+    <fieldset className="marketing-partners" aria-label="Partner view">
+      {/* A fieldset scrolls an inner box its own scroll-state cannot see, so the strip that slides is a plain box. */}
+      <div className="marketing-filters">
+        {options.map(({ id, value, label, pressed }) => (
+          <button
+            key={id}
+            type="button"
+            className="marketing-filter"
+            aria-pressed={pressed}
+            onClick={() => choose(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </fieldset>
   );
 }
@@ -514,9 +517,14 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   return (
     <>
       {tabsHost ? createPortal(tabList, tabsHost) : tabList}
-      {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
-      <div id="marketing-panel" role="tabpanel" aria-labelledby={`marketing-tab-${tab}`} className="marketing-panel">
-        <div className="marketing-toolbar">
+      <div
+        id="marketing-panel"
+        role="tabpanel"
+        aria-labelledby={`marketing-tab-${tab}`}
+        className="marketing-panel"
+        data-tab={tab}
+      >
+        <div className="marketing-bar">
           <PartnerSwitcher
             partners={partners ?? []}
             view={view}
@@ -524,6 +532,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           />
           {weekControl}
         </div>
+        {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
         {tab === "queue" && view.kind === "mine" && selectedQueue.state === "ready" && partners && (
           <StatusStrip
             queue={selectedQueue.data}

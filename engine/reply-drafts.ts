@@ -1401,7 +1401,7 @@ async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
 	const writer = c.env.DATABASE_WRITER;
 	if (!writer) return refuse(c, new Refusal(503, "database_unavailable"));
 	try {
-		return await nextTransaction(
+		const { expected, current } = await nextTransaction(
 			writer.connectionString,
 			"save",
 			async (tx) => {
@@ -1425,20 +1425,20 @@ async function fetchReleaseAttachment(c: Context<AttachmentEnv>) {
 				);
 				if (!current || !sameAttachments([expected], [current.entry]))
 					return fail(new Refusal(422, "reply_attachment_unavailable"));
-				const body = await replyAttachmentBytes(c.env, current);
-				if (!body)
-					return fail(new Refusal(422, "reply_attachment_unavailable"));
-				return new Response(body, {
-					headers: {
-						"Content-Type": expected.content_type,
-						"Content-Length": String(expected.bytes),
-						"Content-Disposition": documentDisposition(expected.name),
-						"X-Content-Type-Options": "nosniff",
-						"Cache-Control": "private, no-store",
-					},
-				});
+				return { expected, current };
 			},
 		);
+		const body = await replyAttachmentBytes(c.env, current);
+		if (!body) return fail(new Refusal(422, "reply_attachment_unavailable"));
+		return new Response(body, {
+			headers: {
+				"Content-Type": expected.content_type,
+				"Content-Length": String(expected.bytes),
+				"Content-Disposition": documentDisposition(expected.name),
+				"X-Content-Type-Options": "nosniff",
+				"Cache-Control": "private, no-store",
+			},
+		});
 	} catch (error) {
 		return refuse(
 			c,

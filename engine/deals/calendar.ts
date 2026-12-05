@@ -222,7 +222,8 @@ type ListCursor = z.infer<typeof listCursor>;
 function decodeListCursor(value: string): unknown {
 	try {
 		return JSON.parse(Buffer.from(value, "base64url").toString());
-	} catch {
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
 		return null;
 	}
 }

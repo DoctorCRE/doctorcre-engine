@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { type RawBuilder, sql } from "kysely";
-import { Refusal, refuse } from "./answer.ts";
+import { z } from "zod";
+import { checkFields, Refusal, refuse } from "./answer.ts";
 import type { JsonObject } from "./database.d.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { NextSaveEnv } from "./next-door.ts";
@@ -10,22 +11,25 @@ import { SaveRefusal } from "./save.ts";
 const threadSubject = (subject: RawBuilder<unknown>) =>
 	sql`regexp_replace(lower(btrim(regexp_replace(${subject}, '[[:space:]]+', ' ', 'g'))), '^(?:(?:re|fw|fwd) *: *)+', '')`;
 
+const pagingNumber = z.string().regex(/^\d+$/).transform(Number);
+const queueQuery = z.strictObject({
+	days: pagingNumber.pipe(z.int().min(1).max(7)).default(3),
+	limit: pagingNumber.pipe(z.int().min(1).max(200)).default(25),
+	after: z.string().refine(isUuid).optional(),
+});
+
 export const routerQueue = new Hono<NextSaveEnv>().get(
 	"/router-queue",
 	async (c): Promise<Response> => {
-		const days = Number(c.req.query("days") ?? 3),
-			limit = Number(c.req.query("limit") ?? 25);
-		const after = c.req.query("after");
-		if (
-			!Number.isInteger(days) ||
-			days < 1 ||
-			days > 7 ||
-			!Number.isInteger(limit) ||
-			limit < 1 ||
-			limit > 200 ||
-			(after !== undefined && !isUuid(after))
-		)
+		const params = new URL(c.req.url).searchParams;
+		const invalid = checkFields(params, Object.keys(queueQuery.shape), {
+			numbers: ["days", "limit"],
+		});
+		if (invalid) return refuse(c, invalid);
+		const paging = queueQuery.safeParse(Object.fromEntries(params));
+		if (!paging.success || params.getAll("after").length > 1)
 			return refuse(c, new Refusal(400, "invalid_field_value"));
+		const { days, limit, after } = paging.data;
 		const stamp = c.get("stamp");
 		if (!("for_user" in stamp) || !stamp.for_user || !stamp.job)
 			return refuse(c, new Refusal(422, "actor_not_provisioned"));

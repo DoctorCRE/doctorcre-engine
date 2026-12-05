@@ -51,7 +51,8 @@ function harness(startMs = 1_700_000_000_000) {
 	};
 }
 
-test("tag routing isolates tabs, per-user tabs, Macs, jobs and broken sockets", () => {
+test("tag routing isolates tabs, per-user tabs, Macs, jobs and broken sockets", (t) => {
+	const log = t.mock.method(console, "warn", () => {});
 	const h = harness();
 	const tabA = h.add(live.tabTags("u-a", "s-1"));
 	h.add(live.tabTags("u-a", "s-2")).failSend = true;
@@ -71,6 +72,11 @@ test("tag routing isolates tabs, per-user tabs, Macs, jobs and broken sockets", 
 	assert.deepEqual(topics(tabB), ["deal"]);
 	assert.deepEqual(topics(macA), ["doc_work"]);
 	assert.deepEqual(topics(outbox), ["reply_delivery"]);
+	assert.equal(log.mock.callCount(), 2);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls.map((call) => call.arguments)),
+		/d-1|t-1/,
+	);
 });
 
 const firstDeal = "00000000-0000-4000-8000-000000000001";

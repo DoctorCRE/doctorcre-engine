@@ -74,3 +74,16 @@ test("link detection skips dotted abbreviations and extracts actual links", () =
 		["https://example.test/link", "www.example.org", "example.com/info"],
 	);
 });
+
+test("an invalid link escape is reported without exposing the link or aborting the scan", async (t) => {
+	const log = t.mock.method(console, "warn", () => {});
+	assert.deepEqual(
+		await scan("Example Dental https://example.test/private-segment%FF"),
+		[{ kind: "name" }],
+	);
+	assert.equal(log.mock.callCount(), 1);
+	assert.doesNotMatch(
+		JSON.stringify(log.mock.calls[0]?.arguments),
+		/private-segment/,
+	);
+});

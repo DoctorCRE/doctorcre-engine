@@ -106,8 +106,7 @@ for (const [state, board] of boards)
           list?.scrollTo(0, list.scrollHeight);
           return null;
         });
-        await settled(browser);
-        expect((await listFold(browser)).cue, `${report} at its end`).toBe("none");
+        await expect.poll(async () => (await listFold(browser)).cue, { message: `${report} at its end` }).toBe("none");
       }
       if (state === "heavy" && viewport.height <= 800) expect(archived.overflows, report).toBe(true);
       await browser.locator("#stageFilter").selectOption({ value: "" });
