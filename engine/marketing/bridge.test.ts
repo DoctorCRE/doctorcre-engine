@@ -446,3 +446,73 @@ test("the bridge uses each partner's workspace for scheduling and delivery", asy
 		);
 	}
 });
+
+test("the bridge resolves personal LinkedIn destinations by saved account ID or by handle when the ID is null", async (t) => {
+	const matched = await post("example-id-match");
+	const missing = await post("example-id-missing");
+	const duplicate = await post("example-id-duplicate");
+	const fallback = await post("example-handle-match");
+	for (const [person, accountId] of [
+		[matched.person, " account-linkedin-1 "],
+		[missing.person, "account-linkedin-missing"],
+		[duplicate.person, "account-linkedin-duplicate"],
+	])
+		await db.query(
+			"update social_account set platform_account_id = $1 where owner_party_id = $2",
+			[accountId, person],
+		);
+	const submitted: string[] = [];
+	const fetcher: typeof fetch = async (input, init) => {
+		assert.ok(input instanceof URL);
+		switch (input.pathname) {
+			case "/v2/users/me/accounts":
+				return Response.json({
+					items: [
+						{ id: "account-linkedin-1", username: "" },
+						{ id: "account-linkedin-other", username: missing.handle },
+						{ id: "account-linkedin-duplicate", username: duplicate.handle },
+						{ id: "account-linkedin-duplicate", username: "" },
+						{
+							id: "account-linkedin-fallback",
+							username: fallback.handle.toUpperCase(),
+						},
+					],
+				});
+			case "/v2/posts": {
+				assert.equal(init?.method, "POST");
+				const { accountId } = JSON.parse(String(init?.body)).post;
+				submitted.push(accountId);
+				return Response.json({ postSubmissionId: `submit-${accountId}` });
+			}
+		}
+		throw new Error(`Unexpected Blotato request ${input.pathname}`);
+	};
+	const warning = t.mock.method(console, "warn", () => {});
+	const at = Math.min(
+		matched.time,
+		missing.time,
+		duplicate.time,
+		fallback.time,
+	);
+	await runPublisher(bindings, new Date(at - 120 * 60_000), fetcher);
+	assert.deepEqual(submitted.sort(), [
+		"account-linkedin-1",
+		"account-linkedin-fallback",
+	]);
+	assert.deepEqual(
+		warning.mock.calls
+			.map(({ arguments: [, details] }) => details)
+			.sort((a, b) => a.post_id.localeCompare(b.post_id)),
+		[missing.id, duplicate.id]
+			.sort((a, b) => a.localeCompare(b))
+			.map((id) => ({ post_id: id, error: "blotato_destination_unresolved" })),
+	);
+	const { rows } = await db.query(
+		"select post_id, external_id from post_handoff where post_id = any($1::uuid[]) and action = 'submit' order by external_id",
+		[[matched.id, missing.id, duplicate.id, fallback.id]],
+	);
+	assert.deepEqual(rows, [
+		{ post_id: matched.id, external_id: "submit-account-linkedin-1" },
+		{ post_id: fallback.id, external_id: "submit-account-linkedin-fallback" },
+	]);
+});
