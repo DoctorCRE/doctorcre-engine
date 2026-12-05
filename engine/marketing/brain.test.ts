@@ -490,6 +490,7 @@ describe("brain on the partner door", () => {
 			title: string,
 			topic: string,
 			is_private = false,
+			kind = "playbook",
 		) => ({
 			item_id: id(item),
 			version,
@@ -497,6 +498,7 @@ describe("brain on the partner door", () => {
 			notes: `Notes for ${title}`,
 			topic,
 			is_private,
+			kind,
 			effective_on: item === 41 ? rows[0].today : rows[0].earlier,
 		});
 		const shared = [

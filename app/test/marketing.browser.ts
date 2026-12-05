@@ -202,7 +202,7 @@ const emptyBrief = () => ({
   day_7: { accounts: [], ideas: [], templates: [] },
   lessons: { ...brief.lessons, revisions: [] },
 });
-const knowledgeRow = (sequence: number, topic: string, title: string, is_private = false) => ({
+const knowledgeRow = (sequence: number, topic: string, title: string, is_private = false, kind = "playbook") => ({
   item_id: id(sequence),
   version: 2,
   title,
@@ -210,6 +210,7 @@ const knowledgeRow = (sequence: number, topic: string, title: string, is_private
   topic,
   effective_on: "2026-11-02",
   is_private,
+  kind,
 });
 const voiceTitle = "Example Partner A writes short sentences";
 const brainPath = "/api/engine/marketing/brain";
@@ -1642,4 +1643,21 @@ test("an active rule edit keeps typed text through a version conflict and can th
       [`${brainPath}/${item.item_id}/4/decision`, "retire"],
     ],
   );
+});
+
+test("generated lessons hide Edit and Retire in both Needs your review and Your voice", async (t) => {
+  const engine = controlRoomEngine();
+  const approvedLesson = knowledgeRow(39, "marketing_voice", "Example approved voice lesson", true, "lesson");
+  engine.brain.knowledge.push(approvedLesson);
+  const page = await openMarketing(t, viewports[0], engine, "tab=brain");
+  const pendingLessonRow = page.getByRole("region", { name: "Needs your review" }).getByRole("listitem", {
+    name: lesson.title,
+  });
+  await pendingLessonRow.getByRole("button", { name: "Approve", exact: true }).waitFor();
+  assert.deepEqual(await pendingLessonRow.getByRole("button").allInnerTexts(), ["Approve", "Decline"]);
+  const activeLessonRow = page.getByRole("region", { name: "Your voice" }).getByRole("listitem", {
+    name: approvedLesson.title,
+  });
+  await activeLessonRow.waitFor();
+  assert.equal(await activeLessonRow.getByRole("button").count(), 0);
 });

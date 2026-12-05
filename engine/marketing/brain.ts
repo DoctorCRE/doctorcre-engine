@@ -81,10 +81,10 @@ type Brain = {
 		topic: string;
 		effective_on: string;
 		is_private: boolean;
+		kind: string;
 	}[];
 	pending: (Omit<Brain["knowledge"][number], "effective_on"> & {
 		status: "draft" | "proposed";
-		kind: string;
 	})[];
 };
 
@@ -99,7 +99,7 @@ async function readBrain(db: Transaction<DB>, week: string) {
 			select topic, priority from unnest(${marketingTopics}::text[]) with ordinality as t(topic, priority)
 		), knowledge as (
 			select distinct on (r.item_id) r.item_id, r.version, r.title, r.notes, t.topic, r.effective_on,
-				i.private_to_user_id is not null as is_private, t.priority
+				i.private_to_user_id is not null as is_private, i.kind, t.priority
 			from knowledge_item i
 			join knowledge_revision r on r.item_id = i.id
 			join knowledge_revision_topic rt on (rt.item_id, rt.version) = (r.item_id, r.version)

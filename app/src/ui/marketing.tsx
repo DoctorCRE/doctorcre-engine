@@ -199,6 +199,7 @@ const brainSchema = z.object({
     brainRevision.extend({
       topic: brainRuleTopic,
       effective_on: text,
+      kind: text.optional(),
     }),
   ),
   pending: z

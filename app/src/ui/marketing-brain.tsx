@@ -206,6 +206,7 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
       <ul className="marketing-rows">
         {items.map((item) => {
           const pending = "status" in item;
+          const editable = item.kind !== "lesson";
           return (
             <li key={revisionKey(item)} aria-label={item.title}>
               <span className="marketing-row-title">{item.title}</span>
@@ -222,7 +223,8 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
               {item.notes && <span className="marketing-row-text">{item.notes}</span>}
               {isEditing(item)
                 ? form
-                : mine && (
+                : mine &&
+                  (pending || editable) && (
                     <div className="marketing-actions">
                       {pending && (
                         <button
@@ -234,14 +236,16 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
                           Approve
                         </button>
                       )}
-                      <button
-                        className="btn btn-quiet"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => openEditor({ mode: "edit", item, title: item.title, notes: item.notes ?? "" })}
-                      >
-                        Edit
-                      </button>
+                      {editable && (
+                        <button
+                          className="btn btn-quiet"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => openEditor({ mode: "edit", item, title: item.title, notes: item.notes ?? "" })}
+                        >
+                          Edit
+                        </button>
+                      )}
                       <button
                         className="btn btn-quiet"
                         type="button"
