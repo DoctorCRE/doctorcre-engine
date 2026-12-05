@@ -226,12 +226,18 @@ function redirects(response: Response, outcome: string) {
 
 function mockLinkedin(
 	t: TestContext,
-	options: { profile?: string; scopes?: string[]; failed?: boolean } = {},
+	options: {
+		profile?: string;
+		scopes?: string[];
+		failed?: boolean;
+		beforeFetch?: () => Promise<void>;
+	} = {},
 ) {
 	return t.mock.method(
 		globalThis,
 		"fetch",
 		async (...args: Parameters<typeof fetch>) => {
+			await options.beforeFetch?.();
 			const request = new Request(...args);
 			if (request.url === "https://www.linkedin.com/oauth/v2/accessToken") {
 				assert.equal(request.method, "POST");
@@ -559,7 +565,19 @@ test("a callback consumes its state, seals the matching account token and connec
 
 	assert.equal(await storedId(), null);
 	seedState(values, state, stateRecord);
-	const linkedin = mockLinkedin(t);
+	const linkedin = mockLinkedin(t, {
+		beforeFetch: async () => {
+			const result = await db.query(`
+				select pid from pg_stat_activity
+				where datname = current_database() and state = 'idle in transaction'
+			`);
+			assert.deepEqual(
+				result.rows,
+				[],
+				"provider calls run outside a database transaction",
+			);
+		},
+	});
 	try {
 		redirects(await request(callback("linkedin"), env), "connected");
 		await refuses(

@@ -45,9 +45,10 @@ export function brandFirewall({
 }
 
 export async function readBrandTerms(db: Kysely<DB>): Promise<BrandTerms> {
+	const terms = db.selectFrom("brand_term").select("term").orderBy("term");
 	return db
 		.selectNoFrom([
-			sql<string[]>`array(select term from brand_term order by term) ||
+			sql<string[]>`array(${terms}) ||
 			array(select handle from social_account join party on party.id = social_account.owner_party_id
 				where party.kind = 'company' order by handle)`.as("company_terms"),
 			sql<

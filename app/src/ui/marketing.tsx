@@ -550,6 +550,114 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
     </div>
   );
 
+  function renderTab() {
+    switch (tab) {
+      case "queue":
+        return (
+          <>
+            {view.kind === "mine" && selectedQueue.state === "ready" && partners && (
+              <StatusStrip
+                queue={selectedQueue.data}
+                partners={partners}
+                syncs={syncs}
+                today={today}
+                onApprovals={() => {
+                  setNeedsApproval(true);
+                  openQueue({ post: null });
+                }}
+                onPost={(id) => openQueue({ post: id })}
+                onSync={() => choose("linkedin")}
+                onCoverage={() => {
+                  setNeedsApproval(false);
+                  setPlatform("all");
+                  openQueue({ view: null, post: null });
+                }}
+              />
+            )}
+            {allPartners && queue.state === "ready" && (
+              <TeamSnapshot
+                queue={queue.data}
+                syncs={syncs.state === "ready" ? syncs.data : []}
+                day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
+                today={today}
+              />
+            )}
+            <Queue
+              read={selectedQueue}
+              api={api}
+              allPartners={allPartners}
+              mine={view.kind === "mine"}
+              reload={() => void reloadQueue()}
+              week={week}
+              mode={queueView.mode}
+              setMode={(mode) => setParams({ view: optional(mode, "calendar") })}
+              platform={platform}
+              setPlatform={setPlatform}
+              needsApproval={needsApproval}
+              setNeedsApproval={setNeedsApproval}
+              postId={postId}
+              setPostId={(id) => setParams({ post: id })}
+            />
+          </>
+        );
+      case "linkedin":
+        return (
+          <LinkedInDay7
+            queue={selectedQueue}
+            view={view}
+            syncs={syncs}
+            api={api}
+            reload={() => {
+              void reloadQueue();
+              void reloadSyncs();
+            }}
+          />
+        );
+      case "templates":
+        return (
+          <Templates
+            read={templates}
+            queue={selectedQueue}
+            format={templateFormat(params.get("format"))}
+            approval={templateApproval(params.get("approval"))}
+            setFilter={(key, value) => setParams({ [key]: optional(value, "all") })}
+            reload={() => {
+              void reloadTemplates();
+              void reloadQueue();
+            }}
+          />
+        );
+      case "scorecard":
+        return (
+          <Scorecard
+            brief={brief}
+            brain={brain}
+            queue={selectedQueue}
+            allPartners={allPartners}
+            reload={() => {
+              void reloadQueue();
+              void reloadWeek();
+              void reloadBrain();
+            }}
+          />
+        );
+      case "brain":
+        return <Brain brain={brain} brief={brief} mine={mine} api={api} />;
+      case "accounts":
+        return (
+          <Accounts
+            read={accounts}
+            mine={mine}
+            now={new Date().toISOString()}
+            notice={accountsNotice}
+            setNotice={setAccountsNotice}
+            api={api}
+            reload={reloadAccounts}
+          />
+        );
+    }
+  }
+
   return (
     <>
       {tabsHost ? createPortal(tabList, tabsHost) : tabList}
@@ -569,101 +677,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
           {tab !== "accounts" && weekControl}
         </div>
         {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
-        {tab === "queue" && view.kind === "mine" && selectedQueue.state === "ready" && partners && (
-          <StatusStrip
-            queue={selectedQueue.data}
-            partners={partners}
-            syncs={syncs}
-            today={today}
-            onApprovals={() => {
-              setNeedsApproval(true);
-              openQueue({ post: null });
-            }}
-            onPost={(id) => openQueue({ post: id })}
-            onSync={() => choose("linkedin")}
-            onCoverage={() => {
-              setNeedsApproval(false);
-              setPlatform("all");
-              openQueue({ view: null, post: null });
-            }}
-          />
-        )}
-        {tab === "queue" && allPartners && queue.state === "ready" && (
-          <TeamSnapshot
-            queue={queue.data}
-            syncs={syncs.state === "ready" ? syncs.data : []}
-            day7Accounts={brief.state === "ready" ? brief.data.day_7.accounts : []}
-            today={today}
-          />
-        )}
-        {tab === "queue" && (
-          <Queue
-            read={selectedQueue}
-            api={api}
-            allPartners={allPartners}
-            mine={view.kind === "mine"}
-            reload={() => void reloadQueue()}
-            week={week}
-            mode={queueView.mode}
-            setMode={(mode) => setParams({ view: optional(mode, "calendar") })}
-            platform={platform}
-            setPlatform={setPlatform}
-            needsApproval={needsApproval}
-            setNeedsApproval={setNeedsApproval}
-            postId={postId}
-            setPostId={(id) => setParams({ post: id })}
-          />
-        )}
-        {tab === "linkedin" && (
-          <LinkedInDay7
-            queue={selectedQueue}
-            view={view}
-            syncs={syncs}
-            api={api}
-            reload={() => {
-              void reloadQueue();
-              void reloadSyncs();
-            }}
-          />
-        )}
-        {tab === "templates" && (
-          <Templates
-            read={templates}
-            queue={selectedQueue}
-            format={templateFormat(params.get("format"))}
-            approval={templateApproval(params.get("approval"))}
-            setFilter={(key, value) => setParams({ [key]: optional(value, "all") })}
-            reload={() => {
-              void reloadTemplates();
-              void reloadQueue();
-            }}
-          />
-        )}
-        {tab === "scorecard" && (
-          <Scorecard
-            brief={brief}
-            brain={brain}
-            queue={selectedQueue}
-            allPartners={allPartners}
-            reload={() => {
-              void reloadQueue();
-              void reloadWeek();
-              void reloadBrain();
-            }}
-          />
-        )}
-        {tab === "brain" && <Brain brain={brain} brief={brief} mine={mine} api={api} />}
-        {tab === "accounts" && (
-          <Accounts
-            read={accounts}
-            mine={mine}
-            now={new Date().toISOString()}
-            notice={accountsNotice}
-            setNotice={setAccountsNotice}
-            api={api}
-            reload={reloadAccounts}
-          />
-        )}
+        {renderTab()}
       </div>
     </>
   );

@@ -57,7 +57,7 @@ Refusals, in order: `503 {"error":"database_unavailable"}` without `DATABASE`; `
 
 ## DP-2 Partner starts a connection
 
-`GET /api/engine/marketing/accounts/:id/connect`. The App navigates to it; it is never fetched.
+The App navigates to `GET /marketing/accounts/:id/connect`, which the Engine mounts under `/api/engine`. [Connect route](../../engine/marketing/sign-in.ts)
 
 Refusals, in order: `404 {"error":"not_found"}` when `:id` is not a UUID (before any binding is read); `503 {"error":"social_sign_in_unavailable"}` without `DATABASE_WRITER`, `SOCIAL_TOKENS` or `SOCIAL_TOKEN_KEY`; `422 {"error":"unauthenticated"}`; `404 {"error":"not_found"}` for an unknown social account; `403 {"error":"not_your_account"}` when `can_connect` would be false; `503 {"error":"social_sign_in_unavailable"}` when the provider's client ID or secret is missing.
 
@@ -193,7 +193,7 @@ Intake never reads tokens, so it runs `platformRefusals` with `long_posts: true`
 
 `runDirectPublisher(env, at?, fetcher?)` in `engine/marketing/direct-publisher.ts`, called from `scheduled()` in `engine/worker-entry.ts` after `runReviewClose`, beside the unchanged `runPublisher`. It returns at once without `DATABASE_WRITER`.
 
-It selects every post with `external_publisher is null` and status `scheduled` with `scheduled_at <= now + 60 minutes`, or status `publishing`, ordered by `scheduled_at, id`. For each, in its own transaction stamped `{ job: "publisher" }`, it decides with the pure function:
+It reads candidates in pages ordered by `scheduled_at, id`. Each candidate has `external_publisher is null` and either status `scheduled` with `scheduled_at <= now + 60 minutes` or status `publishing`. For each, in its own transaction stamped `{ job: "publisher" }`, it decides with the pure function:
 
 `nextAction({ external_publisher, status, scheduled_at, now, has_media, prepared, media_ready, signed_in })` →
 

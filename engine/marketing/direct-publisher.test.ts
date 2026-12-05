@@ -600,6 +600,26 @@ for (const outcome of [403, 503, "timeout", "network"] as const) {
 	});
 }
 
-test("the publisher has no work without a database writer", async () => {
-	await runDirectPublisher({}, at(), noPlatform);
+test("a minute processes multiple pages of posts with the same scheduled time", async (t) => {
+	const { db, env, addPost } = await fixture(t);
+	const ids: string[] = [];
+	for (let i = 0; i < 101; i++) {
+		const { id } = await addPost({ token: "missing" });
+		ids.push(id);
+	}
+	await runDirectPublisher(env, at(), noPlatform);
+	const { rows } = await db.query<{ id: string }>(
+		"select id from post where id = any($1) and status = 'failed' and reason = 'needs_sign_in' order by id",
+		[ids],
+	);
+	assert.deepEqual(
+		rows.map(({ id }) => id),
+		ids.sort(),
+	);
+});
+
+test("the publisher has no work without a database writer", async (t) => {
+	const fetcher = t.mock.fn(noPlatform);
+	await runDirectPublisher({}, at(), fetcher);
+	assert.equal(fetcher.mock.callCount(), 0);
 });

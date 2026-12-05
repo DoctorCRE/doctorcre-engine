@@ -222,8 +222,50 @@ function fail(tx: Transaction<DB>, id: string, reason: string) {
 		.execute();
 }
 
-type Candidate = Pick<Selectable<DB["post"]>, "id" | "status">;
+type Candidate = Pick<Selectable<DB["post"]>, "id" | "status" | "scheduled_at">;
 type Send = ReturnType<typeof platformCalls>["send"];
+
+async function finishClaim(
+	tx: Transaction<DB>,
+	id: string,
+	reason: string | undefined,
+	send: Send | undefined,
+) {
+	if (!(await claim(tx, id))) return;
+	if (reason) await fail(tx, id, reason);
+	else return send;
+}
+
+async function preparePost(
+	tx: Transaction<DB>,
+	platform: ReturnType<typeof platformCalls>,
+	id: string,
+	version: number,
+	files: MediaFile[],
+) {
+	const result = await platform.prepare(files);
+	if (result.kind === "refused") return "media_refused";
+	if (result.kind === "prepared") {
+		await tx
+			.insertInto("post_handoff")
+			.values({
+				post_id: id,
+				action: "prepare",
+				text_version: version,
+				external_id: JSON.stringify({ ids: result.ids }),
+			})
+			.execute();
+	}
+}
+
+async function refusalReason(
+	tx: Transaction<DB>,
+	input: Parameters<typeof platformRefusals>[0],
+) {
+	return brandFirewall({ ...input, brand: await readBrandTerms(tx) }).length
+		? "brand_firewall"
+		: platformRefusals(input)[0];
+}
 
 async function decide(
 	tx: Transaction<DB>,
@@ -330,54 +372,34 @@ async function decide(
 	) {
 		reason = action.slice("fail:".length);
 	} else if (platform && action === "prepare") {
-		const result = await platform.prepare(files);
-		if (result.kind === "prepared") {
-			await tx
-				.insertInto("post_handoff")
-				.values({
-					post_id: id,
-					action: "prepare",
-					text_version: latest.version,
-					external_id: JSON.stringify({ ids: result.ids }),
-				})
-				.execute();
-		}
-		if (result.kind === "refused") reason = "media_refused";
+		reason = await preparePost(tx, platform, id, latest.version, files);
 	} else if (token && action === "claim") {
-		const input = {
+		reason = await refusalReason(tx, {
 			platform: post.platform,
 			format: post.format,
 			text: latest.body,
 			media_count: files.length,
 			long_posts: token.long_posts,
-		};
-		reason = brandFirewall({ ...input, brand: await readBrandTerms(tx) }).length
-			? "brand_firewall"
-			: platformRefusals(input)[0];
+		});
 	} else {
 		return;
 	}
 
-	if (reason) {
-		if (await claim(tx, id)) await fail(tx, id, reason);
-	} else if (action === "claim" && (await claim(tx, id))) {
-		return platform?.send;
-	}
+	if (reason || action === "claim")
+		return finishClaim(tx, id, reason, platform?.send);
 }
 
-export async function runDirectPublisher(
-	env: PublisherBindings,
-	at?: Date,
-	fetcher: typeof fetch = fetch,
+const candidatePageSize = 100;
+
+function candidatePage(
+	connection: string,
+	horizon: string,
+	after: Candidate | undefined,
 ) {
-	const connection = env.DATABASE_WRITER?.connectionString;
-	if (!connection) return;
-	const clock = () => at ?? new Date();
-	const horizon = new Date(clock().getTime() + prepareWindow).toISOString();
-	const candidates = await nextTransaction(connection, "job", (tx) =>
-		tx
+	return nextTransaction(connection, "job", (tx) => {
+		const page = tx
 			.selectFrom("post")
-			.select(["id", "status"])
+			.select(["id", "status", "scheduled_at"])
 			.where("external_publisher", "is", null)
 			.where((eb) =>
 				eb.or([
@@ -390,8 +412,28 @@ export async function runDirectPublisher(
 			)
 			.orderBy("scheduled_at")
 			.orderBy("id")
-			.execute(),
-	);
+			.limit(candidatePageSize);
+		return (
+			after
+				? page.where(({ eb, refTuple, tuple }) =>
+						eb(
+							refTuple("scheduled_at", "id"),
+							">",
+							tuple(after.scheduled_at, after.id),
+						),
+					)
+				: page
+		).execute();
+	});
+}
+
+async function publishCandidates(
+	connection: string,
+	env: PublisherBindings,
+	candidates: Candidate[],
+	clock: () => Date,
+	fetcher: typeof fetch,
+) {
 	for (const candidate of candidates) {
 		try {
 			const send = await nextTransaction(connection, "save", async (tx) => {
@@ -425,5 +467,23 @@ export async function runDirectPublisher(
 				error: failureKind(error),
 			});
 		}
+	}
+}
+
+export async function runDirectPublisher(
+	env: PublisherBindings,
+	at?: Date,
+	fetcher: typeof fetch = fetch,
+) {
+	const connection = env.DATABASE_WRITER?.connectionString;
+	if (!connection) return;
+	const clock = () => at ?? new Date();
+	const horizon = new Date(clock().getTime() + prepareWindow).toISOString();
+	let after: Candidate | undefined;
+	for (;;) {
+		const candidates = await candidatePage(connection, horizon, after);
+		await publishCandidates(connection, env, candidates, clock, fetcher);
+		if (candidates.length < candidatePageSize) return;
+		after = candidates.at(-1);
 	}
 }

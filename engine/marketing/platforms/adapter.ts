@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { failureKind } from "../../failure.ts";
 
 type Platform = "linkedin" | "facebook" | "instagram" | "x";
 export type PostFormat = "text" | "photo" | "photo_set" | "document" | "video";
@@ -123,7 +124,12 @@ export async function platformRequest(
 		throw new PlatformFailure({ kind: "unconfirmed" });
 	});
 	if (response.ok) return response;
-	await response.body?.cancel().catch(() => undefined);
+	await response.body?.cancel().catch((error: unknown) => {
+		console.warn("Social platform response cleanup failed", {
+			platform,
+			error: failureKind(error),
+		});
+	});
 	if (response.status >= 400 && response.status < 500) {
 		throw new PlatformFailure({
 			kind: "refused",

@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
+import { failureKind } from "../failure.ts";
 import {
 	nextPartnerRead,
 	nextTransaction,
@@ -74,6 +75,11 @@ const notYourAccount = { error: "not_your_account" };
 const invalidState = { error: "invalid_state" };
 const uuid = z.guid();
 const stateFormat = /^[A-Za-z0-9_-]{43}$/;
+const callbackQuery = z.object({
+	state: z.string().regex(stateFormat),
+	error: z.string().optional(),
+	code: z.string().optional(),
+});
 const stateTtl = 600;
 const expiringWindow = 10 * 24 * 60 * 60_000;
 
@@ -98,11 +104,11 @@ function partnerBySlug(db: Transaction<DB>, slug: string) {
 		.then(({ rows }) => rows[0]);
 }
 
-function accountById(db: Transaction<DB>, id: string) {
+function accountById(db: Transaction<DB>, id: string, lock = false) {
 	return sql<SocialAccount>`
 		select a.id, a.platform, a.owner_party_id, p.kind as owner_kind, a.platform_account_id
 		from social_account a join party p on p.id = a.owner_party_id
-		where a.id = ${id}
+		where a.id = ${id} ${lock ? sql`for no key update of a` : sql``}
 	`
 		.execute(db)
 		.then(({ rows }) => rows[0]);
@@ -267,11 +273,10 @@ socialSignIn.get("/marketing/accounts/:id/connect", async (c) => {
 
 type Identified = { id: string; token: SocialToken };
 
-async function identifyAccounts(
-	db: Transaction<DB>,
+async function identifyAccount(
 	account: SocialAccount,
 	grant: Awaited<ReturnType<typeof exchangeCode>>,
-): Promise<Identified[]> {
+) {
 	const { platform } = account;
 	if (platform === "linkedin" || platform === "x") {
 		const profile = await memberProfile(platform, grant.access_token);
@@ -279,46 +284,38 @@ async function identifyAccounts(
 			account.platform_account_id !== null &&
 			account.platform_account_id !== profile.platform_account_id
 		)
-			return [];
-		return [
-			{ id: account.id, token: { provider: platform, ...grant, ...profile } },
-		];
+			return null;
+		return {
+			token: { provider: platform, ...grant, ...profile } satisfies SocialToken,
+			linked: null,
+		};
 	}
 	const page = await metaPage(
 		grant.access_token,
 		platform,
 		account.platform_account_id,
 	);
-	if (!page || !account.platform_account_id) return [];
-	const linkedPlatform = platform === "facebook" ? "instagram" : "facebook";
+	if (!page || !account.platform_account_id) return null;
 	const linkedId =
 		platform === "facebook" ? page.instagram_business_account?.id : page.id;
-	const { rows } = linkedId
-		? await sql<{ id: string; platform_account_id: string }>`
-			select id, platform_account_id from social_account
-			where owner_party_id = ${account.owner_party_id} and platform = ${linkedPlatform}
-				and platform_account_id = ${linkedId}
-		`.execute(db)
-		: { rows: [] };
-	return [account, ...rows].flatMap(({ id, platform_account_id }) =>
-		platform_account_id
-			? [
-					{
-						id,
-						token: {
-							provider: "meta",
-							access_token: page.access_token,
-							refresh_token: null,
-							access_expires_at: null,
-							refresh_expires_at: null,
-							scopes: grant.scopes,
-							platform_account_id,
-							long_posts: false,
-						},
-					},
-				]
-			: [],
-	);
+	return {
+		token: {
+			provider: "meta",
+			access_token: page.access_token,
+			refresh_token: null,
+			access_expires_at: null,
+			refresh_expires_at: null,
+			scopes: grant.scopes,
+			platform_account_id: account.platform_account_id,
+			long_posts: false,
+		} satisfies SocialToken,
+		linked: linkedId
+			? {
+					platform: platform === "facebook" ? "instagram" : "facebook",
+					id: linkedId,
+				}
+			: null,
+	};
 }
 
 async function recordSignIn(
@@ -327,90 +324,164 @@ async function recordSignIn(
 	accounts: Identified[],
 ) {
 	await setNextReadViewer(db, partner.id);
-	for (const { id, token } of accounts) {
-		await sql`
-			update social_account set platform_account_id = ${token.platform_account_id}
-			where id = ${id} and platform_account_id is null
+	const identities = accounts.map(
+		({ id, token }) => sql`(${id}::uuid, ${token.platform_account_id}::text)`,
+	);
+	await sql`
+		update social_account as account set platform_account_id = identified.platform_account_id
+		from (values ${sql.join(identities)}) as identified(id, platform_account_id)
+		where account.id = identified.id and account.platform_account_id is null
+	`.execute(db);
+	await db
+		.insertInto("social_sign_in")
+		.values(
+			accounts.map(({ id, token }) => ({
+				social_account_id: id,
+				platform_account_id: token.platform_account_id,
+				signed_in_by_user_id: partner.id,
+				signed_in_at: sql<string>`now()`,
+				expires_at:
+					token.provider === "x"
+						? null
+						: (token.refresh_expires_at ?? token.access_expires_at),
+				scopes: token.scopes,
+			})),
+		)
+		.execute();
+}
+
+type TokenStorage = Parameters<typeof saveToken>[0];
+
+async function consumeState(storage: TokenStorage, state: string) {
+	const name = stateKey(state);
+	const sealed = await storage.SOCIAL_TOKENS.get(name);
+	if (sealed === null) return null;
+	await storage.SOCIAL_TOKENS.delete(name);
+	return openSocialValue(
+		storage.SOCIAL_TOKEN_KEY,
+		name,
+		sealed,
+		signInState,
+	).catch((error: unknown) => {
+		if (error instanceof TokenRejected) return null;
+		throw error;
+	});
+}
+
+async function saveConnection(
+	db: Transaction<DB>,
+	partner: Partner,
+	account: SocialAccount,
+	identity: NonNullable<Awaited<ReturnType<typeof identifyAccount>>>,
+	storage: TokenStorage,
+) {
+	const { token, linked } = identity;
+	const current = await accountById(db, account.id, true);
+	if (
+		!current ||
+		!canConnect(current, partner) ||
+		current.platform !== account.platform ||
+		(current.platform_account_id !== null &&
+			current.platform_account_id !== token.platform_account_id)
+	)
+		return "wrong_account";
+	const identified: Identified[] = [{ id: current.id, token }];
+	if (linked) {
+		const { rows } = await sql<{ id: string }>`
+			select id from social_account
+			where owner_party_id = ${current.owner_party_id} and platform = ${linked.platform}
+				and platform_account_id = ${linked.id}
 		`.execute(db);
-		await sql`
-			insert into social_sign_in (social_account_id, platform_account_id, signed_in_by_user_id, signed_in_at, expires_at, scopes)
-			values (${id}, ${token.platform_account_id}, ${partner.id}, now(),
-				${token.provider === "x" ? null : (token.refresh_expires_at ?? token.access_expires_at)},
-				${token.scopes}::text[])
-		`.execute(db);
+		identified.push(
+			...rows.map(({ id }) => ({
+				id,
+				token: { ...token, platform_account_id: linked.id },
+			})),
+		);
 	}
+	await recordSignIn(db, partner, identified);
+	for (const { id, token } of identified) await saveToken(storage, id, token);
+	return "connected";
+}
+
+async function finishSignIn({
+	env,
+	connection,
+	storage,
+	slug,
+	provider,
+	query,
+}: {
+	env: SocialSignInEnv["Bindings"];
+	connection: string;
+	storage: TokenStorage;
+	slug: string;
+	provider: Provider;
+	query: z.infer<typeof callbackQuery>;
+}) {
+	const partner = await nextTransaction(connection, "job", (db) =>
+		partnerBySlug(db, slug),
+	);
+	if (!partner) return "unauthenticated";
+	const record = await consumeState(storage, query.state);
+	if (!record) return "invalid_state";
+	const verified = checkSignInState({
+		record,
+		provider,
+		user_id: partner.id,
+		now: new Date().toISOString(),
+	});
+	if (verified.result !== "ok") return "invalid_state";
+	if (query.error !== undefined) return "cancelled";
+	const client = oauthClient(env, provider);
+	const origin = env.PARTNER_APP_ORIGIN;
+	if (!query.code || !client || !origin) return "failed";
+	const grant = await exchangeCode({
+		provider,
+		client,
+		code: query.code,
+		redirect_uri: callbackUrl(origin, provider),
+		code_verifier: verified.code_verifier,
+	});
+	if (!hasPublishingScopes(provider, grant.scopes)) return "missing_permission";
+	const account = await nextTransaction(connection, "job", (db) =>
+		accountById(db, verified.social_account_id),
+	);
+	if (
+		!account ||
+		providerFor[account.platform] !== provider ||
+		!canConnect(account, partner)
+	)
+		return "wrong_account";
+	const identity = await identifyAccount(account, grant);
+	if (!identity) return "wrong_account";
+	return nextTransaction(connection, "save", (db) =>
+		saveConnection(db, partner, account, identity, storage),
+	);
 }
 
 socialSignIn.get("/marketing/sign-in/:provider/callback", async (c) => {
 	const parsed = providerSchema.safeParse(c.req.param("provider"));
 	if (!parsed.success) return c.json(notFound, 404);
-	const provider = parsed.data;
-	const state = c.req.query("state");
-	if (!state || !stateFormat.test(state)) return c.json(invalidState, 400);
+	const query = callbackQuery.safeParse(c.req.query());
+	if (!query.success) return c.json(invalidState, 400);
 	const { DATABASE_WRITER, SOCIAL_TOKENS, SOCIAL_TOKEN_KEY } = c.env;
 	if (!DATABASE_WRITER || !SOCIAL_TOKENS || !SOCIAL_TOKEN_KEY)
 		return c.json(unavailable, 503);
-	const slug = c.get("partner")?.slug ?? "";
-	const result = await nextTransaction(
-		DATABASE_WRITER.connectionString,
-		"save",
-		async (db) => {
-			const partner = await partnerBySlug(db, slug);
-			if (!partner) return "unauthenticated";
-			const name = stateKey(state);
-			const sealed = await SOCIAL_TOKENS.get(name);
-			if (sealed === null) return "invalid_state";
-			await SOCIAL_TOKENS.delete(name);
-			const record = await openSocialValue(
-				SOCIAL_TOKEN_KEY,
-				name,
-				sealed,
-				signInState,
-			).catch((error: unknown) => {
-				if (error instanceof TokenRejected) return null;
-				throw error;
-			});
-			if (!record) return "invalid_state";
-			const verified = checkSignInState({
-				record,
-				provider,
-				user_id: partner.id,
-				now: new Date().toISOString(),
-			});
-			if (verified.result !== "ok") return "invalid_state";
-			if (c.req.query("error") !== undefined) return "cancelled";
-			const code = c.req.query("code");
-			const client = oauthClient(c.env, provider);
-			const origin = c.env.PARTNER_APP_ORIGIN;
-			if (!code || !client || !origin) return "failed";
-			const grant = await exchangeCode({
-				provider,
-				client,
-				code,
-				redirect_uri: callbackUrl(origin, provider),
-				code_verifier: verified.code_verifier,
-			}).catch(() => null);
-			if (!grant) return "failed";
-			if (!hasPublishingScopes(provider, grant.scopes))
-				return "missing_permission";
-			const account = await accountById(db, verified.social_account_id);
-			if (
-				!account ||
-				providerFor[account.platform] !== provider ||
-				!canConnect(account, partner)
-			)
-				return "wrong_account";
-			const identified = await identifyAccounts(db, account, grant).catch(
-				() => null,
-			);
-			if (!identified) return "failed";
-			if (!identified.length) return "wrong_account";
-			await recordSignIn(db, partner, identified);
-			for (const { id, token } of identified)
-				await saveToken({ SOCIAL_TOKENS, SOCIAL_TOKEN_KEY }, id, token);
-			return "connected";
-		},
-	).catch(() => "failed" as const);
+	const result = await finishSignIn({
+		env: c.env,
+		connection: DATABASE_WRITER.connectionString,
+		storage: { SOCIAL_TOKENS, SOCIAL_TOKEN_KEY },
+		slug: c.get("partner")?.slug ?? "",
+		provider: parsed.data,
+		query: query.data,
+	}).catch((error: unknown) => {
+		console.warn("Social sign-in callback failed", {
+			provider: parsed.data,
+			error: failureKind(error),
+		});
+		return "failed" as const;
+	});
 	if (result === "unauthenticated") return c.json(unauthenticated, 422);
 	if (result === "invalid_state") return c.json(invalidState, 400);
 	c.header("Cache-Control", "no-store");
