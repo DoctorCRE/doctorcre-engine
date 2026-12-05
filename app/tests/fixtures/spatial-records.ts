@@ -1063,3 +1063,174 @@ export const activePlanRoom: Json = {
     base_version: 3,
   },
 };
+
+/**
+ * A working deal's Activity, shaped like the real deals the owner reads (2026-12-04): long notes with dash lists,
+ * a call whose summary runs to many paragraphs, a seven-message email conversation with quoted earlier text,
+ * a finished tour with its visited properties, phase moves, field changes, done steps, filed documents and history
+ * copied from the old system, spread over six months.
+ */
+export const fullActivityId = uuid(9901);
+const at = (offset: number, hour = 15) => `${day(offset)}T${String(hour).padStart(2, "0")}:12:00Z`;
+const demoParagraph = (topic: string) =>
+  `${topic}: the demo landlord confirmed the example suite is still open and the tenant improvement allowance stays at the quoted rate. The client wants the build-out finished before the current lease ends, so the schedule has two weeks of room at most. Parking stays at four spaces per thousand square feet, and the signage panel on the example road side is included.`;
+const longNote = [
+  "Walk the demo client through the landlord's redline on the example suite before the next call.",
+  "- Business terms are agreed and unchanged; this is the last lap before signing.",
+  "- The allowance schedule moves to two draws, half at permit and half at completion.",
+  "- Early access for cabling starts thirty days before rent starts.",
+  demoParagraph("Landlord call"),
+  demoParagraph("Client follow-up"),
+  demoParagraph("Attorney review"),
+  demoParagraph("Lender check"),
+].join("\n");
+const longCall = [
+  "Demo call with the example landlord broker about the front portion of the example parcel: open to a ground lease or a sale, no price set yet, accepting offers.",
+  demoParagraph("Site"),
+  demoParagraph("Call notes"),
+  demoParagraph("Contacts"),
+  demoParagraph("Working ballpark"),
+  "Information still missing",
+  demoParagraph("Open questions"),
+].join("\n");
+const activityEmails = Array.from({ length: 3 }, (_, index) => uuid(9910 + index));
+export const fullActivityThread: Json = {
+  thread: Array.from({ length: 7 }, (_, index) => ({
+    activity_id: activityEmails[index % 3] ?? uuid(9910),
+    sender_name: index % 2 ? "Demo Client" : "Demo Broker",
+    happened_at: at(-14 + index, 13 + (index % 4)),
+    body: [
+      index % 2 ? "Thanks, that works for us." : "Hello,",
+      demoParagraph(`Update ${index + 1}`),
+      index % 3 ? "Please let me know if there is anything else we can do to help." : demoParagraph("Next steps"),
+      index % 2 ? "Demo Client" : "Demo Broker",
+    ].join("\n\n"),
+    folded: index % 2 ? `On an earlier day, Demo Broker wrote:\n> ${demoParagraph("Earlier text")}` : "",
+  })),
+};
+export const fullActivityRoom: Json = {
+  ...fullDealRoom,
+  id: fullActivityId,
+  deal_id: fullActivityId,
+  name: "Demo Bayside Pediatrics Expansion",
+  client_name: "Demo Bayside Pediatrics",
+  correspondence: [
+    ...activityEmails.map((id, index) => ({
+      kind: "email",
+      activity_id: id,
+      subject: "Re: Demo suite 300 lease terms",
+      sender: "demo.client@example.test",
+      sender_name: "Demo Client",
+      summary: null,
+      happened_at: at(-8 + index * 2, 14 + index),
+    })),
+    {
+      kind: "meeting",
+      activity_id: uuid(9920),
+      title: "Demo property tour",
+      summary: "Saw three example suites with the client.",
+      happened_at: at(-21, 16),
+      properties: [
+        { id: uuid(9921), name: "Demo Harbor Plaza", address: "300 Example Harbor Way" },
+        { id: uuid(9922), name: "Demo Bayside Commons", address: "12 Example Bay Road" },
+        { id: uuid(9923), name: null, address: "48 Example Market Street" },
+      ],
+    },
+  ],
+  activities: [
+    // The oldest call is the long one, far down the list.
+    { id: uuid(9930), kind: "call", actor: "joe", summary: longCall, occurred_at: at(-75, 16) },
+    { id: uuid(9931), kind: "call", actor: "dell", summary: null, occurred_at: at(-40, 15) },
+    {
+      id: uuid(9932),
+      kind: "call",
+      actor: "dell",
+      summary: "Demo landlord agreed to hold the example suite through Friday.",
+      occurred_at: at(-62, 18),
+    },
+    {
+      id: uuid(9920),
+      kind: "meeting",
+      actor: "joe",
+      summary: "Toured three example suites.",
+      occurred_at: at(-21, 16),
+    },
+    ...activityEmails.map((id, index) => ({
+      id,
+      kind: "email",
+      actor: "joe",
+      summary: null,
+      occurred_at: at(-8 + index * 2, 14 + index),
+    })),
+  ],
+  thread: [
+    { id: uuid(9940), kind: "note", actor: "joe", text: longNote, created_at: at(-1, 17) },
+    ...Array.from({ length: 13 }, (_, index) => ({
+      id: uuid(9941 + index),
+      kind: "note",
+      actor: index % 2 ? "dell" : "joe",
+      text:
+        index % 3
+          ? `Demo note ${index + 1}: checked the example suite's parking count and the landlord's reply.`
+          : `${demoParagraph(`Demo note ${index + 1}`)}\n${demoParagraph("Follow-up")}`,
+      created_at: at(-5 - index * 12, 12 + (index % 6)),
+    })),
+  ],
+  events: [
+    ...["research", "site_selection", "negotiation", "legal"].map((phase, index) => ({
+      id: uuid(9960 + index),
+      recorded_at: at(-150 + index * 40, 9),
+      actor: index % 2 ? "dell" : "joe",
+      verb: "move-phase",
+      field: "phase",
+      old_value: null,
+      new_value: phase,
+      activity_id: null,
+    })),
+    ...["kind", "market", "city"].map((field, index) => ({
+      id: uuid(9965 + index),
+      recorded_at: at(-70 - index * 9, 11),
+      actor: "assistant",
+      verb: "update-deal",
+      field,
+      old_value: null,
+      new_value: field === "kind" ? "lease" : "Example market",
+      activity_id: null,
+    })),
+  ],
+  documents: Array.from({ length: 4 }, (_, index) => ({
+    id: uuid(9970 + index),
+    name: `Demo lease draft v${index + 1}.pdf`,
+    prepared_at: at(-11 - index * 15, 10),
+    actor: "joe",
+  })),
+  imported_deal_history: Array.from({ length: 3 }, (_, index) => ({
+    id: uuid(9980 + index),
+    verb: "update-deal",
+    actor: "joe",
+    field: null,
+    imported: true,
+    new_value: { lead: `Demo lead ${index + 1}` },
+    old_value: { lead: "Demo lead" },
+    occurred_at: at(-170 - index * 4, 10),
+    recorded_at: at(-170 - index * 4, 10),
+  })),
+};
+/** Three items, like most deals in their first week. */
+export const sparseActivityId = uuid(9990);
+export const sparseActivityRoom: Json = {
+  ...fullActivityRoom,
+  id: sparseActivityId,
+  deal_id: sparseActivityId,
+  name: "Demo Quiet Practice Lease",
+  correspondence: [],
+  activities: [],
+  documents: [],
+  imported_deal_history: [],
+  events: [],
+  thread: [
+    { id: uuid(9991), kind: "note", actor: "joe", text: "Demo kickoff call booked.", created_at: at(-1, 14) },
+    { id: uuid(9992), kind: "note", actor: "dell", text: "Demo client sent the floor plan.", created_at: at(-2, 15) },
+    { id: uuid(9993), kind: "note", actor: "joe", text: longNote, created_at: at(-9, 16) },
+  ],
+};

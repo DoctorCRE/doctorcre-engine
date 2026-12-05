@@ -74,7 +74,7 @@ Plan filters sit below the chart and scroll horizontally on a phone.
 
 Activity answers what happened and what the evidence supports. Keep exact links to the file, offer, call, mail or person. Multiple records can share one event. The mail thread remains inside the viewer's mailbox authority. The partner can correct an attributed event without changing who originally said or did something.
 
-Activity puts its heading, filters, note box and update time on one row; on a phone filters scroll horizontally and the note box stays above the bottom menu.
+On a computer from 1024px wide, Activity is one flush surface and the page never scrolls (owner, 2026-12-04). One bar holds the heading, filters, note box, Find in Activity and the update time, and it stays put when an item opens. The list sits under the heading and filters, grouped by date; an opened item takes the side under the note box, and each scrolls itself. Filters that run out of room slide sideways. A narrower screen scrolls the page: the filters keep one sideways row under the heading, the note box docks above the bottom menu (above the list on a turned phone), and an opened item replaces the list until Back.
 
 ### Tours
 
