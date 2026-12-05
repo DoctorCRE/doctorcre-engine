@@ -254,25 +254,25 @@ export function LinkedInDay7({
         )}
       </div>
       <div className="marketing-pane">
-      {missing.length > 0 && (
-        <ul className="marketing-linkedin-list" aria-label="Missing day-7 numbers">
-          {missing.map((post) => (
-            <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
-          ))}
-        </ul>
-      )}
-      {posts.length > missing.length && (
-        <details>
-          <summary>Measured posts ({posts.length - missing.length})</summary>
-          <ul className="marketing-linkedin-list" aria-label="Measured posts">
-            {posts
-              .filter((post) => !missingDay7(post))
-              .map((post) => (
-                <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
-              ))}
+        {missing.length > 0 && (
+          <ul className="marketing-linkedin-list" aria-label="Missing day-7 numbers">
+            {missing.map((post) => (
+              <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
+            ))}
           </ul>
-        </details>
-      )}
+        )}
+        {posts.length > missing.length && (
+          <details>
+            <summary>Measured posts ({posts.length - missing.length})</summary>
+            <ul className="marketing-linkedin-list" aria-label="Measured posts">
+              {posts
+                .filter((post) => !missingDay7(post))
+                .map((post) => (
+                  <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
+                ))}
+            </ul>
+          </details>
+        )}
       </div>
     </section>
   );

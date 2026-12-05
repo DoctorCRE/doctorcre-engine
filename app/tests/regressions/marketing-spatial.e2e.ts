@@ -49,8 +49,10 @@ async function stubMarketing(app: App, browser: Browser) {
     if (path === marketingPaths.week) return route.fulfill({ json: marketingBrief });
     if (path === marketingPaths.brain) return route.fulfill({ json: marketingBrain });
     if (path === marketingPaths.templates) return route.fulfill({ json: marketingTemplates });
-    if (marketingPaths.preview.test(path)) return route.fulfill({ contentType: "text/html", body: marketingPreviewHtml });
-    if (marketingPaths.media.test(path)) return route.fulfill({ contentType: "image/svg+xml", body: marketingSlideSvg });
+    if (marketingPaths.preview.test(path))
+      return route.fulfill({ contentType: "text/html", body: marketingPreviewHtml });
+    if (marketingPaths.media.test(path))
+      return route.fulfill({ contentType: "image/svg+xml", body: marketingSlideSvg });
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   });
 }
@@ -191,65 +193,69 @@ for (const [theme, assist] of [
   ["dark", "on"],
   ["light", "on"],
 ] as const)
-  test(`Marketing holds WCAG AA contrast in ${theme} with Color Assist ${assist}`, spatial, async ({ app, browser }) => {
-    const phone = await isPhone(browser);
-    await stubMarketing(app, browser);
-    if (!phone) await browser.setViewport({ width: 1440, height: 900 });
-    const measured: string[] = [];
-    const check = async (state: string) => {
-      await browser.evaluate(
-        ([theme, assist]) => {
-          document.documentElement.dataset.theme = theme;
-          document.documentElement.dataset.colorAssist = assist;
-          return null;
-        },
-        [theme, assist] as const,
+  test(
+    `Marketing holds WCAG AA contrast in ${theme} with Color Assist ${assist}`,
+    spatial,
+    async ({ app, browser }) => {
+      const phone = await isPhone(browser);
+      await stubMarketing(app, browser);
+      if (!phone) await browser.setViewport({ width: 1440, height: 900 });
+      const measured: string[] = [];
+      const check = async (state: string) => {
+        await browser.evaluate(
+          ([theme, assist]) => {
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.dataset.colorAssist = assist;
+            return null;
+          },
+          [theme, assist] as const,
+        );
+        await settled(browser);
+        const { text, marks, names } = await marketingContrast(browser);
+        expect(text, `text under 4.5:1 in ${state}`).toEqual([]);
+        expect(marks, `fields, buttons, chips, pills, marks and fold cues under 3:1 in ${state}`).toEqual([]);
+        measured.push(...names);
+      };
+      await openMarketing(app, browser, "");
+      await check("the Mine calendar");
+      await openPost(browser);
+      await browser.locator(".marketing-workspace summary").nth(2).click();
+      // A drafted post's actions are Approve, Edit text and Cancel post.
+      await browser.locator(".marketing-workspace .marketing-actions .btn:nth-child(2)").click();
+      await browser.locator("#marketing-caption").fill("Demo post 7, shorter.");
+      await expect(browser.locator(".marketing-diff ins").first()).toBeVisible();
+      await check("the open post being edited");
+      await browser.keyboard.press("Escape");
+      await openMarketing(app, browser, "partner=all");
+      await check("the team snapshot");
+      await openMarketing(app, browser, "tab=linkedin");
+      await expect(browser.locator(".marketing-numbers input").first()).toBeVisible();
+      await check("LinkedIn day 7 numbers");
+      await openMarketing(app, browser, "tab=templates");
+      await check("Templates");
+      await openMarketing(app, browser, "tab=scorecard");
+      await check("Scorecard");
+      await openMarketing(app, browser, "tab=brain");
+      await browser.locator(".marketing-brain-tools .btn").click();
+      await expect(browser.locator("form[aria-label='Add rule'] select")).toBeVisible();
+      await check("the Add rule form");
+      expect(new Set(measured), "every open control was measured").toEqual(
+        new Set([
+          "field edge",
+          "button edge",
+          "chosen filter",
+          "chosen tab",
+          "status pill",
+          "chosen post",
+          "today",
+          "changes edge",
+          "slide edge",
+          "fold cue",
+          "focus ring",
+        ]),
       );
-      await settled(browser);
-      const { text, marks, names } = await marketingContrast(browser);
-      expect(text, `text under 4.5:1 in ${state}`).toEqual([]);
-      expect(marks, `fields, buttons, chips, pills, marks and fold cues under 3:1 in ${state}`).toEqual([]);
-      measured.push(...names);
-    };
-    await openMarketing(app, browser, "");
-    await check("the Mine calendar");
-    await openPost(browser);
-    await browser.locator(".marketing-workspace summary").nth(2).click();
-    // A drafted post's actions are Approve, Edit text and Cancel post.
-    await browser.locator(".marketing-workspace .marketing-actions .btn:nth-child(2)").click();
-    await browser.locator("#marketing-caption").fill("Demo post 7, shorter.");
-    await expect(browser.locator(".marketing-diff ins").first()).toBeVisible();
-    await check("the open post being edited");
-    await browser.keyboard.press("Escape");
-    await openMarketing(app, browser, "partner=all");
-    await check("the team snapshot");
-    await openMarketing(app, browser, "tab=linkedin");
-    await expect(browser.locator(".marketing-numbers input").first()).toBeVisible();
-    await check("LinkedIn day 7 numbers");
-    await openMarketing(app, browser, "tab=templates");
-    await check("Templates");
-    await openMarketing(app, browser, "tab=scorecard");
-    await check("Scorecard");
-    await openMarketing(app, browser, "tab=brain");
-    await browser.locator(".marketing-brain-tools .btn").click();
-    await expect(browser.locator("form[aria-label='Add rule'] select")).toBeVisible();
-    await check("the Add rule form");
-    expect(new Set(measured), "every open control was measured").toEqual(
-      new Set([
-        "field edge",
-        "button edge",
-        "chosen filter",
-        "chosen tab",
-        "status pill",
-        "chosen post",
-        "today",
-        "changes edge",
-        "slide edge",
-        "fold cue",
-        "focus ring",
-      ]),
-    );
-  });
+    },
+  );
 
 /** Text against what is behind it; fields, buttons, chips, pills and marks against the surface they sit on. */
 function marketingContrast(browser: Browser) {
@@ -348,7 +354,11 @@ function marketingContrast(browser: Browser) {
       ]),
       ...pick(".marketing-pane, .marketing-filters").map((node): [string, Element, number] => {
         const cue = getComputedStyle(node, "::after");
-        return ["fold cue", node, inside(node, node.matches(".marketing-filters") ? cue.borderRightColor : cue.borderTopColor)];
+        return [
+          "fold cue",
+          node,
+          inside(node, node.matches(".marketing-filters") ? cue.borderRightColor : cue.borderTopColor),
+        ];
       }),
       [
         "focus ring",
@@ -373,7 +383,15 @@ test("Marketing reads top to bottom on a phone and a small touch screen", spatia
   if (!(await isPhone(browser))) return;
   await stubMarketing(app, browser);
   for (const viewport of phoneSizes)
-    for (const query of ["", "partner=all", "view=list", "tab=linkedin", "tab=templates", "tab=scorecard", "tab=brain"]) {
+    for (const query of [
+      "",
+      "partner=all",
+      "view=list",
+      "tab=linkedin",
+      "tab=templates",
+      "tab=scorecard",
+      "tab=brain",
+    ]) {
       await browser.setViewport(viewport);
       await openMarketing(app, browser, query);
       await settled(browser);
@@ -389,7 +407,11 @@ test("Marketing reads top to bottom on a phone and a small touch screen", spatia
       await expect(browser.locator(".marketing-workspace")).toBeVisible();
       await settled(browser);
       const sheet = await marketingPhone(browser);
-      expect(sheet.sheet, `${report} open: ${JSON.stringify(sheet)}`).toEqual({ inView: true, clearsMenu: true, scrolls: true });
+      expect(sheet.sheet, `${report} open: ${JSON.stringify(sheet)}`).toEqual({
+        inView: true,
+        clearsMenu: true,
+        scrolls: true,
+      });
       expect(sheet.sideways, report).toBeLessThanOrEqual(0);
       await browser.locator(".marketing-workspace .marketing-detail-head .btn").click();
       await expect(browser.locator(".marketing-workspace")).toHaveCount(0);
@@ -402,7 +424,8 @@ function marketingPhone(browser: Browser) {
   return browser.evaluate(() => {
     const visible = (node: Element) => node.checkVisibility();
     const menu = document.getElementById("appShell");
-    const menuTop = menu && getComputedStyle(menu).position === "fixed" ? menu.getBoundingClientRect().top : innerHeight;
+    const menuTop =
+      menu && getComputedStyle(menu).position === "fixed" ? menu.getBoundingClientRect().top : innerHeight;
     const floor = menuTop > innerHeight / 2 ? menuTop : innerHeight;
     const sheet = document.querySelector(".marketing-workspace");
     const sheetBox = sheet?.getBoundingClientRect();
@@ -428,14 +451,18 @@ function marketingPhone(browser: Browser) {
         )
         .map((node) => node.textContent?.trim().slice(0, 40)),
       lastCovered: Boolean(lastBox && lastBox.bottom > floor + 1),
-      snapshotCards: getComputedStyle(document.querySelector(".marketing-table tr") ?? document.body).display === "block",
-      sheet: sheetBox && sheet
-        ? {
-            inView: sheetBox.left >= 0 && sheetBox.right <= innerWidth + 1 && sheetBox.top >= 0,
-            clearsMenu: sheetBox.bottom <= floor + 1,
-            scrolls: getComputedStyle(sheet).overflowY === "auto" && getComputedStyle(sheet).overscrollBehaviorY === "contain",
-          }
-        : null,
+      snapshotCards:
+        getComputedStyle(document.querySelector(".marketing-table tr") ?? document.body).display === "block",
+      sheet:
+        sheetBox && sheet
+          ? {
+              inView: sheetBox.left >= 0 && sheetBox.right <= innerWidth + 1 && sheetBox.top >= 0,
+              clearsMenu: sheetBox.bottom <= floor + 1,
+              scrolls:
+                getComputedStyle(sheet).overflowY === "auto" &&
+                getComputedStyle(sheet).overscrollBehaviorY === "contain",
+            }
+          : null,
       focusedInView: Boolean(focused && focused.top >= 0 && focused.bottom <= floor + 1),
     };
   });

@@ -30,7 +30,11 @@ const accounts = [
   { id: id(915), platform: "linkedin", handle: "demo-realty-company", owner: owners.company },
   { id: id(916), platform: "facebook", handle: "demo-realty-company-facebook", owner: owners.company },
 ];
-const account = (index: number) => accounts[index] ?? accounts[0];
+const account = (index: number) => {
+  const found = accounts[index];
+  if (!found) throw new Error(`No demo account ${index}`);
+  return found;
+};
 
 const sentence =
   "Demo practices in Example Metro are weighing a second office as patient demand climbs, and the numbers favor a careful lease review before signing anything. ";
@@ -130,7 +134,10 @@ const posts = [
     media: [{ position: 1, document_id: id(6001), media_type: "video/mp4", filename: "demo-tour.mp4" }],
   }),
   post(9, 2, 33, 17),
-  post(10, 4, 33, 18, { format: "document", media: [{ position: 1, document_id: id(6002), media_type: "application/pdf", filename: "demo-market-report.pdf" }] }),
+  post(10, 4, 33, 18, {
+    format: "document",
+    media: [{ position: 1, document_id: id(6002), media_type: "application/pdf", filename: "demo-market-report.pdf" }],
+  }),
   post(11, 6, 33, 19),
   post(12, 0, 33, 21, { approval_reasons: ["rotation_override"], rotation_override_note: "Demo seasonal repeat" }),
   post(13, 1, 34, 15, { format: "photo_set", media: carousel(13, 4) }),

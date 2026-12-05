@@ -1692,7 +1692,10 @@ for (const viewport of [
     await expectTargets("edit form");
     await workspace(page).getByRole("button", { name: "Close", exact: true }).click();
     await page.getByRole("tab", { name: "LinkedIn day 7", exact: true }).click();
-    await page.getByRole("form", { name: /Day-7 numbers/ }).first().waitFor();
+    await page
+      .getByRole("form", { name: /Day-7 numbers/ })
+      .first()
+      .waitFor();
     await page.getByText(/Measured posts/).click();
     await expectTargets("LinkedIn day 7");
     await page.getByRole("tab", { name: "Templates", exact: true }).click();
