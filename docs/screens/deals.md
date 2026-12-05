@@ -88,6 +88,10 @@ Keep versions and source evidence so a file or lease-term correction can be revi
 
 Filed documents precede the drop zone.
 
+From 1024px Documents is one flush surface and the page never scrolls. One bar holds the heading and the update time. Filed files scroll above a slim drop zone. Filed offer rounds sit beside them on a seam and scroll on their own. With nothing filed, the drop zone takes the room. Searchable files, with an open file's quoted lines, fill the same surface and scroll inside it. A file's text opens at screen height, with its pages and its comments side by side, each scrolling. Offer rounds compare side by side, one term per line, with changed terms marked. Try terms opens the working copy in view below the rounds.
+
+Below 1024px the page scrolls in the same order, every control is a 44px touch target, and a turned phone's deal header scrolls away.
+
 ### Client website
 
 The **Client portal** bar offers **Copy client link** and **View as [contact]**. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)

@@ -29,8 +29,8 @@ const integer = (v: unknown): v is number => typeof v === "number" && Number.isS
 const date = (v: unknown): v is string =>
   typeof v === "string" &&
   /^\d{4}-\d{2}-\d{2}$/.test(v) &&
-  Number.isFinite(Date.parse(v + "T00:00:00Z")) &&
-  new Date(v + "T00:00:00Z").toISOString().slice(0, 10) === v;
+  Number.isFinite(Date.parse(`${v}T00:00:00Z`)) &&
+  new Date(`${v}T00:00:00Z`).toISOString().slice(0, 10) === v;
 const label = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
 function isAnniversaryRow(v: unknown): v is Row & Record<string, unknown> {
   return (
@@ -228,11 +228,11 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
     : snapshot?.rows.map((row) => ({ row, key: row.evidence_ref }));
   const empty = snapshot ? snapshot.state === "empty" : rows?.length === 0;
   return (
-    <section aria-label="Closing anniversaries" style={{ overflowWrap: "anywhere" }}>
-      {cutover && <p>Covers deals closed before {cutover.label}.</p>}
-      <div aria-live="polite" aria-busy={state.kind === "loading"}>
+    <section aria-label="Closing anniversaries" className="anniversaries">
+      {cutover && <p className="anniversary-note">Covers deals closed before {cutover.label}.</p>}
+      <div className="anniversary-body" aria-live="polite" aria-busy={state.kind === "loading"}>
         {!fromEngine && !empty && (
-          <p>
+          <p className="anniversary-note">
             {cutover
               ? "Upcoming anniversaries in the next 30 days."
               : "Next 30 days · First slice of at most 20. This is not a complete client census."}
@@ -249,12 +249,12 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
           </div>
         )}
         {state.kind === "refusal" && (
-          <>
+          <div className="anniversary-state">
             <p role="alert">{state.message}</p>
             <button type="button" className="action" onClick={() => void read()}>
               Retry closing anniversaries
             </button>
-          </>
+          </div>
         )}
         {rows && (
           <>
@@ -266,57 +266,64 @@ function Panel({ load, fromEngine, cutover, win, dispose }: PanelProps) {
                 {engine?.nextOn && ` The next one is ${longDate(engine.nextOn)}.`}
               </p>
             )}
-            {snapshot?.state === "unavailable" && <p role="alert">Closing anniversaries are unavailable.</p>}
-            {snapshot?.state === "needs_input" && <p role="alert">Closing anniversaries need input.</p>}
             {(snapshot?.state === "unavailable" || snapshot?.state === "needs_input") && (
-              <button type="button" className="action" onClick={() => void read()}>
-                Retry closing anniversaries
-              </button>
+              <div className="anniversary-state">
+                <p role="alert">
+                  {snapshot.state === "unavailable"
+                    ? "Closing anniversaries are unavailable."
+                    : "Closing anniversaries need input."}
+                </p>
+                <button type="button" className="action" onClick={() => void read()}>
+                  Retry closing anniversaries
+                </button>
+              </div>
             )}
             {snapshot && !cutover && (
-              <p>
+              <p className="anniversary-note">
                 As of {snapshot.as_of}. Scanned {snapshot.coverage.scanned}. Skipped invalid{" "}
                 {snapshot.coverage.skipped_invalid}.
               </p>
             )}
             {snapshot && snapshot.next_offset !== null && (
-              <p>
+              <p className="anniversary-note">
                 {cutover
                   ? "Showing the next 20 closing anniversaries."
                   : "More anniversary rows exist. This first slice shows at most 20."}
               </p>
             )}
             {rows.length > 0 && (
-              <table className="anniversary-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Client</th>
-                    <th scope="col">Deal</th>
-                    <th scope="col">Anniversary</th>
-                    <th scope="col">How far off</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map(({ row: r, key }) => (
-                    <tr key={key}>
-                      <td>
-                        <a href={`/clients?record=${encodeURIComponent(r.client_id)}`}>
-                          {r.client_name.trim() ? r.client_name : "Unnamed client"}
-                        </a>
-                      </td>
-                      <td>
-                        <a href={`/deals?deal=${encodeURIComponent(r.deal_id)}`}>
-                          {r.deal_name.trim() ? r.deal_name : "Unnamed deal"}
-                        </a>
-                      </td>
-                      <td>
-                        <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on)}</time> · {r.years} years
-                      </td>
-                      <td>{howFarOff(r.days_until)}</td>
+              <div className="anniversary-scroll">
+                <table className="anniversary-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Client</th>
+                      <th scope="col">Deal</th>
+                      <th scope="col">Anniversary</th>
+                      <th scope="col">How far off</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {rows.map(({ row: r, key }) => (
+                      <tr key={key}>
+                        <td>
+                          <a href={`/clients?record=${encodeURIComponent(r.client_id)}`}>
+                            {r.client_name.trim() ? r.client_name : "Unnamed client"}
+                          </a>
+                        </td>
+                        <td>
+                          <a href={`/deals?deal=${encodeURIComponent(r.deal_id)}`}>
+                            {r.deal_name.trim() ? r.deal_name : "Unnamed deal"}
+                          </a>
+                        </td>
+                        <td>
+                          <time dateTime={r.anniversary_on}>{longDate(r.anniversary_on)}</time> · {r.years} years
+                        </td>
+                        <td>{howFarOff(r.days_until)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
           </>
         )}
