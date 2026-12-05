@@ -1,0 +1,483 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { type TestContext, test } from "node:test";
+import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { nextAction, runDirectPublisher } from "./direct-publisher.ts";
+import { saveToken } from "./social-token.ts";
+
+const minute = 60_000;
+const due = "2099-01-02T15:00:00.000Z";
+const at = (offset = 0) => new Date(Date.parse(due) + offset * minute);
+const partner = "00000000-0000-4000-8000-000000000091";
+const text = "Inspect the lease.";
+const noPlatform: typeof fetch = async () =>
+	assert.fail("Unexpected platform request");
+
+test("the publishing decision follows the twelve Gate 1 replay cases", () => {
+	const ready = {
+		external_publisher: null,
+		status: "scheduled",
+		scheduled_at: due,
+		now: due,
+		has_media: true,
+		prepared: true,
+		media_ready: true,
+		signed_in: true,
+	};
+	const unprepared = { prepared: false, media_ready: false };
+	const cases: [string, Partial<Parameters<typeof nextAction>[0]>, string][] = [
+		["skip_blotato", { external_publisher: "blotato" }, "skip"],
+		["too_early", { ...unprepared, now: at(-61).toISOString() }, "wait"],
+		["prepare", { ...unprepared, now: at(-60).toISOString() }, "prepare"],
+		[
+			"prepare_waits_for_sign_in",
+			{ ...unprepared, now: at(-60).toISOString(), signed_in: false },
+			"wait",
+		],
+		["prepared_waiting", { now: at(-30).toISOString() }, "wait"],
+		["claim", {}, "claim"],
+		[
+			"media_processing",
+			{ now: at(5).toISOString(), media_ready: false },
+			"wait",
+		],
+		[
+			"media_late",
+			{ now: at(15).toISOString(), media_ready: false },
+			"fail:media_not_ready",
+		],
+		[
+			"no_sign_in",
+			{ ...unprepared, has_media: false, signed_in: false },
+			"fail:needs_sign_in",
+		],
+		["sending", { status: "publishing", now: at(10).toISOString() }, "wait"],
+		[
+			"stuck",
+			{ status: "publishing", now: at(30).toISOString() },
+			"fail:delivery_unconfirmed",
+		],
+		["drafted", { ...unprepared, has_media: false, status: "drafted" }, "skip"],
+	];
+	for (const [step, inputs, expected] of cases)
+		assert.equal(nextAction({ ...ready, ...inputs }), expected, step);
+});
+
+async function fixture(t: TestContext) {
+	const { db, setup, cleanup, connectionString } = copyTest();
+	t.after(cleanup);
+	await setup();
+	await useFixturePartners(db);
+	await db.query("set engine.job = 'intake'");
+	await db.query(
+		"insert into party (id, kind, name) values ($1, 'person', 'Example Partner')",
+		[partner],
+	);
+	await db.query("insert into app_user (id, slug) values ($1, 'partner_a')", [
+		partner,
+	]);
+	const values = new Map<string, string>();
+	const reads: string[] = [];
+	const getText = async (key: string) => {
+		reads.push(key);
+		return values.get(key) ?? null;
+	};
+	const env = {
+		DATABASE_WRITER: { connectionString },
+		SOCIAL_TOKENS: {
+			get: getText as KVNamespace["get"],
+			put: async (key: string, value: string) => {
+				values.set(key, value);
+			},
+			delete: async (key: string) => {
+				values.delete(key);
+			},
+		},
+		SOCIAL_TOKEN_KEY: Buffer.alloc(32, 8).toString("base64"),
+		R2_ACCOUNT_ID: "example-account",
+		R2_ACCESS_KEY_ID: "example-access-id",
+		R2_SECRET_ACCESS_KEY: "example-secret",
+		POST_MEDIA_BUCKET: "example-post-media",
+	};
+	async function addPost({
+		platform = "x",
+		blotato = false,
+		token = "current",
+		finalText = text,
+		long_posts = false,
+		photos = [],
+	}: {
+		platform?: "x" | "instagram";
+		blotato?: boolean;
+		token?: "current" | "missing" | "expired";
+		finalText?: string;
+		long_posts?: boolean;
+		photos?: string[];
+	} = {}) {
+		const id = randomUUID();
+		const account = randomUUID();
+		const document = randomUUID();
+		const video = platform === "instagram";
+		const format = video ? "video" : photos.length ? "photo_set" : "text";
+		await db.query("begin");
+		try {
+			await db.query("select set_config('engine.job', 'intake', true)");
+			await db.query(
+				`insert into social_account (id, owner_party_id, platform, handle, engine_publishes_from)
+				values ($1, $2, $3, $4, $5)`,
+				[
+					account,
+					partner,
+					platform,
+					`example-${account}`,
+					blotato ? null : due,
+				],
+			);
+			await db.query(
+				`insert into post (id, social_account_id, platform, format, scheduled_at, external_publisher, approval_reasons)
+				values ($1, $2, $3, $4, $5, $6, $7)`,
+				[
+					id,
+					account,
+					platform,
+					format,
+					due,
+					blotato ? "blotato" : null,
+					video ? ["video"] : [],
+				],
+			);
+			await db.query(
+				"insert into post_text (post_id, version, body) values ($1, 1, $2)",
+				[id, text],
+			);
+			if (finalText !== text) {
+				await db.query(
+					"select set_config('engine.job', '', true), set_config('engine.user_id', $1, true)",
+					[partner],
+				);
+				await db.query(
+					"insert into post_text (post_id, version, body) values ($1, 2, $2)",
+					[id, finalText],
+				);
+				await db.query(
+					"select set_config('engine.job', 'intake', true), set_config('engine.user_id', '', true)",
+				);
+			}
+			if (video) {
+				await db.query(
+					"insert into document (id, name, r2_key, content_type) values ($1, 'Example Reel', $1::uuid::text, 'video/mp4')",
+					[document],
+				);
+				await db.query(
+					"insert into post_media (post_id, format, position, document_id, content_type) values ($1, 'video', 1, $2, 'video/mp4')",
+					[id, document],
+				);
+				await db.query(
+					"select set_config('engine.job', '', true), set_config('engine.user_id', $1, true)",
+					[partner],
+				);
+				await db.query(
+					"insert into post_review (post_id, outcome, text_version) values ($1, 'approved', $2)",
+					[id, finalText === text ? 1 : 2],
+				);
+			} else {
+				for (const [position, photo] of photos.entries()) {
+					await db.query(
+						"insert into document (id, name, r2_key, content_type) values ($1, 'Example photo', $1::uuid::text, 'image/jpeg')",
+						[photo],
+					);
+					await db.query(
+						"insert into post_media (post_id, format, position, document_id, content_type) values ($1, 'photo_set', $2, $3, 'image/jpeg')",
+						[id, position + 1, photo],
+					);
+				}
+				await db.query(
+					`insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, word_count)
+					select $1, 1, kind, 'example', 1,
+						case when kind = 'ai_writing_detector' then 'not_scored_short' else 'passed' end,
+						case when kind = 'ai_writing_detector' then 3 end
+					from unnest(array['writing_lint', 'compliance_firewall', 'ai_writing_detector', 'visual_layout', 'visual_critic']) kind`,
+					[id],
+				);
+			}
+			await db.query("commit");
+		} catch (error) {
+			await db.query("rollback");
+			throw error;
+		}
+		if (token !== "missing")
+			await saveToken(env, account, {
+				provider: video ? "meta" : "x",
+				platform_account_id: video
+					? "17800000000000001"
+					: "1700000000000000001",
+				access_token: "example-access",
+				refresh_token: null,
+				access_expires_at: token === "expired" ? "2000-01-01T00:00:00Z" : null,
+				refresh_expires_at: null,
+				scopes: [],
+				long_posts,
+			});
+		return { id, account, document };
+	}
+	const saved = async (id: string) => {
+		const {
+			rows: [row],
+		} = await db.query(
+			"select status, reason, platform_post_id, published_at from post where id = $1",
+			[id],
+		);
+		return row;
+	};
+	return { db, env, reads, addPost, saved };
+}
+
+test("the due direct post is claimed before send and overlapping runs ignore Blotato", async (t) => {
+	const { env, reads, addPost, saved } = await fixture(t);
+	const direct = await addPost();
+	const blotato = await addPost({ blotato: true, token: "missing" });
+	const started = Promise.withResolvers<void>();
+	const finish = Promise.withResolvers<void>();
+	let sends = 0;
+	const fetcher: typeof fetch = async (url, init) => {
+		sends++;
+		assert.equal(String(url), "https://api.x.com/2/tweets");
+		assert.equal(init?.body, JSON.stringify({ text }));
+		assert.equal((await saved(direct.id)).status, "publishing");
+		started.resolve();
+		if (sends === 1) await finish.promise;
+		return Response.json({ data: { id: "example-first-post" } });
+	};
+	await runDirectPublisher(env, at(-1), noPlatform);
+	assert.equal((await saved(direct.id)).status, "scheduled");
+	const first = Promise.all([
+		runDirectPublisher(env, at(), fetcher),
+		runDirectPublisher(env, at(), fetcher),
+	]);
+	try {
+		await Promise.race([started.promise, first]);
+		assert.equal(sends, 1);
+		await runDirectPublisher(env, at(), fetcher);
+	} finally {
+		finish.resolve();
+		await first;
+	}
+	assert.equal(sends, 1);
+	assert.equal(reads.includes(`social_token:${blotato.account}`), false);
+	assert.equal((await saved(blotato.id)).status, "scheduled");
+	assert.deepEqual(await saved(direct.id), {
+		status: "published",
+		reason: null,
+		platform_post_id: "example-first-post",
+		published_at: at(),
+	});
+});
+
+for (const outcome of ["FINISHED", "IN_PROGRESS", "ERROR"] as const) {
+	test(`an Instagram Reel with ${outcome} readiness uses one prepare handoff`, async (t) => {
+		const { db, env, addPost, saved } = await fixture(t);
+		const caption = "One last look at the practice.";
+		const post = await addPost({ platform: "instagram", finalText: caption });
+		let status = "IN_PROGRESS";
+		let prepares = 0;
+		let publishes = 0;
+		const fetcher: typeof fetch = async (input, init) => {
+			const url = new URL(String(input));
+			assert.equal(url.hostname, "graph.facebook.com");
+			if (url.pathname.endsWith("/media")) {
+				prepares++;
+				const body = JSON.parse(String(init?.body));
+				assert.equal(body.caption, caption);
+				assert.equal(body.media_type, "REELS");
+				assert.equal(
+					new URL(body.video_url).pathname,
+					`/example-post-media/${post.document}`,
+				);
+				return Response.json({ id: "example-container" });
+			}
+			if (url.pathname.endsWith("/media_publish")) {
+				publishes++;
+				assert.equal(status, "FINISHED");
+				assert.equal(
+					init?.body,
+					JSON.stringify({ creation_id: "example-container" }),
+				);
+				return Response.json({ id: "example-reel" });
+			}
+			assert.equal(url.pathname, "/v25.0/example-container");
+			assert.equal(url.searchParams.get("fields"), "status_code");
+			return Response.json({ status_code: status });
+		};
+		await runDirectPublisher(env, at(-61), noPlatform);
+		await Promise.all([
+			runDirectPublisher(env, at(-60), fetcher),
+			runDirectPublisher(env, at(-60), fetcher),
+		]);
+		const { rows } = await db.query(
+			"select action, text_version, external_id::jsonb from post_handoff where post_id = $1",
+			[post.id],
+		);
+		assert.deepEqual(rows, [
+			{
+				action: "prepare",
+				text_version: 2,
+				external_id: { ids: ["example-container"] },
+			},
+		]);
+		assert.equal(prepares, 1);
+		await runDirectPublisher(env, at(), fetcher);
+		await runDirectPublisher(env, at(14), fetcher);
+		assert.equal((await saved(post.id)).status, "scheduled");
+		assert.equal(publishes, 0);
+		status = outcome;
+		await runDirectPublisher(env, at(15), fetcher);
+		await runDirectPublisher(env, at(30), fetcher);
+		const row = await saved(post.id);
+		if (outcome === "FINISHED") {
+			assert.equal(publishes, 1);
+			assert.equal(row.status, "published");
+			assert.equal(row.platform_post_id, "example-reel");
+		} else {
+			assert.equal(publishes, 0);
+			assert.equal(row.status, "failed");
+			assert.equal(
+				row.reason,
+				outcome === "ERROR" ? "media_refused" : "media_not_ready",
+			);
+		}
+	});
+}
+
+test("photo uploads read R2 in position order and hand off all media IDs once", async (t) => {
+	const { env, addPost, saved } = await fixture(t);
+	const first = randomUUID();
+	const second = randomUUID();
+	const { id } = await addPost({ photos: [first, second] });
+	const operations: string[] = [];
+	const getPhoto = async (key: string) => {
+		assert.ok(key === first || key === second);
+		operations.push(key === first ? "read first" : "read second");
+		return new Response(key === first ? "first" : "second");
+	};
+	const withMedia = {
+		...env,
+		POST_MEDIA: { get: getPhoto },
+	};
+	const fetcher: typeof fetch = async (url, init) => {
+		const body = JSON.parse(String(init?.body));
+		if (String(url).endsWith("/media/upload")) {
+			const photo = Buffer.from(body.media, "base64").toString("utf8");
+			operations.push(`upload ${photo}`);
+			return Response.json({ data: { id: `example-${photo}-media` } });
+		}
+		assert.deepEqual(body, {
+			text,
+			media: { media_ids: ["example-first-media", "example-second-media"] },
+		});
+		operations.push("publish");
+		return Response.json({ data: { id: "example-photo-set" } });
+	};
+	await runDirectPublisher(withMedia, at(-60), fetcher);
+	await runDirectPublisher(withMedia, at(), fetcher);
+	assert.deepEqual(operations, [
+		"read first",
+		"upload first",
+		"read second",
+		"upload second",
+		"publish",
+	]);
+	assert.equal((await saved(id)).platform_post_id, "example-photo-set");
+});
+
+test("a transient prepare failure can be retried, and a definite refusal fails the post", async (t) => {
+	const { db, env, addPost, saved } = await fixture(t);
+	const { id } = await addPost({ platform: "instagram" });
+	const statuses = [503, 403];
+	const attempts: string[] = [];
+	const fetcher: typeof fetch = async (url) => {
+		attempts.push(new URL(String(url)).pathname);
+		return new Response(null, { status: statuses.shift() ?? 500 });
+	};
+	await runDirectPublisher(env, at(-60), fetcher);
+	assert.equal((await saved(id)).status, "scheduled");
+	await runDirectPublisher(env, at(-59), fetcher);
+	assert.deepEqual(await saved(id), {
+		status: "failed",
+		reason: "media_refused",
+		platform_post_id: null,
+		published_at: null,
+	});
+	await runDirectPublisher(env, at(), fetcher);
+	assert.deepEqual(attempts, Array(2).fill("/v25.0/17800000000000001/media"));
+	const handoffs = await db.query(
+		"select action from post_handoff where post_id = $1",
+		[id],
+	);
+	assert.equal(handoffs.rowCount, 0);
+});
+
+test("due posts recheck sign-in, brand terms and the token's text limit", async (t) => {
+	const { db, env, addPost, saved } = await fixture(t);
+	await db.query("insert into brand_term (term) values ('Example Brokerage')");
+	const missing = await addPost({ token: "missing" });
+	const expired = await addPost({ token: "expired" });
+	const branded = await addPost({
+		finalText: "Ask Example Brokerage about the lease.",
+	});
+	const long = await addPost({ finalText: "a".repeat(281) });
+	const premium = await addPost({
+		finalText: "b".repeat(281),
+		long_posts: true,
+	});
+	let sends = 0;
+	await runDirectPublisher(env, at(), async (_, init) => {
+		sends++;
+		assert.equal(init?.body, JSON.stringify({ text: "b".repeat(281) }));
+		return Response.json({ data: { id: "example-long-post" } });
+	});
+	assert.equal(sends, 1);
+	for (const [post, reason] of [
+		[missing, "needs_sign_in"],
+		[expired, "needs_sign_in"],
+		[branded, "brand_firewall"],
+		[long, "text_too_long"],
+	] as const) {
+		const row = await saved(post.id);
+		assert.equal(row.status, "failed");
+		assert.equal(row.reason, reason);
+	}
+	assert.equal((await saved(premium.id)).status, "published");
+});
+
+for (const outcome of [403, 503, "timeout", "network"] as const) {
+	test(`an X send facing ${outcome} is attempted once`, async (t) => {
+		const { env, addPost, saved } = await fixture(t);
+		const { id } = await addPost();
+		let sends = 0;
+		const fetcher: typeof fetch = async () => {
+			sends++;
+			if (outcome === "timeout")
+				throw new DOMException("Example deadline", "TimeoutError");
+			if (outcome === "network") throw new TypeError("Example network failure");
+			return new Response("Example provider response", { status: outcome });
+		};
+		await runDirectPublisher(env, at(), fetcher);
+		assert.equal(sends, 1);
+		await runDirectPublisher(env, at(29), fetcher);
+		const row = await saved(id);
+		assert.equal(row.status, outcome === 403 ? "failed" : "publishing");
+		assert.equal(row.reason, outcome === 403 ? "x_refused_403" : null);
+		await runDirectPublisher(env, at(30), fetcher);
+		assert.equal(sends, 1);
+		assert.deepEqual(await saved(id), {
+			status: "failed",
+			reason: outcome === 403 ? "x_refused_403" : "delivery_unconfirmed",
+			platform_post_id: null,
+			published_at: null,
+		});
+	});
+}
+
+test("the publisher has no work without a database writer", async () => {
+	await runDirectPublisher({}, at(), noPlatform);
+});
