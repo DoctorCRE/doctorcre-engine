@@ -19,7 +19,7 @@ test("an exact expected commission can be saved while a cohort-changing day wait
 			gross: null,
 		});
 		assert.equal(
-			(await compareCandidate(tx, commission, "local")).state,
+			(await compareCandidate(tx, commission, true)).state,
 			"insert",
 		);
 		const gross = await invoiceCandidate(tx, {
@@ -31,7 +31,7 @@ test("an exact expected commission can be saved while a cohort-changing day wait
 			gross: 1245.2,
 		});
 		assert.match(
-			(await compareCandidate(tx, gross, "local")).reason,
+			(await compareCandidate(tx, gross, true)).reason,
 			/existing ladder/,
 		);
 
@@ -48,18 +48,18 @@ test("an exact expected commission can be saved while a cohort-changing day wait
 			receivedOn: null,
 		};
 		const exact = await invoiceCandidate(tx, row);
-		assert.equal((await compareCandidate(tx, exact, "local")).state, "insert");
+		assert.equal((await compareCandidate(tx, exact, true)).state, "insert");
 		const dated = await invoiceCandidate(tx, {
 			...row,
 			invoicedOn: "2031-05-05",
 		});
 		assert.match(
-			(await compareCandidate(tx, dated, "local")).reason,
+			(await compareCandidate(tx, dated, true)).reason,
 			/requires the existing partner invoice action/,
 		);
 		const uncertain = await invoiceCandidate(tx, { ...row, installment: null });
 		assert.match(
-			(await compareCandidate(tx, uncertain, "local")).reason,
+			(await compareCandidate(tx, uncertain, true)).reason,
 			/installment identity/,
 		);
 	});

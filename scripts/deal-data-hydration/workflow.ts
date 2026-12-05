@@ -99,6 +99,7 @@ export function workflowCandidate(value: unknown): Candidate {
 				if (!(await checkPlan(tx)))
 					return {
 						state: "unresolved",
+						issue: "missing_prerequisite",
 						reason: "workflow revision is not current and applicable",
 					};
 				if (row.kind === "workflow_settlement") {
@@ -122,6 +123,7 @@ export function workflowCandidate(value: unknown): Candidate {
 					) {
 						return {
 							state: "unresolved",
+							issue: "missing_prerequisite",
 							reason: "workflow suggestion requires Wave 0 reconciliation",
 						};
 					}
@@ -147,6 +149,7 @@ export function workflowCandidate(value: unknown): Candidate {
 				}
 				return {
 					state: "unresolved",
+					issue: "needs_partner_save",
 					reason: "completion requires the authenticated partner save",
 				};
 			},
@@ -175,6 +178,7 @@ export function workflowCandidate(value: unknown): Candidate {
 			if (!(await checkPlan(tx)))
 				return {
 					state: "unresolved",
+					issue: "missing_prerequisite",
 					reason: "workflow revision is not current and applicable",
 				};
 		},

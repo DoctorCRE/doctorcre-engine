@@ -33,7 +33,7 @@ test("premises reaches one existing survivor and an audited unlink protects it",
 		db
 			.transaction()
 			.execute(async (tx) =>
-				compareCandidate(tx, await linkCandidate(tx, fact), "local"),
+				compareCandidate(tx, await linkCandidate(tx, fact), true),
 			);
 	const first = await compare();
 	assert.equal(first.state, "insert");

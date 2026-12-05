@@ -54,7 +54,11 @@ export async function invoiceCandidate(
 			after: { ...key, expected: row.expected, gross: row.gross },
 			check: async (locked) => {
 				if (row.expected === null && row.gross === null) {
-					return { state: "unresolved", reason: "no exact commission amount" };
+					return {
+						state: "unresolved",
+						issue: "unverified_source",
+						reason: "no exact commission amount",
+					};
 				}
 				if (
 					row.gross !== null &&
@@ -72,6 +76,7 @@ export async function invoiceCandidate(
 				) {
 					return {
 						state: "unresolved",
+						issue: "missing_prerequisite",
 						reason:
 							"gross commission needs the closing partner's existing ladder",
 					};
@@ -100,6 +105,7 @@ export async function invoiceCandidate(
 				if (!row.installment)
 					return {
 						state: "unresolved",
+						issue: "ambiguous_match",
 						reason: "installment identity is ambiguous",
 					};
 				const payment = await locked
@@ -114,6 +120,7 @@ export async function invoiceCandidate(
 				if (row.invoicedOn && !payment?.invoiced_on) {
 					return {
 						state: "unresolved",
+						issue: "needs_partner_save",
 						reason:
 							"cohort-changing invoice day requires the existing partner invoice action",
 					};
@@ -121,6 +128,7 @@ export async function invoiceCandidate(
 				if (row.receivedOn && !payment?.received_on) {
 					return {
 						state: "unresolved",
+						issue: "needs_partner_save",
 						reason:
 							"payment requires an exact separately recorded invoice and receipt",
 					};
@@ -160,12 +168,14 @@ export async function invoiceCandidate(
 			) {
 				return {
 					state: "unresolved",
+					issue: "missing_identity",
 					reason: "invoice evidence needs an exact same-deal installment",
 				};
 			}
 			if (!saved)
 				return {
 					state: "unresolved",
+					issue: "missing_prerequisite",
 					reason: "invoice evidence requires the existing mailbox capture",
 				};
 			if (saved.status === "undone")
@@ -177,12 +187,14 @@ export async function invoiceCandidate(
 			) {
 				return {
 					state: "unresolved",
+					issue: "contradictory_fact",
 					reason: "captured invoice does not identify this payment and day",
 				};
 			}
 			if (saved.status === "captured")
 				return {
 					state: "unresolved",
+					issue: "needs_partner_save",
 					reason: "captured invoice awaits the existing partner invoice action",
 				};
 		},

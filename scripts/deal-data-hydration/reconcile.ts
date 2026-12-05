@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { isDeepStrictEqual } from "node:util";
 import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import type { DB } from "../../engine/next-database.d.ts";
+import type { IssueKind } from "./portfolio.ts";
 
 export const uuid = z.uuid().transform((id) => id.toLowerCase());
 export const day = z.iso.date();
@@ -43,8 +43,12 @@ type State =
 	| "protected"
 	| "unresolved"
 	| "out_of_scope";
-export type Cohort = "local" | "national";
-type Refusal = { state: "protected" | "unresolved"; reason: string };
+type Refusal =
+	| { state: "protected"; reason: string }
+	| { state: "unresolved"; issue: IssueKind; reason: string };
+type Ruling =
+	| Refusal
+	| { state: Exclude<State, Refusal["state"]>; reason: string };
 
 type Target = { table: Table; key: Row };
 type Check = (tx: Transaction<DB>) => Promise<Refusal | undefined>;
@@ -59,16 +63,16 @@ export type Candidate = Target & {
 	dependencies?: Target[];
 	check?: Check;
 };
-type Cursor = { lastAudit: string; cohort: Cohort | null };
+type Cursor = { lastAudit: string };
 export type Decision = Omit<Candidate, "check"> & {
 	id: string;
-	state: State;
 	reason: string;
 	before: Row | null;
 	lastAudit: string;
-	cohort: Cohort | null;
-	owner: "operator" | "partner" | null;
-};
+} & (
+		| { state: "unresolved"; issue: IssueKind }
+		| { state: Exclude<State, "unresolved">; issue: null }
+	);
 type History = {
 	id: string;
 	action: string;
@@ -190,7 +194,7 @@ async function inspect(tx: Transaction<DB>, candidate: Candidate) {
 	`.execute(tx);
 	return {
 		current: current.rows.find((row) => row.exact),
-		other: current.rows.some((row) => !row.exact),
+		other: current.rows.find((row) => !row.exact),
 		history: history.rows,
 	};
 }
@@ -198,97 +202,80 @@ async function inspect(tx: Transaction<DB>, candidate: Candidate) {
 export async function compareCandidate(
 	tx: Transaction<DB>,
 	candidate: Candidate,
-	cohort: Cohort | null,
+	scoped: boolean,
 	collision = false,
 ): Promise<Decision> {
 	const { check, ...record } = candidate;
 	const id = candidateIdentity(candidate.table, candidate.source);
 	const decision = (
-		state: State,
-		reason: string,
-		before: Row | null = null,
-		lastAudit = "0",
-	): Decision => ({
-		...record,
-		id,
-		cohort,
-		before,
-		lastAudit,
-		state,
-		reason,
-		owner:
-			state === "protected"
-				? "partner"
-				: state === "unresolved"
-					? "operator"
-					: null,
-	});
-	if (!cohort)
+		ruling: Ruling,
+		before: Row | null,
+		lastAudit: string,
+	): Decision => {
+		const fields = { ...record, id, before, lastAudit };
+		return ruling.state === "unresolved"
+			? { ...fields, ...ruling }
+			: { ...fields, ...ruling, issue: null };
+	};
+	if (!scoped)
 		return decision(
-			"out_of_scope",
-			"deal is outside the reviewed active cohort",
-		);
-	if (collision)
-		return decision(
-			"unresolved",
-			"competing candidate identity or business slot",
+			{ state: "out_of_scope", reason: "deal is not in the portfolio" },
+			null,
+			"0",
 		);
 
 	const { current, other, history } = await inspect(tx, candidate);
+	const before = current?.before ?? other?.before ?? null;
 	const lastAudit = history[0]?.id ?? "0";
+	const result = (ruling: Ruling) => decision(ruling, before, lastAudit);
+	const partnerTarget =
+		current?.partner || history.some((event) => event.exact && event.partner);
 	const priorDecision = history.some(
-		(event) => event.partner && event.action !== "insert",
-	);
-	const priorRemoval = history.some(
-		(event) => event.action === "delete" || event.action === "erase",
+		(event) =>
+			(event.partner && event.action !== "insert") ||
+			event.action === "delete" ||
+			event.action === "erase",
 	);
 	const refusal = await check?.(tx);
-	if (refusal)
-		return decision(
-			refusal.state,
-			refusal.reason,
-			current?.before ?? null,
-			lastAudit,
-		);
+	if (refusal?.state === "protected") return result(refusal);
+	if (current && !current.equal && partnerTarget)
+		return result({ state: "protected", reason: "existing target differs" });
+	if (!current && priorDecision)
+		return result({
+			state: "protected",
+			reason: "prior decision in this slot",
+		});
+	if (collision)
+		return result({
+			state: "unresolved",
+			issue: "ambiguous_match",
+			reason: "competing candidate identity or business slot",
+		});
+	if (refusal) return result(refusal);
 	if (current?.equal && !other)
-		return decision(
-			"already_present",
-			"exact saved values",
-			current.before,
-			lastAudit,
-		);
+		return result({ state: "already_present", reason: "exact saved values" });
 	if (current) {
-		const protectedRow =
-			current.partner || history.some((event) => event.exact && event.partner);
-		return decision(
-			protectedRow ? "protected" : "unresolved",
-			"existing target differs",
-			current.before,
-			lastAudit,
-		);
+		if (partnerTarget)
+			return result({ state: "protected", reason: "existing target differs" });
+		return result({
+			state: "unresolved",
+			issue: "contradictory_fact",
+			reason: "existing target differs",
+		});
 	}
-	if (priorDecision || priorRemoval)
-		return decision(
-			"protected",
-			"prior decision in this slot",
-			null,
-			lastAudit,
-		);
 	if (other)
-		return decision(
-			"unresolved",
-			"separate row occupies this slot",
-			null,
-			lastAudit,
-		);
+		return result({
+			state: "unresolved",
+			issue: "ambiguous_match",
+			reason: "separate row occupies this slot",
+		});
 	if (!candidate.vacancy)
-		return decision(
-			"unresolved",
-			"vacancy has no independent evidence",
-			null,
-			lastAudit,
-		);
-	return decision("insert", "reviewed missing fact", null, lastAudit);
+		return result({
+			state: "unresolved",
+			issue: "unverified_source",
+			reason: "vacancy has no independent evidence",
+		});
+	return result({ state: "insert", reason: "reviewed missing fact" });
 }
 
 export async function targetExists(tx: Transaction<DB>, target: Target) {

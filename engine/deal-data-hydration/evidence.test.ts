@@ -44,14 +44,11 @@ test("the importer registers only verified file bytes and preserves version iden
 	]);
 	await db.transaction().execute(async (tx) => {
 		assert.equal(
-			(await compareCandidate(tx, missing, "local")).state,
+			(await compareCandidate(tx, missing, true)).state,
 			"unresolved",
 		);
-		assert.equal(
-			(await compareCandidate(tx, wrong, "local")).state,
-			"unresolved",
-		);
-		assert.equal((await compareCandidate(tx, good, "local")).state, "insert");
+		assert.equal((await compareCandidate(tx, wrong, true)).state, "unresolved");
+		assert.equal((await compareCandidate(tx, good, true)).state, "insert");
 	});
 	await fixture.db.query(
 		"select set_config('engine.job', 'old_system', false)",
@@ -62,7 +59,7 @@ test("the importer registers only verified file bytes and preserves version iden
 		);
 		await insertCandidate(tx, good);
 		assert.equal(
-			(await compareCandidate(tx, good, "local")).state,
+			(await compareCandidate(tx, good, true)).state,
 			"already_present",
 		);
 	});
