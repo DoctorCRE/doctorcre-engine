@@ -2,6 +2,7 @@ import type { Browser } from "@e2e-dev/web";
 import { chromium } from "@playwright/test";
 import type { Screen } from "e2e";
 import { expect, type JsonValue } from "e2e";
+import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.mjs";
 import {
   clientWebsite,
   emptyTours,
@@ -333,7 +334,7 @@ test("B3 Deal Tours immediately taps a matching property on touch screens", {
   if (!baseUrl) throw Error("The spatial suite needs the fixture app's address");
   const { cookie } = await seed(app, browser, "realistic");
   const match = { id: "00000000-0000-4000-8000-000000009970", name: "Example Place", address: "300 Example Way" };
-  const touchBrowser = await chromium.launch();
+  const touchBrowser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
   try {
     for (const viewport of [
       { width: 320, height: 568 },
