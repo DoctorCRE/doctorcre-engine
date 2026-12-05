@@ -53,3 +53,26 @@ for (const width of [320, 390]) test(`Slice A market filters and drag handles ha
  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
  assert.deepEqual(writes, []);
 });
+
+// Every control a finger reaches on Leads, the open lead and its stage review is a whole 44px target, links and
+// disclosures included, at every phone and small touch screen size.
+for (const [width, height] of [[320, 568], [390, 844], [700, 900], [740, 390], [844, 390]]) test(`Leads, an open lead and its stage review keep 44px touch targets at ${width}x${height}`, async t => {
+ const browser = await chromium.launch(); t.after(() => browser.close());
+ const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, isMobile: true, reducedMotion: 'reduce' });
+ await routeLeads(page, { engineSignIn: true });
+ await page.goto('http://localhost/leads');
+ await page.getByRole('button', { name: 'Show territory', exact: true }).click();
+ await page.locator('.market-marker').first().waitFor({ state: 'attached' });
+ const small = scope => page.evaluate(selector => [...document.querySelector(selector).querySelectorAll('button, a[href], input, select, textarea, summary, [data-drag-handle]')]
+  .filter(node => node.checkVisibility() && !node.closest('.sr-only, .maplibregl-ctrl, details:not([open]) > :not(summary)'))
+  .map(node => ({ node, box: node.getBoundingClientRect() }))
+  .filter(({ box }) => box.width > 1 && (box.width < 44 || box.height < 44))
+  .map(({ node, box }) => `${(node.textContent.trim() || node.getAttribute('aria-label') || node.id).slice(0, 30)} ${Math.round(box.width)}x${Math.round(box.height)}`), scope);
+ assert.deepEqual(await small('.leads-workspace'), [], 'board');
+ await page.locator('#leadBoard .lead-open').first().click();
+ await page.locator('#leadDetail[open] #detailStage').waitFor();
+ assert.deepEqual(await small('#leadDetail'), [], 'open lead');
+ await page.locator('#detailStage').selectOption('qualified');
+ await page.locator('#stageDialog[open] .stage-proposal').waitFor();
+ assert.deepEqual(await small('#stageDialog'), [], 'stage review');
+});
