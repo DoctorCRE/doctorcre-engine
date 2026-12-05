@@ -107,6 +107,7 @@ const detailFields = (
 		correspondence: RawBuilder<unknown>;
 		stages: RawBuilder<unknown>;
 		sourceEmail: RawBuilder<unknown>;
+		docJobsInstalled: RawBuilder<boolean>;
 	},
 	{ correspondence, stageHistory }: HistoryCursors,
 	stageOrder: "mutation_order" | "occurred_at" = "mutation_order",
@@ -125,6 +126,7 @@ const detailFields = (
 	return sql<{
 		id: string;
 		fields: LeadDetailFields;
+		doc_jobs_installed: boolean;
 	}>`with opened_lead as materialized (${sources.lead}),
 	correspondence as materialized (
 		${sources.correspondence}
@@ -159,12 +161,13 @@ const detailFields = (
 			'has_more', (select count(*) > 100 from stage_tail),
 			'next_cursor', case when (select count(*) > 100 from stage_tail) then
 				(select e.mutation_order::text from stage_page e order by ${stageAscending} limit 1) end)
-	) as fields
+	) as fields, ${sources.docJobsInstalled} as doc_jobs_installed
 	from opened_lead l`.execute(db);
 };
 
 const legacyDetail = (leadId: string) => ({
 	sourceEmail: sql`select null::uuid`,
+	docJobsInstalled: sql<boolean>`false`,
 	lead: sql`select l.id, p.phone, p.email, l.notes
 		from lead l join party p on p.id = l.party_id where l.id = ${leadId}::uuid`,
 	correspondence: sql`select * from v_lead_workspace_correspondence where lead_id = ${leadId}::uuid`,
@@ -173,6 +176,7 @@ const legacyDetail = (leadId: string) => ({
 
 const nextDetail = (leadId: string, exact: boolean) => ({
 	sourceEmail: sql`select activity_id from lead_email_attention where party_id = l.id`,
+	docJobsInstalled: sql<boolean>`to_regclass('next.doc_child_job') is not null`,
 	lead: sql`select r.party_id as id,
 		(select concat(number, ' x' || extension) from party_phone
 			where party_id = r.party_id and is_primary) as phone,
@@ -385,12 +389,7 @@ export async function readNextLeadDetail(
 		.orderBy("doc.created_at", "desc")
 		.orderBy("doc.id")
 		.execute();
-	const {
-		rows: [storage],
-	} = await sql<{ installed: boolean }>`
-		select to_regclass('next.doc_child_job') is not null as installed
-	`.execute(db);
-	const doc_results = storage?.installed
+	const doc_results = opened.doc_jobs_installed
 		? await db
 				.selectFrom("doc_child_job")
 				.select(["id as job_id", "result_text as text", "result_href as href"])
