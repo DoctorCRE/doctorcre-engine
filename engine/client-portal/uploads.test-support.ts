@@ -2,7 +2,6 @@ import { createECDH, randomUUID } from "node:crypto";
 import type { TestContext } from "node:test";
 import { crc32, deflateSync } from "node:zlib";
 import { Hono } from "hono";
-import { sql } from "kysely";
 import { partnerPortalRequests } from "../deals/client-portal/requests.ts";
 import { partnerPortalSharing } from "../deals/client-portal/sharing.ts";
 import { partnerPortalTours } from "../deals/client-portal/tours.ts";
@@ -15,7 +14,6 @@ import {
 	randomToken,
 	tokenDigest,
 } from "./session.ts";
-import { portalTransaction } from "./transaction.ts";
 
 function pngChunk(type: string, content: Buffer) {
 	const chunk = Buffer.alloc(12 + content.length);
@@ -81,6 +79,38 @@ export function memoryBucket() {
 	const unavailable = () => {
 		throw new Error("Unexpected R2 method");
 	};
+	type PutValue = Parameters<R2Bucket["put"]>[1];
+	function put(
+		key: string,
+		value: PutValue,
+		options: R2PutOptions & { onlyIf: R2Conditional | Headers },
+	): Promise<R2Object | null>;
+	function put(
+		key: string,
+		value: PutValue,
+		options?: R2PutOptions,
+	): Promise<R2Object>;
+	async function put(
+		key: string,
+		value: PutValue,
+		options?: R2PutOptions,
+	): Promise<R2Object | null> {
+		if (!(value instanceof Uint8Array)) return unavailable();
+		const condition = options?.onlyIf;
+		if (
+			condition instanceof Headers ||
+			(condition && condition.etagDoesNotMatch !== "*")
+		)
+			return unavailable();
+		if (condition && objects.has(key)) return null;
+		const http = options?.httpMetadata;
+		const mime =
+			http instanceof Headers ? http.get("Content-Type") : http?.contentType;
+		objects.set(key, { data: Buffer.from(value), ...(mime ? { mime } : {}) });
+		const object = metadata(key);
+		if (!object) throw new Error("Fixture write failed");
+		return object;
+	}
 	const bucket: R2Bucket = {
 		async head(key) {
 			return metadata(key);
@@ -114,7 +144,7 @@ export function memoryBucket() {
 				blob: () => body.blob(),
 			};
 		},
-		put: unavailable,
+		put,
 		resumeMultipartUpload: unavailable,
 		list: unavailable,
 		async delete(keys) {
@@ -189,6 +219,9 @@ export async function laneCFixture(t: TestContext) {
 	const portalLogin = new URL(connectionString);
 	portalLogin.username = "engine_client_portal";
 	const work: Promise<void>[] = [];
+	const waitUntil = (task: Promise<void>) => {
+		work.push(task);
+	};
 	const r2 = memoryBucket();
 	const notices: unknown[] = [];
 	await db.query(await readSchema("partner-auth.sql"));
@@ -329,42 +362,23 @@ export async function laneCFixture(t: TestContext) {
 				headers: await headersFor(who, init?.headers),
 			}),
 			env,
-			(task) => {
-				work.push(task);
-			},
+			waitUntil,
 		);
-	const context = async (
-		path: string,
-		run: (ctx: import("./router.ts").PortalRouteContext) => Promise<unknown>,
-		init: RequestInit,
-	) => {
+	const context = async (path: string, init: RequestInit) => {
 		const url = new URL(path, origin);
-		const signed = {
-			kind: "client",
-			digest: digests.member,
-			csrf: await csrf("member"),
-		} as const;
-		return portalTransaction(
-			portalLogin.href,
-			"client",
-			signed.digest,
-			async (tx) => {
-				await sql`select portal_session_party()`.execute(tx);
-				return run({
-					db: tx,
-					request: new Request(url, init),
-					url,
-					env,
-					session: signed,
-					party: member,
-					deal,
-					id: request,
-					waitUntil: (task) => {
-						work.push(task);
-					},
-				});
+		return {
+			request: new Request(url, init),
+			url,
+			env,
+			session: {
+				kind: "client" as const,
+				digest: digests.member,
+				csrf: await csrf("member"),
 			},
-		);
+			deal,
+			id: request,
+			waitUntil,
+		};
 	};
 	const app = new Hono<
 		PartnerSessionEnv & {
