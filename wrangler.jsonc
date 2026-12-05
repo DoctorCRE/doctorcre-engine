@@ -62,6 +62,9 @@
 			"id": "9890d06fa69545e1a4a102e2ffa26dea"
 		}
 	],
+	"kv_namespaces": [
+		{ "binding": "SOCIAL_TOKENS", "id": "d5b36e81489243c48e0490cb02fdd395" }
+	],
 	"r2_buckets": [
 		{ "binding": "POST_MEDIA", "bucket_name": "doctorcre-post-media" },
 		{ "binding": "DEAL_DOCUMENTS", "bucket_name": "carr-documents" }
@@ -126,6 +129,9 @@
 					"binding": "PARTNER_AUTH_DATABASE",
 					"id": "4edab12684f3448b87ca5290e03dbc9d"
 				}
+			],
+			"kv_namespaces": [
+				{ "binding": "SOCIAL_TOKENS", "id": "59bc67e6983041808c1aae21f32e89fb" }
 			],
 			"r2_buckets": [
 				{
