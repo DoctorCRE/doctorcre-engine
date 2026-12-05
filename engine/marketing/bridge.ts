@@ -206,9 +206,13 @@ function scheduler(apiKey: string, fetcher: typeof fetch) {
 				if (accountId && owners.length === 1 && post.platform_account_id)
 					return { accountId, pageId: post.platform_account_id };
 			} else {
+				const accountId =
+					post.platform === "linkedin"
+						? post.platform_account_id?.trim()
+						: undefined;
 				const handle = post.handle.replace(/^@/, "").toLowerCase();
-				const matches = accounts.items.filter(
-					(a) => a.username?.toLowerCase() === handle,
+				const matches = accounts.items.filter((a) =>
+					accountId ? a.id === accountId : a.username?.toLowerCase() === handle,
 				);
 				const [account] = matches;
 				if (account && matches.length === 1) return { accountId: account.id };

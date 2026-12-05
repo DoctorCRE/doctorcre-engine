@@ -1234,3 +1234,154 @@ export const sparseActivityRoom: Json = {
     { id: uuid(9993), kind: "note", actor: "joe", text: longNote, created_at: at(-9, 16) },
   ],
 };
+
+/*
+ * Leads boards shaped like the partners' real board on 2026-12-05 (counts only, every name made up): most leads are New
+ * or Nurture, a handful are in Outreach, Qualified and Engaged, Opportunity is empty, about a quarter have no market, one
+ * market holds most of the rest, about half are claimed, a few are new from email, and names run from short to very long.
+ */
+const leadStages = [
+  "new",
+  "qualified",
+  "outreach_active",
+  "engaged",
+  "nurture_drip",
+  "opportunity",
+  "archived",
+] as const;
+type LeadStage = (typeof leadStages)[number];
+const leadMarkets: (readonly [string, string] | null)[] = [
+  ...Array.from({ length: 6 }, () => null),
+  ...Array.from({ length: 5 }, () => ["Pensacola", "FL"] as const),
+  ["Panama City", "FL"],
+  ["Tallahassee", "FL"],
+  ["Dothan", "AL"],
+  ["Mobile", "AL"],
+  ["Destin", "FL"],
+  ["Fairhope", "AL"],
+  ["Foley", "AL"],
+  ["Crestview", "FL"],
+  ["Gulf Breeze", "FL"],
+  ["Navarre", "FL"],
+  ["Niceville", "FL"],
+  ["Milton", "FL"],
+  ["Daphne", "AL"],
+  ["Pace", "FL"],
+  ["Fort Walton Beach", "FL"],
+  ["Panama City Beach", "FL"],
+  ["Santa Rosa Beach", "FL"],
+  ["Gulf Shores", "AL"],
+  ["Orange Beach", "AL"],
+  ["Bay Minette", "AL"],
+];
+const leadNames = [
+  "Demo Dental",
+  "Demo Coastal Family Dentistry",
+  "Demo Bayside Pediatric Therapy Group, LLC",
+  "Demo Northshore Occupational Health and Rehabilitation Partners of the Gulf Coast Region",
+  "Demo Harbor Vision",
+  "Demo Pine Hill Counseling Center PA",
+];
+const leadSpecialties = ["Dental", "Pediatrics", "Physical therapy", "Behavioral health", "Optometry", "Dermatology"];
+const leadId = (index: number) => uuid(20000 + index);
+function demoLead(index: number, stage: LeadStage): Json {
+  const market = leadMarkets[index % leadMarkets.length];
+  return {
+    id: leadId(index),
+    party_id: uuid(30000 + index),
+    registry_ref: `L-${index}`,
+    base_version: 1,
+    doctor_name: `${leadNames[index % leadNames.length]} ${String(index).padStart(3, "0")}`,
+    ...(market ? { city: market[0], state: market[1] } : {}),
+    specialty: `${leadSpecialties[index % leadSpecialties.length]}${index % 7 ? "" : ` ${index % 5}`}`,
+    stage,
+    score: 90 - (index % 60),
+    suppressed: false,
+    owner: index % 9 < 5 ? (index % 2 ? "joe" : "dell") : null,
+    new_from_email: index % 41 === 3,
+    possible_clients: [],
+  };
+}
+export type LeadBoard = { schema_version: string; generated_at: string; last_search_at: string; leads: Json[] };
+function leadBoard(counts: Partial<Record<LeadStage, number>>): LeadBoard {
+  let index = 0;
+  return {
+    schema_version: "lead-workspace.v1",
+    generated_at: "2026-12-03T17:30:00Z",
+    last_search_at: "2026-12-03T14:00:00Z",
+    leads: leadStages.flatMap((stage) => Array.from({ length: counts[stage] ?? 0 }, () => demoLead(++index, stage))),
+  };
+}
+export const sparseLeadBoard = leadBoard({ new: 2, outreach_active: 1 });
+export const populatedLeadBoard = leadBoard({
+  new: 18,
+  qualified: 3,
+  outreach_active: 6,
+  engaged: 2,
+  nurture_drip: 12,
+  opportunity: 2,
+  archived: 3,
+});
+export const heavyLeadBoard = leadBoard({
+  new: 234,
+  qualified: 3,
+  outreach_active: 10,
+  engaged: 2,
+  nurture_drip: 133,
+  archived: 25,
+});
+/** A lead's drawer: contact links, notes, two pieces of correspondence and a stage change. */
+export function demoLeadDetail(row: Json): Json {
+  return {
+    ...row,
+    phone: "+1-555-010-0000",
+    email: "demo@example.test",
+    notes: "Demo practice is planning a second location.\n\nOriginal demo entry with room requirements.",
+    est_lease_event: "2027-03-01",
+    correspondence: [
+      {
+        id: uuid(40001),
+        kind: "email_in",
+        occurred_at: "2026-11-20T15:00:00Z",
+        summary: "Demo reply confirms interest in a tour.",
+        detail: "Demo original email: please show available space near the hospital.",
+      },
+      {
+        id: uuid(40002),
+        kind: "meeting",
+        occurred_at: "2026-11-12T17:00:00Z",
+        summary: "Demo space plans discussed.",
+        detail: "Demo calendar entry: 2,000 square feet.",
+      },
+    ],
+    stage_history: [
+      {
+        event_id: uuid(40003),
+        prior_stage: "new",
+        stage: "outreach_active",
+        occurred_at: "2026-11-01T15:00:00Z",
+        reason: "Demo first outreach sent",
+      },
+    ],
+  };
+}
+/** Quiet follow-ups that mark every seventh lead on a board late. */
+export function demoQuietFollowUps(board: LeadBoard): Json {
+  const leads = board.leads.filter((_, index) => index % 7 === 1);
+  return {
+    schema_version: "quiet-follow-ups.v1",
+    cadence: { lead_days: 45, vendor_days: 90 },
+    proposals: leads.map((lead) => ({
+      subject_type: "lead",
+      subject_id: lead.id ?? null,
+      ref: lead.registry_ref ?? null,
+      name: lead.doctor_name ?? null,
+      basis: "created_at",
+      anchor_on: "2026-09-01",
+      due_on: "2026-10-16",
+      days_overdue: 48,
+    })),
+    sent: false,
+    tasks_created: false,
+  };
+}

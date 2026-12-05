@@ -4,7 +4,7 @@
 }
 .knowledge :is(h1,h2,h3,p,ul,dl),
 .workflow-card :is(h2,h3,p,ul,dl) { margin-block: 0 var(--space-2, 8px); }
-.knowledge-toolbar,.knowledge-actions {
+.knowledge-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -24,22 +24,6 @@
   padding-inline: 8px;
 }
 .knowledge :is(button,a),.workflow-card :is(button,a),.loan-programs summary { overflow-wrap: anywhere; }
-.knowledge-list { padding: 0; list-style: none; }
-.knowledge-list li { border-block-end: 1px solid var(--hairline); }
-/* A revision is one hairline row: name, kind, status and last checked (flows B5). */
-.knowledge-list button {
-  display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 4px 12px;
-  align-items: center;
-  inline-size: 100%;
-  min-block-size: 36px;
-  padding: 4px 0;
-  border: 0;
-  text-align: start;
-  background: transparent;
-  cursor: pointer;
-}
 .knowledge-form {
   display: grid;
   grid-template-columns: repeat(auto-fit,minmax(min(100%, 160px),1fr));
@@ -47,18 +31,8 @@
   margin-block: 8px 16px;
 }
 .knowledge-form label { display: grid; gap: 4px; min-inline-size: 0; }
-.knowledge-list button > span { color: var(--fg-muted); font-size: var(--font-size-1); }
-@media (max-width: 760px) {
-  .knowledge-list button { grid-template-columns: auto minmax(0, 1fr) auto; gap: 2px 8px; }
-  .knowledge-list button > strong { grid-column: 1 / -1; }
-}
-/* The disclosed filters share one toolbar row, which scrolls sideways when it must. */
-.knowledge-filters { display: flex; flex-wrap: nowrap; align-items: end; gap: 8px; margin-block: 8px; overflow-x: auto; scrollbar-width: thin; }
-.knowledge-filters label { display: grid; flex: 0 0 9rem; gap: 2px; font-size: var(--font-size-1); }
-.knowledge-filters .knowledge-actions { display: flex; flex: none; gap: 8px; }
 .knowledge-form .knowledge-actions,.knowledge-form .wide { grid-column: 1 / -1; }
 .knowledge-detail,.workflow-card { overflow-wrap: anywhere; }
-.knowledge-detail { max-inline-size: 720px; }
 .knowledge-detail dl,.workflow-card dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; }
 .knowledge-detail dd,.workflow-card dd { margin: 0; }
 .workflow-card {
@@ -105,4 +79,218 @@
 @media (pointer: coarse) {
   .workflow-open,.workflow-touch,.workflow-card summary,.knowledge summary { min-block-size: 44px; min-inline-size: 44px; }
   .workflow-card summary,.knowledge summary { align-content: center; }
+}
+
+/*
+ * The Knowledge page (flows B5). Its view choices share the tab row, as the playbook's do. Revisions are hairline rows;
+ * an opened revision sits beside them on a computer and takes the screen on a phone.
+ */
+body:has(#main.knowledge) {
+  /* A field, button, chosen view or mark edge that holds 3:1 against either surface in every theme; the hairline would not. */
+  --knowledge-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
+}
+body:has(#knowledgeReview[hidden]) .knowledge-bar { display: none; }
+.knowledge-bar { display: flex; flex: none; align-items: center; gap: var(--space-1); min-inline-size: max-content; margin: 0; padding: 0 0 0 var(--space-2); border: 0; border-inline-start: var(--hairline-width) solid var(--hairline); }
+/* The chosen tab and view carry an edge, not only a tint, so they read as chosen in every theme. */
+body:has(#main.knowledge) #appTabsSlot :is([aria-selected="true"], [aria-pressed="true"]):not(:focus-visible) { outline: var(--hairline-width) solid var(--fg-muted); outline-offset: calc(-1 * var(--hairline-width)); }
+body:has(#main.knowledge) .playbook-bar :is(input, select) { border-color: var(--knowledge-edge); }
+/* The tab row slides sideways on a narrow screen; a hairline fold marks views past its edge. */
+body:has(#main.knowledge) #appTabsSlot { container-type: scroll-state; overscroll-behavior-x: contain; }
+#main.knowledge .knowledge-filters { container-type: scroll-state; }
+:is(body:has(#main.knowledge) #appTabsSlot, #main.knowledge .knowledge-filters)::after {
+  content: "";
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  display: none;
+  flex: none;
+  align-self: stretch;
+  width: var(--space-4);
+  margin-inline-start: calc(-1 * var(--space-4));
+  border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+  background: var(--knowledge-fold-ground, var(--ground));
+}
+@container scroll-state(scrollable: inline-end) {
+  :is(body:has(#main.knowledge) #appTabsSlot, #main.knowledge .knowledge-filters)::after { display: block; }
+}
+
+#main.knowledge :is(input, select, textarea) { border-color: var(--knowledge-edge); }
+#main.knowledge .btn:not(.btn-quiet, .btn-primary) { border-color: var(--knowledge-edge); }
+/* The page's button rule would pass its text color to a filled button; the fill keeps its own ink and a toned edge. */
+#main.knowledge .btn-primary { border-color: color-mix(in srgb, var(--accent) 60%, var(--fg)); color: var(--on-accent); }
+#main.knowledge .knowledge-filters { display: flex; flex-wrap: nowrap; align-items: end; gap: var(--space-2); margin: 0 0 var(--space-2); padding-block: var(--space-2); overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+#main.knowledge .knowledge-filters label { display: grid; flex: 0 0 9rem; gap: 2px; color: var(--fg-muted); font-size: var(--font-size-1); }
+#main.knowledge .knowledge-filters .knowledge-actions { flex: none; flex-wrap: nowrap; }
+
+#main.knowledge .knowledge-rows { container: knowledge-rows / inline-size scroll-state; }
+#main.knowledge .knowledge-rows > :is(p, .knowledge-towns) { margin: 0; padding: var(--space-2) var(--space-3); }
+#main.knowledge .knowledge-list { margin: 0; padding: 0; list-style: none; }
+#main.knowledge .knowledge-list > li { border-block-end: var(--hairline-width) solid var(--hairline); }
+/* A narrow list reads the name, then kind, status and last check on one wrapping line. */
+#main.knowledge .knowledge-list button {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 0;
+  inline-size: 100%;
+  min-block-size: max(40px, var(--touch));
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--fg);
+  text-align: start;
+  cursor: pointer;
+  transition: background var(--duration-fast);
+}
+@media (hover: hover) { #main.knowledge .knowledge-list button:hover { background: var(--surface-2); } }
+#main.knowledge .knowledge-list button[aria-current="true"] { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--fg); }
+#main.knowledge .knowledge-list button > strong { flex: 1 0 100%; line-height: 1.3; }
+#main.knowledge .knowledge-list button > span { color: var(--fg-muted); font-size: var(--font-size-1); }
+#main.knowledge .knowledge-list button > span:not(:first-of-type, .knowledge-due)::before { content: "\a0·\a0"; }
+#main.knowledge .knowledge-list button > .knowledge-due { margin-inline-start: var(--space-2); }
+#main.knowledge .knowledge-due { display: inline-block; padding: 0 var(--space-2); border: var(--hairline-width) solid currentColor; border-radius: var(--radius-round); color: var(--status-warn-ink); font-size: var(--font-size-1); }
+#main.knowledge .knowledge-list button > span.knowledge-due { color: var(--status-warn-ink); }
+/* A wide list sets kind, status and last check in columns beside the name. */
+@container knowledge-rows (width >= 52rem) {
+  #main.knowledge .knowledge-list button { display: grid; grid-template-columns: minmax(0, 1fr) 9rem 10rem 10rem; align-items: center; column-gap: var(--space-4); }
+  #main.knowledge .knowledge-list button > span:not(:first-of-type, .knowledge-due)::before { content: none; }
+  #main.knowledge .knowledge-list button > .knowledge-due { grid-area: 2 / 1; justify-self: start; margin: 0; }
+}
+#main.knowledge .knowledge-towns h2 { margin-block: var(--space-3) var(--space-1); font-size: var(--font-size-2); }
+#main.knowledge .knowledge-towns ul { margin: 0; padding: 0; list-style: none; }
+#main.knowledge .knowledge-towns li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--space-2); padding-block: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
+#main.knowledge .knowledge-towns li > span:not(.knowledge-due) { color: var(--fg-muted); font-size: var(--font-size-1); }
+
+/* An opened revision: what it is and the decision first, then its evidence and to-dos. */
+#main.knowledge .knowledge-detail { min-width: 0; }
+#main.knowledge .knowledge-detail-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: var(--space-2) var(--space-3); }
+#main.knowledge .knowledge-detail-head > * { grid-column: 1 / -1; margin: 0; }
+#main.knowledge .knowledge-detail-head > h2 { font-size: var(--font-size-3); line-height: 1.3; }
+/* Focus lands on the heading so a screen reader starts there; it is not a control, so it draws no ring. */
+#main.knowledge .knowledge-detail-head > h2:focus { outline: none; }
+#main.knowledge .knowledge-meta { color: var(--fg-muted); font-size: var(--font-size-1); }
+#main.knowledge .knowledge-detail-head > .knowledge-due { justify-self: start; }
+#main.knowledge .knowledge-close { justify-self: start; margin-inline-start: calc(-1 * var(--space-4)); }
+#main.knowledge .knowledge-close-wide { display: none; }
+#main.knowledge .knowledge-decide { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); }
+#main.knowledge .knowledge-decide .knowledge-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2) var(--space-3); margin: 0; }
+#main.knowledge .knowledge-decide label { display: grid; gap: 2px; color: var(--fg-muted); font-size: var(--font-size-1); }
+#main.knowledge .knowledge-decide input { color: var(--fg); }
+#main.knowledge .knowledge-detail-head [role="status"] { color: var(--fg-muted); }
+#main.knowledge .knowledge-detail-body { padding-block: var(--space-3); }
+#main.knowledge .knowledge-detail-body > * { max-inline-size: 80ch; }
+#main.knowledge .knowledge-detail-body > p { white-space: pre-line; }
+#main.knowledge .knowledge-detail-body h3 { margin-block: var(--space-4) var(--space-2); font-size: var(--font-size-2); }
+#main.knowledge .knowledge-detail-body h4 { margin-block: var(--space-2) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+#main.knowledge .knowledge-detail-body :is(ul, ol) { margin-block: 0 var(--space-2); padding-inline-start: var(--space-5); }
+#main.knowledge .knowledge-detail-body li + li { margin-block-start: var(--space-1); }
+#main.knowledge .knowledge-detail-body dl { margin-block: 0 var(--space-2); }
+#main.knowledge .knowledge-detail-body dt { color: var(--fg-muted); }
+
+/*
+ * Computer: Revisions and the playbook are each one flush surface under the tab row, and the page never scrolls.
+ * The list and an opened revision share the surface on a hairline seam; each scrolls itself.
+ */
+@media (min-width: 1024px) {
+  #main.knowledge { display: flex; flex-direction: column; height: 100%; }
+  #main.knowledge > #knowledgeReview:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  #main.knowledge .knowledge-review {
+    --knowledge-fold-ground: var(--surface-1);
+    display: grid;
+    flex: 1;
+    grid-template: auto minmax(0, 1fr) / minmax(0, 1fr);
+    min-height: 0;
+    border: var(--hairline-width) solid var(--hairline);
+    border-radius: var(--panel-radius);
+    background: var(--surface-1);
+    overflow: clip;
+  }
+  #main.knowledge .knowledge-review[data-open] { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); }
+  #main.knowledge .knowledge-review > .knowledge-filters { grid-area: 1 / 1 / 2 / -1; margin: 0; padding-inline: var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
+  #main.knowledge .knowledge-review > .knowledge-rows { grid-area: 2 / 1; }
+  #main.knowledge .knowledge-review > .knowledge-detail { display: flex; grid-area: 2 / 2; flex-direction: column; min-height: 0; border-inline-start: var(--hairline-width) solid var(--hairline); }
+  #main.knowledge .knowledge-detail-head { flex: none; padding: var(--space-3) var(--space-4); border-block-end: var(--hairline-width) solid var(--hairline); }
+  #main.knowledge .knowledge-detail-head > .knowledge-close { grid-area: 1 / 2; margin: calc(-1 * var(--space-1)) calc(-1 * var(--space-2)) 0 0; }
+  #main.knowledge .knowledge-detail-head > h2 { grid-area: 1 / 1; }
+  #main.knowledge .knowledge-close-wide { display: inline; }
+  #main.knowledge .knowledge-close-narrow { display: none; }
+  #main.knowledge .knowledge-detail-body { padding: var(--space-3) var(--space-4) var(--space-4); container-type: scroll-state; }
+  #main.knowledge :is(.knowledge-rows, .knowledge-detail-body) {
+    position: relative;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+  }
+  #main.knowledge :is(.knowledge-rows, .knowledge-detail-body)::-webkit-scrollbar { display: none; }
+  #main.knowledge :is(.knowledge-rows, .knowledge-detail-body) > * { flex: none; }
+  #main.knowledge .knowledge-list > li:last-child { border-block-end: 0; }
+  /* A hairline fold marks rows or text hidden below a pane's frame. */
+  #main.knowledge :is(.knowledge-rows, .knowledge-detail-body)::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: none;
+    flex: none;
+    height: 0;
+    margin-block-start: auto;
+    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+  }
+  #main.knowledge .knowledge-detail-body::after { margin-inline: calc(-1 * var(--space-4)); bottom: calc(-1 * var(--space-4)); }
+  @container scroll-state(scrollable: bottom) {
+    #main.knowledge :is(.knowledge-rows, .knowledge-detail-body)::after { display: block; }
+  }
+
+  /* The playbook board is framed like Revisions; its lanes meet at the advisory seams and scroll their own steps. */
+  /* With or without a deal, the frame sits the same inset from the tab row as Revisions does. */
+  #appMainSlot:has(> #main.knowledge > #dealPlaybook:not([hidden])) { padding-block-start: 0; }
+  #main.knowledge > #dealPlaybook { padding-block-start: var(--pad); }
+  #main.knowledge > #dealPlaybook > .playbook { border: var(--hairline-width) solid var(--hairline); border-radius: var(--panel-radius); background: var(--surface-1); overflow: clip; }
+  #main.knowledge .playbook-inspector { border-inline-start: var(--hairline-width) solid var(--hairline); box-shadow: none; }
+}
+
+/* A narrow computer tightens the tab row so both tabs' choices stay in the top bar; it never jumps to a second row. */
+@media (min-width: 1024px) and (max-width: 1279px) {
+  body:has(#main.knowledge) #appTabsSlot button { padding-inline: var(--space-2); }
+  body:has(#main.knowledge) .playbook-bar input { width: 7rem; }
+}
+
+/* Phone and small touch screen: the page scrolls, and an opened revision takes the screen until Back. */
+@media (width < 1024px) {
+  #main.knowledge .knowledge-review[data-open] > :is(.knowledge-rows, .knowledge-filters) { display: none; }
+  #main.knowledge .knowledge-list button { padding-inline: var(--space-1); }
+  #main.knowledge .knowledge-rows > :is(p, .knowledge-towns) { padding-inline: var(--space-1); }
+  /* The board already slides sideways here, so lanes widen enough to set step names in whole words. */
+  #main.knowledge .playbook-lanes { grid-template-columns: repeat(8, minmax(11rem, 1fr)); min-width: calc(8 * 11rem + 2 * var(--space-4)); }
+  #main.knowledge .knowledge-detail-head > h2 { scroll-margin-block-start: calc(var(--mobile-topbar-height, 52px) + var(--touch) + var(--space-4)); }
+}
+
+/* The playbook's lanes and board slide inside their frame; a hairline fold marks steps or phases past its edge. */
+/* Knowledge is where steps are read, so each step shows its whole name. */
+#main.knowledge .playbook-step-copy > span { display: block; -webkit-line-clamp: unset; }
+#main.knowledge .playbook-lane-steps { display: flex; flex-direction: column; container-type: scroll-state; }
+#main.knowledge .playbook-lane-steps > * { flex: none; }
+#main.knowledge .playbook-lane-steps::after { content: ""; position: sticky; bottom: calc(-1 * var(--space-1)); z-index: 1; display: none; flex: none; height: 0; margin: auto calc(-1 * var(--space-1)) 0; border-block-start: var(--hairline-width) solid var(--fg-quiet); }
+#main.knowledge .playbook-scroll { display: flex; container-type: scroll-state; }
+#main.knowledge .playbook-scroll > .playbook-lanes { flex: none; }
+#main.knowledge .playbook-scroll::after { content: ""; position: sticky; right: 0; z-index: 1; display: none; flex: none; width: 0; border-inline-end: var(--hairline-width) solid var(--fg-quiet); }
+@container scroll-state(scrollable: bottom) {
+  #main.knowledge .playbook-lane-steps::after { display: block; }
+}
+@container scroll-state(scrollable: inline-end) {
+  #main.knowledge .playbook-scroll::after { display: block; }
+}
+
+/* A filled playbook button's ring sits outside it, where it meets the ground, not the matching fill. */
+#main.knowledge .playbook button.playbook-primary:focus-visible { outline-offset: 2px; }
+body:has(#main.knowledge) :is(.playbook, .playbook-bar) input::placeholder { color: var(--fg-muted); opacity: 1; }
+/* The chosen step carries an edge, not only a tint, as the chosen tab and view do. */
+#main.knowledge .playbook-step[aria-pressed="true"]:not(:focus-visible) { outline: var(--hairline-width) solid var(--fg-muted); outline-offset: calc(-1 * var(--hairline-width)); }
+@media (pointer: coarse) {
+  #main.knowledge a { display: inline-flex; align-items: center; min-inline-size: var(--touch); min-block-size: var(--touch); }
 }
