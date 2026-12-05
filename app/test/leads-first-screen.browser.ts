@@ -454,7 +454,8 @@ test("Leads stage actions are quiet and markets answer the pointer", async (t) =
   assert.equal(expand.backgroundColor, "rgba(0, 0, 0, 0)", `Show all has no fill at rest: ${JSON.stringify(expand)}`);
   const chip = page.locator("#marketCounts [data-market]").first();
   const rest = await style(page, "#marketCounts [data-market]");
-  assert.equal(rest.borderTopColor, "rgba(0, 0, 0, 0)", `a market chip draws no outline: ${JSON.stringify(rest)}`);
+  // A market chip is a control, so its edge is painted; spatial-leads.e2e.ts proves it holds 3:1 in every theme.
+  assert.notEqual(rest.borderTopColor, "rgba(0, 0, 0, 0)", `a market chip draws its edge: ${JSON.stringify(rest)}`);
   await chip.hover();
   const hover = await style(page, "#marketCounts [data-market]");
   assert.notEqual(hover.backgroundColor, rest.backgroundColor, "a hovered market changes fill");
