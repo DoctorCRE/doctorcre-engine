@@ -70,10 +70,12 @@ let recentSearchesObserver = null;
 function syncRecentSearchChipReach() {
   const bar = $("recentSearches");
   if (!bar) return;
+  // A row that slides sideways brings every chip into view, so none is held back.
+  const slides = bar.ownerDocument.defaultView?.getComputedStyle(bar).overflowX !== "hidden";
   const row = bar.getBoundingClientRect();
   for (const chip of bar.querySelectorAll("[data-recent]")) {
     const box = chip.getBoundingClientRect();
-    const fits = box.left >= row.left - 0.5
+    const fits = slides || box.left >= row.left - 0.5
       && box.right <= row.right + 0.5
       && box.top >= row.top - 0.5
       && box.bottom <= row.bottom + 0.5;
@@ -97,9 +99,18 @@ function renderRecentSearches() {
   watchRecentSearchChips(bar);
 }
 
+/** Saved views open from an empty search too; saving one needs a search to save. */
+function showSavedViews() {
+  const typed = Boolean(view.query.trim());
+  document.querySelector('[data-search="views"]').hidden = !typed && !view.views.length;
+  for (const id of ["saveViewName", "saveViewButton"]) $(id).hidden = !typed;
+  $("resetViewsButton").hidden = !view.views.length;
+}
+
 function renderSavedViews() {
   const list = $("savedViewList");
   if (!list) return;
+  showSavedViews();
   list.innerHTML = view.views.map((saved) => `<span class="saved-view"><a class="chip" href="${escapeHtml(searchAddress(saved))}" data-view="${escapeHtml(saved.name)}">${escapeHtml(saved.name)}</a><button class="chip" type="button" data-rename="${escapeHtml(saved.name)}">Rename</button></span>`).join("");
 }
 
@@ -118,7 +129,7 @@ function render() {
   const shown = applyScope(groups, view.kinds);
   const phase = view.status === "ready" && !groups.length ? "no_match" : view.status;
   document.querySelector('[data-search="scope"]').hidden = !groups.length;
-  document.querySelector('[data-search="views"]').hidden = !view.query.trim();
+  showSavedViews();
 
   const input = $("searchQuery");
   if (input && input.value !== view.query) input.value = view.query;
@@ -307,6 +318,8 @@ function wire() {
   $("resetViewsButton")?.addEventListener("click", () => {
     view.views = writeSavedViews(storage, Object.freeze([]), savedViewActor);
     renderSavedViews();
+    // Reset leaves with the last view, so focus moves to where the next one is named.
+    ($("saveViewName")?.hidden ? $("searchQuery") : $("saveViewName"))?.focus();
   });
 
   globalThis.addEventListener?.("popstate", () => restoreFromAddress({ reread: true }));
