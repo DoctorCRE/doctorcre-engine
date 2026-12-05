@@ -134,7 +134,9 @@ test("Charts keeps every market reachable when the Market × Attention legend wr
   const report = JSON.stringify(market);
   expect(market.wrapped, report).toBe(true);
   if (!("checks" in market)) throw new Error(report);
-  expect(market.checks[1].scrolled, report).toBe(150);
+  const secondCheck = market.checks[1];
+  if (!secondCheck) throw new Error(report);
+  expect(secondCheck.scrolled, report).toBe(150);
   for (const check of market.checks) {
     expect(check.scrolled, report).toBeGreaterThan(0);
     expect(check.reached, report).toBeGreaterThan(0);
