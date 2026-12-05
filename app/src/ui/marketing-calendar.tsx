@@ -43,7 +43,7 @@ export function Calendar({
         return (
           <section
             key={day}
-            className="marketing-calendar-day"
+            className="marketing-calendar-day marketing-pane"
             aria-label={label}
             aria-current={day === today ? "date" : undefined}
           >

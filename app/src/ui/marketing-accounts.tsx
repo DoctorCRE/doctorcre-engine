@@ -87,14 +87,16 @@ export function Accounts({
     return (
       <>
         {status}
-        <p role="status">Reading the social accounts…</p>
+        <p className="marketing-state" role="status">
+          Reading the social accounts…
+        </p>
       </>
     );
   if (read.state === "failed")
     return (
       <>
         {status}
-        <p role="status">
+        <p className="marketing-state" role="status">
           The social accounts are unavailable.{" "}
           <button className="btn" type="button" onClick={() => void reload()}>
             Try again
@@ -113,9 +115,9 @@ export function Accounts({
     <>
       {status}
       {read.data.length === 0 ? (
-        <p>No social accounts.</p>
+        <p className="marketing-state">No social accounts.</p>
       ) : (
-        <ul className="marketing-accounts" aria-label="Social accounts">
+        <ul className="marketing-accounts marketing-pane" aria-label="Social accounts">
           {read.data.map((account) => {
             const name = `${platformLabels[account.platform] ?? words(account.platform)} · ${account.handle}`;
             const signIn = signedIn(account.connection);

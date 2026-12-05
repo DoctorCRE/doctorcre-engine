@@ -213,10 +213,15 @@ export function LinkedInDay7({
   reload: () => void;
 }) {
   const [notice, setNotice] = useState("");
-  if (queue.state === "loading" || syncs.state === "loading") return <p role="status">Reading LinkedIn numbers…</p>;
+  if (queue.state === "loading" || syncs.state === "loading")
+    return (
+      <p className="marketing-state" role="status">
+        Reading LinkedIn numbers…
+      </p>
+    );
   if (queue.state === "failed" || syncs.state === "failed")
     return (
-      <p role="status">
+      <p className="marketing-state" role="status">
         LinkedIn numbers are unavailable.{" "}
         <button className="btn" type="button" onClick={reload}>
           Try again
@@ -233,38 +238,42 @@ export function LinkedInDay7({
   };
   return (
     <section className="marketing-linkedin" aria-label="LinkedIn day 7">
-      {linkedInSyncLines(queue.data, view, syncs.data, api.today).map((line) => (
-        <p key={line} className="marketing-muted">
-          {line}
+      <div className="marketing-toolbar marketing-syncs">
+        {linkedInSyncLines(queue.data, view, syncs.data, api.today).map((line) => (
+          <p key={line} className="marketing-muted">
+            {line}
+          </p>
+        ))}
+        <p className="marketing-muted">
+          {syncLine("Meta sync", syncFor({ syncs: syncs.data, source: "meta_insights", ownerId: null }), api.today)}
         </p>
-      ))}
-      <p className="marketing-muted">
-        {syncLine("Meta sync", syncFor({ syncs: syncs.data, source: "meta_insights", ownerId: null }), api.today)}
-      </p>
-      {notice && (
-        <p className="marketing-feedback" role="status">
-          {notice}
-        </p>
-      )}
-      {missing.length > 0 && (
-        <ul className="marketing-linkedin-list" aria-label="Missing day-7 numbers">
-          {missing.map((post) => (
-            <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
-          ))}
-        </ul>
-      )}
-      {posts.length > missing.length && (
-        <details>
-          <summary>Measured posts ({posts.length - missing.length})</summary>
-          <ul className="marketing-linkedin-list" aria-label="Measured posts">
-            {posts
-              .filter((post) => !missingDay7(post))
-              .map((post) => (
-                <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
-              ))}
+        {notice && (
+          <p className="marketing-feedback" role="status">
+            {notice}
+          </p>
+        )}
+      </div>
+      <div className="marketing-pane">
+        {missing.length > 0 && (
+          <ul className="marketing-linkedin-list" aria-label="Missing day-7 numbers">
+            {missing.map((post) => (
+              <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
+            ))}
           </ul>
-        </details>
-      )}
+        )}
+        {posts.length > missing.length && (
+          <details>
+            <summary>Measured posts ({posts.length - missing.length})</summary>
+            <ul className="marketing-linkedin-list" aria-label="Measured posts">
+              {posts
+                .filter((post) => !missingDay7(post))
+                .map((post) => (
+                  <PostRow key={post.post_id} post={post} api={api} allPartners={allPartners} onSaved={onSaved} />
+                ))}
+            </ul>
+          </details>
+        )}
+      </div>
     </section>
   );
 }

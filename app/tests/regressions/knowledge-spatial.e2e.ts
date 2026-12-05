@@ -344,8 +344,7 @@ test("B5 Knowledge marks rows, text and choices past each frame's edge", spatial
     if (list) list.scrollTop = list.scrollHeight;
     return null;
   });
-  await settled(browser);
-  expect(await fold(browser, ".knowledge-rows"), "list fold at its end").toBe(false);
+  await expect.poll(() => fold(browser, ".knowledge-rows"), { message: "list fold at its end" }).toBe(false);
   await openRevision(browser, knowledgeWorkflowId);
   expect(await fold(browser, ".knowledge-detail-body"), "revision fold").toBe(true);
   await openPlaybook(browser);

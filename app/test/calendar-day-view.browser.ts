@@ -275,7 +275,14 @@ test("Today opens a one-day timeline that fits the screen", async (t) => {
         await expect(page.locator("#dayPanel")).toBeVisible();
         await expect(page.locator('#dayPanelBody [data-focus="true"] h3')).toHaveText("Lease review");
         const month = page.getByRole("button", { name: "Month", exact: true });
-        if (width > 640) {
+        // A screen 1024px wide or more opens the day beside the calendar; a narrower one opens it as a bottom sheet.
+        const beside = await page.locator("#dayPanel").evaluate((sheet) => !sheet.matches(":modal"));
+        assert.equal(
+          beside,
+          width >= 1024,
+          `the sheet opens ${width >= 1024 ? "beside" : "as a bottom sheet"} at ${width}px`,
+        );
+        if (beside) {
           const [switchBox, sheetBox, toolbarBox] = await Promise.all([
             page.getByRole("group", { name: "Calendar view", exact: true }).boundingBox(),
             page.locator("#dayPanel").boundingBox(),
@@ -283,9 +290,11 @@ test("Today opens a one-day timeline that fits the screen", async (t) => {
           ]);
           assert.ok(switchBox && sheetBox && toolbarBox, "the toolbar, view switch and sheet are visible");
           const switchEnd = switchBox.x + switchBox.width;
+          // The sheet never covers the switch: it opens beside the toolbar, or under a toolbar that spans the calendar.
           assert.ok(
-            switchEnd <= Math.min(sheetBox.x, toolbarBox.x + toolbarBox.width),
-            `the view switch fits in the toolbar beside the sheet at ${width}px`,
+            switchEnd <= toolbarBox.x + toolbarBox.width &&
+              (switchEnd <= sheetBox.x || sheetBox.y >= toolbarBox.y + toolbarBox.height),
+            `the view switch fits in the toolbar beside the sheet at ${width}px: ${JSON.stringify({ switchBox, sheetBox, toolbarBox })}`,
           );
           await expect(month.locator("span")).toBeInViewport({ ratio: 1 });
         } else {
@@ -296,7 +305,7 @@ test("Today opens a one-day timeline that fits the screen", async (t) => {
         await expect(page.locator("#calGrid")).toHaveAttribute("data-view", "month");
         await page.getByRole("button", { name: "Day", exact: true }).click();
         await expect(page.locator("#calGrid")).toHaveAttribute("data-view", "day");
-        if (width > 640) {
+        if (beside) {
           await page.keyboard.press("Escape");
           await expect(page.locator("#dayPanel")).toBeHidden();
         }

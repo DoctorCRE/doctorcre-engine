@@ -108,7 +108,7 @@ export function Templates({
   setFilter: (key: "format" | "approval", value: string) => void;
   reload: () => void;
 }) {
-  const toolbar = (
+  const toolbar = (count?: number) => (
     <div className="marketing-toolbar">
       <Filter
         label="Format"
@@ -124,20 +124,27 @@ export function Templates({
         value={approval}
         choose={(value) => setFilter("approval", value)}
       />
+      {count !== undefined && (
+        <p className="marketing-muted marketing-count">
+          {count} {count === 1 ? "design" : "designs"}
+        </p>
+      )}
     </div>
   );
   if (read.state === "loading" || queue.state === "loading")
     return (
       <>
-        {toolbar}
-        <p role="status">Reading the Campaign Book…</p>
+        {toolbar()}
+        <p className="marketing-state" role="status">
+          Reading the Campaign Book…
+        </p>
       </>
     );
   if (read.state === "failed" || queue.state === "failed")
     return (
       <>
-        {toolbar}
-        <p role="status">
+        {toolbar()}
+        <p className="marketing-state" role="status">
           The Campaign Book is unavailable.{" "}
           <button className="btn" type="button" onClick={reload}>
             Try again
@@ -151,11 +158,11 @@ export function Templates({
   const templates = read.data.templates.filter(({ id }) => shown.has(id));
   return (
     <>
-      {toolbar}
+      {toolbar(templates.length)}
       {templates.length === 0 ? (
-        <p>No designs match these filters.</p>
+        <p className="marketing-state">No designs match these filters.</p>
       ) : (
-        <ul className="marketing-gallery" aria-label="Campaign Book designs">
+        <ul className="marketing-gallery marketing-pane" aria-label="Campaign Book designs">
           {templates.map((template) => {
             const resting = template.cooldowns.filter(({ social_account_id }) => accountIds.has(social_account_id));
             return (
@@ -198,9 +205,6 @@ export function Templates({
           })}
         </ul>
       )}
-      <p className="marketing-muted">
-        {templates.length} {templates.length === 1 ? "design" : "designs"}
-      </p>
     </>
   );
 }

@@ -1,50 +1,138 @@
-.marketing { min-inline-size: 0; overflow-wrap: anywhere; }
+.marketing {
+  /* A field, button, pill or mark edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
+  --marketing-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
+  --marketing-ground: var(--ground);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
 .marketing :is(h2, h3, p, ul, ol, dl) { margin-block: 0 var(--space-2); }
 .marketing h2 { font-size: var(--font-size-2); }
 .marketing h3 { font-size: var(--font-size-1); color: var(--fg-muted); }
 .marketing ul, .marketing ol { padding: 0; list-style: none; }
 .marketing-tabs { display: flex; gap: var(--space-1); }
 .marketing-muted { color: var(--fg-muted); font-size: var(--font-size-1); }
-.marketing-notice { padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); }
 .marketing-feedback { color: var(--fg); font-weight: var(--font-weight-strong); }
-.marketing-week, .marketing-filters, .marketing-toolbar, .marketing-actions, .marketing-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-.marketing-week { margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); }
-.marketing-toolbar { justify-content: space-between; margin-block-end: var(--space-3); }
-.marketing-partners { min-inline-size: 0; margin: 0; padding: 0; border: 0; gap: var(--space-1); }
-.marketing-filter { min-block-size: 32px; padding-inline: var(--space-3); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--font-size-1); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
-.marketing-filter[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); }
-@media (hover: hover) { .marketing-filter:hover { background: var(--surface-2); color: var(--fg); } }
-.marketing :is(button, a, input, select, textarea):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+.marketing-state { margin: 0; padding: var(--space-3); }
+/* Focus scrolls a control in with room for its ring, so a pane's edge never cuts the ring. */
+.marketing :is(button, a, input, select, textarea, summary) { scroll-margin: calc(var(--focus-width) + 2px); }
+.marketing :is(button, a, input, select, textarea, summary):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+/* Chips, cells, rows and tabs sit flush inside frames that clip past their edges, so they draw the ring inside their own edge. */
+:is(.marketing :is(.marketing-filter, .marketing-cell, .marketing-card, .marketing-list button, .marketing-thumbs button), #marketingTabs [role="tab"]):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-width)); }
+.marketing .btn:not(.btn-quiet, .btn-primary, .btn-danger) { border-color: var(--marketing-edge); }
+/* A filled action keeps an edge in its own ink, since the fill alone sits under 3:1 on a light surface. */
+.marketing .btn-primary { border-color: var(--accent-ink); }
+.marketing :is(input, select, textarea) { min-block-size: 32px; max-inline-size: 100%; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--marketing-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }
+.marketing textarea { padding-block: var(--space-2); resize: vertical; }
+.marketing [aria-invalid="true"] { border-color: var(--status-danger); box-shadow: inset 0 0 0 var(--hairline-width) var(--status-danger); }
+.marketing-actions, .marketing-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+/* The chosen tab carries an edge, not only a tint, so it reads as chosen in every theme. */
+.app-layout-tabs #marketingTabs [aria-selected="true"] { box-shadow: inset 0 0 0 var(--hairline-width) color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)) !important; }
 
-.marketing-list, .marketing-detail { min-block-size: 0; overflow: auto; }
-.marketing-day { padding-block: var(--space-2) var(--space-1); }
-.marketing-list button { display: grid; gap: var(--space-1); inline-size: 100%; min-block-size: 40px; padding: var(--space-2); border: 0; border-radius: var(--radius-2); background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { .marketing-list button:hover { background: var(--surface-2); } }
-.marketing-list button[aria-current="true"] { background: var(--surface-3); }
+/* One row of partners, filters or views that slides sideways; a hairline fold marks choices past the row's edge. */
+.marketing-partners { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.marketing-filters { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
+.marketing-filters::-webkit-scrollbar { display: none; }
+.marketing-filters > * { flex: none; }
+.marketing-filters::after { content: ""; position: sticky; right: 0; z-index: 1; display: none; flex: none; align-self: stretch; inline-size: var(--space-4); margin-inline-start: calc(-1 * var(--space-4)); border-inline-end: var(--hairline-width) solid var(--fg-quiet); background: var(--marketing-ground); }
+@container scroll-state(scrollable: inline-end) {
+  .marketing-filters::after { display: block; }
+}
+.marketing-filter { min-block-size: 32px; padding-inline: var(--space-3); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--font-size-1); white-space: nowrap; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
+.marketing-filter[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); box-shadow: inset 0 0 0 var(--hairline-width) var(--marketing-edge); }
+@media (hover: hover) { .marketing-filter:hover { background: var(--surface-2); color: var(--fg); } }
+
+/* The partner view and the week, then each tab's own tools: the rows above the work, which never move when a post opens. */
+.marketing-panel { display: flex; flex-direction: column; min-inline-size: 0; }
+.marketing-bar, .marketing-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); min-inline-size: 0; }
+.marketing-bar > .marketing-partners, .marketing-toolbar > .marketing-filters { flex: 0 1 auto; }
+.marketing-week { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
+.marketing-week .btn { padding-inline: var(--space-2); }
+.marketing-count, .marketing-toolbar > p { margin: 0; }
+.marketing-notice { margin: 0; padding: var(--space-2) var(--space-3); background: color-mix(in srgb, var(--status-warn) 9%, var(--surface-1)); color: var(--fg); }
+
+/* Mine's four cells and the team snapshot meet at hairline seams. */
+.marketing-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--hairline-width); background: var(--hairline); }
+.marketing-cell { display: grid; align-content: start; gap: 0; min-inline-size: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: 0; background: var(--surface-1); color: var(--fg); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { .marketing-cell:hover { background: var(--surface-2); } }
+.marketing-cell-label, .marketing-cell-detail { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.35; }
+.marketing-cell-value { font-size: var(--font-size-3); font-weight: var(--font-weight-strong); line-height: 1.25; }
+.marketing-snapshot { display: flex; flex-direction: column; min-block-size: 0; }
+.marketing-snapshot-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); padding: var(--space-2) var(--space-3) 0; }
+.marketing-snapshot-head > * { margin: 0; }
+.marketing-snapshot-head h2 { font-size: var(--font-size-1); }
+.marketing-table { inline-size: 100%; border-collapse: collapse; }
+.marketing-table :is(th, td) { padding: var(--space-1) var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); text-align: start; vertical-align: top; overflow-wrap: normal; }
+.marketing-table thead th { position: sticky; top: 0; z-index: 1; background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); box-shadow: inset 0 calc(-1 * var(--hairline-width)) 0 var(--hairline-strong); }
+.marketing-table tbody th { font-weight: var(--font-weight-strong); }
+.marketing-table .marketing-badge { white-space: nowrap; }
+.marketing-table tbody tr:last-child > * { border-block-end: 0; }
+
+/* Status pills keep their ink at 4.5:1 on a 9% tint of the surface, whatever row they sit on, and carry an edge of the same ink. */
+.marketing-badge { justify-self: start; padding: 1px var(--space-2); border-radius: var(--radius-1); background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); box-shadow: inset 0 0 0 var(--hairline-width) color-mix(in srgb, currentColor 85%, transparent); }
+.marketing-badge.is-ok { background: color-mix(in srgb, var(--status-ok) 9%, var(--surface-1)); color: var(--status-ok-ink); }
+.marketing-badge.is-warn { background: color-mix(in srgb, var(--status-warn) 9%, var(--surface-1)); color: var(--status-warn-ink); }
+.marketing-badge.is-danger { background: color-mix(in srgb, var(--status-danger) 9%, var(--surface-1)); color: var(--status-danger-ink); }
+.marketing-badge.is-info { background: color-mix(in srgb, var(--status-info) 9%, var(--surface-1)); color: var(--status-info-ink); }
+.marketing-tag { justify-self: start; padding: 0 var(--space-2); border-radius: var(--radius-1); background: var(--surface-3); color: var(--fg); font-size: var(--font-size-1); }
+
+/* Calendar days and List rows: two-line rows on hairline seams; the opened post is tinted and marked at its start. */
+.marketing-calendar-day { min-inline-size: 0; background: var(--surface-1); }
+.marketing-calendar-day h3, .marketing-day { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+.marketing-calendar-day[aria-current="date"] h3 { color: var(--accent-ink); box-shadow: inset 0 2px 0 var(--accent-ink); }
+.marketing-calendar-day > p { margin: 0; padding: 0 var(--space-3) var(--space-2); }
+.marketing-calendar-day ul, .marketing-list ul { margin: 0; }
+.marketing-calendar-day li + li, .marketing-list li + li { border-block-start: var(--hairline-width) solid var(--hairline); }
+.marketing-card, .marketing-list button { display: grid; align-content: start; gap: 2px; inline-size: 100%; min-inline-size: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
+@media (hover: hover) { :is(.marketing-card, .marketing-list button):hover { background: var(--surface-2); } }
+:is(.marketing-card, .marketing-list button)[aria-current="true"] { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--fg); }
+.marketing-card .marketing-badge { margin-block-start: 2px; }
+.marketing-thumb { display: block; inline-size: 100%; block-size: 48px; margin-block-end: 2px; border-radius: var(--radius-1); object-fit: cover; background: var(--surface-3); }
 .marketing-row-title { font-weight: var(--font-weight-strong); }
 .marketing-owner { display: block; color: var(--fg-muted); font-size: var(--font-size-1); font-weight: normal; }
 .marketing-row-text { color: var(--fg-muted); font-size: var(--font-size-1); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.marketing-badge { justify-self: start; padding: 2px var(--space-2); border-radius: var(--radius-1); background: var(--surface-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-/* A 9% tint keeps every *-ink pill at 4.5:1 or better in both themes. */
-.marketing-badge.is-ok { background: color-mix(in srgb, var(--status-ok) 9%, transparent); color: var(--status-ok-ink); }
-.marketing-badge.is-warn { background: color-mix(in srgb, var(--status-warn) 9%, transparent); color: var(--status-warn-ink); }
-.marketing-badge.is-danger { background: color-mix(in srgb, var(--status-danger) 9%, transparent); color: var(--status-danger-ink); }
-.marketing-badge.is-info { background: color-mix(in srgb, var(--status-info) 9%, transparent); color: var(--status-info-ink); }
-.marketing-detail { display: grid; align-content: start; gap: var(--space-3); padding-inline-end: var(--space-2); }
+
+/* The review workspace: what the post says and shows, the checks, and why. */
+.marketing-detail { display: grid; align-content: start; gap: var(--space-3); min-inline-size: 0; }
+.marketing-detail:focus { outline: none; }
 .marketing-detail-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .marketing-detail-head h2 { margin: 0; }
-.marketing-preview { padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
+.marketing-workspace .marketing-detail-head { display: grid; grid-template: "title close" auto "badge badge" auto / minmax(0, 1fr) auto; align-items: start; gap: var(--space-1) var(--space-2); position: sticky; top: 0; z-index: 2; padding-block: var(--space-2); background: var(--surface-1); box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+.marketing-workspace .marketing-detail-head h2 { grid-area: title; padding-block-start: var(--space-1); line-height: 1.35; }
+.marketing-workspace .marketing-detail-head > .marketing-badge { grid-area: badge; }
+.marketing-workspace .marketing-detail-head > .btn { grid-area: close; }
+.marketing-workspace .marketing-detail > :is(p, section) { margin: 0; }
+.marketing-preview { display: grid; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); }
+.marketing-preview > p { margin: 0; }
 .marketing-caption { white-space: pre-wrap; }
 .marketing-editor { display: grid; gap: var(--space-2); }
-.marketing :is(input, select, textarea) { min-block-size: 32px; max-inline-size: 100%; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }
-.marketing textarea { padding-block: var(--space-2); resize: vertical; }
-.marketing [aria-invalid="true"] { border-color: var(--status-danger); }
-.marketing-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); }
+.marketing-switcher, .marketing-slide { display: grid; gap: var(--space-2); min-inline-size: 0; }
+.marketing-slide { justify-items: center; padding: var(--space-2); border-radius: var(--radius-1); background: var(--surface-1); font-size: var(--font-size-1); }
+.marketing-slide img { display: block; max-inline-size: 100%; max-block-size: min(45vh, 420px); object-fit: contain; }
+.marketing-slide iframe { display: block; inline-size: 100%; block-size: min(45vh, 420px); border: 0; }
+.marketing-slider { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.marketing-thumbs button { display: grid; place-items: center; flex: none; inline-size: 48px; block-size: 48px; padding: 0; overflow: hidden; border: var(--hairline-width) solid var(--marketing-edge); border-radius: var(--radius-2); background: var(--surface-1); cursor: pointer; }
+.marketing-thumbs button[aria-current="true"] { border: var(--focus-width) solid var(--fg); }
+.marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: cover; }
+.marketing-checks { margin: 0; }
+.marketing-checks > li { border-block-start: var(--hairline-width) solid var(--hairline); }
+.marketing-checks summary { display: flex; align-items: center; gap: var(--space-2); min-block-size: 32px; cursor: pointer; }
+.marketing .marketing-findings { margin-block: 0 var(--space-2); padding-inline-start: var(--space-5); list-style: disc; color: var(--fg-muted); font-size: var(--font-size-1); }
+.marketing-changes h3 { margin: 0; }
+.marketing-diff { white-space: pre-wrap; margin: 0; padding: var(--space-2) var(--space-3); border: var(--hairline-width) solid var(--marketing-edge); border-radius: var(--radius-2); background: var(--surface-1); }
+.marketing-diff del { background: color-mix(in srgb, var(--status-danger) 9%, transparent); color: var(--status-danger-ink); }
+.marketing-diff ins { background: color-mix(in srgb, var(--status-ok) 9%, transparent); color: var(--status-ok-ink); }
+.marketing-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-1) var(--space-3); margin: 0; }
 .marketing-facts dt { color: var(--fg-muted); }
 .marketing-facts dd { margin: 0; }
+.marketing :is(.marketing-facts, .marketing-rows, .marketing-slide) a { color: var(--accent-ink); }
 
+/* LinkedIn day 7, the Campaign Book, the scorecard and the brain. */
+.marketing-syncs { justify-content: flex-start; column-gap: var(--space-4); }
+.marketing-linkedin-list, .marketing-rows { margin: 0; }
 .marketing-linkedin-list > li, .marketing-rows > li { display: grid; gap: var(--space-1); padding-block: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
-.marketing-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--space-1) var(--space-3); }
+.marketing-linkedin-list > li > p { margin: 0; }
+.marketing-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--space-1) var(--space-3); margin: 0; }
 .marketing-readings dt { color: var(--fg-muted); font-size: var(--font-size-1); }
 .marketing-readings dd { margin: 0; }
 .marketing-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); gap: var(--space-2) var(--space-3); }
@@ -52,81 +140,24 @@
 .marketing-metric { display: grid; gap: var(--space-1); min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .marketing-metric :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
 .marketing-metric legend { padding: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
-.marketing-linkedin details summary { cursor: pointer; padding-block: var(--space-2); color: var(--fg-muted); }
-.marketing-scorecard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: var(--space-4) var(--space-6); }
-.marketing-brain-wide { grid-column: 1 / -1; }
-.marketing-brain .marketing-row-text { display: block; white-space: pre-wrap; }
-.marketing-brain-form { min-inline-size: 0; }
-.marketing-brain-form label { display: grid; gap: var(--space-1); }
-.marketing-brain-form :is(input, select, textarea) { box-sizing: border-box; min-inline-size: 0; }
-
-
-/* A1 · Status strip and team snapshot */
-.marketing-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-2); margin-block-end: var(--space-4); }
-.marketing-cell { display: grid; align-content: start; gap: 2px; min-inline-size: 0; padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); color: var(--fg); font: inherit; text-align: start; cursor: pointer; transition: border-color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { .marketing-cell:hover { border-color: var(--hairline-strong); } }
-.marketing-cell-label, .marketing-cell-detail { color: var(--fg-muted); font-size: var(--font-size-1); }
-.marketing-cell-value { font-size: var(--font-size-3); font-weight: var(--font-weight-strong); }
-.marketing-snapshot { display: grid; gap: var(--space-2); margin-block-end: var(--space-4); }
-.marketing-table { inline-size: 100%; border-collapse: collapse; }
-.marketing-table :is(th, td) { padding: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); text-align: start; vertical-align: top; }
-.marketing-table thead th { border-block-end-color: var(--hairline-strong); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
-.marketing-table tbody th { font-weight: var(--font-weight-strong); }
-
-/* A2 · Calendar, list and review workspace */
-.marketing-board { display: grid; gap: var(--space-4); }
-.marketing-calendar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-2); }
-.marketing-calendar-day { display: grid; align-content: start; gap: var(--space-2); min-inline-size: 0; min-block-size: 240px; padding: var(--space-2); border-radius: var(--radius-3); background: var(--surface-1); }
-.marketing-calendar-day[aria-current="date"] { box-shadow: inset 0 0 0 2px var(--accent); }
-.marketing-calendar-day h3 { margin: 0; font-size: var(--font-size-1); }
-.marketing-calendar-day ul { display: grid; gap: var(--space-2); }
-.marketing-card { display: grid; gap: var(--space-1); inline-size: 100%; min-inline-size: 0; padding: var(--space-2); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); color: inherit; font: inherit; text-align: start; cursor: pointer; transition: border-color var(--duration-hover) var(--ease-out); }
-@media (hover: hover) { .marketing-card:hover { border-color: var(--hairline-strong); } }
-.marketing-card[aria-current="true"] { border-color: var(--accent); }
-.marketing-thumb { display: block; inline-size: 100%; block-size: 64px; border-radius: var(--radius-2); object-fit: cover; background: var(--surface-3); }
-.marketing-tag { justify-self: start; padding: 0 var(--space-2); border-radius: var(--radius-1); background: var(--surface-3); color: var(--fg-muted); font-size: var(--font-size-1); }
-.marketing-workspace { box-sizing: border-box; padding: var(--space-4); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); }
-.marketing-workspace .marketing-detail { overflow: visible; padding: 0; }
-.marketing-workspace .marketing-detail:focus { outline: none; }
-.marketing-workspace .marketing-preview { background: var(--surface-2); }
-.marketing-switcher, .marketing-slide { display: grid; gap: var(--space-2); min-inline-size: 0; }
-.marketing-slide { padding: var(--space-2); border-radius: var(--radius-1); background: var(--surface-2); font-size: var(--font-size-1); }
-.marketing-slide img { display: block; max-inline-size: 100%; max-block-size: 65vh; object-fit: contain; }
-.marketing-slide iframe { display: block; inline-size: 100%; block-size: 65vh; border: 0; }
-.marketing-slider { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.marketing-thumbs { display: flex; gap: var(--space-1); overflow-x: auto; }
-.marketing-thumbs button { display: grid; place-items: center; flex: none; inline-size: 56px; block-size: 56px; padding: 0; overflow: hidden; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); cursor: pointer; }
-.marketing-thumbs button[aria-current="true"] { border: var(--focus-width) solid var(--accent); }
-.marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: cover; }
-.marketing-checks > li { border-block-start: var(--hairline-width) solid var(--hairline); }
-.marketing-checks summary { display: flex; align-items: center; gap: var(--space-2); min-block-size: 32px; cursor: pointer; }
-.marketing .marketing-findings { margin-block: 0 var(--space-2); padding-inline-start: var(--space-5); list-style: disc; color: var(--fg-muted); font-size: var(--font-size-1); }
-.marketing-changes h3 { margin: 0; }
-.marketing-diff { white-space: pre-wrap; padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); }
-.marketing-diff del { background: color-mix(in srgb, var(--status-danger) 9%, transparent); color: var(--status-danger-ink); }
-.marketing-diff ins { background: color-mix(in srgb, var(--status-ok) 9%, transparent); color: var(--status-ok-ink); }
-.marketing-facts a { color: var(--accent-ink); }
-@media (min-width: 1280px) {
-  .marketing-board.is-open { grid-template-columns: minmax(0, 1fr) minmax(320px, 400px); align-items: start; }
-  .marketing-workspace { position: sticky; inset-block-start: var(--space-3); max-block-size: calc(100dvh - 2 * var(--space-5)); overflow: auto; }
-}
-@media (max-width: 1279px) {
-  .marketing-calendar { grid-template-columns: repeat(7, minmax(180px, 1fr)); overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; }
-  .marketing-calendar-day { scroll-snap-align: start; }
-  .marketing-workspace { position: fixed; z-index: 1000; inset-block: 0; inset-inline-end: 0; inline-size: min(100vw, 560px); overflow-y: auto; border-radius: 0; border-block: 0; border-inline-end: 0; box-shadow: var(--shadow-overlay); }
-}
-
-/* A3 · Templates and Brain & voice */
-.marketing-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: var(--space-3); margin-block-end: var(--space-3); }
-.marketing-template { display: grid; align-content: start; gap: var(--space-2); min-inline-size: 0; padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
+.marketing-linkedin details summary { display: flex; align-items: center; min-block-size: 32px; color: var(--fg-muted); cursor: pointer; }
+.marketing-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); align-content: start; gap: var(--space-3); }
+.marketing-template { display: grid; align-content: start; gap: var(--space-2); min-inline-size: 0; padding: var(--space-2); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
 .marketing-template h3 { margin: 0; color: var(--fg); font-size: var(--font-size-2); }
+.marketing-template > p { margin: 0; }
 .marketing-template-frame, .marketing-template-tile { position: relative; aspect-ratio: 1080 / 1350; overflow: hidden; border-radius: var(--radius-2); background: var(--surface-1); }
 .marketing-template-frame iframe { position: absolute; inset-block-start: 0; inset-inline-start: 0; inline-size: 1080px; block-size: 1350px; border: 0; transform-origin: 0 0; pointer-events: none; }
 .marketing-template-tile { display: grid; place-items: center; background: var(--surface-3); color: var(--fg-muted); font-size: var(--font-size-1); }
-.marketing-rows a { color: var(--accent-ink); }
+.marketing-scorecard > section > h2, .marketing-brain h2 { margin-block-end: var(--space-1); }
+.marketing-brain .marketing-row-text { display: block; white-space: pre-wrap; }
+.marketing-brain-review > :is(form, section), .marketing-brain-rules > section { margin-block-end: var(--space-3); }
+.marketing-brain-form { min-inline-size: 0; padding-block-end: var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
+.marketing-brain-form label { display: grid; gap: var(--space-1); }
+.marketing-brain-form :is(input, select, textarea) { box-sizing: border-box; min-inline-size: 0; }
+.marketing-rows .marketing-brain-form { padding-block-end: 0; border: 0; }
 
 /* Accounts */
-.marketing-accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-3); }
+.marketing-accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-content: start; gap: var(--space-3); }
 .marketing-account { display: grid; align-content: start; gap: var(--space-1); min-inline-size: 0; padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
 .marketing-account p { margin: 0; }
 .marketing-account .marketing-badge.is-quiet { background: var(--surface-3); }
@@ -136,18 +167,155 @@
 .marketing-confirm { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
 .marketing-notice + .marketing-accounts { margin-block-start: var(--space-3); }
 
-@media (max-width: 760px) {
-  .marketing-week { margin-inline-start: 0; }
-  .marketing-list, .marketing-detail { overflow: visible; }
+/*
+ * Computer: Marketing is one flush surface under the tabs, like Home, the Deals board and a deal's tabs, and the page
+ * never scrolls. The partner bar, Mine's cells or the team snapshot and each tab's tools keep their rows; the work
+ * under them fills the rest, and every list, day and pane scrolls itself.
+ */
+@media (min-width: 1024px) {
+  .app-layout-main:has(> #main.marketing), #main.marketing, #main.marketing > #marketing { display: flex; flex: 1; flex-direction: column; min-block-size: 0; }
+  .marketing-panel {
+    --marketing-ground: var(--surface-1);
+    flex: 1;
+    min-block-size: 0;
+    border: var(--hairline-width) solid var(--hairline);
+    border-radius: var(--panel-radius);
+    background: var(--surface-1);
+    overflow: clip;
+  }
+  .marketing-panel > * { flex: none; margin: 0; }
+  .marketing-panel > * + *, .marketing-linkedin > * + * { border-block-start: var(--hairline-width) solid var(--hairline); }
+  .marketing-bar, .marketing-toolbar { flex-wrap: nowrap; min-block-size: 48px; padding-inline: var(--space-3) var(--space-2); }
+  .marketing-toolbar { padding-block: var(--space-1); }
+  .marketing-syncs { flex-wrap: wrap; }
+  .marketing-snapshot { max-block-size: 38%; }
+  .marketing-panel > :is(.marketing-board, .marketing-linkedin, .marketing-gallery, .marketing-scorecard, .marketing-brain, .marketing-accounts, .marketing-state) { flex: 1; min-block-size: 0; }
+  .marketing-linkedin { display: flex; flex-direction: column; }
+  .marketing-linkedin > .marketing-pane { flex: 1; }
+
+  .marketing-pane {
+    position: relative;
+    min-block-size: 0;
+    padding: var(--space-2) var(--space-3) 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    container-type: scroll-state;
+  }
+  .marketing-pane::-webkit-scrollbar { display: none; }
+  /* A hairline fold marks rows or text hidden below the pane's frame. */
+  .marketing-pane::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    display: none;
+    grid-column: 1 / -1;
+    block-size: 0;
+    margin-inline: calc(-1 * var(--space-3));
+    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+  }
+  @container scroll-state(scrollable: bottom) {
+    .marketing-pane::after { display: block; }
+  }
+  .marketing-snapshot > .marketing-pane { padding-inline: var(--space-1); }
+  .marketing-snapshot > .marketing-pane::after { margin-inline: calc(-1 * var(--space-1)); }
+
+  /* Seven day columns on seams; below a wide screen, or beside an open post, they keep a floor and slide sideways. */
+  .marketing-board { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+  .marketing-board.is-open { grid-template-columns: minmax(0, 1fr) clamp(22rem, 40%, 48rem); }
+  .marketing-calendar { display: grid; grid-template-columns: repeat(7, minmax(9rem, 1fr)); gap: var(--hairline-width); min-block-size: 0; background: var(--hairline); overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: thin; }
+  :is(.marketing-calendar-day, .marketing-list, .marketing-workspace, .marketing-snapshot > *).marketing-pane { padding-block-start: 0; }
+  .marketing-calendar-day.marketing-pane, .marketing-list.marketing-pane { padding-inline: 0; }
+  .marketing-calendar-day.marketing-pane::after, .marketing-list.marketing-pane::after { margin-inline: 0; }
+  .marketing-calendar-day h3, .marketing-day { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
+  @container scroll-state(scrollable: top) {
+    :is(.marketing-calendar-day h3, .marketing-day) { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+  }
+  .marketing-calendar-day[aria-current="date"] h3 { box-shadow: inset 0 2px 0 var(--accent-ink); }
+  .marketing-list { padding-block-end: var(--space-2); }
+  .marketing-workspace { padding-block-end: var(--space-3); border-inline-start: var(--hairline-width) solid var(--hairline); }
+  .marketing-workspace .marketing-detail-head { margin-inline: calc(-1 * var(--space-3)); padding-inline: var(--space-3); }
+
+  .marketing-linkedin > .marketing-pane, .marketing-gallery.marketing-pane, .marketing-accounts.marketing-pane { padding-block-end: var(--space-3); }
+  .marketing-gallery.marketing-pane::after, .marketing-accounts.marketing-pane::after { margin-block-start: calc(-1 * var(--space-3)); }
+  .marketing-gallery { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
+
+  .marketing-scorecard {
+    display: grid;
+    grid-template: auto auto minmax(0, 1fr) / repeat(3, minmax(0, 1fr));
+    grid-template-areas: "week posts averages" "totals posts averages" "cold posts averages";
+    gap: var(--hairline-width);
+    background: var(--hairline);
+  }
+  .marketing-scorecard > section { padding-block-end: var(--space-2); background: var(--surface-1); }
+  .marketing-score-week { grid-area: week; }
+  .marketing-score-totals { grid-area: totals; }
+  .marketing-score-cold { grid-area: cold; }
+  .marketing-score-posts { grid-area: posts; }
+  .marketing-score-averages { grid-area: averages; }
+
+  .marketing-brain { display: grid; grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: var(--hairline-width); background: var(--hairline); }
+  .marketing-brain:has(> .marketing-brain-tools) { grid-template-rows: auto minmax(0, 1fr); }
+  .marketing-brain > * { background: var(--surface-1); }
+  .marketing-brain-tools { grid-column: 1 / -1; justify-content: flex-start; }
+  .marketing-brain-tools .marketing-feedback { margin: 0; }
+}
+
+/* Phone and small touch screen: the page scrolls and each section reads top to bottom. */
+@media (width < 1024px) {
+  .marketing-panel { gap: var(--space-3); }
+  .marketing-panel > * { margin: 0; }
+  .marketing-bar > .marketing-partners { flex: 1 1 100%; }
+  .marketing-week { flex: 1 1 100%; justify-content: space-between; margin-inline-start: 0; }
+  .marketing-week > span { flex: 1 1 0; min-inline-size: 0; text-align: center; white-space: normal; }
+  .marketing-notice { border-radius: var(--radius-3); }
+  .marketing-strip, .marketing-snapshot { border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); overflow: clip; }
   .marketing-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .marketing-snapshot { background: var(--surface-1); }
+  .marketing-snapshot-head { padding-block-end: var(--space-2); }
   .marketing-table thead { display: none; }
   .marketing-table, .marketing-table tbody, .marketing-table tr, .marketing-table :is(th, td) { display: block; }
-  .marketing-table tr { margin-block-end: var(--space-2); padding: var(--space-3); border-radius: var(--radius-3); background: var(--surface-2); }
-  .marketing-table :is(th, td) { padding: 2px 0; border: 0; }
+  .marketing-table tr { padding: var(--space-2) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
+  .marketing-table :is(th, td) { padding: 1px 0; border: 0; }
   .marketing-table td::before { content: attr(data-label) ": "; color: var(--fg-muted); font-size: var(--font-size-1); }
-  .marketing-calendar { grid-template-columns: minmax(0, 1fr); overflow: visible; }
-  .marketing-calendar-day { min-block-size: 0; }
+  .marketing-toolbar { flex-wrap: nowrap; flex-direction: column; align-items: stretch; gap: var(--space-2); }
+  .marketing-toolbar > .marketing-filters { flex: none; max-inline-size: 100%; }
+  .marketing-toolbar.marketing-syncs > p, .marketing-toolbar > .marketing-count { margin: 0; }
+  .marketing-board { display: grid; gap: var(--space-3); }
+  .marketing-calendar { display: grid; gap: var(--space-2); }
+  :is(.marketing-calendar-day, .marketing-list > section) { border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); overflow: clip; }
+  .marketing-list { display: grid; gap: var(--space-2); }
+  .marketing-list > section { background: var(--surface-1); }
+  /* A row puts its first image beside the words, so a crowded day stays short. */
+  .marketing-card:has(> .marketing-thumb) { grid-template-columns: 64px minmax(0, 1fr); column-gap: var(--space-3); }
+  .marketing-card > .marketing-thumb { grid-row: 1 / span 4; block-size: 64px; margin: 0; }
+  .marketing-card:has(> .marketing-thumb) > :not(.marketing-thumb) { grid-column: 2; }
+  .marketing-scorecard, .marketing-brain { display: grid; gap: var(--space-4); }
+  .marketing-brain-review > :last-child, .marketing-brain-rules > :last-child { margin-block-end: 0; }
+
+  /* An opened post is a sheet over the page that ends above the bottom menu; Close goes back to its card. */
+  .marketing-workspace {
+    position: fixed;
+    z-index: 1000;
+    inset: 0 0 var(--layout-bottom, 0px) auto;
+    box-sizing: border-box;
+    inline-size: min(100vw, 36rem);
+    padding: 0 var(--space-3) var(--space-4);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    border-inline-start: var(--hairline-width) solid var(--hairline);
+    background: var(--surface-1);
+    box-shadow: var(--shadow-overlay);
+    animation: marketing-sheet var(--duration-panel) var(--ease-out);
+  }
+  .marketing-workspace .marketing-detail-head { margin-inline: calc(-1 * var(--space-3)); padding: var(--space-2) var(--space-3); }
+  .marketing-workspace .marketing-detail-head > .btn::before { content: "‹" / ""; margin-inline-end: var(--space-1); font-size: var(--font-size-3); line-height: 1; }
 }
-@media (pointer: coarse) {
-  .marketing :is(button, input, select, .marketing-filter) { min-block-size: var(--touch); }
+@keyframes marketing-sheet { from { transform: translateX(2rem); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .marketing-workspace { animation: none; } }
+@media (width < 1024px) and (pointer: coarse) {
+  .marketing :is(button, input, select, summary, .marketing-filter, .marketing-thumbs button) { min-block-size: 44px; }
+  .marketing :is(.marketing-filter, .marketing-thumbs button) { min-inline-size: 44px; }
+  .marketing a:not(.btn) { display: inline-flex; align-items: center; min-block-size: 44px; }
 }

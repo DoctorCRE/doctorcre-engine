@@ -847,7 +847,9 @@ function mentionsSnapshotDate(text: string, date: string | null) {
 	if (!day.safeParse(date).success || date === null) return false;
 	const formats = [
 		date,
-		...calendarDates.map((format) => format.format(new Date(date))),
+		...calendarDates.map((format) =>
+			format.format(new Date(`${date}T00:00:00Z`)),
+		),
 	];
 	return formats.some((value) => new RegExp(`\\b${value}\\b`, "i").test(text));
 }

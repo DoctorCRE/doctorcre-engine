@@ -1,12 +1,34 @@
-.coordinate-review { scroll-margin-block-start: 88px; padding: 1.25rem; border: 1px solid var(--hairline); border-radius: var(--radius-3); margin-block: 1rem; }
+/* Stop coordinate review in the route editor: flat sections on hairline seams; fields and buttons keep a 3:1 edge. */
+.coordinate-review {
+  --coordinate-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
+  scroll-margin-block-start: 88px;
+  padding: var(--space-4);
+  border: var(--hairline-width) solid var(--hairline);
+  border-radius: var(--radius-3);
+  margin-block: var(--space-4);
+  overflow-wrap: anywhere;
+}
 .coordinate-review h2 { margin-top: 0; }
-.coordinate-review label { display: grid; gap: .4rem; margin-block: .8rem; }
-.coordinate-review select, .coordinate-review input:not([type=checkbox]) { width: 100%; min-height: var(--touch); box-sizing: border-box; }
-.coordinate-review button, .coordinate-review summary { min-height: var(--touch); cursor: pointer; }
-.coordinate-candidates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 1rem; margin-top: 1rem; }
-.coordinate-candidates article { min-width: 0; padding: 1rem; border: 1px solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); }
+.coordinate-review label { display: grid; gap: var(--space-1); margin-block: var(--space-3); }
+.coordinate-review :is(select, input:not([type="checkbox"])) {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--touch);
+  padding-inline: var(--space-2);
+  border: var(--hairline-width) solid var(--coordinate-edge);
+  border-radius: var(--radius-2);
+}
+.coordinate-review input::placeholder { color: var(--fg-muted); opacity: 1; }
+.coordinate-review :is(button, summary) { min-height: var(--touch); cursor: pointer; }
+.coordinate-review button { padding-inline: var(--space-3); border: var(--hairline-width) solid var(--coordinate-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); }
+.coordinate-review button:disabled { cursor: default; }
+.coordinate-candidates { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: var(--space-4); margin-top: var(--space-4); }
+.coordinate-candidates article { min-width: 0; padding: var(--space-4); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); }
 .coordinate-candidates h4 { font-size: 1.1rem; margin: 0; text-transform: capitalize; }
-.coordinate-candidates dl { font-size: .85rem; }
-.coordinate-candidates dt { margin-top: .7rem; color: var(--fg-muted); }
-.coordinate-candidates dd { margin: .15rem 0 0; overflow-wrap: anywhere; }
-.coordinate-candidates details { border-top: 1px solid var(--hairline); padding-top: .7rem; }
+.coordinate-candidates dl { font-size: var(--font-size-1); }
+.coordinate-candidates dt { margin-top: var(--space-3); color: var(--fg-muted); }
+.coordinate-candidates dd { margin: var(--space-1) 0 0; overflow-wrap: anywhere; }
+.coordinate-candidates details { border-top: var(--hairline-width) solid var(--hairline); padding-top: var(--space-3); }
+@media (hover: none) and (pointer: coarse) {
+  .coordinate-review :is(button, summary, select, input) { min-width: 44px; min-height: 44px; }
+}
