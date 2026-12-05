@@ -66,7 +66,7 @@ const caller = { job: "mail_capture", for_user: "alex" };
 const pdf = new TextEncoder().encode("%PDF-1.7\nExample file\n%%EOF");
 const hash = createHash("sha256").update(pdf).digest("hex");
 const bindings = { DEAL_DOCUMENTS: bucket, POST_MEDIA: bucket };
-const tie = (args: object = {}) =>
+const tie = (args: object = {}, storage = bucket) =>
 	request(
 		caller,
 		"attachments",
@@ -82,7 +82,7 @@ const tie = (args: object = {}) =>
 				...args,
 			}),
 		},
-		bindings,
+		{ ...bindings, DEAL_DOCUMENTS: storage },
 	);
 const upload = (
 	args: {
@@ -162,6 +162,56 @@ async function assertRefusal(response: Response, error: string, status = 409) {
 	assert.deepEqual([response.status, answer.error], [status, error]);
 	return answer;
 }
+
+test("attachment routes look up uploads before opening a transaction and replay receipts if storage is missing", async (t) => {
+	const writer = new URL(writerUrl).username;
+	const openTransactions: number[] = [];
+	const storage = {
+		...bucket,
+		async head(key: string) {
+			const {
+				rows: [row],
+			} = await db.query<{ count: number }>(
+				`select count(*)::int as count from pg_stat_activity
+				where datname = current_database() and usename = $1 and xact_start is not null`,
+				[writer],
+			);
+			assert.ok(row);
+			openTransactions.push(row.count);
+			return bucket.head(key);
+		},
+	};
+	for (const [label, file] of [
+		[
+			"signed-in deal filing",
+			(sha256: string, args: object) =>
+				fileToDeal(sha256, args, id(2), storage),
+		],
+		[
+			"job attachment",
+			(sha256: string, args: object) => tie({ sha256, ...args }, storage),
+		],
+	] as const) {
+		await t.test(label, async (t) => {
+			const sha256 = await uploadDealFile(t, label);
+			const args = { idempotency_key: randomUUID() };
+			const first = await file(sha256, args);
+			assert.equal(first.status, 201);
+			assert.deepEqual(openTransactions.splice(0), [0]);
+			const receipt = await json(first);
+			files.delete(`sha256/${sha256}`);
+			assert.deepEqual(await json(await file(sha256, args)), {
+				...receipt,
+				replayed: true,
+			});
+			await assertRefusal(
+				await file("f".repeat(64), { idempotency_key: randomUUID() }),
+				"file_not_uploaded",
+			);
+			assert.ok(openTransactions.splice(0).every((count) => count === 0));
+		});
+	}
+});
 
 test("mail attachments wait for one accepted deal and then file once in their mailbox", async () => {
 	const activity = randomUUID();
