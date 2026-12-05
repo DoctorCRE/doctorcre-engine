@@ -514,6 +514,35 @@
   border-color: var(--documents-edge);
 }
 
+/* Upload, the viewer's main actions and Open clause keep a 3:1 edge where their fill or tint alone would not. */
+#workspace-documents :is(.btn-primary, .clause-btn-primary) {
+  border-color: var(--accent-ink);
+}
+
+:is(#workspace-documents, .deal-document-text) .clause-quote-open {
+  border-color: var(--documents-edge);
+}
+
+/* The browser's grey placeholder, such as an unstated term's "Not stated", reads under 4.5:1. */
+:is(#workspace-documents, .deal-document-text) :is(input, textarea)::placeholder {
+  color: var(--fg-muted);
+  opacity: 1;
+}
+
+/* Searchable files and their quoted lines wrap inside a phone's width. */
+#workspace-documents .deal-documents :is(h3, p, dd, label, span) {
+  overflow-wrap: anywhere;
+}
+
+#workspace-documents .deal-documents :is(input, select, textarea, .btn) {
+  max-width: 100%;
+}
+
+#workspace-documents .deal-documents .btn {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 :root #recordPanel #workspace-documents .deal-document-text :is(input, textarea) {
   border-color: var(--documents-edge);
 }
@@ -557,13 +586,15 @@
  * drop zone, and filed offer rounds take the right half on a seam and scroll beside them.
  */
 @media (min-width: 1024px) {
-  .app-layout-main:has(#workspace-documents:not([hidden]) > [data-detail-read="filed-documents"]) > #recordPanel {
+  .app-layout-main:has(#workspace-documents:not([hidden]) > :is([data-detail-read="filed-documents"], .deal-documents))
+    > #recordPanel {
     display: flex;
     flex-direction: column;
     height: 100%;
   }
 
-  #recordPanel:has(#workspace-documents:not([hidden]) > [data-detail-read="filed-documents"]) > #panelBody {
+  #recordPanel:has(#workspace-documents:not([hidden]) > :is([data-detail-read="filed-documents"], .deal-documents))
+    > #panelBody {
     display: flex;
     flex-direction: column;
     flex: 1;
@@ -571,7 +602,7 @@
     padding-block-end: 0;
   }
 
-  #panelBody > #workspace-documents:not([hidden]):has(> [data-detail-read="filed-documents"]) {
+  #panelBody > #workspace-documents:not([hidden]):has(> :is([data-detail-read="filed-documents"], .deal-documents)) {
     display: grid;
     flex: 1;
     grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
@@ -591,6 +622,29 @@
 
   #panelBody > #workspace-documents:not([hidden]):has(> #dealOfferRounds:not(:empty)) {
     grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  }
+
+  /* Searchable files, an open file's quoted lines included, fill the surface and scroll inside it. */
+  #panelBody > #workspace-documents:not([hidden]):has(> .deal-documents) {
+    grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  }
+
+  #workspace-documents > .deal-documents {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    min-height: 0;
+    padding: var(--space-3);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    container-type: scroll-state;
+  }
+
+  #workspace-documents > .deal-documents > * {
+    flex: none;
+    margin: 0;
   }
 
   #workspace-documents > .workspace-tab-heading {
@@ -666,15 +720,24 @@
     grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
   }
 
-  /* Beside offer rounds the column is narrow: the drop zone takes its own line above the fields. */
+  /* Beside offer rounds the column is narrow: the drop zone takes its own line above the fields, and with Replaces
+   * shown Upload takes a line of its own below them. */
   @container (width < 44rem) {
-    #workspace-documents .deal-document-upload,
-    #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) {
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)) auto;
+    #workspace-documents .deal-document-upload {
+      grid-template-columns: minmax(0, 1fr) auto;
     }
 
-    #workspace-documents .deal-file-drop {
+    #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) {
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    }
+
+    #workspace-documents .deal-file-drop,
+    #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) > button {
       grid-column: 1 / -1;
+    }
+
+    #workspace-documents .deal-document-upload:has(> label:nth-of-type(3)) > button {
+      justify-self: end;
     }
   }
 
@@ -711,8 +774,6 @@
     align-self: stretch;
   }
 
-
-
   #workspace-documents > #dealOfferRounds:not(:empty) {
     grid-area: 3 / 2 / 5 / 3;
     padding: var(--space-2) var(--space-3) var(--space-3);
@@ -726,7 +787,7 @@
   }
 
   /* A hairline fold marks files, rounds or text hidden below a pane's frame. */
-  #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds)::after {
+  #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds, .deal-documents)::after {
     content: "";
     position: sticky;
     bottom: 0;
@@ -738,13 +799,13 @@
     border-block-start: var(--hairline-width) solid var(--fg-quiet);
   }
 
-  #workspace-documents > #dealOfferRounds::after {
+  #workspace-documents > :is(#dealOfferRounds, .deal-documents)::after {
     margin-inline: calc(-1 * var(--space-3));
     bottom: calc(-1 * var(--space-3));
   }
 
   @container scroll-state(scrollable: bottom) {
-    #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds)::after {
+    #workspace-documents > :is([data-detail-read="filed-documents"], #dealOfferRounds, .deal-documents)::after {
       display: block;
     }
   }
@@ -906,8 +967,8 @@
 
 /* A touch screen's every control in Documents, file names and the viewer's actions included, is a 44px target. */
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {
-  #workspace-documents :is(.btn, .clause-btn, select, input:not(.sr-only), textarea, summary),
-  .deal-document-text :is(.btn, .clause-btn, input, textarea) {
+  #workspace-documents :is(.btn, .clause-btn, .clause-quote-open, select, input:not(.sr-only), textarea, summary),
+  .deal-document-text :is(.btn, .clause-btn, .clause-quote-open, input, textarea) {
     min-height: 44px;
   }
 

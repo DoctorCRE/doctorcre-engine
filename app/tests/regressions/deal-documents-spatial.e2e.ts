@@ -5,6 +5,10 @@ import {
   documentText,
   richDocumentsId,
   richDocumentsRoom,
+  searchableDocumentsId,
+  searchableDocumentsPage,
+  searchableDocumentsRoom,
+  searchableDocumentText,
   sparseDocumentsId,
   sparseDocumentsRoom,
 } from "../fixtures/deal-documents-spatial.ts";
@@ -24,6 +28,7 @@ const states = [
   ["populated", populatedDealId, populatedDealRoom],
   ["rich", richDocumentsId, richDocumentsRoom],
 ] as const;
+const searchablePath = `/deals?deal=${searchableDocumentsId}&tab=documents&mode=live`;
 const computerSizes = [
   { width: 1024, height: 768 },
   { width: 1280, height: 720 },
@@ -55,6 +60,17 @@ for (const [state, id, room] of states)
         if (state !== "rich") continue;
         expect(list.offersShare, report).toBeGreaterThanOrEqual(0.45);
 
+        // Choosing a type with earlier versions adds Replaces; the upload line still stays clear of the rounds.
+        await browser
+          .locator("#workspace-documents .deal-document-upload select")
+          .first()
+          .selectOption({ label: "LOI" });
+        await expect(browser.locator("#workspace-documents .deal-document-upload select")).toHaveCount(2);
+        await settled(browser);
+        const replacing = await documentsFit(browser);
+        expectDocumentsFit(replacing, `${report} replaces: ${JSON.stringify(replacing)}`);
+        expect(replacing.upload, `${report} replaces`).toEqual({ overlap: [], hit: true });
+
         await browser.locator("#workspace-documents [data-open-document-text]").first().click();
         await expect(browser.locator(".deal-document-text[open] .clause-page-surface")).toBeVisible();
         await settled(browser);
@@ -77,6 +93,33 @@ for (const [state, id, room] of states)
     },
   );
 
+test(
+  "B3 Deal Documents keeps searchable files and their quoted lines inside the screen",
+  options,
+  async ({ app, browser }) => {
+    await stubSearchable(app, browser);
+    const phone = await isPhone(browser);
+    const sizes = phone
+      ? [
+          { width: 390, height: 844 },
+          { width: 320, height: 568 },
+        ]
+      : computerSizes;
+    for (const viewport of sizes) {
+      await browser.setViewport(viewport);
+      await app.open(searchablePath);
+      const report = `${viewport.width}x${viewport.height}`;
+      await expect(browser.locator("#workspace-documents .deal-documents .deal-document-list li")).toHaveCount(18);
+      await browser.locator("#workspace-documents .deal-documents .deal-document-list li button").first().click();
+      await expect(browser.locator("#workspace-documents .document-text-viewer [data-text-line]")).toHaveCount(60);
+      await settled(browser);
+      const fit = await documentsFit(browser);
+      if (phone) expect(fit.sideways, `${report}: ${JSON.stringify(fit)}`).toBeLessThanOrEqual(0);
+      else expectDocumentsFit(fit, `${report}: ${JSON.stringify(fit)}`);
+    }
+  },
+);
+
 test("B3 Deal Documents reads top to bottom on a phone and a small touch screen", options, async ({ app, browser }) => {
   if (!(await isPhone(browser))) return;
   await stubDocuments(app, browser, richDocumentsId, richDocumentsRoom);
@@ -91,6 +134,7 @@ test("B3 Deal Documents reads top to bottom on a phone and a small touch screen"
     await app.open(documentsPath(richDocumentsId));
     await expect(browser.locator("#workspace-documents .deal-document-list li").first()).toBeVisible();
     await expect(browser.locator("#workspace-documents .offer-rounds")).toBeVisible();
+    await expectTouch(browser);
     await settled(browser);
     const phone = await documentsPhone(browser);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
@@ -101,6 +145,8 @@ test("B3 Deal Documents reads top to bottom on a phone and a small touch screen"
     expect(phone.uploadReachable, report).toBe(true);
     await browser.locator("#workspace-documents [data-open-document-text]").first().click();
     await expect(browser.locator(".deal-document-text[open] .clause-page-surface")).toBeVisible();
+    await expect(browser.locator(".deal-document-text[open] .clause-quote-open")).toBeVisible();
+    await expectTouch(browser);
     const text = await documentsPhone(browser);
     expect(text.sideways, `${report} text`).toBeLessThanOrEqual(0);
     expect(text.clipped, `${report} text`).toEqual([]);
@@ -157,8 +203,11 @@ for (const [theme, assist] of [
           "focus ring",
         ]),
       );
+      expect(filed.measured, "Upload and the unstated term's placeholder were measured").toEqual(
+        expect.arrayContaining(["Upload to this deal edge", "Not stated placeholder"]),
+      );
       expect(text.measured, "the text view's controls were measured").toEqual(
-        expect.arrayContaining(["Go to page edge", "viewer field edge"]),
+        expect.arrayContaining(["Go to page edge", "viewer field edge", "Open clause edge"]),
       );
     },
   );
@@ -185,6 +234,59 @@ async function stubDocuments(app: App, browser: Browser, id: string, room: JsonV
   });
 }
 
+/** A deal room without the Engine's marks, with its searchable files and their retained text. */
+async function stubSearchable(app: App, browser: Browser) {
+  const id = searchableDocumentsId;
+  await browser.route(/\/mcp$/, async (route) => {
+    const call = JSON.parse(route.request.postData ?? "{}");
+    const args = call.params?.arguments ?? {};
+    const name = call.params?.name;
+    const result =
+      name === "get-deal-room" && args.deal === id
+        ? searchableDocumentsRoom
+        : name === "list-deal-documents" && args.deal_id === id
+          ? searchableDocumentsPage
+          : name === "read-deal-document-text" && args.deal_id === id
+            ? searchableDocumentText(id, args.attachment_id)
+            : undefined;
+    if (!result) return route.fallback();
+    await route.fulfill({
+      json: { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } },
+    });
+  });
+  await stubJson(app, browser, new RegExp(`/api/engine/deals/${id}/tours(\\?.*)?$`), { tours: [], past_tours: [] });
+}
+
+/**
+ * The runner cannot emulate a touch screen, so the page's own touch-screen rules are switched on in place: every
+ * pointer and hover query in its stylesheets now reads as a coarse pointer without hover. Run after each load, since
+ * opening a file's text can load more rules.
+ */
+async function expectTouch(browser: Browser) {
+  const touch = await browser.evaluate(() => {
+    const walk = (list: CSSRuleList) => {
+      for (const rule of list) {
+        if (rule instanceof CSSMediaRule)
+          rule.media.mediaText = rule.media.mediaText
+            .replace(/\((?:any-)?pointer:\s*coarse\)|\((?:any-)?hover:\s*none\)/g, "(min-width: 0px)")
+            .replace(/\((?:any-)?pointer:\s*fine\)|\((?:any-)?hover:\s*hover\)/g, "(max-width: 0px)");
+        if (rule instanceof CSSGroupingRule) walk(rule.cssRules);
+        if (rule instanceof CSSImportRule && rule.styleSheet) walk(rule.styleSheet.cssRules);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        walk(sheet.cssRules);
+      } catch {
+        // Cross-origin font sheets refuse cssRules.
+      }
+    }
+    return getComputedStyle(document.documentElement).getPropertyValue("--touch").trim();
+  });
+  // The shared control height now reads as a touch screen's, as it does on a real one.
+  expect(touch, "touch-screen rules apply").toBe("44px");
+}
+
 type DocumentsFit = Awaited<ReturnType<typeof documentsFit>>;
 function documentsFit(browser: Browser) {
   return browser.evaluate(() => {
@@ -193,6 +295,11 @@ function documentsFit(browser: Browser) {
     const surface = root?.getBoundingClientRect();
     const files = root?.querySelector('[data-detail-read="filed-documents"]');
     const offers = root?.querySelector("#dealOfferRounds:not(:empty)");
+    const searchable = root?.querySelector(":scope > .deal-documents");
+    const form = root?.querySelector(".deal-document-upload");
+    const formBox = form?.getBoundingClientRect();
+    const fields = [...(form?.children ?? [])].filter((node) => node.checkVisibility() && node.clientHeight > 0);
+    const uploadButton = form?.querySelector("button[type='submit']")?.getBoundingClientRect();
     const drop = root?.querySelector(".deal-file-drop")?.getBoundingClientRect();
     const modeler = root?.querySelector(".offer-counter-modeler")?.getBoundingClientRect();
     const offersBox = offers?.getBoundingClientRect();
@@ -212,9 +319,38 @@ function documentsFit(browser: Browser) {
       firstRecord: root?.querySelector(".deal-document-list li")?.getBoundingClientRect().top ?? 0,
       spill: Math.max(
         0,
-        ...[files, offers].map((node) => (node && surface ? node.getBoundingClientRect().bottom - surface.bottom : 0)),
+        ...[files, offers, searchable].map((node) =>
+          node && surface ? node.getBoundingClientRect().bottom - surface.bottom : 0,
+        ),
       ),
-      contained: [files, offers].every(contain),
+      contained: [files, offers, searchable].every(contain),
+      // Every part of the upload line stays inside its column, clear of the rounds, and Upload takes its own clicks.
+      upload: {
+        overlap: fields
+          .filter((node) => {
+            const box = node.getBoundingClientRect();
+            return (
+              !formBox ||
+              box.left < formBox.left - 1 ||
+              box.right > formBox.right + 1 ||
+              Boolean(
+                offersBox && box.right > offersBox.left && box.bottom > offersBox.top && box.top < offersBox.bottom,
+              )
+            );
+          })
+          .map((node) => node.textContent?.trim().slice(0, 40)),
+        hit: Boolean(
+          uploadButton &&
+            form
+              ?.querySelector("button[type='submit']")
+              ?.contains(
+                document.elementFromPoint(
+                  uploadButton.left + uploadButton.width / 2,
+                  uploadButton.top + uploadButton.height / 2,
+                ),
+              ),
+        ),
+      },
       dropBelowFiles: Boolean(
         drop && files && drop.top >= files.getBoundingClientRect().bottom - 1 && drop.bottom <= innerHeight,
       ),
@@ -238,9 +374,9 @@ function documentsFit(browser: Browser) {
   });
 }
 function expectDocumentsFit(fit: DocumentsFit, report: string) {
-  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.page, report).toBeLessThanOrEqual(0);
   expect(fit.sideways, report).toBeLessThanOrEqual(0);
-  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.region, report).toBeLessThanOrEqual(0);
   expect(fit.surfaceBottom, report).toBeLessThanOrEqual(0);
   expect(fit.spill, report).toBeLessThanOrEqual(1);
   expect(fit.contained, report).toBe(true);
@@ -267,7 +403,12 @@ function documentsPhone(browser: Browser) {
       .map((node) => node.getBoundingClientRect().top);
     const hit = uploadBox && document.elementFromPoint(uploadBox.left + 4, uploadBox.top + uploadBox.height / 2);
     const close = dialog?.querySelector("header button")?.getBoundingClientRect();
-    const coarse = matchMedia("(pointer: coarse)").matches;
+    const tabs = dialog
+      ? []
+      : [
+          ...(document.getElementById("tab-documents")?.closest('[role="tablist"]')?.querySelectorAll('[role="tab"]') ??
+            []),
+        ];
     return {
       sideways: document.documentElement.scrollWidth - innerWidth,
       uploadReachable: Boolean(
@@ -284,11 +425,15 @@ function documentsPhone(browser: Browser) {
         // Text kept only for screen readers is a 1px box, not a clipped label.
         .filter((node) => visible(node) && node.clientWidth > 1 && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
-      small: coarse
-        ? [...(root?.querySelectorAll("button, a, input:not(.sr-only), select, textarea, summary") ?? [])]
-            .filter((node) => visible(node) && node.getBoundingClientRect().height < 44)
-            .map((node) => node.textContent?.trim() || node.getAttribute("aria-label"))
-        : [],
+      small: [...(root?.querySelectorAll("button, a, input:not(.sr-only), select, textarea, summary") ?? []), ...tabs]
+        .filter((node) => {
+          const box = node.getBoundingClientRect();
+          return visible(node) && (box.height < 44 || box.width < 44);
+        })
+        .map((node) => {
+          const box = node.getBoundingClientRect();
+          return `${node.textContent?.trim().slice(0, 40) || node.getAttribute("aria-label")} ${box.width.toFixed(0)}x${box.height.toFixed(0)}`;
+        }),
     };
   });
 }
@@ -343,18 +488,18 @@ function documentsContrast(browser: Browser) {
     const shadow = (node: Element) => getComputedStyle(node).boxShadow.match(/^(rgb|oklab|color)[^)]*\)/)?.[0] ?? "";
     const pick = (selector: string) =>
       [...(root?.querySelectorAll(selector) ?? [])].filter((node) => node.checkVisibility());
-    const bordered = (node: Element) => {
+    // A control's visible boundary is its edge when one is painted, else its fill; a control with neither has none.
+    const boundary = (node: Element) => {
       const style = getComputedStyle(node);
-      return (
-        Number.parseFloat(style.borderTopWidth) > 0 &&
-        (channels(style.borderTopColor)[3] ?? 0) > 0 &&
-        style.borderTopColor !== style.backgroundColor
-      );
+      if (Number.parseFloat(style.borderTopWidth) > 0 && (channels(style.borderTopColor)[3] ?? 0) > 0)
+        return style.borderTopColor;
+      return (channels(style.backgroundColor)[3] ?? 0) > 0 ? style.backgroundColor : null;
     };
     const named = (name: string, selector: string) =>
-      pick(selector)
-        .filter(bordered)
-        .map((node) => [name, edge(node, getComputedStyle(node).borderTopColor)] as const);
+      pick(selector).flatMap((node) => {
+        const color = boundary(node);
+        return color ? [[name, edge(node, color)] as const] : [];
+      });
     // A pane's fold is a top hairline; the rounds' sideways fold is an end hairline.
     const foldColor = (cue: CSSStyleDeclaration) =>
       Number.parseFloat(cue.borderTopWidth) > 0 ? cue.borderTopColor : cue.borderRightColor;
@@ -367,12 +512,11 @@ function documentsContrast(browser: Browser) {
           ] as const,
       );
     const marks: (readonly [string, number])[] = [
-      ...pick(".btn:not(:disabled), .clause-btn:not(:disabled)")
-        .filter(bordered)
-        .map(
-          (button) =>
-            [`${button.textContent?.trim()} edge`, edge(button, getComputedStyle(button).borderTopColor)] as const,
-        ),
+      ...pick(".btn:not(:disabled), .clause-btn:not(:disabled), .clause-quote-open").flatMap((button) => {
+        const color = boundary(button);
+        const name = button.matches(".clause-quote-open") ? "Open clause" : button.textContent?.trim();
+        return color ? [[`${name} edge`, edge(button, color)] as const] : [];
+      }),
       ...named("drop zone edge", ".deal-file-drop"),
       ...named("type edge", ".deal-document-upload select"),
       ...named("pill edge", ".offer-status-pill, .offer-change-badge"),
@@ -397,10 +541,23 @@ function documentsContrast(browser: Browser) {
         ),
       ] as const,
     ];
+    // A shown placeholder, such as an unstated term's "Not stated", is text against its field.
+    const placeholders = pick("input[placeholder]:placeholder-shown, textarea[placeholder]:placeholder-shown").map(
+      (field) =>
+        [
+          `${field.getAttribute("placeholder")} placeholder`,
+          ratio(channels(getComputedStyle(field, "::placeholder").color), backdrop(field)),
+        ] as const,
+    );
     return {
-      text: [...new Set(text)],
+      text: [
+        ...new Set([
+          ...text,
+          ...placeholders.filter(([, value]) => value < 4.5).map(([name, value]) => `${name} ${value.toFixed(2)}`),
+        ]),
+      ],
       marks: marks.filter(([, value]) => value < 3).map(([name, value]) => `${name} ${value.toFixed(2)}`),
-      measured: [...new Set(marks.map(([name]) => name))],
+      measured: [...new Set([...marks, ...placeholders].map(([name]) => name))],
     };
   });
 }

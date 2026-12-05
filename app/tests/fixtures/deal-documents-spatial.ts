@@ -105,10 +105,81 @@ export const documentText = (document: string): JsonValue => ({
   extraction_id: uuid(12501),
   pages: [1, 2, 3].map((page) => Array.from({ length: 60 }, (_, index) => line(page, index + 1)).join("\n")),
 });
+/** One saved comment with its quote still available, so the viewer shows Open clause. */
 export const documentComments = (deal: string, document: string): JsonValue => ({
   deal_id: deal,
   document_id: document,
   content_hash: "b".repeat(64),
-  comments: [],
+  comments: [
+    {
+      id: uuid(12601),
+      revision: 1,
+      deal_id: deal,
+      document_id: document,
+      extraction_id: uuid(12501),
+      comment: "Example comment: confirm the permitted use covers the example practice.",
+      author_user_id: uuid(12602),
+      author_slug: "joe",
+      author_label: "Joe",
+      can_edit: true,
+      can_delete: true,
+      created_at: "2026-11-20T15:00:00Z",
+      updated_at: "2026-11-20T15:00:00Z",
+      available: true,
+      content_hash: "b".repeat(64),
+      page: 1,
+      start: 0,
+      end: 40,
+      quote: line(1, 1).slice(0, 40),
+      open_text_href: `/deals?deal=${deal}&tab=documents`,
+    },
+  ],
   suggested_recipients: [],
+});
+
+/** A deal room the Engine did not send: Documents lists searchable files and opens their quoted lines. */
+export const searchableDocumentsId = uuid(12003);
+export const searchableDocumentsRoom: Json = Object.fromEntries(
+  Object.entries({
+    ...populatedDealRoom,
+    id: searchableDocumentsId,
+    deal_id: searchableDocumentsId,
+    name: "Example Searchable Documents Deal",
+    attachments: [],
+    offers: [],
+  }).filter(([key]) => key !== "email_follow_ups"),
+);
+export const searchableDocumentsPage: JsonValue = {
+  ok: true,
+  schema_version: "deal-documents.v1",
+  documents: files.map((row, index) => ({
+    id: row.id ?? null,
+    display_name: row.name ?? null,
+    document_type: index % 3 ? "Lease draft" : "Letter of intent",
+    page_count: 1,
+    content_hash: "c".repeat(64),
+    stored_at: row.prepared_at ?? null,
+  })),
+  has_more: false,
+  next_cursor: null,
+};
+/** Sixty quotable lines of one searchable file's retained text. */
+export const searchableDocumentText = (deal: string, document: string): JsonValue => ({
+  ok: true,
+  schema_version: "deal-document-text.v1",
+  text_format_version: "page-text.v1",
+  deal_id: deal.toLowerCase(),
+  attachment_id: document.toLowerCase(),
+  content_hash: "c".repeat(64),
+  text_hash: "d".repeat(64),
+  status: "produced",
+  page_count: 1,
+  lines: Array.from({ length: 60 }, (_, index) => ({
+    page: 1,
+    line: index + 1,
+    offset: 0,
+    text: line(1, index + 1),
+    end_of_line: true,
+  })),
+  next: null,
 });
