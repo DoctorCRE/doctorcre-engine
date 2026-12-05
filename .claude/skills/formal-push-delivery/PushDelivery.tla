@@ -71,8 +71,8 @@ Finish(w) ==
     /\ worker' = [worker EXCEPT ![w] = Idle]
     /\ UNCHANGED <<recon, sends>>
 
-\* Five minutes pass. AtMostOneSend holds only when the sender call settles or aborts before the
-\* lease expires (web-push.ts aborts at 10 seconds); then an in-flight reservation never goes stale.
+\* Five minutes pass. AtMostOneSend holds only when the injected sender settles or aborts before
+\* the lease expires, an assumption on the caller; then an in-flight reservation never goes stale.
 LeaseExpires ==
     /\ row.state = "reserved"
     /\ ~row.stale

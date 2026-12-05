@@ -64,10 +64,10 @@ async function suggestionFixture(t: TestContext) {
 		await client.connect();
 		await client.query("begin");
 		await client.query(lock, [deal]);
-		return async () => {
-			await client.query("commit");
-			await client.end();
-		};
+		let released: Promise<void> | undefined;
+		// Idempotent so a failed wait can still release both holders before teardown.
+		return () =>
+			(released ??= client.query("rollback").then(() => client.end()));
 	};
 	const lockWaiters = async (count: number) => {
 		for (let tries = 0; ; tries++) {
@@ -127,12 +127,17 @@ test("a stale accept racing the job that withdraws it never saves the step or de
 		"select from deal where id = $1 for update",
 	);
 	const proposing = fx.propose();
-	await fx.lockWaiters(1);
-	await releaseRow();
-	// The accept locks the suggestion, then queues for the deal behind the job.
-	const deciding = fx.decide(id, "accept");
-	await fx.lockWaiters(2);
-	await releaseDeal();
+	let deciding: ReturnType<typeof fx.decide>;
+	try {
+		await fx.lockWaiters(1);
+		await releaseRow();
+		// The accept locks the suggestion, then queues for the deal behind the job.
+		deciding = fx.decide(id, "accept");
+		await fx.lockWaiters(2);
+	} finally {
+		await releaseRow();
+		await releaseDeal();
+	}
 	const [[proposed, answer], [decided, body]] = await Promise.all([
 		proposing,
 		deciding,

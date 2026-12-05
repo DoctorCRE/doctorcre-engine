@@ -39,7 +39,7 @@ async function holdRequest(f: Fixture) {
 		"select from portal_document_request where id = $1 for update",
 		[f.request],
 	);
-	return () => f.db.query("commit");
+	return () => f.db.query("rollback");
 }
 
 async function lockWaiters(f: Fixture, count: number) {
@@ -105,8 +105,11 @@ test("two new uploads racing on one open request record only one for review", as
 	const f = await laneCFixture(t);
 	const release = await holdRequest(f);
 	const racing = Promise.all([upload(f), upload(f)]);
-	await lockWaiters(f, 2);
-	await release();
+	try {
+		await lockWaiters(f, 2);
+	} finally {
+		await release();
+	}
 	const answers = await racing;
 	await f.pending();
 	assert.deepEqual(answers.map(({ status }) => status).sort(), [201, 404]);
@@ -128,10 +131,14 @@ test("a late accept of a returned file loses to the client's re-upload", async (
 	assert.equal(returned.status, 200);
 	const release = await holdRequest(f);
 	const reuploading = upload(f);
-	await lockWaiters(f, 1);
-	const accepting = f.partner(`requests/${old}/review`, review("accepted"));
-	await lockWaiters(f, 2);
-	await release();
+	let accepting: ReturnType<typeof f.partner>;
+	try {
+		await lockWaiters(f, 1);
+		accepting = f.partner(`requests/${old}/review`, review("accepted"));
+		await lockWaiters(f, 2);
+	} finally {
+		await release();
+	}
 	const [lateAccept, reupload] = await Promise.all([accepting, reuploading]);
 	await f.pending();
 	assert.equal(lateAccept.status, 404);
