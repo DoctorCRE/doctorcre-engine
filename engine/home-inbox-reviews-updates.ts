@@ -298,6 +298,17 @@ export async function readHomeUpdates(
 	today = homeDay,
 	page: UpdatePage & { kind?: UpdateKind | undefined } = {},
 ) {
+	const where = sql`
+		where ${homeUpdateScope(db, sql`${userId}::uuid`, page.kind)}
+			${viewFilters[view]}
+			${page.unreadOnly ? sql`and u.read_at is null` : sql``}
+			${afterUpdatePosition("u", page.before)}
+	`;
+	const order = sql`order by u.created_at desc, u.id`;
+	const pageFirst = view === "updates" && limit !== null;
+	const source = pageFirst
+		? sql`(select u.* from next_partner.home_update u ${where} ${order} limit ${limit})`
+		: sql`next_partner.home_update`;
 	const { rows } = await sql<HomeUpdate>`
 		select u.id, u.deal_id, coalesce(d.name, p.name) as deal_name, u.kind, u.what as title, u.due_on,
 			u.event_key, u.doc_conversation_id, u.doc_turn_id, u.doc_child_job_id, ${docSkillTarget},
@@ -309,7 +320,7 @@ export async function readHomeUpdates(
 			coalesce(mark_change.id, 0)::text as mark_version,
 			case when m.snoozed_until > now() then m.snoozed_until end as snoozed_until,
 			m.waiting_reason, u.read_at, ${updatePageTime("u")} as page_time
-		from next_partner.home_update u
+		from ${source} u
 		left join deal d on d.id = u.deal_id
 		left join party p on p.id = coalesce(u.lead_id, u.vendor_id)
 		left join next_partner.next_step item on item.deal_id = u.deal_id
@@ -338,12 +349,7 @@ export async function readHomeUpdates(
 			where table_name = 'home_mark'
 				and record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
 		) mark_change
-		where ${homeUpdateScope(db, sql`${userId}::uuid`, page.kind)}
-			${viewFilters[view]}
-			${page.unreadOnly ? sql`and u.read_at is null` : sql``}
-			${afterUpdatePosition("u", page.before)}
-		order by u.created_at desc, u.id
-		limit ${limit}
+		${pageFirst ? order : sql`${where} ${order} limit ${limit}`}
 	`.execute(db);
 	return rows.map((update) => {
 		const tourFeedback = update.kind === "tour_feedback";

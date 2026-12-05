@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, test } from "node:test";
 import { CompiledQuery, PostgresDriver } from "kysely";
+import { readHomeUpdates } from "./home-inbox-reviews-updates.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
 import { workingDocTurn } from "./test-doc-skill-update.ts";
@@ -152,21 +153,33 @@ test("The Updates badge uses the signed-in partner's full-feed unread count", as
 	assert.equal(signedOut.status, 401);
 });
 
-type UpdatesPlan = {
-	"Execution Time": number;
-	Plan: {
-		"Node Type": string;
-		"Actual Rows": number;
-		"Shared Hit Blocks": number;
-		"Shared Read Blocks": number;
-	};
+type PlanNode = {
+	"Node Type": string;
+	"Actual Rows": number;
+	"Actual Loops": number;
+	"Shared Hit Blocks": number;
+	"Shared Read Blocks": number;
+	Output?: string[];
+	Plans?: PlanNode[];
 };
 
-test("The Updates badge runs only the unread count statement", async (t) => {
+type UpdatesPlan = { "Execution Time": number; Plan: PlanNode };
+
+function versionLookups(node: PlanNode): number[] {
+	if (
+		node["Node Type"] === "Aggregate" &&
+		node.Output?.some((column) => /^max\(change(?:_\d+)?\.id\)$/.test(column))
+	)
+		return [node["Actual Loops"]];
+	return (node.Plans ?? []).flatMap(versionLookups);
+}
+
+test("Updates reads history for the page and the badge runs only the unread count", async (t) => {
 	await fixture.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into home_update (user_id, deal_id, what)
-		select '${owner}', '${deal}', 'Example update' from generate_series(1, 110);
+		select '${owner}', '${deal}', 'Example update' from generate_series(1, 420);
+		update home_update set what = 'Revised example update' where what = 'Example update';
 		commit;
 		analyze;`);
 
@@ -200,7 +213,7 @@ test("The Updates badge runs only the unread count statement", async (t) => {
 	}
 
 	const full = await list(alex);
-	assert.equal(full.unread_count, 112);
+	assert.equal(full.unread_count, 422);
 	assert.equal(full.updates.length, 100);
 	const feedStatements = readStatements();
 	assert.equal(feedStatements.length, 2);
@@ -226,7 +239,7 @@ test("The Updates badge runs only the unread count statement", async (t) => {
 			]) {
 				const { rows } = await db.executeQuery<{ "QUERY PLAN": UpdatesPlan[] }>(
 					CompiledQuery.raw(
-						`explain (analyze, buffers, timing off, format json) ${sql}`,
+						`explain (analyze, buffers, timing off, verbose, format json) ${sql}`,
 						[...parameters],
 					),
 				);
@@ -237,14 +250,15 @@ test("The Updates badge runs only the unread count statement", async (t) => {
 			return plans;
 		},
 	);
-	assert.deepEqual(
-		plans.map(({ Plan }) => [Plan["Node Type"], Plan["Actual Rows"]]),
-		[
-			["Limit", 101],
-			["Aggregate", 1],
-			["Aggregate", 1],
-		],
-	);
+	const [feed, ...counts] = plans;
+	assert.ok(feed);
+	assert.equal(feed.Plan["Actual Rows"], 101);
+	assert.deepEqual(versionLookups(feed.Plan), [101, 101]);
+	for (const { Plan } of counts) {
+		assert.equal(Plan["Node Type"], "Aggregate");
+		assert.equal(Plan["Actual Rows"], 1);
+		assert.deepEqual(versionLookups(Plan), []);
+	}
 	if (process.env.UPDATES_EXPLAIN === "1")
 		t.diagnostic(
 			JSON.stringify(
@@ -253,6 +267,7 @@ test("The Updates badge runs only the unread count statement", async (t) => {
 					rows: Plan["Actual Rows"],
 					sharedHits: Plan["Shared Hit Blocks"],
 					sharedReads: Plan["Shared Read Blocks"],
+					versionLookups: versionLookups(Plan),
 					executionMs,
 				})),
 			),
@@ -371,35 +386,64 @@ test("Tour feedback pages across an exact timestamp tie and Mark all respects sc
 	const unavailable = randomUUID();
 	const held = randomUUID();
 	const alreadyRead = randomUUID();
+	const theirFeedback = randomUUID();
 	await fixture.db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into property (id, address) values ('${building}', '100 Example Way');
 		insert into home_update (user_id, deal_id, kind, what, created_at)
 		select '${owner}', '${deal}', 'tour_feedback', 'Feedback', '2002-01-01T15:00:00.123456Z'
-		from generate_series(1, 105);
+		from generate_series(1, 405);
 		insert into home_update (id, user_id, deal_id, kind, what, property_id, created_at, read_at, held_until) values
 			('${latest}', '${owner}', '${deal}', 'tour_feedback', 'Tour comments', '${building}', '2002-01-02T15:00Z', null, null),
 			('${alreadyRead}', '${owner}', '${deal}', 'tour_feedback', 'Previously seen', null, '2002-01-02T15:00Z', '2002-01-02T16:00Z', null),
 			('${unavailable}', '${owner}', '${deal}', 'tour_feedback', 'Dropped', null, '2002-01-02T15:00Z', null, null),
 			('${held}', '${owner}', '${deal}', 'tour_feedback', 'Held', null, '2002-01-02T15:00Z', null, '2099-01-01T00:00Z'),
 			('${late}', '${owner}', '${deal}', 'tour_feedback', 'After cutoff', null, '2099-01-01T00:00Z', null, null),
-			('${attention}', '${owner}', '${deal}', 'update', 'Deal attention', null, '2002-01-03T15:00Z', null, null);
+			('${attention}', '${owner}', '${deal}', 'update', 'Deal attention', null, '2002-01-03T15:00Z', null, null),
+			('${theirFeedback}', '${other}', '${deal}', 'tour_feedback', 'Their feedback', null, '2002-01-02T15:00Z', '2002-01-02T16:00Z', null);
+		update home_update set what = 'Revised tour comments' where id = '${latest}';
 		insert into home_mark (user_id, home_update_id, disposition, drop_reason)
 			values ('${owner}', '${unavailable}', 'dropped', 'Handled elsewhere');
+		insert into home_mark (user_id, home_update_id, disposition, snoozed_until)
+			values ('${owner}', '${latest}', 'snoozed', '2099-01-01T00:00Z');
 		commit;`);
 
+	const unpagedTourFeedback = (caller: typeof alex, unreadOnly: boolean) =>
+		nextPartnerRead(fixture.readerUrl, caller.user, (db, userId) => {
+			assert.ok(userId);
+			return readHomeUpdates(db, userId, null, "updates", undefined, {
+				kind: "tour_feedback",
+				unreadOnly,
+			});
+		});
 	const tab = "?tab=tour_feedback&unread_only=true";
 	const first = await list(alex, tab);
-	assert.equal(first.unread_count, 107);
-	assert.equal(first.updates.length, 100);
+	const expected = await unpagedTourFeedback(alex, true);
+	assert.equal(expected.length, 407);
+	let page = first;
+	for (let offset = 0; offset < expected.length; offset += 100) {
+		const chunk = expected.slice(offset, offset + 100);
+		const last = chunk.at(-1);
+		assert.ok(last);
+		assert.deepEqual(page, {
+			unread_count: 407,
+			updates: chunk.map(({ page_time: _, ...row }) => row),
+			next_before:
+				offset + 100 < expected.length
+					? `tour_feedback~unread~${last.page_time}~${last.source_id}`
+					: null,
+		});
+		if (typeof page.next_before === "string")
+			page = await list(
+				alex,
+				`${tab}&before=${encodeURIComponent(page.next_before)}`,
+			);
+	}
 	assert.equal(typeof first.next_before, "string");
-	const second = await list(
-		alex,
-		`${tab}&before=${encodeURIComponent(String(first.next_before))}`,
+	assert.equal(
+		first.next_before,
+		`tour_feedback~unread~2002-01-01T15:00:00.123456Z~${first.updates.at(-1)?.source_id}`,
 	);
-	assert.equal(second.unread_count, 107);
-	assert.equal(second.next_before, null);
-	assert.equal(second.updates.length, 7);
 	const [wrongScope] = await fixture.save(
 		alex,
 		`updates?tab=asks&unread_only=true&before=${encodeURIComponent(String(first.next_before))}`,
@@ -407,19 +451,58 @@ test("Tour feedback pages across an exact timestamp tie and Mark all respects sc
 		"GET",
 	);
 	assert.equal(wrongScope, 400);
-	const all = [...first.updates, ...second.updates];
-	assert.equal(new Set(all.map((row) => row.source_id)).size, 107);
-	assert.ok(
-		all.every((row) => row.kind === "tour_feedback" && row.read_at === null),
+	const tied = expected
+		.filter(({ page_time }) => page_time === "2002-01-01T15:00:00.123456Z")
+		.map(({ source_id }) => source_id);
+	assert.equal(new Set(tied).size, 405);
+	assert.deepEqual(tied, tied.toSorted());
+	assert.deepEqual(
+		expected.slice(0, 2).map(({ source_id }) => source_id),
+		[late, latest],
 	);
+	const {
+		rows: [versions],
+	} = await fixture.db.query<{
+		source: string;
+		mark: string;
+	}>(
+		`
+		select max(id) filter (where table_name = 'home_update')::text as source,
+			max(id) filter (where table_name = 'home_mark')::text as mark
+		from change
+		where (table_name = 'home_update' and record ->> 'id' = $1)
+			or (table_name = 'home_mark' and record ->> 'item_id' = $1 and record ->> 'item_kind' = 'home_update')
+	`,
+		[latest],
+	);
+	assert.ok(versions?.source && versions.mark);
 	assert.partialDeepStrictEqual(
-		all.find((row) => row.source_id === latest),
+		first.updates.find((row) => row.source_id === latest),
 		{
 			deal_id: deal,
 			property_id: building,
 			open_url: `/deals?deal=${deal}&property=${building}`,
+			source_version: versions.source,
+			base_version: `${versions.source}:${versions.mark}:snoozed`,
 		},
 	);
+	const theirUpdates = await list(blair, "?tab=tour_feedback");
+	assert.deepEqual(theirUpdates, {
+		unread_count: 0,
+		next_before: null,
+		updates: (await unpagedTourFeedback(blair, false)).map(
+			({ page_time: _, ...row }) => row,
+		),
+	});
+	assert.deepEqual(
+		theirUpdates.updates.map(({ source_id }) => source_id),
+		[theirFeedback],
+	);
+	assert.deepEqual(await list(blair, tab), {
+		unread_count: 0,
+		next_before: null,
+		updates: [],
+	});
 	assert.ok(
 		(await list(alex)).updates.some((row) => row.source_id === attention),
 	);
@@ -435,7 +518,7 @@ test("Tour feedback pages across an exact timestamp tie and Mark all respects sc
 		payload,
 	);
 	assert.equal(status, 200);
-	assert.equal(receipt.marked_count, 106);
+	assert.equal(receipt.marked_count, 406);
 	assert.equal(typeof receipt.cutoff, "string");
 	assert.deepEqual(
 		(await list(alex, tab)).updates.map((row) => row.source_id),
