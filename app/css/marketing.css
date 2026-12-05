@@ -43,7 +43,7 @@
 .marketing-facts dt { color: var(--fg-muted); }
 .marketing-facts dd { margin: 0; }
 
-.marketing-linkedin-list > li, .marketing-lessons > li, .marketing-rows > li { display: grid; gap: var(--space-1); padding-block: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
+.marketing-linkedin-list > li, .marketing-rows > li { display: grid; gap: var(--space-1); padding-block: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
 .marketing-readings { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: var(--space-1) var(--space-3); }
 .marketing-readings dt { color: var(--fg-muted); font-size: var(--font-size-1); }
 .marketing-readings dd { margin: 0; }
@@ -54,6 +54,11 @@
 .marketing-metric legend { padding: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 .marketing-linkedin details summary { cursor: pointer; padding-block: var(--space-2); color: var(--fg-muted); }
 .marketing-scorecard { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr)); gap: var(--space-4) var(--space-6); }
+.marketing-brain-wide { grid-column: 1 / -1; }
+.marketing-brain .marketing-row-text { display: block; white-space: pre-wrap; }
+.marketing-brain-form { min-inline-size: 0; }
+.marketing-brain-form label { display: grid; gap: var(--space-1); }
+.marketing-brain-form :is(input, select, textarea) { box-sizing: border-box; min-inline-size: 0; }
 
 
 /* A1 · Status strip and team snapshot */

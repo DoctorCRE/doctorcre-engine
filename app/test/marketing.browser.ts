@@ -212,6 +212,26 @@ const knowledgeRow = (sequence: number, topic: string, title: string, is_private
   is_private,
 });
 const voiceTitle = "Example Partner A writes short sentences";
+const brainPath = "/api/engine/marketing/brain";
+const pendingRow = (
+  sequence: number,
+  topic: string,
+  title: string,
+  status: "draft" | "proposed" = "draft",
+  is_private = false,
+) => ({
+  item_id: id(sequence),
+  version: 1,
+  title,
+  notes: `Example notes for ${title}.`,
+  topic,
+  status,
+  is_private,
+  kind: "playbook",
+});
+const claimDraft = pendingRow(71, "marketing_claims", "Example waiting claim");
+const voiceDraft = pendingRow(72, "marketing_voice", "Example private voice draft", "draft", true);
+const visualDraft = pendingRow(73, "marketing_visuals", "Example waiting visual rule", "proposed");
 const brain = {
   week_start: week,
   averages: {
@@ -251,6 +271,12 @@ const brain = {
     knowledgeRow(32, "marketing_playbook", "Lead with the market, then the practice"),
     knowledgeRow(33, "marketing_visuals", "One headline per slide"),
     knowledgeRow(34, "marketing_voice", voiceTitle, true),
+  ],
+  pending: [
+    claimDraft,
+    voiceDraft,
+    visualDraft,
+    { ...pendingRow(70, "marketing_learning", lesson.title, "proposed"), kind: "lesson" },
   ],
 };
 const cooldown = (account: (typeof accounts)[number]) => ({
@@ -320,6 +346,7 @@ type Engine = {
   /** Holds a GET until the returned promise settles. */
   gate: (pathname: string) => Promise<void>;
   failQueue?: boolean;
+  legacyBrain?: boolean;
   writes: { path: string; body: Record<string, unknown> }[];
 };
 
@@ -379,6 +406,55 @@ function freshEngine(): Engine {
   };
 }
 
+function answerBrain(engine: Engine, route: Route, pathname: string, body: Record<string, unknown>) {
+  const [, itemId, action] = pathname.slice(brainPath.length).split("/");
+  if (itemId === "rules") {
+    const saved = {
+      ...knowledgeRow(
+        600 + engine.writes.length,
+        String(body.topic),
+        String(body.title),
+        body.topic === "marketing_voice",
+      ),
+      version: 1,
+      notes: String(body.notes),
+      effective_on: "2026-12-02",
+    };
+    engine.brain.knowledge.push(saved);
+    return route.fulfill({ status: 201, json: saved });
+  }
+  const active = engine.brain.knowledge.find((row) => row.item_id === itemId);
+  const pending = engine.brain.pending.find((row) => row.item_id === itemId);
+  const proposedLesson = engine.brief.lessons.revisions.find((row) => row.item_id === itemId);
+  const revision = pending ?? active ?? proposedLesson;
+  if (!revision) return route.fulfill({ status: 404, json: { error: "not_found" } });
+  if (action === "edit") {
+    if (body.base_version !== revision.version)
+      return route.fulfill({ status: 409, json: { error: "version_conflict" } });
+    revision.version++;
+    revision.title = String(body.title);
+    revision.notes = String(body.notes);
+    return route.fulfill({ json: revision });
+  }
+  if (Number(action) !== revision.version) return route.fulfill({ status: 409, json: { error: "version_conflict" } });
+  if (body.decision === "retire") {
+    engine.brain.knowledge = engine.brain.knowledge.filter((row) => row !== active);
+    return route.fulfill({ json: { item_id: itemId, version: revision.version + 1, status: "retired" } });
+  }
+  if (body.decision === "approve" && pending && pending.topic !== "marketing_learning") {
+    engine.brain.knowledge.push({ ...pending, effective_on: "2026-12-02" });
+  }
+  engine.brain.pending = engine.brain.pending.filter((row) => row !== pending);
+  engine.brief.lessons.revisions = engine.brief.lessons.revisions.filter((row) => row !== proposedLesson);
+  return route.fulfill({
+    json: {
+      item_id: itemId,
+      version: revision.version,
+      status: body.decision === "approve" ? "approved" : "declined",
+    },
+  });
+}
+
 async function answer(engine: Engine, route: Route) {
   const request = route.request();
   const url = new URL(request.url());
@@ -390,8 +466,12 @@ async function answer(engine: Engine, route: Route) {
     if (templatePreview.test(url.pathname)) return route.fulfill({ headers: previewHeaders, body: templateHtml });
     if (url.pathname === "/api/engine/marketing/templates")
       return route.fulfill({ json: { as_of: "2026-12-02", templates: engine.templates } });
-    if (url.pathname === "/api/engine/marketing/brain") {
+    if (url.pathname === brainPath) {
       assert.equal(url.searchParams.get("week"), week);
+      if (engine.legacyBrain) {
+        const { pending: _pending, ...legacy } = engine.brain;
+        return route.fulfill({ json: legacy });
+      }
       return route.fulfill({ json: engine.brain });
     }
     if (url.pathname === "/api/engine/marketing/syncs") return route.fulfill({ json: { syncs: engine.syncs } });
@@ -411,6 +491,7 @@ async function answer(engine: Engine, route: Route) {
   }
   const body: Record<string, unknown> = request.postDataJSON();
   engine.writes.push({ path: url.pathname, body });
+  if (url.pathname.startsWith(`${brainPath}/`)) return answerBrain(engine, route, url.pathname, body);
   const [, action] = /\/posts\/[^/]+\/([a-z0-9-]+)$/.exec(url.pathname) ?? [];
   const target = engine.posts.find((row) => url.pathname.includes(row.id));
   if (target && action === "approval") {
@@ -439,8 +520,6 @@ async function answer(engine: Engine, route: Route) {
       },
     });
   }
-  if (url.pathname.endsWith("/decision"))
-    return route.fulfill({ json: { item_id: lesson.item_id, version: 1, status: "approved" } });
   return route.fulfill({ status: 404, json: { error: "not_found" } });
 }
 
@@ -799,8 +878,9 @@ for (const layout of viewports) {
       .waitFor();
   });
 
-  test(`approving a proposed lesson calls the knowledge decision on ${layout.name}`, async (t) => {
+  test(`approving a proposed lesson settles it inside Marketing on ${layout.name}`, async (t) => {
     const engine = freshEngine();
+    engine.brain.pending = engine.brain.pending.filter((item) => item.item_id !== lesson.item_id);
     const page = await openMarketing(t, layout, engine, "tab=scorecard");
     await page.getByText("1 of 2 published posts", { exact: true }).waitFor();
     await page.getByText("Photo set", { exact: true }).waitFor();
@@ -809,11 +889,12 @@ for (const layout of viewports) {
     await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
     const proposal = page.getByRole("listitem", { name: lesson.title });
     await proposal.getByRole("button", { name: "Approve", exact: true }).click();
-    await proposal.getByText("Approved.", { exact: true }).waitFor();
-    assert.equal(engine.writes[0]?.path, `/api/engine/knowledge/${lesson.item_id}/1/decision`);
+    await page.getByText("Approved.", { exact: true }).waitFor();
+    await proposal.waitFor({ state: "detached" });
+    assert.equal(engine.writes[0]?.path, `${brainPath}/${lesson.item_id}/1/decision`);
     assert.deepEqual(
       { ...engine.writes[0]?.body, idempotency_key: "key" },
-      { idempotency_key: "key", decision: "approve", effective_on: "2026-12-02", last_checked_on: "2026-12-02" },
+      { idempotency_key: "key", decision: "approve" },
     );
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
@@ -861,23 +942,29 @@ const lowContrast = (page: Page) =>
     const channel = (value: number) => (value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
     const luminance = ([r, g, b]: Rgba) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
     const failures: string[] = [];
+    const measure = (element: Element, text: string) => {
+      if (element.closest(":disabled")) return;
+      const box = element.getBoundingClientRect();
+      if (!box.width || !box.height || !element.checkVisibility()) return;
+      const color = parse(getComputedStyle(element).color);
+      if (!color) return;
+      const below = luminance(background(element));
+      const ink = luminance(over(color, background(element)));
+      const ratio = (Math.max(ink, below) + 0.05) / (Math.min(ink, below) + 0.05);
+      if (ratio < 4.5) failures.push(`${text.slice(0, 48)} ${ratio.toFixed(2)}`);
+    };
     for (const root of [document.getElementById("marketing"), document.getElementById("marketingTabs")]) {
       if (!root) continue;
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
         const element = node.parentElement;
         const text = node.textContent?.trim();
-        if (!element || !text || element.closest(":disabled")) continue;
-        const box = element.getBoundingClientRect();
-        if (!box.width || !box.height || !element.checkVisibility()) continue;
-        const color = parse(getComputedStyle(element).color);
-        if (!color) continue;
-        const below = background(element);
-        const lighter = Math.max(luminance(over(color, below)), luminance(below));
-        const darker = Math.min(luminance(over(color, below)), luminance(below));
-        const ratio = (lighter + 0.05) / (darker + 0.05);
-        if (ratio < 4.5) failures.push(`${text.slice(0, 48)} ${ratio.toFixed(2)}`);
+        if (element && text) measure(element, text);
       }
+      for (const input of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
+        ".marketing-brain-form :is(input, select, textarea)",
+      ))
+        if (input.value) measure(input, input.value);
     }
     return failures;
   });
@@ -1176,8 +1263,8 @@ for (const layout of viewports) {
     ] as const) {
       assert.ok(row);
       const item = page.getByRole("region", { name: section }).getByRole("listitem", { name: row.title });
-      const link = item.getByRole("link", { name: "Open in Knowledge", exact: true });
-      assert.equal(await link.getAttribute("href"), `/knowledge?item=${row.item_id}&version=${row.version}`);
+      await item.getByText(/^Since /).waitFor();
+      assert.equal(await item.getByRole("link").count(), 0);
     }
     const lessons = page.getByRole("listitem", { name: lesson.title });
     await lessons.getByRole("button", { name: "Decline", exact: true }).waitFor();
@@ -1187,12 +1274,20 @@ for (const layout of viewports) {
       const voice = page.getByRole("region", { name: "Your voice" });
       await voice.getByText("Each partner's voice guide is private.", { exact: true }).waitFor();
       assert.equal(await page.getByText(voiceTitle).count(), 0, `${view} renders no voice rows`);
-      assert.equal(await lessons.getByRole("button").count(), 0, `${view} cannot decide lessons`);
+      assert.equal(await page.getByText(voiceDraft.title).count(), 0, `${view} renders no private drafts`);
+      await page.getByRole("listitem", { name: claimDraft.title }).waitFor();
+      assert.equal(
+        await page
+          .getByRole("button", { name: /^(Add rule|Edit|Approve|Decline|Retire|Approve all \(\d+\))$/ })
+          .count(),
+        0,
+      );
     }
     await partnerButton(page, "Mine").click();
     await lessons.getByRole("button", { name: "Decline", exact: true }).click();
-    await lessons.getByText("Declined.", { exact: true }).waitFor();
-    assert.equal(engine.writes[0]?.path, `/api/engine/knowledge/${lesson.item_id}/1/decision`);
+    await page.getByText("Declined.", { exact: true }).waitFor();
+    await lessons.waitFor({ state: "detached" });
+    assert.equal(engine.writes[0]?.path, `${brainPath}/${lesson.item_id}/1/decision`);
     assert.equal(engine.writes[0]?.body.decision, "decline");
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
@@ -1252,7 +1347,18 @@ for (const width of [1440, 1280, 390])
       await checkpoint("templates");
       await page.getByRole("tab", { name: "Brain & voice", exact: true }).click();
       await page.getByRole("region", { name: "Your voice" }).waitFor();
-      await checkpoint("brain");
+      await checkpoint("shared brain");
+      await partnerButton(page, "Mine").click();
+      await page.getByRole("button", { name: "Approve all (4)", exact: true }).waitFor();
+      await checkpoint("Mine brain");
+      await page.getByRole("button", { name: "Add rule", exact: true }).click();
+      await page.getByRole("form", { name: "Add rule" }).getByLabel("Title").fill("Example new claim");
+      await page.getByRole("form", { name: "Add rule" }).getByLabel("Rule text").fill("Example claim text");
+      await checkpoint("Add rule");
+      await page.getByRole("button", { name: "Cancel", exact: true }).click();
+      await page.getByRole("listitem", { name: claimDraft.title }).getByRole("button", { name: "Edit" }).click();
+      await page.getByRole("form", { name: "Edit rule" }).getByLabel("Title").waitFor();
+      await checkpoint("Edit rule");
       await page.getByRole("tab", { name: "Scorecard", exact: true }).click();
       await page.getByRole("region", { name: "Averages" }).waitFor();
       await checkpoint("scorecard");
@@ -1427,9 +1533,113 @@ test("an owner Brain link shows no Mine content while the partner list loads", a
 test("an explicit Mine Brain link stays available when the queue read fails", async (t) => {
   const engine = controlRoomEngine();
   engine.failQueue = true;
+  engine.legacyBrain = true;
   const page = await openMarketing(t, viewports[0], engine, "tab=brain&partner=mine", [
     "500 /api/engine/marketing/queue",
   ]);
   await page.getByRole("region", { name: "Your voice" }).getByText(voiceTitle, { exact: true }).waitFor();
   await page.getByRole("listitem", { name: lesson.title }).getByRole("button", { name: "Approve" }).waitFor();
+});
+
+test("Brain reviews drafts and deduplicated lessons with one-click decisions and bulk approval", async (t) => {
+  const engine = controlRoomEngine();
+  const page = await openMarketing(t, viewports[0], engine, "tab=brain");
+  const review = page.getByRole("region", { name: "Needs your review" });
+  const claim = review.getByRole("listitem", { name: claimDraft.title });
+  await claim.getByText("Draft", { exact: true }).waitFor();
+  await claim.getByText("Claims", { exact: true }).waitFor();
+  await review.getByRole("button", { name: "Approve all (4)", exact: true }).waitFor();
+  assert.equal(await review.getByRole("listitem", { name: lesson.title }).count(), 1);
+  await claim.getByRole("button", { name: "Approve", exact: true }).click();
+  await claim.waitFor({ state: "detached" });
+  await page
+    .getByRole("region", { name: "Claims we can make" })
+    .getByRole("listitem", { name: claimDraft.title })
+    .waitFor();
+
+  const voice = review.getByRole("listitem", { name: voiceDraft.title });
+  await voice.getByRole("button", { name: "Edit", exact: true }).click();
+  const editor = voice.getByRole("form", { name: "Edit rule" });
+  await editor.getByLabel("Title").fill("Example updated voice draft");
+  await editor.getByLabel("Rule text").fill("Example shorter voice guidance.");
+  await editor.getByRole("button", { name: "Save", exact: true }).click();
+  const edited = review.getByRole("listitem", { name: "Example updated voice draft" });
+  await edited.getByText("Example shorter voice guidance.", { exact: true }).waitFor();
+  await edited.getByRole("button", { name: "Decline", exact: true }).click();
+  await edited.waitFor({ state: "detached" });
+
+  await review.getByRole("button", { name: "Approve all (2)", exact: true }).click();
+  await review.getByText("Nothing waiting for review.", { exact: true }).waitFor();
+  assert.deepEqual(
+    engine.writes.map(({ path, body }) => [path, body.decision ?? body.base_version]),
+    [
+      [`${brainPath}/${claimDraft.item_id}/1/decision`, "approve"],
+      [`${brainPath}/${voiceDraft.item_id}/edit`, 1],
+      [`${brainPath}/${voiceDraft.item_id}/2/decision`, "decline"],
+      [`${brainPath}/${visualDraft.item_id}/1/decision`, "approve"],
+      [`${brainPath}/${lesson.item_id}/1/decision`, "approve"],
+    ],
+  );
+  for (const { body } of engine.writes) assert.match(String(body.idempotency_key), /^[0-9a-f-]{36}$/);
+});
+
+test("Brain adds a shared claim and a private voice guide in Mine", async (t) => {
+  const engine = controlRoomEngine();
+  const page = await openMarketing(t, viewports[1], engine, "tab=brain");
+  for (const [section, title] of [
+    ["Claims we can make", "Example new claim"],
+    ["Your voice", "Example new voice"],
+  ]) {
+    assert.ok(section && title);
+    await page.getByRole("button", { name: "Add rule", exact: true }).click();
+    const form = page.getByRole("form", { name: "Add rule" });
+    await form.getByLabel("Section").selectOption({ label: section });
+    await form.getByLabel("Title").fill(title);
+    await form.getByLabel("Rule text").fill(`Example rule text for ${title}.`);
+    await form.getByRole("button", { name: "Save rule", exact: true }).click();
+    await page.getByRole("region", { name: section }).getByRole("listitem", { name: title }).waitFor();
+  }
+  assert.deepEqual(
+    engine.writes.map(({ path, body }) => [path, body.topic]),
+    [
+      [`${brainPath}/rules`, "marketing_claims"],
+      [`${brainPath}/rules`, "marketing_voice"],
+    ],
+  );
+  await partnerButton(page, "All partners").click();
+  assert.equal(await page.getByText("Example new voice", { exact: true }).count(), 0);
+  await page.getByRole("listitem", { name: "Example new claim" }).waitFor();
+});
+
+test("an active rule edit keeps typed text through a version conflict and can then be retired", async (t) => {
+  const engine = controlRoomEngine();
+  const item = engine.brain.knowledge[0];
+  assert.ok(item);
+  const editPath = `${brainPath}/${item.item_id}/edit`;
+  const page = await openMarketing(t, viewports[0], engine, "tab=brain", [`409 ${editPath}`]);
+  await page.getByRole("listitem", { name: item.title }).getByRole("button", { name: "Edit", exact: true }).click();
+  const form = page.getByRole("form", { name: "Edit rule" });
+  const title = "Example claim typed by Partner A";
+  const notes = "Example text typed by Partner A.";
+  await form.getByLabel("Title").fill(title);
+  await form.getByLabel("Rule text").fill(notes);
+  item.version++;
+  item.title = "Example claim saved by Partner B";
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  await form.getByText(/Your text is still here/).waitFor();
+  assert.equal(await form.getByLabel("Title").inputValue(), title);
+  assert.equal(await form.getByLabel("Rule text").inputValue(), notes);
+  await form.getByRole("button", { name: "Save", exact: true }).click();
+  const updated = page.getByRole("listitem", { name: title });
+  await updated.getByText(notes, { exact: true }).waitFor();
+  await updated.getByRole("button", { name: "Retire", exact: true }).click();
+  await updated.waitFor({ state: "detached" });
+  assert.deepEqual(
+    engine.writes.map(({ path, body }) => [path, body.base_version ?? body.decision]),
+    [
+      [editPath, 2],
+      [editPath, 3],
+      [`${brainPath}/${item.item_id}/4/decision`, "retire"],
+    ],
+  );
 });

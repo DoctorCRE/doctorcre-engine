@@ -36,4 +36,6 @@ Last week's day-7 coverage and best format follow the selected partner view, as 
 
 ## Brain & voice
 
-The approved claims, playbook and visual rules the writer uses, each linked to its Knowledge revision. **Your voice** shows the signed-in partner's private voice guide in **Mine** only. Proposed lessons are approved or declined here from **Mine**. An approved lesson takes effect that day.
+**Needs your review** lists drafts and proposals above the active rules. In **Mine**, approve or decline a revision in one click, edit a draft or proposed rule, or approve all waiting revisions together. Generated lessons support approval and decline. Approved revisions take effect that day.
+
+In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, or a private voice guide. Edit and retire active rules in their own sections. If someone saves a newer version while you edit, the form keeps your text. **All partners** and individual owner views show shared guidance and shared waiting revisions. Each partner can see their private voice guide and private drafts only in **Mine**.

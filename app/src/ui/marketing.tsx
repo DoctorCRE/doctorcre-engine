@@ -181,6 +181,14 @@ const templatesSchema = z.object({
     }),
   ),
 });
+const brainRuleTopic = z.enum(["marketing_claims", "marketing_playbook", "marketing_visuals", "marketing_voice"]);
+const brainRevision = z.object({
+  item_id: text,
+  version: z.number(),
+  title: text,
+  notes: nullableText,
+  is_private: z.boolean(),
+});
 const brainSchema = z.object({
   week_start: text,
   averages: z.object({
@@ -188,16 +196,20 @@ const brainSchema = z.object({
     templates: z.array(average.extend({ design_template_id: text, name: text, format: text })),
   }),
   knowledge: z.array(
-    z.object({
-      item_id: text,
-      version: z.number(),
-      title: text,
-      notes: nullableText,
-      topic: z.enum(["marketing_claims", "marketing_playbook", "marketing_visuals", "marketing_voice"]),
+    brainRevision.extend({
+      topic: brainRuleTopic,
       effective_on: text,
-      is_private: z.boolean(),
     }),
   ),
+  pending: z
+    .array(
+      brainRevision.extend({
+        topic: z.enum([...brainRuleTopic.options, "marketing_learning"]),
+        status: z.enum(["draft", "proposed"]),
+        kind: text,
+      }),
+    )
+    .default([]),
 });
 
 export type QueuePost = z.infer<typeof queuePost>;
@@ -213,7 +225,8 @@ export type Saved = { ok: true; data: unknown } | { ok: false; error: string };
 export type Api = {
   save: (path: string, body: object) => Promise<Saved>;
   reloadQueue: () => Promise<MarketingQueue | undefined>;
-  reloadWeek: () => void;
+  reloadWeek: () => Promise<Week | undefined>;
+  reloadBrain: () => Promise<MarketingBrain | undefined>;
   today: string;
 };
 type Params = Record<string, string | null>;
@@ -258,21 +271,27 @@ async function readJson<T>(path: string, schema: z.ZodType<T>, signal?: AbortSig
 }
 
 /** Reads `path` once it is set and again whenever it changes. A reload of the same path keeps showing the last answer. */
-function useRead<T>(path: string | null, schema: z.ZodType<T>): [Read<T>, () => void] {
+function useRead<T>(path: string | null, schema: z.ZodType<T>): [Read<T>, () => Promise<T | undefined>] {
   const [state, setState] = useState<{ path: string; read: Read<T> } | null>(null);
   const load = useCallback(() => {
-    if (!path) return;
+    if (!path) return Promise.resolve(undefined);
     setState((current) =>
       current?.path === path && current.read.state === "ready" ? current : { path, read: { state: "loading" } },
     );
     const settle = (read: Read<T>) => setState((current) => (current?.path === path ? { path, read } : current));
-    readJson(path, schema).then(
-      (data) => settle({ state: "ready", data }),
-      () => settle({ state: "failed" }),
+    return readJson(path, schema).then(
+      (data) => {
+        settle({ state: "ready", data });
+        return data;
+      },
+      () => {
+        settle({ state: "failed" });
+        return undefined;
+      },
     );
   }, [path, schema]);
   useEffect(() => {
-    if (path && state?.path !== path) load();
+    if (path && state?.path !== path) void load();
   }, [path, state?.path, load]);
   return [state && state.path === path ? state.read : { state: "loading" }, load];
 }
@@ -458,7 +477,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const choose = (next: Tab) => setParams({ tab: optional(next, "queue") });
   const openQueue = (changes: Params) => setParams({ tab: null, ...changes });
   const allPartners = view.kind === "all";
-  const api: Api = { save, reloadQueue, reloadWeek, today };
+  const api: Api = { save, reloadQueue, reloadWeek, reloadBrain, today };
   const weekLabel = week === mondayOf(today) ? "This week" : `Week of ${centralDay(`${week}T12:00:00Z`)}`;
   const weekControl = (
     <div className="marketing-week">
@@ -557,7 +576,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             api={api}
             reload={() => {
               void reloadQueue();
-              reloadSyncs();
+              void reloadSyncs();
             }}
           />
         )}
@@ -569,7 +588,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             approval={templateApproval(params.get("approval"))}
             setFilter={(key, value) => setParams({ [key]: optional(value, "all") })}
             reload={() => {
-              reloadTemplates();
+              void reloadTemplates();
               void reloadQueue();
             }}
           />
@@ -582,23 +601,12 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             allPartners={allPartners}
             reload={() => {
               void reloadQueue();
-              reloadWeek();
-              reloadBrain();
+              void reloadWeek();
+              void reloadBrain();
             }}
           />
         )}
-        {tab === "brain" && (
-          <Brain
-            brain={brain}
-            brief={brief}
-            mine={mine}
-            api={api}
-            reload={() => {
-              reloadBrain();
-              reloadWeek();
-            }}
-          />
-        )}
+        {tab === "brain" && <Brain brain={brain} brief={brief} mine={mine} api={api} />}
       </div>
     </>
   );
