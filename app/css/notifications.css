@@ -217,14 +217,18 @@ a.row-lead { font-weight: var(--font-weight-strong); }
     bottom: 0;
     z-index: 2;
     display: none;
+    visibility: hidden;
     flex: none;
     block-size: var(--hairline-width);
     /* The negative end margin cancels the line's own height, so showing it never changes how far the list scrolls. */
     margin-block: auto calc(-1 * var(--hairline-width));
     background: var(--fg-quiet);
   }
-  @container scroll-state(scrollable: bottom) {
+  @container scroll-state(scrollable: top) {
     .has-app-layout .updates-shell .update-list::after { display: block; }
+  }
+  @container scroll-state(scrollable: bottom) {
+    .has-app-layout .updates-shell .update-list::after { display: block; visibility: visible; }
   }
   .has-app-layout .updates-shell .panel-more { flex: none; min-height: 48px; padding: var(--space-1) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
   .has-app-layout #updateRecord { grid-row: 1; inline-size: auto; height: 100%; max-height: 100%; border-block: 0; border-inline-end: 0; border-radius: 0; }
