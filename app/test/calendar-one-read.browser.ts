@@ -157,14 +157,27 @@ test("Calendar reads once and shows dates and next steps in the visible period",
                 Number(box("calPrev")?.right) <= Number(box("calPeriod")?.left) &&
                 Number(box("calPeriod")?.right) <= Number(box("calNext")?.left),
               sheet: box("dayPanel")?.toJSON(),
+              board: document.querySelector(".cal-board")?.getBoundingClientRect().toJSON(),
               viewport: { width: innerWidth, height: innerHeight },
             };
           });
           assert.equal(geometry.arrowsBracketTitle, true);
-          const { sheet, viewport } = geometry;
-          assert.equal(sheet.bottom, viewport.height, "the day sheet reaches the bottom of the screen");
-          if (width === 1440) assert.equal(sheet.right, viewport.width, "the day sheet is pinned to the right edge");
-          else assert.equal(sheet.width, viewport.width, "the day sheet spans the phone");
+          const { sheet, board, viewport } = geometry;
+          if (width === 1440) {
+            // A computer's sheet takes the right side of the calendar surface, inside its frame and down to its bottom.
+            const frame = JSON.stringify({ sheet, board });
+            assert.ok(
+              Math.abs(board.bottom - sheet.bottom) <= 1.5,
+              `the day sheet reaches the surface's bottom: ${frame}`,
+            );
+            assert.ok(
+              Math.abs(board.right - sheet.right) <= 1.5,
+              `the day sheet is pinned to the surface's right edge: ${frame}`,
+            );
+          } else {
+            assert.equal(sheet.bottom, viewport.height, "the day sheet reaches the bottom of the screen");
+            assert.equal(sheet.width, viewport.width, "the day sheet spans the phone");
+          }
           const panel = page.locator("#dayPanelBody");
           const step = panel.locator(".cal-day-entry").filter({ hasText: stepTitle });
           const title = step.getByRole("heading", { name: stepTitle });
