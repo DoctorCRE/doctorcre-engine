@@ -106,7 +106,7 @@ phoneWidth.addEventListener("change", event => {
   if (!event.matches) document.querySelector("#secondaryFilters").open = true;
   applyPanelModality();
 });
-// Below a computer's width a vendor's card is a drawer over the list, so the list keeps its width.
+// Below a computer's width a list's card is a drawer over the list, so the list keeps its width.
 const drawerWidth = window.matchMedia("(max-width: 1023px)");
 drawerWidth.addEventListener("change", () => applyPanelModality());
 
@@ -1000,20 +1000,13 @@ function renderEmpty(phase) {
   paintList(`<li class="record-empty"><p class="empty-title">${escapeHtml(emptyCopy(view.dataset, phase))}</p>${hasActiveFilters(view.query) ? `<button type="button" class="action secondary-action" data-chip="all">${clear}</button>` : ""}</li>`);
 }
 
-// A Vendors list scrolls inside its frame, so its sentinel sits at the end of that scroll and nears only as Joe scrolls.
-function placeScrollSentinel() {
-  const sentinel = document.querySelector("#scrollSentinel");
-  if (view.dataset === "vendors") dom.listRegion.append(sentinel);
-  else dom.listRegion.after(sentinel);
-}
-
 let pagerObserver = null;
 
 function renderPager(payload) {
   const sentinel = document.querySelector('#scrollSentinel');
   sentinel.hidden = view.loadedPageCount >= payload.page_count;
-  // A Vendors page can end inside its frame, where the sentinel never stops intersecting, so it is watched afresh.
-  if (view.dataset === "vendors" && !sentinel.hidden) { pagerObserver?.unobserve(sentinel); pagerObserver?.observe(sentinel); }
+  // A page can end inside its frame, where the sentinel never stops intersecting, so it is watched afresh.
+  if (!sentinel.hidden) { pagerObserver?.unobserve(sentinel); pagerObserver?.observe(sentinel); }
 }
 
 async function loadMore() {
@@ -1282,14 +1275,14 @@ async function loadTiles() {
 
 const FOCUSABLE = 'summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-// Only a vendor list's card is a drawer; the Vendors overview and People worth meeting keep the phone-only dialog.
-function vendorDrawer() {
-  return view.dataset === "vendors" && drawerWidth.matches && !showsTiles(view.query)
+// Only a list's card is a drawer; the tiles and People worth meeting keep the phone-only dialog.
+function listDrawer() {
+  return drawerWidth.matches && !showsTiles(view.query)
     && document.body.dataset.directoryView !== "meetings" && !cardSection?.stage.childElementCount;
 }
 
 function panelIsModal() {
-  return Boolean(view.recordId) && view.recordView !== "page" && (phoneWidth.matches || vendorDrawer());
+  return Boolean(view.recordId) && view.recordView !== "page" && (phoneWidth.matches || listDrawer());
 }
 
 const panelBackground = new Map();
@@ -2007,7 +2000,7 @@ function applyLocation({ reason = "initial", restoreScroll = null, relationshipR
   view.recordView = parsed.recordView;
   view.email = email;
   view.filedEmail = filedEmail;
-  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); placeScrollSentinel(); }
+  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); }
   if (parsed.recordView !== "page") pageOriginHref = null;
   document.title = `${DATASET_LABEL[parsed.dataset]} · DoctorCRE`;
   if (dom.footer) dom.footer.textContent = `DoctorCRE · ${DATASET_LABEL[parsed.dataset]}`;
@@ -2440,11 +2433,18 @@ function start() {
     document.documentElement.style.setProperty('--search-dock-height', `${searchDock.getBoundingClientRect().height}px`);
   });
   searchDockObserver.observe(searchDock, { box: "border-box" });
+  // A card's sections scroll under its pinned head, so its height is the card's scroll padding.
+  const panelHead = dom.panel?.querySelector(".record-panel-head");
+  const panelHeadObserver = new ResizeObserver(() => {
+    dom.panel?.style.setProperty("--record-head-height", `${panelHead?.getBoundingClientRect().height ?? 0}px`);
+  });
+  if (panelHead) panelHeadObserver.observe(panelHead, { box: "border-box" });
   const expiryTimer = watchExpiry();
   const autoRefresh = mountAutoRefresh({ document, window: globalThis.window, refresh: async () => { await loadList("background"); if (view.recordId) await loadRecord(view.recordId); } });
   window.addEventListener('doctorcre-session-invalidated', () => {
     reopenLastRecord?.dispose();
     searchDockObserver.disconnect();
+    panelHeadObserver.disconnect();
     autoRefresh.dispose();
     expiryTimer.dispose();
     clearTimeout(searchTimer);

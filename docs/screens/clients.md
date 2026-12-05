@@ -2,6 +2,8 @@
 
 The directory helps partners see the state of their client relationships and open the exact party. The practice type describes the client's work. A missing practice type and a recorded non-healthcare practice are distinct. Search and scopes narrow a result. A failed read needs its own message, not a zero count.
 
+On a computer the tiles, a tile's list and a client's card are one flush surface under the top bar, and the page never scrolls (#2206). Search and the status counts are its bar; the tiles or the table fill the rest; an open card docks as the right pane. Each pane scrolls itself and marks a hairline fold while more waits below. Table rows stay one line. Below a computer the page scrolls, and the card opens over the list with Back to the same list and row.
+
 ## National Accounts
 
 Owners of the account manage the brand relationship. A franchisee keeps the location work and its own deals, including when a different partner owns the account. Use dated membership for historical evidence. [Clients, brands and national accounts](../new-database.md#clients-brands-and-national-accounts)
