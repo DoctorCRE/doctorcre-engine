@@ -337,7 +337,6 @@ async function draftSlot(
 				design_template_id: template?.id,
 				approval_reasons: reasons(planned, checks),
 				rotation_override_note: planned.rotation_override_note,
-				external_publisher: "blotato",
 				quality_checks: checks,
 				links: output.links,
 			}),

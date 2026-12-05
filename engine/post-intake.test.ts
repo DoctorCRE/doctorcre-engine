@@ -11,6 +11,7 @@ import {
 	testDatabaseName,
 } from "../scripts/test-database.ts";
 import { intake } from "./post-intake.ts";
+import { useFixturePartners } from "./test-copy.ts";
 import app from "./worker.ts";
 
 const id = (n: number) =>
@@ -19,10 +20,11 @@ const USER = id(1);
 const LINKEDIN = id(2);
 const INSTAGRAM = id(3);
 const FACEBOOK = id(4);
+const X = id(6);
 // An email attachment, which intake never checked.
 const UNTYPED = id(5);
 // Monday 12/21 at midnight in Central time.
-const ENGINE_FROM = "2026-12-21T06:00:00+00:00";
+const ENGINE_FROM = "2026-12-21T06:00:00.000001+00:00";
 const WEEK = "2026-12-28";
 
 // The Workers runtime's stream that holds a body to its length.
@@ -53,15 +55,20 @@ before(async () => {
 	const schema = template
 		? ""
 		: `create schema next; ${await readFile(new URL("../schema/next.sql", import.meta.url), "utf8")}`;
-	await owner.query(`${schema}
-		set search_path = next;
+	await owner.query(`${schema} set search_path = next;`);
+	await useFixturePartners(owner);
+	await owner.query(`
 		select set_config('engine.user_id', '${USER}', false);
-		insert into party (id, kind, name) values ('${USER}', 'person', 'Jordan Example');
-		insert into app_user (id, slug) values ('${USER}', 'user-${USER}');
+		insert into party (id, kind, name) values
+			('${USER}', 'person', 'Jordan Example'),
+			('${id(7)}', 'company', 'Example Studio');
+		insert into app_user (id, slug) values ('${USER}', 'partner_a');
 		insert into social_account (id, platform, owner_party_id, handle, engine_publishes_from) values
 			('${LINKEDIN}', 'linkedin', '${USER}', 'jordan-example', '${ENGINE_FROM}'),
 			('${INSTAGRAM}', 'instagram', '${USER}', 'jordan.example', '${ENGINE_FROM}'),
-			('${FACEBOOK}', 'facebook', '${USER}', 'jordan-example-page', null);
+			('${FACEBOOK}', 'facebook', '${id(7)}', 'example-company-feed', null),
+			('${X}', 'x', '${USER}', 'example_field_notes', '${ENGINE_FROM}');
+		insert into brand_term (term) values ('Example Studio Mark');
 		insert into document (id, name, r2_key) values ('${UNTYPED}', 'Example attachment.pdf', 'example/attachment.pdf');`);
 	await owner.end();
 	target.searchParams.set("options", "-c search_path=next -c role=engine");
@@ -118,7 +125,7 @@ const create = (post: Record<string, unknown>) =>
 		{ method: "POST", body: JSON.stringify(post) },
 		env(),
 	);
-const checks = (media: string[]) => [
+const checks = (media: readonly string[]) => [
 	{
 		check_kind: "writing_lint",
 		provider: "example",
@@ -155,7 +162,7 @@ const checks = (media: string[]) => [
 			]
 		: []),
 ];
-const photoPost = (n: number, media: string[], fields = {}) => ({
+const photoPost = (n: number, media: readonly string[], fields = {}) => ({
 	id: id(n),
 	social_account_id: LINKEDIN,
 	format: "photo",
@@ -309,22 +316,30 @@ test("a week across a clock change runs from midnight to midnight in Central tim
 	);
 });
 
-test("a post timed before its account's engine_publishes_from is refused, and nothing is kept", async () => {
-	for (const [n, fields] of [
-		[20, { scheduled_at: "2026-12-21T05:59:00Z" }],
-		[21, { social_account_id: FACEBOOK }],
+test("intake assigns the publisher at the account's cut-over instant", async () => {
+	for (const [n, scheduled_at, external_publisher] of [
+		[20, "2026-12-21T06:00:00Z", "blotato"],
+		[21, "2026-12-21T00:00:00.0000006-06:00", null],
+		[22, "2027-05-03T15:00:00Z", null],
 	] as const) {
-		const post = photoPost(n, [await uploaded()], fields);
-		assert.deepEqual(await refusal(await create(post)), [
-			422,
-			"before_engine_publishes_from",
-		]);
-		assert.equal((await read(`/posts/${id(n)}`)).status, 404);
+		const ready = await create(
+			photoPost(n, [await uploaded()], { scheduled_at }),
+		);
+		assert.equal(ready.status, 201, await ready.clone().text());
+		assert.partialDeepStrictEqual(await ready.json(), { external_publisher });
 	}
-	const ready = await create(
-		photoPost(22, [await uploaded()], { scheduled_at: ENGINE_FROM }),
-	);
-	assert.equal(ready.status, 201);
+});
+
+test("intake rejects a caller-supplied publisher", async () => {
+	for (const external_publisher of ["blotato", null]) {
+		const post = photoPost(23, [], {
+			format: "text",
+			social_account_id: FACEBOOK,
+			external_publisher,
+		});
+		assert.deepEqual(await refusal(await create(post)), [400, "invalid_post"]);
+		assert.equal((await read(`/posts/${post.id}`)).status, 404);
+	}
 });
 
 test("a post whose format or files do not fit is refused, and nothing is kept", async () => {
@@ -532,7 +547,11 @@ test("intake refuses stored identifiers and unknown nested fields", async (t) =>
 		format: "text",
 		scheduled_at: "2027-02-02T15:00:00Z",
 	};
-	const identified = await create({ ...post, text: "Call Example Dental." });
+	const identified = await create({
+		...post,
+		social_account_id: X,
+		text: "Call Example Dental about Example Studio Mark.",
+	});
 	assert.equal(identified.status, 422);
 	assert.deepEqual(await identified.json(), {
 		error: "identifier_found",
@@ -599,7 +618,6 @@ test("drawn intake refusals roll back the post, idea, text and receipts", async 
 	const approved = await create({
 		...post,
 		social_account_id: FACEBOOK,
-		external_publisher: "blotato",
 		approval_reasons: ["new_template"],
 		design_template_id: id(72),
 		idea: {
@@ -680,7 +698,6 @@ test("the external publisher can schedule through the review window on an accoun
 		...photoPost(90, []),
 		social_account_id: FACEBOOK,
 		format: "text",
-		external_publisher: "blotato",
 		scheduled_at: "2027-03-01T15:00:00Z",
 	});
 	assert.equal(ready.status, 201);
@@ -689,6 +706,124 @@ test("the external publisher can schedule through the review window on an accoun
 		approval_mode: "auto_window",
 		external_publisher: "blotato",
 	});
+});
+
+test("intake refuses text that crosses the brand firewall in either direction", async (t) => {
+	const db = new pg.Client({ connectionString: target.href });
+	await db.connect();
+	t.after(() => db.end());
+	const idea = {
+		id: id(100),
+		angle: "Example angle",
+		hook: "Example hook",
+		pillar: "Education",
+		is_exploration: true,
+	};
+	for (const [social_account_id, text, findings] of [
+		[
+			X,
+			"An Example Studio Mark from example-company-feed.",
+			["company_term:Example Studio Mark", "company_term:example-company-feed"],
+		],
+		[LINKEDIN, "Find @Example_Field_Notes.", ["x_handle:example_field_notes"]],
+	] as const) {
+		const post = photoPost(101, [], {
+			format: "text",
+			social_account_id,
+			text,
+			idea,
+		});
+		const answer = await create(post);
+		assert.equal(answer.status, 422);
+		assert.deepEqual(await answer.json(), {
+			error: "brand_firewall",
+			findings,
+		});
+		assert.equal((await read(`/posts/${post.id}`)).status, 404);
+		assert.deepEqual(
+			(await db.query("select id from idea where id = $1", [idea.id])).rows,
+			[],
+		);
+	}
+});
+
+test("intake refuses five X photos, a one-photo set, and 31 Instagram hashtags", async () => {
+	const photo = await uploaded();
+	for (const [fields, media, code] of [
+		[
+			{ social_account_id: X, format: "photo_set" },
+			Array<string>(5).fill(photo),
+			"too_many_images",
+		],
+		[{ format: "photo_set" }, [photo], "too_few_images"],
+		[
+			{ social_account_id: INSTAGRAM, text: "#Example ".repeat(31) },
+			[photo],
+			"too_many_hashtags",
+		],
+	] as const) {
+		const post = photoPost(102, media, fields);
+		const answer = await create(post);
+		assert.equal(answer.status, 422);
+		assert.deepEqual(await answer.json(), {
+			error: "platform_rules",
+			refusals: [code],
+		});
+		assert.equal((await read(`/posts/${post.id}`)).status, 404);
+	}
+});
+
+test("intake saves a long X reply and refuses invalid reply ids or platforms", async (t) => {
+	const reply = "1234567890123456789";
+	const post = photoPost(103, [], {
+		format: "text",
+		social_account_id: X,
+		text: "x".repeat(281),
+		x_reply_to: reply,
+	});
+	const rejected = id(104);
+	for (const fields of [
+		{ x_reply_to: "example" },
+		{ social_account_id: LINKEDIN },
+	]) {
+		assert.deepEqual(
+			await refusal(await create({ ...post, id: rejected, ...fields })),
+			[400, "invalid_post"],
+		);
+		assert.equal((await read(`/posts/${rejected}`)).status, 404);
+	}
+	assert.equal((await create(post)).status, 201);
+	const db = new pg.Client({ connectionString: target.href });
+	await db.connect();
+	t.after(() => db.end());
+	assert.deepEqual(
+		(await db.query("select x_reply_to from post where id = $1", [post.id]))
+			.rows,
+		[{ x_reply_to: reply }],
+	);
+});
+
+test("intake translates a database refusal for Blotato after cut-over", async (t) => {
+	const post = photoPost(105, [], { format: "text" });
+	const ownerUrl = new URL(target);
+	ownerUrl.searchParams.set("options", "-c search_path=next");
+	const owner = new pg.Client({ connectionString: ownerUrl.href });
+	await owner.connect();
+	t.after(() => owner.end());
+	await owner.query(`
+		create function fixture_blotato() returns trigger language plpgsql as $$
+		begin
+			new.external_publisher := 'blotato';
+			return new;
+		end $$;
+		create trigger fixture_blotato before insert on post
+			for each row when (new.id = '${post.id}') execute function fixture_blotato();
+	`);
+	assert.deepEqual(await refusal(await create(post)), [
+		422,
+		"after_engine_publishes_from",
+	]);
+	assert.equal((await read(`/posts/${post.id}`)).status, 404);
 });
 
 test("intake mints HTTPS links with the deployed writer binding and replaces each placeholder", async () => {
