@@ -13,17 +13,14 @@ const esc = (value: unknown) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
   );
 
-/** The partners' view of the client's portal and site. Each opens in its own tab. */
+/**
+ * The partners' view of the client's portal and site. Each opens in its own tab.
+ * Under the access bar, one pane publishes the site and who sees what; the other holds the client's requests, tours and messages.
+ */
 export function clientPortalHtml(view: ClientPortalView): string {
-  return [
-    portalAccessHtml(view),
-    clientWebsiteHtml(view),
-    websiteParitySection(view),
-    sharingSection(view),
-    requestsSection(view),
-    toursSection(view),
-    messagesSection(view),
-  ].join("");
+  const publish = [clientWebsiteHtml(view), websiteParitySection(view), sharingSection(view)].join("");
+  const client = [requestsSection(view), toursSection(view), messagesSection(view)].join("");
+  return `${portalAccessHtml(view)}<div class="deal-client-portal-pane">${publish}</div><div class="deal-client-portal-pane">${client}</div>`;
 }
 
 function clientWebsiteHtml({ deal, url, clientName }: ClientPortalView): string {
@@ -218,6 +215,11 @@ function mountPortalAccess(host: HTMLElement, deal: string) {
       const status = host.querySelector('[role="status"]');
       if (status) status.textContent = message ?? "";
     });
+  });
+  // The browser leaves a focused button that is partly shown in the sliding bar partly hidden, ring and all.
+  host.addEventListener("focusin", (event) => {
+    if (event.target instanceof Element && event.target.parentElement?.matches(".deal-client-portal-line"))
+      event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   host.parentElement?.addEventListener("deal-client-portal-changed", () => void render());
   void render();

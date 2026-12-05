@@ -310,7 +310,7 @@ test("the client website opens unlocked and the portal copies its link and opens
   const website = page.getByRole("region", { name: "Website for Example Cedar Dental" });
   await website.waitFor();
   const preview = website.getByRole("button", { name: /share\.example\.test\/example-cedar/ });
-  assert.ok(((await preview.boundingBox())?.height ?? 0) >= 200, "the preview link is large");
+  assert.ok(((await preview.boundingBox())?.height ?? 0) >= 44, "the site line is a full touch target");
   const [siteTab] = await Promise.all([page.context().waitForEvent("page"), preview.click()]);
   await siteTab.waitForURL(grant);
   await siteTab.close();
@@ -389,8 +389,11 @@ for (const [width, height] of [
         assert.ok(bounds.y + bounds.height <= height, `${name} is on the first screen`);
       }
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-      const preview = await portal.locator(".deal-client-portal-preview").boundingBox();
-      assert.ok(preview && preview.height >= Math.min(height / 2, 360) - 1, "the preview link is large at every width");
+      const line = portal.locator(".deal-client-portal-preview");
+      const preview = await line.boundingBox();
+      const room = await line.evaluate((node) => node.parentElement?.clientWidth ?? 0);
+      assert.ok(preview && preview.height >= 44, "the site line is a full touch target at every width");
+      assert.ok(preview.width >= room - 2 * 12 - 1, "the site line spans its pane at every width");
       await page.screenshot({ path: `${shots}/dh-C6-site-${width}-${theme}.png` });
       if (width === 1440) {
         const empty = await openPortal(t, { width, height, theme, url: null });
