@@ -255,6 +255,74 @@ test(
   },
 );
 
+test("B3 Client website reads a prepared client copy inside the client's pane", spec, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubPortal(app, browser, full);
+  for (const viewport of computerSizes) {
+    await browser.setViewport(viewport);
+    await openPortal(app, browser, full);
+    await browser.locator("#workspace-client-portal [data-prepare]").click();
+    await expect(browser.locator("#workspace-client-portal #deal-client-copy pre")).toContainText(
+      "Demo client copy line 40",
+    );
+    await settled(browser);
+    const report = `${viewport.width}x${viewport.height}`;
+    const fit = await portalFit(browser);
+    expectFits(fit, `prepared ${report}: ${JSON.stringify(fit)}`);
+    const copy = await browser.evaluate(async () => {
+      const root = document.getElementById("workspace-client-portal");
+      const pane = root?.querySelectorAll<HTMLElement>(".deal-client-portal-pane")[1];
+      const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const fold = () => (pane ? getComputedStyle(pane, "::after").display !== "none" : false);
+      // Every box on the tab that scrolls by itself; only the two panes may.
+      const scrollers = [...(root?.querySelectorAll("*") ?? [])]
+        .filter((node) => /auto|scroll/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight)
+        .map((node) => node.id || node.className || node.tagName.toLowerCase());
+      if (!pane)
+        return { scrollers, inPane: false, foldAtTop: false, foldAtBottom: true, lastLine: false, approve: false };
+      pane.scrollTop = 0;
+      await frames();
+      const foldAtTop = fold();
+      pane.scrollTop = pane.scrollHeight;
+      await frames();
+      const frame = pane.getBoundingClientRect();
+      const inside = (node: Element | null | undefined) => {
+        const box = node?.getBoundingClientRect();
+        return Boolean(box && box.height > 0 && box.top >= frame.top - 0.5 && box.bottom <= frame.bottom + 0.5);
+      };
+      const pre = pane.querySelector("#deal-client-copy pre");
+      const approve = pane.querySelector("[data-approve]");
+      const box = approve?.getBoundingClientRect();
+      const hit = box && document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      return {
+        scrollers,
+        inPane: Boolean(pane.querySelector("#deal-client-copy pre")),
+        foldAtTop,
+        foldAtBottom: fold(),
+        // The preview outgrows the pane, so its final line shows at the pane's foot.
+        lastLine: Boolean(
+          pre &&
+            pre.getBoundingClientRect().bottom <= frame.bottom + 0.5 &&
+            pre.getBoundingClientRect().bottom - Number.parseFloat(getComputedStyle(pre).lineHeight) >= frame.top,
+        ),
+        approve: inside(approve) && Boolean(hit && approve?.contains(hit)),
+      };
+    });
+    expect(copy.scrollers, `${report}: ${JSON.stringify(copy)}`).toEqual([
+      "deal-client-portal-pane",
+      "deal-client-portal-pane",
+    ]);
+    expect(copy, report).toEqual({
+      scrollers: copy.scrollers,
+      inPane: true,
+      foldAtTop: true,
+      foldAtBottom: false,
+      lastLine: true,
+      approve: true,
+    });
+  }
+});
+
 test("B3 Client website styles stay on their own tab", spec, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
   await stubPortal(app, browser, full);

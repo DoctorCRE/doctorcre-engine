@@ -18,10 +18,39 @@ const esc = (value: unknown) =>
  * Under the access bar, one pane publishes the site and who sees what; the other holds the client's requests, tours and messages.
  */
 export function clientPortalHtml(view: ClientPortalView): string {
-  const publish = [clientWebsiteHtml(view), websiteParitySection(view), sharingSection(view)].join("");
-  const client = [requestsSection(view), toursSection(view), messagesSection(view)].join("");
-  return `${portalAccessHtml(view)}<div class="deal-client-portal-pane">${publish}</div><div class="deal-client-portal-pane">${client}</div>`;
+  const publish = [
+    clientWebsiteHtml(view),
+    websiteParitySection(view),
+    sharingSection(view),
+    slotHtml("dealPortalWebsiteSkill"),
+  ];
+  const client = [requestsSection(view), toursSection(view), messagesSection(view), slotHtml("deal-client-copy")];
+  return `${portalAccessHtml(view)}<div class="deal-client-portal-pane">${publish.join("")}</div><div class="deal-client-portal-pane">${client.join("")}</div>`;
 }
+
+const slotHtml = (holds: string) => `<deal-client-portal-slot data-holds="${holds}"></deal-client-portal-slot>`;
+
+/**
+ * The deal page mounts the website skill and client copy beside this tab's template, so each moves into its pane and
+ * scrolls with it. A refreshed pane hands it back first, so the deal page still finds it.
+ */
+if (typeof customElements !== "undefined" && !customElements.get("deal-client-portal-slot"))
+  customElements.define(
+    "deal-client-portal-slot",
+    class extends HTMLElement {
+      #home: ParentNode | null = null;
+      connectedCallback() {
+        const held = document.getElementById(this.dataset.holds ?? "");
+        if (!held || this.contains(held)) return;
+        this.#home = held.parentNode;
+        this.append(held);
+      }
+      disconnectedCallback() {
+        const held = this.firstElementChild;
+        if (held && this.#home?.isConnected) this.#home.append(held);
+      }
+    },
+  );
 
 function clientWebsiteHtml({ deal, url, clientName }: ClientPortalView): string {
   if (typeof url !== "string" || !/^https:\/\/[^/]/i.test(url))
