@@ -450,7 +450,7 @@ export function DocStandingJobSettings({ request }: { request: DocLinkRequest })
   }
 
   return (
-    <section className="card standing-job-settings" aria-labelledby="standingJobTitle">
+    <section className="card standing-job-settings" id="standingJobs" aria-labelledby="standingJobTitle">
       <h2 id="standingJobTitle">Standing jobs</h2>
       {view.kind === "ready" && (
         <>
