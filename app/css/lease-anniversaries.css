@@ -1,15 +1,78 @@
-.lease-anniversaries-main { width: 100%; min-width: 0; padding: var(--space-5); box-sizing: border-box; color: var(--fg); }
-.anniversary-skeleton { display: grid; gap: var(--space-5); max-width: 40rem; }
+.lease-anniversaries-main { width: 100%; min-width: 0; color: var(--fg); }
+/* One hairline panel: notes, then the table under a header that stays put while rows scroll (flows B6). */
+.anniversaries {
+  container: anniversaries / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: var(--hairline-width) solid var(--hairline);
+  border-radius: var(--panel-radius);
+  background: var(--surface-1);
+  overflow: clip;
+  overflow-wrap: anywhere;
+}
+.anniversary-body { display: flex; flex-direction: column; min-width: 0; }
+.anniversary-note { margin: 0; padding: var(--space-2) var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); color: var(--fg-muted); font-size: var(--font-size-1); }
+.anniversary-skeleton { display: grid; gap: var(--space-5); max-width: 40rem; padding: var(--space-3); }
 .anniversary-skeleton > div { display: grid; gap: var(--space-2); }
 .anniversary-skeleton .skeleton-line { margin: 0; }
-.anniversary-empty { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); text-align: center; }
-/* One hairline table: client, deal, the anniversary in words and how far off (flows B6). */
-.anniversary-table { width: 100%; border-collapse: collapse; font-size: var(--font-size-1); }
-.anniversary-table :is(th, td) { padding: var(--space-2) var(--space-3) var(--space-2) 0; border-bottom: var(--hairline-width) solid var(--hairline); text-align: left; vertical-align: baseline; overflow-wrap: anywhere; }
-.anniversary-table th { color: var(--fg-muted); font-weight: var(--font-weight-strong); }
-.anniversary-table :is(th, td):last-child { padding-inline-end: 0; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.anniversary-empty { margin: 0; padding: var(--space-5) var(--space-3); color: var(--fg-muted); font-size: var(--font-size-1); text-align: center; }
+.anniversary-state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3); }
+.anniversary-state p { margin: 0; }
+/* The browser's framed button would fall under 3:1 against the panel; the quiet ink keeps the frame visible. */
+.anniversary-state .action { margin: 0; border-color: var(--fg-quiet); }
+.anniversary-scroll { position: relative; min-width: 0; }
+.anniversary-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--font-size-1); }
+.anniversary-table :is(th, td) { padding: var(--space-2) var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); text-align: left; vertical-align: baseline; }
+.anniversary-table tbody tr:last-child td { border-block-end: 0; }
+.anniversary-table th { background: var(--surface-1); color: var(--fg-muted); font-weight: var(--font-weight-strong); }
+.anniversary-table :is(th, td):last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .anniversary-table time { font-variant-numeric: tabular-nums; }
+@media (pointer: coarse) {
+  .anniversary-table a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
+}
 
-@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .lease-anniversaries-main { padding: var(--space-4) var(--space-3); }
+/* Computer: the panel fills the screen under the top bar and the page never scrolls; rows scroll inside it. */
+@media (min-width: 1024px) {
+  #appMainSlot:has(> .lease-anniversaries-main) { display: flex; flex-direction: column; overflow: hidden; }
+  .lease-anniversaries-main, #clientAnniversaries, .anniversaries, .anniversary-body { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .anniversary-state, .anniversary-empty { margin-block: auto; justify-items: center; text-align: center; }
+  .anniversary-scroll {
+    container-type: scroll-state;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--hairline-strong) transparent;
+  }
+  .anniversary-table thead th { position: sticky; top: 0; z-index: 1; }
+  /* A hairline fold marks rows hidden below the frame, and the header's seam darkens once rows pass under it. */
+  .anniversary-scroll::after {
+    content: "";
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    display: none;
+    height: 0;
+    border-block-start: var(--hairline-width) solid var(--fg-quiet);
+  }
+  @container scroll-state(scrollable: bottom) {
+    .anniversary-scroll::after { display: block; }
+  }
+  @container scroll-state(scrollable: top) {
+    .anniversary-table thead th { border-block-end-color: var(--fg-quiet); }
+  }
+}
+
+/* A narrow panel reads each anniversary as a stacked row: client, deal and date on the left, how far off on the right. */
+@container anniversaries (width < 480px) {
+  .anniversary-table, .anniversary-table tbody { display: block; }
+  .anniversary-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); padding: var(--space-2) var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
+  .anniversary-table tbody tr:last-child { border-block-end: 0; }
+  .anniversary-table td { grid-column: 1; padding: 0; border: 0; }
+  .anniversary-table td:first-child { font-weight: var(--font-weight-strong); }
+  .anniversary-table td:nth-child(3) { color: var(--fg-muted); }
+  .anniversary-table td:last-child { grid-area: 1 / 2 / span 3; }
 }

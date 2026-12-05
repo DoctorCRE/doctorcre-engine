@@ -1,0 +1,455 @@
+import type { Browser } from "@e2e-dev/web";
+import { expect, type JsonValue } from "e2e";
+import { fullAnniversaries, nextAnniversary, sparseAnniversaries } from "../fixtures/lease-anniversaries-spatial.ts";
+import { isPhone, settled, spatialTest } from "./spatial.ts";
+
+const test = spatialTest();
+type App = Parameters<Parameters<typeof test>[2]>[0]["app"];
+type Fill = "full" | "sparse" | "empty" | "error";
+
+const panel = '#clientAnniversaries > [aria-label="Closing anniversaries"]';
+const desktops = [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 720 },
+  { width: 1280, height: 800 },
+  { width: 1440, height: 900 },
+  { width: 1920, height: 1080 },
+];
+const phones = [
+  { width: 320, height: 568 },
+  { width: 390, height: 844 },
+  { width: 700, height: 900 },
+  { width: 740, height: 390 },
+  { width: 844, height: 390 },
+];
+const themes = [
+  { theme: "dark", assist: false },
+  { theme: "light", assist: false },
+  { theme: "dark", assist: true },
+  { theme: "light", assist: true },
+] as const;
+
+const listRoute = /\/api\/engine\/closing-anniversaries$/;
+const nextRoute = /\/api\/engine\/closing-anniversaries\/next$/;
+
+async function stubFill(browser: Browser, fill: Fill) {
+  const rows: Record<Exclude<Fill, "error">, JsonValue> = {
+    full: fullAnniversaries,
+    sparse: sparseAnniversaries,
+    empty: [],
+  };
+  await browser.unroute(listRoute);
+  await browser.unroute(nextRoute);
+  await browser.route(nextRoute, (route) => route.fulfill({ json: nextAnniversary }));
+  await browser.route(listRoute, (route) =>
+    route.fulfill(fill === "error" ? { status: 503, json: { error: "unavailable" } } : { json: rows[fill] }),
+  );
+}
+
+async function open(app: App, browser: Browser) {
+  await app.open("/leases");
+  await expect(browser.locator(`${panel} [aria-busy="false"]`)).toBeVisible();
+  await settled(browser);
+}
+
+/** Paints one of the four themes on the open page; the tokens follow the attributes at once. */
+function paint(browser: Browser, theme: (typeof themes)[number]) {
+  return browser.evaluate(({ theme, assist }) => {
+    const root = document.documentElement;
+    root.setAttribute("data-theme", theme);
+    if (assist) root.setAttribute("data-color-assist", "on");
+    else root.removeAttribute("data-color-assist");
+    return getComputedStyle(root).getPropertyValue("--surface-1");
+  }, theme);
+}
+
+/**
+ * Turns on the page's touch-screen rules: every pointer and hover query in the App's own sheets now reads as a
+ * finger. Returns how many queries changed and the control height the tokens then give.
+ */
+function touchRules(browser: Browser) {
+  return browser.evaluate(() => {
+    const always = "(min-width: 0px)";
+    const never = "(min-width: 100000px)";
+    let changed = 0;
+    const skipped: string[] = [];
+    // A rule is put back whole: Chrome keeps a media rule's old answer when only its condition text changes.
+    const walk = (owner: CSSStyleSheet | CSSGroupingRule) => {
+      for (let index = 0; index < owner.cssRules.length; index++) {
+        const rule = owner.cssRules[index];
+        if (rule instanceof CSSMediaRule) {
+          const condition = rule.conditionText;
+          const next = condition
+            .replace(/\((?:any-)?pointer:\s*coarse\)|\((?:any-)?hover:\s*none\)/g, always)
+            .replace(/\((?:any-)?pointer:\s*fine\)|\((?:any-)?hover:\s*hover\)/g, never);
+          if (next !== condition) {
+            const body = rule.cssText.slice(rule.cssText.indexOf("{"));
+            owner.deleteRule(index);
+            owner.insertRule(`@media ${next} ${body}`, index);
+            changed++;
+          }
+        }
+        const current = owner.cssRules[index];
+        if (current instanceof CSSGroupingRule) walk(current);
+        // The shell's sheet imports the tokens, so the control height rule sits one sheet down.
+        if (current instanceof CSSImportRule && current.styleSheet) walk(current.styleSheet);
+      }
+    };
+    for (const sheet of document.styleSheets) {
+      try {
+        walk(sheet);
+      } catch (error) {
+        // Cross-origin font sheets refuse cssRules.
+        skipped.push(`${sheet.href}: ${error}`);
+      }
+    }
+    return { changed, skipped, touch: getComputedStyle(document.documentElement).getPropertyValue("--touch").trim() };
+  });
+}
+
+/** Page and pane geometry for the computer layout: scroll, inset, seams, sticky header and fold cue. */
+function desktopShape(browser: Browser) {
+  return browser.evaluate(async (selector) => {
+    // Scroll-state queries answer on the next frame, so each scroll waits two before reading.
+    const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const slot = document.getElementById("appMainSlot");
+    const section = document.querySelector(selector);
+    const scroller = section?.querySelector(".anniversary-scroll");
+    const head = section?.querySelector("thead th");
+    if (!slot || !section) throw Error("No anniversaries panel");
+    const page = document.scrollingElement ?? document.documentElement;
+    const slotBox = slot.getBoundingClientRect();
+    const box = section.getBoundingClientRect();
+    const slotStyle = getComputedStyle(slot);
+    const style = getComputedStyle(section);
+    const fold = () => (scroller ? getComputedStyle(scroller, "::after") : null);
+    const shape = {
+      pageDown: page.scrollHeight - innerHeight,
+      pageSideways: page.scrollWidth - innerWidth,
+      slotDown: slot.scrollHeight - slot.clientHeight,
+      slotSideways: slot.scrollWidth - slot.clientWidth,
+      inset: [
+        Math.round(box.top - slotBox.top),
+        Math.round(slotBox.right - box.right),
+        Math.round(slotBox.bottom - box.bottom),
+        Math.round(box.left - slotBox.left),
+      ],
+      padding: [slotStyle.paddingTop, slotStyle.paddingRight, slotStyle.paddingBottom, slotStyle.paddingLeft],
+      seam: `${style.borderTopWidth} ${style.borderTopStyle}`,
+      panelSideways: section.scrollWidth - section.clientWidth,
+      overflows: scroller ? scroller.scrollHeight > scroller.clientHeight + 1 : false,
+      foldShown: fold()?.display === "block",
+      foldInk: fold()?.borderTopColor ?? null,
+      foldPaint: fold()?.backgroundImage ?? null,
+      quiet: getComputedStyle(document.documentElement).getPropertyValue("--fg-quiet").trim(),
+      headSticky: head ? getComputedStyle(head).position : null,
+    };
+    let headPinned: number | null = null;
+    let headSeam: string | null = null;
+    let lastReachable = true;
+    let foldAtEnd = false;
+    if (scroller && head) {
+      scroller.scrollTop = 120;
+      await frames();
+      headPinned = Math.round(head.getBoundingClientRect().top - scroller.getBoundingClientRect().top);
+      headSeam = shape.overflows ? getComputedStyle(head).borderBottomColor : null;
+      scroller.scrollTop = scroller.scrollHeight;
+      await frames();
+      const last = [...scroller.querySelectorAll("tbody tr:last-child a")].at(-1)?.getBoundingClientRect();
+      const frame = scroller.getBoundingClientRect();
+      lastReachable = Boolean(last && last.top >= frame.top && last.bottom <= frame.bottom + 1);
+      foldAtEnd = fold()?.display === "block";
+      scroller.scrollTop = 0;
+      await frames();
+    }
+    return { ...shape, headPinned, headSeam, lastReachable, foldAtEnd };
+  }, panel);
+}
+
+/** A colour on the canvas as sRGB, so `--fg-quiet` written as hex compares with a computed rgb(). */
+function sameColour(browser: Browser, a: string, b: string) {
+  return browser.evaluate(
+    ({ a, b }) => {
+      const probe = document.createElement("canvas").getContext("2d");
+      if (!probe) throw Error("No 2D canvas");
+      const read = (value: string) => {
+        probe.clearRect(0, 0, 1, 1);
+        probe.fillStyle = value;
+        probe.fillRect(0, 0, 1, 1);
+        return [...probe.getImageData(0, 0, 1, 1).data].join();
+      };
+      return read(a) === read(b);
+    },
+    { a, b },
+  );
+}
+
+/**
+ * Contrast inside the panel: text at 4.5:1 on what is behind it; painted control borders and the fold cue at 3:1;
+ * placeholders measured as rendered. Returns every failure and the controls it checked.
+ */
+function contrast(browser: Browser) {
+  return browser.evaluate((selector) => {
+    const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!probe) throw Error("No 2D canvas");
+    const rgba = (value: string) => {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = "#000";
+      probe.fillStyle = value;
+      probe.fillRect(0, 0, 1, 1);
+      const [r = 0, g = 0, b = 0, a = 0] = probe.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const over = (top: number[], under: number[]) => {
+      const alpha = top[3] ?? 1;
+      return under.map((value, index) => (index === 3 ? 1 : (top[index] ?? 0) * alpha + value * (1 - alpha)));
+    };
+    const luminance = (c: number[]) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+        const s = (c[index] ?? 0) / 255;
+        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    const ratio = (a: number[], b: number[]) => {
+      const [hi = 0, lo = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+    };
+    const ground = (node: Element | null) => {
+      const chain: Element[] = [];
+      for (let parent = node; parent; parent = parent.parentElement) chain.unshift(parent);
+      return chain.reduce(
+        (under, parent) => over(rgba(getComputedStyle(parent).backgroundColor), under),
+        [255, 255, 255, 1],
+      );
+    };
+    const root = document.querySelector(selector);
+    if (!root) throw Error("No anniversaries panel");
+    const failures: string[] = [];
+    let texts = 0;
+    for (const node of root.querySelectorAll("*")) {
+      const own = [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+      if (!own || !node.checkVisibility()) continue;
+      texts++;
+      const value = ratio(over(rgba(getComputedStyle(node).color), ground(node)), ground(node));
+      if (value < 4.5) failures.push(`text ${node.tagName} "${node.textContent?.trim().slice(0, 24)}" ${value}`);
+    }
+    const controls = [...root.querySelectorAll("button, input, select, textarea, [aria-pressed]")].filter((node) =>
+      node.checkVisibility(),
+    );
+    for (const node of controls) {
+      const style = getComputedStyle(node);
+      const painted = Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none";
+      const behind = ground(node.parentElement);
+      const edge = ratio(over(rgba(style.borderTopColor), behind), behind);
+      if (!painted) failures.push(`unpainted border ${node.textContent?.trim()}`);
+      else if (edge < 3) failures.push(`border ${node.textContent?.trim()} ${edge}`);
+      if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+        const hint = getComputedStyle(node, "::placeholder");
+        const shown = ratio(over(rgba(hint.color), ground(node)), ground(node)) * (Number(hint.opacity) >= 1 ? 1 : 0);
+        if (shown < 4.5) failures.push(`placeholder ${node.name} ${shown}`);
+      }
+    }
+    const scroller = root.querySelector(".anniversary-scroll");
+    const fold = scroller && getComputedStyle(scroller, "::after");
+    if (fold?.display === "block") {
+      const value = ratio(rgba(fold.borderTopColor), ground(scroller));
+      if (value < 3) failures.push(`fold cue ${value}`);
+    }
+    return { failures, texts, controls: controls.map((node) => node.textContent?.trim() ?? node.tagName) };
+  }, panel);
+}
+
+/** Tabs from the top of the page to the next control in the panel and reads its focus ring as drawn. */
+async function focusRing(browser: Browser, target: string) {
+  await browser.evaluate(() => {
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    return null;
+  });
+  for (let press = 0; press < 60; press++) {
+    await browser.keyboard.press("Tab");
+    const reached = await browser.evaluate((target) => document.activeElement?.matches(target) ?? false, target);
+    if (reached) break;
+  }
+  return browser.evaluate((target) => {
+    const node = document.activeElement;
+    if (!node?.matches(target)) return null;
+    const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!probe) throw Error("No 2D canvas");
+    const rgb = (value: string) => {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = value;
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data].slice(0, 3);
+    };
+    const luminance = (c: number[]) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+        const s = (c[index] ?? 0) / 255;
+        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    let fill = "rgb(255, 255, 255)";
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const colour = getComputedStyle(parent).backgroundColor;
+      if (rgb(colour).length && !/rgba\(.*,\s*0\)$|transparent/.test(colour)) {
+        fill = colour;
+        break;
+      }
+    }
+    const style = getComputedStyle(node);
+    const [hi = 0, lo = 0] = [luminance(rgb(style.outlineColor)), luminance(rgb(fill))].sort((a, b) => b - a);
+    const reach = Number.parseFloat(style.outlineOffset) + Number.parseFloat(style.outlineWidth);
+    const box = node.getBoundingClientRect();
+    const ring = { top: box.top - reach, right: box.right + reach, bottom: box.bottom + reach, left: box.left - reach };
+    const clippedBy: string[] = [];
+    for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+      const parentStyle = getComputedStyle(parent);
+      if (parentStyle.overflowX === "visible" && parentStyle.overflowY === "visible") continue;
+      const edge = parent.getBoundingClientRect();
+      if (
+        ring.top < edge.top - 0.5 ||
+        ring.bottom > edge.bottom + 0.5 ||
+        ring.left < edge.left - 0.5 ||
+        ring.right > edge.right + 0.5
+      )
+        clippedBy.push(parent.id || parent.className || parent.tagName);
+    }
+    return {
+      visible: node.matches(":focus-visible"),
+      style: style.outlineStyle,
+      width: Number.parseFloat(style.outlineWidth),
+      ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100,
+      clippedBy,
+    };
+  }, target);
+}
+
+/** Every visible control and link in the screen, with its box, and where the page and panel spill sideways. */
+function touchShape(browser: Browser) {
+  return browser.evaluate((selector) => {
+    const root = document.getElementById("main");
+    const section = document.querySelector(selector);
+    const controls = [...(root?.querySelectorAll("a, button, input, select, textarea, [role=button]") ?? [])]
+      .filter((node) => node.checkVisibility())
+      .map((node) => {
+        const box = node.getBoundingClientRect();
+        return { name: node.textContent?.trim().slice(0, 30) ?? node.tagName, width: box.width, height: box.height };
+      });
+    return {
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      panelSideways: section ? section.scrollWidth - section.clientWidth : -1,
+      controls,
+    };
+  }, panel);
+}
+
+/** Scrolls each row's last link into view and names any a fixed bar or the screen's edge still covers. */
+function unreachableRows(browser: Browser) {
+  return browser.evaluate((selector) => {
+    const rows = [...document.querySelectorAll(`${selector} tbody tr`)];
+    return rows
+      .map((row) => {
+        const link = [...row.querySelectorAll("a")].at(-1);
+        if (!link) return "no link";
+        link.scrollIntoView({ block: "center" });
+        // A wrapped link is two line boxes with a gap between; its first line is where a finger lands.
+        const box = link.getClientRects()[0];
+        if (!box) return `${link.textContent?.trim().slice(0, 24)} has no box`;
+        const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        return hit && link.contains(hit) ? null : `${link.textContent?.trim().slice(0, 24)} under ${hit?.tagName}`;
+      })
+      .filter(Boolean);
+  }, panel);
+}
+
+for (const fill of ["full", "sparse", "empty", "error"] as const)
+  test(`Closing anniversaries holds still on a computer screen when ${fill}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await stubFill(browser, fill);
+    for (const viewport of desktops) {
+      await browser.setViewport(viewport);
+      await open(app, browser);
+      const shape = await desktopShape(browser);
+      const report = `${fill} ${viewport.width}x${viewport.height}: ${JSON.stringify(shape)}`;
+      expect(shape.pageDown, report).toBeLessThanOrEqual(0);
+      expect(shape.pageSideways, report).toBeLessThanOrEqual(0);
+      expect(shape.slotDown, report).toBeLessThanOrEqual(0);
+      expect(shape.slotSideways, report).toBeLessThanOrEqual(0);
+      expect(shape.panelSideways, report).toBeLessThanOrEqual(0);
+      expect(shape.padding, report).toEqual(["12px", "12px", "12px", "12px"]);
+      expect(shape.inset, report).toEqual([12, 12, 12, 12]);
+      expect(shape.seam, report).toBe("1px solid");
+      if (fill === "full" || fill === "sparse") {
+        expect(shape.headSticky, report).toBe("sticky");
+        expect(shape.lastReachable, report).toBe(true);
+        expect(shape.foldAtEnd, report).toBe(false);
+        expect(shape.foldShown, report).toBe(shape.overflows);
+        expect(shape.foldPaint, report).toBe("none");
+        if (shape.overflows) {
+          expect(shape.headPinned, report).toBe(0);
+          expect(await sameColour(browser, shape.foldInk ?? "", shape.quiet), report).toBe(true);
+          expect(await sameColour(browser, shape.headSeam ?? "", shape.quiet), report).toBe(true);
+        }
+      }
+      if (fill === "full" && viewport.height <= 800) expect(shape.overflows, report).toBe(true);
+      if (fill === "sparse") expect(shape.overflows, report).toBe(false);
+    }
+  });
+
+test("Closing anniversaries reads at AA contrast with a clear focus ring in all four themes", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  for (const fill of ["full", "error"] as const) {
+    await stubFill(browser, fill);
+    await open(app, browser);
+    for (const theme of themes) {
+      await paint(browser, theme);
+      const report = `${fill} ${theme.theme}${theme.assist ? " assist" : ""}`;
+      const found = await contrast(browser);
+      expect(found.failures, `${report}: ${JSON.stringify(found)}`).toEqual([]);
+      expect(found.texts, report).toBeGreaterThan(fill === "full" ? 80 : 1);
+      if (fill === "error") expect(found.controls, report).toEqual(["Retry closing anniversaries"]);
+      const ring = await focusRing(browser, fill === "full" ? `${panel} a` : `${panel} button`);
+      expect(ring, report).not.toBeNull();
+      expect(ring?.visible, `${report}: ${JSON.stringify(ring)}`).toBe(true);
+      expect(ring?.style, report).toBe("solid");
+      expect(ring?.width, report).toBeGreaterThanOrEqual(2);
+      expect(ring?.ratio, `${report}: ${JSON.stringify(ring)}`).toBeGreaterThanOrEqual(3);
+      expect(ring?.clippedBy, report).toEqual([]);
+    }
+  }
+});
+
+test("Closing anniversaries fits phones and small touch screens with 44px targets", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  for (const fill of ["full", "error"] as const) {
+    await stubFill(browser, fill);
+    for (const viewport of phones) {
+      await browser.setViewport(viewport);
+      await open(app, browser);
+      const report = `${fill} ${viewport.width}x${viewport.height}`;
+      const before = await touchShape(browser);
+      expect(before.sideways, `${report}: ${JSON.stringify(before)}`).toBeLessThanOrEqual(0);
+      expect(before.panelSideways, report).toBeLessThanOrEqual(0);
+      if (fill === "full") expect(await unreachableRows(browser), report).toEqual([]);
+      const rules = await touchRules(browser);
+      expect(rules.changed, report).toBeGreaterThan(0);
+      expect(rules.touch, `${report}: ${JSON.stringify(rules)}`).toBe("44px");
+      await settled(browser);
+      const touch = await touchShape(browser);
+      expect(touch.controls.length, report).toBe(fill === "full" ? 40 : 1);
+      const small = touch.controls.filter((control) => control.width < 44 || control.height < 44);
+      expect(small, `${report}: ${JSON.stringify(touch)}`).toEqual([]);
+      expect(touch.sideways, report).toBeLessThanOrEqual(0);
+      expect(touch.panelSideways, report).toBeLessThanOrEqual(0);
+      if (fill === "full") expect(await unreachableRows(browser), report).toEqual([]);
+    }
+  }
+});
