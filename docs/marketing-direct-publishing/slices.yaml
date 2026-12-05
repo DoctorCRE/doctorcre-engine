@@ -1,0 +1,204 @@
+- title: "Database keeps one publisher per social account, personal-only X accounts and prepared uploads"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "DP-7: schema/add-direct-publishing.sql applies once to the pinned next.sql inside one transaction, a second application fails inside its transaction and leaves the schema unchanged, and schema/next.sql builds the same tables, columns, constraints, triggers and grants as the pinned schema plus the migration."
+      proof: { kind: test }
+    - text: "DP-7: inserting a 'blotato' post scheduled at or after its social account's engine_publishes_from fails with constraint post_blotato_before_engine_publishes_from; one scheduled before it, or on a social account whose engine_publishes_from is null, saves."
+      proof: { kind: test }
+    - text: "DP-7: updating engine_publishes_from fails with constraint social_account_one_publisher when a drafted, scheduled or publishing Blotato post would sit at or after the new value, or such an Engine post before it or with the new value null; with no live post in the way it saves."
+      proof: { kind: test }
+    - text: "DP-9: an X post with format video fails with post_platform_format_fkey; a Facebook photo_set post saves; an X social account owned by a company or by a non-partner person fails with social_account_x_personal; a LinkedIn social account owned by a company still saves."
+      proof: { kind: test }
+    - text: "DP-9: post.x_reply_to accepts '1870000000000000002' on an X post and refuses 'abc' (post_x_reply_to_check) and any value on a LinkedIn post (post_reply_only_on_x)."
+      proof: { kind: test }
+    - text: "DP-11: post_handoff accepts action 'prepare' and still refuses any action other than submit, cancel and prepare."
+      proof: { kind: test }
+    - text: "DP-8: brand_term refuses a blank or padded term and one over 80 characters; the engine role can select brand_term and cannot insert, update or delete it."
+      proof: { kind: test }
+    - text: "The ontology catalog tests pass with the new objects rewound to the historical publication."
+      proof: { kind: test }
+  non_goals:
+    - "No change to the Blotato bridge, intake, routes or the App."
+    - "No change to who may update engine_publishes_from: the engine role keeps no grant on it."
+    - "No real brand words, handles or IDs in any row or test."
+  removed_tests: []
+  files:
+    - schema/next.sql
+    - schema/add-direct-publishing.sql
+    - engine/marketing/schema.test.ts
+    - engine/ontology/catalog.test.ts
+    - engine/next-database.test.ts
+    - docs/new-database.md
+    - docs/database/.tbls.yml
+    - docs/database/tables/README.md
+    - docs/database/tables/next.social_account.md
+    - docs/database/tables/next.post.md
+    - docs/database/tables/next.post_handoff.md
+    - docs/database/tables/next.platform_format.md
+    - docs/database/tables/next.brand_term.md
+    - docs/database/tables/viewpoint-social-accounts.md
+    - docs/database/tables/viewpoint-marketing-posts.md
+  depends_on: []
+
+- title: "Post intake routes each post by its account's cut-over time and refuses text that crosses the brand firewall"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "DP-7: publisherFor returns blotato for engine_publishes_from null or after scheduled_at and direct when it equals or precedes scheduled_at."
+      proof: { kind: test }
+    - text: "DP-7: POST /intake/posts saves external_publisher 'blotato' for a social account with engine_publishes_from null or later than scheduled_at and null for one at or before it; a body still carrying external_publisher is refused 400 invalid_post."
+      proof: { kind: test }
+    - text: "DP-8: brandFirewall returns company_term findings on X and x_handle findings elsewhere exactly as drawn, case-insensitively and only at word boundaries; readBrandTerms reads brand_term rows, company-owned social account handles and X handles in the drawn order."
+      proof: { kind: test }
+    - text: "DP-8: intake refuses an X post naming a brand term and a LinkedIn post naming an X handle with 422 brand_firewall and the findings, and saves nothing."
+      proof: { kind: test }
+    - text: "DP-9: platformRefusals and xWeightedLength return the drawn codes and counts, including 23 per URL and 2 for characters outside the drawn ranges; intake answers 422 platform_rules for five X photos, a one-photo photo_set and 31 Instagram hashtags."
+      proof: { kind: test }
+    - text: "DP-9: intake saves x_reply_to on an X post, maps post_x_reply_to_check and post_reply_only_on_x to 400 invalid_post, and maps post_blotato_before_engine_publishes_from to 422 after_engine_publishes_from."
+      proof: { kind: test }
+    - text: "The studio weekly job no longer sends external_publisher and its tests pass."
+      proof: { kind: test }
+  non_goals:
+    - "No token, KV or platform call in intake."
+    - "No change to the identifier scan, rotation rules or quality checks."
+  removed_tests: []
+  files:
+    - engine/post-intake.ts
+    - engine/post-intake.test.ts
+    - engine/marketing/cut-over.ts
+    - engine/marketing/cut-over.test.ts
+    - engine/marketing/brand-firewall.ts
+    - engine/marketing/brand-firewall.test.ts
+    - engine/marketing/platforms/rules.ts
+    - engine/marketing/platforms/rules.test.ts
+    - studio/marketing/weekly.ts
+    - studio/marketing/marketing.test.ts
+  depends_on:
+    - "Database keeps one publisher per social account, personal-only X accounts and prepared uploads"
+
+- title: "Partners connect, check and disconnect LinkedIn, Meta and X accounts with sealed tokens"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "DP-5: sealToken then openToken round-trips a token; openToken throws an error named TokenRejected for a flipped ciphertext byte, another social account's ID, another key, a missing part and a key that is not 32 bytes; the drawn fixture value opens with the drawn key."
+      proof: { kind: test }
+    - text: "DP-2: pkceChallenge returns E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM for the RFC 7636 verifier, and authorizeUrl returns the exact drawn URLs for linkedin, meta and x."
+      proof: { kind: test }
+    - text: "DP-3: checkSignInState returns expired, wrong_provider, wrong_user and ok in the drawn order of precedence."
+      proof: { kind: test }
+    - text: "DP-1..DP-4: the router answers every drawn refusal in order, including 404 not_found for a bad provider or ID and 400 invalid_state for a missing or malformed state before any binding is read, and 503 social_sign_in_unavailable or database_unavailable for missing bindings."
+      proof: { kind: test }
+    - text: "DP-3: with a fake provider and a disposable database, a callback for a valid state saves a sealed token under social_token:<id>, inserts one social_sign_in row with the drawn expires_at and scopes, sets a null platform_account_id, redirects to sign_in=connected, and deletes the state; a replayed state answers 400 invalid_state; a different identified profile redirects to sign_in=wrong_account and saves nothing; one Meta sign-in connects the Facebook social account and its linked Instagram social account."
+      proof: { kind: test }
+    - text: "DP-1: GET /marketing/accounts returns the drawn shape and order, connection states connected, expiring, expired and not_connected, can_connect per owner, and never a token or sealed value."
+      proof: { kind: test }
+    - text: "DP-4: disconnect deletes the token and answers 200 {disconnected: true} twice in a row; another partner's personal social account answers 403 not_your_account."
+      proof: { kind: test }
+    - text: "DP-6: freshToken returns an unexpired token unchanged, refreshes an X token once under the advisory lock when two calls race and saves the rotated refresh token, throws NeedsSignIn for an expired LinkedIn token without a refresh token, and drops the token on invalid_grant."
+      proof: { kind: test }
+    - text: "The socialSignIn router is mounted with one partnerApi.route line, wrangler.jsonc binds SOCIAL_TOKENS in both environments with the namespace IDs recorded on this slice's issue, and GET /api/engine/marketing/accounts answers through the signed-in partner door on the local Worker."
+      proof: { kind: drive, not_drivable: null }
+  non_goals:
+    - "No publishing, preparing or platform post calls."
+    - "No new secret in secrets.required; no secret value in the repository."
+    - "No LinkedIn organization scope (question Q1)."
+  removed_tests: []
+  files:
+    - engine/marketing/social-token.ts
+    - engine/marketing/social-token.test.ts
+    - engine/marketing/oauth-providers.ts
+    - engine/marketing/oauth-providers.test.ts
+    - engine/marketing/sign-in.ts
+    - engine/marketing/sign-in.test.ts
+    - engine/worker.ts
+    - wrangler.jsonc
+  depends_on: []
+
+- title: "LinkedIn, Facebook, Instagram and X adapters check, prepare and send every drawn post format"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "DP-12: linkedinPostBody returns the exact drawn JSON for text, photo, photo_set, document and video, escaping every reserved character and titling a document by its first line cut to 100 code points."
+      proof: { kind: test }
+    - text: "DP-11, DP-12: against a fake LinkedIn, prepare uploads images, a document and a multi-part video in media order and returns their URNs; send posts with LinkedIn-Version 202609 and returns the x-restli-id header as the platform post ID."
+      proof: { kind: test }
+    - text: "DP-13: facebookFeedBody returns the drawn JSON; against a fake Graph v25.0, photos are uploaded unpublished from presigned URLs, a feed post attaches them, and a Reel goes start, upload with file_url, finish."
+      proof: { kind: test }
+    - text: "DP-14: instagramContainer returns the drawn JSON for photo, carousel_item, carousel and reel; against a fake Graph, a carousel creates one child per photo then the parent, the status read maps FINISHED to ready, IN_PROGRESS to waiting and ERROR or EXPIRED to media_refused, and media_publish returns the platform post ID."
+      proof: { kind: test }
+    - text: "DP-15: xPostBody returns the drawn JSON with and without media and reply; against a fake X, images upload through POST /2/media/upload and the post's data.id is returned."
+      proof: { kind: test }
+    - text: "DP-16: every adapter turns a 4xx into a definite refusal carrying <platform>_refused_<status>, and a network error, timeout or 5xx into an unconfirmed result; no adapter keeps or logs a response body or token."
+      proof: { kind: test }
+  non_goals:
+    - "No database access, cron or route; adapters take a token, media and a fetch."
+    - "No X video, no X thread chaining, no LinkedIn organization author."
+  removed_tests: []
+  files:
+    - engine/marketing/platforms/adapter.ts
+    - engine/marketing/platforms/linkedin.ts
+    - engine/marketing/platforms/linkedin.test.ts
+    - engine/marketing/platforms/meta.ts
+    - engine/marketing/platforms/meta.test.ts
+    - engine/marketing/platforms/x.ts
+    - engine/marketing/platforms/x.test.ts
+  depends_on: []
+
+- title: "The Engine prepares, claims, sends and records each due direct post exactly once"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "DP-10: nextAction returns skip, wait, prepare, claim, fail:needs_sign_in, fail:media_not_ready and fail:delivery_unconfirmed exactly as drawn for every row of the replay fixture's publisher stage."
+      proof: { kind: test }
+    - text: "DP-10, DP-17: on a disposable database with fake platforms, a Blotato post is never selected, an Engine text post is claimed and published at its minute with platform_post_id and published_at, and two concurrent runs send it once."
+      proof: { kind: test }
+    - text: "DP-11, DP-14: an Instagram Reel is prepared at review close with one post_handoff prepare row, waits while its container is IN_PROGRESS, is published once FINISHED, and fails media_not_ready at 15 minutes past its time when it never finishes."
+      proof: { kind: test }
+    - text: "DP-10, DP-16: a missing token fails a due post needs_sign_in; a final text with a brand term fails brand_firewall; a 403 fails x_refused_403; a timeout leaves the post publishing and the run at 30 minutes past its time marks it delivery_unconfirmed without a second send."
+      proof: { kind: test }
+    - text: "runDirectPublisher runs from scheduled() after runReviewClose beside the unchanged runPublisher, and a failure in one never stops the other."
+      proof: { kind: test }
+    - text: "The integrated head passes npm run check and every replay-fixture row returns the result in verification.md."
+      proof: { kind: drive, not_drivable: null }
+  non_goals:
+    - "No change to engine/marketing/bridge.ts or to which posts it selects."
+    - "No email alerts, readings or retries of a sent post."
+  removed_tests: []
+  files:
+    - engine/marketing/direct-publisher.ts
+    - engine/marketing/direct-publisher.test.ts
+    - engine/worker-entry.ts
+  depends_on:
+    - "Post intake routes each post by its account's cut-over time and refuses text that crosses the brand firewall"
+    - "Partners connect, check and disconnect LinkedIn, Meta and X accounts with sealed tokens"
+    - "LinkedIn, Facebook, Instagram and X adapters check, prepare and send every drawn post format"
+
+- title: "Partners see each social account's connection and publisher and connect or disconnect it in Marketing"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "DP-18: accountsFor, connectionBadge, publisherLine and signInNotice return the drawn values, including Central dates for instants just after midnight UTC and an unknown sign_in value giving null."
+      proof: { kind: test }
+    - text: "DP-18: the Accounts tab lists Mine's own and company social accounts with badge, publisher line and sign-in detail; Connect or Sign in again links to /api/engine/marketing/accounts/:id/connect; Disconnect asks inline and posts to the disconnect route; owner and All partners views show no buttons."
+      proof: { kind: test }
+    - text: "DP-18: ?sign_in=connected shows Account connected. once and is removed with history.replaceState; ?tab=accounts survives the canonical address rule."
+      proof: { kind: test }
+    - text: "DP-18: a failed post shows the drawn label for needs_sign_in, delivery_unconfirmed, brand_firewall, media_not_ready, media_refused and x_refused_403."
+      proof: { kind: test }
+    - text: "Every Accounts text meets 4.5:1 contrast in light and dark themes and the tab fits a 390 px phone without horizontal scroll."
+      proof: { kind: test }
+  non_goals:
+    - "No Engine change; the App reads the drawn wire shape."
+    - "No cut-over control and no multi-channel hub (Batch 2C)."
+  removed_tests: []
+  files:
+    - app/src/ui/marketing.tsx
+    - app/src/ui/marketing-accounts.tsx
+    - app/src/ui/marketing-accounts-model.ts
+    - app/src/ui/marketing-review.tsx
+    - app/test/marketing-accounts-model.test.ts
+    - app/test/marketing.browser.ts
+    - app/css/marketing.css
+    - docs/screens/marketing.md
+  depends_on: []

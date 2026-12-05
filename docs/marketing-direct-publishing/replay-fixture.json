@@ -1,0 +1,850 @@
+{
+	"issue": "DoctorCRE/doctorcre-engine#2172",
+	"replay": ".claude/skills/verify-engine/replay.py",
+	"image": "foreman-doctorcre-replay:1",
+	"timeout_seconds": 120,
+	"observations": [
+		"cutover.never",
+		"cutover.before",
+		"cutover.at",
+		"cutover.after",
+		"token.open",
+		"token.tampered",
+		"token.wrong_account",
+		"token.wrong_key",
+		"signin.pkce",
+		"signin.x_authorize",
+		"signin.linkedin_authorize",
+		"signin.state_ok",
+		"signin.state_wrong_user",
+		"signin.state_wrong_provider",
+		"signin.state_expired",
+		"signin.callback_unknown_provider",
+		"signin.callback_no_state",
+		"signin.callback_unavailable",
+		"signin.connect_bad_id",
+		"signin.connect_unavailable",
+		"signin.disconnect_bad_id",
+		"signin.accounts_unavailable",
+		"rules.x_long_text",
+		"rules.x_long_post_allowed",
+		"rules.x_url_weight",
+		"rules.x_five_photos",
+		"rules.linkedin_one_photo_set",
+		"rules.instagram_hashtags",
+		"rules.linkedin_document",
+		"firewall.x_company_term",
+		"firewall.linkedin_x_handle",
+		"firewall.clean",
+		"linkedin.document_body",
+		"linkedin.photo_set_body",
+		"meta.facebook_photos",
+		"meta.instagram_reel",
+		"meta.instagram_carousel",
+		"x.text_body",
+		"x.reply_body",
+		"publisher.skip_blotato",
+		"publisher.too_early",
+		"publisher.prepare",
+		"publisher.prepare_waits_for_sign_in",
+		"publisher.prepared_waiting",
+		"publisher.claim",
+		"publisher.media_processing",
+		"publisher.media_late",
+		"publisher.no_sign_in",
+		"publisher.sending",
+		"publisher.stuck",
+		"publisher.drafted",
+		"done.final"
+	],
+	"events": [
+		{
+			"stage": "cutover",
+			"step": "never",
+			"kind": "call",
+			"module": "engine/marketing/cut-over.ts",
+			"export": "publisherFor",
+			"inputs": {
+				"engine_publishes_from": null,
+				"scheduled_at": "2027-01-07T15:00:00Z"
+			}
+		},
+		{
+			"stage": "cutover",
+			"step": "before",
+			"kind": "call",
+			"module": "engine/marketing/cut-over.ts",
+			"export": "publisherFor",
+			"inputs": {
+				"engine_publishes_from": {
+					"$state": "cutover_from"
+				},
+				"scheduled_at": "2027-01-03T15:00:00Z"
+			}
+		},
+		{
+			"stage": "cutover",
+			"step": "at",
+			"kind": "call",
+			"module": "engine/marketing/cut-over.ts",
+			"export": "publisherFor",
+			"inputs": {
+				"engine_publishes_from": {
+					"$state": "cutover_from"
+				},
+				"scheduled_at": "2027-01-04T06:00:00Z"
+			}
+		},
+		{
+			"stage": "cutover",
+			"step": "after",
+			"kind": "call",
+			"module": "engine/marketing/cut-over.ts",
+			"export": "publisherFor",
+			"inputs": {
+				"engine_publishes_from": {
+					"$state": "cutover_from"
+				},
+				"scheduled_at": "2027-01-07T15:00:00Z"
+			}
+		},
+		{
+			"stage": "token",
+			"step": "open",
+			"kind": "call",
+			"module": "engine/marketing/social-token.ts",
+			"export": "openToken",
+			"inputs": {
+				"key": {
+					"$state": "token_key"
+				},
+				"social_account_id": {
+					"$state": "account_a_linkedin"
+				},
+				"sealed": {
+					"$state": "sealed_token"
+				}
+			}
+		},
+		{
+			"stage": "token",
+			"step": "tampered",
+			"kind": "call",
+			"module": "engine/marketing/social-token.ts",
+			"export": "openToken",
+			"inputs": {
+				"key": {
+					"$state": "token_key"
+				},
+				"social_account_id": {
+					"$state": "account_a_linkedin"
+				},
+				"sealed": {
+					"$state": "tampered_token"
+				}
+			}
+		},
+		{
+			"stage": "token",
+			"step": "wrong_account",
+			"kind": "call",
+			"module": "engine/marketing/social-token.ts",
+			"export": "openToken",
+			"inputs": {
+				"key": {
+					"$state": "token_key"
+				},
+				"social_account_id": {
+					"$state": "account_b_linkedin"
+				},
+				"sealed": {
+					"$state": "sealed_token"
+				}
+			}
+		},
+		{
+			"stage": "token",
+			"step": "wrong_key",
+			"kind": "call",
+			"module": "engine/marketing/social-token.ts",
+			"export": "openToken",
+			"inputs": {
+				"key": {
+					"$state": "wrong_key"
+				},
+				"social_account_id": {
+					"$state": "account_a_linkedin"
+				},
+				"sealed": {
+					"$state": "sealed_token"
+				}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "pkce",
+			"kind": "call",
+			"module": "engine/marketing/oauth-providers.ts",
+			"export": "pkceChallenge",
+			"inputs": {
+				"verifier": {
+					"$state": "pkce_verifier"
+				}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "x_authorize",
+			"kind": "call",
+			"module": "engine/marketing/oauth-providers.ts",
+			"export": "authorizeUrl",
+			"inputs": {
+				"provider": "x",
+				"client_id": "example-x-client",
+				"redirect_uri": "https://app.example.test/api/engine/marketing/sign-in/x/callback",
+				"state": {
+					"$state": "sign_in_state"
+				},
+				"code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "linkedin_authorize",
+			"kind": "call",
+			"module": "engine/marketing/oauth-providers.ts",
+			"export": "authorizeUrl",
+			"inputs": {
+				"provider": "linkedin",
+				"client_id": "example-linkedin-client",
+				"redirect_uri": "https://app.example.test/api/engine/marketing/sign-in/linkedin/callback",
+				"state": {
+					"$state": "sign_in_state"
+				},
+				"code_challenge": null
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "state_ok",
+			"kind": "call",
+			"module": "engine/marketing/oauth-providers.ts",
+			"export": "checkSignInState",
+			"inputs": {
+				"record": {
+					"$state": "sign_in_record"
+				},
+				"provider": "x",
+				"user_id": "00000000-0000-4000-8000-000000000091",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "state_wrong_user",
+			"kind": "call",
+			"module": "engine/marketing/oauth-providers.ts",
+			"export": "checkSignInState",
+			"inputs": {
+				"record": {
+					"$state": "sign_in_record"
+				},
+				"provider": "x",
+				"user_id": "00000000-0000-4000-8000-000000000092",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "state_wrong_provider",
+			"kind": "call",
+			"module": "engine/marketing/oauth-providers.ts",
+			"export": "checkSignInState",
+			"inputs": {
+				"record": {
+					"$state": "sign_in_record"
+				},
+				"provider": "linkedin",
+				"user_id": "00000000-0000-4000-8000-000000000091",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "state_expired",
+			"kind": "call",
+			"module": "engine/marketing/oauth-providers.ts",
+			"export": "checkSignInState",
+			"inputs": {
+				"record": {
+					"$state": "sign_in_record"
+				},
+				"provider": "x",
+				"user_id": "00000000-0000-4000-8000-000000000091",
+				"now": "2027-01-07T14:10:00Z"
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "callback_unknown_provider",
+			"kind": "http",
+			"module": "engine/marketing/sign-in.ts",
+			"export": "socialSignIn",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/sign-in/tiktok/callback?code=example-code&state=ZXhhbXBsZS1zdGF0ZS1mb3ItcGFydG5lci1hLTAwMDE",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "callback_no_state",
+			"kind": "http",
+			"module": "engine/marketing/sign-in.ts",
+			"export": "socialSignIn",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/sign-in/x/callback?code=example-code",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "callback_unavailable",
+			"kind": "http",
+			"module": "engine/marketing/sign-in.ts",
+			"export": "socialSignIn",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/sign-in/x/callback?code=example-code&state=ZXhhbXBsZS1zdGF0ZS1mb3ItcGFydG5lci1hLTAwMDE",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "connect_bad_id",
+			"kind": "http",
+			"module": "engine/marketing/sign-in.ts",
+			"export": "socialSignIn",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/accounts/not-a-uuid/connect",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "connect_unavailable",
+			"kind": "http",
+			"module": "engine/marketing/sign-in.ts",
+			"export": "socialSignIn",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/accounts/00000000-0000-4000-8000-000000000104/connect",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "disconnect_bad_id",
+			"kind": "http",
+			"module": "engine/marketing/sign-in.ts",
+			"export": "socialSignIn",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/accounts/not-a-uuid/disconnect",
+				"method": "POST",
+				"env": {}
+			}
+		},
+		{
+			"stage": "signin",
+			"step": "accounts_unavailable",
+			"kind": "http",
+			"module": "engine/marketing/sign-in.ts",
+			"export": "socialSignIn",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/accounts",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "x_long_text",
+			"kind": "call",
+			"module": "engine/marketing/platforms/rules.ts",
+			"export": "platformRefusals",
+			"inputs": {
+				"platform": "x",
+				"format": "text",
+				"text": "Field note from a practice tour: three operatories, one hygiene room, and a front desk that needs more light. Owners ask the same question every time, so here is the honest answer about build-out costs, lease terms and timing before you sign anything this year, plus one more tip. ",
+				"media_count": 0,
+				"long_posts": false
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "x_long_post_allowed",
+			"kind": "call",
+			"module": "engine/marketing/platforms/rules.ts",
+			"export": "platformRefusals",
+			"inputs": {
+				"platform": "x",
+				"format": "text",
+				"text": "Field note from a practice tour: three operatories, one hygiene room, and a front desk that needs more light. Owners ask the same question every time, so here is the honest answer about build-out costs, lease terms and timing before you sign anything this year, plus one more tip. ",
+				"media_count": 0,
+				"long_posts": true
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "x_url_weight",
+			"kind": "call",
+			"module": "engine/marketing/platforms/rules.ts",
+			"export": "platformRefusals",
+			"inputs": {
+				"platform": "x",
+				"format": "text",
+				"text": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb https://example.test/pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp",
+				"media_count": 0,
+				"long_posts": false
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "x_five_photos",
+			"kind": "call",
+			"module": "engine/marketing/platforms/rules.ts",
+			"export": "platformRefusals",
+			"inputs": {
+				"platform": "x",
+				"format": "photo_set",
+				"text": "Practice tour",
+				"media_count": 5,
+				"long_posts": false
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "linkedin_one_photo_set",
+			"kind": "call",
+			"module": "engine/marketing/platforms/rules.ts",
+			"export": "platformRefusals",
+			"inputs": {
+				"platform": "linkedin",
+				"format": "photo_set",
+				"text": "Practice tour",
+				"media_count": 1,
+				"long_posts": false
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "instagram_hashtags",
+			"kind": "call",
+			"module": "engine/marketing/platforms/rules.ts",
+			"export": "platformRefusals",
+			"inputs": {
+				"platform": "instagram",
+				"format": "photo",
+				"text": "Harbor City #tag1 #tag2 #tag3 #tag4 #tag5 #tag6 #tag7 #tag8 #tag9 #tag10 #tag11 #tag12 #tag13 #tag14 #tag15 #tag16 #tag17 #tag18 #tag19 #tag20 #tag21 #tag22 #tag23 #tag24 #tag25 #tag26 #tag27 #tag28 #tag29 #tag30 #tag31",
+				"media_count": 1,
+				"long_posts": false
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "linkedin_document",
+			"kind": "call",
+			"module": "engine/marketing/platforms/rules.ts",
+			"export": "platformRefusals",
+			"inputs": {
+				"platform": "linkedin",
+				"format": "document",
+				"text": "Lease terms explained",
+				"media_count": 1,
+				"long_posts": false
+			}
+		},
+		{
+			"stage": "firewall",
+			"step": "x_company_term",
+			"kind": "call",
+			"module": "engine/marketing/brand-firewall.ts",
+			"export": "brandFirewall",
+			"inputs": {
+				"platform": "x",
+				"text": "Proud of the example brokerage team this week.",
+				"brand": {
+					"$state": "brand"
+				}
+			}
+		},
+		{
+			"stage": "firewall",
+			"step": "linkedin_x_handle",
+			"kind": "call",
+			"module": "engine/marketing/brand-firewall.ts",
+			"export": "brandFirewall",
+			"inputs": {
+				"platform": "linkedin",
+				"text": "More field notes at @Partner_A_X every week.",
+				"brand": {
+					"$state": "brand"
+				}
+			}
+		},
+		{
+			"stage": "firewall",
+			"step": "clean",
+			"kind": "call",
+			"module": "engine/marketing/brand-firewall.ts",
+			"export": "brandFirewall",
+			"inputs": {
+				"platform": "x",
+				"text": "Three questions every practice owner should ask before signing.",
+				"brand": {
+					"$state": "brand"
+				}
+			}
+		},
+		{
+			"stage": "linkedin",
+			"step": "document_body",
+			"kind": "call",
+			"module": "engine/marketing/platforms/linkedin.ts",
+			"export": "linkedinPostBody",
+			"inputs": {
+				"author": "urn:li:person:example-member-a",
+				"text": "Lease terms (2027) explained #dental\nSee the slides.",
+				"format": "document",
+				"media_ids": ["urn:li:document:D4EXAMPLE001"]
+			}
+		},
+		{
+			"stage": "linkedin",
+			"step": "photo_set_body",
+			"kind": "call",
+			"module": "engine/marketing/platforms/linkedin.ts",
+			"export": "linkedinPostBody",
+			"inputs": {
+				"author": "urn:li:person:example-member-a",
+				"text": "Practice tour",
+				"format": "photo_set",
+				"media_ids": ["urn:li:image:C4EXAMPLE001", "urn:li:image:C4EXAMPLE002"]
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "facebook_photos",
+			"kind": "call",
+			"module": "engine/marketing/platforms/meta.ts",
+			"export": "facebookFeedBody",
+			"inputs": {
+				"message": "Two new practices in Harbor City",
+				"media_fbids": ["900000000000001", "900000000000002"]
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "instagram_reel",
+			"kind": "call",
+			"module": "engine/marketing/platforms/meta.ts",
+			"export": "instagramContainer",
+			"inputs": {
+				"kind": "reel",
+				"caption": "Practice tour in 30 seconds",
+				"video_url": "https://media.example.test/reel.mp4",
+				"image_url": null,
+				"children": []
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "instagram_carousel",
+			"kind": "call",
+			"module": "engine/marketing/platforms/meta.ts",
+			"export": "instagramContainer",
+			"inputs": {
+				"kind": "carousel",
+				"caption": "Front desk, operatory, lab",
+				"video_url": null,
+				"image_url": null,
+				"children": [
+					"17900000000000001",
+					"17900000000000002",
+					"17900000000000003"
+				]
+			}
+		},
+		{
+			"stage": "x",
+			"step": "text_body",
+			"kind": "call",
+			"module": "engine/marketing/platforms/x.ts",
+			"export": "xPostBody",
+			"inputs": {
+				"text": "Field note: ask about the build-out allowance first.",
+				"media_ids": [],
+				"reply_to": null
+			}
+		},
+		{
+			"stage": "x",
+			"step": "reply_body",
+			"kind": "call",
+			"module": "engine/marketing/platforms/x.ts",
+			"export": "xPostBody",
+			"inputs": {
+				"text": "Here is the chart.",
+				"media_ids": ["1880000000000000001"],
+				"reply_to": "1870000000000000002"
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "skip_blotato",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": "blotato",
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:00:00Z",
+				"has_media": true,
+				"prepared": true,
+				"media_ready": true,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "too_early",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T13:59:00Z",
+				"has_media": true,
+				"prepared": false,
+				"media_ready": false,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "prepare",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T14:00:00Z",
+				"has_media": true,
+				"prepared": false,
+				"media_ready": false,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "prepare_waits_for_sign_in",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T14:00:00Z",
+				"has_media": true,
+				"prepared": false,
+				"media_ready": false,
+				"signed_in": false
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "prepared_waiting",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T14:30:00Z",
+				"has_media": true,
+				"prepared": true,
+				"media_ready": true,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "claim",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:00:00Z",
+				"has_media": true,
+				"prepared": true,
+				"media_ready": true,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "media_processing",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:05:00Z",
+				"has_media": true,
+				"prepared": true,
+				"media_ready": false,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "media_late",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:15:00Z",
+				"has_media": true,
+				"prepared": true,
+				"media_ready": false,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "no_sign_in",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "scheduled",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:00:00Z",
+				"has_media": false,
+				"prepared": false,
+				"media_ready": false,
+				"signed_in": false
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "sending",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "publishing",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:10:00Z",
+				"has_media": true,
+				"prepared": true,
+				"media_ready": true,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "stuck",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "publishing",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:30:00Z",
+				"has_media": true,
+				"prepared": true,
+				"media_ready": true,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "publisher",
+			"step": "drafted",
+			"kind": "call",
+			"module": "engine/marketing/direct-publisher.ts",
+			"export": "nextAction",
+			"inputs": {
+				"external_publisher": null,
+				"status": "drafted",
+				"scheduled_at": {
+					"$state": "post_time"
+				},
+				"now": "2027-01-07T15:00:00Z",
+				"has_media": false,
+				"prepared": false,
+				"media_ready": false,
+				"signed_in": true
+			}
+		},
+		{
+			"stage": "done",
+			"step": "final",
+			"kind": "state",
+			"inputs": {
+				"now": {
+					"$state": "now"
+				}
+			},
+			"next_step": null
+		}
+	]
+}

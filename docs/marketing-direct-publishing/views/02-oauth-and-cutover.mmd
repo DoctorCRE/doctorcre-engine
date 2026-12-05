@@ -1,0 +1,47 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	a1(["Partner clicks Connect on their account"])
+	a2{{"Is it the partner's own, or a company account?"}}
+	a3(["Refused: not your account"])
+	a4(["Platform sign-in page"])
+	a5{{"Same partner and platform, within 10 minutes?"}}
+	a6(["Sign-in refused, nothing saved"])
+	a7{{"Signed in as the profile or Page shown?"}}
+	a8(["Wrong profile: sign in as the account shown"])
+	a9["Sign-in locked with the secret key and stored"]
+	a10["Sign-in recorded: who, when, until when"]
+	a11(["Accounts tab: Connected"])
+	b1["Owner-approved switch date set for the account"]
+	b2{{"Post time before the switch date?"}}
+	b3["Blotato keeps the post"]
+	b4["The Engine takes the post"]
+	b5{{"Sign-in close to running out?"}}
+	b6["X: renewed quietly, one renewal at a time"]
+	b7(["LinkedIn: partner asked to sign in again"])
+	a1 -->|Opens| a2
+	a2 -->|No| a3
+	a2 -->|Yes| a4
+	a4 -->|Partner allows posting| a5
+	a5 -->|No| a6
+	a5 -->|Yes| a7
+	a7 -->|No| a8
+	a7 -->|Yes| a9
+	a9 -->|Then| a10
+	a10 -->|Back in Marketing| a11
+	b1 -->|Each new post| b2
+	b2 -->|Yes| b3
+	b2 -->|No| b4
+	b4 -->|Before sending| b5
+	b5 -->|X| b6
+	b5 -->|LinkedIn, at 60 days| b7
+	a9 -.->|Used by| b4
+	class a1,a3,a4,a6,a8,a11,b7 terminal
+	class b1,b3,b4 stage
+	class a9,a10,b6 step
+	class a2,a5,a7,b2,b5 gate
+	class a4 worker
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
