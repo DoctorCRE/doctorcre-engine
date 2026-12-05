@@ -15,11 +15,8 @@ export async function portalViewer({
 	db,
 	session,
 	env,
+	viewerName,
 }: PortalRouteContext): Promise<PortalViewer> {
-	const identity = await db
-		.selectFrom("portal_identity")
-		.select("name")
-		.executeTakeFirst();
 	const deals = await db
 		.selectFrom("portal_deals")
 		.select(["deal_id", "name"])
@@ -28,7 +25,7 @@ export async function portalViewer({
 		.execute();
 	const preview = session.kind === "preview";
 	return {
-		name: identity?.name ?? "",
+		name: viewerName ?? "",
 		preview,
 		app_origin: preview ? env.PARTNER_APP_ORIGIN : null,
 		deals: deals.flatMap(({ deal_id, name }) =>

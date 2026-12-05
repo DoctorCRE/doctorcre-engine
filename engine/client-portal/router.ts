@@ -1,5 +1,10 @@
 import { isUuid } from "../uuid.ts";
-import { portalDocuments, portalFile } from "./documents.ts";
+import {
+	type PortalObject,
+	portalDocuments,
+	portalFile,
+	streamPortalObject,
+} from "./documents.ts";
 import { portalHome } from "./home.ts";
 import { portalMessageLink, portalMessages } from "./messages.ts";
 import { exchangePreview } from "./preview.ts";
@@ -50,12 +55,14 @@ export type PortalRouteContext = PortalContext & {
 	db: PortalDatabaseTransaction;
 	session: PortalSession;
 	party: string;
+	viewerName?: string | null;
 	deal: string | undefined;
 	id: string | undefined;
 };
 
 type PortalResult =
 	| Response
+	| PortalObject
 	| { response: Response; afterCommit: () => Promise<void> };
 type Handler = (
 	ctx: PortalRouteContext,
@@ -257,28 +264,33 @@ async function dispatch(context: PortalContext, siteverify?: typeof fetch) {
 				return ended();
 			const identity = await db
 				.selectFrom("portal_identity")
-				.select("party_id")
+				.select(["party_id", "name"])
 				.executeTakeFirst();
 			if (!identity?.party_id) return ended();
-			const result = await route.handler({
+			return route.handler({
 				...context,
 				db,
 				session,
 				party: identity.party_id,
+				viewerName: identity.name,
 				deal,
 				id,
 			});
-			const response = result instanceof Response ? result : result.response;
-			if (method === "GET" && response.ok)
-				response.headers.set("X-Portal-CSRF", session.csrf);
-			return result;
 		},
 	);
-	if (result instanceof Response) return result;
-	waitUntil(
-		result.afterCommit().catch(() => {
-			console.warn("Portal notice unavailable");
-		}),
-	);
-	return result.response;
+	const response =
+		result instanceof Response
+			? result
+			: "response" in result
+				? result.response
+				: await streamPortalObject(request, result.bucket, result.key, result);
+	if (method === "GET" && response.ok)
+		response.headers.set("X-Portal-CSRF", session.csrf);
+	if ("afterCommit" in result)
+		waitUntil(
+			result.afterCommit().catch(() => {
+				console.warn("Portal notice unavailable");
+			}),
+		);
+	return response;
 }
