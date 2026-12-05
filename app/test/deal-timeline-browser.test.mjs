@@ -512,7 +512,7 @@ for (const width of [320,390,1440]) for (const theme of ['light','dark']) test(`
   await route.fulfill({json:{change_id:12+saves.length}});
  });
  const tab=await showPlan(page,{canSave:true});
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
  await items.getByRole('button',{name:'Call about the lease',exact:true}).click();
  const detail=tab.getByRole('region',{name:'Call about the lease'});
  for (const day of ['08','09']) {
@@ -541,7 +541,7 @@ for (const width of [390,1440]) test(`Plan step date saves the chosen Central da
   await route.fulfill({json:{change_id:13}});
  });
  const tab=await showPlan(page,{canSave:true});
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('[data-row="step:sample"] .timeline-label');
  await items.getByRole('button',{name:'Call about the lease',exact:true}).click();
  const detail=tab.getByRole('region',{name:'Call about the lease'});
  await detail.getByRole('button',{name:'Change date',exact:true}).click();
@@ -607,7 +607,7 @@ for (const {width,height,dismiss} of [
  await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
  await items.getByRole('button',{name:'Example deadline',exact:true}).first().click();
  const detail=tab.getByRole('region',{name:'Example deadline'});
  if (width===390) await page.evaluate(()=>window.scrollTo(0,100));
@@ -666,7 +666,7 @@ for (const {width,height,filter} of [
  await page.getByRole('button',{name:'Lease signing expected Oct 17',exact:true}).click();
  const tab=page.getByRole('tabpanel',{name:'Plan'});
  const status=page.locator('#workspacePlanStatus');
- const items=width<1280?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
+ const items=width<1024?tab.getByRole('list',{name:'Plan items'}):tab.locator('.timeline-scroll');
  const row=items.getByRole('button',{name:'Example deadline',exact:true}).first();
  await row.click();
  const detail=tab.getByRole('region',{name:'Example deadline'});
@@ -703,7 +703,7 @@ test('Plan preserves visible filters and items across the chart boundary',async 
  await tab.locator('.timeline-scroll').getByRole('button',{name:'Review the lease',exact:true}).first().click();
  const detail=tab.getByRole('region',{name:'Review the lease'});
  await detail.waitFor();
- await page.setViewportSize({width:1279,height:800});
+ await page.setViewportSize({width:1023,height:800});
  const list=tab.getByRole('list',{name:'Plan items'});
  await list.waitFor({timeout:3000});
  await detail.waitFor();
@@ -713,15 +713,15 @@ test('Plan preserves visible filters and items across the chart boundary',async 
  assert.deepEqual((await list.locator('.deal-plan-item > button').allTextContents()).sort(),['Call about the lease','Review the lease']);
  await recorded.click();
  await list.getByRole('button',{name:'Sign the lease',exact:true}).waitFor();
- await page.setViewportSize({width:1280,height:800});
+ await page.setViewportSize({width:1024,height:800});
  await tab.locator('.timeline-scroll').waitFor();
  await detail.waitFor();
  assert.equal(await recorded.getAttribute('aria-pressed'),'false');
  assert.equal(await dell.getAttribute('aria-pressed'),'true');
- await page.setViewportSize({width:1279,height:800});
+ await page.setViewportSize({width:1023,height:800});
  await list.waitFor();
  assert.equal(await list.getByRole('button',{name:'Review the lease',exact:true}).getAttribute('aria-expanded'),'true');
- await page.setViewportSize({width:1280,height:800});
+ await page.setViewportSize({width:1024,height:800});
  await tab.locator('.timeline-scroll').waitFor();
  await detail.getByRole('button',{name:'Close item',exact:true}).click();
  await tab.getByRole('heading',{name:'Milestones'}).waitFor();
@@ -749,6 +749,19 @@ test('Phone Plan lists items in date order and opens them inline',async t=>{
  await tab.getByRole('group',{name:'Zoom'}).waitFor();
  assert.equal(await tab.getByRole('list',{name:'Plan items'}).count(),0);
 
+});
+
+for (const [width,height] of [[390,844],[320,568],[740,390],[844,390],[700,900]]) test(`a touch screen at ${width}x${height} lists the Plan with 44px targets and no sideways page`,async t=>{
+ const {page,errors}=await open(t,{width,height,touch:true});
+ const tab=await showPlan(page);
+ await tab.getByRole('list',{name:'Plan items'}).waitFor();
+ const layout=await tab.evaluate(node=>({
+  sideways:document.documentElement.scrollWidth-innerWidth,
+  small:[...node.querySelectorAll('button')].filter(button=>button.checkVisibility()&&button.getBoundingClientRect().height<44).map(button=>button.textContent),
+  filterRows:new Set([...node.querySelectorAll('.timeline-filters > *, .timeline-filters fieldset > *')].map(item=>Math.round(item.getBoundingClientRect().top))).size,
+ }));
+ assert.deepEqual(layout,{sideways:0,small:[],filterRows:1});
+ assert.deepEqual(errors,[]);
 });
 
 test('Overview names the signing date as recorded after the signing to-do is finished', async t=>{
@@ -880,7 +893,7 @@ test('a pointer drag previews and saves an expected to-do date, and Typical leng
 });
 
 for (const [width, height] of [[1280, 640], [1440, 900]]) {
- test(`closing a Plan selection restores Milestones and bar focus at ${width}x${height}`, async t => {
+ test(`closing a Plan selection keeps Milestones and restores bar focus at ${width}x${height}`, async t => {
   const { page, errors } = await open(t, { width, height });
   const tab = await showPlan(page, { canSave: true });
   const milestones = tab.locator('.deal-plan-list');
@@ -890,7 +903,7 @@ for (const [width, height] of [[1280, 640], [1440, 900]]) {
   await bar.click();
   const detail = tab.getByRole('region', { name: 'Call about the lease' });
   await detail.waitFor();
-  assert.equal(await milestones.isVisible(), false, 'selecting a bar replaces Milestones');
+  assert.equal(await milestones.isVisible(), true, 'Milestones stay above the chart beside an open item');
   await detail.getByRole('button', { name: 'Close item', exact: true }).click();
   assert.equal(await detail.count(), 0);
   assert.equal(await milestones.isVisible(), true, 'closing restores Milestones');

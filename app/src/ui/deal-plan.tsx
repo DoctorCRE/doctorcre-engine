@@ -17,9 +17,17 @@ import {
   range,
   rowDay,
   type SourceStep,
+  workSpan,
 } from "./deal-plan-model.ts";
 import { FormDate } from "./form-date.tsx";
-import { Timeline, type TimelineGroup, type TimelineLink, type TimelineRow, useTimelineFolds } from "./timeline.tsx";
+import {
+  RowGlyph,
+  Timeline,
+  type TimelineGroup,
+  type TimelineLink,
+  type TimelineRow,
+  useTimelineFolds,
+} from "./timeline.tsx";
 import { dayOf, shortDate, yearOf } from "./timeline-scale.ts";
 
 type Change = { id: string; day: string };
@@ -73,7 +81,10 @@ export function signingCaption(plan: Plan | null | undefined, today: string) {
 const signingName = (recorded: boolean) => (recorded ? "Lease signed" : "Lease signing");
 const stepMap = (steps: SourceStep[]) => new Map(steps.map((step) => [`step:${step.id}`, step]));
 
-const listPlan = () => matchMedia("(width < 1280px)");
+// A computer shows the chart from 1024px; a narrower screen lists the plan's items.
+const listPlan = () => matchMedia("(width < 1024px)");
+// A critical date further than this past the deal's work, such as a lease end years out, stays off the chart's scale.
+const DATE_HORIZON_DAYS = 180;
 function subscribeListPlan(change: () => void) {
   const media = listPlan();
   media.addEventListener("change", change);
@@ -107,6 +118,7 @@ function PlanDateList({
       {items.map(({ row, start, day }) => (
         <li key={row.id} className="deal-plan-item">
           <button type="button" data-plan-item={row.id} aria-expanded={opened === row.id} onClick={() => open(row.id)}>
+            <RowGlyph row={row} owner={false} />
             {row.name}
           </button>
           <div className="deal-plan-item-meta">
@@ -840,6 +852,12 @@ function PlanScreen(props: Inputs) {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [selected, confirmation]);
+  const legend = (
+    <span className="deal-plan-legend">
+      <span>Recorded</span>
+      <span>Expected</span>
+    </span>
+  );
   const notice = props.mode === "plan" ? forecastGapNotice(props.plan) : "";
   const gap = notice && <p className="deal-plan-gap">{notice}</p>;
   if (list)
@@ -882,8 +900,10 @@ function PlanScreen(props: Inputs) {
         {board && savedViews}
       </aside>
       <div className="deal-plan-chart">
+        {gap}
         <Timeline
-          {...range(groups, today)}
+          {...range(groups, today, board ? undefined : DATE_HORIZON_DAYS)}
+          focus={board ? undefined : workSpan(groups)}
           key={foldKey}
           foldKey={foldKey}
           phaseFolds={phaseFolds}
@@ -895,7 +915,20 @@ function PlanScreen(props: Inputs) {
           reveal={reveal}
           onOpen={openItem}
           controls={controls}
-          cornerLabel={groups.length ? count : "No matching items"}
+          cornerLabel={
+            board ? (
+              groups.length ? (
+                count
+              ) : (
+                "No matching items"
+              )
+            ) : (
+              <>
+                <span>{groups.length ? count : "No matching items"}</span>
+                {legend}
+              </>
+            )
+          }
           changeDate={
             props.canSave
               ? {
@@ -922,17 +955,7 @@ function PlanScreen(props: Inputs) {
               : undefined
           }
         />
-        {gap}
-        <footer className="deal-plan-footer">
-          {board && status ? (
-            feedback
-          ) : (
-            <>
-              <span>Recorded</span>
-              <span>Expected</span>
-            </>
-          )}
-        </footer>
+        {board && <footer className="deal-plan-footer">{status ? feedback : legend}</footer>}
       </div>
       {detail}
       {auxiliary}

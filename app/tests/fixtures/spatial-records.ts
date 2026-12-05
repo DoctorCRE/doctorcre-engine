@@ -708,3 +708,358 @@ export const withManySteps = (playbook: Json & { steps: Json[] }): Json => {
     ],
   };
 };
+
+/**
+ * A closed lease deal whose Plan is full, shaped like the busiest real plan (owner, 2026-12-04): all eight phases, 53
+ * to-dos in every state, a long recorded step and a short open one, a phase span out of order, a recorded link that
+ * runs back in time, a cleared date, and lease dates years past the work.
+ */
+export const fullPlanId = uuid(9851);
+type Todo = [state: string, from?: number | null, to?: number | null, typical?: number];
+const nr: Todo = ["not_recorded"];
+const skip: Todo = ["skipped"];
+const planTodos: [phase: string, todos: Todo[]][] = [
+  ["pending", [nr, nr, nr, nr, nr, ["finished", -140, -140], nr]],
+  ["research", [nr, ["finished", -140, -140, 7], nr, skip, skip, nr]],
+  [
+    "site_selection",
+    [
+      ["finished", -139, -125, 7],
+      ["finished", -124, -124],
+      ["finished", -125, -125],
+      ["finished", -125, -125],
+      nr,
+      nr,
+      nr,
+      nr,
+      ["finished", -125, -118, 12],
+      ["finished", -98, -98],
+    ],
+  ],
+  [
+    "negotiation",
+    [
+      nr,
+      ["finished", -98, -98],
+      ["finished", -116, -98, 14],
+      ["finished", -98, -97, 21],
+      ["finished", -97, -92, 20],
+      skip,
+      skip,
+      ["finished", -90, -90],
+      nr,
+      ["finished", -92, -92],
+      skip,
+    ],
+  ],
+  [
+    "legal",
+    [
+      ["finished", -90, -78, 10],
+      ["finished", -78, -77, 21],
+      ["finished", -77, -75, 10],
+      ["finished", -75, -75],
+      ["finished", -75, -75, 14],
+      skip,
+      skip,
+    ],
+  ],
+  [
+    "closing",
+    [
+      ["finished", -75, -61, 10],
+      ["finished", -61, 2, 6],
+      ["not_recorded", null, null, 7],
+      nr,
+      nr,
+      nr,
+      skip,
+      ["finished", -61, -61],
+      ["expected", null, 29, 90],
+      ["finished", -71, -71],
+    ],
+  ],
+  [
+    "closed",
+    [
+      ["finished", null, -71, 3],
+      ["current", 2, 32, 30],
+    ],
+  ],
+];
+const planLabels = [
+  "Demo intake call",
+  "Demo requirement worksheet with the practice's long list of rooms and equipment",
+  "Demo survey",
+  "Demo shortlist review",
+  "Demo landlord outreach",
+  "Demo terms comparison",
+  "Demo counsel review",
+];
+const fullPlanRows: Json[] = planTodos.flatMap(([phase, todos]) =>
+  todos.map(([state, from, to, typical], index) => {
+    const base = {
+      kind: "todo",
+      id: `demo_${phase}_${index}`,
+      phase,
+      label: `${planLabels[index % planLabels.length]} ${index + 1}`,
+      typical_days: typical ?? null,
+      state,
+    };
+    if (state === "finished") return { ...base, from_on: from == null ? null : day(from), to_on: day(to ?? 0) };
+    if (state === "current") return { ...base, from_on: day(from ?? 0), day: 1, expected_to_on: day(to ?? 0) };
+    if (state === "expected") return { ...base, expected_from_on: null, expected_to_on: day(to ?? 0) };
+    if (state === "skipped") return { ...base, skip_reason: "Example: not needed for this lease" };
+    return base;
+  }),
+);
+const fullPlanChain = [
+  "demo_research_1",
+  "demo_site_selection_0",
+  "demo_site_selection_8",
+  "demo_negotiation_2",
+  "demo_negotiation_3",
+  "demo_negotiation_4",
+  "demo_legal_0",
+  "demo_legal_1",
+  "demo_legal_2",
+  "demo_legal_4",
+  "demo_closing_0",
+  // Recorded out of order: this to-do finished after the one it leads to, so the link runs back in time.
+  "demo_closing_1",
+  "demo_closed_0",
+  "demo_closed_1",
+];
+const fullPlanSteps = [
+  { id: uuid(9852), owner: "joe", state: "done", from: -75, to: -73, done: -16 },
+  { id: uuid(9853), owner: "joe", state: "open", from: 2, to: 6, done: null },
+];
+export const fullPlanRoom: Json = {
+  ...fullDealRoom,
+  id: fullPlanId,
+  deal_id: fullPlanId,
+  name: "Demo Bayside Family Practice Lease",
+  client_name: "Demo Bayside Family Practice",
+  phase: "closed",
+  invoiced_on: day(-71),
+  attention: null,
+  checklist: { ...fullChecklist, phases: [] },
+  next_actions: [
+    {
+      ...fullStep(
+        0,
+        "Walk the demo client through the landlord's redlines on the example suite, then answer",
+        day(-73),
+      ),
+      id: fullPlanSteps[0]?.id ?? null,
+      status: "done",
+      done_on: day(-16),
+      change_id: null,
+    },
+    {
+      ...fullStep(1, "Follow up with the demo landlord broker on the remaining example commission balance", day(6)),
+      id: fullPlanSteps[1]?.id ?? null,
+      owner: "joe",
+      change_id: 4,
+    },
+  ],
+  critical_dates: [],
+  plan: {
+    phases: [
+      ...(
+        [
+          ["pending", -160, -140],
+          ["research", -140, -139],
+          ["site_selection", -139, -116],
+          ["negotiation", -116, -90],
+          ["legal", -90, -75],
+          ["due_diligence", -61, -61],
+          ["closing", -75, -61],
+        ] satisfies [string, number, number][]
+      ).map(([phase, from, to]) => ({
+        phase,
+        from_on: day(from),
+        to_on: day(to),
+        expected_from_on: null,
+        expected_to_on: null,
+      })),
+      { phase: "closed", from_on: day(-61), to_on: null, expected_from_on: null, expected_to_on: day(32) },
+    ],
+    rows: [
+      ...fullPlanRows,
+      ...fullPlanSteps.map(({ id, owner, state, from, to, done }) => ({
+        kind: "step",
+        id: `step:${id}`,
+        phase: state === "done" ? "closing" : "closed",
+        owner,
+        state,
+        from_on: day(from),
+        to_on: day(to),
+        done_on: done === null ? null : day(done),
+        label: "",
+      })),
+      {
+        kind: "critical_date",
+        id: `critical-date:${uuid(9854)}`,
+        phase: "closing",
+        on: day(-61),
+        status: "cleared",
+        at_risk: false,
+        label: "Demo commencement",
+      },
+      {
+        kind: "critical_date",
+        id: `critical-date:${uuid(9855)}`,
+        phase: null,
+        on: day(31),
+        status: "open",
+        at_risk: false,
+        label: "Demo rent start",
+      },
+      {
+        kind: "critical_date",
+        id: `critical-date:${uuid(9856)}`,
+        phase: null,
+        on: "2033-07-04",
+        status: "open",
+        at_risk: false,
+        label: "Demo option notice",
+      },
+      {
+        kind: "critical_date",
+        id: `critical-date:${uuid(9857)}`,
+        phase: null,
+        on: "2033-12-31",
+        status: "open",
+        at_risk: false,
+        label: "Demo lease end",
+      },
+    ],
+    arrows: [
+      ...fullPlanChain.slice(1).map((to, index) => ({ from: fullPlanChain[index] ?? "", to, at_risk: false })),
+      { from: "demo_closing_0", to: `critical-date:${uuid(9854)}`, at_risk: false },
+    ],
+    expected_signing_on: day(-75),
+    stale: null,
+    own_dates: {},
+    base_version: 0,
+  },
+};
+
+/** The full deal in Legal with its forecast: a late step, an at-risk deadline, a proposed date and a forecast gap. */
+export const activePlanId = uuid(9861);
+const activeDeadline = `critical-date:${uuid(9862)}`;
+const activeTodo = (id: string, phase: string, label: string, fields: Json) => ({
+  kind: "todo",
+  id,
+  phase,
+  label,
+  typical_days: 7,
+  ...fields,
+});
+export const activePlanRoom: Json = {
+  ...fullDealRoom,
+  id: activePlanId,
+  deal_id: activePlanId,
+  next_actions: [
+    { ...fullStep(0, "Send the redlined demo lease back with the client's comments", day(-2)), id: uuid(9863) },
+    { ...fullStep(1, "Call the demo landlord about the allowance schedule", day(1)), id: uuid(9864) },
+  ],
+  plan: {
+    phases: [
+      { phase: "pending", from_on: day(-60), to_on: day(-52), expected_from_on: null, expected_to_on: null },
+      { phase: "research", from_on: day(-52), to_on: day(-40), expected_from_on: null, expected_to_on: null },
+      { phase: "site_selection", from_on: day(-40), to_on: day(-25), expected_from_on: null, expected_to_on: null },
+      { phase: "negotiation", from_on: day(-25), to_on: day(-12), expected_from_on: null, expected_to_on: null },
+      { phase: "legal", from_on: day(-12), to_on: null, expected_from_on: null, expected_to_on: day(14) },
+      { phase: "closing", from_on: null, to_on: null, expected_from_on: day(14), expected_to_on: day(30) },
+    ],
+    rows: [
+      activeTodo("demo_intake", "pending", "Demo intake call", {
+        state: "finished",
+        from_on: day(-60),
+        to_on: day(-55),
+      }),
+      activeTodo("demo_survey", "site_selection", "Demo survey", {
+        state: "finished",
+        from_on: day(-40),
+        to_on: day(-30),
+      }),
+      activeTodo("demo_terms", "negotiation", "Demo terms comparison", {
+        state: "finished",
+        from_on: day(-25),
+        to_on: day(-12),
+      }),
+      activeTodo("demo_draft", "legal", "Demo draft to counsel", {
+        state: "current",
+        from_on: day(-12),
+        day: 14,
+        expected_to_on: day(4),
+      }),
+      activeTodo("demo_review", "legal", "Demo counsel review of the long example exhibit list", {
+        state: "expected",
+        expected_from_on: day(4),
+        expected_to_on: day(11),
+      }),
+      activeTodo("demo_sign", "legal", "Demo lease signing", {
+        state: "expected",
+        expected_from_on: day(11),
+        expected_to_on: day(14),
+      }),
+      activeTodo("demo_access", "closing", "Demo access dates", { state: "undated", typical_days: null }),
+      {
+        kind: "step",
+        id: `step:${uuid(9863)}`,
+        phase: "legal",
+        owner: "joe",
+        state: "late",
+        from_on: day(-6),
+        to_on: day(-2),
+        done_on: null,
+        label: "",
+        change_id: 2,
+      },
+      {
+        kind: "step",
+        id: `step:${uuid(9864)}`,
+        phase: "legal",
+        owner: "dell",
+        state: "open",
+        from_on: day(-1),
+        to_on: null,
+        done_on: null,
+        label: "",
+        change_id: 2,
+      },
+      {
+        kind: "critical_date",
+        id: activeDeadline,
+        phase: "legal",
+        on: day(9),
+        status: "open",
+        at_risk: true,
+        label: "Demo LOI expiry",
+      },
+      {
+        kind: "critical_date",
+        id: `critical-date:${uuid(9865)}`,
+        phase: null,
+        on: "2027-03-01",
+        status: "proposed",
+        at_risk: false,
+        label: "Demo rent start",
+      },
+    ],
+    arrows: [
+      { from: "demo_terms", to: "demo_draft", at_risk: false },
+      { from: "demo_draft", to: "demo_review", at_risk: false },
+      { from: "demo_review", to: "demo_sign", at_risk: false },
+      { from: "demo_review", to: activeDeadline, at_risk: true },
+    ],
+    expected_signing_on: day(14),
+    stale: null,
+    forecast_gap: { reason: "missing_todo_length", todo_key: "demo_access", label: "Demo access dates" },
+    own_dates: { demo_sign: day(14) },
+    base_version: 3,
+  },
+};

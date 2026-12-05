@@ -1173,13 +1173,11 @@ for (const [width, height] of [
         ].filter((node) => visible(node) && /auto|scroll/.test(getComputedStyle(node).overflowY));
         for (const node of scrollers)
           if (node.clientHeight < 160) issues.push(`${node.className} scroller is ${node.clientHeight}px tall`);
-        const listLayout = matchMedia("(width < 1280px)").matches;
+        const listLayout = matchMedia("(width < 1024px)").matches;
         const required = "#appTopbar, .workspace-header, .timeline-filters, .timeline-tools";
         const beyondInline = (rect: DOMRect) => rect.left < -1 || rect.right > innerWidth + 1;
         const chartPane = (node: Element) =>
-          node.closest(
-            ".timeline-scroll, .deal-plan-list, .deal-plan-mobile .timeline-filters, #workspaceTabs, .workspace-facts",
-          );
+          node.closest(".timeline-scroll, .deal-plan-list, .timeline-filters, #workspaceTabs, .workspace-facts");
         const clipAncestor = (node: Element, rect: DOMRect) => {
           for (let ancestor: Element | null = node; ancestor; ancestor = ancestor.parentElement) {
             const style = getComputedStyle(ancestor);
@@ -1335,7 +1333,7 @@ for (const height of [599, 640])
     await signing.click();
     await page.getByRole("button", { name: "Example date 0", exact: true }).first().waitFor();
     assert.equal(await fits(), true, "the outer page does not scroll on Plan");
-    for (const selector of [".timeline-scroll", ".deal-plan-list"]) {
+    for (const selector of [".timeline-scroll"]) {
       const column = page.locator(`#workspace-plan ${selector}`);
       assert.ok(
         await column.evaluate((node) => node.scrollHeight > node.clientHeight),

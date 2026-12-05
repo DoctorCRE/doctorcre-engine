@@ -66,6 +66,8 @@ Activity and context support the decision without competing with the next work. 
 
 Plan answers when and whether the deal is on pace. Recorded work is solid and estimated dates are dashed. A confirmed working date can anchor the main forecast even when the step has no typical length. Alongside work and partner checks keep their own dates. The Plan names the main step that first blocks estimates. Expected dates stay on the Plan and out of Home and Calendar. A phase imported without a recorded entry day shows an unknown age. A confirmed critical date follows its own review. A partner changing a step keeps Undo tied to the exact version created by that move. [Deal plan](../new-database.md#deal-plan)
 
+On a computer from 1024px wide, Plan is one flush surface and the page never scrolls (owner, 2026-12-04). The chart fills the top and scrolls inside, the filters and zoom share one row under it, and Milestones run along the bottom, so the first step sits right under the tabs. An opened item or Typical lengths takes a pane at the right. The chart opens at the finest zoom that shows the deal's phases and work whole. A critical date more than six months past the work, such as a lease end, stays off the chart's scale and keeps its date beside its name. Every bar and date holds 3:1 against the chart in each theme. A narrower screen lists the items in date order.
+
 Plan filters sit below the chart and scroll horizontally on a phone.
 
 ### Activity

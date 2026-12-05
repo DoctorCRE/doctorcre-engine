@@ -2,6 +2,8 @@ import type { Browser } from "@e2e-dev/web";
 import { expect, type JsonValue } from "e2e";
 import { examplePlaybook } from "../../test/fixtures/deal-playbook.synthetic.ts";
 import {
+  activePlanId,
+  activePlanRoom,
   anniversaries,
   calendarList,
   calendarMeetings,
@@ -9,6 +11,8 @@ import {
   chatTurns,
   fullDealId,
   fullDealRoom,
+  fullPlanId,
+  fullPlanRoom,
   homeCriticalDates,
   homeDashboard,
   homeHeavyDashboard,
@@ -844,6 +848,384 @@ function expectBoardFits(fit: BoardFit, report: string) {
   expect(fit.ragged, report).toBeLessThanOrEqual(1);
   expect(fit.dockGap, report).toBeLessThanOrEqual(1);
   expect(fit.cover, report).toBeGreaterThanOrEqual(0.97);
+}
+
+// The owner's rule for a deal's Plan (2026-12-04): on a computer the page never scrolls, however full the plan.
+// Milestones, the chart and its toolbar form one flush surface; the chart opens on the deal's work and scrolls inside.
+const planPath = (id: string) => `/deals?deal=${id}&tab=plan&mode=live`;
+const planStates = [
+  ["populated", planPath(populatedDealId), stubDealRoom],
+  ["full", planPath(fullPlanId), stubFullPlan],
+  ["active", planPath(activePlanId), stubActivePlan],
+] as const;
+for (const [state, path, prepare] of planStates)
+  test(`B3 Deal Plan fills a computer screen without scrolling when ${state}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await prepare(app, browser);
+    for (const viewport of [
+      { width: 1024, height: 768 },
+      { width: 1280, height: 720 },
+      { width: 1280, height: 800 },
+      { width: 1440, height: 900 },
+      { width: 1920, height: 1080 },
+    ]) {
+      await browser.setViewport(viewport);
+      await app.open(path);
+      await expect(browser.locator("#workspace-plan .timeline-row").first()).toBeVisible();
+      await settled(browser);
+      // The chart opens on the deal's work, not on an empty stretch around today.
+      const opening = await planFit(browser);
+      await expandPlan(browser);
+      const fit = await planFit(browser);
+      const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify({ opening, fit })}`;
+      expectPlanFits(fit, report);
+      expect(opening.framed, report).toBeGreaterThanOrEqual(0.5);
+      expect(fit.gutter, report).toBeLessThanOrEqual(1);
+    }
+  });
+
+test("B3 Deal Plan keeps the real plan's shape crisp", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubFullPlan(app, browser);
+  await browser.setViewport({ width: 1440, height: 900 });
+  await app.open(planPath(fullPlanId));
+  await expect(browser.locator("#workspace-plan .timeline-row").first()).toBeVisible();
+  await expandPlan(browser);
+  const shape = await browser.evaluate(() => {
+    const scroller = document.querySelector("#workspace-plan .timeline-scroll");
+    const dayWidth = Number(document.querySelector("#workspace-plan .timeline")?.getAttribute("data-day-width"));
+    const row = (id: string) => document.querySelector(`#workspace-plan [data-row$="${id}"]`);
+    return {
+      // Lease dates years out stay off the scale, so the chart is not stretched across empty years.
+      days: scroller ? scroller.scrollWidth / dayWidth : Number.POSITIVE_INFINITY,
+      farRow: Boolean(row("000000009857")),
+      farMark: Boolean(row("000000009857")?.querySelector(".timeline-date-mark")),
+      // A recorded to-do that finished after the one it leads to draws no loop back in time.
+      backLink: document.querySelectorAll(
+        '#workspace-plan .timeline-link[data-from="demo_closing_1"][data-to="demo_closed_0"]',
+      ).length,
+      links: document.querySelectorAll("#workspace-plan .timeline-link").length,
+      rows: document.querySelectorAll("#workspace-plan .timeline-row[data-row]").length,
+    };
+  });
+  const report = JSON.stringify(shape);
+  expect(shape.days, report).toBeLessThanOrEqual(420);
+  expect(shape.farRow, report).toBe(true);
+  expect(shape.farMark, report).toBe(false);
+  expect(shape.backLink, report).toBe(0);
+  expect(shape.links, report).toBeGreaterThanOrEqual(10);
+  expect(shape.rows, report).toBe(59);
+});
+
+// An opened item, Typical lengths and a forecast gap stay inside the surface; the page still holds still.
+for (const viewport of [
+  { width: 1024, height: 768 },
+  { width: 1280, height: 720 },
+])
+  test(`B3 Deal Plan keeps its panels inside a ${viewport.width}x${viewport.height} screen`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await stubActivePlan(app, browser);
+    await stubJson(app, browser, /\/api\/engine\/typical-lengths/, {
+      items: Array.from({ length: 24 }, (_, index) => ({
+        phase: "legal",
+        todo: `demo_length_${index}`,
+        label: `Demo length ${index + 1}`,
+        days: 7,
+        base_version: 1,
+        measured_days: null,
+        measured_count: 0,
+      })),
+    });
+    await browser.setViewport(viewport);
+    await app.open(planPath(activePlanId));
+    await expect(browser.locator("#workspace-plan .deal-plan-gap")).toBeVisible();
+    await expandPlan(browser);
+    const panels: Record<string, PlanFit> = { gap: await planFit(browser) };
+    await browser.locator("#workspace-plan .timeline-row[data-row] .timeline-name").first().click();
+    await expect(browser.locator("#workspace-plan .deal-plan-details")).toBeVisible();
+    panels.item = await planFit(browser);
+    await browser.locator('#workspace-plan [aria-label="Close item"]').click();
+    await browser.locator("#workspace-plan .deal-plan-typical").click();
+    await expect(browser.locator("#workspace-plan .deal-plan-lengths .deal-plan-length").first()).toBeVisible();
+    panels.lengths = await planFit(browser);
+    await browser.locator('#workspace-plan [aria-label="Close typical lengths"]').click();
+    for (const [name, fit] of Object.entries(panels)) {
+      const report = `${name} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+      expectPlanFits(fit, report);
+      expect(fit.panelSpill, report).toBeLessThanOrEqual(1);
+    }
+    expect(panels.lengths?.panelScrolls, JSON.stringify(panels.lengths)).toBe(true);
+  });
+
+for (const [theme, assist] of [
+  ["dark", "off"],
+  ["light", "off"],
+  ["dark", "on"],
+  ["light", "on"],
+] as const)
+  test(`B3 Deal Plan holds WCAG AA contrast in ${theme} with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await stubFullPlan(app, browser);
+    await stubActivePlan(app, browser);
+    await browser.setViewport({ width: 1440, height: 900 });
+    for (const id of [fullPlanId, activePlanId]) {
+      await app.open(planPath(id));
+      await expect(browser.locator("#workspace-plan .timeline-row").first()).toBeVisible();
+      await expandPlan(browser);
+      await browser.evaluate(
+        ([theme, assist]) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.colorAssist = assist;
+          return null;
+        },
+        [theme, assist] as const,
+      );
+      await settled(browser);
+      const { text, marks } = await planContrast(browser);
+      expect(text, `${id} text under 4.5:1`).toEqual([]);
+      expect(marks, `${id} bars, dates, links, fields and fold cues under 3:1`).toEqual([]);
+    }
+  });
+
+test("B3 Deal Plan reads top to bottom on a phone and a small touch screen", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await stubFullPlan(app, browser);
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+    { width: 740, height: 390 },
+    { width: 844, height: 390 },
+    { width: 700, height: 900 },
+  ]) {
+    await browser.setViewport(viewport);
+    await app.open(planPath(fullPlanId));
+    await expect(browser.locator('#workspace-plan [aria-label="Plan items"]')).toBeVisible();
+    await settled(browser);
+    const phone = await browser.evaluate(() => {
+      const plan = document.getElementById("workspace-plan");
+      const filters = [...(plan?.querySelectorAll(".timeline-filters > *, .timeline-filters fieldset > *") ?? [])];
+      const items = [...(plan?.querySelectorAll(".deal-plan-item > button") ?? [])];
+      return {
+        sideways: document.documentElement.scrollWidth - innerWidth,
+        filterRows: new Set(filters.map((node) => Math.round(node.getBoundingClientRect().top))).size,
+        items: items.length,
+        // Items read in order, each name whole on its own lines.
+        ordered: items.every(
+          (node, index) =>
+            index === 0 || node.getBoundingClientRect().top > (items[index - 1]?.getBoundingClientRect().top ?? 0),
+        ),
+        clipped: items.filter((node) => node.scrollWidth > node.clientWidth + 1).map((node) => node.textContent),
+        chart: plan?.querySelectorAll(".timeline").length ?? -1,
+        // Filters are quiet chips, never the browser's framed buttons, and each item shows its state's mark.
+        framed: [...(plan?.querySelectorAll(".timeline-filters button") ?? [])].filter(
+          (node) => Number.parseFloat(getComputedStyle(node).borderTopWidth) > 0,
+        ).length,
+        unmarked: items.filter((node) => !node.querySelector(".timeline-glyph")).length,
+        small: matchMedia("(pointer: coarse)").matches
+          ? [...(plan?.querySelectorAll("button") ?? [])].filter((node) => node.getBoundingClientRect().height < 44)
+              .length
+          : 0,
+      };
+    });
+    const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
+    expect(phone.sideways, report).toBeLessThanOrEqual(0);
+    expect(phone.filterRows, report).toBe(1);
+    expect(phone.items, report).toBe(59);
+    expect(phone.ordered, report).toBe(true);
+    expect(phone.clipped, report).toEqual([]);
+    expect(phone.chart, report).toBe(0);
+    expect(phone.framed, report).toBe(0);
+    expect(phone.unmarked, report).toBe(0);
+    expect(phone.small, report).toBe(0);
+  }
+});
+
+async function stubFullPlan(app: App, browser: Browser) {
+  await stubRoom(app, browser, fullPlanId, fullPlanRoom, { tours: [], past_tours: [] });
+}
+async function stubActivePlan(app: App, browser: Browser) {
+  await stubRoom(app, browser, activePlanId, activePlanRoom, { tours: [], past_tours: [] });
+}
+/** Opens every phase of the Plan chart, one at a time so each fold saves on its own. */
+function expandPlan(browser: Browser) {
+  return browser.evaluate(async () => {
+    for (let pass = 0; pass < 12; pass++) {
+      const folded = document.querySelector<HTMLElement>(
+        '#workspace-plan .timeline-group .timeline-label[aria-expanded="false"]',
+      );
+      if (!folded) break;
+      folded.click();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return null;
+  });
+}
+
+type PlanFit = Awaited<ReturnType<typeof planFit>>;
+function planFit(browser: Browser) {
+  return browser.evaluate(() => {
+    const slot = document.getElementById("appMainSlot");
+    const surface = document.querySelector("#workspace-plan > .deal-plan")?.getBoundingClientRect();
+    const scroller = document.querySelector("#workspace-plan .timeline-scroll");
+    const corner = document.querySelector("#workspace-plan .timeline-corner")?.getBoundingClientRect();
+    const view = scroller?.getBoundingClientRect();
+    const box = slot?.getBoundingClientRect();
+    const style = slot && getComputedStyle(slot);
+    const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
+    const right = box && style ? box.left + slot.clientWidth - Number.parseFloat(style.paddingRight) : 0;
+    const track = { left: corner?.right ?? 0, right: view?.right ?? 0 };
+    const bars = [...document.querySelectorAll("#workspace-plan .timeline-group .timeline-phase-bar")].map((bar) =>
+      bar.getBoundingClientRect(),
+    );
+    const rows = [...document.querySelectorAll("#workspace-plan .timeline-row")];
+    const panel = document.querySelector("#workspace-plan > .deal-plan > .deal-plan-details");
+    const panelBox = panel?.getBoundingClientRect();
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      region: slot ? slot.scrollHeight - slot.clientHeight : 0,
+      surfaceBottom: surface ? surface.bottom - innerHeight : Number.POSITIVE_INFINITY,
+      gutter: surface ? Math.max(surface.left - left, right - surface.right) : Number.POSITIVE_INFINITY,
+      chartHeight: view?.height ?? 0,
+      // The share of phase bars that show in the chart's visible track.
+      framed: bars.length
+        ? bars.filter((bar) => bar.right > track.left && bar.left < track.right).length / bars.length
+        : 0,
+      // Every mark sits in its own row, level with its name in the list column.
+      misaligned: rows
+        .filter((row) => {
+          const own = row.getBoundingClientRect();
+          const label = row.querySelector(".timeline-label")?.getBoundingClientRect();
+          const mark = row
+            .querySelector(".timeline-bar, .timeline-date-mark, .timeline-phase-bar")
+            ?.getBoundingClientRect();
+          return (
+            (label && Math.abs(label.top - own.top) > 1) ||
+            (mark && (mark.top < own.top - 1 || mark.bottom > own.bottom + 1))
+          );
+        })
+        .map((row) => row.getAttribute("data-row") ?? row.getAttribute("data-group")),
+      // A bar's name never starts under the list column while its bar is in view.
+      covered: [
+        ...document.querySelectorAll('#workspace-plan .timeline-bar[data-label-pos="inside"] .timeline-bar-name'),
+      ]
+        .filter((name) => {
+          const own = name.getBoundingClientRect();
+          return own.right > track.left + 24 && own.left < track.right && own.left < track.left - 1;
+        })
+        .map((name) => name.textContent),
+      panelSpill:
+        panelBox && surface ? Math.max(0, panelBox.bottom - surface.bottom, panelBox.right - surface.right) : 0,
+      panelScrolls: panel ? panel.scrollHeight > panel.clientHeight : false,
+    };
+  });
+}
+function expectPlanFits(fit: PlanFit, report: string) {
+  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.sideways, report).toBeLessThanOrEqual(0);
+  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.surfaceBottom, report).toBeLessThanOrEqual(0);
+  expect(fit.chartHeight, report).toBeGreaterThanOrEqual(240);
+  expect(fit.misaligned, report).toEqual([]);
+  expect(fit.covered, report).toEqual([]);
+}
+
+/** Text against what is behind it, and every bar, date, link, field edge and fold cue against the chart. */
+function planContrast(browser: Browser) {
+  return browser.evaluate(() => {
+    const channels = (color: string) => {
+      const probe = document.createElement("canvas").getContext("2d");
+      if (!probe) return [0, 0, 0, 0];
+      probe.fillStyle = "#000";
+      probe.fillStyle = color;
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillRect(0, 0, 1, 1);
+      return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
+    };
+    const over = ([r, g, b, a]: number[], [br, bg, bb]: number[]) => [
+      (r ?? 0) * (a ?? 1) + (br ?? 0) * (1 - (a ?? 1)),
+      (g ?? 0) * (a ?? 1) + (bg ?? 0) * (1 - (a ?? 1)),
+      (b ?? 0) * (a ?? 1) + (bb ?? 0) * (1 - (a ?? 1)),
+      1,
+    ];
+    const backdrop = (node: Element | null): number[] => {
+      if (!node) return channels(getComputedStyle(document.body).backgroundColor);
+      const own = channels(getComputedStyle(node).backgroundColor);
+      return (own[3] ?? 0) >= 1 ? own : over(own, backdrop(node.parentElement));
+    };
+    const luminance = (rgb: number[]) => {
+      const [r, g, b] = rgb.slice(0, 3).map((value) => {
+        const c = value / 255;
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
+    };
+    const ratio = (front: number[], back: number[]) => {
+      const [high, low] = [luminance(over(front, back)), luminance(back)].sort((a, b) => b - a);
+      return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
+    };
+    const firstColor = (value: string) => value.match(/(?:rgba?|oklab|oklch|color)\([^)]*\)/)?.[0] ?? "transparent";
+    const root = document.getElementById("workspace-plan");
+    // A name beside its bar sits on the chart, not on the bar.
+    const behind = (node: Element) =>
+      node.closest('.timeline-bar[data-label-pos="beside"]') ? node.closest(".timeline-track") : node;
+    const text = [...(root?.querySelectorAll("*") ?? [])]
+      .filter(
+        (node) =>
+          node.checkVisibility({ visibilityProperty: true }) &&
+          !node.closest(".timeline-sr, [aria-hidden='true'], :disabled") &&
+          [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()),
+      )
+      .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(behind(node))) }))
+      .filter(({ value }) => value < 4.5)
+      .map(({ node, value }) => `${node.textContent?.trim().slice(0, 40)} ${value.toFixed(2)}`);
+    const chart = backdrop(root?.querySelector(".timeline-track") ?? null);
+    const mark = (name: string, color: string) => [name, ratio(channels(color), chart)] as const;
+    const all = (selector: string) => [...(root?.querySelectorAll(selector) ?? [])];
+    const marks = [
+      ...all(".timeline-bar:not(.timeline-probe)").map((bar) => {
+        const style = getComputedStyle(bar);
+        return mark(
+          `${bar.getAttribute("data-mark")} edge`,
+          style.outlineStyle === "none" ? firstColor(style.boxShadow) : style.outlineColor,
+        );
+      }),
+      ...all(".timeline-phase-bar").map((bar) =>
+        mark("expected phase", firstColor(getComputedStyle(bar).backgroundImage)),
+      ),
+      ...all(".timeline-phase-spent").map((bar) => mark("recorded phase", getComputedStyle(bar).backgroundColor)),
+      ...all('.timeline-diamond[data-state="confirmed"]').map((date) =>
+        mark("date", getComputedStyle(date).backgroundColor),
+      ),
+      ...all(".timeline-link").map((link) => mark("link", getComputedStyle(link).stroke)),
+      ...all("input").map((field) => mark("field edge", getComputedStyle(field).borderTopColor)),
+      ...all(".timeline-scroll").map((pane) => mark("fold cue", getComputedStyle(pane, "::after").borderTopColor)),
+      mark("focus ring", getComputedStyle(document.documentElement).getPropertyValue("--focus-ring")),
+    ]
+      .filter(([, value]) => value < 3)
+      .map(([name, value]) => `${name} ${value.toFixed(2)}`);
+    return { text: [...new Set(text)], marks: [...new Set(marks)] };
+  });
 }
 
 test("B4 a new Ask Doc chat shows one line under the top bar and the composer at the bottom", {

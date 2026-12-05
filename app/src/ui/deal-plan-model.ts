@@ -199,11 +199,18 @@ export function rowDay(row: TimelineRow) {
   return "due" in row ? row.due : null;
 }
 
-export function range(groups: TimelineGroup[], today: string) {
+const barsOf = (group: TimelineGroup) => group.bars ?? (group.bar ? [group.bar] : []);
+
+/**
+ * The chart's first and last day. With a horizon, a critical date more than that many days past the work
+ * stays off the scale: a lease end years out would otherwise stretch the chart across empty years.
+ */
+export function range(groups: TimelineGroup[], today: string, horizon?: number) {
   const from = [dateAfter(today, -21)];
   const to = [dateAfter(today, 100)];
+  const dates: string[] = [];
   for (const group of groups) {
-    for (const bar of group.bars ?? (group.bar ? [group.bar] : [])) {
+    for (const bar of barsOf(group)) {
       from.push(bar.start);
       to.push(bar.end);
     }
@@ -211,15 +218,30 @@ export function range(groups: TimelineGroup[], today: string) {
     for (const row of group.rows) {
       if ("start" in row) from.push(row.start);
       const day = rowDay(row);
-      if (day) {
-        from.push(day);
-        to.push(day);
-      }
+      if (!day) continue;
+      from.push(day);
+      if (horizon !== undefined && row.kind === "date") dates.push(day);
+      else to.push(day);
     }
   }
+  to.sort();
+  const limit = horizon === undefined ? null : dateAfter(to.at(-1) ?? today, horizon);
+  to.push(...dates.filter((day) => limit === null || day <= limit));
   from.sort();
   to.sort();
-  return { from: from[0] ?? today, to: dateAfter(to.at(-1) ?? today, 15) };
+  // A deal's own chart leaves room after its last mark for that mark's name.
+  return { from: from[0] ?? today, to: dateAfter(to.at(-1) ?? today, horizon === undefined ? 15 : 45) };
+}
+
+/** The days the deal's phases and work cover, without its critical dates, so the chart can open on them. */
+export function workSpan(groups: TimelineGroup[]) {
+  const days = groups.flatMap((group) => [
+    ...barsOf(group).flatMap((bar) => [bar.start, bar.end]),
+    ...group.rows.flatMap((row) => (row.kind === "date" ? [] : ["start" in row ? row.start : null, rowDay(row)])),
+  ]);
+  const known = days.filter((day): day is string => day !== null).sort();
+  const [from, to] = [known[0], known.at(-1)];
+  return from && to ? { from, to } : undefined;
 }
 
 export function previewPlanDates(plan: Plan, change: { id: string; day: string }): Plan {

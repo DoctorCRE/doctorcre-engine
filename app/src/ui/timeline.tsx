@@ -128,13 +128,15 @@ export interface TimelineProps {
 type TimelineViewProps = TimelineProps & {
   phaseFolds: ReturnType<typeof useTimelineFolds>;
   controls?: ReactNode;
-  cornerLabel?: string;
+  cornerLabel?: ReactNode;
   toolsHost?: HTMLElement | undefined;
   board?: boolean;
   reveal?:
     | { group: string; row?: string | undefined; day: string; focus?: boolean; fallbackIndex?: number }
     | undefined;
   onOpen?: (id: string) => void;
+  // The days of the deal's work: the chart opens at the finest zoom that shows them whole.
+  focus?: { from: string; to: string } | undefined;
   changeDate?:
     | {
         source: (id: string) => TimelineRow | undefined;
@@ -198,6 +200,21 @@ const CUTOUT_PAD_Y = 6;
 const TIP_LEFT_GAP = 4;
 const TIP_RIGHT_GAP = 8;
 const TIP_OFFSET = 6;
+
+// Days kept clear before the work, and after it for the last mark's name.
+const FIT_LEAD_DAYS = 7;
+const FIT_TAIL_DAYS = 28;
+// The finest zoom that shows the work whole, centred; work too long even for Month ends near the right edge.
+function fitView(focus: { from: string; to: string }, visible: number): { zoom: Zoom; middle: number } {
+  const first = dayOf(focus.from) - FIT_LEAD_DAYS;
+  const last = dayOf(focus.to) + 1 + FIT_TAIL_DAYS;
+  const zoom = (["week", "month"] as const).find((z) => (last - first) * DAY_WIDTH[z] <= visible) ?? "month";
+  const middle =
+    zoom === "month" && (last - first) * DAY_WIDTH.month > visible
+      ? last - visible / DAY_WIDTH.month / 2
+      : (first + last) / 2;
+  return { zoom, middle };
+}
 
 // Marks the chart while it is being scrolled, so the scrollbar can show only then.
 function useScrollCue(scroller: RefObject<HTMLElement | null>) {
@@ -303,8 +320,9 @@ const CheckIcon = ({ size, className }: { size: number; className?: string }) =>
   </svg>
 );
 
-function RowGlyph({ row }: { row: TimelineRow }) {
-  if (row.kind === "step") {
+// A row's mark for its kind and state; a list without owner columns marks a step by its state alone.
+export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: boolean }) {
+  if (row.kind === "step" && owner) {
     return (
       <span className="timeline-owner" role="img" aria-label={row.owner}>
         {row.owner[0]}
@@ -319,7 +337,7 @@ function RowGlyph({ row }: { row: TimelineRow }) {
     ) : (
       <i
         className="timeline-glyph-ring"
-        data-ring={row.state === "current" || row.state === "stale" ? "current" : "dashed"}
+        data-ring={row.kind === "step" || row.state === "current" || row.state === "stale" ? "current" : "dashed"}
       />
     );
   return (
@@ -502,10 +520,12 @@ function rowBox(
   now: number,
   px: number,
   measure: Measure,
+  end?: number,
 ): RowBox | null {
   const rowTop = rowIndex * rowHeight;
   const y = rowTop + rowHeight / 2;
   if (row.kind === "date") {
+    if (end !== undefined && dayOf(row.day) >= end) return null;
     const center = (dayOf(row.day) - start) * px + px / 2;
     const detail = dateDetail(row);
     const labelWidth = measure(row.name) + (detail ? DIAMOND_DETAIL_GAP + measure(detail) : 0);
@@ -565,6 +585,7 @@ export function layoutTimeline(
   now: number,
   px: number,
   measure: Measure,
+  end?: number,
 ) {
   const boxes = new Map<string, RowBox>();
   const cutouts: Cutout[] = [];
@@ -575,7 +596,7 @@ export function layoutTimeline(
     if (!open) return { group, open, rows: [] };
     const rows = group.rows.map((row): LaidOutRow => {
       const meta = rowMeta(row, now);
-      const box = rowBox(row, meta, rowIndex++, rowHeight, start, now, px, measure);
+      const box = rowBox(row, meta, rowIndex++, rowHeight, start, now, px, measure, end);
       if (box) {
         boxes.set(row.id, box);
         if (box.cutout) cutouts.push(box.cutout);
@@ -761,6 +782,10 @@ function noteForRow(
   };
 }
 
+// Two recorded marks are history, so a link from the later to the earlier one would only loop back on itself.
+const recorded = (box: RowBox) =>
+  box.kind === "bar" && (box.spec.mark === "todo-done" || box.spec.mark === "step-done");
+
 function Arrows({
   links,
   boxes,
@@ -784,7 +809,7 @@ function Arrows({
     .flatMap((link) => {
       const from = boxes.get(link.from);
       const to = boxes.get(link.to);
-      if (!from || !to) return [];
+      if (!from || !to || (recorded(from) && recorded(to) && to.right <= from.left)) return [];
       const atRisk = isDeadline(link) && Boolean(link.atRisk);
       const active = hoveredId !== null && (link.from === hoveredId || link.to === hoveredId);
       return [
@@ -937,6 +962,7 @@ export function Timeline({
   onOpen,
   changeDate,
   toolsHost,
+  focus,
 }: TimelineViewProps) {
   // middle is the day to centre after a zoom change; null puts today a third of the way in.
   const [view, setView] = useState<{ zoom: Zoom; middle: number | null }>({ zoom: "week", middle: null });
@@ -949,6 +975,9 @@ export function Timeline({
   const probe = useRef<HTMLSpanElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
   const focusedReveal = useRef<TimelineViewProps["reveal"]>(undefined);
+  // The chart frames the work once, when it opens; later reads keep the partner's zoom and place.
+  const [opening] = useState(focus);
+  const fitted = useRef(!opening);
   const [pillWidth, setPillWidth] = useState(0);
   const [rowHeight, setRowHeight] = useState(DEFAULT_ROW_HEIGHT);
   const [font, setFont] = useState("");
@@ -990,9 +1019,17 @@ export function Timeline({
 
   useLayoutEffect(() => {
     const visible = visibleTrack(scroller.current, corner.current);
+    if (!fitted.current && opening && visible > 0) {
+      fitted.current = true;
+      const fit = fitView(opening, visible);
+      if (fit.zoom !== view.zoom || fit.middle !== view.middle) {
+        setView(fit);
+        return;
+      }
+    }
     const [day, at] = view.middle === null ? [now + 0.5, 1 / 3] : [view.middle, 1 / 2];
     scroller.current?.scrollTo({ left: Math.max(0, (day - start) * DAY_WIDTH[view.zoom] - visible * at) });
-  }, [view, now, start]);
+  }, [view, now, start, opening]);
 
   useLayoutEffect(() => {
     if (!reveal || reveal === focusedReveal.current || !scroller.current) return;
@@ -1057,7 +1094,7 @@ export function Timeline({
     boxes,
     cutouts,
     bodyHeight,
-  } = layoutTimeline(groups, folds, rowHeight, start, now, px, measure);
+  } = layoutTimeline(groups, folds, rowHeight, start, now, px, measure, dayOf(to));
   const preview = changeDate?.preview;
   const previewBox = preview && boxes.get(preview.id);
   const original = preview && changeDate?.source(preview.id);
@@ -1262,11 +1299,18 @@ export function Timeline({
                           <div className="timeline-label">
                             <RowGlyph row={row} />
                             {onOpen ? (
-                              <button type="button" className="timeline-name" onClick={() => onOpen(row.id)}>
+                              <button
+                                type="button"
+                                className="timeline-name"
+                                title={row.name}
+                                onClick={() => onOpen(row.id)}
+                              >
                                 {row.name}
                               </button>
                             ) : (
-                              <span className="timeline-name">{row.name}</span>
+                              <span className="timeline-name" title={row.name}>
+                                {row.name}
+                              </span>
                             )}
                             {alert && (
                               <span className="timeline-alert" role="img" aria-label={alert}>
