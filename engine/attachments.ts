@@ -12,6 +12,7 @@ import {
 	acceptedAttachmentDeal,
 	objectDiscrepancy,
 } from "./attachment-filing.ts";
+import type { JsonObject } from "./database.d.ts";
 import { failureKind, sqlState } from "./failure.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
@@ -128,6 +129,7 @@ const filingFields = [
 
 type StoredFile = { sha256: string; name: string };
 type FileMetadata = { bytes: number; content_type: string };
+type UploadCheck = { metadata: FileMetadata } | { error: unknown };
 type DealVersion = {
 	deal_id: string;
 	kind: string;
@@ -137,19 +139,16 @@ type DealVersion = {
 
 async function insertStoredFile(
 	tx: Transaction<DB>,
-	bucket: Bucket,
 	fields: StoredFile & (DealVersion | { deal_id?: never }),
-	verified?: FileMetadata,
+	verified: FileMetadata,
 ) {
-	const key = `sha256/${fields.sha256}`;
-	const file = verified ?? (await uploadedMetadata(bucket, key));
 	const document = await tx
 		.insertInto("document")
 		.values({
 			...fields,
 			r2_bucket: "deal_documents",
-			r2_key: key,
-			...file,
+			r2_key: `sha256/${fields.sha256}`,
+			...verified,
 			changed_at: sql<string>`now()`,
 		})
 		.onConflict((conflict) =>
@@ -162,14 +161,63 @@ async function insertStoredFile(
 	return document;
 }
 
-async function uploadedMetadata(
+export async function uploadedMetadata(
 	bucket: Bucket,
-	key: string,
-): Promise<FileMetadata> {
-	const file = await bucket.head(key);
-	if (!file?.httpMetadata?.contentType)
-		throw new SaveRefusal(new Refusal(409, "file_not_uploaded"));
-	return { content_type: file.httpMetadata.contentType, bytes: file.size };
+	sha256: string,
+): Promise<UploadCheck> {
+	try {
+		const file = await bucket.head(`sha256/${sha256}`);
+		if (!file?.httpMetadata?.contentType)
+			throw new SaveRefusal(new Refusal(409, "file_not_uploaded"));
+		return {
+			metadata: {
+				content_type: file.httpMetadata.contentType,
+				bytes: file.size,
+			},
+		};
+	} catch (error) {
+		return { error };
+	}
+}
+
+function requireUploadCheck(upload: UploadCheck | null): UploadCheck {
+	if (!upload) throw new SaveRefusal(new Refusal(503, "database_unavailable"));
+	return upload;
+}
+
+function requireUploadedFile(upload: UploadCheck): FileMetadata {
+	if ("error" in upload) throw upload.error;
+	return upload.metadata;
+}
+
+async function answerAttachmentSave<Request extends JsonObject & StoredFile>(
+	c: Context<AttachmentEnv>,
+	verb: string,
+	parse: (body: JsonObject) => Refusal | Request,
+	change: (
+		tx: Transaction<DB>,
+		request: Request,
+		upload: UploadCheck | null,
+	) => Promise<JsonObject>,
+	status: Parameters<typeof answerNextSave<Request>>[4],
+) {
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const request = isArguments(body)
+		? parse(body)
+		: new Refusal(400, "invalid_json");
+	const bucket = c.env.DEAL_DOCUMENTS;
+	// A receipt or existing filing can still resolve a request when storage is missing.
+	const upload =
+		bucket && c.env.DATABASE_WRITER && !(request instanceof Refusal)
+			? await uploadedMetadata(bucket, request.sha256)
+			: null;
+	return answerNextSave(
+		c,
+		verb,
+		() => request,
+		(tx, args) => change(tx, args, upload),
+		status,
+	);
 }
 
 async function replacementVersion(
@@ -399,15 +447,14 @@ attachmentFiles.get("/documents/:id", async (c) => {
 
 async function tieAttachment(
 	tx: Transaction<DB>,
-	bucket: Bucket,
 	fields: StoredFile & DealVersion,
 	activityId: string | undefined,
-	verified?: FileMetadata,
+	upload: UploadCheck,
 ) {
 	const filed = await lockedDealFiles(tx, fields.deal_id, fields.sha256);
 	const prior = await filed.select("id as document_id").executeTakeFirst();
 	const { document_id } =
-		prior ?? (await insertStoredFile(tx, bucket, fields, verified));
+		prior ?? (await insertStoredFile(tx, fields, requireUploadedFile(upload)));
 	if (activityId)
 		await sql`insert into email_document (email_activity_id, document_id)
 			values (${activityId}, ${document_id}) on conflict do nothing`.execute(
@@ -417,7 +464,7 @@ async function tieAttachment(
 }
 
 function tieNamedDeal(c: Context<AttachmentEnv>) {
-	return answerNextSave(
+	return answerAttachmentSave(
 		c,
 		"attachment",
 		(body) =>
@@ -428,8 +475,8 @@ function tieNamedDeal(c: Context<AttachmentEnv>) {
 				"deal_id",
 				"kind",
 			]),
-		async (tx, { sha256, name, deal_id, kind, message_id }) => {
-			const bucket = requireDealDocumentBucket(c);
+		async (tx, { sha256, name, deal_id, kind, message_id }, upload) => {
+			const checked = requireUploadCheck(upload);
 			const email = message_id
 				? await tx
 						.selectFrom("email")
@@ -441,9 +488,9 @@ function tieNamedDeal(c: Context<AttachmentEnv>) {
 				throw new SaveRefusal(new Refusal(409, "email_not_stored"));
 			return tieAttachment(
 				tx,
-				bucket,
 				{ sha256, name, deal_id, kind },
 				email?.activity_id,
+				checked,
 			);
 		},
 		201,
@@ -555,10 +602,9 @@ export const attachments = new Hono<AttachmentEnv>().post(
 						deal_id,
 						...(await tieAttachment(
 							tx,
-							bucket,
 							{ name, sha256, deal_id, kind },
 							activity_id,
-							metadata,
+							{ metadata },
 						)),
 					}),
 				);
@@ -649,7 +695,7 @@ async function verifyDocumentKind(tx: Transaction<DB>, kind: string) {
 
 export async function fileDealVersion(
 	tx: Transaction<DB>,
-	getBucket: () => Bucket,
+	upload: UploadCheck | null,
 	deal_id: string,
 	request: Filing,
 ) {
@@ -661,24 +707,28 @@ export async function fileDealVersion(
 		matchFiling(prior, request);
 		return { document: prior, created: false };
 	}
-	const bucket = getBucket();
+	const checked = requireUploadCheck(upload);
 	const version = supersedes_id
 		? await replacementVersion(tx, deal_id, kind, supersedes_id)
 		: 1;
-	const document = await insertStoredFile(tx, bucket, {
-		name,
-		kind,
-		sha256,
-		deal_id,
-		supersedes_id: supersedes_id ?? null,
-		version,
-	});
+	const document = await insertStoredFile(
+		tx,
+		{
+			name,
+			kind,
+			sha256,
+			deal_id,
+			supersedes_id: supersedes_id ?? null,
+			version,
+		},
+		requireUploadedFile(checked),
+	);
 	return { document, created: true };
 }
 
 async function fileLeadVersion(
 	tx: Transaction<DB>,
-	c: Context<AttachmentEnv>,
+	upload: UploadCheck | null,
 	lead_id: string,
 	request: Filing,
 ) {
@@ -724,8 +774,8 @@ async function fileLeadVersion(
 	}
 	const { deal_id: _deal, ...stored } = await insertStoredFile(
 		tx,
-		requireDealDocumentBucket(c),
 		{ name, sha256 },
+		requireUploadedFile(requireUploadCheck(upload)),
 	);
 	const linked = await tx
 		.insertInto("lead_document")
@@ -750,7 +800,7 @@ async function fileDocument(
 	if (!isUuid(record.id)) return refuse(c, new Refusal(404, "not_found"));
 	const required = ["idempotency_key", "sha256", "name", "kind"] as const;
 	let status: 200 | 201 = 200;
-	return answerNextSave(
+	return answerAttachmentSave(
 		c,
 		record.kind === "deal" ? "file_deal_document" : "file_lead_document",
 		(body) => {
@@ -768,18 +818,13 @@ async function fileDocument(
 							: { lead_id: record.id }),
 					};
 		},
-		async (tx, request) => {
+		async (tx, request, upload) => {
 			if (request.conversation_id)
 				await verifySkillChat(tx, record, request.conversation_id);
 			const { document, created } =
 				record.kind === "deal"
-					? await fileDealVersion(
-							tx,
-							() => requireDealDocumentBucket(c),
-							record.id,
-							request,
-						)
-					: await fileLeadVersion(tx, c, record.id, request);
+					? await fileDealVersion(tx, upload, record.id, request)
+					: await fileLeadVersion(tx, upload, record.id, request);
 			if (created) status = 201;
 			const { changed_by_user_id, changed_by_job, ...receipt } = document;
 			const partner = changed_by_user_id
