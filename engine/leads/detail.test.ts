@@ -9,6 +9,7 @@ import { docLinkPromptBoundary } from "../doc-prompt.ts";
 import type { Reader } from "../reader.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 import { withRollback } from "../test-rollback.ts";
 import worker from "../worker.ts";
 import { type HistoryCursors, readLeadDetail } from "./detail.ts";
@@ -502,4 +503,63 @@ test("lead detail exposes the saved Doc result to its owner on the exact lead", 
 	} finally {
 		await cleanup();
 	}
+});
+
+test("lead detail opens the lead and checks its Doc storage in one statement", async (t) => {
+	const { db, setup, cleanup, request, readerUrl } = doorTest();
+	await setup();
+	t.after(cleanup);
+	const [joe, dell, lead, quiet] = [
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+		randomUUID(),
+	];
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
+			('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead'),
+			('${quiet}', 'company', 'Example Quiet Lead');
+		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into how_found (slug, label) values ('sample', 'Example');
+		update party set how_found = 'sample' where id in ('${lead}', '${quiet}');
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new'), ('${quiet}', 'lead', 'new');
+		insert into activity (id, kind, happened_at, summary, from_party_id)
+			values ('${randomUUID()}', 'note', '2026-01-01', 'Example note', '${joe}');
+		insert into activity_about (activity_id, party_id)
+			select id, '${lead}' from activity where summary = 'Example note';
+		commit;`);
+	const opened = async (user: string, id: string) => {
+		const { result, calls } = await countDriverCalls(t, readerUrl, () =>
+			request(
+				{ user },
+				`leads/${id}`,
+				{ method: "GET" },
+				{ LEADS_READ_SCHEMA: "next" },
+			),
+		);
+		const page: unknown = await result.json();
+		assert.ok(isArguments(page));
+		return [
+			result.status,
+			calls,
+			isArguments(page.detail)
+				? [page.detail.notes, page.detail.doc_results]
+				: page.error,
+		];
+	};
+	const reads = [
+		await opened("joe", lead),
+		await opened("dell", lead),
+		await opened("joe", quiet),
+		await opened("joe", randomUUID()),
+	];
+	assert.deepEqual(reads, [
+		[200, 12, ["Example note", []]],
+		[200, 12, ["Example note", []]],
+		[200, 12, [null, []]],
+		[404, 9, "not_found"],
+	]);
 });

@@ -318,13 +318,19 @@ type RecordRead<Db, Version> = (
 	contract: Version | null,
 	stamp: Stamp,
 ) => Promise<object>;
+type NextRecordRead<Version> = (
+	...read: [
+		...Parameters<RecordRead<NextReader, Version>>,
+		viewerId: string | undefined,
+	]
+) => Promise<object>;
 
 async function record<Version extends string>(
 	c: Context<DirectoryEnv>,
 	id: string,
 	contracts: readonly Version[],
 	read: RecordRead<Reader, Version>,
-	readNext: RecordRead<NextReader, Version>,
+	readNext: NextRecordRead<Version>,
 ) {
 	const next = c.env.DIRECTORY_READ_SCHEMA === "next" ? readNext : undefined;
 	if (!UUID.test(id) && !(next && (id.startsWith("C-") || id.startsWith("V-"))))
@@ -333,7 +339,10 @@ async function record<Version extends string>(
 		checkFields(params, RECORD_FIELDS, viewer);
 		const contract = oneOf(params, "contract", contracts, null);
 		if (next)
-			return { next: (db, stamp) => next(db, viewer, id, contract, stamp) };
+			return {
+				next: (db, stamp, viewerId) =>
+					next(db, viewer, id, contract, stamp, viewerId),
+			};
 		return (db, stamp) => read(db, viewer, id, contract, stamp);
 	});
 }
@@ -351,7 +360,8 @@ directory.get("/vendors", (c) =>
 		const query = vendorQuery(params, viewer, next ? "relationship" : "name");
 		if (next)
 			return {
-				next: (db, stamp) => readNextVendorList(db, viewer, query, stamp),
+				next: (db, stamp, viewerId) =>
+					readNextVendorList(db, viewer, query, stamp, viewerId),
 			};
 		if (query.quiet)
 			throw invalid({ parameter: "quiet", reason: "unsupported" });
