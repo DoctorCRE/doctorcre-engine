@@ -178,51 +178,55 @@ export function TeamSnapshot({
   ];
   return (
     <section className="marketing-snapshot" aria-label="Team snapshot">
-      <h2>Team snapshot</h2>
-      <table className="marketing-table">
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column} scope="col">
-                {column}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row) => {
-            const badge = row.linkedin_sync === null ? null : (syncBadges[row.linkedin_sync] ?? syncBadges.no_run);
-            const cells = [
-              String(row.awaiting_approval),
-              String(row.scheduled),
-              String(row.published),
-              row.next_auto_publish_at ? when(row.next_auto_publish_at) : "Nothing scheduled",
-              `${row.accounts_with_posts} of ${row.accounts_total}`,
-            ];
-            return (
-              <tr key={row.owner_id}>
-                <th scope="row" data-label={columns[0]}>
-                  {row.name}
-                  {row.is_self && <span className="marketing-muted"> (you)</span>}
+      <div className="marketing-snapshot-head">
+        <h2>Team snapshot</h2>
+        <p className="marketing-muted">
+          {syncLine("Meta sync", syncFor({ syncs, source: "meta_insights", ownerId: null }), today)}
+        </p>
+        {office && <p className="marketing-muted">{syncLine("Office Mac sync (no partner)", office, today)}</p>}
+      </div>
+      <div className="marketing-pane">
+        <table className="marketing-table">
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column} scope="col">
+                  {column}
                 </th>
-                {cells.map((cell, index) => (
-                  <td key={columns[index + 1]} data-label={columns[index + 1]}>
-                    {cell}
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => {
+              const badge = row.linkedin_sync === null ? null : (syncBadges[row.linkedin_sync] ?? syncBadges.no_run);
+              const cells = [
+                String(row.awaiting_approval),
+                String(row.scheduled),
+                String(row.published),
+                row.next_auto_publish_at ? when(row.next_auto_publish_at) : "Nothing scheduled",
+                `${row.accounts_with_posts} of ${row.accounts_total}`,
+              ];
+              return (
+                <tr key={row.owner_id}>
+                  <th scope="row" data-label={columns[0]}>
+                    {row.name}
+                    {row.is_self && <span className="marketing-muted"> (you)</span>}
+                  </th>
+                  {cells.map((cell, index) => (
+                    <td key={columns[index + 1]} data-label={columns[index + 1]}>
+                      {cell}
+                    </td>
+                  ))}
+                  <td data-label={columns[6]}>
+                    {badge ? <BadgeView badge={badge} /> : <span className="marketing-muted">Shared account</span>}
                   </td>
-                ))}
-                <td data-label={columns[6]}>
-                  {badge ? <BadgeView badge={badge} /> : <span className="marketing-muted">Shared account</span>}
-                </td>
-                <td data-label={columns[7]}>{day7Line(row)}</td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <p className="marketing-muted">
-        {syncLine("Meta sync", syncFor({ syncs, source: "meta_insights", ownerId: null }), today)}
-      </p>
-      {office && <p className="marketing-muted">{syncLine("Office Mac sync (no partner)", office, today)}</p>}
+                  <td data-label={columns[7]}>{day7Line(row)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

@@ -266,71 +266,73 @@ function BrainPanel({ brain, brief, mine, api }: { brain: MarketingBrain; brief:
   const shared = brain.knowledge.filter((item) => item.topic !== "marketing_voice" && !item.is_private);
   const voice = brain.knowledge.filter((item) => item.topic === "marketing_voice");
   return (
-    <div className="marketing-brain marketing-scorecard">
+    <div className="marketing-brain">
       {mine && (
-        <div className="marketing-brain-wide marketing-editor">
-          <div className="marketing-actions">
-            <button
-              className="btn"
-              type="button"
-              disabled={busy}
-              aria-expanded={editor?.mode === "add"}
-              onClick={() =>
-                editor?.mode === "add"
-                  ? setEditor(null)
-                  : openEditor({
-                      mode: "add",
-                      topic: "marketing_claims",
-                      title: "",
-                      notes: "",
-                    })
-              }
-            >
-              Add rule
-            </button>
-          </div>
+        <div className="marketing-toolbar marketing-brain-tools">
+          <button
+            className="btn"
+            type="button"
+            disabled={busy}
+            aria-expanded={editor?.mode === "add"}
+            onClick={() =>
+              editor?.mode === "add"
+                ? setEditor(null)
+                : openEditor({
+                    mode: "add",
+                    topic: "marketing_claims",
+                    title: "",
+                    notes: "",
+                  })
+            }
+          >
+            Add rule
+          </button>
           {feedback && (
             <p className="marketing-feedback" role="status">
               {feedback}
             </p>
           )}
-          {editor?.mode === "add" && form}
-          {editing && ![...pending, ...shared, ...voice].some(isEditing) && form}
         </div>
       )}
-      <section className="marketing-brain-wide" aria-label="Needs your review">
-        <div className="marketing-detail-head">
-          <h2>Needs your review</h2>
-          {mine && pending.length > 1 && (
-            <button
-              className="btn"
-              type="button"
-              disabled={busy || editor !== null}
-              onClick={() => void decide(pending, "approve")}
-            >
-              Approve all ({pending.length})
-            </button>
-          )}
-        </div>
-        {list(pending, "Nothing waiting for review.")}
-      </section>
-      {sectionTopics.map((topic) => (
-        <section key={topic} aria-label={sections[topic]}>
-          <h2>{sections[topic]}</h2>
-          {topic === "marketing_voice" ? (
-            mine ? (
-              list(voice, "No voice guide approved yet.")
-            ) : (
-              <p className="marketing-muted">Each partner's voice guide is private.</p>
-            )
-          ) : (
-            list(
-              shared.filter((item) => item.topic === topic),
-              "Nothing approved yet.",
-            )
-          )}
+      <div className="marketing-brain-review marketing-pane">
+        {editor?.mode === "add" && form}
+        {editing && ![...pending, ...shared, ...voice].some(isEditing) && form}
+        <section aria-label="Needs your review">
+          <div className="marketing-detail-head">
+            <h2>Needs your review</h2>
+            {mine && pending.length > 1 && (
+              <button
+                className="btn"
+                type="button"
+                disabled={busy || editor !== null}
+                onClick={() => void decide(pending, "approve")}
+              >
+                Approve all ({pending.length})
+              </button>
+            )}
+          </div>
+          {list(pending, "Nothing waiting for review.")}
         </section>
-      ))}
+      </div>
+      <div className="marketing-brain-rules marketing-pane">
+        {sectionTopics.map((topic) => (
+          <section key={topic} aria-label={sections[topic]}>
+            <h2>{sections[topic]}</h2>
+            {topic === "marketing_voice" ? (
+              mine ? (
+                list(voice, "No voice guide approved yet.")
+              ) : (
+                <p className="marketing-muted">Each partner's voice guide is private.</p>
+              )
+            ) : (
+              list(
+                shared.filter((item) => item.topic === topic),
+                "Nothing approved yet.",
+              )
+            )}
+          </section>
+        ))}
+      </div>
     </div>
   );
 }
@@ -346,10 +348,15 @@ export function Brain({
   mine: boolean;
   api: Api;
 }) {
-  if (brain.state === "loading" || brief.state === "loading") return <p role="status">Reading the brain…</p>;
+  if (brain.state === "loading" || brief.state === "loading")
+    return (
+      <p className="marketing-state" role="status">
+        Reading the brain…
+      </p>
+    );
   if (brain.state === "failed" || brief.state === "failed")
     return (
-      <p role="status">
+      <p className="marketing-state" role="status">
         The brain is unavailable.{" "}
         <button className="btn" type="button" onClick={() => void Promise.all([api.reloadBrain(), api.reloadWeek()])}>
           Try again

@@ -77,6 +77,7 @@
     "tests/regressions/invoices-spatial.e2e.ts",
     "tests/regressions/knowledge-spatial.e2e.ts",
     "tests/regressions/lease-anniversaries-spatial.e2e.ts",
+    "tests/regressions/marketing-spatial.e2e.ts",
     "tests/regressions/network-isolation.e2e.ts",
     "tests/regressions/qa-001-account-menu.e2e.ts",
     "tests/regressions/qa-002-light-titles.e2e.ts",
