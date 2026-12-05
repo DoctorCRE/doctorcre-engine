@@ -72,6 +72,7 @@
     "tests/journeys/w16-charts-map-vision.e2e.ts",
     "tests/regressions/calendar-spatial.e2e.ts",
     "tests/regressions/charts-spatial.e2e.ts",
+    "tests/regressions/clients-spatial.e2e.ts",
     "tests/regressions/deal-documents-spatial.e2e.ts",
     "tests/regressions/deal-tours-spatial.e2e.ts",
     "tests/regressions/invoices-spatial.e2e.ts",

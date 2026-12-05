@@ -115,8 +115,9 @@ for (const [width, height] of [
     };
     await page.mouse.move(width / 2, height - 100);
     await page.mouse.wheel(0, 300);
+    // A computer's rows are compact, so the first page overhangs its frame by about two rows before the next loads.
     await page.waitForFunction(
-      (top) => (document.querySelector(".record-row")?.getBoundingClientRect().top ?? top) < top - 100,
+      (top) => (document.querySelector(".record-row")?.getBoundingClientRect().top ?? top) < top - 50,
       before.row?.y ?? 0,
     );
     assert.equal(await page.evaluate(() => scrollY), 0, "the list scrolls, not the page");
@@ -168,6 +169,7 @@ test("Clients rows take one line each under one header row that names the column
   assert.ok(gap <= 1, `the header row stays under the toolbar, ${gap}px away`);
 });
 
+// The surface is one frame (#2206): the search starts where a row's text does, and nothing inside draws its own box.
 test("the Clients toolbar and list share one left edge and draw no box", async (t) => {
   const { page } = await openClients(t, 1280, 800);
   const edges = await page.evaluate(() => {
@@ -178,11 +180,19 @@ test("the Clients toolbar and list share one left edge and draw no box", async (
       search: left("#searchInput"),
       head: left(".list-head"),
       row: left(".record-row"),
+      text: left(".record-row") + Math.round(Number.parseFloat(getComputedStyle(box(".record-row")).paddingLeft)),
       dock: border(".search-dock"),
       list: border("#recordList"),
     };
   });
-  assert.deepEqual(edges, { search: edges.row, head: edges.row, row: edges.row, dock: "0px", list: "0px" });
+  assert.deepEqual(edges, {
+    search: edges.text,
+    head: edges.row,
+    row: edges.row,
+    text: edges.text,
+    dock: "0px",
+    list: "0px",
+  });
 });
 
 test("a Clients search with no match says so in one line with one action", async (t) => {
