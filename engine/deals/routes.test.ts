@@ -16,6 +16,7 @@ import type { DB } from "../database.d.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import { readSnapshot } from "../reader.ts";
 import { doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 import worker from "../test-worker.ts";
 import { readBoard } from "./board.ts";
 import { readCaptureQueue } from "./capture-queue.ts";
@@ -791,7 +792,7 @@ test("a signed-in partner can choose the exact roster owner for a suggested step
 });
 
 test("Deal holder badges include only proposals whose source the viewer can access", async (t) => {
-	const { db, get } = await dealsBoardFixture(t);
+	const { db, get, readerUrl, request } = await dealsBoardFixture(t);
 	const [shared, privateMail, publicProposal, privateProposal] = [
 		61, 62, 63, 64,
 	].map(boardId);
@@ -813,8 +814,14 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 			'mail_capture', 'Private example evidence', 'Review the private plan');
 		commit;`);
 	const [firstPartner, secondPartner] = PARTNERS;
-	const detail = (user: (typeof PARTNERS)[number]) =>
-		get(`deals/${joeDeal}`, user);
+	const overviewCalls: number[] = [];
+	const counted = async <T>(read: () => Promise<T>) => {
+		const { result, calls } = await countDriverCalls(t, readerUrl, read);
+		overviewCalls.push(calls);
+		return result;
+	};
+	const detail = (user: (typeof PARTNERS)[number], deal = joeDeal) =>
+		counted(() => get(`deals/${deal}`, user));
 	const sharedBadge = {
 		proposal_id: publicProposal,
 		user_id: joeId,
@@ -832,6 +839,21 @@ test("Deal holder badges include only proposals whose source the viewer can acce
 		JSON.stringify(observer).includes("Private example evidence"),
 		false,
 	);
+	const quiet = await detail(firstPartner, dellDeal);
+	assert.deepEqual(
+		[quiet.proposal_ball_holders, quiet.email_follow_ups],
+		[[], []],
+	);
+	const missing = await counted(() =>
+		request(
+			{ user: firstPartner },
+			`deals/${boardId(65)}`,
+			{ method: "GET" },
+			{ DEALS_READ_SCHEMA: "next" },
+		),
+	);
+	assert.equal(missing.status, 404);
+	assert.deepEqual(overviewCalls, [8, 8, 7, 7]);
 });
 
 test("both partners get the published Local Deals count with the team board rows", async (t) => {

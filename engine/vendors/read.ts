@@ -575,15 +575,6 @@ const nextCategories = sql<{ slug: string; label: string }[]>`(
 	select coalesce(jsonb_agg(jsonb_build_object('slug', r.slug, 'label', r.label) order by r.label, r.slug), '[]')
 	from party_role cr join role r on r.slug = cr.role where cr.party_id = p.id and r.category_of = 'vendor')`;
 
-async function nextViewerId(db: Transaction<NextDB>, viewer: string) {
-	const user = await db
-		.selectFrom("app_user")
-		.select("id")
-		.where("slug", "=", viewer)
-		.executeTakeFirst();
-	return user?.id ?? null;
-}
-
 const liveNextVendors = (db: Transaction<NextDB>) =>
 	db
 		.selectFrom("party_role as pr")
@@ -695,8 +686,9 @@ export async function readNextVendorList(
 	viewer: string,
 	query: VendorQuery,
 	stamp: Stamp,
+	viewerId: string | undefined,
 ) {
-	const ownerId = await nextViewerId(db, viewer);
+	const ownerId = viewerId ?? null;
 	if (query.scope === "mine" && ownerId === null)
 		throw new BusinessRefusal({ error: "VIEWER_OWNER_UNKNOWN" });
 	const { category, disposition, owner, q, quiet, scope, stage, territory } =
@@ -829,12 +821,13 @@ export async function readNextVendor(
 	id: string,
 	version: VendorDetailContract | null,
 	stamp: Stamp,
+	viewerId: string | undefined,
 ) {
 	const contract = version === V3 ? V2 : version;
 	const requestedUuid = UUID.test(id) ? id : null;
 	const source = requestedUuid ? "old_system" : "old_system_ref";
 	const value = requestedUuid?.toLowerCase() ?? id;
-	const ownerId = await nextViewerId(db, viewer);
+	const ownerId = viewerId ?? null;
 	const page = liveNextVendors(db)
 		.select("p.id")
 		// Kysely joins raw SQL to the other conditions as is, so its ors need their own parentheses.
