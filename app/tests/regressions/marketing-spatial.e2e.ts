@@ -119,6 +119,19 @@ for (const [state, query, opens] of computerStates)
     }
   });
 
+test("Marketing reveals a linked post on a day past the calendar's edge", spatial, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubMarketing(app, browser);
+  await browser.setViewport({ width: 1024, height: 768 });
+  // Sunday, the last column, sits past the narrowed calendar's edge when the post opens with the page.
+  await openMarketing(app, browser, "partner=all&post=00000000-0000-4000-8000-000000000019");
+  await expect(browser.locator(".marketing-workspace")).toBeVisible();
+  await settled(browser);
+  const fit = await marketingFit(browser);
+  expect(fit.selected, JSON.stringify(fit)).toBe(1);
+  expect(fit.selectedInView, JSON.stringify(fit)).toBe(true);
+});
+
 function marketingFit(browser: Browser) {
   return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
@@ -156,7 +169,20 @@ function marketingFit(browser: Browser) {
       // Panes stay inside the frame and scroll on their own.
       spill: Math.max(0, ...panes.map((node) => (panel ? node.getBoundingClientRect().bottom - panel.bottom : 0))),
       contained: panes.every((node) => getComputedStyle(node).overscrollBehaviorY === "contain"),
-      folds: panes.every((node) => getComputedStyle(node, "::after").borderTopStyle === "solid"),
+      // A pane's fold shows exactly while rows lie below its frame, and a strip's while chips lie past its end.
+      folds:
+        panes.every((node) => {
+          const cue = getComputedStyle(node, "::after");
+          const more = node.scrollHeight - node.clientHeight - node.scrollTop >= 1;
+          return more === (cue.display !== "none") && (!more || cue.borderTopStyle === "solid");
+        }) &&
+        [...document.querySelectorAll("#marketing-panel .marketing-filters")]
+          .filter((node) => node.checkVisibility())
+          .every((node) => {
+            const cue = getComputedStyle(node, "::after");
+            const more = node.scrollWidth - node.clientWidth - node.scrollLeft >= 1;
+            return more === (cue.display !== "none") && (!more || cue.borderRightStyle === "solid");
+          }),
       workspaceShare: workspace && panel ? workspace.getBoundingClientRect().width / panel.width : 0,
       workspaceScrolls: workspace ? workspace.scrollHeight > workspace.clientHeight : false,
       selected: document.querySelectorAll('[data-post-card][aria-current="true"]').length,
@@ -176,9 +202,9 @@ function marketingFit(browser: Browser) {
 }
 type MarketingFit = Awaited<ReturnType<typeof marketingFit>>;
 function expectMarketingFits(fit: MarketingFit, report: string) {
-  expect(fit.page, report).toBeLessThanOrEqual(1);
+  expect(fit.page, report).toBeLessThanOrEqual(0);
   expect(fit.sideways, report).toBeLessThanOrEqual(0);
-  expect(fit.region, report).toBeLessThanOrEqual(1);
+  expect(fit.region, report).toBeLessThanOrEqual(0);
   expect(fit.panelBottom, report).toBeLessThanOrEqual(0);
   expect(fit.spill, report).toBeLessThanOrEqual(1);
   expect(fit.contained, report).toBe(true);
@@ -211,6 +237,8 @@ for (const [theme, assist] of [
           [theme, assist] as const,
         );
         await settled(browser);
+        // A key press puts the page in keyboard mode, so each control the check focuses shows its focus ring.
+        await browser.keyboard.press("Shift");
         const { text, marks, names } = await marketingContrast(browser);
         expect(text, `text under 4.5:1 in ${state}`).toEqual([]);
         expect(marks, `fields, buttons, chips, pills, marks and fold cues under 3:1 in ${state}`).toEqual([]);
@@ -219,6 +247,7 @@ for (const [theme, assist] of [
       await openMarketing(app, browser, "");
       await check("the Mine calendar");
       await openPost(browser);
+      await check("the open drafted post");
       await browser.locator(".marketing-workspace summary").nth(2).click();
       // A drafted post's actions are Approve, Edit text and Cancel post.
       await browser.locator(".marketing-workspace .marketing-actions .btn:nth-child(2)").click();
@@ -252,6 +281,7 @@ for (const [theme, assist] of [
           "slide edge",
           "fold cue",
           "focus ring",
+          "primary edge",
         ]),
       );
     },
@@ -292,6 +322,46 @@ function marketingContrast(browser: Browser) {
       return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
     };
     const roots = [document.getElementById("marketing"), document.getElementById("marketingTabs")];
+    /** Focuses each control as a keyboard would; its ring must show, clear 3:1 and lie whole inside every clipping frame. */
+    const focusRings = () => {
+      const before = document.activeElement;
+      const rings = pick("button, a[href], input, select, textarea, summary")
+        .filter((node) => !node.matches(":disabled"))
+        .map((node): [string, Element, number] => {
+          if (!(node instanceof HTMLElement)) return ["focus ring", node, 0];
+          node.focus({ preventScroll: true });
+          // The app scrolls smoothly, so the control is brought into view at once, where a keyboard would bring it.
+          node.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          const style = getComputedStyle(node);
+          const width = Number.parseFloat(style.outlineWidth);
+          const reach = width + Number.parseFloat(style.outlineOffset);
+          const box = node.getBoundingClientRect();
+          const ring = {
+            left: box.left - reach,
+            top: box.top - reach,
+            right: box.right + reach,
+            bottom: box.bottom + reach,
+          };
+          let clipped = false;
+          for (let frame = node.parentElement; frame && frame !== document.body; frame = frame.parentElement) {
+            const frameStyle = getComputedStyle(frame);
+            if (frameStyle.overflowX === "visible" && frameStyle.overflowY === "visible") continue;
+            const edge = frame.getBoundingClientRect();
+            const left = edge.left + frame.clientLeft;
+            const top = edge.top + frame.clientTop;
+            clipped ||=
+              ring.left < left - 0.5 ||
+              ring.top < top - 0.5 ||
+              ring.right > left + frame.clientWidth + 0.5 ||
+              ring.bottom > top + frame.clientHeight + 0.5;
+          }
+          const shown = node.matches(":focus-visible") && width > 0 && style.outlineStyle !== "none";
+          const value = (reach > 0 ? outside : inside)(node, style.outlineColor);
+          return ["focus ring", node, shown && !clipped ? value : 0];
+        });
+      if (before instanceof HTMLElement) before.focus();
+      return rings;
+    };
     const pick = (selector: string) =>
       roots.flatMap((root) => [...(root?.querySelectorAll(selector) ?? [])]).filter((node) => node.checkVisibility());
     const text = pick("*")
@@ -307,13 +377,24 @@ function marketingContrast(browser: Browser) {
       getComputedStyle(node).boxShadow.match(/(rgba?|oklab|oklch|color)\([^)]*\)/)?.[0] ?? "transparent";
     const outside = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
     const inside = (node: Element, color: string) => ratio(channels(color), backdrop(node));
-    const border = (node: Element) => getComputedStyle(node).borderTopColor;
+    // An edge counts only where it is painted.
+    const border = (node: Element) => {
+      const style = getComputedStyle(node);
+      return Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none"
+        ? style.borderTopColor
+        : "transparent";
+    };
     const marks: [string, Element, number][] = [
       ...pick("input, select, textarea")
         .filter((node) => !node.matches(":disabled"))
         .map((node): [string, Element, number] => ["field edge", node, outside(node, border(node))]),
       ...pick(".btn:not(:disabled, .btn-quiet, .btn-primary)").map((node): [string, Element, number] => [
         "button edge",
+        node,
+        outside(node, border(node)),
+      ]),
+      ...pick(".btn-primary:not(:disabled)").map((node): [string, Element, number] => [
+        "primary edge",
         node,
         outside(node, border(node)),
       ]),
@@ -352,22 +433,17 @@ function marketingContrast(browser: Browser) {
         node,
         outside(node, border(node)),
       ]),
-      ...pick(".marketing-pane, .marketing-filters").map((node): [string, Element, number] => {
-        const cue = getComputedStyle(node, "::after");
-        return [
-          "fold cue",
-          node,
-          inside(node, node.matches(".marketing-filters") ? cue.borderRightColor : cue.borderTopColor),
-        ];
-      }),
-      [
-        "focus ring",
-        document.body,
-        inside(
-          document.getElementById("marketing-panel") ?? document.body,
-          getComputedStyle(document.documentElement).getPropertyValue("--focus-ring"),
-        ),
-      ],
+      ...pick(".marketing-pane, .marketing-filters")
+        .filter((node) => getComputedStyle(node, "::after").display !== "none")
+        .map((node): [string, Element, number] => {
+          const cue = getComputedStyle(node, "::after");
+          return [
+            "fold cue",
+            node,
+            inside(node, node.matches(".marketing-filters") ? cue.borderRightColor : cue.borderTopColor),
+          ];
+        }),
+      ...focusRings(),
     ];
     return {
       text: [...new Set(text)],
@@ -401,7 +477,25 @@ test("Marketing reads top to bottom on a phone and a small touch screen", spatia
       expect(phone.stripRows, report).toEqual(phone.stripRows.map(() => 1));
       expect(phone.clipped, report).toEqual([]);
       expect(phone.lastCovered, report).toBe(false);
+      expect(phone.folds, report).toBe(true);
       if (query === "partner=all") expect(phone.snapshotCards, report).toBe(true);
+      if (query === "" && viewport.width === 320) {
+        await browser.locator(".marketing-week .btn").first().click();
+        await expect(browser.locator(".marketing-week > span")).toHaveText("Week of Mon, Nov 23");
+        const earlier = await marketingPhone(browser);
+        expect(earlier.sideways, `${report} Previous week: ${JSON.stringify(earlier)}`).toBeLessThanOrEqual(0);
+        expect(earlier.weekInView, `${report} Previous week`).toBe(true);
+        // The partner strip runs past a narrow screen; its fold shows until the last partner and clears there.
+        expect(earlier.partnerCue, report).toBe("block");
+        await browser.evaluate(() => {
+          const strip = document.querySelector(".marketing-partners > .marketing-filters");
+          strip?.scrollTo({ left: strip.scrollWidth });
+          return null;
+        });
+        await expect.poll(async () => (await marketingPhone(browser)).partnerCue).toBe("none");
+        await openMarketing(app, browser, query);
+        await settled(browser);
+      }
       if (query !== "" && query !== "view=list") continue;
       await browser.locator(`[data-post-card="${draftedCarousel}"]`).click();
       await expect(browser.locator(".marketing-workspace")).toBeVisible();
@@ -451,6 +545,19 @@ function marketingPhone(browser: Browser) {
         )
         .map((node) => node.textContent?.trim().slice(0, 40)),
       lastCovered: Boolean(lastBox && lastBox.bottom > floor + 1),
+      weekInView: [...document.querySelectorAll(".marketing-week > *")].every((node) => {
+        const box = node.getBoundingClientRect();
+        return box.left >= 0 && box.right <= innerWidth;
+      }),
+      partnerCue: getComputedStyle(
+        document.querySelector(".marketing-partners > .marketing-filters") ?? document.body,
+        "::after",
+      ).display,
+      folds: [...document.querySelectorAll("#marketing-panel .marketing-filters")].filter(visible).every((node) => {
+        const cue = getComputedStyle(node, "::after");
+        const more = node.scrollWidth - node.clientWidth - node.scrollLeft >= 1;
+        return more === (cue.display !== "none") && (!more || cue.borderRightStyle === "solid");
+      }),
       snapshotCards:
         getComputedStyle(document.querySelector(".marketing-table tr") ?? document.body).display === "block",
       sheet:

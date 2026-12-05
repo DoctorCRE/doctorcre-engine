@@ -1662,18 +1662,24 @@ test("generated lessons hide Edit and Retire in both Needs your review and Your 
   assert.equal(await activeLessonRow.getByRole("button").count(), 0);
 });
 
-/** Visible Marketing controls shorter than a 44px tap target. */
+/** Visible Marketing controls and links narrower or shorter than a 44px tap target. */
 const smallTargets = (page: Page) =>
   page.evaluate(() =>
     [document.getElementById("marketing"), document.getElementById("marketingTabs")]
       .flatMap((root) => [...(root?.querySelectorAll("button, a, input, select, textarea, summary") ?? [])])
-      .filter((node) => node.checkVisibility() && node.getBoundingClientRect().height < 44)
+      .filter((node) => {
+        const { width, height } = node.getBoundingClientRect();
+        return node.checkVisibility() && (width < 44 || height < 44);
+      })
       .map((node) => node.textContent?.trim() || node.getAttribute("aria-label") || node.tagName),
   );
 
 for (const viewport of [
+  { width: 320, height: 568 },
   { width: 390, height: 844 },
+  { width: 700, height: 900 },
   { width: 740, height: 390 },
+  { width: 844, height: 390 },
 ])
   test(`every Marketing control is a 44px touch target at ${viewport.width}x${viewport.height}`, async (t) => {
     const engine = controlRoomEngine();

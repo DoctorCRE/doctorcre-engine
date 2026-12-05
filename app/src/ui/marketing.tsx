@@ -374,18 +374,21 @@ function PartnerSwitcher({
       })),
   ];
   return (
-    <fieldset className="marketing-filters marketing-partners" aria-label="Partner view">
-      {options.map(({ id, value, label, pressed }) => (
-        <button
-          key={id}
-          type="button"
-          className="marketing-filter"
-          aria-pressed={pressed}
-          onClick={() => choose(value)}
-        >
-          {label}
-        </button>
-      ))}
+    <fieldset className="marketing-partners" aria-label="Partner view">
+      {/* A fieldset scrolls an inner box its own scroll-state cannot see, so the strip that slides is a plain box. */}
+      <div className="marketing-filters">
+        {options.map(({ id, value, label, pressed }) => (
+          <button
+            key={id}
+            type="button"
+            className="marketing-filter"
+            aria-pressed={pressed}
+            onClick={() => choose(value)}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </fieldset>
   );
 }

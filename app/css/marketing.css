@@ -13,8 +13,14 @@
 .marketing-muted { color: var(--fg-muted); font-size: var(--font-size-1); }
 .marketing-feedback { color: var(--fg); font-weight: var(--font-weight-strong); }
 .marketing-state { margin: 0; padding: var(--space-3); }
+/* Focus scrolls a control in with room for its ring, so a pane's edge never cuts the ring. */
+.marketing :is(button, a, input, select, textarea, summary) { scroll-margin: calc(var(--focus-width) + 2px); }
 .marketing :is(button, a, input, select, textarea, summary):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+/* Chips, cells, rows and tabs sit flush inside frames that clip past their edges, so they draw the ring inside their own edge. */
+:is(.marketing :is(.marketing-filter, .marketing-cell, .marketing-card, .marketing-list button, .marketing-thumbs button), #marketingTabs [role="tab"]):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-width)); }
 .marketing .btn:not(.btn-quiet, .btn-primary, .btn-danger) { border-color: var(--marketing-edge); }
+/* A filled action keeps an edge in its own ink, since the fill alone sits under 3:1 on a light surface. */
+.marketing .btn-primary { border-color: var(--accent-ink); }
 .marketing :is(input, select, textarea) { min-block-size: 32px; max-inline-size: 100%; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--marketing-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }
 .marketing textarea { padding-block: var(--space-2); resize: vertical; }
 .marketing [aria-invalid="true"] { border-color: var(--status-danger); box-shadow: inset 0 0 0 var(--hairline-width) var(--status-danger); }
@@ -23,7 +29,8 @@
 .app-layout-tabs #marketingTabs [aria-selected="true"] { box-shadow: inset 0 0 0 var(--hairline-width) color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)) !important; }
 
 /* One row of partners, filters or views that slides sideways; a hairline fold marks choices past the row's edge. */
-.marketing-filters { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1); min-inline-size: 0; margin: 0; padding: 0; border: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
+.marketing-partners { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
+.marketing-filters { display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
 .marketing-filters::-webkit-scrollbar { display: none; }
 .marketing-filters > * { flex: none; }
 .marketing-filters::after { content: ""; position: sticky; right: 0; z-index: 1; display: none; flex: none; align-self: stretch; inline-size: var(--space-4); margin-inline-start: calc(-1 * var(--space-4)); border-inline-end: var(--hairline-width) solid var(--fg-quiet); background: var(--marketing-ground); }
@@ -250,6 +257,7 @@
   .marketing-panel > * { margin: 0; }
   .marketing-bar > .marketing-partners { flex: 1 1 100%; }
   .marketing-week { flex: 1 1 100%; justify-content: space-between; margin-inline-start: 0; }
+  .marketing-week > span { flex: 1 1 0; min-inline-size: 0; text-align: center; white-space: normal; }
   .marketing-notice { border-radius: var(--radius-3); }
   .marketing-strip, .marketing-snapshot { border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); overflow: clip; }
   .marketing-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -60,13 +60,15 @@ export function Queue({
   const [draft, setDraft] = useState<Draft | null>(null);
   const [notice, setNotice] = useState("");
   const returnTo = useRef<string | null>(null);
-  // An open post narrows the calendar, so its card slides back into view beside the workspace.
+  // An open post narrows the calendar, so its card slides back into view beside the workspace, including when a
+  // linked post opens before the queue has drawn its card.
+  const drawn = read.state === "ready";
   useEffect(() => {
-    if (postId)
+    if (postId && drawn)
       document
         .querySelector(`[data-post-card="${CSS.escape(postId)}"]`)
         ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [postId]);
+  }, [postId, drawn]);
   useEffect(() => {
     if (postId || !returnTo.current) return;
     document.querySelector<HTMLElement>(`[data-post-card="${CSS.escape(returnTo.current)}"]`)?.focus();
