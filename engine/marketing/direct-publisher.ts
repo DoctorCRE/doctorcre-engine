@@ -9,8 +9,10 @@ import type { WriterEnv } from "../save.ts";
 import { brandFirewall, readBrandTerms } from "./brand-firewall.ts";
 import type {
 	ByteMedia,
+	MediaRange,
 	PlatformAdapter,
 	PostFormat,
+	StreamMedia,
 	UrlMedia,
 } from "./platforms/adapter.ts";
 import { linkedinAdapter } from "./platforms/linkedin.ts";
@@ -66,7 +68,11 @@ type PublisherBindings = WriterEnv["Bindings"] &
 	Parameters<typeof freshToken>[0] &
 	Partial<MediaSigner> & {
 		POST_MEDIA?: {
-			get(key: string): Promise<Pick<R2ObjectBody, "arrayBuffer"> | null>;
+			get(
+				key: string,
+				options?: { range: MediaRange },
+			): Promise<Pick<R2ObjectBody, "arrayBuffer" | "body" | "size"> | null>;
+			head(key: string): Promise<Pick<R2Object, "size"> | null>;
 		};
 	};
 
@@ -137,6 +143,27 @@ function platformCalls(
 		return { kind: "prepared", ids };
 	}
 
+	function prepareStreams(files: MediaFile[], upload: Upload<StreamMedia>) {
+		return upload(
+			files.map(({ document_id, content_type }) => ({
+				content_type,
+				async getSize() {
+					const file = await env.POST_MEDIA?.head(document_id);
+					if (!file) throw new Error("Post media unavailable");
+					return file.size;
+				},
+				async open(range) {
+					const file = await env.POST_MEDIA?.get(
+						document_id,
+						range && { range },
+					);
+					if (!file) throw new Error("Post media unavailable");
+					return file;
+				},
+			})),
+		);
+	}
+
 	async function url({ document_id, content_type }: MediaFile) {
 		const {
 			R2_ACCOUNT_ID,
@@ -166,7 +193,7 @@ function platformCalls(
 
 	switch (target.platform) {
 		case "linkedin":
-			return use(linkedinAdapter, target.format, prepareBytes);
+			return use(linkedinAdapter, target.format, prepareStreams);
 		case "facebook":
 			return use(facebookAdapter, target.format, prepareUrls);
 		case "instagram":

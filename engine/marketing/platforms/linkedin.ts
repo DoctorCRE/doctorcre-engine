@@ -1,7 +1,6 @@
 import { z } from "zod";
 import {
 	attempt,
-	type ByteMedia,
 	bearer,
 	jsonPost,
 	type PlatformAdapter,
@@ -11,6 +10,7 @@ import {
 	providerId,
 	readJson,
 	requireValue,
+	type StreamMedia,
 } from "./adapter.ts";
 
 const api = "https://api.linkedin.com/rest";
@@ -102,14 +102,23 @@ function linkedinPost(token: string, body: object) {
 	});
 }
 
-function putBytes(bytes: ByteMedia["bytes"], headers: Record<string, string>) {
-	return { method: "PUT", headers, body: bytes };
+function putStream(
+	body: ReadableStream,
+	length: number,
+	headers: Record<string, string>,
+) {
+	return {
+		method: "PUT",
+		headers: { ...headers, "Content-Length": String(length) },
+		// Workers derive the wire length from the stream, even with the header set.
+		body: body.pipeThrough(new FixedLengthStream(length)),
+	};
 }
 
 async function uploadAsset(
 	kind: "image" | "document",
-	media: ByteMedia,
-	post: PreparePost<ByteMedia, PostFormat>,
+	media: StreamMedia,
+	post: PreparePost<StreamMedia, PostFormat>,
 	fetcher: typeof fetch,
 ) {
 	const response = await platformRequest(
@@ -122,11 +131,12 @@ async function uploadAsset(
 	);
 	const { value } = await readJson(response, assetUpload);
 	const id = requireValue(value[kind]);
+	const { body, size } = await media.open();
 	await platformRequest(
 		"linkedin",
 		fetcher,
 		value.uploadUrl,
-		putBytes(media.bytes, {
+		putStream(body, size, {
 			...bearer(post.token),
 			"Content-Type": media.content_type,
 		}),
@@ -135,8 +145,8 @@ async function uploadAsset(
 }
 
 async function uploadVideo(
-	media: ByteMedia,
-	post: PreparePost<ByteMedia, PostFormat>,
+	media: StreamMedia,
+	post: PreparePost<StreamMedia, PostFormat>,
 	fetcher: typeof fetch,
 ) {
 	const response = await platformRequest(
@@ -146,7 +156,7 @@ async function uploadVideo(
 		linkedinPost(post.token, {
 			initializeUploadRequest: {
 				owner: personAuthor(post),
-				fileSizeBytes: media.bytes.byteLength,
+				fileSizeBytes: await media.getSize(),
 				uploadCaptions: false,
 				uploadThumbnail: false,
 			},
@@ -157,11 +167,13 @@ async function uploadVideo(
 	} = await readJson(response, videoUpload);
 	const uploadedPartIds: string[] = [];
 	for (const part of uploadInstructions) {
+		const length = part.lastByte - part.firstByte + 1;
+		const { body } = await media.open({ offset: part.firstByte, length });
 		const uploaded = await platformRequest(
 			"linkedin",
 			fetcher,
 			part.uploadUrl,
-			putBytes(media.bytes.subarray(part.firstByte, part.lastByte + 1), {
+			putStream(body, length, {
 				"Content-Type": "application/octet-stream",
 			}),
 		);
@@ -179,7 +191,7 @@ async function uploadVideo(
 	return video;
 }
 
-export const linkedinAdapter: PlatformAdapter<ByteMedia, PostFormat> = {
+export const linkedinAdapter: PlatformAdapter<StreamMedia, PostFormat> = {
 	prepare(post, fetcher) {
 		return attempt(async () => {
 			const ids: string[] = [];

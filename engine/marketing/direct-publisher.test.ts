@@ -105,20 +105,33 @@ async function fixture(t: TestContext) {
 		token = "current",
 		finalText = text,
 		long_posts = false,
-		photos = [],
+		photoSet = [],
+		format = platform === "instagram"
+			? "video"
+			: photoSet.length
+				? "photo_set"
+				: "text",
 	}: {
-		platform?: "x" | "instagram";
+		platform?: "x" | "instagram" | "linkedin";
 		blotato?: boolean;
 		token?: "current" | "missing" | "expired";
 		finalText?: string;
 		long_posts?: boolean;
-		photos?: string[];
+		photoSet?: string[];
+		format?: "photo" | "photo_set" | "document" | "video" | "text";
 	} = {}) {
 		const id = randomUUID();
 		const account = randomUUID();
 		const document = randomUUID();
-		const video = platform === "instagram";
-		const format = video ? "video" : photos.length ? "photo_set" : "text";
+		const video = format === "video";
+		const contentType =
+			format === "video"
+				? "video/mp4"
+				: format === "document"
+					? "application/pdf"
+					: "image/jpeg";
+		const media =
+			format === "text" ? [] : format === "photo_set" ? photoSet : [document];
 		await db.query("begin");
 		try {
 			await db.query("select set_config('engine.job', 'intake', true)");
@@ -163,15 +176,17 @@ async function fixture(t: TestContext) {
 					"select set_config('engine.job', 'intake', true), set_config('engine.user_id', '', true)",
 				);
 			}
+			for (const [position, file] of media.entries()) {
+				await db.query(
+					"insert into document (id, name, r2_key, content_type) values ($1, 'Example file', $1::uuid::text, $2)",
+					[file, contentType],
+				);
+				await db.query(
+					"insert into post_media (post_id, format, position, document_id, content_type) values ($1, $2, $3, $4, $5)",
+					[id, format, position + 1, file, contentType],
+				);
+			}
 			if (video) {
-				await db.query(
-					"insert into document (id, name, r2_key, content_type) values ($1, 'Example Reel', $1::uuid::text, 'video/mp4')",
-					[document],
-				);
-				await db.query(
-					"insert into post_media (post_id, format, position, document_id, content_type) values ($1, 'video', 1, $2, 'video/mp4')",
-					[id, document],
-				);
 				await db.query(
 					"select set_config('engine.job', '', true), set_config('engine.user_id', $1, true)",
 					[partner],
@@ -181,16 +196,6 @@ async function fixture(t: TestContext) {
 					[id, finalText === text ? 1 : 2],
 				);
 			} else {
-				for (const [position, photo] of photos.entries()) {
-					await db.query(
-						"insert into document (id, name, r2_key, content_type) values ($1, 'Example photo', $1::uuid::text, 'image/jpeg')",
-						[photo],
-					);
-					await db.query(
-						"insert into post_media (post_id, format, position, document_id, content_type) values ($1, 'photo_set', $2, $3, 'image/jpeg')",
-						[id, position + 1, photo],
-					);
-				}
 				await db.query(
 					`insert into post_quality_check (post_id, text_version, check_kind, provider, attempt, result, word_count)
 					select $1, 1, kind, 'example', 1,
@@ -207,10 +212,13 @@ async function fixture(t: TestContext) {
 		}
 		if (token !== "missing")
 			await saveToken(env, account, {
-				provider: video ? "meta" : "x",
-				platform_account_id: video
-					? "17800000000000001"
-					: "1700000000000000001",
+				provider: platform === "instagram" ? "meta" : platform,
+				platform_account_id:
+					platform === "instagram"
+						? "17800000000000001"
+						: platform === "x"
+							? "1700000000000000001"
+							: "example-member",
 				access_token: "example-access",
 				refresh_token: null,
 				access_expires_at: token === "expired" ? "2000-01-01T00:00:00Z" : null,
@@ -352,16 +360,26 @@ test("photo uploads read R2 in position order and hand off all media IDs once", 
 	const { env, addPost, saved } = await fixture(t);
 	const first = randomUUID();
 	const second = randomUUID();
-	const { id } = await addPost({ photos: [first, second] });
+	const { id } = await addPost({ photoSet: [first, second] });
 	const operations: string[] = [];
 	const getPhoto = async (key: string) => {
 		assert.ok(key === first || key === second);
 		operations.push(key === first ? "read first" : "read second");
-		return new Response(key === first ? "first" : "second");
+		const content = key === first ? "first" : "second";
+		const response = new Response(content);
+		assert.ok(response.body);
+		return {
+			body: response.body,
+			size: content.length,
+			arrayBuffer: () => response.arrayBuffer(),
+		};
 	};
 	const withMedia = {
 		...env,
-		POST_MEDIA: { get: getPhoto },
+		POST_MEDIA: {
+			get: getPhoto,
+			head: async () => assert.fail("Unexpected R2 metadata read"),
+		},
 	};
 	const fetcher: typeof fetch = async (url, init) => {
 		const body = JSON.parse(String(init?.body));
@@ -388,6 +406,110 @@ test("photo uploads read R2 in position order and hand off all media IDs once", 
 	]);
 	assert.equal((await saved(id)).platform_post_id, "example-photo-set");
 });
+
+for (const format of ["photo", "document", "video"] as const) {
+	test(`LinkedIn ${format} preparation streams R2 bytes with an exact length`, async (t) => {
+		Object.assign(globalThis, {
+			FixedLengthStream: class extends TransformStream {
+				constructor(_length: number) {
+					super();
+				}
+			},
+		});
+		t.after(() => Reflect.deleteProperty(globalThis, "FixedLengthStream"));
+		const { db, env, addPost } = await fixture(t);
+		const { document, id } = await addPost({ platform: "linkedin", format });
+		const video = format === "video";
+		const content = "abcde";
+		const uploadUrl = "https://www.linkedin.com/dms-uploads";
+		const parts = [
+			{ offset: 0, length: 2 },
+			{ offset: 2, length: 3 },
+		];
+		const heads: string[] = [];
+		const reads: unknown[] = [];
+		const uploads: unknown[] = [];
+		const buffered: string[] = [];
+		const mediaId = "example-linkedin-media";
+		const bucket = {
+			async head(key: string) {
+				heads.push(key);
+				return { size: content.length };
+			},
+			async get(
+				key: string,
+				options?: { range: { offset: number; length: number } },
+			) {
+				reads.push([key, options]);
+				const range = options?.range;
+				const chunk = range
+					? content.slice(range.offset, range.offset + range.length)
+					: content;
+				const { body } = new Response(chunk);
+				assert.ok(body);
+				return {
+					body,
+					size: content.length,
+					arrayBuffer: async () => {
+						buffered.push(key);
+						return new Response(chunk).arrayBuffer();
+					},
+				};
+			},
+		};
+		const fetcher: typeof fetch = async (url, init) => {
+			if (String(url).endsWith("initializeUpload")) {
+				return Response.json({
+					value: video
+						? {
+								video: mediaId,
+								uploadToken: "example-session",
+								uploadInstructions: parts.map(({ offset, length }, index) => ({
+									firstByte: offset,
+									lastByte: offset + length - 1,
+									uploadUrl: `${uploadUrl}/${index}`,
+								})),
+							}
+						: {
+								[format === "document" ? "document" : "image"]: mediaId,
+								uploadUrl,
+							},
+				});
+			}
+			if (init?.method === "PUT") {
+				uploads.push([
+					init.body instanceof ReadableStream,
+					new Headers(init.headers).get("content-length"),
+					await new Response(init.body).text(),
+				]);
+			}
+			return new Response(null, { headers: { etag: '"example-part"' } });
+		};
+		await runDirectPublisher({ ...env, POST_MEDIA: bucket }, at(-60), fetcher);
+		assert.deepEqual(
+			reads,
+			video
+				? parts.map((range) => [document, { range }])
+				: [[document, undefined]],
+		);
+		assert.deepEqual(buffered, []);
+		assert.deepEqual(heads, video ? [document] : []);
+		assert.deepEqual(
+			uploads,
+			video
+				? [
+						[true, "2", "ab"],
+						[true, "3", "cde"],
+					]
+				: [[true, "5", content]],
+		);
+		const { rows } = await db.query(
+			"select external_id::jsonb from post_handoff where post_id = $1 and action = 'prepare'",
+			[id],
+		);
+		assert.deepEqual(rows, [{ external_id: { ids: [mediaId] } }]);
+	});
+}
 
 test("a transient prepare failure can be retried, and a definite refusal fails the post", async (t) => {
 	const { db, env, addPost, saved } = await fixture(t);

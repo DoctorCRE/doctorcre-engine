@@ -89,7 +89,17 @@ test("LinkedIn builds the five drawn post bodies, escapes commentary, and trunca
 	}
 });
 
-test("LinkedIn uploads ordered images, document bytes and video parts, and publishes using the REST.li ID", async () => {
+test("LinkedIn uploads ordered fixed-length image, document and video streams and publishes using the REST.li ID", async (t) => {
+	const lengths: number[] = [];
+	Object.assign(globalThis, {
+		FixedLengthStream: class extends TransformStream {
+			constructor(length: number) {
+				super();
+				lengths.push(length);
+			}
+		},
+	});
+	t.after(() => Reflect.deleteProperty(globalThis, "FixedLengthStream"));
 	const { linkedinAdapter } = await import(linkedin.href);
 	const firstPhoto = [3, 9];
 	const secondPhoto = [2, 8, 6];
@@ -125,8 +135,12 @@ test("LinkedIn uploads ordered images, document bytes and video parts, and publi
 		new Response(null, { status: 201, headers: { "x-restli-id": postId } }),
 	];
 	const calls: Request[] = [];
+	const bodies: RequestInit["body"][] = [];
 	const fetcher: typeof fetch = async (input, init) => {
-		calls.push(new Request(input, init));
+		assert.ok(init);
+		const options = { ...init, duplex: "half" };
+		calls.push(new Request(input, options));
+		bodies.push(init?.body);
 		const response = responses.shift();
 		assert.ok(response, "Unexpected LinkedIn request");
 		return response;
@@ -137,13 +151,24 @@ test("LinkedIn uploads ordered images, document bytes and video parts, and publi
 		text: "Practice tour",
 		x_reply_to: null,
 	};
+	const ranges: { offset: number; length: number }[] = [];
+	const media = (content_type: string, data: number[]) => ({
+		content_type,
+		getSize: async () => data.length,
+		open: async (range?: { offset: number; length: number }) => {
+			if (range) ranges.push(range);
+			const chunk = range
+				? data.slice(range.offset, range.offset + range.length)
+				: data;
+			const { body } = new Response(Uint8Array.from(chunk));
+			assert.ok(body);
+			return { body, size: data.length };
+		},
+	});
 	const photoSet = {
 		...post,
-		format: "photo_set",
-		media: [
-			{ content_type: "image/jpeg", bytes: Uint8Array.from(firstPhoto) },
-			{ content_type: "image/jpeg", bytes: Uint8Array.from(secondPhoto) },
-		],
+		format: "photo_set" as const,
+		media: [media("image/jpeg", firstPhoto), media("image/jpeg", secondPhoto)],
 	};
 	const prepared = await linkedinAdapter.prepare(photoSet, fetcher);
 	assert.deepEqual(prepared.ids, images);
@@ -151,7 +176,7 @@ test("LinkedIn uploads ordered images, document bytes and video parts, and publi
 		{
 			...post,
 			format: "document",
-			media: [{ content_type: "application/pdf", bytes: Uint8Array.from(pdf) }],
+			media: [media("application/pdf", pdf)],
 		},
 		fetcher,
 	);
@@ -160,7 +185,7 @@ test("LinkedIn uploads ordered images, document bytes and video parts, and publi
 		{
 			...post,
 			format: "video",
-			media: [{ content_type: "video/mp4", bytes: Uint8Array.from(clip) }],
+			media: [media("video/mp4", clip)],
 		},
 		fetcher,
 	);
@@ -200,13 +225,24 @@ test("LinkedIn uploads ordered images, document bytes and video parts, and publi
 	};
 	assert.equal(initializeUploadRequest.owner, author);
 	assert.equal(initializeUploadRequest.fileSizeBytes, clip.length);
+	assert.deepEqual(ranges, [
+		{ offset: 0, length: 2 },
+		{ offset: 2, length: 3 },
+	]);
 	const parts = [firstPhoto, secondPhoto, pdf, [20, 21], [22, 23, 24]];
+	assert.deepEqual(
+		lengths,
+		parts.map((part) => part.length),
+	);
 	for (const [i, index] of [1, 3, 5, 7, 8].entries()) {
 		const part = calls[index];
-		assert.ok(part);
+		const expected = parts[i];
+		assert.ok(part && expected);
+		assert.ok(bodies[index] instanceof ReadableStream);
+		assert.equal(part.headers.get("content-length"), String(expected.length));
 		assert.deepEqual(
 			Array.from(new Uint8Array(await part.arrayBuffer())),
-			parts[i],
+			expected,
 		);
 	}
 	const finalize = calls[9];

@@ -23,6 +23,14 @@ export type ByteMedia = {
 	bytes: Uint8Array<ArrayBuffer>;
 };
 
+export type MediaRange = { offset: number; length: number };
+
+export type StreamMedia = {
+	content_type: string;
+	getSize(): Promise<number>;
+	open(range?: MediaRange): Promise<Pick<R2ObjectBody, "body" | "size">>;
+};
+
 export type UrlMedia = {
 	content_type: string;
 	url: string;
