@@ -14,7 +14,7 @@ export const browserFiles = () =>
 		.filter((file) => !file.endsWith("-check.test.mjs"))
 		.sort();
 
-export function balance(files, milliseconds, count) {
+export function balance(files, milliseconds, count, initialMilliseconds = []) {
 	const measured = Object.values(milliseconds);
 	const estimate = Math.max(
 		1,
@@ -29,7 +29,7 @@ export function balance(files, milliseconds, count) {
 	const shards = Array.from({ length: count }, (_, index) => ({
 		shard: index + 1,
 		files: [],
-		milliseconds: 0,
+		milliseconds: initialMilliseconds[index] ?? 0,
 	}));
 	for (const { file, ms } of weights) {
 		const lightest = shards.reduce((a, b) =>
@@ -42,9 +42,9 @@ export function balance(files, milliseconds, count) {
 }
 
 export function matrices(engine = engineFiles(), browser = browserFiles()) {
-	const engineTimings = JSON.parse(
+	const { milliseconds: engineTimings, typeCheckWeight } = JSON.parse(
 		readFileSync(new URL("./ci-engine-timings.json", import.meta.url), "utf8"),
-	).milliseconds;
+	);
 	const browserTimings = JSON.parse(
 		readFileSync(
 			new URL("../app/scripts/native-browser-timings.json", import.meta.url),
@@ -52,7 +52,7 @@ export function matrices(engine = engineFiles(), browser = browserFiles()) {
 		),
 	).milliseconds;
 	return {
-		engine: balance(engine, engineTimings, 4),
+		engine: balance(engine, engineTimings, 4, [typeCheckWeight]),
 		browser: [
 			...balance(browser, browserTimings, 12).map((shard) => ({
 				...shard,

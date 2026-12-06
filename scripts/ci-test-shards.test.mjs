@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { globSync } from "node:fs";
+import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { balance, matrices } from "./ci-test-shards.mjs";
+import { balance, engineFiles, matrices } from "./ci-test-shards.mjs";
 
 test("heaviest files go first and ties have a stable order", () => {
 	const timings = { a: 7, b: 5, c: 3, d: 1 };
@@ -21,6 +21,13 @@ test("new files get a weight and sparse or empty suites keep empty shards", () =
 	assert.ok(balance([], {}, 4).every(({ files }) => files.length === 0));
 });
 
+test("existing work counts toward a shard's load before tests are assigned", () => {
+	assert.deepEqual(balance(["a", "b", "c"], { a: 7, b: 4, c: 2 }, 2, [3]), [
+		{ shard: 1, files: ["b", "c"], milliseconds: 9 },
+		{ shard: 2, files: ["a"], milliseconds: 7 },
+	]);
+});
+
 test("every Engine and native App file belongs to exactly one balanced shard", () => {
 	const { engine, browser } = matrices();
 	const native = browser.filter(({ lane }) => lane === "shard");
@@ -33,24 +40,41 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 	});
 	assert.equal(engine.length, 4);
 	assert.equal(native.length, 12);
-	assert.deepEqual(
-		engine.flatMap(({ files }) => files).sort(),
-		globSync("engine/**/*.test.ts")
-			.filter(
-				(file) =>
-					!file.startsWith("engine/copy-") &&
-					!file.startsWith("engine/compare/"),
-			)
-			.sort(),
-	);
+	assert.deepEqual(engine.flatMap(({ files }) => files).sort(), engineFiles());
 	assert.deepEqual(
 		[...unit, ...native.flatMap(({ files }) => files)].sort(),
 		[...new Set([...unit, ...originalBrowser])].sort(),
 	);
-	for (const shards of [engine, native]) {
-		const weights = shards.map(({ milliseconds }) => milliseconds);
-		assert.ok(Math.max(...weights) < Math.min(...weights) * 1.05, weights);
-	}
+	const browserWeights = native.map(({ milliseconds }) => milliseconds);
+	assert.ok(
+		Math.max(...browserWeights) < Math.min(...browserWeights) * 1.05,
+		browserWeights,
+	);
+});
+
+test("Engine spreads the four slowest files and balances the type check", () => {
+	const { milliseconds, typeCheckWeight } = JSON.parse(
+		readFileSync(new URL("./ci-engine-timings.json", import.meta.url), "utf8"),
+	);
+	const { engine } = matrices();
+	const slowest = engineFiles()
+		.filter((file) => file in milliseconds)
+		.sort((a, b) => milliseconds[b] - milliseconds[a])
+		.slice(0, 4);
+	const weights = engine.map((shard) => shard.milliseconds);
+	const emptyWeights = matrices([], []).engine.map(
+		(shard) => shard.milliseconds,
+	);
+
+	assert.ok(typeCheckWeight > 0);
+	assert.deepEqual(emptyWeights, [typeCheckWeight, 0, 0, 0]);
+	assert.deepEqual(
+		engine.map(
+			({ files }) => files.filter((file) => slowest.includes(file)).length,
+		),
+		[1, 1, 1, 1],
+	);
+	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
 test("schedules four Chromium regression shards without native browser files", () => {
