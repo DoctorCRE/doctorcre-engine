@@ -40,7 +40,12 @@ function captureBinding(tour, selected, scope) {
   if (!scope || !uuid(tour?.id) || !boundClientId(tour) || routes.length !== 1 || !uuid(routes[0].id)) return null;
   const route = acceptedRouteFromDetail(tour);
   if (!route.stops.every(stop => uuid(stop.route_stop_id) && uuid(stop.property_id))) return null;
-  try { buildAcceptedRouteState(route, { mode: "tour" }); } catch { return null; }
+  try { buildAcceptedRouteState(route, { mode: "tour" }); }
+  catch (error) {
+    if (error?.name !== "RouteStateError")
+      console.warn("Could not check the Tour recording route", { name: error?.name });
+    return null;
+  }
   const stop = route.stops.find(stop => stop.route_stop_id === selected);
   return stop ? { scope, tour_id: tour.id, client_id: boundClientId(tour), property_id: stop.property_id, route_version_id: route.route_version_id, route_stop_id: stop.route_stop_id, property_name: stop.title } : null;
 }
@@ -262,7 +267,11 @@ export function mountTourDay({ document, window, api = createDayClient(), store 
         const saved = offlineSession.read(tourId); if (saved) { scope = saved.scope; userRef = saved.userRef; }
       }
       if (!tour && scope) {
-        const saved = await store.getTour(scope, tourId).catch(() => null);
+        const saved = await store.getTour(scope, tourId).catch(error => {
+          if (!disposed && seq === epoch && error?.name !== "AbortError" && error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+            console.warn("Could not read the saved Tour", { name: error?.name });
+          return null;
+        });
         if (disposed || seq !== epoch) return;
         if (saved) { tour = saved.tour; itineraryReady = true; void ensureOfflineShell(); showState("ready"); $("#day-updated").textContent = `Saved ${new Date(saved.updated_at).toLocaleString()}`; await present(); }
       }

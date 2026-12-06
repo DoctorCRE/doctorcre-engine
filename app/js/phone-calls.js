@@ -383,7 +383,13 @@ async function start() {
     $('phoneRecord').disabled = Boolean(recorder.active);
     if (!recorder.active) releaseWakeLock();
     void pending().catch(error => notice(error.message));
-  }, onError: (message, note) => { notice(message); if (note) void store.patch(scope, note.id, { interrupted: true, stop_reason: 'error' }).catch(() => {}); } });
+  }, onError: (message, note) => {
+    notice(message);
+    if (note) void store.patch(scope, note.id, { interrupted: true, stop_reason: 'error' }).catch(error => {
+      if (error?.name !== 'AbortError' && error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
+        console.warn('Could not save the call recording interruption', { name: error?.name });
+    });
+  } });
   $('phoneSave').disabled = false; $('phoneRecord').disabled = false; notice('');
   await pending();
   if (disposed) return;

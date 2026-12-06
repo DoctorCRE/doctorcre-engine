@@ -160,13 +160,16 @@ const ASSURANCE_CONTRACT = {
 };
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const exact = (v, keys) => object(v) && Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
+function validScope(scope) {
+  const keys = ['workflow_key', 'workflow_version', ...(Object.hasOwn(scope ?? {}, 'work_request_id') ? ['work_request_id'] : [])];
+  return exact(scope, keys) && typeof scope.workflow_key === 'string' &&
+    scope.workflow_key.length >= 1 && scope.workflow_key.length <= 255 &&
+    Number.isSafeInteger(scope.workflow_version) && scope.workflow_version >= 1 &&
+    (!keys.includes('work_request_id') || (typeof scope.work_request_id === 'string' && /^WR-[0-9]{1,12}$/.test(scope.work_request_id)));
+}
 export function assuranceHealthRequest(args) {
   const scope = args?.scope;
-  const keys = ['workflow_key', 'workflow_version', ...(Object.hasOwn(scope ?? {}, 'work_request_id') ? ['work_request_id'] : [])];
-  if (!exact(args, ['scope']) || !exact(scope, keys) || typeof scope.workflow_key !== 'string' ||
-      scope.workflow_key.length < 1 || scope.workflow_key.length > 255 ||
-      !Number.isSafeInteger(scope.workflow_version) || scope.workflow_version < 1 ||
-      (keys.includes('work_request_id') && (typeof scope.work_request_id !== 'string' || !/^WR-[0-9]{1,12}$/.test(scope.work_request_id)))) {
+  if (!exact(args, ['scope']) || !validScope(scope)) {
     throw new TypeError('read-assurance-health requires an exact workflow scope');
   }
   return { scope: { ...scope } };
@@ -189,10 +192,8 @@ const digest = v => typeof v === 'string' && /^sha256:[a-f0-9]{64}$/.test(v);
 const list = (v, allowed) => Array.isArray(v) && v.every(item => allowed.includes(item)) && new Set(v).size === v.length;
 const refs = v => Array.isArray(v) && v.every(text);
 function sameScope(a, b) {
-  try {
-    assuranceHealthRequest({ scope: a }); assuranceHealthRequest({ scope: b });
-    return a.workflow_key === b.workflow_key && a.workflow_version === b.workflow_version && a.work_request_id === b.work_request_id;
-  } catch { return false; }
+  return validScope(a) && validScope(b) &&
+    a.workflow_key === b.workflow_key && a.workflow_version === b.workflow_version && a.work_request_id === b.work_request_id;
 }
 function validProjection(answer, scope) {
   const c = ASSURANCE_CONTRACT;
@@ -284,6 +285,10 @@ export async function loadAssuranceHealth(client, scope, { timeoutMs = 8000 } = 
       // eslint-disable-next-line no-restricted-syntax -- A single timeoutMs deadline per assurance-health read; the timer is cleared in finally and failure returns null without retry.
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('assurance read timeout')), timeoutMs); }),
     ]);
-  } catch { return null; }
+  } catch (error) {
+    if (error?.name !== 'AbortError' && ![401, 403].includes(error?.status))
+      console.warn('Could not read assurance health', { name: error?.name });
+    return null;
+  }
   finally { clearTimeout(timer); }
 }

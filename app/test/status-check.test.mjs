@@ -76,7 +76,8 @@ test("the snapshot holds no payload rows", () => {
   }
 });
 
-test("readSnapshot returns null on garbage and on a throwing storage, and round-trips a real one", () => {
+test("snapshots fall back on invalid data or refused storage and report unexpected failures", (t) => {
+  const warn = t.mock.method(console, "warn", () => {});
   const store = new Map();
   const storage = { getItem: (key) => (store.has(key) ? store.get(key) : null), setItem: (key, value) => store.set(key, value) };
   assert.equal(readSnapshot(storage), null, "an empty device has no snapshot");
@@ -88,12 +89,24 @@ test("readSnapshot returns null on garbage and on a throwing storage, and round-
   store.set(SNAPSHOT_KEY, JSON.stringify({ schema: "doctorcre-status-snapshot.v1", saved_at: "not a time", reads: [] }));
   assert.equal(readSnapshot(storage), null);
 
-  const throwing = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
-  assert.equal(readSnapshot(throwing), null);
-  assert.equal(writeSnapshot(throwing, snapshotFromReads({}, Date.parse(CLOCK))), false, "a refusing store is not an error");
-  assert.equal(readSnapshot(null), null);
-
   const snapshot = snapshotFromReads({ [APP_READ_ID]: answered() }, Date.parse(CLOCK));
+  const blocked = {
+    getItem: () => { throw new DOMException("Synthetic storage refusal", "SecurityError"); },
+    setItem: () => { throw new DOMException("Synthetic storage quota", "QuotaExceededError"); },
+  };
+  const failing = {
+    getItem: () => { throw new TypeError("Synthetic read details"); },
+    setItem: () => { throw new TypeError("Synthetic write details"); },
+  };
+  for (const unavailable of [null, blocked, failing]) {
+    assert.equal(readSnapshot(unavailable), null);
+    assert.equal(writeSnapshot(unavailable, snapshot), false);
+  }
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ["Could not read the saved status snapshot", { name: "TypeError" }],
+    ["Could not save the status snapshot", { name: "TypeError" }],
+  ]);
+
   assert.equal(writeSnapshot(storage, snapshot), true);
   const back = readSnapshot(storage);
   assert.equal(back.saved_at, CLOCK);

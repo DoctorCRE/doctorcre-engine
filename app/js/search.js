@@ -240,7 +240,11 @@ function findRelations(query, signal) {
   const params = new URLSearchParams({ ...buildFindArguments(query), contract: SEARCH_RELATIONS_VERSION });
   return readWithDeadline(async (signal) => {
     const response = await sessionFetch(`/api/engine/find?${params}`, { signal });
-    const payload = await response.json().catch(() => null);
+    const payload = await response.json().catch(error => {
+      if (!(error instanceof SyntaxError) && error?.name !== "AbortError")
+        console.warn("Could not read the Search response", { status: response.status });
+      return null;
+    });
     if (!response.ok) throw Object.assign(new Error(`Search response ${response.status}`), { status: response.status, payload });
     return payload;
   }, { signal });
@@ -406,7 +410,12 @@ function wire() {
 
 /** Reading `localStorage` itself throws when the browser blocks storage. */
 function browserStorage() {
-  try { return globalThis.localStorage || null; } catch { return null; }
+  try { return globalThis.localStorage || null; }
+  catch (error) {
+    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not access Search storage", { name: error?.name });
+    return null;
+  }
 }
 
 /**
@@ -430,7 +439,10 @@ export function mountSearch({ client: searchClient, storage: storageImpl } = {})
     view.recents = readRecentSearches(storage, savedViewActor);
     renderSavedViews();
     renderRecentSearches();
-  }).catch(() => {});
+  }).catch(error => {
+    if (!boundary?.revoked && error?.name !== "AbortError" && ![401, 403].includes(error?.status))
+      console.warn("Could not load saved Search preferences", { name: error?.name });
+  });
   globalThis.addEventListener?.('doctorcre-session-invalidated', () => {
     savedViewActor = null; view.views = []; view.recents = []; view.query = ''; view.payload = null; view.status = 'idle';
     searchReads.invalidate(); clearTimeout(idleTimer);

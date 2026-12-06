@@ -441,6 +441,10 @@ export function readChartsView(storage) {
 export function writeChartsView(storage, view) {
   const next = Object.freeze({ ownerOpen: view?.ownerOpen === true });
   if (!storage) return next;
-  try { storage.setItem(CHARTS_VIEW_KEY, JSON.stringify(next)); } catch { /* a convenience, never a requirement */ }
+  try { storage.setItem(CHARTS_VIEW_KEY, JSON.stringify(next)); }
+  catch (error) {
+    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not save the Charts view", { name: error?.name });
+  }
   return next;
 }

@@ -96,6 +96,38 @@ test('live notices coalesce behind a fallback read and unload cancels an outstan
   await Promise.all([fallback, replacement]);
   assert.equal(reads.length, 3);
 });
+test('a failed live notice is reported and the next revalidation still reads', async t => {
+  const { document, window } = clock();
+  document.defaultView = window;
+  const warn = t.mock.method(console, 'warn', () => {});
+  const first = Promise.withResolvers();
+  let notify, reads = 0;
+  const live = mountLiveRefresh({
+    document, keys: ['calendar'],
+    subscribe(_document, _keys, read) {
+      notify = read;
+      return () => {};
+    },
+    async refresh() {
+      reads++;
+      if (reads === 1) return first.promise;
+      if (reads === 3) throw new DOMException('Synthetic cancellation', 'AbortError');
+      return true;
+    },
+  });
+  t.after(() => live.dispose());
+
+  const notice = notify();
+  const revalidation = live.refresh();
+  first.reject(new TypeError('Synthetic read details'));
+  await notice;
+  assert.equal(await revalidation, true);
+  await notify();
+  assert.equal(reads, 3);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['Live refresh failed', { name: 'TypeError' }],
+  ]);
+});
 test('read eligibility preserves a draft while polling resumes after the draft closes', async () => {
   const c = clock(); let draft = true, reads = 0;
   const handle = mountAutoRefresh({ ...c, shouldRefresh: () => !draft, refresh: () => { reads++; } });

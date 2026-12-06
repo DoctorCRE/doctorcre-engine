@@ -4,6 +4,24 @@ import { createMcpRequests } from '../js/mcp-requests.mjs';
 import { createLiveClient } from '../js/live-client.js';
 import { createLeadBoardClient } from '../js/leads-client.js';
 
+test('MCP reports unreadable HTTP diagnostics by status and keeps plain text errors usable', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const request = createMcpRequests({ fetchImpl: async () => ({
+    ok: false, status: 502,
+    text: async () => { throw new TypeError('synthetic diagnostic details'); },
+  }) });
+  assert.deepEqual(await request('synthetic-read'), {
+    kind: 'unconfirmed', reason: 'http', status: 502, body: '', payload: undefined,
+  });
+  const plain = createMcpRequests({ fetchImpl: async () => new Response('Synthetic outage', { status: 502 }) });
+  assert.deepEqual(await plain('synthetic-read'), {
+    kind: 'unconfirmed', reason: 'http', status: 502, body: 'Synthetic outage', payload: undefined,
+  });
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['Could not read the MCP error response', { status: 502 }],
+  ]);
+});
+
 test('Live change polling keeps its bounded GET interface and normalized events', async () => {
   const sent = [];
   const client = createLiveClient({ docContext: false, fetchImpl: async (path, init) => {
