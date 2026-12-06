@@ -99,6 +99,7 @@ import {
 import { partnerMarketingQueue } from "./marketing/queue.ts";
 import { marketingReadings } from "./marketing/readings.ts";
 import { postReview } from "./marketing/review.ts";
+import { socialSignIn } from "./marketing/sign-in.ts";
 import { marketingSpikes } from "./marketing/spikes.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
 import { marketingTemplates } from "./marketing/templates.ts";
@@ -315,6 +316,7 @@ partnerApi.route("/api/engine", knowledgeReview);
 partnerApi.route("/api/engine", knowledgeDrafts);
 partnerApi.route("/api/engine", marketKnowledge);
 partnerApi.route("/api/engine", syncStatus);
+partnerApi.route("/api/engine", socialSignIn);
 partnerApi.route("/api/engine", partnerMarketingWeek);
 partnerApi.route("/api/engine", partnerMarketingQueue);
 partnerApi.route("/api/engine", marketingTemplates);

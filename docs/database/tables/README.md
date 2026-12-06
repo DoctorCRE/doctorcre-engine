@@ -46,6 +46,7 @@
 | [next.attention_interrupt_delivery](next.attention_interrupt_delivery.md)                     | 5       |         | BASE TABLE |
 | [next.attention_release_assignment](next.attention_release_assignment.md)                     | 6       |         | BASE TABLE |
 | [next.attention_sweep_delivery](next.attention_sweep_delivery.md)                             | 4       |         | BASE TABLE |
+| [next.brand_term](next.brand_term.md)                                                         | 1       |         | BASE TABLE |
 | [next.building_ownership](next.building_ownership.md)                                         | 12      |         | BASE TABLE |
 | [next.calendar_agenda](next.calendar_agenda.md)                                               | 7       |         | BASE TABLE |
 | [next.calendar_occurrence](next.calendar_occurrence.md)                                       | 7       |         | BASE TABLE |
@@ -263,7 +264,7 @@
 | [next.portal_website_properties](next.portal_website_properties.md)                           | 9       |         | VIEW       |
 | [next.portal_website_redirect](next.portal_website_redirect.md)                               | 6       |         | BASE TABLE |
 | [next.portal_websites](next.portal_websites.md)                                               | 3       |         | VIEW       |
-| [next.post](next.post.md)                                                                     | 19      |         | BASE TABLE |
+| [next.post](next.post.md)                                                                     | 20      |         | BASE TABLE |
 | [next.post_handoff](next.post_handoff.md)                                                     | 4       |         | BASE TABLE |
 | [next.post_media](next.post_media.md)                                                         | 10      |         | BASE TABLE |
 | [next.post_quality_check](next.post_quality_check.md)                                         | 10      |         | BASE TABLE |
@@ -287,7 +288,7 @@
 | [next.role](next.role.md)                                                                     | 7       |         | BASE TABLE |
 | [next.rotation_rule](next.rotation_rule.md)                                                   | 2       |         | BASE TABLE |
 | [next.save_receipt](next.save_receipt.md)                                                     | 7       |         | BASE TABLE |
-| [next.social_account](next.social_account.md)                                                 | 11      |         | BASE TABLE |
+| [next.social_account](next.social_account.md)                                                 | 12      |         | BASE TABLE |
 | [next.social_sign_in](next.social_sign_in.md)                                                 | 6       |         | BASE TABLE |
 | [next.space_need](next.space_need.md)                                                         | 19      |         | BASE TABLE |
 | [next.specialty](next.specialty.md)                                                           | 6       |         | BASE TABLE |
@@ -711,6 +712,7 @@
 | next.portal_write_party                          | uuid                | wanted_session text, wanted_deal uuid                                                                                                                                                                                       | FUNCTION |
 | next.post_approval_reasons                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_approved_before_scheduled              | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.post_blotato_before_engine_publishes_from   | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_checked_before_auto                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.post_day_7                                  | record              | as_of timestamp with time zone                                                                                                                                                                                              | FUNCTION |
 | next.post_engine_publishes_from                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
@@ -765,6 +767,7 @@
 | next.settle_doc_standing_turn                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_filing_proposals                     | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.settle_workflow_proposal                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.social_account_one_publisher                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_change                                | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_doc_turn_requeue                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.stamp_review                                | trigger             |                                                                                                                                                                                                                             | FUNCTION |

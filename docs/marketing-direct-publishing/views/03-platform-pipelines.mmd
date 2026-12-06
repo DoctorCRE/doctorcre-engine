@@ -1,0 +1,49 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	p1(["Review closes an hour before the post"])
+	p2{{"Account still signed in?"}}
+	p3["Prepare the media"]
+	p4["LinkedIn: upload images, PDF or video"]
+	p5["Facebook: upload photos or start the Reel"]
+	p6["Instagram: build the post and let it process"]
+	p7["X: upload images, never video"]
+	p8{{"Post time, and media ready?"}}
+	p9["Claim the post so only one run sends it"]
+	p10{{"Brand firewall and platform limits pass?"}}
+	p11(["Platform receives the post"])
+	p12(["Published, with its link"])
+	p13(["Failed: the platform said no"])
+	p14(["No answer in 30 minutes: never resent, partner checks"])
+	p15(["Failed: needs a new sign-in, or the video never finished"])
+	p16["Check again next minute"]
+	p1 -->|Text is final| p2
+	p2 -->|Yes| p3
+	p2 -->|No, at post time| p15
+	p3 -->|LinkedIn| p4
+	p3 -->|Facebook| p5
+	p3 -->|Instagram| p6
+	p3 -->|X| p7
+	p4 -->|Uploaded| p8
+	p5 -->|Uploaded| p8
+	p6 -->|Processing| p8
+	p7 -->|Uploaded| p8
+	p8 -.->|Not yet| p16
+	p16 -.->|Retry| p8
+	p8 -->|Video still not ready 15 minutes late| p15
+	p8 -->|Yes| p9
+	p9 -->|Then| p10
+	p10 -->|No| p13
+	p10 -->|Yes| p11
+	p11 -->|Says yes| p12
+	p11 -->|Says no| p13
+	p11 -->|Silent| p14
+	class p1,p12,p13,p14,p15 terminal
+	class p11 worker
+	class p3 stage
+	class p4,p5,p6,p7,p9,p16 step
+	class p2,p8,p10 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

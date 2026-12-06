@@ -324,18 +324,21 @@ export function withDocLink<T>(
 ) {
 	const hash = credentialHash(credential);
 	return nextTransaction(connection, "save", async (tx) => {
-		await sql`select set_config('engine.doc_link_hash', ${hash}, true)`.execute(
-			tx,
-		);
-		const link = await tx
-			.selectFrom("doc_link")
-			.select("owner_user_id")
-			.where("credential_hash", "=", hash)
-			.executeTakeFirst();
-		if (!link) return null;
+		// The credential policy reads the hash and an unset owner. The CTE row sets the hash
+		// before the correlated lookup runs, and the lookup runs before its result stamps the owner.
+		const {
+			rows: [link],
+		} = await sql<{ owner: string }>`
+			with link_hash as materialized (
+				select set_config('engine.doc_link_hash', ${hash}, true) as value
+			)
+			select set_config('engine.user_id', (
+				select owner_user_id::text from doc_link where credential_hash = link_hash.value
+			), true) as owner
+			from link_hash`.execute(tx);
+		const owner = link?.owner;
+		if (!owner) return null;
 
-		const owner = link.owner_user_id;
-		await stampOwner(tx, owner);
 		// Re-read under the row lock in case the credential changed after lookup.
 		const current = await tx
 			.selectFrom("doc_link")

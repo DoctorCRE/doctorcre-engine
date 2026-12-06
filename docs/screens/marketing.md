@@ -1,10 +1,10 @@
 # Marketing
 
-Partners plan and review the week's social posts, keep LinkedIn day-7 numbers complete, browse the Campaign Book and approve what the brain learns. The screen holds no marketing rule. Approval modes, rotation, rest dates, freshness, review windows and refusals come from the Engine. [Marketing engine drawing](../marketing-engine/README.md) · [Control room drawing](../marketing-ui-v2/README.md)
+Partners plan and review the week's social posts, keep LinkedIn day-7 numbers complete, browse the Campaign Book, approve what the brain learns and connect their social accounts for direct publishing. The screen holds no marketing rule. Approval modes, rotation, rest dates, freshness, review windows and refusals come from the Engine. [Marketing engine drawing](../marketing-engine/README.md) · [Control room drawing](../marketing-ui-v2/README.md) · [Direct publishing drawing](../marketing-direct-publishing/README.md)
 
 Marketing opens in **Mine** with the signed-in partner's accounts and shared company accounts. When other owners are available, the toolbar offers **All partners** and a button for each other partner or company, named from the Engine's partner list. **All partners** and each owner view are read only. The selected view carries across every tab in the `partner` URL query. The partner buttons stay on screen while another week loads.
 
-The address keeps only values the screen can use. An unknown `partner`, `tab`, `view`, `format`, `approval` or `post` value is removed once without adding a history entry, and the screen shows the default.
+The address keeps only values the screen can use. An unknown `partner`, `tab`, `view`, `format`, `approval` or `post` value is removed once without adding a history entry, and the screen shows the default. A `sign_in` value is always removed the same way.
 
 ## Layout
 
@@ -24,7 +24,7 @@ A partner's LinkedIn Chrome sync that stopped at a sign-in page asks that partne
 
 Queue opens as a Monday-to-Sunday **Calendar** in Central time, with today marked. Each card shows the platform, time, first image or a PDF or video tag, the status and, outside **Mine**, the owner. **List** (`view=list`) keeps the day-grouped list. The platform and needs-approval filters apply to both.
 
-A card or row opens the review workspace (`post`): beside the week on a computer, where the calendar slides to keep the card in view, and a sheet above the bottom menu on smaller screens. Escape or Close returns to the card. A carousel steps by Previous, Next, the thumbnails or the arrow keys. Each check opens to its score, threshold and findings. Why this angle names each approved source and links it to Knowledge. While editing, Changes shows the words removed and added. Editing a post that needed explicit approval sends it back for approval. When another edit lands first, the partner keeps their typed text and saves it onto the new version. Only the account owner or a partner using a shared company account can change a post, and only in **Mine**.
+A card or row opens the review workspace (`post`): beside the week on a computer, where the calendar slides to keep the card in view, and a sheet above the bottom menu on smaller screens. Escape or Close returns to the card. A carousel steps by Previous, Next, the thumbnails or the arrow keys. Each check opens to its score, threshold and findings. A failed post says why in plain words, such as the account needing a new sign-in or the platform refusing it. Why this angle names each approved source and links it to Knowledge. While editing, Changes shows the words removed and added. Editing a post that needed explicit approval sends it back for approval. When another edit lands first, the partner keeps their typed text and saves it onto the new version. Only the account owner or a partner using a shared company account can change a post, and only in **Mine**.
 
 ## LinkedIn day 7
 
@@ -43,3 +43,9 @@ Last week's day-7 coverage and best format follow the selected partner view, as 
 **Needs your review** lists drafts and proposals beside the active rules on a computer and above them on a phone. In **Mine**, approve or decline a revision in one click, edit a draft or proposed rule, or approve all waiting revisions together. Generated lessons support approval and decline. Approved revisions take effect that day.
 
 In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, or a private voice guide. Edit and retire active rules in their own sections. If someone saves a newer version while you edit, the form keeps your text. **All partners** and individual owner views show shared guidance and shared waiting revisions. Each partner can see their private voice guide and private drafts only in **Mine**.
+
+## Accounts
+
+One card per social account: platform and handle, the owner outside **Mine**, the connection (connected, sign in again by a date, sign-in expired or not connected), which publisher posts it now (Blotato, or directly from a Central date) and who signed in when. **Mine** lists the partner's own accounts and the company accounts. The cut-over date is read only.
+
+In **Mine**, an account the partner may connect offers **Connect**, or **Sign in again** once connected, which opens the platform's sign-in. **Disconnect** asks inline first: direct posts from the account stop until it is connected again. Owner views and **All partners** are read only. The sign-in result and a finished disconnect each show once as a status line.

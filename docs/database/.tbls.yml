@@ -304,6 +304,7 @@ viewpoints:
     desc: Tables in this area and their foreign keys, including links to other areas.
     distance: 0
     tables:
+      - next.brand_term
       - next.social_account
       - next.social_sign_in
   - id: tours
