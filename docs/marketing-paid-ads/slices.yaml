@@ -86,15 +86,15 @@
   criteria:
     - text: "PA-7: metaDailyBudget returns floor(cap * 4 / 7) and, for every cap from 1000 to 200000, 1.75 times the budget never exceeds the cap; centsFromAmount returns 1234, 50 and 700 for 12.34, 0.5 and 7 and throws AmountRejected for 1.234, 1e3, -3.00, an empty string and a leading zero."
       proof: { kind: test }
-    - text: "PA-7: campaignBody, adSetBody, creativeBody and adBody return the exact drawn JSON, including regions and zips without a radius, no flexible_spec without interests, positions only for placed platforms, advantage_audience 0 and spend_cap as an integer."
+    - text: "PA-7: campaignBody, adSetBody, creativeBody and adBody return the exact drawn JSON, including regions and zips without a radius, no flexible_spec without interests, positions only for placed platforms, advantage_audience 0, spend_cap as an integer, and special_ad_categories ['HOUSING'] plus special_ad_category_country ['US'] when special_ad_category is 'housing'."
       proof: { kind: test }
-    - text: "PA-7: matchesApproval returns [] for the drawn readback and the drawn field names in order for a changed budget, a widened audience and an ACTIVE object; metaOutcome classifies 2xx, 5xx, no response, rate-limit codes, code 190 and other 4xx as drawn."
+    - text: "PA-7: matchesApproval returns [] for the drawn readback (both 'none' and 'housing') and the drawn field names in order for a changed budget, a widened audience, a mismatched special_ad_categories and an ACTIVE object; metaOutcome classifies 2xx, 5xx, no response, rate-limit codes, code 190 and other 4xx as drawn."
       proof: { kind: test }
     - text: "PA-6, PA-9: against a fake Graph v25.0, find-by-name returns the one existing object or none, each create posts the drawn body with the token only in the Authorization header, setStatus posts PAUSED, ACTIVE or ARCHIVED, and readInsights parses daily rows; every call aborts after 20 seconds and no call stores or logs a response body or the token."
       proof: { kind: test }
   non_goals:
     - "No database access, cron or route; calls take a fetcher, an ad account and a token."
-    - "No campaign budget, budget sharing, special ad category, Lead Ads form or audience expansion."
+    - "No campaign budget, budget sharing, Lead Ads form or audience expansion."
   removed_tests: []
   files:
     - engine/marketing/ads/meta-ads.ts
