@@ -1037,6 +1037,16 @@ class DocRequestFailed extends Error {
   }
 }
 
+function reportDocReadFailure(operation: string, error: unknown, signal?: AbortSignal) {
+  if (
+    signal?.aborted ||
+    (error instanceof Error && error.name === "AbortError") ||
+    (error instanceof Error && "status" in error && (error.status === 401 || error.status === 403))
+  )
+    return;
+  console.warn("Doc read failed", { operation, name: error instanceof Error ? error.name : undefined });
+}
+
 function liveReadDelay(error: unknown): number | undefined {
   if (error instanceof DocRequestFailed) {
     if (error.status === 408 || error.status === 429 || error.status >= 500) return error.retryAfterMs;
@@ -1108,11 +1118,13 @@ async function docFetch<T>(
   signal?.throwIfAborted();
   if (unavailable) throw new ConversationUnavailable();
   if (!response.ok) {
-    throw new DocRequestFailed(
-      response.status,
-      await response.json().catch(() => null),
-      response.headers.get("retry-after") ?? "",
-    );
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+    }
+    throw new DocRequestFailed(response.status, payload, response.headers.get("retry-after") ?? "");
   }
   const result = schema.safeParse(await response.json());
   if (!result.success) throw new InvalidDocResponse("Invalid Doc response");
@@ -2268,12 +2280,7 @@ function unconfirmedEmailAction(action: EmailAction): EmailNotice {
 }
 
 function readPendingEmailAction(storage: TextDraft) {
-  try {
-    const text = storage.read();
-    return text ? pendingEmailAction.safeParse(JSON.parse(text)).data : undefined;
-  } catch {
-    return undefined;
-  }
+  return pendingEmailAction.safeParse(readDraftJson(storage.read())).data;
 }
 
 function recoverEmailAction(draft: EmailDraft, storage: (id: string) => TextDraft) {
@@ -2394,8 +2401,12 @@ function EmailDraftCard({
     if (!pending || busy || notice?.kind === "uncertain") return;
     return refreshWhileVisible(
       async (signal) => {
-        const current = await docFetch(path, docEmailDraft, { signal, boundRead: true }).catch(() => null);
-        if (current && !signal.aborted && !request.current) setUpdated(current);
+        try {
+          const current = await docFetch(path, docEmailDraft, { signal, boundRead: true });
+          if (!signal.aborted && !request.current) setUpdated(current);
+        } catch (error) {
+          reportDocReadFailure("refresh pending email", error, signal);
+        }
       },
       { immediate: false, delay: (visibleMs) => (visibleMs < 60_000 ? 5_000 : 30_000) },
     );
@@ -2475,8 +2486,12 @@ function EmailDraftCard({
         return;
       }
       slot?.write("");
-      const current = await docFetch(path, docEmailDraft, { signal, boundRead: true }).catch(() => null);
-      if (current && !signal.aborted) setUpdated(current);
+      try {
+        const current = await docFetch(path, docEmailDraft, { signal, boundRead: true });
+        if (!signal.aborted) setUpdated(current);
+      } catch (error) {
+        reportDocReadFailure("read email after reconciliation", error, signal);
+      }
     });
   }
 
@@ -3279,12 +3294,13 @@ const templateFormat = {
 };
 const destinationDeal = z.object({ deal_id: z.guid(), name: z.string().min(1) });
 
-function readStoredDecision(value: string) {
+function readDraftJson(value: string): unknown {
+  if (!value) return undefined;
   try {
-    const parsed: unknown = JSON.parse(value);
-    return parsed;
-  } catch {
-    return undefined;
+    return JSON.parse(value);
+  } catch (error) {
+    if (error instanceof SyntaxError) return undefined;
+    throw error;
   }
 }
 
@@ -3518,7 +3534,7 @@ function SkillResultCard({
   const namedDeal = template?.deal_name ?? dealLabel;
   const dealName = namedDeal ?? legacyDealName;
   const publication = kind === "website_publish";
-  const combinedKey = z.object({ id: z.guid(), approval: z.guid() }).safeParse(readStoredDecision(decision)).data;
+  const combinedKey = z.object({ id: z.guid(), approval: z.guid() }).safeParse(readDraftJson(decision)).data;
   const pendingKey = z.guid().safeParse(decision).data;
   const canConfirm = template ? Boolean(dealName && (reviewed || pendingKey)) : reviewed;
   const confirmLabel = template
@@ -4192,13 +4208,7 @@ function KnowledgeDraftCard({
   onSaved: (result: KnowledgeReceipt) => void;
 }) {
   const [draft, setDraft] = useState<KnowledgeDraftState>(() => {
-    try {
-      const stored = knowledgeDraftState.safeParse(JSON.parse(storage.read() || "null"));
-      if (stored.success) return stored.data;
-    } catch {
-      // Older private storage can contain a different draft format.
-    }
-    return { state: "editing", edits: {} };
+    return knowledgeDraftState.safeParse(readDraftJson(storage.read())).data ?? { state: "editing", edits: {} };
   });
   const [notice, setNotice] = useState<{ message: string; fields?: string[] | undefined }>();
   const [saving, setSaving] = useState(false);
@@ -5301,7 +5311,9 @@ function DocChat() {
       .then(({ shares }) => {
         if (!signal.aborted && !retired.current) setShared(shares);
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!retired.current) reportDocReadFailure("read shared chats", error, signal);
+      });
     return () => controller.abort();
   }, [partner]);
 
@@ -5320,7 +5332,9 @@ function DocChat() {
       .then((session) => {
         if (!signal.aborted && !retired.current) setOutreachRead({ generation: outreachGeneration, session });
       })
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!retired.current) reportDocReadFailure("read outreach session", error, signal);
+      });
     return () => controller.abort();
   }, [ready, id, outreachKind, outreachId, originSkill, outreachGeneration]);
 
@@ -5563,6 +5577,10 @@ function DocChat() {
     if (!retired.current) setTurns(saved);
   }
 
+  function reportRevisionRefreshFailure(error: unknown) {
+    if (!retired.current) reportDocReadFailure("refresh email revision", error);
+  }
+
   function opinionModels(turn: Turn) {
     const provider = docProvider.safeParse(turn.answered_by).data;
     const original = turn.answered_model ?? (provider ? { provider, model: null, effort: null } : null);
@@ -5699,7 +5717,7 @@ function DocChat() {
         if (revision && id) {
           setEmailRevision({ context: revision, stale: true });
           setPendingAsk(null);
-          await refreshTurns(id).catch(() => {});
+          await refreshTurns(id).catch(reportRevisionRefreshFailure);
           return;
         }
         if (latestQuestion?.state === "failed" && review) {
@@ -5735,7 +5753,7 @@ function DocChat() {
       setPendingAsk(null);
       if (revision) {
         setEmailRevision(undefined);
-        if (turn.state === "answered") await refreshTurns(conversation_id).catch(() => {});
+        if (turn.state === "answered") await refreshTurns(conversation_id).catch(reportRevisionRefreshFailure);
       }
       if (latest?.idempotency_key !== ask.idempotency_key) {
         privateDraft.current?.("doc-question", id ?? composerId).write("");
@@ -6014,8 +6032,8 @@ function DocChat() {
                     if (retired.current) return;
                     const projected = saved.find((row) => row.id === turn.id);
                     if (projected) setTurns((rows) => rows.map((row) => (row.id === turn.id ? projected : row)));
-                  } catch {
-                    // Keep the refused reply hidden if the current projection cannot be loaded.
+                  } catch (error) {
+                    if (!retired.current) reportDocReadFailure("refresh refused reply", error);
                   }
                 }
                 const credited = creditedModel(turn, !!opinionOf || comparedTurns.has(turn.id));

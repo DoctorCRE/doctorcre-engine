@@ -584,8 +584,14 @@ function assertNotPreferences(key) {
   if (key === PREFERENCES_KEY) throw new Error("saved views never write the workspace preference key");
 }
 
+function reportSearchStorageFailure(operation, error) {
+  if (error?.name === "SecurityError" || error?.name === "QuotaExceededError") return;
+  console.warn("Search storage operation failed", { operation, name: error?.name });
+}
+
 export function readSavedViews(storage, actor) {
-  try { storage?.removeItem(SAVED_VIEWS_KEY); } catch {}
+  try { storage?.removeItem(SAVED_VIEWS_KEY); }
+  catch (error) { reportSearchStorageFailure("clear legacy views", error); }
   if (typeof actor !== "string" || !actor) return Object.freeze([]);
   if (!storage) return Object.freeze([]);
   let raw = null;
@@ -610,9 +616,8 @@ export function writeSavedViews(storage, views, actor) {
     name: view.name, query: view.query, kinds: Object.freeze([...(view.kinds || [])]),
   })));
   assertNotPreferences(SAVED_VIEWS_KEY);
-  // Storage is a convenience and never a requirement: a browser that refuses it
-  // keeps the views for this page's lifetime and says nothing was stored.
-  try { storage.setItem(`${SAVED_VIEWS_KEY}:${encodeURIComponent(actor)}`, JSON.stringify(next)); } catch { /* a convenience, never a requirement */ }
+  try { storage.setItem(`${SAVED_VIEWS_KEY}:${encodeURIComponent(actor)}`, JSON.stringify(next)); }
+  catch (error) { reportSearchStorageFailure("save views", error); }
   return next;
 }
 
@@ -653,7 +658,8 @@ function normalizeRecentSearches(queries) {
 }
 
 export function readRecentSearches(storage, actor) {
-  try { storage?.removeItem(RECENT_SEARCHES_KEY); } catch {}
+  try { storage?.removeItem(RECENT_SEARCHES_KEY); }
+  catch (error) { reportSearchStorageFailure("clear legacy recents", error); }
   if (typeof actor !== "string" || !actor) return Object.freeze([]);
   if (!storage) return Object.freeze([]);
   let raw = null;
@@ -668,8 +674,8 @@ export function writeRecentSearches(storage, queries, actor) {
   if (typeof actor !== "string" || !actor) return Object.freeze([]);
   const next = normalizeRecentSearches(queries);
   assertNotPreferences(RECENT_SEARCHES_KEY);
-  // The caller keeps the returned list, so chips survive storage that is blocked or full.
-  try { storage?.setItem(`${RECENT_SEARCHES_KEY}:${encodeURIComponent(actor)}`, JSON.stringify(next)); } catch { /* a convenience, never a requirement */ }
+  try { storage?.setItem(`${RECENT_SEARCHES_KEY}:${encodeURIComponent(actor)}`, JSON.stringify(next)); }
+  catch (error) { reportSearchStorageFailure("save recents", error); }
   return next;
 }
 

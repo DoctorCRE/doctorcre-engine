@@ -60,9 +60,19 @@ const FEED_PATH = "/api/engine/updates";
 
 async function engineRequest(path, init) {
   const response = await fetchRead(path, init);
-  const payload = await response.json().catch(() => null);
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch (error) {
+    if (response.ok || !(error instanceof SyntaxError)) throw error;
+  }
   if (!response.ok) throw Object.assign(new Error("Updates request unavailable"), { status: response.status, payload });
   return payload;
+}
+
+function reportUpdatesFailure(operation, error) {
+  if ([401, 403].includes(error?.status) || error?.name === "AbortError") return;
+  console.warn("Updates operation failed", { operation, name: error?.name });
 }
 
 function engineWrite(path, body = {}) {
@@ -890,7 +900,7 @@ const markAllOperation = tab => `updates:mark-all:${tab}`;
 
 async function refreshGlobalBadge() {
   try { renderNotificationBadge((await client.updatesCount()).unread_count); }
-  catch { /* The page's last verified badge remains visible. */ }
+  catch (error) { reportUpdatesFailure("refresh unread badge", error); }
 }
 
 function markAllUpdates() {
@@ -1097,7 +1107,9 @@ function mountOpeningPageSetting() {
   try {
     const stored = localStorage.getItem(key);
     if (Array.from(select.options).some(option => option.value === stored)) saved = stored;
-  } catch {}
+  } catch {
+    message.textContent = "Couldn’t read the opening page on this device.";
+  }
   select.value = saved;
   select.disabled = false;
   select.addEventListener("change", () => {
@@ -1257,7 +1269,9 @@ async function boot() {
           refresh: () => takeFeed({ keepExtent: true }),
         });
       }
-    } catch { /* Signed-out or refused reads keep the regular Updates error state. */ }
+    } catch (error) {
+      if (!session?.revoked) reportUpdatesFailure("open record panel", error);
+    }
     $("updatesTabs").hidden = false;
   }
   if (!updatesPage) mountNotificationBadge(client);

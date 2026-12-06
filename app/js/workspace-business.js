@@ -392,8 +392,24 @@ function formatMoment(value) {
 }
 
 function formatDay(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? null : date.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: DATE_ONLY.test(value) ? "UTC" : BUSINESS_TIME_ZONE });
+  const calendarDay = DATE_ONLY.test(value);
+  const date = new Date(calendarDay ? `${value}T00:00:00Z` : value);
+  if (Number.isNaN(date.valueOf()) || (calendarDay && date.toISOString().slice(0, 10) !== value)) return null;
+  return date.toLocaleDateString("en-US", { dateStyle: "medium", timeZone: calendarDay ? "UTC" : BUSINESS_TIME_ZONE });
+}
+
+async function readDirectoryJson(response) {
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error instanceof SyntaxError) return null;
+    throw error;
+  }
+}
+
+function reportDirectoryFailure(operation, error) {
+  if (view.signedOut || error?.name === "AbortError" || isSessionExpiry(error?.status, error?.code)) return;
+  console.warn("Directory operation failed", { operation, name: error?.name });
 }
 
 const HEALTH_LABEL = {
@@ -1432,7 +1448,7 @@ async function loadTiles() {
   try {
     const response = await fetchRead(tilesRequestUrl(query), { headers: { accept: "application/json" }, cache: "no-store" });
     if (response.status === 401) return expireNow();
-    const body = await response.json().catch(() => null);
+    const body = await readDirectoryJson(response);
     if (!response.ok && isSessionExpiry(response.status, body?.error)) return expireNow();
     if (response.ok) payload = tilesFrom(dataset, body);
     if (payload && dataset === "clients") facets = body.facets;
@@ -1731,7 +1747,11 @@ function syncSinceLastVisit(recordId) {
         request: sessionFetch,
       }),
     };
-  }).catch(() => {});
+  }).catch(error => {
+    if (gen !== panelSinceLastVisitGen || session.revoked) return;
+    host.hidden = true;
+    reportDirectoryFailure("open visit history", error);
+  });
 }
 
 window.addEventListener("doctorcre-session-invalidated", disposeSinceLastVisit);
@@ -1872,7 +1892,9 @@ function renderRecordPanel() {
         }
         vendorSharedNote.mount(form);
         form.hidden = false;
-      }).catch(() => {});
+      }).catch(error => {
+        if (form.isConnected) reportDirectoryFailure("open shared vendor note", error);
+      });
     }
     const note = dom.panelBody.querySelector(".client-note > p");
     if (note) note.nextElementSibling.hidden = !note.nextElementSibling.open && note.scrollHeight <= note.clientHeight;
@@ -2048,7 +2070,7 @@ async function loadList(reason = "initial") {
       if (!acceptsResponse(view.list.sequence, sequence)) return;
       return settleList({ status: "error", code: failure.error || "INTERNAL_ERROR" }, sequence);
     }
-    const payload = await response.json().catch(() => null);
+    const payload = await readDirectoryJson(response);
     if (!acceptsResponse(view.list.sequence, sequence)) return;
     // Shape AND echo are checked: an answer to a different filter is not an
     // answer to this one, however fresh it is.
@@ -2104,8 +2126,9 @@ async function loadVendorEmail(id, email, sequence) {
     const response = await fetchRead(path, { headers: { accept: "application/json" }, cache: "no-store" });
     if (response.status === 401) return expireNow();
     if (response.ok) thread = emailConversation(await response.json());
-  } catch {
-    // The card and summary are still usable when the exact thread cannot be read.
+  } catch (error) {
+    if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
+    reportDirectoryFailure("read vendor conversation", error);
   }
   if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
   view.record.emailThread = thread;
@@ -2160,7 +2183,7 @@ async function loadRecord(id, { focusOnOpen = false, relationshipRuling = null }
       return settle("error", rawError || fallbackCode);
     }
     if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
-    const payload = await response.json().catch(() => null);
+    const payload = await readDirectoryJson(response);
     if (!validRecordPayload(payload, view.dataset, id, { people: view.dataset === 'vendors' })) return settle("error", "FRESHNESS_UNKNOWN");
     if (view.dataset === 'vendors' && initialBootMode.mode === 'fixture' && payload.record.loan_programs?.includes('Example Equipment Loan')) {
       const details = await (await dealroomClient()).getFixtureLoanPrograms(id);
@@ -2554,10 +2577,11 @@ async function savedPracticeTypes(owner) {
   try {
     const response = await fetchRead(tilesRequestUrl({ ...defaultQuery("clients"), owner }), { headers: { accept: "application/json" }, cache: "no-store" });
     if (response.status === 401) return expireNow();
-    const body = await response.json().catch(() => null);
+    const body = await readDirectoryJson(response);
     if (!response.ok && isSessionExpiry(response.status, body?.error)) return expireNow();
     return response.ok ? tilesFrom("clients", body)?.practice_types : null;
-  } catch {
+  } catch (error) {
+    reportDirectoryFailure("read practice types", error);
     return null;
   }
 }
@@ -2711,8 +2735,8 @@ function start() {
 async function mountBadge() {
   try {
     await mountNotificationBadge(await dealroomClient());
-  } catch {
-    // Fails quiet, same as mountNotificationBadge's own catch.
+  } catch (error) {
+    reportDirectoryFailure("open unread badge", error);
   }
 }
 

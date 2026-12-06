@@ -911,12 +911,24 @@ function noteCellBase(cell, event) {
 // Device layout preferences survive sign-out, like dealroom-theme.
 const boardFoldKey = (actor, phase) => `dealroom-board-fold:${actor}:${phase}`;
 
+function reportDealStorageFailure(operation, error) {
+  if (error?.name === 'SecurityError' || error?.name === 'QuotaExceededError') return;
+  console.warn('Deals storage operation failed', { operation, name: error?.name });
+}
+
+function reportDealFailure(operation, error) {
+  if ([401, 403].includes(error?.status) || error?.name === 'AbortError') return;
+  console.warn('Deals operation failed', { operation, name: error?.name });
+}
+
 function readBoardFolds(actor) {
   if (actor) {
     try {
       return new Set(OPEN_COLUMNS.map(({ slug }) => slug)
         .filter(slug => localStorage.getItem(boardFoldKey(actor, slug)) === 'true'));
-    } catch {}
+    } catch (error) {
+      reportDealStorageFailure('read board layout', error);
+    }
   }
   return new Set();
 }
@@ -925,7 +937,10 @@ const listPreferencesKey = actor => `dealroom-list-preferences:${actor}`;
 
 function readDealListPreferences(actor) {
   let saved;
-  try { if (actor) saved = JSON.parse(localStorage.getItem(listPreferencesKey(actor))); } catch {}
+  try { if (actor) saved = JSON.parse(localStorage.getItem(listPreferencesKey(actor))); }
+  catch (error) {
+    if (!(error instanceof SyntaxError)) reportDealStorageFailure('read list layout', error);
+  }
   return {
     groupBy: listGrouping.has(saved?.groupBy) ? saved.groupBy : 'phase',
     parkedOpen: saved?.parkedOpen === true,
@@ -939,7 +954,9 @@ function saveDealListPreferences() {
   const { groupBy, folds, columns, parkedOpen } = state.list;
   try {
     localStorage.setItem(listPreferencesKey(state.selfActor), JSON.stringify({ groupBy, folds: [...folds], columns: [...columns], parkedOpen }));
-  } catch {}
+  } catch (error) {
+    reportDealStorageFailure('save list layout', error);
+  }
 }
 
 function writeDealFilters() {
@@ -2576,7 +2593,10 @@ function loadSuggestionEmails(detail) {
       continue;
     }
     suggestionEmails.set(id, null);
-    void readDealProposal(id).catch(() => null).then(read => {
+    void readDealProposal(id).catch(error => {
+      if (slot(id)) reportDealFailure('read suggestion email', error);
+      return null;
+    }).then(read => {
       suggestionEmails.set(id, suggestionEmail(read, email?.activity_id) || false);
       show(slot(id), id);
     });
@@ -2667,7 +2687,9 @@ function setSuggestionEdit(form, editing, focus = true) {
   const owner = form.elements.owner_party_id;
   if (editing) {
     enhanceDealDate(form.elements.due_on, 'Due date');
-    if (owner.disabled) void loadSuggestionOwners(owner).catch(() => {});
+    if (owner.disabled) void loadSuggestionOwners(owner).catch(error => {
+      if (owner.isConnected && !fields.hidden) reportDealFailure('read suggestion owners', error);
+    });
   } else {
     form.elements.what.value = form.elements.what.defaultValue;
     setDealDate(form.elements.due_on, form.elements.due_on.defaultValue);
@@ -2700,7 +2722,9 @@ function readProposalAsks(detail) {
     void readDealProposal(holder.proposal_id).then(answer => {
       if (slot.isConnected && state.panelDetail === detail)
         slot.hidden = !hasPendingProposalAsk(answer, holder);
-    }).catch(() => {});
+    }).catch(error => {
+      if (slot.isConnected && state.panelDetail === detail) reportDealFailure('read proposal ask', error);
+    });
   }
 }
 
@@ -3788,7 +3812,7 @@ async function loadFieldHistoryLabels(detail) {
           fieldHistoryUsersCache = next;
           Object.assign(users, next);
         })
-        .catch(() => {}),
+        .catch(error => reportDealFailure('read field history authors', error)),
     );
   }
   if (!fieldHistoryMarketsCache) {
@@ -3806,7 +3830,7 @@ async function loadFieldHistoryLabels(detail) {
           fieldHistoryMarketsCache = next;
           Object.assign(markets, next);
         })
-        .catch(() => {}),
+        .catch(error => reportDealFailure('read field history markets', error)),
     );
   }
   if (reads.length) await Promise.all(reads);
@@ -3900,7 +3924,9 @@ function paintPanel(detail) {
         request: sessionFetch,
         onHighlightFields: highlightFields,
       });
-    }).catch(() => {});
+    }).catch(error => {
+      if (!retired && !session.revoked) reportDealFailure('open visit history', error);
+    });
   }
   const fieldHistoryDetails = $('dealFieldHistoryDetails');
   const fieldHistoryHost = $('dealFieldHistory');
@@ -4412,7 +4438,9 @@ function wireBoard() {
         const key = boardFoldKey(state.selfActor, slug);
         if (folded) localStorage.setItem(key, 'true');
         else localStorage.removeItem(key);
-      } catch {}
+      } catch (error) {
+        reportDealStorageFailure('save board layout', error);
+      }
     }
     renderBoard({ revealFocusedStage: true });
   });
@@ -5184,7 +5212,10 @@ async function boot() {
   });
   const live = state.mode === 'live';
   mountVisibilityPoll({ periodic: !live, lifecycle: true, poll: async () => { await refreshPanel(); } });
-  mountVisibilityPoll({ periodic: !live, lifecycle: live, poll: () => pollOnce().catch(() => false) });
+  mountVisibilityPoll({ periodic: !live, lifecycle: live, poll: () => pollOnce().catch(error => {
+    reportDealFailure('refresh deal changes', error);
+    return false;
+  }) });
   mountVisibilityPoll({ periodic: !live, lifecycle: live || state.client.changeFeedEnabled === false,
     poll: () => state.boardSync.requestRefresh(live ? 'return' : 'periodic') });
   if (live) {
@@ -5216,7 +5247,10 @@ function savedTourWrite(key, scope) {
   try {
     const draft = JSON.parse(sessionStorage.getItem(key));
     return draft?.sessionBinding === `sha256:${scope}` ? draft : null;
-  } catch { return null; }
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) reportDealStorageFailure('read saved tour draft', error);
+    return null;
+  }
 }
 
 function tourDraftDownload(urls, [label, filename, blob]) {
@@ -5259,7 +5293,9 @@ async function readSavedTourDrafts(scope) {
     return { drafts, recordingsUnavailable: false };
   } catch {
     return { drafts, recordingsUnavailable: true };
-  } finally { await store?.close().catch(() => {}); }
+  } finally {
+    await store?.close().catch(error => reportDealFailure('close tour recording storage', error));
+  }
 }
 
 const tourRecovery = globalThis.document?.getElementById('oldToursRecovery');
@@ -5276,7 +5312,9 @@ if (tourRecovery && document.documentElement.dataset.partnerSignIn === 'engine')
     const revokeDownloads = () => { urls.splice(0).forEach(url => URL.revokeObjectURL(url)); };
     window.addEventListener('pagehide', revokeDownloads, { once: true });
     window.addEventListener('doctorcre-session-invalidated', revokeDownloads, { once: true });
-    void session.verify().then(() => { tourRecovery.hidden = button.hidden = false; }).catch(() => {});
+    void session.verify().then(() => { tourRecovery.hidden = button.hidden = false; }).catch(error => {
+      if (!session.revoked) reportDealFailure('verify tour draft access', error);
+    });
     button.addEventListener('click', async () => {
       button.disabled = true;
       status.hidden = false;
