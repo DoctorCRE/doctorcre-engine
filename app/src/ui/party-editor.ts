@@ -486,34 +486,40 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     });
   }
 
-  async function read(partyId: string): Promise<unknown> {
-    const response = await fetch(`/api/engine/parties/${encodeURIComponent(partyId)}`, {
-      headers: { accept: "application/json" },
-      cache: "no-store",
-      credentials: "same-origin",
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => null);
-    return response?.ok ? response.json().catch(() => null) : null;
+  async function readPartyJson(path: string, signal: AbortSignal, cache?: RequestCache): Promise<unknown> {
+    try {
+      const response = await fetch(path, {
+        headers: { accept: "application/json" },
+        credentials: "same-origin",
+        ...(cache && { cache }),
+        signal,
+      });
+      return response.ok ? await response.json() : null;
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError"))
+        console.warn("Party editor read failed", { name: error instanceof Error ? error.name : undefined });
+      return null;
+    }
+  }
+
+  function read(partyId: string) {
+    return readPartyJson(`/api/engine/parties/${encodeURIComponent(partyId)}`, AbortSignal.timeout(10_000), "no-store");
   }
 
   // Another record opens in the list that holds it, this one first.
   async function openOther(form: HTMLFormElement, partyId: string) {
     const payload = await read(partyId);
+    if (!dialog.open || !form.isConnected) return;
+    if (!isRecord(payload)) return status("This record could not be opened.");
     const lists: Dataset[] = dataset() === "clients" ? ["clients", "vendors"] : ["vendors", "clients"];
-    const list = lists.find((name) => isRecord(payload) && isRecord(payload[PROFILE[name]]));
+    const list = lists.find((name) => isRecord(payload[PROFILE[name]]));
     if (list) return done(partyId, undefined, list);
-    if (dialog.open && form.isConnected) status("That record is not a client or vendor, so it cannot open here.");
+    status("That record is not a client or vendor, so it cannot open here.");
   }
 
   type PracticeChoices = { types: string[][]; stages: string[][] };
   async function readPracticeChoices(): Promise<PracticeChoices | undefined> {
-    const response = await fetch("/api/engine/clients/practice-types", {
-      headers: { accept: "application/json" },
-      cache: "no-store",
-      credentials: "same-origin",
-      signal: AbortSignal.timeout(10_000),
-    }).catch(() => null);
-    const body: unknown = response?.ok ? await response.json().catch(() => null) : null;
+    const body = await readPartyJson("/api/engine/clients/practice-types", AbortSignal.timeout(10_000), "no-store");
     if (!isRecord(body) || !Array.isArray(body.practice_types) || !Array.isArray(body.practice_stages)) return;
     return {
       types: body.practice_types.flatMap((row: unknown) =>
@@ -746,12 +752,10 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         }
         const controller = new AbortController();
         search = controller;
-        const response = await fetch(`/api/engine/parties/search?${new URLSearchParams({ query })}`, {
-          headers: { accept: "application/json" },
-          credentials: "same-origin",
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
-        }).catch(() => null);
-        const payload: unknown = response?.ok ? await response.json().catch(() => null) : null;
+        const payload = await readPartyJson(
+          `/api/engine/parties/search?${new URLSearchParams({ query })}`,
+          AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
+        );
         if (controller.signal.aborted || !form.isConnected || !dialog.open) return;
         search = undefined;
         const parties = isRecord(payload) && Array.isArray(payload.parties) ? payload.parties.filter(isRecord) : null;

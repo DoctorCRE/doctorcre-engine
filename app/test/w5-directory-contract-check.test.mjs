@@ -232,6 +232,18 @@ test('Vendor contact dates keep their calendar day while timestamps use Central'
   app.renderRecordPanel();
   assert.equal(document.querySelector('.relationship-metric:last-child strong').textContent, 'Mar 8, 2026');
   assert.match(app.formatMoment('2026-03-08T00:00:00Z'), /^Mar 7, 2026.*6:00 PM$/);
+  const originalZone = process.env.TZ;
+  try {
+    for (const zone of ['Pacific/Honolulu', 'Pacific/Kiritimati']) {
+      process.env.TZ = zone;
+      assert.equal(app.formatMoment('2024-02-29'), 'Feb 29, 2024', zone);
+      assert.equal(app.formatMoment('2026-03-08'), 'Mar 8, 2026', zone);
+      assert.equal(app.formatMoment('2026-02-29'), null, zone);
+    }
+  } finally {
+    if (originalZone === undefined) delete process.env.TZ;
+    else process.env.TZ = originalZone;
+  }
 });
 
 test('A vendor shows one relationship by shape, word and name color, the same on its row and its card', () => {

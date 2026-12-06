@@ -581,9 +581,9 @@ test("highlightParts leaves text unmarked for an empty or blank query", () => {
 });
 
 const blockedStorage = () => ({
-  getItem() { throw new Error("storage blocked"); },
-  setItem() { throw new Error("storage blocked"); },
-  removeItem() { throw new Error("storage blocked"); },
+  getItem() { throw new DOMException("Storage blocked", "SecurityError"); },
+  setItem() { throw new DOMException("Storage blocked", "SecurityError"); },
+  removeItem() { throw new DOMException("Storage blocked", "SecurityError"); },
 });
 
 const mapStorage = () => {

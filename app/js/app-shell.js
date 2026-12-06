@@ -5,7 +5,7 @@ import { createMcpRequests } from './mcp-requests.mjs';
 import { privateSession } from './private-session.js';
 import { mountAppLayout } from "./app-layout.js";
 import { TOUCH_LAYOUT } from "./touch-layout.js";
-import { mountPrefs } from "./shell.js";
+import { mountPrefs, warnPreferenceStorage } from "./shell.js";
 import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
 import { mountAutoRefresh } from "./auto-refresh.mjs";
 import { mountNavigation } from "./navigation.js";
@@ -111,9 +111,12 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     const scope = new URL('/tours/', location.href);
     void root.defaultView.navigator.serviceWorker?.getRegistration(scope.href).then(registration => {
       if (registration?.scope === scope.href) return registration.update();
-    }).catch(() => {});
+    }).catch(error => {
+      if (error?.name !== 'AbortError') console.warn('Could not update the offline tour service worker.');
+    });
   }
   const history = () => import('./ui-switcher-history.generated.js');
+  const warnRecents = () => console.warn('Could not record recent workspace destinations.');
   // eslint-disable-next-line no-restricted-syntax -- One frame after initial page readiness records local recents; it performs no network reads or polling.
   const track = () => root.defaultView.requestAnimationFrame(() => {
     void Promise.all([history(), import('./doc-context.js')]).then(([{ rememberAddress, rememberDestination }, { pageDocContext }]) => {
@@ -122,12 +125,14 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
       pageDocContext?.subscribe(snapshot => {
         if (!retired && snapshot.selected?.kind === 'deal') rememberDestination(`deal:${snapshot.selected.id}`);
       });
-    }).catch(() => {});
+    }).catch(warnRecents);
   });
   const homeRoot = pathname === '/' && root.getElementById('homeRoot');
   if (homeRoot && !homeRoot.dataset.homeReady) homeRoot.addEventListener('doctorcre:home-ready', track, { once: true });
   else track();
-  root.defaultView.addEventListener('popstate', () => { if (!retired) void history().then(({ rememberAddress }) => rememberAddress(location.href)).catch(() => {}); });
+  root.defaultView.addEventListener('popstate', () => {
+    if (!retired) void history().then(({ rememberAddress }) => rememberAddress(location.href)).catch(warnRecents);
+  });
   const search = host.querySelector('.app-shell-search');
   const toggle = root.createElement('button');
   toggle.type = 'button';
@@ -171,7 +176,12 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
     }
   }, true);
   const shortcuts = mountKeyboardShortcuts({ root, openSearch: open, openAdd: event => picker.handleShortcut(event, false) });
-  root.defaultView.addEventListener('doctorcre-session-invalidated', () => { retired = true; toggle.disabled = true; shortcuts.dispose(); void history().then(({ clearRecents }) => clearRecents()).catch(() => {}); }, { once: true });
+  root.defaultView.addEventListener('doctorcre-session-invalidated', () => {
+    retired = true;
+    toggle.disabled = true;
+    shortcuts.dispose();
+    void history().then(({ clearRecents }) => clearRecents()).catch(() => console.warn('Could not clear recent workspace destinations.'));
+  }, { once: true });
   const home = pathname === '/' && root.getElementById('homeRoot');
   const ready = home && !home.dataset.homeReady
     ? new Promise(resolve => home.addEventListener('doctorcre:home-ready', resolve, { once: true }))
@@ -355,8 +365,16 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
   root.addEventListener("keydown", (event) => { if (event.key === "Escape" && !panel.hidden) { close(); avatar.focus(); } });
   const assist = host.querySelector("#colorAssistButton");
   const applyAssist = (enabled) => { root.documentElement.dataset.colorAssist = enabled ? "on" : "off"; assist.setAttribute("aria-pressed", String(enabled)); };
-  try { applyAssist(localStorage.getItem("dealroom-color-assist") === "on"); } catch { applyAssist(false); }
-  assist.onclick = () => { const enabled = root.documentElement.dataset.colorAssist !== "on"; applyAssist(enabled); try { localStorage.setItem("dealroom-color-assist", enabled ? "on" : "off"); } catch {} };
+  let colorAssist = false;
+  try { colorAssist = localStorage.getItem("dealroom-color-assist") === "on"; }
+  catch (error) { warnPreferenceStorage(error); }
+  applyAssist(colorAssist);
+  assist.onclick = () => {
+    const enabled = root.documentElement.dataset.colorAssist !== "on";
+    applyAssist(enabled);
+    try { localStorage.setItem("dealroom-color-assist", enabled ? "on" : "off"); }
+    catch (error) { warnPreferenceStorage(error); }
+  };
   const boot = resolveDealroomBoot(globalThis.location);
   const boundary = privateSession();
   const workspace = reactWorkspaceRequested ? mountFlaggedWorkspace(root, pathname, () => !boundary?.revoked) : null;
@@ -382,7 +400,7 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
           if (boundary.revoked || !panel.hidden || root.querySelector('dialog:modal') || preferences.hasSeenWalkthrough(identity.slug)) return;
           openWalkthrough(root);
           preferences.rememberWalkthrough(identity.slug);
-        }).catch(() => {});
+        }).catch(() => console.warn('Could not open the App walkthrough.'));
       }
     } catch {
       if (!boundary?.revoked) {

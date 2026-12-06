@@ -675,6 +675,10 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // Resolves false when the read failed for a reason other than sign-in, so
   // background refresh retries soon; a superseded read resolves undefined.
   const sessionDenied = error => ["unauthorized", "not_authenticated"].includes(error?.code) || [401, 403].includes(error?.status);
+  function reportLeadFailure(operation, error) {
+    if (disposed || sessionDenied(error) || error?.name === "AbortError") return;
+    console.warn("Lead operation failed", { operation, name: error?.name });
+  }
   function clearQuiet() {
     ++state.quietEpoch;
     state.quiet = null;
@@ -735,8 +739,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     paintWriteControls();
     $("leadBoard").setAttribute("aria-busy", "true");
     // The board read rides the same session cookie, so it starts beside the identity check; nothing renders until both agree.
-    const workspace = client.getWorkspace();
-    workspace.catch(() => {});
+    const workspace = client.getWorkspace().then(response => ({ response }), error => ({ error }));
     try {
       const actor = await client.getActor();
       if (epoch !== state.epoch) return;
@@ -744,7 +747,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       if (state.actor && actor !== state.actor) { clearPrivateView(); startQuietRead(epoch); }
       state.actor = actor;
       state.identityReady = true;
-      const response = await observeDocRead("getWorkspace", [], () => workspace);
+      const response = await observeDocRead("getWorkspace", [], async () => {
+        const result = await workspace;
+        if ("error" in result) throw result.error;
+        return result.response;
+      });
       if (epoch !== state.epoch) return;
       const next = validateLeadWorkspace(response);
       const leads = next.leads.map(lead => {
@@ -892,7 +899,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
           request: sessionFetch,
         }),
       };
-    }).catch(() => {});
+    }).catch(error => {
+      if (gen !== leadSinceLastVisitGen) return;
+      host.hidden = true;
+      reportLeadFailure("open visit history", error);
+    });
   }
   win.addEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit);
   function paintDetail(detail, intent = null) {
@@ -1129,8 +1140,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     try {
       const saved = await client.acknowledgeLeadEmail(lead, crypto.randomUUID(), actor);
       if (saved.lead_id === lead.id && emailAcknowledgements.get(lead.id) === attempt) clearEmailBadge(lead.id);
-    } catch {
-      // Keep the badge until a confirmed save or a later read clears it.
+    } catch (error) {
+      if (emailAcknowledgements.get(lead.id) === attempt) reportLeadFailure("acknowledge email", error);
     } finally {
       if (emailAcknowledgements.get(lead.id) === attempt) emailAcknowledgements.delete(lead.id);
     }
@@ -1205,7 +1216,10 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const stepRead = id === linkedLeadId && stepId
       ? import("./live-client.js")
         .then(({ createLiveClient }) => createLiveClient().getRelationshipNetwork({ step: stepId }))
-        .catch(() => null)
+        .catch(error => {
+          if (current()) reportLeadFailure("read linked step", error);
+          return null;
+        })
       : null;
     try {
       const response = resolvedDetail ? { detail: resolvedDetail } : await client.getLeadDetail(lead ?? { id });

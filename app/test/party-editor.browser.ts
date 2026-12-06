@@ -482,12 +482,15 @@ test("Open on another record's email opens it in the list that holds it", async 
     how_found: "inbound",
     vertical: null,
   });
+  let otherReads = 0;
   const { page } = await setup(
     t,
     `/clients?record=${firstClient}`,
     (call) =>
       call.path === `/api/engine/parties/${otherVendor}`
-        ? { status: 200, json: { ...vendorParty, party_id: otherVendor, client: null, vendor: vendorProfile } }
+        ? ++otherReads === 1
+          ? { status: 503, json: {} }
+          : { status: 200, json: { ...vendorParty, party_id: otherVendor, client: null, vendor: vendorProfile } }
         : call.method === "POST" && call.path === `/api/engine/parties/${party}`
           ? {
               status: 409,
@@ -499,6 +502,10 @@ test("Open on another record's email opens it in the list that holds it", async 
   await page.locator("#recordPanel").getByRole("button", { name: "Edit" }).click();
   const dialog = page.getByRole("dialog", { name: "Edit Demo Practice 01" });
   await dialog.getByLabel("Email").fill("shared@example.test");
+  await dialog.getByRole("button", { name: "Save changes" }).click();
+  await dialog.getByRole("button", { name: "Open Demo Partner 02" }).click();
+  await dialog.getByText("This record could not be opened.").waitFor();
+  assert.equal(await dialog.getByLabel("Email").inputValue(), "shared@example.test");
   await dialog.getByRole("button", { name: "Save changes" }).click();
   await dialog.getByRole("button", { name: "Open Demo Partner 02" }).click();
   await page.waitForURL(`**/vendors?record=${otherVendor}`);
