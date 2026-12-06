@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { HeldInvoiceSelection, HeldInvoices } from "../../../shared/invoices.ts";
 import { mountDateInput } from "./date-input.ts";
+import { type Child as DomChild, dom } from "./dom.ts";
 import { refreshWhileVisible } from "./visible-refresh.ts";
 
 type Child = Node | string | number | null | undefined | Child[];
@@ -84,11 +85,6 @@ type Party = { role: string; name: string; party_id?: string; actor?: string | n
 export type PeopleDeal = { client_id?: string | null; client_name?: string | null };
 type Person = { name: string; role: string; href: string };
 
-const esc = (value: unknown) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
-  );
 const GOES_OUT = { lease_signed: "the lease is signed", purchase_closed: "the purchase closes" } as const;
 const ROLES: Record<string, string> = {
   landlord_rep: "Landlord's broker",
@@ -168,16 +164,22 @@ function isParty(value: unknown): value is Party {
   );
 }
 
-export function dealPeopleHtml(deal: PeopleDeal, parties: unknown): string {
-  const rows = dealPeople(deal, Array.isArray(parties) ? parties.filter(isParty) : [])
-    .map(({ name, role, href }) => {
-      const label = `<span class="deal-person-name">${esc(name)}</span> <span class="deal-person-role">${esc(role)}</span>`;
-      return `<li>${href ? `<a href="${esc(href)}">${label}</a>` : label}</li>`;
-    })
-    .join("");
-  return `<section class="deal-side-tile deal-people" aria-labelledby="deal-people-heading"><h2 id="deal-people-heading">People</h2>${
-    rows ? `<ul>${rows}</ul>` : "<p>No one recorded on this deal.</p>"
-  }</section>`;
+export function dealPeopleSection(document: Document, deal: PeopleDeal, parties: unknown) {
+  const { el } = dom(document);
+  const rows = dealPeople(deal, Array.isArray(parties) ? parties.filter(isParty) : []).map(({ name, role, href }) => {
+    const label = [
+      el("span", { class: "deal-person-name" }, name),
+      " ",
+      el("span", { class: "deal-person-role" }, role),
+    ];
+    return el("li", null, href ? el("a", { href: href }, label) : label);
+  });
+  return el(
+    "section",
+    { class: "deal-side-tile deal-people", "aria-labelledby": "deal-people-heading" },
+    el("h2", { id: "deal-people-heading" }, "People"),
+    rows.length ? el("ul", null, rows) : el("p", null, "No one recorded on this deal."),
+  );
 }
 
 function isInvoice(value: unknown): value is DealInvoice {
@@ -185,23 +187,43 @@ function isInvoice(value: unknown): value is DealInvoice {
 }
 
 /** The three marks, or one line before any happens or once every payment is in. */
-export function dealInvoiceHtml(invoice: unknown, dateWords: (day: string) => string): string {
-  if (!isInvoice(invoice)) return "";
+export function dealInvoiceSection(document: Document, invoice: unknown, dateWords: (day: string) => string) {
+  const { el } = dom(document);
+  if (!isInvoice(invoice)) return null;
   const { trigger, triggered_on, payments } = invoice;
   // Payments invoiced or paid on the same day show that day once.
   const days = (key: keyof Payment) =>
     [...new Set(payments.map((payment) => payment[key]).filter((day): day is string => !!day))].sort();
   const paid = days("paid_on");
   const sent = days("sent_on");
-  const head = (line: string) =>
-    `<section class="deal-side-tile deal-invoice" aria-labelledby="deal-invoice-heading"><h2 id="deal-invoice-heading">Invoice</h2>${line}`;
+  const head = (...children: DomChild[]) =>
+    el(
+      "section",
+      { class: "deal-side-tile deal-invoice", "aria-labelledby": "deal-invoice-heading" },
+      el("h2", { id: "deal-invoice-heading" }, "Invoice"),
+      children,
+    );
   if (payments.length && payments.every((payment) => payment.paid_on))
-    return `${head(`<p>Invoice paid on ${esc(dateWords(paid.at(-1) ?? ""))}</p>`)}</section>`;
+    return head(el("p", null, "Invoice paid on ", dateWords(paid.at(-1) ?? "")));
   const waiting = !triggered_on && !sent.length;
   const mark = (label: string, days: string[]) =>
-    `<div><dt>${label}</dt>${days.length ? days.map((day) => `<dd>${esc(dateWords(day))}</dd>`).join("") : "<dd>Not yet</dd>"}</div>`;
-  const line = waiting && trigger ? `<p>Goes out when ${GOES_OUT[trigger]}</p>` : "";
-  return `${head(line)}<dl class="deal-invoice-marks">${mark("Triggered", triggered_on ? [triggered_on] : [])}${mark("Sent", sent)}${mark("Paid", paid)}</dl></section>`;
+    el(
+      "div",
+      null,
+      el("dt", null, label),
+      days.length ? days.map((day) => el("dd", null, dateWords(day))) : el("dd", null, "Not yet"),
+    );
+  const line = waiting && trigger ? el("p", null, "Goes out when ", GOES_OUT[trigger]) : "";
+  return head(
+    line,
+    el(
+      "dl",
+      { class: "deal-invoice-marks" },
+      mark("Triggered", triggered_on ? [triggered_on] : []),
+      mark("Sent", sent),
+      mark("Paid", paid),
+    ),
+  );
 }
 
 const heldInvoiceReview = z.object({
@@ -469,11 +491,30 @@ const tourStatus = {
   unavailable: "Catch me up is unavailable for this deal.",
 };
 
-export function dealOverviewCatchUpSlotHtml(deal: { id: string; name?: string | null }, mounted: boolean): string {
+export function dealOverviewCatchUpSlot(
+  document: Document,
+  deal: { id: string; name?: string | null },
+  mounted: boolean,
+) {
+  const { el } = dom(document);
   const inner = mounted
-    ? '<section class="deal-side-tile deal-catch-up" aria-labelledby="deal-catch-up-heading"><h2 id="deal-catch-up-heading">Catch me up</h2><div id="dealCatchUp" tabindex="-1"></div></section>'
+    ? el(
+        "section",
+        { class: "deal-side-tile deal-catch-up", "aria-labelledby": "deal-catch-up-heading" },
+        el("h2", { id: "deal-catch-up-heading" }, "Catch me up"),
+        el("div", { id: "dealCatchUp", tabindex: "-1" }),
+      )
     : "";
-  return `<div class="deal-overview-slot" data-overview-slot="pre-call-catch-up" data-deal-id="${esc(deal.id)}" data-deal-name="${esc(deal.name ?? "")}">${inner}</div>`;
+  return el(
+    "div",
+    {
+      class: "deal-overview-slot",
+      "data-overview-slot": "pre-call-catch-up",
+      "data-deal-id": deal.id,
+      "data-deal-name": deal.name ?? "",
+    },
+    inner,
+  );
 }
 
 export function dealTourNodes(tour: TourView | null, status: TourStatus, live = false): Child[] {

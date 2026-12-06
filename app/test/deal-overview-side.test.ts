@@ -1,8 +1,20 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import { type ActivityPorts, renderLatestActivity, renderOverviewNoteForm } from "../src/ui/deal-activity.ts";
-import { dealInvoiceHtml, dealOverviewCatchUpSlotHtml, dealPeople } from "../src/ui/deal-overview-side.ts";
+import {
+  type ActivityPorts,
+  renderLatestActivity as latestActivity,
+  renderOverviewNoteForm as overviewNoteForm,
+} from "../src/ui/deal-activity.ts";
+import { dealInvoiceSection, dealOverviewCatchUpSlot, dealPeople } from "../src/ui/deal-overview-side.ts";
+
+const { document } = new JSDOM().window;
+const dealInvoiceHtml = (invoice: unknown, dateWords: (day: string) => string) =>
+  dealInvoiceSection(document, invoice, dateWords)?.outerHTML ?? "";
+const renderLatestActivity = (detail: unknown, options: Parameters<typeof latestActivity>[2]) =>
+  latestActivity(document, detail, options).outerHTML;
+const renderOverviewNoteForm = (options: Parameters<typeof overviewNoteForm>[1]) =>
+  overviewNoteForm(document, options).outerHTML;
 
 const words = (day: string) => day;
 const text = (html: string) =>
@@ -248,7 +260,7 @@ test("Overview Communication deduplicates before slicing to eight, uses saved su
   assert.match(html, /Landlord confirmed Friday tour/);
   assert.doesNotMatch(html, /Private foreign body that must not appear/);
 
-  const noteHtml = renderOverviewNoteForm({ note: "Draft <note>", canNote: true, ports: activityPorts });
+  const noteHtml = renderOverviewNoteForm({ note: "Draft <note>", canNote: true });
   assert.match(noteHtml, /id="overviewNoteForm"/);
   assert.match(noteHtml, /Draft &lt;note&gt;/);
 
@@ -263,14 +275,14 @@ test("Overview Communication deduplicates before slicing to eight, uses saved su
 
 test("Overview reserves the pre-call catch-up slot with exact deal context when empty or mounted", () => {
   const deal = { id: "00000000-0000-4000-8000-00000000d150", name: "Example <Cedar> Dental" };
-  const empty = dealOverviewCatchUpSlotHtml(deal, false);
-  assert.match(empty, /data-overview-slot="pre-call-catch-up"/);
-  assert.match(empty, /data-deal-id="00000000-0000-4000-8000-00000000d150"/);
-  assert.match(empty, /data-deal-name="Example &lt;Cedar&gt; Dental"/);
-  assert.doesNotMatch(empty, /id="dealCatchUp"/);
+  const empty = dealOverviewCatchUpSlot(document, deal, false);
+  assert.equal(empty.dataset.overviewSlot, "pre-call-catch-up");
+  assert.equal(empty.dataset.dealId, deal.id);
+  assert.equal(empty.dataset.dealName, deal.name);
+  assert.equal(empty.querySelector("#dealCatchUp"), null);
 
-  const mounted = dealOverviewCatchUpSlotHtml(deal, true);
-  assert.match(mounted, /data-overview-slot="pre-call-catch-up"/);
-  assert.match(mounted, /id="dealCatchUp"/);
-  assert.match(mounted, /Catch me up/);
+  const mounted = dealOverviewCatchUpSlot(document, deal, true);
+  assert.equal(mounted.dataset.overviewSlot, "pre-call-catch-up");
+  assert.ok(mounted.querySelector("#dealCatchUp"));
+  assert.equal(mounted.querySelector("h2")?.textContent, "Catch me up");
 });

@@ -1,3 +1,5 @@
+import { dom } from "./dom.ts";
+
 type Outcome = "pending" | "confirmed_sent" | "failed";
 
 const labels: Record<Outcome, string> = {
@@ -43,9 +45,14 @@ export function sendOutcomeLabel(outcome: Outcome) {
   return labels[outcome];
 }
 
-export function filedSendOutcomeHtml(value: unknown, activityId: unknown): string {
+export function filedSendOutcome(document: Document, value: unknown, activityId: unknown) {
   const delivery = sendOutcome(value);
-  return delivery?.outcome === "confirmed_sent" && activityId && delivery.email_activity_id === activityId
-    ? `<span class="send-outcome" data-outcome="${delivery.outcome}"><span aria-hidden="true"></span>${sendOutcomeLabel(delivery.outcome)}</span>`
-    : "";
+  if (delivery?.outcome !== "confirmed_sent" || !activityId || delivery.email_activity_id !== activityId) return null;
+  const { el } = dom(document);
+  return el(
+    "span",
+    { class: "send-outcome", "data-outcome": delivery.outcome },
+    el("span", { "aria-hidden": "true" }),
+    sendOutcomeLabel(delivery.outcome),
+  );
 }

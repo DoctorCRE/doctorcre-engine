@@ -1,4 +1,5 @@
-import { filedSendOutcomeHtml } from "./ui-send-outcome.generated.js";
+import { dom } from "./ui-dom.generated.js";
+import { filedSendOutcome } from "./ui-send-outcome.generated.js";
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
 import { mountEngineDirectorySelection } from "./ui-directory-selection.generated.js";
 import { mountSavedListViews } from "./ui-saved-list-views.generated.js";
@@ -7,13 +8,13 @@ import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generate
 import { scrollAtEdge } from './touch-layout.js';
 import { quickAddParty } from "./ui-quick-add.generated.js";
 import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
-import { parseOpportunityTiming, timingMarkup } from './ui-lead-opportunity-timing.generated.js';
+import { parseOpportunityTiming, renderTiming } from './ui-lead-opportunity-timing.generated.js';
 import { parseReachability } from './ui-lead-reachability.generated.js';
 import { mountLeadResearch } from './ui-lead-research.generated.js';
 import { mountLeadGuidance } from './ui-lead.generated.js';
 import { createPageBudget } from './read-budget.mjs';
-import { workCard } from './work-card.js';
-import { linkRecordNames } from './ui-record-links.generated.js';
+import { workCardNode } from './work-card.js';
+import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { businessDay, BUSINESS_TIME_ZONE } from './business-date.js';
 import { shortDay, toDay } from './calendar-model.js';
 import { mountPartyStep, repeatMark } from "./ui-step-repeat.generated.js";
@@ -36,7 +37,6 @@ const historyTail = (detail, kind) => detail?.[kind].at(-1)?.[historyKeys[kind]]
 const validateLeadWorkspace = value => validateWorkspace(value, parseOpportunityTiming);
 const validateLeadDetail = (value, id) => validateDetail(value, id, parseOpportunityTiming);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const esc = value => String(value ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const yearIfNeeded = date => businessDay(date).slice(0, 4) !== businessDay().slice(0, 4) ? "numeric" : undefined;
 const shortDate = (value, calendarDate = false) => {
   const day = (calendarDate && toDay(value)) || (Number.isFinite(Date.parse(value)) && businessDay(new Date(value)));
@@ -45,18 +45,30 @@ const shortDate = (value, calendarDate = false) => {
 const stamp = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString("en-US", { timeZone: BUSINESS_TIME_ZONE, month: "short", day: "numeric", year: yearIfNeeded(new Date(value)), hour: "numeric", minute: "2-digit", hour12: true }) : "—";
 const summary = value => String(value || "").split(/\n\s*\n/)[0].slice(0, 230);
 const ownerName = owner => owner ? partnerName(owner) : "Unclaimed";
-const claimButton = lead => !lead.owner && normalizedStage(lead) !== "archived" ? `<button data-claim="${esc(lead.id)}">Claim</button>` : "";
+const claimButton = (el, lead) => !lead.owner && normalizedStage(lead) !== "archived" ? el("button", { "data-claim": lead.id }, "Claim") : "";
 // Opportunity and qualified leads hand off to the Prospects lane's Add deal, the same conversion it runs.
-const turnIntoDealLink = lead => ["opportunity", "qualified"].includes(normalizedStage(lead)) && UUID.test(lead.party_id ?? "")
-  ? `<a class="btn" href="/deals?${new URLSearchParams({ prospect: lead.party_id, convert: "1" })}">Turn into deal</a>` : "";
+const turnIntoDealLink = (el, lead) => ["opportunity", "qualified"].includes(normalizedStage(lead)) && UUID.test(lead.party_id ?? "")
+  ? el("a", { "class": "btn", "href": `/deals?${new URLSearchParams({ prospect: lead.party_id, convert: "1" })}` }, "Turn into deal") : "";
 const readOnlyMessage = "Can't edit right now. Refresh to try again.";
-const skeletonCard = '<div class="lead-skeleton" aria-hidden="true"><span class="skeleton-line"></span><span class="skeleton-line"></span><span class="skeleton-line"></span></div>';
-const options = (rows, selected, all) => `<option value="">${all}</option>${rows.map(([key, text]) => `<option value="${esc(key)}"${key === selected ? " selected" : ""}>${esc(text)}</option>`).join("")}`;
+const skeletonCard = el => el("div", { "class": "lead-skeleton", "aria-hidden": "true" },
+  el("span", { "class": "skeleton-line" }),
+  el("span", { "class": "skeleton-line" }),
+  el("span", { "class": "skeleton-line" }),
+);
+const options = (el, rows, selected, all) => [el("option", { "value": "" }, all), rows.map(([key, text]) => el("option", { "value": key, ...(key === selected ? { "selected": "" } : null) }, text))];
 
 export const sharedNotesOn = (doc = document) => dealsSaveToEngine(doc) &&
   doc.documentElement.hasAttribute("data-home-today-from-engine");
 
-export const sharedNoteForm = '<form class="activity-note"><label>Note <textarea name="text" rows="2" maxlength="10000" required></textarea></label> <button class="btn" type="submit">Add note</button><p role="status"></p></form>';
+export const sharedNoteForm = (doc = document) => {
+  const { el } = dom(doc);
+  return el("form", { "class": "activity-note" },
+  el("label", null, "Note ", el("textarea", { "name": "text", "rows": "2", "maxlength": "10000", "required": "" })),
+  " ",
+  el("button", { "class": "btn", "type": "submit" }, "Add note"),
+  el("p", { "role": "status" }),
+  );
+};
 
 export function createSharedNote(target, actor, onSaved) {
   let value = "", typedAt = null, confirmedPrefix = null, attempt = null, saving = false, message = "";
@@ -185,6 +197,7 @@ export function createSharedNote(target, actor, onSaved) {
 }
 
 export function mountLeadsWorkspace(doc = document, client = createLeadBoardClient(), { mapFactory = mountTerritoryMap } = {}) {
+  const { el, fragment } = dom(doc);
   const $ = id => doc.getElementById(id), win = doc.defaultView || globalThis.window;
   const parseLeadRoute = search => {
     const query = new URLSearchParams(search || "");
@@ -323,7 +336,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
 
   function reachOutButton(lead) {
     if (doc.documentElement.dataset.partnerSignIn !== "engine" || !UUID.test(lead.id)) return "";
-    return `<button type="button" data-reach-out="${esc(lead.id)}" aria-disabled="${Boolean(outreach?.pending)}">Reach out</button><span class="outreach-status" role="status">${outreachMessage(lead.id)}</span>`;
+    return [el("button", { "type": "button", "data-reach-out": lead.id, "aria-disabled": Boolean(outreach?.pending) }, "Reach out"), el("span", { "class": "outreach-status", "role": "status" }, outreachMessage(lead.id))];
   }
 
   function paintOutreach() {
@@ -373,21 +386,27 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     && typeof lead.revision === "string" && Boolean(lead.revision) && UUID.test(lead.id);
   function selectionControl(lead) {
     return selectionOn && state.identityReady && canSelectLead(lead)
-      ? `<label class="directory-select"><input type="checkbox" id="select-${esc(lead.id)}" data-select-lead="${esc(lead.id)}" aria-label="Select ${esc(leadTitle(lead))}"></label>` : "";
+      ? el("label", { "class": "directory-select" },
+        el("input", { "type": "checkbox", "id": `select-${lead.id}`, "data-select-lead": lead.id, "aria-label": `Select ${leadTitle(lead)}` }),
+      ) : "";
   }
   function card(lead) {
     const editable = hasLeadVersion(lead);
-    const dragHandle = editable ? '<span class="drag-handle" data-drag-handle aria-hidden="true"></span>' : "";
+    const dragHandle = editable ? el("span", { "class": "drag-handle", "data-drag-handle": "", "aria-hidden": "true" }) : "";
     const badge = lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared"
-      ? '<span class="lead-email-badge">New from email</span>' : "";
+      ? el("span", { "class": "lead-email-badge" }, "New from email") : "";
     const outreachAction = reachOutButton(lead);
-    const cardActions = `${selectionControl(lead)}${claimButton(lead)}<button type="button" data-quick-menu="${esc(lead.id)}" aria-label="Quick actions"><span aria-hidden="true">⋯</span></button>`;
-    return workCard({ variant: "tile", className: "lead-card", attributes: `data-lead-id="${esc(lead.id)}" data-selected="${lead.id === state.selectedId}" draggable="${editable}"`,
-      title: `${dragHandle}<button class="lead-open" data-open="${esc(lead.id)}" aria-pressed="${lead.id === state.selectedId}"><span data-lead-name>${esc(leadTitle(lead))}</span></button>`,
-      meta: esc(ownerName(lead.owner)),
+    const cardActions = [selectionControl(lead), claimButton(el, lead), el("button", { "type": "button", "data-quick-menu": lead.id, "aria-label": "Quick actions" },
+      el("span", { "aria-hidden": "true" }, "⋯"),
+    )];
+    return workCardNode(el, { variant: "tile", className: "lead-card", attributes: { "data-lead-id": lead.id, "data-selected": lead.id === state.selectedId, draggable: editable },
+      title: [dragHandle, el("button", { "class": "lead-open", "data-open": lead.id, "aria-pressed": lead.id === state.selectedId },
+        el("span", { "data-lead-name": "" }, leadTitle(lead)),
+      )],
+      meta: ownerName(lead.owner),
       status: followUp(lead)?.days_overdue > 0 ? "Follow-up late" : "",
-      body: badge + (editable ? "" : `<p>${readOnlyMessage}</p>`),
-      actions: `${outreachAction ? `<div class="lead-card-outreach">${outreachAction}</div>` : ""}<div class="lead-card-tools">${cardActions}</div>` });
+      body: [badge, editable ? "" : el("p", null, readOnlyMessage)],
+      actions: [outreachAction ? el("div", { "class": "lead-card-outreach" }, outreachAction) : "", el("div", { "class": "lead-card-tools" }, cardActions)] });
   }
   function focusIdentity(node) {
     const container = node?.closest?.("#leadBoard, #detailBody, #marketCounts, #territoryMapFrame");
@@ -404,7 +423,16 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       .find(node => node.getAttribute(identity.attr) === identity.value && node.dataset.clientId === identity.client);
     (node || $(identity.container === "detailBody" ? "closeDetail" : "refreshBoard")).focus({ preventScroll: true });
   }
-  const emptyStagesNote = count => count ? `<p class="stages-hidden"><span>${state.showEmptyStages ? `Showing ${count} stage${count === 1 ? "" : "s"} with no leads` : `${count} stage${count === 1 ? "" : "s"} hidden`}</span> <button type="button" data-toggle-empty-stages aria-pressed="${state.showEmptyStages}"><span aria-hidden="true">${state.showEmptyStages ? "− " : "+ "}</span>${state.showEmptyStages ? "Hide empty stages" : "Show empty stages"}</button></p>` : "";
+  const emptyStagesNote = count => count ? el("p", { "class": "stages-hidden" },
+    el("span", null,
+      state.showEmptyStages ? `Showing ${count} stage${count === 1 ? "" : "s"} with no leads` : `${count} stage${count === 1 ? "" : "s"} hidden`,
+    ),
+    " ",
+    el("button", { "type": "button", "data-toggle-empty-stages": "", "aria-pressed": state.showEmptyStages },
+      el("span", { "aria-hidden": "true" }, state.showEmptyStages ? "− " : "+ "),
+      state.showEmptyStages ? "Hide empty stages" : "Show empty stages",
+    ),
+  ) : "";
   function render() {
     dismissCardQuickMenu($("leadBoard"));
     renderedQuiet = state.quiet;
@@ -447,26 +475,38 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("leadCount").textContent = resultsReady ? count : loading ? "Loading leads…" : "";
     $("filterSummary").textContent = resultsReady ? `${shown.length} matching ${shown.length === 1 ? "lead" : "leads"}` : "";
     const ownerOptions = owners.map(k => [k, ownerName(k)]);
-    $("ownerFilter").innerHTML = options([...ownerOptions, ["unclaimed", "Unclaimed"]], state.filters.owner, "All owners");
+    $("ownerFilter").replaceChildren(fragment(options(el, [...ownerOptions, ["unclaimed", "Unclaimed"]], state.filters.owner, "All owners")));
     const groups = marketCounts(cohort, state.filters, state.map?.locate, followUp);
-    $("marketFilter").innerHTML = options(markets.map(k => [k, k]), state.filters.market, "All markets");
-    $("specialtyFilter").innerHTML = options(specialties.map(k => [k, k]), state.filters.specialty, "All specialties");
+    $("marketFilter").replaceChildren(fragment(options(el, markets.map(k => [k, k]), state.filters.market, "All markets")));
+    $("specialtyFilter").replaceChildren(fragment(options(el, specialties.map(k => [k, k]), state.filters.specialty, "All specialties")));
     $("clearMarket").hidden = !state.filters.market;
-    $("marketCounts").innerHTML = groups.map(g => `<button data-market="${esc(g.key)}" aria-pressed="${g.key === state.filters.market}"><span>${esc(g.key)}</span><b>${g.count}</b></button>`).join("") || (state.board ? '<p class="empty">No leads in these markets</p>' : "");
+    const marketsContent = groups.length
+      ? groups.map(g => el("button", { "data-market": g.key, "aria-pressed": g.key === state.filters.market },
+          el("span", null, g.key), el("b", null, g.count)))
+      : state.board ? [el("p", { class: "empty" }, "No leads in these markets")] : [];
+    $("marketCounts").replaceChildren(...marketsContent);
     foldMarkets();
     state.map?.update(groups, state.selectedId);
     const currentStage = state.filters.stage;
     const stageCount = stage => resultsReady ? ` · ${visibleLeads(cohort, { ...state.filters, stage }).length}` : "";
-    $("stageFilter").innerHTML = options(
+    $("stageFilter").replaceChildren(fragment(options(el,
       FILTER_STAGES.map(([key, label]) => [key, label + stageCount(key)]), currentStage, "All stages" + stageCount("")
-    );
+    )));
     $("territoryMap").setAttribute("aria-busy", String(loading));
     if (loading) {
-      $("leadBoard").innerHTML = '<span class="sr-only" role="status">Loading leads…</span><div class="stage-columns" aria-hidden="true">' + BOARD_STAGES.map(() => `<section class="stage-column"><div class="stage-head"><span class="skeleton-line"></span></div><div class="lead-stack">${skeletonCard.repeat(2)}</div></section>`).join("") + '</div>';
+      $("leadBoard").replaceChildren(fragment([el("span", { "class": "sr-only", "role": "status" }, "Loading leads…"), el("div", { "class": "stage-columns", "aria-hidden": "true" },
+        BOARD_STAGES.map(() => el("section", { "class": "stage-column" },
+            el("div", { "class": "stage-head" }, el("span", { "class": "skeleton-line" })),
+            el("div", { "class": "lead-stack" }, skeletonCard(el), skeletonCard(el)),
+          )),
+      )]));
     } else if (!resultsReady) {
       $("leadBoard").replaceChildren();
     } else if (!shown.length && Object.values(state.filters).some(Boolean)) {
-      $("leadBoard").innerHTML = '<div class="filtered-empty"><p>No leads match these filters.</p><button id="resetFilters">Reset filters</button></div>';
+      $("leadBoard").replaceChildren(fragment(el("div", { "class": "filtered-empty" },
+        el("p", null, "No leads match these filters."),
+        el("button", { "id": "resetFilters" }, "Reset filters"),
+      )));
       $("resetFilters").addEventListener("click", () => {
         state.filters = { quiet: false, reachability: "", search: "", owner: "", stage: "", market: "", specialty: "" };
         $("leadSearch").value = "";
@@ -474,15 +514,34 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         $("leadSearch").focus({ preventScroll: true });
       });
     } else if (!shown.length) {
-      $("leadBoard").innerHTML = '<div class="filtered-empty"><p>No active leads are on the board.</p><button id="refreshEmptyBoard">Refresh leads</button></div>';
+      $("leadBoard").replaceChildren(fragment(el("div", { "class": "filtered-empty" },
+        el("p", null, "No active leads are on the board."),
+        el("button", { "id": "refreshEmptyBoard" }, "Refresh leads"),
+      )));
       $("refreshEmptyBoard").addEventListener("click", () => refresh());
     } else if (state.filters.stage === "archived") {
-      $("leadBoard").innerHTML = `<div class="filtered-list" aria-label="${stageLabel(state.filters.stage)}">${shown.map(card).join("") || '<p class="empty">No matching leads</p>'}</div>`;
+      $("leadBoard").replaceChildren(fragment(el("div", { "class": "filtered-list", "aria-label": stageLabel(state.filters.stage) },
+        shown.map(card),
+      )));
     } else {
-      $("leadBoard").innerHTML = `<div class="stage-columns">${BOARD_STAGES.map(([key, text]) => {
+      $("leadBoard").replaceChildren(fragment([el("div", { "class": "stage-columns" },
+        BOARD_STAGES.map(([key, text]) => {
         const rows = shown.filter(lead => normalizedStage(lead) === key), expanded = rows.length > 5 && expandedStages.has(key);
-        return `<section class="stage-column" data-expanded="${expanded}" data-mobile-current="${!currentStage || key === currentStage}"${rows.length ? "" : " data-empty"}${!currentStage && !rows.length && !state.showEmptyStages ? ' data-hide-empty="true"' : ""} data-stage="${key}" aria-label="${text}"><h2 class="stage-head">${text}<span>${rows.length}</span>${rows.length > 5 ? `<button type="button" data-expand-stage="${key}" aria-expanded="${expanded}" aria-controls="leads-${key}" aria-label="${expanded ? `Collapse ${text} to 5 leads` : `Show all ${rows.length} ${text} leads`}">${expanded ? "Collapse" : "Show all"}</button>` : ""}</h2><div class="lead-stack" id="leads-${key}">${(expanded ? rows : rows.slice(0, 5)).map(card).join("") || `<p class="stage-empty">No leads in ${text}</p>`}</div></section>`;
-      }).join("")}${emptyStagesNote(currentStage ? 0 : BOARD_STAGES.filter(([key]) => !shown.some(lead => normalizedStage(lead) === key)).length)}</div><button type="button" class="lane-cue" data-lane-step="-1" hidden>‹</button><button type="button" class="lane-cue" data-lane-step="1" hidden></button>`;
+        return el("section", { "class": "stage-column", "data-expanded": expanded, "data-mobile-current": !currentStage || key === currentStage, ...(rows.length ? null : { "data-empty": "" }), ...(!currentStage && !rows.length && !state.showEmptyStages ? { "data-hide-empty": "true" } : null), "data-stage": key, "aria-label": text },
+            el("h2", { "class": "stage-head" },
+              text,
+              el("span", null, rows.length),
+              rows.length > 5 ? el("button", { "type": "button", "data-expand-stage": key, "aria-expanded": expanded, "aria-controls": `leads-${key}`, "aria-label": expanded ? `Collapse ${text} to 5 leads` : `Show all ${rows.length} ${text} leads` },
+                expanded ? "Collapse" : "Show all",
+              ) : "",
+            ),
+            el("div", { "class": "lead-stack", "id": `leads-${key}` },
+              rows.length ? (expanded ? rows : rows.slice(0, 5)).map(card) : el("p", { class: "stage-empty" }, `No leads in ${text}`),
+            ),
+          );
+      }),
+        emptyStagesNote(currentStage ? 0 : BOARD_STAGES.filter(([key]) => !shown.some(lead => normalizedStage(lead) === key)).length),
+      ), el("button", { "type": "button", "class": "lane-cue", "data-lane-step": "-1", "hidden": "" }, "‹"), el("button", { "type": "button", "class": "lane-cue", "data-lane-step": "1", "hidden": "" })]));
     }
 
     if (selectionOn && state.identityReady && state.board) {
@@ -521,7 +580,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const before = boxes.filter(box => box.left < edge.left - 1).length, after = boxes.filter(box => box.right > edge.right + 1).length;
     const handoff = doc.activeElement === back && !before ? ahead : doc.activeElement === ahead && !after ? back : null;
     back.hidden = !before; back.setAttribute("aria-label", `${before} earlier ${stages(before)}`);
-    ahead.hidden = !after; ahead.setAttribute("aria-label", `${after} more ${stages(after)}`); ahead.innerHTML = `${after} more <span aria-hidden="true">›</span>`;
+    ahead.hidden = !after; ahead.setAttribute("aria-label", `${after} more ${stages(after)}`); ahead.replaceChildren(fragment([after, " more ", el("span", { "aria-hidden": "true" }, "›")]));
     columns.style.setProperty("--cue-ahead", `${ahead.offsetWidth}px`);
     for (const [index, lane] of lanes.entries()) {
       lane.toggleAttribute("data-under-back", Boolean(before) && index === before);
@@ -561,15 +620,15 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const box = $("leadBoardError");
     const pending = state.pending;
     $("leadDetailRecovery").hidden = !($("leadDetail").open && pending && pending.kind !== "stage" && pending.lead.id === state.detailId);
-    const command = state.pending ? 'Confirmation pending <button id="checkPending">Check outcome</button>' : esc(state.commandFeedback);
-    const engagements = engagement.values(state.actor).map(pending => `${esc(leadTitle(state.board?.leads.find(lead => lead.prospect_client_id === pending.request.client_id) || { name: "Prospect" }))}: Confirmation pending <button data-check-engagement="${esc(pending.request.client_id)}"${pending.sending ? " disabled" : ""}>Check outcome</button>`);
+    const command = state.pending ? ["Confirmation pending ", el("button", { "id": "checkPending" }, "Check outcome")] : state.commandFeedback;
+    const engagements = engagement.values(state.actor).map(pending => [leadTitle(state.board?.leads.find(lead => lead.prospect_client_id === pending.request.client_id) || { name: "Prospect" }), ": Confirmation pending ", el("button", { "data-check-engagement": pending.request.client_id, ...(pending.sending ? { "disabled": "" } : null) }, "Check outcome")]);
     const leftOut = state.board?.left_out;
     const leftOutNote = leftOut ? `${leftOut} ${leftOut === 1 ? "lead" : "leads"} couldn't be shown` : "";
     box.hidden = !state.pending && !engagements.length && !state.commandFeedback && !state.connectionFeedback && !leftOut;
-    box.innerHTML = [command, ...engagements, esc(state.connectionFeedback), leftOutNote].filter(Boolean).join(" · ");
-    if (!state.actor && state.connectionFeedback === "Sign-in required") box.insertAdjacentHTML("beforeend", ` · <a href="/auth/login?return_to=${encodeURIComponent(win.location.pathname + win.location.search)}">Sign in</a>`);
+    box.replaceChildren(fragment([command, ...engagements, state.connectionFeedback, leftOutNote].filter(Boolean).flatMap((item, index) => [index ? " · " : "", item])));
+    if (!state.actor && state.connectionFeedback === "Sign-in required") box.append(fragment([" · ", el("a", { "href": `/auth/login?return_to=${encodeURIComponent(win.location.pathname + win.location.search)}` }, "Sign in")]));
     if (state.readFailed && state.connectionFeedback && state.connectionFeedback !== "Sign-in required") {
-      box.insertAdjacentHTML("beforeend", ' <button type="button" id="retryLeadRead">Retry</button>');
+      box.append(fragment([" ", el("button", { "type": "button", "id": "retryLeadRead" }, "Retry")]));
       $("retryLeadRead").addEventListener("click", () => auto.refresh());
     }
     $("checkPending")?.addEventListener("click", executePending);
@@ -602,7 +661,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("leadSearch").value = ""; $("detailTitle").textContent = ""; $("stageTitle").textContent = "";
     $("stageError").textContent = ""; $("moveAnnouncement").textContent = ""; $("saveStage").disabled = true;
     ++state.detailEpoch; ++state.reviewEpoch; closeDetailSilently(); $("stageDialog").close();
-    $("detailBody").innerHTML = ""; $("stageContext").innerHTML = ""; $("stageQuestions").innerHTML = "";
+    $("detailBody").replaceChildren(); $("stageContext").replaceChildren(); $("stageQuestions").replaceChildren();
     render();
   }
   function authorizationFailure(error) {
@@ -737,7 +796,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
                 (doc.activeElement === doc.body || doc.activeElement === dialog)) restoreFocus(detailFocus);
           }
         } else if (leads.some(lead => lead.id === state.detailId)) { state.detail = null; closeDetailSilently(); }
-        else { clearGuidance(); state.detail = null; ++state.detailEpoch; $("detailTitle").textContent = "Lead unavailable"; $("detailBody").innerHTML = '<p class="empty">Unavailable</p>'; }
+        else { clearGuidance(); state.detail = null; ++state.detailEpoch; $("detailTitle").textContent = "Lead unavailable"; $("detailBody").replaceChildren(fragment(el("p", { "class": "empty" }, "Unavailable"))); }
       }
       await openRequestedLead();
       return true;
@@ -764,14 +823,16 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
   function historySummary(detail, kind) {
     const page = detail[`${kind}_page`];
-    if (!page) return '<p>History counts unavailable</p>';
+    if (!page) return el("p", null, "History counts unavailable");
     const count = detail[kind].length;
     const entries = kind === "correspondence" ? "captured entries" : "stage changes";
-    const counts = `<p>Showing ${count} of ${page.total} ${entries}${page.has_more ? ". Newest entries first." : "."}</p>`;
+    const counts = el("p", null, "Showing ", count, " of ", page.total, " ", entries, page.has_more ? ". Newest entries first." : ".");
     if (!page.has_more) return counts;
-    const unavailable = state.historyError?.kind === kind ? '<p role="status">Older entries unavailable. Try again.</p>' : "";
+    const unavailable = state.historyError?.kind === kind ? el("p", { "role": "status" }, "Older entries unavailable. Try again.") : "";
     const label = state.historyRequest?.kind === kind ? "Loading…" : kind === "correspondence" ? "Load older correspondence" : "Load older stage changes";
-    return `${counts}${unavailable}<button type="button" id="load-${kind}" data-load-history="${kind}"${state.historyRequest ? " disabled" : ""}>${label}</button>`;
+    return [counts, unavailable, el("button", { "type": "button", "id": `load-${kind}`, "data-load-history": kind, ...(state.historyRequest ? { "disabled": "" } : null) },
+      label,
+    )];
   }
   function docResults(results) {
     if (!Array.isArray(results)) return "";
@@ -779,8 +840,13 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       typeof entry.job_id === "string" && /^[0-9a-f-]{36}$/i.test(entry.job_id) &&
       entry.href === `/api/engine/doc/child-jobs/${entry.job_id}`);
     if (!entries.length) return "";
-    return `<section class="detail-panel" aria-label="Doc results"><h3>Doc results</h3><ul class="lead-doc-results">${entries.map(({ job_id, text }) =>
-      `<li><p>${esc(text)}</p><a href="/doc-chats?job=${job_id}">Open in Doc chat</a></li>`).join("")}</ul></section>`;
+    return el("section", { "class": "detail-panel", "aria-label": "Doc results" },
+      el("h3", null, "Doc results"),
+      el("ul", { "class": "lead-doc-results" },
+        entries.map(({ job_id, text }) =>
+      el("li", null, el("p", null, text), el("a", { "href": `/doc-chats?job=${job_id}` }, "Open in Doc chat"))),
+      ),
+    );
   }
 
 
@@ -838,11 +904,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const scroll = intent?.scroll ?? $("leadDetail").scrollTop;
     $("detailTitle").textContent = leadTitle(detail);
     const fields = [
-      ["Owner", esc(ownerName(detail.owner_label || detail.owner))],
-      ["Phone", detail.phone && `<a href="tel:${esc(detail.phone)}">${esc(phoneLabel(detail.phone))}</a>`],
-      ["Email", detail.email && `<a href="mailto:${esc(detail.email)}">${esc(detail.email)}</a>`],
-      ["Market", esc(leadMarket(detail))],
-      ["Vertical", esc(detail.specialty || detail.vertical)],
+      ["Owner", ownerName(detail.owner_label || detail.owner)],
+      ["Phone", detail.phone && el("a", { "href": `tel:${detail.phone}` }, phoneLabel(detail.phone))],
+      ["Email", detail.email && el("a", { "href": `mailto:${detail.email}` }, detail.email)],
+      ["Market", leadMarket(detail)],
+      ["Vertical", detail.specialty || detail.vertical],
     ];
     const plans = (detail.plans ?? detail.notes ?? "").split(/\n\s*\n/)
       .map(text => withoutRecordCodes(text.replace(/\bT\d+\s+(?:open|closed)\b[.]?/gi, ""))).filter(Boolean);
@@ -851,13 +917,18 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const latestNote = notes.find(({ summary }) => typeof summary === "string");
     const [plan, ...planDetails] = latestNote ? [] : plans;
     const addNote = sharedNotesOn(doc) && UUID.test(detail.party_id ?? "");
-    const noteHistory = notes.length ? `<ol class="correspondence lead-notes">${notes.map(note => {
+    const noteHistory = notes.length ? el("ol", { "class": "correspondence lead-notes" },
+      notes.map(note => {
       const linked = detail.id === linkedLeadId && note.id === activityId;
       const text = note === latestNote && plans.length ? plans.join("\n\n") : note.summary;
-      return `<li${linked ? ` id="lead-note-${esc(note.id)}" data-linked-entry tabindex="-1"` : ""}>
-        <time datetime="${esc(note.occurred_at)}">${stamp(note.occurred_at)}</time>${note.author_name ? `<small> · ${esc(note.author_name)}</small>` : ""}
-        <div class="original-entry">${linkRecordNames(text, detail.record_links)}</div></li>`;
-    }).join("")}</ol>` : "";
+      return el("li", { ...(linked ? { "id": `lead-note-${note.id}`, "data-linked-entry": "", "tabindex": "-1" } : null) },
+          el("time", { "datetime": note.occurred_at }, stamp(note.occurred_at)),
+          note.author_name ? el("small", null, " · ", note.author_name) : "",
+          "\n        ",
+          el("div", { "class": "original-entry" }, linkedRecordNodes(doc, text, detail.record_links)),
+        );
+    }),
+    ) : "";
     const stepHost = $("detailBody").querySelector("[data-party-step]");
     const linkedStep = detail.focused_step;
     const stepOrigin = stepOriginLabel(linkedStep);
@@ -871,26 +942,105 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const selectedKind = researchSubject === detail.id ? researchKind : '';
     const selectedAttention = researchSubject === detail.id ? researchAttention : '';
     clearGuidance();
-    $("detailBody").innerHTML = `<section class="detail-summary">${detail.score == null ? "" : `<div><h3>Lead score</h3><div class="detail-score">${esc(Math.round(Number(detail.score)))}<span>/ 100</span></div></div>`}<label>Stage<select id="detailStage">${FILTER_STAGES.filter(([key]) => key !== "do_not_contact").map(([key,text]) => `<option value="${key}"${normalizedStage(detail) === key ? " selected" : ""}>${text}</option>`).join("")}</select></label></section>
-      ${becameDeal ? '<p class="detail-archive-reason">Became a deal.</p>' : ""}
-      <p id="leadReadOnly" hidden>${readOnlyMessage}</p>
-      ${linkedStep ? `<section class="detail-panel"><h3>${linkedStep.status === "done" ? "Completed step" : "Next step"}</h3><p id="lead-linked-step" class="original-entry" data-linked-entry tabindex="-1">${esc(linkedStep.what)}${stepOrigin ? `<small> · ${esc(stepOrigin)}</small>` : ""}${linkedRepeat ? `<small> · ${linkedRepeat}</small>` : ""}</p></section>` : ""}
-      ${addNote ? '<section class="detail-panel" data-step-slot></section>' : ""}
-      <div class="detail-actions">${reachOutButton(detail)}${claimButton(detail)}${turnIntoDealLink(detail)}
-        ${move ? `<div class="auto-move">Moved automatically: ${esc(move.reason || "stage updated")} ${shortDate(move.evidence_date || move.occurred_at, !!move.evidence_date)}${undo ? `<button data-undo="${esc(detail.id)}">Undo</button>` : ""}</div>` : ""}
-        ${detail.possible_clients.map(match => `<button class="client-hint" data-link="${esc(detail.id)}" data-client-id="${esc(match.client_id)}">Link to client ${esc(match.name)}</button>`).join("")}
-      </div>
-      <div class="detail-overview"><section class="detail-panel"><h3>Contact</h3><dl>${fields.filter(([, value]) => value).map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("")}</dl></section>
-      ${plan || leaseDate ? `<section class="detail-panel"><h3>Plans</h3>${plan ? `<p>${linkRecordNames(plan, detail.record_links)}</p>` : ""}${planDetails.length ? `<details class="plan-details" data-entry-key="plans"><summary>More about these plans</summary><div class="original-entry">${linkRecordNames(planDetails.join("\n\n"), detail.record_links)}</div></details>` : ""}${leaseDate ? `<dl class="plan-window"><dt>Estimated lease date</dt><dd><time datetime="${esc(leaseDate)}">${esc(shortDate(leaseDate, true))}</time></dd></dl>` : ""}</section>` : ""}
-      </div>
-      ${source ? `<section class="detail-panel"><h3>Source email</h3><time>${stamp(source.occurred_at)}</time>${sourceExcerpt ? `<p>${esc(sourceExcerpt)}</p>` : ""}${source.detail?.trim() ? `<details data-entry-key="source-email"><summary>Details</summary><div class="original-entry">${esc(source.detail)}</div></details>` : ""}</section>` : ""}
-      ${docResults(detail.doc_results)}
-      ${timingMarkup(detail.opportunity_timing, true, !!leaseDate)}
-      <div id="leadGuidance"></div>
-      <div id="leadResearch"></div>
-      ${addNote || noteHistory ? `<section class="detail-panel"><h3>${notes.length ? "Shared notes" : "Shared note"}</h3>${addNote ? sharedNoteForm : ""}${noteHistory}</section>` : ""}
-      ${!dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? `<form id="activateProspect"><p>Mark active to return this prospect to the deal board.</p><label>Reason<input name="reason" maxlength="1000" required></label><button type="submit">Mark active</button></form>` : ""}
-      <div class="detail-columns"><section class="detail-panel"><h3>Captured correspondence</h3><p>Other communication may not have been captured.</p>${historySummary(detail, "correspondence")}<ol class="correspondence">${(detail.correspondence || []).map(entry => `<li><time>${stamp(entry.occurred_at)}</time>${entry.kind === "email" ? filedSendOutcomeHtml(entry.send_outcome, entry.id) : ""}<p>${esc(summary(entry.summary))}</p><details data-entry-key="${esc(entry.id)}"><summary>Details</summary><div class="original-entry">${esc(entry.detail || entry.summary)}</div></details></li>`).join("") || '<li class="empty">No captured correspondence</li>'}</ol></section><section class="detail-panel"><h3>Stage history</h3>${historySummary(detail, "stage_history")}<ol class="history">${(detail.stage_history || []).map(entry => `<li><time>${stamp(entry.occurred_at)}</time>${esc(stageLabel(entry.prior_stage))} → ${esc(stageLabel(entry.stage))}${entry.reason ? `<br><small>${esc(summary(entry.reason))}</small>` : ""}</li>`).join("") || '<li class="empty">No stage changes</li>'}</ol></section></div>`;
+    $("detailBody").replaceChildren(fragment([el("section", { "class": "detail-summary" },
+      detail.score == null ? "" : el("div", null,
+        el("h3", null, "Lead score"),
+        el("div", { "class": "detail-score" }, Math.round(Number(detail.score)), el("span", null, "/ 100")),
+      ),
+      el("label", null,
+        "Stage",
+        el("select", { "id": "detailStage" },
+          FILTER_STAGES.filter(([key]) => key !== "do_not_contact").map(([key,text]) => el("option", { "value": key, ...(normalizedStage(detail) === key ? { "selected": "" } : null) }, text)),
+        ),
+      ),
+    ), "\n      ", becameDeal ? el("p", { "class": "detail-archive-reason" }, "Became a deal.") : "", "\n      ", el("p", { "id": "leadReadOnly", "hidden": "" }, readOnlyMessage), "\n      ", linkedStep ? el("section", { "class": "detail-panel" },
+      el("h3", null, linkedStep.status === "done" ? "Completed step" : "Next step"),
+      el("p", { "id": "lead-linked-step", "class": "original-entry", "data-linked-entry": "", "tabindex": "-1" },
+        linkedStep.what,
+        stepOrigin ? el("small", null, " · ", stepOrigin) : "",
+        linkedRepeat ? el("small", null, " · ", linkedRepeat) : "",
+      ),
+    ) : "", "\n      ", addNote ? el("section", { "class": "detail-panel", "data-step-slot": "" }) : "", "\n      ", el("div", { "class": "detail-actions" },
+      reachOutButton(detail),
+      claimButton(el, detail),
+      turnIntoDealLink(el, detail),
+      "\n        ",
+      move ? el("div", { "class": "auto-move" },
+        "Moved automatically: ",
+        move.reason || "stage updated",
+        " ",
+        shortDate(move.evidence_date || move.occurred_at, !!move.evidence_date),
+        undo ? el("button", { "data-undo": detail.id }, "Undo") : "",
+      ) : "",
+      "\n        ",
+      detail.possible_clients.map(match => el("button", { "class": "client-hint", "data-link": detail.id, "data-client-id": match.client_id }, "Link to client ", match.name)),
+      "\n      ",
+    ), el("div", { "class": "detail-overview" },
+      el("section", { "class": "detail-panel" },
+        el("h3", null, "Contact"),
+        el("dl", null, fields.filter(([, value]) => value).map(([label, value]) => [el("dt", null, label), el("dd", null, value)])),
+      ),
+      "\n      ",
+      plan || leaseDate ? el("section", { "class": "detail-panel" },
+        el("h3", null, "Plans"),
+        plan ? el("p", null, linkedRecordNodes(doc, plan, detail.record_links)) : "",
+        planDetails.length ? el("details", { "class": "plan-details", "data-entry-key": "plans" },
+          el("summary", null, "More about these plans"),
+          el("div", { "class": "original-entry" }, linkedRecordNodes(doc, planDetails.join("\n\n"), detail.record_links)),
+        ) : "",
+        leaseDate ? el("dl", { "class": "plan-window" },
+          el("dt", null, "Estimated lease date"),
+          el("dd", null, el("time", { "datetime": leaseDate }, shortDate(leaseDate, true))),
+        ) : "",
+      ) : "",
+      "\n      ",
+    ), "\n      ", source ? el("section", { "class": "detail-panel" },
+      el("h3", null, "Source email"),
+      el("time", null, stamp(source.occurred_at)),
+      sourceExcerpt ? el("p", null, sourceExcerpt) : "",
+      source.detail?.trim() ? el("details", { "data-entry-key": "source-email" },
+        el("summary", null, "Details"),
+        el("div", { "class": "original-entry" }, source.detail),
+      ) : "",
+    ) : "", "\n      ", docResults(detail.doc_results), "\n      ", renderTiming(doc, detail.opportunity_timing, true, !!leaseDate), "\n      ", el("div", { "id": "leadGuidance" }), el("div", { "id": "leadResearch" }), "\n      ", addNote || noteHistory ? el("section", { "class": "detail-panel" },
+      el("h3", null, notes.length ? "Shared notes" : "Shared note"),
+      addNote ? sharedNoteForm(doc) : "",
+      noteHistory,
+    ) : "", "\n      ", !dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? el("form", { "id": "activateProspect" },
+      el("p", null, "Mark active to return this prospect to the deal board."),
+      el("label", null, "Reason", el("input", { "name": "reason", "maxlength": "1000", "required": "" })),
+      el("button", { "type": "submit" }, "Mark active"),
+    ) : "", "\n      ", el("div", { "class": "detail-columns" },
+      el("section", { "class": "detail-panel" },
+        el("h3", null, "Captured correspondence"),
+        el("p", null, "Other communication may not have been captured."),
+        historySummary(detail, "correspondence"),
+        el("ol", { "class": "correspondence" },
+          detail.correspondence?.length ? detail.correspondence.map(entry => el("li", null,
+              el("time", null, stamp(entry.occurred_at)),
+              entry.kind === "email" ? filedSendOutcome(doc, entry.send_outcome, entry.id) : "",
+              el("p", null, summary(entry.summary)),
+              el("details", { "data-entry-key": entry.id },
+                el("summary", null, "Details"),
+                el("div", { "class": "original-entry" }, entry.detail || entry.summary),
+              ),
+            )) : el("li", { "class": "empty" }, "No captured correspondence"),
+        ),
+      ),
+      el("section", { "class": "detail-panel" },
+        el("h3", null, "Stage history"),
+        historySummary(detail, "stage_history"),
+        el("ol", { "class": "history" },
+          detail.stage_history?.length ? detail.stage_history.map(entry => el("li", null,
+              el("time", null, stamp(entry.occurred_at)),
+              stageLabel(entry.prior_stage),
+              " → ",
+              stageLabel(entry.stage),
+              entry.reason ? [el("br", null), el("small", null, summary(entry.reason))] : "",
+            )) : el("li", { "class": "empty" }, "No stage changes"),
+        ),
+      ),
+    )]));
     const stepSlot = $("detailBody").querySelector("[data-step-slot]");
     if (stepSlot) {
       if (stepHost?.dataset.partyStep === detail.party_id) stepSlot.replaceWith(stepHost);
@@ -1026,7 +1176,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       state.resumeDetail = null;
       state.detail = null;
       $("detailTitle").textContent = "Record unavailable";
-      $("detailBody").innerHTML = '<p class="empty" role="alert">Record unavailable.</p>';
+      $("detailBody").replaceChildren(fragment(el("p", { "class": "empty", "role": "alert" }, "Record unavailable.")));
       if (!focusStage) $("detailTitle").focus({ preventScroll: true });
     };
     if (open) {
@@ -1045,7 +1195,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       paintDetailFollowUp();
       state.trigger = savedTrigger ?? focusIdentity(trigger ?? doc.activeElement);
       $("detailTitle").textContent = lead ? leadTitle(lead) : "Loading record";
-      $("detailBody").innerHTML = '<p class="empty">Updating…</p>';
+      $("detailBody").replaceChildren(fragment(el("p", { "class": "empty" }, "Updating…")));
       openDetailDialog(viewMode);
       if (!focusStage) $("detailTitle").focus({ preventScroll: true });
       reopenLastRecord?.refresh();
@@ -1128,7 +1278,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       if (authorizationFailure(error)) return;
       clearGuidance(); state.detail = null;
       const unreachable = error?.code === "network_error" || error?.code === "read_timeout";
-      $("detailBody").innerHTML = `<p class="empty" role="alert">${unreachable ? "Connection interrupted · reconnecting…" : "Lead details were refused."}</p>`;
+      $("detailBody").replaceChildren(fragment(el("p", { "class": "empty", "role": "alert" }, unreachable ? "Connection interrupted · reconnecting…" : "Lead details were refused.")));
     }
   }
   async function openReview(id, target, { updating = false, undoEventId = null, draft = null } = {}) {
@@ -1145,7 +1295,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     state.reviewTarget = draft;
     const epoch = ++state.reviewEpoch, actor = state.actor;
     $("stageTitle").textContent = `Doc · ${leadTitle(lead)}`;
-    if (!updating) { $("stageContext").innerHTML = '<p class="empty">Checking correspondence…</p>'; $("stageQuestions").innerHTML = ""; $("stageDialog").showModal(); }
+    if (!updating) { $("stageContext").replaceChildren(fragment(el("p", { "class": "empty" }, "Checking correspondence…"))); $("stageQuestions").replaceChildren(); $("stageDialog").showModal(); }
     $("saveStage").disabled = true; $("stageError").hidden = true;
     try {
       const response = await client.getLeadDetail(lead);
@@ -1161,9 +1311,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       }
       draft.question = review.question;
       state.proposal = { lead: detail, target, review, actor, undoEventId };
-      $("stageContext").innerHTML = `<div class="stage-proposal">${esc(stageLabel(normalizedStage(detail)))} <span>→</span> ${esc(stageLabel(target))}</div><ul class="stage-evidence">${review.evidence.map(entry => `<li><b>${esc(summary(entry.summary))}</b> · ${shortDate(entry.occurred_at)}</li>`).join("") || '<li>No supporting mail or calendar entry</li>'}</ul>`;
+      $("stageContext").replaceChildren(fragment([el("div", { "class": "stage-proposal" }, stageLabel(normalizedStage(detail)), " ", el("span", null, "→"), " ", stageLabel(target)), el("ul", { "class": "stage-evidence" },
+        review.evidence.length ? review.evidence.map(entry => el("li", null, el("b", null, summary(entry.summary)), " · ", shortDate(entry.occurred_at))) : el("li", null, "No supporting mail or calendar entry"),
+      )]));
       if (!updating || review.question !== priorQuestion) {
-        $("stageQuestions").innerHTML = review.question ? `<label>${esc(review.question)}<textarea name="answer" required maxlength="1000" autofocus></textarea></label>` : "";
+        $("stageQuestions").replaceChildren(fragment(review.question ? el("label", null, review.question, el("textarea", { "name": "answer", "required": "", "maxlength": "1000", "autofocus": "" })) : ""));
         const input = $("stageQuestions").querySelector("textarea");
         if (input) input.value = draft.answer;
       }
@@ -1591,7 +1743,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     } catch {
       if (disposed) return;
       button.hidden = true;
-      root.innerHTML = '<p class="empty" role="status">Map unavailable. Use the Market filter to find leads.</p>';
+      root.replaceChildren(fragment(el("p", { "class": "empty", "role": "status" }, "Map unavailable. Use the Market filter to find leads.")));
     }
   }, { once: true });
   function suspendPrivateView() {

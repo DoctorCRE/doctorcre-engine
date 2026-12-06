@@ -1,3 +1,4 @@
+import { dom as createDom, sameChildren } from "./ui-dom.generated.js";
 import { mountPartyStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspace-app.js";
 import { mountEngineDirectorySelection } from "./ui-directory-selection.generated.js";
@@ -6,14 +7,14 @@ import { privateSession, sessionFetch } from "./private-session.js";
 import { mountSavedListViews } from "./ui-saved-list-views.generated.js";
 import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
-import { directoryTilePlaceholderHtml } from "./ui-page-placeholders.generated.js";
+import { directoryTilePlaceholder } from "./ui-page-placeholders.generated.js";
 import { BUSINESS_TIME_ZONE } from './business-date.js';
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
 import { mountLocalTicker } from './visibility-poll.mjs';
 import { createPageBudget } from './read-budget.mjs';
 import { compareInstants } from './change-receipts.mjs';
-import { linkRecordNames } from './ui-record-links.generated.js';
-import { RELATIONSHIP_SHAPES } from './ui-relationship-shapes.generated.js';
+import { linkedRecordNodes } from './ui-record-links.generated.js';
+import { relationshipMark } from './ui-relationship-shapes.generated.js';
 import { pageDocContext, selectDocRecord, setDocFilters } from './doc-context.js';
 import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 // Clients and Vendors: the browser half of the Journey 1 business read.
@@ -52,6 +53,7 @@ import { emailConversation } from './ui-deal-suggestion-email.generated.js';
 import { activityCopy, activityRequest, activityState } from "./record-activity-model.js";
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const { el, fragment } = createDom(document);
 const EXPIRY_TICK_MS = 5_000;
 const SEARCH_DEBOUNCE_MS = 350;
 
@@ -378,9 +380,7 @@ function dealroomClient() {
   return dealroomClientPromise;
 }
 
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
+
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -544,17 +544,35 @@ function renderChips() {
   if (!dom.chips) return;
   const chips = filterChips(view.query, view.facets);
   if (!chips.length) {
-    dom.chips.innerHTML = '';
+    dom.chips.replaceChildren();
     return;
   }
-  dom.chips.innerHTML = `${chips.map((chip) =>
-    `<button type="button" class="chip" data-chip="${escapeHtml(chip.key)}"${chip.tile ? " data-tile-chip" : ""} data-chip-reset="${escapeHtml(chip.reset)}"><span class="chip-label">${escapeHtml(chip.label)}</span><span class="chip-value">${escapeHtml(chip.value)}</span><span class="chip-remove" aria-hidden="true">×</span><span class="visually-hidden">Remove this filter</span></button>`).join("")}<button type="button" class="chip chip-reset" data-chip="all">Clear all</button>`;
+  dom.chips.replaceChildren(fragment([chips.map((chip) =>
+    el("button", { "type": "button", "class": "chip", "data-chip": chip.key, ...(chip.tile ? { "data-tile-chip": "" } : null), "data-chip-reset": chip.reset },
+      el("span", { "class": "chip-label" }, chip.label),
+      el("span", { "class": "chip-value" }, chip.value),
+      el("span", { "class": "chip-remove", "aria-hidden": "true" }, "×"),
+      el("span", { "class": "visually-hidden" }, "Remove this filter"),
+    )), el("button", { "type": "button", "class": "chip chip-reset", "data-chip": "all" }, "Clear all")]));
+}
+
+function directoryReloadButton(area, label = "Refresh", className = "action secondary-action") {
+  const icon = label === "Refresh";
+  const button = el("button", {
+    type: "button", class: className, "aria-label": icon ? label : null, title: icon ? label : null,
+  }, icon ? el("span", { "aria-hidden": "true" }, "↻") : label);
+  button.dataset.retry = area;
+  return button;
 }
 
 function renderNotices(notices) {
   if (!dom.notices) return;
-  dom.notices.innerHTML = notices.map((notice) =>
-    `<div class="notice notice-${escapeHtml(notice.kind)}"><p class="notice-title">${escapeHtml(notice.title)}</p><p class="notice-copy">${escapeHtml(notice.copy)}</p>${notice.retry ? '<button type="button" class="action secondary-action" data-retry="list" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>' : ""}</div>`).join("");
+  dom.notices.replaceChildren(fragment(notices.map((notice) =>
+    el("div", { "class": `notice notice-${notice.kind}` },
+      el("p", { "class": "notice-title" }, notice.title),
+      el("p", { "class": "notice-copy" }, notice.copy),
+      notice.retry ? directoryReloadButton("list") : "",
+    ))));
 }
 
 // --------------------------------------------------------------- the list
@@ -572,42 +590,61 @@ const shortNote = value => typeof value === 'string' ? value.split(/\n/)[0].slic
 // A quiet vendor's last contact says how long it has been, in amber.
 function vendorContactDate({ relationship, quiet, quiet_days }) {
   const contactedAt = relationship?.last_contacted_at;
-  const date = contactedAt ? `<time datetime="${escapeHtml(contactedAt)}">${escapeHtml(formatDay(contactedAt))}</time>` : quiet ? "No contact yet" : "";
+  const date = contactedAt ? el("time", { "datetime": contactedAt }, formatDay(contactedAt)) : quiet ? "No contact yet" : "";
   // With no contact recorded, quiet_days counts from the copy-in, which no partner would read as time since contact.
   const days = contactedAt && quiet && Number.isInteger(quiet_days) ? ` · ${quiet_days} ${quiet_days === 1 ? "day" : "days"}` : "";
-  return date ? `<span class="contact-note${quiet ? " quiet" : ""}"><span class="fact-label">Last contacted </span>${date}${days}</span>` : '';
+  return date ? el("span", { "class": `contact-note${quiet ? " quiet" : ""}` }, el("span", { "class": "fact-label" }, "Last contacted "), date, days) : '';
 }
 
-const vendorField = (label, value) => value ? `<div class="record-field"><dt>${label}</dt><dd>${escapeHtml(value)}</dd></div>` : '';
+const vendorField = (label, value) => value ? el("div", { "class": "record-field" }, el("dt", null, label), el("dd", null, value)) : '';
 function loanProgramsHtml(record) {
   const details = record.loan_program_details;
   if (!details) return record.loan_programs?.length
-    ? `<h3>Loan programs</h3><ul>${record.loan_programs.map(program => `<li>${escapeHtml(program)}</li>`).join('')}</ul>` : '';
+    ? [el("h3", null, "Loan programs"), el("ul", null, record.loan_programs.map(program => el("li", null, program)))] : '';
   if (!details.programs?.length) return '';
   const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2, minimumFractionDigits: 0 });
   const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 4 });
   const numeral = new Intl.NumberFormat("en-US", { maximumFractionDigits: 8 });
   const date = value => value ? formatDay(value) : '';
-  return `<div class="loan-programs"><h3>Loan programs</h3><p>${escapeHtml(details.deals_chosen)} deals chosen · ${escapeHtml(details.deals_closed)} closed</p>
-    ${details.programs.map(({loan_program, terms}) => `<details class="record-details" data-details-key="program:${escapeHtml(loan_program)}"><summary>${escapeHtml(loan_program)}</summary>
-      ${terms.length ? `<ul>${terms.map(term => {
+  return el("div", { "class": "loan-programs" },
+    el("h3", null, "Loan programs"),
+    el("p", null, details.deals_chosen, " deals chosen · ", details.deals_closed, " closed"),
+    "\n    ",
+    details.programs.map(({loan_program, terms}) => el("details", { "class": "record-details", "data-details-key": `program:${loan_program}` },
+        el("summary", null, loan_program),
+        "\n      ",
+        terms.length ? el("ul", null,
+          terms.map(term => {
         const format = term.unit === 'usd' ? usd : term.unit === 'fraction' ? percent : numeral;
         const value = [term.amount, term.upper_amount].filter(amount => amount != null)
           .map(amount => format.format(Number(amount))).join('–');
         const unit = term.unit && !['usd', 'fraction'].includes(term.unit) ? ` ${term.unit.replaceAll('_',' ')}` : '';
         const dates = [term.effective_on && `Effective ${date(term.effective_on)}`, term.last_checked_on && `Checked ${date(term.last_checked_on)}`, term.expires_on && `Expires ${date(term.expires_on)}`].filter(Boolean);
-        const href = `/knowledge?item=${encodeURIComponent(term.item_id)}&amp;version=${encodeURIComponent(term.version)}`;
-        return `<li><strong>${escapeHtml(term.title)}</strong> · Version ${escapeHtml(term.version)}
-          ${value ? `<p>${escapeHtml(value + unit)}</p>` : ''}${dates.length ? `<p>${escapeHtml(dates.join(' · '))}</p>` : ''}
-          ${term.sources.length ? `<ul aria-label="Sources">${term.sources.map(source => {
+        const href = `/knowledge?item=${encodeURIComponent(term.item_id)}&version=${encodeURIComponent(term.version)}`;
+        return el("li", null,
+              el("strong", null, term.title),
+              " · Version ",
+              term.version,
+              "\n          ",
+              value ? el("p", null, value + unit) : '',
+              dates.length ? el("p", null, dates.join(' · ')) : '',
+              "\n          ",
+              term.sources.length ? el("ul", { "aria-label": "Sources" },
+                term.sources.map(source => {
             const url = URL.parse(source.locator ?? '');
-            const label = escapeHtml(source.locator || (source.document_id ? 'Filed document' : 'Recorded activity'));
+            const label = source.locator || (source.document_id ? 'Filed document' : 'Recorded activity');
             const sourceHref = source.document_id ? `/api/engine/documents/${encodeURIComponent(source.document_id)}`
               : url?.protocol === 'https:' || url?.protocol === 'http:' ? url.href : null;
-            return `<li>${sourceHref ? `<a href="${escapeHtml(sourceHref)}">${label}</a>` : label}${source.observed_on ? ` · ${escapeHtml(date(source.observed_on))}` : ''}</li>`;
-          }).join('')}</ul>` : ''}<a href="${href}&amp;edit=1">Propose term edit</a></li>`;
-      }).join('')}</ul>` : '<p>No sourced terms yet.</p>'}
-    </details>`).join('')}</div>`;
+            return el("li", null, sourceHref ? el("a", { "href": sourceHref }, label) : label, source.observed_on ? ` · ${date(source.observed_on)}` : '');
+          }),
+              ) : '',
+              el("a", { "href": `${href}&edit=1` }, "Propose term edit"),
+            );
+      }),
+        ) : el("p", null, "No sourced terms yet."),
+        "\n    ",
+      )),
+  );
 }
 
 function outreachHref(chatId) {
@@ -619,11 +656,14 @@ function outreachHref(chatId) {
 function addVendorEmailHtml(record) {
   const contacts = record.people?.filter(({ contact }) => !contact.email) ?? [];
   const button = (id, label) =>
-    `<button type="button" class="action secondary-action" data-add-vendor-email="${escapeHtml(id)}">${escapeHtml(label)}</button>`;
+    el("button", { "type": "button", "class": "action secondary-action", "data-add-vendor-email": id }, label);
   if (contacts.length <= 1) {
     return button(contacts[0]?.contact.id ?? (record.party_kind === "person" ? record.party_id ?? record.id : ""), "Add email");
   }
-  return `<details class="record-details" data-details-key="add-email"><summary>Add email</summary><div class="vendor-email-contacts">${contacts.map(({ contact }) => button(contact.id, withoutRecordCodes(contact.name))).join("")}</div></details>`;
+  return el("details", { "class": "record-details", "data-details-key": "add-email" },
+    el("summary", null, "Add email"),
+    el("div", { "class": "vendor-email-contacts" }, contacts.map(({ contact }) => button(contact.id, withoutRecordCodes(contact.name)))),
+  );
 }
 
 function vendorOutreachHtml(record) {
@@ -633,22 +673,28 @@ function vendorOutreachHtml(record) {
   let content;
   switch (action.kind) {
     case "blocked":
-      content = `<p>Do not contact${action.reason ? `: ${escapeHtml(action.reason)}` : ""}</p>`;
+      content = el("p", null, "Do not contact", action.reason ? `: ${action.reason}` : "");
       break;
     case "add_email":
-      content = `<p>No email on file</p>${addVendorEmailHtml(record)}`;
+      content = [el("p", null, "No email on file"), addVendorEmailHtml(record)];
       break;
     case "launch":
-      content = `<button type="button" class="action primary-action" data-launch-vendor-email${openingOutreach?.recordId === record.id ? " disabled" : ""}>Draft email</button>`;
+      content = el("button", { "type": "button", "class": "action primary-action", "data-launch-vendor-email": "", ...(openingOutreach?.recordId === record.id ? { "disabled": "" } : null) },
+        "Draft email",
+      );
       break;
     case "reopen": {
       const status = { working: "Working", needs_input: "Needs input", done: "Done" }[action.state];
       const date = action.state === "done" && action.completedAt && formatDay(action.completedAt);
-      content = `<a class="action primary-action" href="${escapeHtml(outreachHref(action.chatId))}">Draft email${status ? ` · ${status}` : ""}${date ? ` ${escapeHtml(date)}` : ""}</a>`;
+      content = el("a", { "class": "action primary-action", "href": outreachHref(action.chatId) },
+        "Draft email",
+        status ? ` · ${status}` : "",
+        date ? ` ${date}` : "",
+      );
       break;
     }
   }
-  return `<div class="vendor-outreach">${content}</div>`;
+  return el("div", { "class": "vendor-outreach" }, content);
 }
 
 async function launchVendorEmail() {
@@ -696,47 +742,78 @@ async function launchVendorEmail() {
 }
 
 function vendorContactsHtml(record) {
-  const contacts = (record.people || []).map(({ company, contact, office }) => `
-    <li>
-      <h4>${escapeHtml(withoutRecordCodes(contact.name))}</h4>
-      ${company ? `<p class="note-summary">${escapeHtml(withoutRecordCodes(company.name))}</p>` : ''}
-      <dl>
-        ${vendorField('Email', contact.email)}
-        ${vendorField('Phone', contact.phone && phoneLabel(contact.phone))}
-        ${vendorField('Mobile', contact.cell && phoneLabel(contact.cell))}
-        ${vendorField('Office', office && `${office.street_address}, ${office.city}, ${office.state}`)}
-      </dl>
-      ${office ? `<p class="observed">${escapeHtml(office.source)} · ${escapeHtml(formatMoment(office.observed_at))}${office.expires_on ? ` · Expires ${escapeHtml(office.expires_on)}` : ''}</p>` : ''}
-    </li>`).join('');
-  if (!contacts) return "";
-  return `<section class="record-section" aria-label="Vendor contacts">
-    <h3>Contacts & offices</h3>
-    <ul class="vendor-contacts">${contacts}</ul>
-  </section>`;
+  const contacts = (record.people || []).map(({ company, contact, office }) => el("li", null,
+      el("h4", null, withoutRecordCodes(contact.name)),
+      "\n      ",
+      company ? el("p", { "class": "note-summary" }, withoutRecordCodes(company.name)) : '',
+      "\n      ",
+      el("dl", null,
+        "\n        ",
+        vendorField('Email', contact.email),
+        "\n        ",
+        vendorField('Phone', contact.phone && phoneLabel(contact.phone)),
+        "\n        ",
+        vendorField('Mobile', contact.cell && phoneLabel(contact.cell)),
+        "\n        ",
+        vendorField('Office', office && `${office.street_address}, ${office.city}, ${office.state}`),
+        "\n      ",
+      ),
+      "\n      ",
+      office ? el("p", { "class": "observed" },
+        office.source,
+        " · ",
+        formatMoment(office.observed_at),
+        office.expires_on ? ` · Expires ${office.expires_on}` : '',
+      ) : '',
+      "\n    ",
+    ));
+  if (!contacts.length) return "";
+  return el("section", { "class": "record-section", "aria-label": "Vendor contacts" },
+    el("h3", null, "Contacts & offices"),
+    el("ul", { "class": "vendor-contacts" }, contacts),
+  );
 }
 
 function vendorEmailThreadHtml(thread) {
-  const messages = thread?.filter(message => message.paragraphs.length || message.earlier.length).map(message => `
-    <article><p>From ${escapeHtml(message.sender)} · <time datetime="${escapeHtml(message.occurredAt)}">${escapeHtml(message.sent)}</time></p>
-      ${message.paragraphs.map(text => `<p class="entry-detail">${escapeHtml(text)}</p>`).join('')}
-      ${message.earlier.length ? `<details class="record-details"><summary>Earlier text</summary><p class="entry-detail">${escapeHtml(message.earlier.join('\n\n'))}</p></details>` : ''}
-    </article>`).join('');
+  const messages = thread?.filter(message => message.paragraphs.length || message.earlier.length).map(message => el("article", null,
+    el("p", null, "From ", message.sender, " · ", el("time", { "datetime": message.occurredAt }, message.sent)),
+    "\n      ",
+    message.paragraphs.map(text => el("p", { "class": "entry-detail" }, text)),
+    "\n      ",
+    message.earlier.length ? el("details", { "class": "record-details" },
+      el("summary", null, "Earlier text"),
+      el("p", { "class": "entry-detail" }, message.earlier.join('\n\n')),
+    ) : '',
+    "\n    ",
+  ));
   const fallback = thread === undefined ? "Loading the conversation…" : thread === null
     ? "This email couldn't be loaded." : "This email's text isn't in your mailbox.";
-  return messages || `<p role="status">${escapeHtml(fallback)}</p>`;
+  return messages?.length ? messages : el("p", { "role": "status" }, fallback);
 }
 
 function linkedVendorEmailHtml(email, entry, thread) {
   const title = vendorNote(entry?.summary) || "Filed email";
-  return `<li data-vendor-entry="${escapeHtml(email)}"><details class="record-details" data-details-key="entry-${escapeHtml(email)}"><summary>${escapeHtml(title)}</summary><div data-vendor-thread>${vendorEmailThreadHtml(thread)}</div></details></li>`;
+  return el("li", { "data-vendor-entry": email },
+    el("details", { "class": "record-details", "data-details-key": `entry-${email}` },
+      el("summary", null, title),
+      el("div", { "data-vendor-thread": "" }, vendorEmailThreadHtml(thread)),
+    ),
+  );
 }
 
 function conversationsHtml(record) {
   const entries = record.relationship?.recent_entries || [];
   const email = view.filedEmail;
   const linked = email ? linkedVendorEmailHtml(email, entries.find(entry => entry.id === email), view.record.emailThread) : '';
-  const recent = entries.filter(entry => entry.id !== email).sort((a,b) => compareInstants(a.when,b.when)).map(entry => `<li data-vendor-entry="${escapeHtml(entry.id)}">${vendorNote(entry.summary) ? `<p class="note-summary">${escapeHtml(shortNote(vendorNote(entry.summary)))}</p>` : ''}${entry.when ? `<time>${escapeHtml(formatMoment(entry.when))}</time>` : ''}${vendorNote(entry.detail) ? `<details class="record-details" data-details-key="entry-${escapeHtml(entry.id)}"><summary>Details</summary><p class="entry-detail">${escapeHtml(vendorNote(entry.detail))}</p></details>` : ''}</li>`).join('');
-  return linked || recent ? `<section class="record-section"><h3>Conversations</h3><ol class="network-list">${linked}${recent}</ol></section>` : '';
+  const recent = entries.filter(entry => entry.id !== email).sort((a,b) => compareInstants(a.when,b.when)).map(entry => el("li", { "data-vendor-entry": entry.id },
+      vendorNote(entry.summary) ? el("p", { "class": "note-summary" }, shortNote(vendorNote(entry.summary))) : '',
+      entry.when ? el("time", null, formatMoment(entry.when)) : '',
+      vendorNote(entry.detail) ? el("details", { "class": "record-details", "data-details-key": `entry-${entry.id}` },
+        el("summary", null, "Details"),
+        el("p", { "class": "entry-detail" }, vendorNote(entry.detail)),
+      ) : '',
+    ));
+  return linked || recent.length ? el("section", { "class": "record-section" }, el("h3", null, "Conversations"), el("ol", { "class": "network-list" }, linked, recent)) : '';
 }
 
 function partnershipHtml(record) {
@@ -744,7 +821,20 @@ function partnershipHtml(record) {
   const intro = stats.introductions || [];
   const list = kind => {
     const items = intro.filter(item => kind === 'made' ? ['intro','intro_received','introduced'].includes(item.kind) : ['can_introduce','intro_requested'].includes(item.kind)).sort((a,b) => compareInstants(a.occurred_at,b.occurred_at));
-    return items.length ? `<ol class="network-list">${items.map(item => `<li>${escapeHtml(item.from_name)} → ${escapeHtml(item.to_name)}<p class="note-summary">${escapeHtml(shortNote(vendorNote(item.note)))}</p>${item.occurred_at ? `<time>${escapeHtml(formatDay(item.occurred_at))}</time>` : ''}${kind === 'suggested' ? '<span class="observed">Suggested · not yet made</span>' : ''}${item.note ? `<details class="record-details" data-details-key="intro-${escapeHtml(item.id)}"><summary>Details</summary><p class="entry-detail">${escapeHtml(vendorNote(item.note))}</p></details>` : ''}</li>`).join('')}</ol>` : '';
+    return items.length ? el("ol", { "class": "network-list" },
+      items.map(item => el("li", null,
+          item.from_name,
+          " → ",
+          item.to_name,
+          el("p", { "class": "note-summary" }, shortNote(vendorNote(item.note))),
+          item.occurred_at ? el("time", null, formatDay(item.occurred_at)) : '',
+          kind === 'suggested' ? el("span", { "class": "observed" }, "Suggested · not yet made") : '',
+          item.note ? el("details", { "class": "record-details", "data-details-key": `intro-${item.id}` },
+            el("summary", null, "Details"),
+            el("p", { "class": "entry-detail" }, vendorNote(item.note)),
+          ) : '',
+        )),
+    ) : '';
   };
   const metrics = [
     ['Deals referred', stats.deals_referred],
@@ -753,28 +843,49 @@ function partnershipHtml(record) {
     ['Last contacted', stats.last_contacted_at && formatMoment(stats.last_contacted_at)],
   ].filter(([, value]) => value != null && value !== 0);
   const contactNote = shortNote(vendorNote(stats.last_contact_note));
-  return `${metrics.length || contactNote ? `<section class="record-section relationship-section" aria-labelledby="partnershipTitle">
-    <h3 id="partnershipTitle">Partnership</h3>
-    ${metrics.length ? `<div class="relationship-metrics">${metrics.map(([label, value]) => `<div class="relationship-metric"><strong>${escapeHtml(value)}</strong><span>${escapeHtml(label)}</span></div>`).join('')}</div>` : ''}
-    ${contactNote ? `<p class="note-summary">${escapeHtml(contactNote)}</p>` : ''}</section>` : ''}${record.offers || record.loan_programs?.length || record.loan_program_details?.programs?.length ? `<section class="record-section"><h3>Services & products</h3>${record.offers ? `<p class="note-summary">${escapeHtml(shortNote(vendorNote(record.offers)))}</p>` : ""}${record.offers ? `<details class="record-details" data-details-key="offers"><summary>Details</summary><p class="entry-detail">${escapeHtml(vendorNote(record.offers))}</p></details>` : ''}${loanProgramsHtml(record)}</section>` : ''}${intro.length ? `<section class="record-section"><h3>Networking</h3><div class="network-grid"><div><h4>Introductions made</h4>${list('made')}</div><div><h4>Suggested introductions</h4>${list('suggested')}</div></div></section>` : ''}`;
+  return [metrics.length || contactNote ? el("section", { "class": "record-section relationship-section", "aria-labelledby": "partnershipTitle" },
+    el("h3", { "id": "partnershipTitle" }, "Partnership"),
+    "\n    ",
+    metrics.length ? el("div", { "class": "relationship-metrics" },
+      metrics.map(([label, value]) => el("div", { "class": "relationship-metric" }, el("strong", null, value), el("span", null, label))),
+    ) : '',
+    "\n    ",
+    contactNote ? el("p", { "class": "note-summary" }, contactNote) : '',
+  ) : '', record.offers || record.loan_programs?.length || record.loan_program_details?.programs?.length ? el("section", { "class": "record-section" },
+    el("h3", null, "Services & products"),
+    record.offers ? el("p", { "class": "note-summary" }, shortNote(vendorNote(record.offers))) : "",
+    record.offers ? el("details", { "class": "record-details", "data-details-key": "offers" },
+      el("summary", null, "Details"),
+      el("p", { "class": "entry-detail" }, vendorNote(record.offers)),
+    ) : '',
+    loanProgramsHtml(record),
+  ) : '', intro.length ? el("section", { "class": "record-section" },
+    el("h3", null, "Networking"),
+    el("div", { "class": "network-grid" },
+      el("div", null, el("h4", null, "Introductions made"), list('made')),
+      el("div", null, el("h4", null, "Suggested introductions"), list('suggested')),
+    ),
+  ) : ''];
 }
 
 function vendorClientNeedsHtml(record) {
   if (!record.client_needs?.length) return "";
-  const needs = record.client_needs.map(need => `<li>
-    <h4>${escapeHtml(need.deal_name)}</h4>
-    ${need.client_name ? `<p>${escapeHtml(need.client_name)}</p>` : ""}
-    <p class="entry-detail">${escapeHtml(need.description)}</p>
-    <dl>
-      <div class="record-field"><dt>Why it matches</dt><dd>${escapeHtml(need.applicability)}</dd></div>
-      <div class="record-field"><dt>Source</dt><dd>${escapeHtml(need.source_ref)}</dd></div>
-      <div class="record-field"><dt>Source version</dt><dd>${escapeHtml(need.source_revision)}</dd></div>
-    </dl>
-  </li>`).join("");
-  return `<section class="record-section client-needs" aria-labelledby="vendorClientNeedsTitle">
-    <h3 id="vendorClientNeedsTitle">Approved client needs</h3>
-    <ul class="client-needs-list">${needs}</ul>
-  </section>`;
+  const needs = record.client_needs.map(need => el("li", null,
+      el("h4", null, need.deal_name),
+      "\n    ",
+      need.client_name ? el("p", null, need.client_name) : "",
+      "\n    ",
+      el("p", { "class": "entry-detail" }, need.description),
+      el("dl", null,
+        el("div", { "class": "record-field" }, el("dt", null, "Why it matches"), el("dd", null, need.applicability)),
+        el("div", { "class": "record-field" }, el("dt", null, "Source"), el("dd", null, need.source_ref)),
+        el("div", { "class": "record-field" }, el("dt", null, "Source version"), el("dd", null, need.source_revision)),
+      ),
+    ));
+  return el("section", { "class": "record-section client-needs", "aria-labelledby": "vendorClientNeedsTitle" },
+    el("h3", { "id": "vendorClientNeedsTitle" }, "Approved client needs"),
+    el("ul", { "class": "client-needs-list" }, needs),
+  );
 }
 
 function capturePanelState() {
@@ -827,14 +938,16 @@ function rowFacts(dataset, row) {
 
 const dealHref = id => `/deals?deal=${encodeURIComponent(id)}`;
 const dealLinks = row => row.active_deals?.length
-  ? `<div class="client-deals">${row.active_deals.map(deal =>
-      `<a href="${dealHref(deal.id)}">${escapeHtml(deal.name)}</a>`).join("")}</div>`
+  ? el("div", { "class": "client-deals" },
+    row.active_deals.map(deal =>
+      el("a", { "href": dealHref(deal.id) }, deal.name)),
+  )
   : "";
-const relationshipShape = key => `<svg class="rel-shape" viewBox="0 0 12 12" aria-hidden="true">${RELATIONSHIP_SHAPES[key]}</svg>`;
-const wantToMeetHtml = relationship => relationship.wantToMeet ? '<span class="want-tag">Want to meet</span>' : "";
+const relationshipShape = key => relationshipMark(document, key);
+const wantToMeetHtml = relationship => relationship.wantToMeet ? el("span", { "class": "want-tag" }, "Want to meet") : "";
 
 // Slash-joined places such as "Mobile/Baldwin/Dothan" wrap after a slash, never mid-word.
-const breakAfterSlashes = value => escapeHtml(value).replaceAll("/", "/<wbr>");
+const breakAfterSlashes = value => String(value ?? "").split("/").flatMap((part, index) => index ? ["/", el("wbr", null), part] : [part]);
 
 function rowHtml(dataset, row, selectedId) {
   const owner = ownerPresentation(row);
@@ -842,13 +955,36 @@ function rowHtml(dataset, row, selectedId) {
   const vendor = dataset === "vendors";
   const relationship = vendor ? vendorRelationship(row) : null;
   const name = relationship
-    ? `<span class="row-name" data-relationship="${relationship.key}">${relationshipShape(relationship.key)}${escapeHtml(withoutRecordCodes(row.name))}</span>${wantToMeetHtml(relationship)}`
-    : `<span class="row-name">${escapeHtml(row.name)}</span>`;
+    ? [el("span", { "class": "row-name", "data-relationship": relationship.key },
+      relationshipShape(relationship.key),
+      withoutRecordCodes(row.name),
+    ), wantToMeetHtml(relationship)]
+    : el("span", { "class": "row-name" }, row.name);
   const facts = rowFacts(dataset, row).filter((fact) => fact.known).map((fact) =>
-    `<span class="row-fact${fact.unresolved ? " unresolved" : ""}${fact.history ? " history" : ""}" data-fact="${escapeHtml(fact.label)}"><span class="fact-label">${escapeHtml(fact.label)}</span><span class="fact-value">${breakAfterSlashes(fact.value)}</span></span>`).join("");
+    el("span", { "class": `row-fact${fact.unresolved ? " unresolved" : ""}${fact.history ? " history" : ""}`, "data-fact": fact.label },
+      el("span", { "class": "fact-label" }, fact.label),
+      el("span", { "class": "fact-value" }, breakAfterSlashes(fact.value)),
+    ));
   const checkbox = vendorSelection && row.revision
-    ? `<label class="directory-select"><input type="checkbox" id="select-${escapeHtml(row.id)}" aria-label="Select ${escapeHtml(withoutRecordCodes(row.name))}"></label>` : "";
-  return `<li class="record-item"><a class="record-row${selected ? " selected" : ""}" id="row-${escapeHtml(row.id)}" data-record-id="${escapeHtml(row.id)}" href="${escapeHtml(viewHref(view.query, row.id))}"${selected ? ' aria-current="true"' : ""}><span class="row-head">${name}</span><span class="row-facts">${facts}</span>${vendor ? vendorContactDate(row) : ''}<span class="row-foot">${owner.known ? `<span class="row-owner"><span class="fact-label">Owner: </span>${escapeHtml(owner.text)}</span>` : ""}<span class="row-updated"><span class="fact-label">Updated </span>${escapeHtml(formatMoment(row.updated_at))}</span></span></a>${checkbox}${dataset === "clients" ? dealLinks(row) : ""}<button type="button" id="quick-${escapeHtml(row.id)}" data-quick-menu aria-label="Quick actions"><span aria-hidden="true">⋯</span></button></li>`;
+    ? el("label", { "class": "directory-select" },
+      el("input", { "type": "checkbox", "id": `select-${row.id}`, "aria-label": `Select ${withoutRecordCodes(row.name)}` }),
+    ) : "";
+  return el("li", { "class": "record-item" },
+    el("a", { "class": `record-row${selected ? " selected" : ""}`, "id": `row-${row.id}`, "data-record-id": row.id, "href": viewHref(view.query, row.id), ...(selected ? { "aria-current": "true" } : null) },
+      el("span", { "class": "row-head" }, name),
+      el("span", { "class": "row-facts" }, facts),
+      vendor ? vendorContactDate(row) : '',
+      el("span", { "class": "row-foot" },
+        owner.known ? el("span", { "class": "row-owner" }, el("span", { "class": "fact-label" }, "Owner: "), owner.text) : "",
+        el("span", { "class": "row-updated" }, el("span", { "class": "fact-label" }, "Updated "), formatMoment(row.updated_at)),
+      ),
+    ),
+    checkbox,
+    dataset === "clients" ? dealLinks(row) : "",
+    el("button", { "type": "button", "id": `quick-${row.id}`, "data-quick-menu": "", "aria-label": "Quick actions" },
+      el("span", { "aria-hidden": "true" }, "⋯"),
+    ),
+  );
 }
 
 // The columns a heading click can sort, by the engine sort each one asks for.
@@ -859,16 +995,24 @@ const COLUMN_SORTS = {
 
 function columnHeading(dataset, label) {
   const sort = COLUMN_SORTS[dataset][label];
-  if (!sort) return escapeHtml(label);
+  if (!sort) return label;
   const on = view.query.sort === sort;
-  return `<button type="button" class="column-sort${on ? " on" : ""}" data-column-sort="${sort}" aria-pressed="${on}">${escapeHtml(label)}</button>`;
+  return el("button", { "type": "button", "class": `column-sort${on ? " on" : ""}`, "data-column-sort": sort, "aria-pressed": on }, label);
 }
 
 // Names the row columns once on a computer, where rows drop their inline labels; deal history keeps its own labels.
 function headHtml(dataset) {
   const facts = rowFacts(dataset, {}).filter((fact) => !fact.history).map((fact) =>
-    `<span class="row-fact" data-fact="${escapeHtml(fact.label)}">${columnHeading(dataset, fact.label)}</span>`).join("");
-  return `<li class="list-head"><span class="row-head">${columnHeading(dataset, "Name")}</span><span class="row-facts">${facts}</span>${dataset === "vendors" ? '<span class="contact-note">Last contacted</span>' : ""}<span class="row-foot"><span class="row-owner">${columnHeading(dataset, "Owner")}</span><span class="row-updated">${columnHeading(dataset, "Updated")}</span></span></li>`;
+    el("span", { "class": "row-fact", "data-fact": fact.label }, columnHeading(dataset, fact.label)));
+  return el("li", { "class": "list-head" },
+    el("span", { "class": "row-head" }, columnHeading(dataset, "Name")),
+    el("span", { "class": "row-facts" }, facts),
+    dataset === "vendors" ? el("span", { "class": "contact-note" }, "Last contacted") : "",
+    el("span", { "class": "row-foot" },
+      el("span", { "class": "row-owner" }, columnHeading(dataset, "Owner")),
+      el("span", { "class": "row-updated" }, columnHeading(dataset, "Updated")),
+    ),
+  );
 }
 
 // The approved order of the partners' markets, from west to east.
@@ -913,11 +1057,14 @@ function renderVendorTerritories() {
     { id: "no_territory", name: "No territory", count: counts.no_territory },
   ];
   const focus = document.activeElement?.dataset.marketFilter;
-  const html = tiles.map(({ id, name, count }) =>
-    `<button type="button" data-market-filter="${escapeHtml(id)}" aria-pressed="${(query.market ?? "") === id}"><span>${escapeHtml(name)}</span><span class="tile-n">${count}</span></button>`).join("");
-  if (dom.territories.innerHTML === html) return;
+  const content = fragment(tiles.map(({ id, name, count }) =>
+    el("button", { "type": "button", "data-market-filter": id, "aria-pressed": (query.market ?? "") === id },
+      el("span", null, name),
+      el("span", { "class": "tile-n" }, count),
+    )));
+  if (sameChildren(dom.territories, content)) return;
   const scroll = dom.territories.scrollLeft;
-  dom.territories.innerHTML = html;
+  dom.territories.replaceChildren(content);
   dom.territories.scrollLeft = scroll;
   if (focus !== undefined) focusWithoutScrolling(dom.territories.querySelector(`[data-market-filter="${CSS.escape(focus)}"]`));
 }
@@ -928,17 +1075,29 @@ function vendorFiltersHtml(payload) {
   const inCategory = Boolean(category || noCategory || showsVendorTerritories(view.query)) && holdsWholeList(payload);
   const rows = payload.rows.filter((row) => inVendorMarket(row, view.query.market));
   const counts = inCategory ? relationshipCounts(rows) : null;
-  const quietCount = counts ? ` <span class="tile-n">${rows.filter((row) => row.quiet).length}</span>` : "";
+  const quietCount = counts ? [" ", el("span", { "class": "tile-n" }, rows.filter((row) => row.quiet).length)] : "";
   const words = counts ? Object.entries(RELATIONSHIP_WORDS).filter(([key]) => counts[key] > 0 || key === relationship).map(([key, word]) =>
-    `<button type="button" class="filter-count" data-relationship="${key}" data-relationship-filter="${key}" aria-pressed="${key === relationship}">${relationshipShape(key)}${word} <span class="tile-n">${counts[key]}</span></button>`).join("") : "";
-  return `${words}<button type="button" class="filter-count quiet-filter" data-quiet-filter aria-pressed="${quiet === "true"}">Quiet${quietCount}</button>`;
+    el("button", { "type": "button", "class": "filter-count", "data-relationship": key, "data-relationship-filter": key, "aria-pressed": key === relationship },
+      relationshipShape(key),
+      word,
+      " ",
+      el("span", { "class": "tile-n" }, counts[key]),
+    )) : "";
+  return [words, el("button", { "type": "button", "class": "filter-count quiet-filter", "data-quiet-filter": "", "aria-pressed": quiet === "true" },
+    "Quiet",
+    quietCount,
+  )];
 }
 
 // Inside a Clients tile each chip asks the engine for one status and counts what the tile counted.
 function clientFiltersHtml(counts) {
   const { status } = view.query;
   return CLIENT_STATUS_CHIPS.filter((chip) => counts[chip.count] > 0 || chip.status === status).map((chip) =>
-    `<button type="button" class="filter-count" data-status-filter="${chip.status}" aria-pressed="${chip.status === status}">${chip.word} <span class="tile-n">${counts[chip.count]}</span></button>`).join("");
+    el("button", { "type": "button", "class": "filter-count", "data-status-filter": chip.status, "aria-pressed": chip.status === status },
+      chip.word,
+      " ",
+      el("span", { "class": "tile-n" }, counts[chip.count]),
+    ));
 }
 
 function renderTableFilters(payload) {
@@ -948,7 +1107,7 @@ function renderTableFilters(payload) {
   dom.tableFilters.hidden = !payload || (clients && !counts);
   if (dom.tableFilters.hidden) return;
   const focusedStatus = document.activeElement?.dataset.statusFilter;
-  dom.tableFilters.innerHTML = clients ? clientFiltersHtml(counts) : vendorFiltersHtml(payload);
+  dom.tableFilters.replaceChildren(fragment(clients ? clientFiltersHtml(counts) : vendorFiltersHtml(payload)));
   if (focusedStatus) focusWithoutScrolling(dom.tableFilters.querySelector(`[data-status-filter="${CSS.escape(focusedStatus)}"]`));
 }
 
@@ -982,7 +1141,7 @@ async function loadPlaceCounts(key) {
 function paintList(html, { busy = false, rows = [] } = {}) {
   dismissCardQuickMenu(dom.list);
   const activeId = dom.list?.contains(document.activeElement) ? document.activeElement?.id : null;
-  if (dom.list) dom.list.innerHTML = html;
+  if (dom.list) dom.list.replaceChildren(fragment(html));
   vendorSelection?.bind(rows.flatMap(row => {
     const control = document.getElementById(`select-${row.id}`);
     return control ? [{ control, record: { id: row.id, revision: row.revision, label: withoutRecordCodes(row.name) } }] : [];
@@ -997,7 +1156,10 @@ function paintList(html, { busy = false, rows = [] } = {}) {
 
 function renderEmpty(phase) {
   const clear = view.dataset === "vendors" ? "Clear filters" : "Clear all filters";
-  paintList(`<li class="record-empty"><p class="empty-title">${escapeHtml(emptyCopy(view.dataset, phase))}</p>${hasActiveFilters(view.query) ? `<button type="button" class="action secondary-action" data-chip="all">${clear}</button>` : ""}</li>`);
+  paintList(el("li", { "class": "record-empty" },
+    el("p", { "class": "empty-title" }, emptyCopy(view.dataset, phase)),
+    hasActiveFilters(view.query) ? el("button", { "type": "button", "class": "action secondary-action", "data-chip": "all" }, clear) : "",
+  ));
 }
 
 // These lists scroll inside their frame, so their sentinel follows the list.
@@ -1045,7 +1207,7 @@ async function loadMore() {
 
 // The place stays its own span so a phone can show it as the title while the count is read aloud only.
 function paintSummary(status) {
-  dom.summary.innerHTML = view.place ? `<span class="summary-place">${escapeHtml(view.place)}</span><span class="summary-count"> · ${escapeHtml(status)}</span>` : escapeHtml(status);
+  dom.summary.replaceChildren(fragment(view.place ? [el("span", { "class": "summary-place" }, view.place), el("span", { "class": "summary-count" }, " · ", status)] : status));
 }
 
 function syncVendorSelection() {
@@ -1089,7 +1251,7 @@ function renderList() {
     if (dom.source) dom.source.textContent = "Checking…";
     if (dom.pager) dom.pager.hidden = true;
     renderNotices([]);
-    paintList('<li class="record-skeleton"><span class="skeleton-line"></span><span class="skeleton-line short"></span></li>'.repeat(8), { busy: true });
+    paintList(Array.from({ length: 8 }, () => el("li", { class: "record-skeleton" }, el("span", { class: "skeleton-line" }), el("span", { class: "skeleton-line short" }))), { busy: true });
     return;
   }
 
@@ -1102,9 +1264,11 @@ function renderList() {
     if (dom.source) dom.source.textContent = signedOut ? "Signed out" : "Nothing loaded";
     if (dom.pager) dom.pager.hidden = true;
     renderNotices([]);
-    paintList(`<li class="record-empty" role="alert"><p class="empty-title">${signedOut ? "Your session has ended" : "This did not load"}</p><p class="empty-copy">${escapeHtml(refusalCopy(list.code || (signedOut ? "AUTHENTICATION_REQUIRED" : "INTERNAL_ERROR")))}</p>${signedOut
-      ? `<a class="action primary-action" href="/auth/login?return_to=${encodeURIComponent(currentHref())}">Sign in</a>`
-      : '<button type="button" class="action secondary-action" data-retry="list" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>'}</li>`);
+    paintList(el("li", { "class": "record-empty", "role": "alert" },
+      el("p", { "class": "empty-title" }, signedOut ? "Your session has ended" : "This did not load"),
+      el("p", { "class": "empty-copy" }, refusalCopy(list.code || (signedOut ? "AUTHENTICATION_REQUIRED" : "INTERNAL_ERROR"))),
+      signedOut ? el("a", { "class": "action primary-action", "href": `/auth/login?return_to=${encodeURIComponent(currentHref())}` }, "Sign in") : directoryReloadButton("list"),
+    ));
     return;
   }
 
@@ -1126,7 +1290,7 @@ function renderList() {
   if (rows.length === 0) {
     renderEmpty(payload.out_of_range ? "out-of-range" : hasActiveFilters(query) ? "empty-no-matches" : "empty-no-records");
   } else {
-    paintList(headHtml(dataset) + rows.map((row) => rowHtml(dataset, row, view.recordId)).join(""), { rows });
+    paintList([headHtml(dataset), rows.map((row) => rowHtml(dataset, row, view.recordId))], { rows });
   }
   renderPager(payload);
 }
@@ -1135,16 +1299,22 @@ function renderList() {
 
 /** One tile: a name, its number, a few smaller counts and an optional footnote. Shared by Clients and Vendors. */
 function tileHtml({ label, count, query, mix, foot = "" }) {
-  return `<li><a class="directory-tile" href="${escapeHtml(viewHref(query))}"><span class="tile-head"><span class="tile-name">${escapeHtml(label)}</span><span class="tile-count">${count}</span></span><ul class="tile-mix">${mix.join("")}</ul>${foot}</a></li>`;
+  return el("li", null,
+    el("a", { "class": "directory-tile", "href": viewHref(query) },
+      el("span", { "class": "tile-head" }, el("span", { "class": "tile-name" }, label), el("span", { "class": "tile-count" }, count)),
+      el("ul", { "class": "tile-mix" }, mix),
+      foot,
+    ),
+  );
 }
 
-const mixItem = (n, word, { lead = "", attrs = "" } = {}) => n > 0 ? `<li${attrs}>${lead}<span class="tile-n">${n}</span> ${word}</li>` : "";
+const mixItem = (n, word, { lead = "", attrs = null } = {}) => n > 0 ? el("li", { ...attrs }, lead, el("span", { "class": "tile-n" }, n), " ", word) : "";
 
 function vendorTiles(payload, base) {
   const tile = (label, counts, changes) => tileHtml({
     label, count: counts.count, query: { ...base, ...changes },
-    mix: Object.entries(RELATIONSHIP_WORDS).map(([key, word]) => mixItem(counts.relationship[key], word, { lead: relationshipShape(key), attrs: ` data-relationship="${key}"` })),
-    foot: counts.quiet ? `<span class="tile-foot tile-quiet">${counts.quiet} quiet</span>` : "",
+    mix: Object.entries(RELATIONSHIP_WORDS).map(([key, word]) => mixItem(counts.relationship[key], word, { lead: relationshipShape(key), attrs: { "data-relationship": key } })),
+    foot: counts.quiet ? el("span", { "class": "tile-foot tile-quiet" }, counts.quiet, " quiet") : "",
   });
   // A vendor with two categories counts under both, so the tiles add up to more than All vendors.
   return [
@@ -1164,7 +1334,7 @@ function clientTiles({ all, national_accounts: accounts, practice_types: types, 
   return [
     tile("All clients", all, { all: "true" }),
     ...(accounts.total > 0 ? [tile("National Accounts", accounts, { accounts: "true" },
-      { count: accounts.accounts, foot: `<span class="tile-foot">${accounts.total} ${accounts.total === 1 ? "location" : "locations"}</span>` })] : []),
+      { count: accounts.accounts, foot: el("span", { "class": "tile-foot" }, accounts.total, " ", accounts.total === 1 ? "location" : "locations") })] : []),
     ...types.map((type) => tile(type.practice_type, type, { practice_type: type.practice_type })),
     ...(notSet.total > 0 ? [tile("Not set", notSet, { not_set: "true" })] : []),
   ];
@@ -1179,7 +1349,7 @@ function accountTiles(tiles, accounts, base) {
   return [
     tile("All locations", tiles.national_accounts, { national_account: "any" }),
     ...accounts.filter((account) => account.counts.total > 0).map((account) => tile(account.name, account.counts, { national_account: account.id },
-      account.owner ? `<span class="tile-foot">Owner ${escapeHtml(partnerName(account.owner))}</span>` : "")),
+      account.owner ? el("span", { "class": "tile-foot" }, "Owner ", partnerName(account.owner)) : "")),
   ];
 }
 
@@ -1187,7 +1357,7 @@ function accountTiles(tiles, accounts, base) {
 function paintTiles(html) {
   const focused = dom.tiles.contains(document.activeElement) ? document.activeElement : null;
   const href = focused?.getAttribute("href");
-  dom.tiles.innerHTML = html;
+  dom.tiles.replaceChildren(fragment(html));
   if (!focused) return;
   focusWithoutScrolling((href && [...dom.tiles.querySelectorAll("a.directory-tile")].find((tile) => tile.getAttribute("href") === href)) || dom.summary);
 }
@@ -1206,8 +1376,12 @@ function renderTiles() {
     setHealth(failed ? "unavailable" : "loading");
     dom.summary.textContent = failed ? "Nothing loaded" : "Checking…";
     paintTiles(failed
-      ? `<div class="record-empty" role="alert"><p class="empty-title">This did not load</p><p class="empty-copy">${escapeHtml(refusalCopy("DEPENDENCY_UNAVAILABLE"))}</p><button type="button" class="action secondary-action" data-retry="tiles" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button></div>`
-      : directoryTilePlaceholderHtml(vendors ? 12 : 8));
+      ? el("div", { "class": "record-empty", "role": "alert" },
+        el("p", { "class": "empty-title" }, "This did not load"),
+        el("p", { "class": "empty-copy" }, refusalCopy("DEPENDENCY_UNAVAILABLE")),
+        directoryReloadButton("tiles"),
+      )
+      : directoryTilePlaceholder(document, vendors ? 12 : 8));
     return;
   }
   setHealth(status === "refreshing" ? "refreshing" : "available");
@@ -1215,11 +1389,11 @@ function renderTiles() {
   if (accounts) {
     const count = payload.national_accounts.accounts;
     dom.summary.textContent = `National Accounts · ${count} ${count === 1 ? "account" : "accounts"}`;
-    return paintTiles(`<ul class="directory-tile-grid">${accountTiles(payload, view.accounts.list, base).join("")}</ul>`);
+    return paintTiles(el("ul", { "class": "directory-tile-grid" }, accountTiles(payload, view.accounts.list, base)));
   }
   const total = vendors ? payload.all.count : payload.all.total;
   dom.summary.textContent = `${total} ${(total === 1 ? DATASET_SINGULAR : DATASET_LABEL)[view.dataset].toLowerCase()}`;
-  paintTiles(`<ul class="directory-tile-grid">${(vendors ? vendorTiles : clientTiles)(payload, base).join("")}</ul>`);
+  paintTiles(el("ul", { "class": "directory-tile-grid" }, (vendors ? vendorTiles : clientTiles)(payload, base)));
 }
 
 /** One grouped engine read names every national account, its owner and its location counts for this owner chip. */
@@ -1364,7 +1538,13 @@ function containPanelFocus(event) {
 function clientNote({ notes, record_links }) {
   const note = clientNoteText(notes);
   if (!note) return "";
-  return `<section class="record-section client-note"><h3>Notes</h3><p class="entry-detail">${linkRecordNames(note, record_links)}</p><details class="record-details" data-details-key="notes"><summary><span>More</span><span>Less</span></summary></details></section>`;
+  return el("section", { "class": "record-section client-note" },
+    el("h3", null, "Notes"),
+    el("p", { "class": "entry-detail" }, linkedRecordNodes(document, note, record_links)),
+    el("details", { "class": "record-details", "data-details-key": "notes" },
+      el("summary", null, el("span", null, "More"), el("span", null, "Less")),
+    ),
+  );
 }
 
 const COPY_LINK_DONE = "Link copied";
@@ -1380,10 +1560,12 @@ function setPanelStatus(text) {
 }
 
 function recordActionsHtml() {
-  const copy = '<button type="button" class="action secondary-action" data-copy-record-link>Copy link</button>';
-  const party = partyEditor?.actionsHtml() ?? "";
-  const inner = party.replace(/^<div class="party-record-actions">/, "").replace(/<\/div>$/, "");
-  return `<div class="party-record-actions">${inner}${copy}</div>`;
+  const copy = el("button", { "type": "button", "class": "action secondary-action", "data-copy-record-link": "" }, "Copy link");
+  const opening = partyEditor?.actionsHtml().includes("data-party-edit disabled");
+  return el("div", { class: "party-record-actions" }, partyEditor ? [
+    el("button", { type: "button", class: "action secondary-action", "data-party-edit": "", disabled: opening ? "" : null }, opening ? "Opening…" : "Edit"),
+    el("button", { type: "button", class: "action secondary-action", "data-party-link": "" }, "Link to someone"),
+  ] : null, copy);
 }
 
 const recordLink = (dataset, id) => `${location.origin}/${dataset}?record=${encodeURIComponent(id)}`;
@@ -1409,9 +1591,9 @@ async function copyRecordLink() {
 /** The header's status, owner, relationship and record actions; empty while nothing has loaded. */
 function paintPanelHead(meta = "", actions = "", relationship = "") {
   setPanelStatus(view.saveNotice.id === view.recordId ? view.saveNotice.text : "");
-  if (dom.panelMeta) dom.panelMeta.innerHTML = meta;
-  if (dom.panelActions) dom.panelActions.innerHTML = actions;
-  dom.panelRelationship.innerHTML = relationship;
+  if (dom.panelMeta) dom.panelMeta.replaceChildren(fragment(meta));
+  if (dom.panelActions) dom.panelActions.replaceChildren(fragment(actions));
+  dom.panelRelationship.replaceChildren(fragment(relationship));
   dom.panelRelationship.hidden = !relationship;
   dom.panelTitle?.removeAttribute("title");
   dom.panelTitle?.removeAttribute("data-relationship");
@@ -1431,25 +1613,36 @@ const RULING_VERB = { parked: "Park", avoid: "Avoid" };
  * relationship is a word, as it is on the row.
  */
 function relationshipControlHtml(relationship) {
-  const shown = `${relationshipShape(relationship.key)}${relationship.word}`;
+  const shown = [relationshipShape(relationship.key), relationship.word];
   const read = view.role.id === view.recordId;
   const role = read ? view.role.value : null;
   if (!partyEditor || (read && !role)) {
-    const label = `<span class="rel-word" data-relationship="${relationship.key}">${shown}</span>${wantToMeetHtml(relationship)}`;
+    const label = [el("span", { "class": "rel-word", "data-relationship": relationship.key }, shown), wantToMeetHtml(relationship)];
     return partyEditor
-      ? `${label}<span role="alert">Could not load the relationship.</span><button type="button" class="action secondary-action" data-retry="relationship">Try again</button>`
+      ? [label, el("span", { "role": "alert" }, "Could not load the relationship."), directoryReloadButton("relationship", "Try again")]
       : label;
   }
-  const item = (attrs, label, current = false) => `<button type="button" class="rel-choice" ${attrs}${current ? ' aria-current="true"' : ""}>${label}</button>`;
+  const item = (attrs, label, current = false) => el("button", { "type": "button", "class": "rel-choice", ...attrs, ...(current ? { "aria-current": "true" } : null) }, label);
   const choices = [
-    ...LEVEL_CHOICES.map(([key, level]) => item(`data-rel-level="${level}" data-relationship="${key}"`, `${relationshipShape(key)}${RELATIONSHIP_WORDS[key]}`, key === relationship.key)),
-    "<hr>",
-    ...Object.entries(RULING_VERB).map(([ruling, verb]) => item(`data-rel-ruling="${ruling}" data-relationship="${ruling}"`, `${relationshipShape(ruling)}${verb}…`, ruling === relationship.key)),
-    relationship.key === "avoid" ? "" : "<hr>" + item(`data-rel-target aria-pressed="${role?.is_target === true}"`, "Want to meet"),
-  ].join("");
-  const reason = role?.disposition && role.disposition_reason ? `<span class="rel-reason">${escapeHtml(role.disposition_reason)}</span>` : "";
-  const ask = '<form class="rel-reason-form" hidden><label for="relReason"></label><textarea id="relReason" rows="3" required maxlength="500"></textarea><div class="rel-reason-actions"><button type="button" class="action secondary-action" data-rel-cancel>Cancel</button><button type="submit" class="action primary-action"></button></div></form>';
-  return `<button type="button" class="rel-button" data-relationship="${relationship.key}" popovertarget="relationshipMenu"${role ? "" : " disabled"}>${shown}<span class="rel-caret" aria-hidden="true">▾</span><span class="visually-hidden">, change relationship</span></button>${wantToMeetHtml(relationship)}${reason}<div class="rel-menu" id="relationshipMenu" popover><div class="rel-choices">${choices}</div>${ask}</div>`;
+    ...LEVEL_CHOICES.map(([key, level]) => item({ "data-rel-level": String(level), "data-relationship": key }, [relationshipShape(key), RELATIONSHIP_WORDS[key]], key === relationship.key)),
+    el("hr", null),
+    ...Object.entries(RULING_VERB).map(([ruling, verb]) => item({ "data-rel-ruling": ruling, "data-relationship": ruling }, [relationshipShape(ruling), verb, "…"], ruling === relationship.key)),
+    relationship.key === "avoid" ? "" : [el("hr", null), item({ "data-rel-target": "", "aria-pressed": role?.is_target === true }, "Want to meet")],
+  ];
+  const reason = role?.disposition && role.disposition_reason ? el("span", { "class": "rel-reason" }, role.disposition_reason) : "";
+  const ask = el("form", { "class": "rel-reason-form", "hidden": "" },
+    el("label", { "for": "relReason" }),
+    el("textarea", { "id": "relReason", "rows": "3", "required": "", "maxlength": "500" }),
+    el("div", { "class": "rel-reason-actions" },
+      el("button", { "type": "button", "class": "action secondary-action", "data-rel-cancel": "" }, "Cancel"),
+      el("button", { "type": "submit", "class": "action primary-action" }),
+    ),
+  );
+  return [el("button", { "type": "button", "class": "rel-button", "data-relationship": relationship.key, "popovertarget": "relationshipMenu", ...(role ? null : { "disabled": "" }) },
+    shown,
+    el("span", { "class": "rel-caret", "aria-hidden": "true" }, "▾"),
+    el("span", { "class": "visually-hidden" }, ", change relationship"),
+  ), wantToMeetHtml(relationship), reason, el("div", { "class": "rel-menu", "id": "relationshipMenu", "popover": "" }, el("div", { "class": "rel-choices" }, choices), ask)];
 }
 
 /** Park and Avoid ask why before they save: the menu shows that one question until it next opens. */
@@ -1572,14 +1765,14 @@ function renderRecordPanel() {
     disposeSinceLastVisit();
     if (dom.panelTitle) dom.panelTitle.textContent = "Your session has ended";
     if (dom.panelBody) {
-      dom.panelBody.innerHTML = `<p class="attention-copy">${escapeHtml(refusalCopy("AUTHENTICATION_REQUIRED"))}</p><a class="action primary-action" href="/auth/login?return_to=${encodeURIComponent(currentHref())}">Sign in</a>`;
+      dom.panelBody.replaceChildren(fragment([el("p", { "class": "attention-copy" }, refusalCopy("AUTHENTICATION_REQUIRED")), el("a", { "class": "action primary-action", "href": `/auth/login?return_to=${encodeURIComponent(currentHref())}` }, "Sign in")]));
     }
     return;
   }
   if (record.status === "loading") {
     disposeSinceLastVisit();
     if (dom.panelTitle) dom.panelTitle.textContent = "Opening…";
-    if (dom.panelBody) dom.panelBody.innerHTML = '<p class="attention-copy">Opening this record.</p><div class="skeleton-line"></div><div class="skeleton-line short"></div>';
+    if (dom.panelBody) dom.panelBody.replaceChildren(fragment([el("p", { "class": "attention-copy" }, "Opening this record."), el("div", { "class": "skeleton-line" }), el("div", { "class": "skeleton-line short" })]));
     return;
   }
   if (record.status !== "ready" || !record.payload) {
@@ -1590,7 +1783,7 @@ function renderRecordPanel() {
         ? "Record unavailable"
         : "This did not load";
     if (dom.panelTitle) dom.panelTitle.textContent = unavailableTitle;
-    if (dom.panelBody) dom.panelBody.innerHTML = `<p class="attention-copy">${escapeHtml(refusalCopy(record.code))}</p><button type="button" class="action secondary-action" data-retry="record" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>`;
+    if (dom.panelBody) dom.panelBody.replaceChildren(fragment([el("p", { "class": "attention-copy" }, refusalCopy(record.code)), directoryReloadButton("record")]));
     return;
   }
   const payload = record.payload;
@@ -1602,17 +1795,20 @@ function renderRecordPanel() {
   const category = vendor ? recordedCode(payload.record.recorded_category, payload.record.recorded_category_label) : null;
   // A person vendor's firm is the company their contact line names.
   const firm = vendor && payload.record.party_kind === "person" ? payload.record.people?.find((person) => person.company)?.company.name : null;
-  paintPanelHead(`${firm ? `<span>${escapeHtml(withoutRecordCodes(firm))}</span>` : ""}${category?.resolved ? `<span>${escapeHtml(category.text)}</span>` : ""}${owner.known ? `<span class="row-fact"><span class="fact-label">Owner</span><span class="fact-value">${escapeHtml(owner.text)}</span></span>` : ""}`, recordActionsHtml(), relationship ? relationshipControlHtml(relationship) : "");
+  paintPanelHead([firm ? el("span", null, withoutRecordCodes(firm)) : "", category?.resolved ? el("span", null, category.text) : "", owner.known ? el("span", { "class": "row-fact" }, el("span", { "class": "fact-label" }, "Owner"), el("span", { "class": "fact-value" }, owner.text)) : ""], recordActionsHtml(), relationship ? relationshipControlHtml(relationship) : "");
   if (action >= 0) focusWithoutScrolling(actions()[action]);
   if (relationshipFocused) {
     focusWithoutScrolling(dom.panelRelationship.querySelector(".rel-button:not([disabled]), [data-retry='relationship']") ?? dom.panelRelationship);
   }
   if (dom.panelTitle) dom.panelTitle.textContent = dom.panelTitle.title = vendor ? withoutRecordCodes(payload.record.name) : payload.record.name;
-  if (relationship) dom.panelTitle.insertAdjacentHTML("afterbegin", relationshipShape(relationship.key));
+  if (relationship) dom.panelTitle.prepend(fragment(relationshipShape(relationship.key)));
   if (relationship && dom.panelTitle) dom.panelTitle.dataset.relationship = relationship.key;
   const ref = recordedValue(payload.record.ref);
   const referenceDetails = !vendor && ref.known
-    ? `<details class="record-details" data-details-key="reference"><summary>Details</summary><dl><div class="record-field"><dt>Internal reference</dt><dd>${escapeHtml(ref.text)}</dd></div></dl></details>`
+    ? el("details", { "class": "record-details", "data-details-key": "reference" },
+      el("summary", null, "Details"),
+      el("dl", null, el("div", { "class": "record-field" }, el("dt", null, "Internal reference"), el("dd", null, ref.text))),
+    )
     : "";
   const hiddenFields = ['ETL status', 'What this status means', 'Version', 'Vendor reference', 'Client reference', 'What they offer', 'Last touch'];
   // A person vendor's only listed contact is themself, shown under Contacts & offices with their own phone and email.
@@ -1622,13 +1818,27 @@ function renderRecordPanel() {
     .map(section => {
       const fields = section.fields.filter(field => !hiddenFields.includes(field.label) && field.known && (!vendor || field.resolved));
       if (!fields.length) return "";
-      return `<section class="record-section"><h3>${escapeHtml(section.title)}</h3><dl>${fields.map(field => {
+      return el("section", { "class": "record-section" },
+      el("h3", null, section.title),
+      el("dl", null,
+        fields.map(field => {
         const value = vendor && ['Phone', 'Mobile'].includes(field.label) ? phoneLabel(field.text) : field.text;
-        const mark = field.resolved ? "" : '<span class="unresolved-flag">Not recorded</span>';
+        const mark = field.resolved ? null : el("span", { class: "unresolved-flag" }, "Not recorded");
         const note = section.title === 'Notes' && vendor ? vendorNote(value) : value;
-        return `<div class="record-field${field.resolved ? "" : " unresolved"}"><dt>${escapeHtml(field.label)}</dt><dd>${section.title === 'Notes' ? `<p class="note-summary">${escapeHtml(shortNote(note))}</p><details class="record-details" data-details-key="notes"><summary>Details</summary><p class="entry-detail">${escapeHtml(note)}</p></details>` : escapeHtml(value)}${mark}</dd></div>`;
-      }).join("")}</dl></section>`;
-    }).join("");
+        return el("div", { "class": `record-field${field.resolved ? "" : " unresolved"}` },
+            el("dt", null, field.label),
+            el("dd", null,
+              section.title === 'Notes' ? [el("p", { "class": "note-summary" }, shortNote(note)), el("details", { "class": "record-details", "data-details-key": "notes" },
+                el("summary", null, "Details"),
+                el("p", { "class": "entry-detail" }, note),
+              )] : value,
+              mark,
+            ),
+          );
+      }),
+      ),
+    );
+    });
   if (dom.panelBody) {
     // docs/screens/vendors.md orders the card: Relationships follows Conversations.
     const stepHost = dom.panelBody.querySelector("[data-party-step]");
@@ -1637,8 +1847,8 @@ function renderRecordPanel() {
       ? vendorSharedNote.preserve(dom.panelBody)
       : null;
     const stepSlot = partySavesOn() && document.documentElement.hasAttribute("data-home-today-from-engine")
-      ? '<section class="record-section" data-step-slot></section>' : "";
-    dom.panelBody.innerHTML = `${stepSlot}${dataset === 'vendors' ? vendorOutreachHtml(payload.record) + vendorContactsHtml(payload.record) + conversationsHtml(payload.record) + '<section id="cardSectionSlot"></section>' + partnershipHtml(payload.record) + vendorClientNeedsHtml(payload.record) + (partySavesOn() && sharedNotesOn() ? `<section class="record-section"><h3>Shared note</h3>${sharedNoteForm}</section>` : "") : '<section id="cardSectionSlot"></section>'}<div class="detail-columns">${sections}</div>${dataset === "clients" ? clientNote(payload.record) : ""}${referenceDetails}${activityHtml(payload.record.id)}<p class="observed">${escapeHtml(updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE))}</p>`;
+      ? el("section", { "class": "record-section", "data-step-slot": "" }) : "";
+    dom.panelBody.replaceChildren(fragment([stepSlot, dataset === 'vendors' ? [vendorOutreachHtml(payload.record), vendorContactsHtml(payload.record), conversationsHtml(payload.record), el("section", { "id": "cardSectionSlot" }), partnershipHtml(payload.record), vendorClientNeedsHtml(payload.record), partySavesOn() && sharedNotesOn() ? el("section", { "class": "record-section" }, el("h3", null, "Shared note"), sharedNoteForm(document)) : ""] : el("section", { "id": "cardSectionSlot" }), el("div", { "class": "detail-columns" }, sections), dataset === "clients" ? clientNote(payload.record) : "", referenceDetails, activityHtml(payload.record.id), el("p", { "class": "observed" }, updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE))]));
     dom.panelBody.dataset.recordId = payload.record.id;
     dom.panelBody.querySelector("#cardSectionSlot")?.replaceWith(cardSectionHost(dataset, payload.record));
     restorePanelState();
@@ -1671,23 +1881,33 @@ function renderRecordPanel() {
 }
 
 function clientActivityList(rows) {
-  return `<ol class="activity-list client-activity">${rows.map((row, index) => {
-    const text = escapeHtml(row.what);
-    const link = row.dealId ? `<a href="${dealHref(row.dealId)}">${text}</a>` : "";
+  return el("ol", { "class": "activity-list client-activity" },
+    rows.map((row, index) => {
+    const text = row.what;
+    const link = row.dealId ? el("a", { href: dealHref(row.dealId) }, text) : null;
     const disclosure = row.email
-      ? `<details data-details-key="email-${escapeHtml(row.when)}-${index}"><summary>${link ? "Read email" : text}</summary><p class="entry-detail">${escapeHtml(row.email)}</p></details>`
-      : "";
-    const where = [row.stepOwner, row.filedOn].filter(Boolean).map(part => `· ${escapeHtml(part)}`).join(" ");
-    const entry = (link + disclosure || text) + (where ? ` <span class="activity-filed">${where}</span>` : "");
-    return `<li class="activity-row"><span class="activity-dot" aria-hidden="true"></span><div class="activity-what">${entry}</div>${row.when ? `<time class="activity-when">${escapeHtml(formatMoment(row.when))}${row.actor ? ` · ${escapeHtml(row.actor)}` : ""}</time>` : ""}</li>`;
-  }).join("")}</ol>`;
+      ? el("details", { "data-details-key": `email-${row.when ?? ""}-${index}` },
+          el("summary", null, link ? "Read email" : text),
+          el("p", { class: "entry-detail" }, row.email))
+      : null;
+    const where = [row.stepOwner, row.filedOn].filter(Boolean).map(part => `· ${part}`).join(" ");
+    const entry = [link || disclosure ? [link, disclosure] : text,
+      where ? [" ", el("span", { class: "activity-filed" }, where)] : null];
+    return el("li", { "class": "activity-row" },
+        el("span", { "class": "activity-dot", "aria-hidden": "true" }),
+        el("div", { "class": "activity-what" }, entry),
+        row.when ? el("time", { "class": "activity-when" }, formatMoment(row.when), row.actor ? ` · ${row.actor}` : "") : "",
+      );
+  }),
+  );
 }
 
 function clientActivity(rows) {
   const rest = rows.slice(3);
-  return clientActivityList(rows.slice(0, 3)) + (rest.length
-    ? `<details class="record-details" data-details-key="more-activity"><summary><span>Show all</span><span>Show less</span></summary>${clientActivityList(rest)}</details>`
-    : "");
+  return [clientActivityList(rows.slice(0, 3)), rest.length ? el("details", { "class": "record-details", "data-details-key": "more-activity" },
+    el("summary", null, el("span", null, "Show all"), el("span", null, "Show less")),
+    clientActivityList(rest),
+  ) : ""];
 }
 
 /** The record's recent activity, or the plain reason none is shown. */
@@ -1695,9 +1915,21 @@ function activityHtml(recordId) {
   const result = view.activity.id === recordId ? view.activity.result : null;
   const state = result || { state: "loading" };
   const body = state.state === "ready"
-    ? view.dataset === "clients" ? clientActivity(state.rows) : `<ol class="activity-list">${state.rows.map((row) => `<li class="activity-row" data-kind="${escapeHtml(row.kind)}"><span class="activity-dot" aria-hidden="true"></span><span class="activity-what">${escapeHtml(row.what)}${row.owed ? ` <b>· owed: ${escapeHtml(row.owed)}</b>` : ""}</span><span class="activity-when">${escapeHtml(row.when ? formatMoment(row.when) : "an unknown time")}${row.actor ? ` · ${escapeHtml(row.actor)}` : ""}</span></li>`).join("")}</ol>`
-    : `<p class="record-note activity-note" data-state="${escapeHtml(state.state)}">${escapeHtml(activityCopy(state))}${view.dataset === "clients" && state.state === "unavailable" ? ` <button type="button" data-retry="activity">Retry</button>` : ""}</p>`;
-  return `<section class="record-section" id="recordActivity" tabindex="-1" aria-labelledby="recordActivityTitle" aria-live="polite"><h3 id="recordActivityTitle">Recent activity</h3>${body}</section>`;
+    ? view.dataset === "clients" ? clientActivity(state.rows) : el("ol", { "class": "activity-list" },
+      state.rows.map((row) => el("li", { "class": "activity-row", "data-kind": row.kind },
+          el("span", { "class": "activity-dot", "aria-hidden": "true" }),
+          el("span", { "class": "activity-what" }, row.what, row.owed ? [" ", el("b", null, "· owed: ", row.owed)] : ""),
+          el("span", { "class": "activity-when" }, row.when ? formatMoment(row.when) : "an unknown time", row.actor ? ` · ${row.actor}` : ""),
+        )),
+    )
+    : el("p", { "class": "record-note activity-note", "data-state": state.state },
+      activityCopy(state),
+      view.dataset === "clients" && state.state === "unavailable" ? [" ", directoryReloadButton("activity", "Retry", null)] : "",
+    );
+  return el("section", { "class": "record-section", "id": "recordActivity", "tabindex": "-1", "aria-labelledby": "recordActivityTitle", "aria-live": "polite" },
+    el("h3", { "id": "recordActivityTitle" }, "Recent activity"),
+    body,
+  );
 }
 
 /** Arriving activity replaces only its own section, so the note a partner is reading or clicking stays put. */
@@ -1705,7 +1937,7 @@ function paintActivity(id) {
   const section = dom.panelBody?.querySelector("#recordActivity");
   if (!section) return;
   capturePanelState();
-  section.outerHTML = activityHtml(id);
+  section.replaceWith(fragment(activityHtml(id)));
   restorePanelState();
 }
 
@@ -1878,7 +2110,7 @@ async function loadVendorEmail(id, email, sequence) {
   if (!acceptsResponse(view.record.sequence, sequence) || view.recordId !== id) return;
   view.record.emailThread = thread;
   const slot = dom.panelBody.querySelector("[data-vendor-thread]");
-  if (slot) slot.innerHTML = vendorEmailThreadHtml(thread);
+  if (slot) slot.replaceChildren(fragment(vendorEmailThreadHtml(thread)));
 }
 
 async function loadRecord(id, { focusOnOpen = false, relationshipRuling = null } = {}) {

@@ -1,3 +1,5 @@
+import { dom } from "./dom.ts";
+
 type Status = "complete" | "received" | "not_recorded" | "due" | "overdue" | "upcoming" | "skipped";
 type Todo = {
   id: string;
@@ -21,11 +23,6 @@ export type PathView = {
 
 const STATUSES = new Set<unknown>(["complete", "received", "not_recorded", "due", "overdue", "upcoming", "skipped"]);
 const FINISHED = new Set<Status>(["complete", "received"]);
-const esc = (value: unknown) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
-  );
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const isTodo = (v: unknown): v is Todo =>
   record(v) && typeof v.id === "string" && typeof v.label === "string" && STATUSES.has(v.status);
@@ -58,25 +55,48 @@ function dayWords(day: string, today: string) {
   });
 }
 
-function todoHtml(todo: Todo, today: string, focused: boolean) {
+// A tile shows its first unfinished to-dos. The rest fold into one short row.
+const SHOWN = 2;
+type ElementBuilder = ReturnType<typeof dom>["el"];
+
+function todoHtml(el: ElementBuilder, todo: Todo, today: string, focused: boolean) {
   const finished = FINISHED.has(todo.status);
   if (todo.position != null) {
     const status = finished ? "done" : todo.status === "overdue" ? "late" : "open";
-    return `<li data-todo="${esc(todo.id)}" data-state="${status}"><button class="workflow-open" type="button" data-workflow-todo="${esc(todo.id)}" title="${esc(todo.label)}"><span>${esc(todo.label)}</span>${todo.status === "skipped" ? "<small>Skipped</small>" : ""}</button></li>`;
+    return el(
+      "li",
+      { "data-todo": todo.id, "data-state": status },
+      el(
+        "button",
+        { class: "workflow-open", type: "button", "data-workflow-todo": todo.id, title: todo.label },
+        el("span", null, todo.label),
+        todo.status === "skipped" ? el("small", null, "Skipped") : "",
+      ),
+    );
   }
   const when = todo.due_on && !finished ? dayWords(todo.due_on, today) : "";
   const line = !when ? "" : todo.status === "overdue" ? `Was due ${when}` : `Due ${when}`;
   const detail = todo.evidence_ref || (finished ? "Recorded." : "Not filed yet.");
-  return `<li data-todo="${esc(todo.id)}" data-state="${finished ? "done" : todo.status === "overdue" ? "late" : "open"}"><details${focused ? " open data-focused" : ""}><summary title="${esc(todo.label)}"><span>${esc(todo.label)}</span>${line ? `<small>${esc(line)}</small>` : ""}</summary><p>${esc(detail)}</p></details></li>`;
+  return el(
+    "li",
+    { "data-todo": todo.id, "data-state": finished ? "done" : todo.status === "overdue" ? "late" : "open" },
+    el(
+      "details",
+      { ...(focused ? { open: "", "data-focused": "" } : null) },
+      el("summary", { title: todo.label }, el("span", null, todo.label), line ? el("small", null, line) : ""),
+      el("p", null, detail),
+    ),
+  );
 }
 
-// A tile shows its first unfinished to-dos; the rest fold under a count so the path stays one short row.
-const SHOWN = 2;
-
-function todoListHtml(todos: Todo[], view: PathView) {
+function todoListHtml(el: ElementBuilder, todos: Todo[], view: PathView) {
   const items = (list: Todo[]) =>
     list.length
-      ? `<ul>${list.map((todo) => todoHtml(todo, view.today, todo.id === view.focusedItem)).join("")}</ul>`
+      ? el(
+          "ul",
+          null,
+          list.map((todo) => todoHtml(el, todo, view.today, todo.id === view.focusedItem)),
+        )
       : "";
   const unfinished = todos.filter((todo) => !FINISHED.has(todo.status));
   const workflow = todos.some((todo) => todo.position != null);
@@ -84,56 +104,191 @@ function todoListHtml(todos: Todo[], view: PathView) {
   const shown = (workflow ? unfinished : ordered).slice(0, SHOWN);
   const rest = ordered.filter((todo) => !shown.includes(todo));
   if (!rest.length) return items(shown);
-  const open = rest.some((todo) => todo.id === view.focusedItem) ? " open" : "";
-  return `${items(shown)}<details class="deal-path-more"${open}><summary>${rest.length} more</summary><div class="deal-path-list-panel"><button type="button" data-path-less>Show less</button>${items(rest)}</div></details>`;
+  const open = rest.some((todo) => todo.id === view.focusedItem) ? "" : null;
+  return [
+    items(shown),
+    el(
+      "details",
+      { class: "deal-path-more", open },
+      el("summary", null, rest.length, " more"),
+      el(
+        "div",
+        { class: "deal-path-list-panel" },
+        el("button", { type: "button", "data-path-less": "" }, "Show less"),
+        items(rest),
+      ),
+    ),
+  ];
 }
 
-function tileHtml(phase: Phase, place: Place, todos: Todo[] | undefined, view: PathView) {
+function tileHtml(el: ElementBuilder, phase: Phase, place: Place, todos: Todo[] | undefined, view: PathView) {
   const name =
     view.canMove && place !== "current"
-      ? `<button type="button" class="deal-path-name" data-path-phase="${esc(phase.slug)}" title="${esc(phase.label)}" aria-expanded="false">${esc(phase.label)}</button>`
-      : `<span class="deal-path-name" title="${esc(phase.label)}">${esc(phase.label)}</span>`;
+      ? el(
+          "button",
+          {
+            type: "button",
+            class: "deal-path-name",
+            "data-path-phase": phase.slug,
+            title: phase.label,
+            "aria-expanded": "false",
+          },
+          phase.label,
+        )
+      : el("span", { class: "deal-path-name", title: phase.label }, phase.label);
   const done = todos?.filter((todo) => FINISHED.has(todo.status)).length ?? 0;
-  const count = place === "current" && todos?.length ? `<small>${done} of ${todos.length}</small>` : "";
-  const check = place === "done" ? '<span class="deal-path-check" aria-label="Finished">✓</span>' : "";
-  const list = todos?.length ? todoListHtml(todos, view) : todos ? '<p class="deal-path-empty">Nothing listed</p>' : "";
-  return `<li class="deal-path-tile" data-phase="${esc(phase.slug)}" data-place="${place}"${place === "current" ? ' aria-current="step"' : ""}><div class="deal-path-head">${name}${check}${count}</div>${list}</li>`;
+  const count = place === "current" && todos?.length ? el("small", null, done, " of ", todos.length) : "";
+  const check = place === "done" ? el("span", { class: "deal-path-check", "aria-label": "Finished" }, "✓") : "";
+  const list = todos?.length
+    ? todoListHtml(el, todos, view)
+    : todos
+      ? el("p", { class: "deal-path-empty" }, "Nothing listed")
+      : "";
+  return el(
+    "li",
+    {
+      class: "deal-path-tile",
+      "data-phase": phase.slug,
+      "data-place": place,
+      ...(place === "current" ? { "aria-current": "step" } : null),
+    },
+    el("div", { class: "deal-path-head" }, name, check, count),
+    list,
+  );
 }
 
-function phaseFold(tiles: string[], timing: "earlier" | "later", open: boolean) {
+function phaseFold(el: ElementBuilder, tiles: HTMLLIElement[], timing: "earlier" | "later", open: boolean) {
   if (!tiles.length) return "";
-  return `<li class="deal-path-fold"><details name="deal-path-phases"${open ? " open" : ""}><summary>${tiles.length} ${timing} ${tiles.length === 1 ? "phase" : "phases"}</summary><ol>${tiles.join("")}</ol></details></li>`;
+  return el(
+    "li",
+    { class: "deal-path-fold" },
+    el(
+      "details",
+      { name: "deal-path-phases", ...(open ? { open: "" } : null) },
+      el("summary", null, tiles.length, " ", timing, " ", tiles.length === 1 ? "phase" : "phases"),
+      el("ol", null, tiles),
+    ),
+  );
 }
-export function dealPathHtml(view: PathView) {
+
+export function dealPath(document: Document, view: PathView) {
+  const { el } = dom(document);
   const showTodos = view.showTodos !== false;
   const byPhase = showTodos ? todosByPhase(view.checklist) : null;
   const at = view.phases.findIndex((phase) => phase.slug === view.current);
   const tiles = view.phases.map((phase, i) => {
     const place: Place = i === at ? "current" : at >= 0 && i < at ? "done" : "ahead";
-    return tileHtml(phase, place, byPhase ? (byPhase.get(phase.slug) ?? []) : undefined, view);
+    return tileHtml(el, phase, place, byPhase ? (byPhase.get(phase.slug) ?? []) : undefined, view);
   });
   const pending = record(view.checklist) && view.checklist.template_state === "approval_pending";
   const unread = !showTodos
     ? ""
     : pending
-      ? '<p class="deal-path-note" role="status">Workflow is waiting for approval.</p>'
+      ? el("p", { class: "deal-path-note", role: "status" }, "Workflow is waiting for approval.")
       : !byPhase
-        ? '<p class="deal-path-note" role="status">Checklist is unavailable. Refresh the deal.</p>'
+        ? el("p", { class: "deal-path-note", role: "status" }, "Checklist is unavailable. Refresh the deal.")
         : "";
   const first = Math.max(0, at - 1);
   const last = Math.min(tiles.length, Math.max(0, at) + 2);
   const focused = view.phases.findIndex((phase) =>
     byPhase?.get(phase.slug)?.some((todo) => todo.id === view.focusedItem),
   );
-  return `<section class="deal-path-section" aria-label="Deal path"><ol class="deal-path">${phaseFold(tiles.slice(0, first), "earlier", focused >= 0 && focused < first)}${tiles.slice(first, last).join("")}${phaseFold(tiles.slice(last), "later", focused >= last)}</ol>${unread}</section>`;
+  return el(
+    "section",
+    { class: "deal-path-section", "aria-label": "Deal path" },
+    el(
+      "ol",
+      { class: "deal-path" },
+      phaseFold(el, tiles.slice(0, first), "earlier", focused >= 0 && focused < first),
+      tiles.slice(first, last),
+      phaseFold(el, tiles.slice(last), "later", focused >= last),
+    ),
+    unread,
+  );
 }
 
-/** The question a phase click asks. Closed asks the outcome instead. */
-export function pathQuestionHtml(phase: Phase, today: string) {
-  const buttons = (submit: string) =>
-    `<p role="status" data-path-status></p><div class="deal-path-actions"><button class="btn btn-primary" type="submit">${esc(submit)}</button><button class="btn btn-quiet" type="button" data-path-cancel>Cancel</button></div>`;
-  const advisories = '<div data-path-advisories class="field-hint" hidden></div>';
+export function pathQuestion(document: Document, phase: Phase, today: string) {
+  const { el } = dom(document);
+  const buttons = (submit: string) => [
+    el("p", { role: "status", "data-path-status": "" }),
+    el(
+      "div",
+      { class: "deal-path-actions" },
+      el("button", { class: "btn btn-primary", type: "submit" }, submit),
+      el("button", { class: "btn btn-quiet", type: "button", "data-path-cancel": "" }, "Cancel"),
+    ),
+  ];
+  const advisories = el("div", { "data-path-advisories": "", class: "field-hint", hidden: "" });
   if (phase.slug === "closed")
-    return `<form class="deal-path-ask" data-path-move="closed" aria-label="Close this deal" novalidate><p class="deal-path-ask-title">Close this deal</p>${advisories}<fieldset class="deal-path-outcome"><legend class="sr-only">Outcome</legend><label class="chip"><input type="radio" name="outcome" value="won"> <span>Won</span></label><label class="chip"><input type="radio" name="outcome" value="lost"> <span>Lost</span></label></fieldset><label>Closed on<input type="date" name="closedOn" value="${esc(today)}" max="${esc(today)}"></label><label data-when="won">Closed value (optional)<input type="number" name="wonValue" min="0" step="any" inputmode="decimal" autocomplete="off"></label><label data-when="lost">Reason the deal was lost<input name="lostReason" maxlength="500" autocomplete="off"></label><label data-when="won">Reason for moving (optional)<input name="reason" maxlength="500" autocomplete="off"></label>${buttons("Close deal")}</form>`;
-  return `<form class="deal-path-ask" data-path-move="${esc(phase.slug)}" aria-label="Move this deal to ${esc(phase.label)}?" novalidate><p class="deal-path-ask-title">Move this deal to ${esc(phase.label)}?</p>${advisories}<input name="reason" maxlength="500" autocomplete="off" placeholder="What changed (optional)" aria-label="What changed (optional)">${buttons(`Move to ${phase.label}`)}</form>`;
+    return el(
+      "form",
+      { class: "deal-path-ask", "data-path-move": "closed", "aria-label": "Close this deal", novalidate: "" },
+      el("p", { class: "deal-path-ask-title" }, "Close this deal"),
+      advisories,
+      el(
+        "fieldset",
+        { class: "deal-path-outcome" },
+        el("legend", { class: "sr-only" }, "Outcome"),
+        el(
+          "label",
+          { class: "chip" },
+          el("input", { type: "radio", name: "outcome", value: "won" }),
+          " ",
+          el("span", null, "Won"),
+        ),
+        el(
+          "label",
+          { class: "chip" },
+          el("input", { type: "radio", name: "outcome", value: "lost" }),
+          " ",
+          el("span", null, "Lost"),
+        ),
+      ),
+      el("label", null, "Closed on", el("input", { type: "date", name: "closedOn", value: today, max: today })),
+      el(
+        "label",
+        { "data-when": "won" },
+        "Closed value (optional)",
+        el("input", {
+          type: "number",
+          name: "wonValue",
+          min: "0",
+          step: "any",
+          inputmode: "decimal",
+          autocomplete: "off",
+        }),
+      ),
+      el(
+        "label",
+        { "data-when": "lost" },
+        "Reason the deal was lost",
+        el("input", { name: "lostReason", maxlength: "500", autocomplete: "off" }),
+      ),
+      el(
+        "label",
+        { "data-when": "won" },
+        "Reason for moving (optional)",
+        el("input", { name: "reason", maxlength: "500", autocomplete: "off" }),
+      ),
+      buttons("Close deal"),
+    );
+  return el(
+    "form",
+    {
+      class: "deal-path-ask",
+      "data-path-move": phase.slug,
+      "aria-label": `Move this deal to ${phase.label}?`,
+      novalidate: "",
+    },
+    el("p", { class: "deal-path-ask-title" }, "Move this deal to ", phase.label, "?"),
+    advisories,
+    el("input", {
+      name: "reason",
+      maxlength: "500",
+      autocomplete: "off",
+      placeholder: "What changed (optional)",
+      "aria-label": "What changed (optional)",
+    }),
+    buttons(`Move to ${phase.label}`),
+  );
 }

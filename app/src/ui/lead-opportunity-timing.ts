@@ -1,4 +1,5 @@
 import type { LeadOpportunityEvent, LeadWorkspaceRow } from "../../../shared/leads.ts";
+import { dom } from "./dom.ts";
 
 type Timing = LeadWorkspaceRow["opportunity_timing"];
 
@@ -49,8 +50,6 @@ export function parseOpportunityTiming(value: unknown): Timing {
   if (!timing(value)) throw Object.assign(Error("Lead timing read refused"), { code: "invalid_projection" });
   return value;
 }
-const escapeText = (v: string) =>
-  v.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c);
 const sourceDay = (v: string) =>
   new Date(`${v}T12:00:00Z`).toLocaleDateString("en-US", {
     timeZone: "UTC",
@@ -67,32 +66,71 @@ const businessInstant = (v: string) =>
     hour: "numeric",
     minute: "2-digit",
   });
-const time = (v: string, label: string) => `<time datetime="${escapeText(v)}">${escapeText(label)}</time>`;
-export function timingMarkup(value: Timing | undefined, detail = false, hasLeaseEstimate = false): string {
+function timingEvidence(el: ReturnType<typeof dom>["el"], e: LeadOpportunityEvent) {
+  const time = (value: string, label: string) => el("time", { datetime: value }, label);
+  const source = /^https?:\/\/\S+$/.test(e.source_url)
+    ? el("a", { href: e.source_url, rel: "noreferrer" }, e.source_url)
+    : e.source_url;
+  const fields = [
+    ["Evidence date", time(e.date, sourceDay(e.date))],
+    ["Date basis", e.date_basis],
+    ["Source", e.source],
+    ["Source record", e.record_key],
+    ["Revision", `Revision ${e.revision}`],
+    ["Published", time(e.published_on, sourceDay(e.published_on))],
+    ["Observed", time(e.observed_at, businessInstant(e.observed_at))],
+    ["Source reference", source],
+  ] as const;
+  return el(
+    "li",
+    null,
+    el("strong", null, e.meaning),
+    el(
+      "dl",
+      null,
+      fields.map(([label, content]) => [el("dt", null, label), el("dd", null, content)]),
+    ),
+    el("p", null, e.uncertainty),
+  );
+}
+
+export function renderTiming(document: Document, value: Timing | undefined, detail = false, hasLeaseEstimate = false) {
+  const { el } = dom(document);
   const added = value
-    ? `Added ${time(value.record_added_at, businessInstant(value.record_added_at))}`
+    ? ["Added ", el("time", { datetime: value.record_added_at }, businessInstant(value.record_added_at))]
     : "Added unavailable";
   const events = value?.events ?? [];
   const evidence = events.length
-    ? events
-        .map(
-          (e) =>
-            `<span data-timing-event="${escapeText(e.record_key)}">${escapeText(e.meaning)} ${time(e.date, sourceDay(e.date))}</span>`,
-        )
-        .join(" · ")
+    ? events.flatMap((e, index) => [
+        index ? " · " : "",
+        el(
+          "span",
+          { "data-timing-event": e.record_key },
+          `${e.meaning} `,
+          el("time", { datetime: e.date }, sourceDay(e.date)),
+        ),
+      ])
     : hasLeaseEstimate
       ? "No sourced timing evidence"
       : "Opportunity timing unknown";
   const full =
     detail && value?.status === "supported"
-      ? `<details data-entry-key="opportunity-evidence"><summary>Opportunity evidence details</summary><ul>${value.events
-          .map((e) => {
-            const source = /^https?:\/\/\S+$/.test(e.source_url)
-              ? `<a href="${escapeText(e.source_url)}" rel="noreferrer">${escapeText(e.source_url)}</a>`
-              : escapeText(e.source_url);
-            return `<li><strong>${escapeText(e.meaning)}</strong><dl><dt>Evidence date</dt><dd>${time(e.date, sourceDay(e.date))}</dd><dt>Date basis</dt><dd>${escapeText(e.date_basis)}</dd><dt>Source</dt><dd>${escapeText(e.source)}</dd><dt>Source record</dt><dd>${escapeText(e.record_key)}</dd><dt>Revision</dt><dd>Revision ${escapeText(e.revision)}</dd><dt>Published</dt><dd>${time(e.published_on, sourceDay(e.published_on))}</dd><dt>Observed</dt><dd>${time(e.observed_at, businessInstant(e.observed_at))}</dd><dt>Source reference</dt><dd>${source}</dd></dl><p>${escapeText(e.uncertainty)}</p></li>`;
-          })
-          .join("")}</ul></details>`
-      : "";
-  return `<section class="lead-timing${detail ? " detail-panel" : ""}" aria-label="Lead dates"><p data-timing-added>${added}</p><p data-timing-evidence>${evidence}</p>${full}</section>`;
+      ? el(
+          "details",
+          { "data-entry-key": "opportunity-evidence" },
+          el("summary", null, "Opportunity evidence details"),
+          el(
+            "ul",
+            null,
+            value.events.map((e) => timingEvidence(el, e)),
+          ),
+        )
+      : null;
+  return el(
+    "section",
+    { class: `lead-timing${detail ? " detail-panel" : ""}`, "aria-label": "Lead dates" },
+    el("p", { "data-timing-added": "" }, added),
+    el("p", { "data-timing-evidence": "" }, evidence),
+    full,
+  );
 }

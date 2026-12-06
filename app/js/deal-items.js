@@ -21,8 +21,6 @@ const monthDay = value => {
   const day = String(value || '').slice(0, 10), date = new Date(`${day}T12:00:00Z`);
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
 };
-export const renderOverdueFlag = (id, name, overdue) =>
-  `<button type="button" class="attention-flag" data-open="${esc(id)}" aria-label="${esc(`${overdue}, open ${name}`)}">${esc(overdue)}</button>`;
 export function renderDealAlert(deal, { today = '' } = {}) {
   return workCard({ className: 'home-flag deal-alert',
     title: `<a data-home-key="deal:${esc(deal.id)}" href="/deals?deal=${encodeURIComponent(deal.id)}">${esc(shortDealName(deal))}</a>`,
@@ -71,12 +69,6 @@ export function dealDueDate(value, today) {
   return { day, date: formatCalendarDate(day), late: daysLate ? `${daysLate} day${daysLate === 1 ? '' : 's'} late` : '' };
 }
 
-/** The deal page's one amber Needs attention line, drawn only when the engine gives a reason. */
-export function attentionLineHtml(deal) {
-  const reason = attentionReason(deal);
-  return reason ? `<p class="deal-attention-line"><span class="deal-attention-dot" aria-hidden="true"></span><span><strong>Needs attention.</strong> ${esc(reason)}</span></p>` : '';
-}
-
 /** The engine's own flag: the deal has no step, or its step has no date. */
 export const missingNextStep = deal => deal.next_step_required === true;
 
@@ -106,7 +98,7 @@ export function dealNextStep(deal, actions = deal.open_actions || [], items = de
   return { text: item?.title, dueOn: calendarDay(item?.due_on), action, item, otherActions };
 }
 
-export function renderDealItemButton(dealId, item, text = item.title, className = '') {
+function renderDealItemButton(dealId, item, text = item.title, className = '') {
   return `<button type="button"${className ? ` class="${className}"` : ''} data-deal-item="${esc(item.id)}" data-item-deal="${esc(dealId)}">${esc(text)}</button>`;
 }
 
@@ -222,11 +214,6 @@ export function dealTypeFacts(deal, dealTypeLabel) {
     { label: fieldLabel('reason'), value: dealTypeLabel(deal.reason) || 'Not recorded',
       note: deal.renewal_lease_unrecorded ? 'Lease not recorded' : '' },
   ];
-}
-export function renderDealFacts(facts) {
-  return facts.map(({label, value, note}) => `<div><dt>${esc(label)}</dt><dd>${note
-    ? `<span>${esc(value)}</span><br><small>${esc(note)}</small>`
-    : esc(value)}</dd></div>`).join('');
 }
 export function renderInvoiceClose(deal, canUndo = false, feedback = null) {
   const day = calendarDay(invoiceClose(deal)?.evidence_date);
@@ -496,4 +483,69 @@ export function renderPhaseReceipt(deal, { move, message }, legacy, compact = fa
   }
   const mark = move ? `<div class="auto-move"><span>${move.label}</span> <time datetime="${move.day}">${esc(move.date)}</time>${move.callTime ? `<div>Call on ${esc(move.callTime)}</div>` : ''}${button}</div>` : legacy;
   return mark + (message ? `<p class="auto-move">${esc(message)}</p>` : '');
+}
+export const overdueFlagNode = (el, id, name, overdue) =>
+  el("button", { "type": "button", "class": "attention-flag", "data-open": id, "aria-label": `${overdue}, open ${name}` }, overdue);
+
+export function dealItemNodes(el, deal, { today = '', buttons = false, empty = true, board = false, itemOwners } = {}) {
+  const rows = dealItemRows(deal, { today, board });
+  if (!rows.length) return empty ? el("p", { "class": "deal-items-empty" }, "No action items recorded") : '';
+  return [el("p", { "class": "deal-items-label" }, "Still needed:"), el("ol", { "class": "deal-items" },
+    rows.map(({ item, href, date, overdue }) => {
+    const title = buttons ? dealItemButton(el, deal.id, item)
+      : el("a", { "data-home-key": `deal:${deal.id}:${item.id}`, "href": href }, item.title);
+    const time = (day, text) => el("time", { "class": "deal-item-due", "datetime": day }, text);
+    const owner = itemOwners?.get(item.id);
+    const due = itemOwners && dealDueDate(item.due_on);
+    const details = itemOwners
+      ? [" · ", ACTOR_LABEL[owner] || owner || 'Owner not recorded', " · ", due ? time(due.day, due.date) : 'No due date']
+      : date ? time(item.due_on, date) : '';
+    return el("li", { "data-overdue": overdue }, title, details, itemInstruction(el, item));
+  }),
+  )];
+}
+
+export function attentionLine(el, deal) {
+  const reason = attentionReason(deal);
+  return reason ? el("p", { "class": "deal-attention-line" },
+    el("span", { "class": "deal-attention-dot", "aria-hidden": "true" }),
+    el("span", null, el("strong", null, "Needs attention."), " ", reason),
+  ) : '';
+}
+
+export function dealItemButton(el, dealId, item, text = item.title, className = '') {
+  return el("button", { "type": "button", ...(className ? { "class": className } : null), "data-deal-item": item.id, "data-item-deal": dealId },
+    text,
+  );
+}
+
+export { automaticMark as automaticMoveNode, dealFacts as dealFactNodes, invoiceMark as invoiceCloseNodes };
+
+export function phaseReceiptNodes(el, deal, { move, message }, legacy, compact = false) {
+  const undo = move?.action;
+  const button = undo ? el("button", { "class": "btn btn-quiet", "type": "button", "data-undo-phase": deal.id, "data-event-id": undo.eventId, "data-base-version": undo.version, "data-detail-focus": "phase-undo", ...(undo.busy ? { "aria-disabled": "true" } : null) },
+    "Undo",
+  ) : '';
+  if (compact) {
+    const receipt = move ? el("details", null,
+      el("summary", null,
+        el("span", null, move.label),
+        el("span", { "class": "phase-move-evidence" },
+          " · ",
+          el("time", { "datetime": move.day }, move.date),
+          move.callTime ? ` · Call on ${move.callTime}` : '',
+        ),
+      ),
+    ) : '';
+    const notice = message ? el("p", { "class": "phase-move-notice", "role": "status" }, message) : '';
+    return receipt || notice ? el("div", { "class": "auto-move" }, receipt, button, notice) : '';
+  }
+  const mark = move ? el("div", { "class": "auto-move" },
+    el("span", null, move.label),
+    " ",
+    el("time", { "datetime": move.day }, move.date),
+    move.callTime ? el("div", null, "Call on ", move.callTime) : '',
+    button,
+  ) : legacy;
+  return [mark, message ? el("p", { "class": "auto-move" }, message) : ''];
 }

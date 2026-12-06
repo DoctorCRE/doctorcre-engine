@@ -1,3 +1,4 @@
+import { dom } from "./ui-dom.generated.js";
 import { selectDocRecord, pageDocContext } from './doc-context.js';
 import { createLiveClient } from "./live-client.js";
 import { resolveDealroomBoot } from "./boot-mode.js";
@@ -15,9 +16,7 @@ import {
 const calendarUi = () => import("./ui-calendar-side-panel.generated.js");
 
 const $ = (id) => document.getElementById(id);
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
+const { el, fragment } = dom(document);
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const PHONE_SHEET = window.matchMedia("(width <= 640px)");
@@ -80,14 +79,17 @@ const proposalLabel = entry => entry.status === "proposed" ? "Proposed" : "";
 const entryLabel = entry => [proposalLabel(entry), entry.label].filter(Boolean).join(" · ");
 const entryText = entry => [entryTime(entry), entryLabel(entry)].filter(Boolean).join(" ");
 
-const proposalBadge = label => `<span class="cal-proposal">${escapeHtml(label)}</span>`;
+const proposalBadge = label => el("span", { "class": "cal-proposal" }, label);
 
-function entryLabelHtml(entry) {
+function entryLabelNodes(entry) {
   const proposal = proposalLabel(entry);
-  return (proposal ? `${proposalBadge(proposal)} · ` : "") + escapeHtml(entry.label);
+  return [proposal ? [proposalBadge(proposal), " · "] : "", entry.label];
 }
 
-const entryTextHtml = entry => [escapeHtml(entryTime(entry)), entryLabelHtml(entry)].filter(Boolean).join(" ");
+function entryTextNodes(entry) {
+  const time = entryTime(entry);
+  return [time ? `${time} ` : "", entryLabelNodes(entry)];
+}
 
 /** "Deal Example lease", the template's for-line as plain text. */
 function forText(entry) {
@@ -95,50 +97,68 @@ function forText(entry) {
   return [word, records.map(record => record.name).join(", ")].filter(Boolean).join(" ");
 }
 
-function forHtml(entry) {
+function recordLinks(entry) {
   const { word, records } = recordsFor(entry);
-  const links = records.map(({ name, url }) => url
-    ? `<a href="${escapeHtml(url)}" data-entry="${escapeHtml(entry.key)}">${escapeHtml(name)}</a>` : escapeHtml(name)).join(", ");
-  return links && [word, links].filter(Boolean).join(" ");
+  if (!records.length) return null;
+  return [
+    word ? `${word} ` : "",
+    records.flatMap(({ name, url }, index) => [
+      index ? ", " : "",
+      url ? el("a", { href: url, "data-entry": entry.key }, name) : name,
+    ]),
+  ];
 }
 
 /** `day` is the cell the chip sits in, so a late step listed under today opens today. */
-function chipHtml(entry, { withDeal, overflow, place, day = entry.day }) {
+function entryChip(entry, { withDeal, overflow, place, day = entry.day }) {
   const near = approach(entry, view.today);
   const byline = [forText(entry), ownerNames(entry)].filter(Boolean).join(" · ");
   const text = [typeLabel(entry), entryText(entry), byline, near.label].filter(Boolean).join(" · ");
-  const draggable = entry.step && view.state.view !== "day" ? ' draggable="true"' : "";
+  const draggable = entry.step && view.state.view !== "day" ? "true" : null;
   const proposal = proposalLabel(entry);
   const label = proposal
-    ? `${proposalBadge(proposal)}<span class="cal-chip-title">${escapeHtml(entry.label)}</span>`
-    : escapeHtml(entryText(entry));
-  return `<li${overflow ? ' data-overflow="true"' : ""}${place ? ` data-place="${place}"` : ""}><button class="cal-chip" type="button"${draggable} data-entry="${escapeHtml(entry.key)}" data-day="${escapeHtml(day)}" data-kind="${entry.type}" data-band="${near.band}" aria-label="${escapeHtml(text)}" title="${escapeHtml(entryText(entry))}">`
-    + `<span class="cal-mark" data-kind="${entry.type}" aria-hidden="true"></span>`
-    + `<span class="cal-chip-label">${label}</span>`
-    + (withDeal && byline ? `<span class="cal-chip-deal">${escapeHtml(byline)}</span>` : "")
-    + "</button></li>";
+    ? [proposalBadge(proposal), el("span", { "class": "cal-chip-title" }, entry.label)]
+    : entryText(entry);
+  return el("li", { "data-overflow": overflow ? "true" : null, "data-place": place || null },
+    el("button", { "class": "cal-chip", "type": "button", draggable, "data-entry": entry.key, "data-day": day, "data-kind": entry.type, "data-band": near.band, "aria-label": text, "title": entryText(entry) },
+      el("span", { "class": "cal-mark", "data-kind": entry.type, "aria-hidden": "true" }),
+      el("span", { "class": "cal-chip-label" }, label),
+      withDeal && byline ? el("span", { "class": "cal-chip-deal" }, byline) : "",
+    ),
+  );
 }
 
-const moreHtml = (day, more, readable) => more > 0
-  ? `<button class="cal-more" type="button" data-more="${day}" aria-label="${escapeHtml(`${more} more on ${readable}`)}">+${more}<span class="cal-more-word"> more</span></button>` : "";
+const moreButton = (day, more, readable) => more > 0
+  ? el("button", { "class": "cal-more", "type": "button", "data-more": day, "aria-label": `${more} more on ${readable}` },
+    "+",
+    more,
+    el("span", { "class": "cal-more-word" }, " more"),
+  ) : "";
 
 /** A day's late group, which only today has, and its own items. */
 const dayRows = day => ({ late: day === view.today ? view.late : [], rows: view.byDay.get(day) || [] });
 
-const HOURS = Array.from({ length: 24 }, (_, hour) => `<li data-hour="${hour}"><span>${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}</span></li>`).join("");
+function timelineHours() {
+  return Array.from({ length: 24 }, (_, hour) =>
+    el("li", { "data-hour": hour }, el("span", null, `${hour % 12 || 12} ${hour < 12 ? "AM" : "PM"}`)));
+}
 
 /** Day view: untimed items in a band over an hour-by-hour timeline, meetings placed by start and length. */
-function timelineHtml(day, rows) {
+function dayTimeline(day, rows) {
   const timed = timelineBlocks(rows);
   const slot = Math.min(30, ...timed.map(({ start, end }) => end - start));
   const blocks = timed.map(({ entry, start, end, column, columns }) =>
-    chipHtml(entry, { withDeal: true, place: [start, end, column, columns].join(" ") })).join("");
-  const now = day === view.today ? `<div class="cal-now" aria-hidden="true"></div>` : "";
-  return `<div class="cal-timeline" data-slot="${slot}"><ol class="cal-hours" aria-hidden="true">${HOURS}</ol><ul class="cal-blocks">${blocks}</ul>${now}</div>`;
+    entryChip(entry, { withDeal: true, place: [start, end, column, columns].join(" ") }));
+  const now = day === view.today ? el("div", { "class": "cal-now", "aria-hidden": "true" }) : "";
+  return el("div", { "class": "cal-timeline", "data-slot": slot },
+    el("ol", { "class": "cal-hours", "aria-hidden": "true" }, timelineHours()),
+    el("ul", { "class": "cal-blocks" }, blocks),
+    now,
+  );
 }
 
 /** A month cell shows the chips that fit and "+N more"; the rest stay for the phone agenda. A week shows every chip; a day puts timed ones on its timeline. */
-function dayHtml(cell) {
+function dayCell(cell) {
   const state = view.state;
   const { late, rows } = cell.inMonth ? dayRows(cell.day) : { late: [], rows: [] };
   const shape = state.view;
@@ -147,16 +167,17 @@ function dayHtml(cell) {
   const isToday = cell.day === view.today;
   const readable = formatCalendarDate(cell.day);
   const count = late.length + rows.length ? ` · ${itemCount([...late, ...rows])}` : "";
-  const chips = dated.map((entry, at) => chipHtml(entry, { withDeal: shape !== "month", overflow: shape === "month" && at >= view.monthLines, day: cell.day })).join("");
-  const band = dated.length ? `<ul class="cal-chips">${chips}</ul>` : "";
-  return `<div class="cal-day" role="gridcell" data-day="${cell.day}" data-today="${isToday}" data-out-month="${!cell.inMonth}" aria-selected="${selected}">`
-    + `<button class="cal-day-open" type="button" data-select-day="${cell.day}" tabindex="${selected ? 0 : -1}" aria-label="${escapeHtml(`${readable}${isToday ? " · today" : ""}${count}`)}">`
-    + `<span class="cal-day-weekday">${WEEKDAYS[new Date(cell.day).getUTCDay()]}</span><span class="cal-day-num">${Number(cell.day.slice(8))}</span>`
-    + "</button>"
-    + (shape === "month" ? moreHtml(cell.day, dated.length - view.monthLines, readable) : "")
-    + band
-    + (shape === "day" ? timelineHtml(cell.day, rows) : "")
-    + "</div>";
+  const chips = dated.map((entry, at) => entryChip(entry, { withDeal: shape !== "month", overflow: shape === "month" && at >= view.monthLines, day: cell.day }));
+  const band = dated.length ? el("ul", { "class": "cal-chips" }, chips) : "";
+  return el("div", { "class": "cal-day", "role": "gridcell", "data-day": cell.day, "data-today": isToday, "data-out-month": !cell.inMonth, "aria-selected": selected },
+    el("button", { "class": "cal-day-open", "type": "button", "data-select-day": cell.day, "tabindex": selected ? 0 : -1, "aria-label": `${readable}${isToday ? " · today" : ""}${count}` },
+      el("span", { "class": "cal-day-weekday" }, WEEKDAYS[new Date(cell.day).getUTCDay()]),
+      el("span", { "class": "cal-day-num" }, Number(cell.day.slice(8))),
+    ),
+    shape === "month" ? moreButton(cell.day, dated.length - view.monthLines, readable) : "",
+    band,
+    shape === "day" ? dayTimeline(cell.day, rows) : "",
+  );
 }
 
 const placeNow = () => $("calGrid").querySelector(".cal-now")?.style.setProperty("--at", String(centralMinutes(Date.now())));
@@ -213,19 +234,21 @@ function paintGrid(layout) {
   const grid = $("calGrid");
   if (!grid) return;
   const state = view.state;
-  const header = state.view !== "month" ? "" : `<div class="cal-week" role="row">${WEEKDAYS.map((name) => `<div class="cal-weekday" role="columnheader">${name}</div>`).join("")}</div>`;
+  const header = state.view !== "month" ? "" : el("div", { "class": "cal-week", "role": "row" },
+    WEEKDAYS.map((name) => el("div", { "class": "cal-weekday", "role": "columnheader" }, name)),
+  );
   const weeks = [];
   // eslint-disable-next-line no-restricted-syntax -- Calendar rendering advances seven days per iteration and will stop at layout.days.length; 0 reads.
   for (let start = 0; start < layout.days.length; start += 7) {
-    const cells = layout.days.slice(start, start + 7).map(dayHtml).join("");
-    weeks.push(`<div class="cal-week" role="row">${cells}</div>`);
+    const cells = layout.days.slice(start, start + 7).map(dayCell);
+    weeks.push(el("div", { "class": "cal-week", "role": "row" }, cells));
   }
   const direction = motionDirection(view.painted, state);
   const shownDay = grid.dataset.view === "day" && grid.querySelector(".cal-day")?.dataset.day;
   const timeline = shownDay === state.anchor && state.view === "day" && grid.querySelector(".cal-timeline");
   const kept = timeline ? { top: timeline.scrollTop, height: timeline.clientHeight, slot: timeline.dataset.slot } : null;
   grid.dataset.view = state.view;
-  grid.innerHTML = header + weeks.join("");
+  grid.replaceChildren(fragment(header, weeks));
   const period = $("calPeriod");
   if (period) period.textContent = layout.title;
   placeTimeline(grid, kept);
@@ -291,22 +314,32 @@ function itemCount(rows) {
 
 /** The one entry template: what it is and whose, what to do, what it is for, and when. */
 function dayList(rows) {
-  return `<ol class="cal-day-entries">${rows.map(entry => {
+  return el("ol", { "class": "cal-day-entries" },
+    rows.map(entry => {
     const near = approach(entry, view.today);
     const owner = ownerNames(entry);
-    const record = forHtml(entry);
+    const record = recordLinks(entry);
     const when = entryWhen(entry, view.today);
-    const whenHtml = entry.type === "meeting" ? `<time datetime="${escapeHtml(entry.at)}">${escapeHtml(when)}</time>` : escapeHtml(when);
-    return `<li class="cal-day-entry" data-focus="${entry.key === view.focusEntry}" data-band="${near.band}">
-      <small><span class="cal-pulse" data-pulse="${near.pulse}" aria-hidden="true"></span> ${[typeLabel(entry), owner].filter(Boolean).join(" · ")}</small>
-      <h3>${entryLabelHtml(entry)}</h3>
-      ${entry.why ? `<p>${escapeHtml(entry.why)}</p>` : ""}
-      ${record ? `<p class="cal-entry-for">${record}</p>` : ""}
-      ${when ? `<p class="cal-entry-when">${whenHtml}</p>` : ""}
-      ${entry.step && view.state.view !== "day"
-        ? `<button class="btn cal-move-step" type="button" data-entry="${escapeHtml(entry.key)}">Move step</button>`
-        : ""}</li>`;
-  }).join("")}</ol>`;
+    const time = entry.type === "meeting" ? el("time", { datetime: entry.at }, when) : when;
+    return el("li", { "class": "cal-day-entry", "data-focus": entry.key === view.focusEntry, "data-band": near.band },
+        el("small", null,
+          el("span", { "class": "cal-pulse", "data-pulse": near.pulse, "aria-hidden": "true" }),
+          " ",
+          [typeLabel(entry), owner].filter(Boolean).join(" · "),
+        ),
+        "\n      ",
+        el("h3", null, entryLabelNodes(entry)),
+        "\n      ",
+        entry.why ? el("p", null, entry.why) : "",
+        "\n      ",
+        record ? el("p", { "class": "cal-entry-for" }, record) : "",
+        "\n      ",
+        when ? el("p", { "class": "cal-entry-when" }, time) : "",
+        "\n      ",
+        entry.step && view.state.view !== "day" ? el("button", { "class": "btn cal-move-step", "type": "button", "data-entry": entry.key }, "Move step") : "",
+      );
+  }),
+  );
 }
 
 const undatedText = count => `${count} without a date`;
@@ -317,17 +350,20 @@ function paintDayPanel(day) {
   const phase = calendarPhase(view.result);
   paintStepActions(day, phase);
   if (day === UNDATED) {
-    body.innerHTML = `<ul class="cal-undated" id="calUndatedList">${(view.result.undated || []).map(entry =>
-      `<li><b>${entryLabelHtml(entry)}</b> · ${forHtml(entry)} · Date unavailable</li>`).join("")}</ul>`;
+    body.replaceChildren(fragment(el("ul", { "class": "cal-undated", "id": "calUndatedList" },
+      (view.result.undated || []).map(entry =>
+      el("li", null, el("b", null, entryLabelNodes(entry)), " · ", recordLinks(entry), " · Date unavailable")),
+    )));
     return;
   }
   const { late, rows } = dayRows(day);
   if (phase === "unauthorized" || phase === "unavailable") {
     body.textContent = "Calendar temporarily unavailable.";
   } else if (late.length || rows.length) {
-    body.innerHTML = (phase === "partial" ? "<p>This day may be incomplete. Refresh to try again.</p>" : "") + (late.length
-      ? `<section class="cal-day-late" aria-labelledby="calLateTitle"><h3 id="calLateTitle">Late</h3>${dayList(late)}</section>`
-      : "") + (rows.length ? dayList(rows) : "");
+    body.replaceChildren(fragment([phase === "partial" ? el("p", null, "This day may be incomplete. Refresh to try again.") : "", late.length ? el("section", { "class": "cal-day-late", "aria-labelledby": "calLateTitle" },
+      el("h3", { "id": "calLateTitle" }, "Late"),
+      dayList(late),
+    ) : "", rows.length ? dayList(rows) : ""]));
   } else {
     body.textContent = phase === "loading" || phase === "reading" ? "Reading Calendar…"
       : !day ? "Select a day to see its items."
@@ -341,15 +377,18 @@ function paintComingUp() {
   const last = addDays(view.today, COMING_UP_DAYS);
   const dates = [...view.byDay.keys()].filter(date => date > view.today && date <= last).sort().slice(0, 5);
   $("calComing").hidden = dates.length === 0;
-  $("calAgenda").innerHTML = dates.map(date => {
-    const items = view.byDay.get(date).map(entry => `<span class="cal-agenda-detail">
-      ${entryTextHtml(entry)}<small>${escapeHtml([forText(entry), ownerNames(entry)].filter(Boolean).join(" · "))}</small>
-    </span>`).join("");
-    return `<li><button class="cal-agenda-item" type="button" data-day="${date}">
-      <time datetime="${date}">${shortDay(date, view.today)}</time>
-      <span class="cal-agenda-details">${items}</span>
-    </button></li>`;
-  }).join("");
+  $("calAgenda").replaceChildren(fragment(dates.map(date => {
+    const items = view.byDay.get(date).map(entry => el("span", { class: "cal-agenda-detail" },
+      entryTextNodes(entry),
+      el("small", null, [forText(entry), ownerNames(entry)].filter(Boolean).join(" · ")),
+    ));
+    return el("li", null,
+      el("button", { "class": "cal-agenda-item", "type": "button", "data-day": date },
+        el("time", { "datetime": date }, shortDay(date, view.today)),
+        el("span", { "class": "cal-agenda-details" }, items),
+      ),
+    );
+  })));
   const missing = view.result.undated?.length ?? 0;
   $("calUndated").hidden = missing === 0;
   $("calUndated").textContent = undatedText(missing);
@@ -369,23 +408,26 @@ function paintState(phase, periodRows) {
   const message = empty ? `Nothing this ${unit}.` : STATE_COPY[phase];
   block.hidden = !message;
   const signIn = phase === "unauthorized"
-    ? ` <a href="/auth/login?return_to=${encodeURIComponent(location.pathname + location.search)}">Sign in</a>` : "";
-  block.innerHTML = message ? `<p>${escapeHtml(message)}${signIn}</p>` : "";
+    ? [" ", el("a", { "href": `/auth/login?return_to=${encodeURIComponent(location.pathname + location.search)}` }, "Sign in")] : "";
+  block.replaceChildren(fragment(message ? el("p", null, message, signIn) : ""));
 }
 
 function paintNotices(phase) {
   const region = $("calNotices");
   if (!region) return;
   const notes = view.meetings.notes;
-  const notices = (view.refreshFailed
-    ? `<div class="notice" role="status"><p>Calendar could not refresh. Try again.</p><button type="button" id="calRetry">Retry</button></div>` : "")
-    + (notes.length ? `<div class="notice notice-partial" role="status">${notes.map(note => `<p class="notice-copy">${escapeHtml(note)}</p>`).join("")}</div>` : "");
-  if (phase !== "partial" && !(phase === "reading" && view.result.failed.length)) { region.innerHTML = notices; return; }
+  const notices = [view.refreshFailed ? el("div", { "class": "notice", "role": "status" },
+    el("p", null, "Calendar could not refresh. Try again."),
+    el("button", { "type": "button", "id": "calRetry" }, "Retry"),
+  ) : "", notes.length ? el("div", { "class": "notice notice-partial", "role": "status" }, notes.map(note => el("p", { "class": "notice-copy" }, note))) : ""];
+  if (phase !== "partial" && !(phase === "reading" && view.result.failed.length)) { region.replaceChildren(fragment(notices)); return; }
   const failed = view.result.failed;
-  const names = failed.slice(0, 6).map((row) => escapeHtml(row.deal_name)).join(", ");
+  const names = failed.slice(0, 6).map((row) => row.deal_name).join(", ");
   const rest = failed.length > 6 ? ` and ${failed.length - 6} more` : "";
-  region.innerHTML = notices + `<div class="notice notice-partial" role="status"><p class="notice-title">${failed.length} of ${view.result.dealCount} deals temporarily unavailable</p>`
-    + `<p class="notice-copy">Their dates are not on this calendar: ${names}${rest}.</p></div>`;
+  region.replaceChildren(fragment([notices, el("div", { "class": "notice notice-partial", "role": "status" },
+    el("p", { "class": "notice-title" }, failed.length, " of ", view.result.dealCount, " deals temporarily unavailable"),
+    el("p", { "class": "notice-copy" }, "Their dates are not on this calendar: ", names, rest, "."),
+  )]));
 }
 
 const FOCUS_KEYS = { selectDay: "data-select-day", entry: "data-entry", more: "data-more", day: "data-day" };
@@ -469,7 +511,7 @@ function render() {
   const gridNode = $("calGrid");
   gridNode.setAttribute("aria-busy", String(phase === "loading" || phase === "reading"));
   if (phase === "unauthorized" || phase === "unavailable") {
-    if (gridNode) gridNode.innerHTML = "";
+    if (gridNode) gridNode.replaceChildren();
     view.painted = null;
   } else {
     paintGrid(layout);
@@ -587,26 +629,29 @@ function editStep(day, entry) {
   if (view.stepSaving || view.stepNotice?.unconfirmed) return;
   const editor = $("calStepEditor");
   const moving = Boolean(entry);
-  editor.innerHTML = `
-    <header><h2 id="calStepTitle">${moving ? "Move step" : "Add step"}</h2></header>
-    ${moving ? "" : `<form class="cal-step-form" id="calStepSearch">
-      <label>Record type<select name="kind">${Object.entries(RECORD_CHOICES).map(([kind, label]) =>
-        `<option value="${kind}">${label}</option>`).join("")}</select></label>
-      <label>Record name<input name="query" required maxlength="200"></label>
-      <button class="btn" type="submit">Search</button>
-      <p role="status"></p>
-      <div id="calStepMatches"></div>
-    </form>`}
-    <form class="cal-step-form" id="calStepForm"${moving ? "" : " hidden"}>
-      <fieldset>
-        <p id="calStepSubject">${entry ? escapeHtml(entry.label) : ""}</p>
-        ${moving ? "" : '<label>Next step<textarea name="what" required maxlength="10000"></textarea></label>'}
-        <label>Due date<input name="due" type="date" required value="${day}"></label>
-        <p role="alert"></p>
-        <button class="btn btn-primary" type="submit">${moving ? "Save date" : "Save next step"}</button>
-      </fieldset>
-    </form>
-    <form method="dialog" class="cal-step-cancel"><button class="btn" type="submit">Cancel</button></form>`;
+  editor.replaceChildren(fragment([el("header", null, el("h2", { "id": "calStepTitle" }, moving ? "Move step" : "Add step")), "\n    ", moving ? "" : el("form", { "class": "cal-step-form", "id": "calStepSearch" },
+    el("label", null,
+      "Record type",
+      el("select", { "name": "kind" },
+        Object.entries(RECORD_CHOICES).map(([kind, label]) =>
+        el("option", { "value": kind }, label)),
+      ),
+    ),
+    el("label", null, "Record name", el("input", { "name": "query", "required": "", "maxlength": "200" })),
+    el("button", { "class": "btn", "type": "submit" }, "Search"),
+    el("p", { "role": "status" }),
+    el("div", { "id": "calStepMatches" }),
+  ), "\n    ", el("form", { "class": "cal-step-form", "id": "calStepForm", ...(moving ? null : { "hidden": "" }) },
+    el("fieldset", null,
+      el("p", { "id": "calStepSubject" }, entry ? entry.label : ""),
+      "\n        ",
+      moving ? "" : el("label", null, "Next step", el("textarea", { "name": "what", "required": "", "maxlength": "10000" })),
+      "\n        ",
+      el("label", null, "Due date", el("input", { "name": "due", "type": "date", "required": "", "value": day })),
+      el("p", { "role": "alert" }),
+      el("button", { "class": "btn btn-primary", "type": "submit" }, moving ? "Save date" : "Save next step"),
+    ),
+  ), el("form", { "method": "dialog", "class": "cal-step-cancel" }, el("button", { "class": "btn", "type": "submit" }, "Cancel"))]));
   const form = $("calStepForm");
   let picked = null;
   if (!moving) wireRecordPicker(record => {
@@ -680,15 +725,13 @@ function wireRecordPicker(pick) {
 }
 
 function wireStepActions(sheet) {
-  sheet.querySelector("header").insertAdjacentHTML("afterend", `
-    <div class="cal-step-actions">
-      <p id="calStepStatus" role="status" tabindex="-1"></p>
-      <button class="btn" type="button" id="calUndoStep" hidden>Undo</button>
-      <button class="btn" type="button" id="calCheckStep" hidden>Check outcome</button>
-      <button class="btn" type="button" id="calAddStep" hidden>Add step</button>
-    </div>`);
-  $("main").insertAdjacentHTML("beforeend",
-    '<dialog class="dialog cal-step-editor" id="calStepEditor" aria-labelledby="calStepTitle"></dialog>');
+  sheet.querySelector("header").after(fragment(el("div", { "class": "cal-step-actions" },
+    el("p", { "id": "calStepStatus", "role": "status", "tabindex": "-1" }),
+    el("button", { "class": "btn", "type": "button", "id": "calUndoStep", "hidden": "" }, "Undo"),
+    el("button", { "class": "btn", "type": "button", "id": "calCheckStep", "hidden": "" }, "Check outcome"),
+    el("button", { "class": "btn", "type": "button", "id": "calAddStep", "hidden": "" }, "Add step"),
+  )));
+  $("main").append(fragment(el("dialog", { "class": "dialog cal-step-editor", "id": "calStepEditor", "aria-labelledby": "calStepTitle" })));
   $("calStepEditor").addEventListener("cancel", event => {
     if (view.stepSaving) event.preventDefault();
   });

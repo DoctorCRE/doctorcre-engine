@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium, waitForAsync, settles } from './browser-harness.mjs';
 const root = new URL('../', import.meta.url);
-async function open(t, path = '/deals', time = undefined) {
+async function open(t, path = '/deals', time = undefined, rename = null) {
   const browser = await chromium.launch(); t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, timezoneId: 'America/Chicago' });
   await page.clock.install(time ? {time} : undefined);
@@ -12,6 +12,11 @@ async function open(t, path = '/deals', time = undefined) {
     if (url.origin !== 'http://localhost') return route.abort();
     if (['/api/system-work/session', '/auth/session'].includes(url.pathname)) return route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic-only' } });
     if (url.pathname.startsWith('/api/') || url.pathname === '/app-release') return route.fulfill({ json: {} });
+    if (rename && url.pathname === '/data/board-seed.json') {
+      const seed = JSON.parse(await readFile(new URL('data/board-seed.json', root), 'utf8'));
+      seed.deals.find(deal => deal.id === 'd14').name = rename;
+      return route.fulfill({ json: seed });
+    }
     const file = url.pathname === '/deals' ? 'pipeline.html' : url.pathname.slice(1);
     try { return route.fulfill({ body: await readFile(new URL(file, root)), contentType: /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : 'text/html' }); }
     catch { return route.fulfill({ status: 404, body: '' }); }
@@ -25,6 +30,17 @@ async function room(page, id = 'd14') {
   await page.locator('#dealUpdate').waitFor();
   await page.getByText('Change next step', { exact: true }).click();
 }
+
+test('Deals renders markup-like names as text on the board and in the drawer', async t => {
+  const label = 'Demo <span data-fixture-text>Deal</span> & Partners';
+  const page = await open(t, '/deals', undefined, label);
+  const card = page.locator('.kanban-card[data-id="d14"] .card-open');
+  assert.equal(await card.textContent(), label);
+  assert.equal(await card.locator('[data-fixture-text]').count(), 0);
+  await card.click();
+  await page.locator('.deal-opening-snapshot').waitFor();
+  assert.equal(await page.locator('#panelTitle').textContent(), label);
+});
 
 test('unsent deal updates survive close, another deal, refresh, and reopen without sending', async t => {
   const page = await open(t);
