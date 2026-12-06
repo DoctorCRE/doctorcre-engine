@@ -270,6 +270,87 @@ test(
   },
 );
 
+test(
+  "B5 reverse Tab reveals phone revisions below the sticky toolbar on the first frame",
+  spatial,
+  async ({ app, browser }) => {
+    if (!(await isPhone(browser))) return;
+    await prepare(app, browser);
+    await browser.setViewport({ width: 320, height: 568 });
+    await openKnowledge(app, browser);
+    await browser.evaluate(() => {
+      document.addEventListener("focusin", (event) => {
+        if (!(event.target instanceof HTMLElement) || !event.target.matches(".knowledge-list button")) return;
+        const target = event.target;
+        requestAnimationFrame(() => {
+          const box = target.getBoundingClientRect();
+          const bar = document.querySelector(".app-layout-tabbar")?.getBoundingClientRect();
+          const title = target.querySelector("strong") ?? target;
+          const color = getComputedStyle(title).color;
+          let opacity = 1;
+          for (let node: Element | null = title; node; node = node.parentElement)
+            opacity *= Number(getComputedStyle(node).opacity);
+          const canvas = document.createElement("canvas").getContext("2d");
+          if (!canvas) return;
+          const channels = (value: string) => {
+            canvas.fillStyle = value;
+            canvas.fillRect(0, 0, 1, 1);
+            return [...canvas.getImageData(0, 0, 1, 1).data].slice(0, 3);
+          };
+          const background = channels(getComputedStyle(document.body).backgroundColor);
+          const foreground = channels(color).map(
+            (value, index) => value * opacity + (background[index] ?? 0) * (1 - opacity),
+          );
+          const luminance = (rgb: number[]) =>
+            rgb.reduce((sum, value, index) => {
+              const c = value / 255;
+              return (
+                sum +
+                (index === 0 ? 0.2126 : index === 1 ? 0.7152 : 0.0722) *
+                  (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+              );
+            }, 0);
+          const values = [luminance(foreground), luminance(background)].sort((a, b) => b - a);
+          document.body.dataset.revisionFrame = JSON.stringify({
+            top: box.top,
+            floor: bar?.bottom,
+            contrast: ((values[0] ?? 0) + 0.05) / ((values[1] ?? 0) + 0.05),
+            title: target.textContent,
+            id: target.dataset.revision,
+          });
+        });
+      });
+      return null;
+    });
+    for (const [theme, assist] of [
+      ["dark", "off"],
+      ["light", "off"],
+      ["dark", "on"],
+      ["light", "on"],
+    ] as const) {
+      await applyTheme(browser, theme, assist);
+      await keyboardFocus(browser, ".knowledge-list li:last-child button");
+      const ids = await browser.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>(".knowledge-list button")].map(
+          (button) => button.dataset.revision ?? "",
+        ),
+      );
+      expect(ids.length).toBeGreaterThan(20);
+      for (let index = ids.length - 2; index >= 0; index--) {
+        await browser.keyboard.press("Shift+Tab");
+        const frame = await browser.evaluate(async () => {
+          await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+          return JSON.parse(document.body.dataset.revisionFrame ?? "null");
+        });
+        expect(frame, `${theme}/${assist} row ${index}`).not.toBeNull();
+        expect(frame.id).toBe(ids[index]);
+        expect(frame.top, frame.title).toBeGreaterThanOrEqual(frame.floor - 1);
+        expect(frame.contrast, frame.title).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  },
+);
+
 test("B5 Knowledge reads top to bottom on a phone and a small touch screen", spatial, async ({ app, browser }) => {
   if (!(await isPhone(browser))) return;
   await prepare(app, browser);
@@ -376,6 +457,25 @@ for (const [theme, assist] of [
       if (!phone) await browser.setViewport({ width: 1440, height: 900 });
       await openKnowledge(app, browser);
       await applyTheme(browser, theme, assist);
+      await settled(browser);
+      for (const selector of [
+        ".knowledge-bar button:nth-of-type(1)",
+        ".knowledge-bar button:nth-of-type(2)",
+        ".knowledge-bar button:nth-of-type(3)",
+        "#knowledgeTabRevisions",
+      ]) {
+        await keyboardFocus(browser, selector);
+        const ring = await browser.evaluate((selector) => {
+          const style = getComputedStyle(document.querySelector(selector) ?? document.body);
+          return { width: Number.parseFloat(style.outlineWidth), offset: Number.parseFloat(style.outlineOffset) };
+        }, selector);
+        expect(ring, `${selector} focus ring is fully inside its control`).toEqual({ width: 2, offset: -2 });
+        const contrast = await knowledgeContrast(browser);
+        expect(contrast.marks, `${selector} focus contrast`).toEqual([]);
+        expect(contrast.measured).toContain(
+          `${await browser.evaluate((selector) => document.querySelector(selector)?.textContent?.trim() ?? "", selector)} focus ring`,
+        );
+      }
       await browser.locator(".knowledge-bar button").filter({ hasText: "Filter" }).click();
       await expect(browser.locator(".knowledge-filters input").first()).toBeVisible();
       await settled(browser);
