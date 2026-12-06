@@ -1,0 +1,32 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	l1(["Owner approves this drawing"])
+	l2["Database: approved versions, caps in cents, monthly ceiling"]
+	l3["Drafts, approvals and paid results"]
+	l4["Meta ads connection: build, read back, read spend"]
+	l5["Paid ads tab and Scorecard pane"]
+	l6["Launch, spend guard, pause, resume and stop"]
+	l7{{"Whole build checked: tests, replay, probes"}}
+	l8(["One fresh review and one fix round"])
+	l9{{"Owner approves the merge"}}
+	l10(["Dry run with nothing spent, then a first small ad"])
+	l1 -->|Builder 1| l2
+	l2 -->|Then| l3
+	l1 -->|Builder 2| l4
+	l1 -->|Builder 3| l5
+	l3 -->|Ready| l6
+	l4 -->|Ready| l6
+	l6 -->|Combined| l7
+	l5 -->|Combined| l7
+	l7 -->|Pass| l8
+	l8 -->|Checked head| l9
+	l9 -->|Merged and verified live| l10
+	class l1,l8,l10 terminal
+	class l2,l3,l4,l5 stage
+	class l6 worker
+	class l7,l9 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
