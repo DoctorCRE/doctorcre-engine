@@ -19,13 +19,10 @@ export const PHASES = {
   closed: "Closed",
 } satisfies Record<TimelinePhase, string>;
 
-type PhaseSpan = {
-  phase: TimelinePhase;
-  from_on: string | null;
-  to_on: string | null;
-  expected_from_on: string | null;
-  expected_to_on: string | null;
-};
+type PhaseSpan = { phase: TimelinePhase; to_on: string | null; expected_to_on: string | null } & (
+  | { from_on: string; expected_from_on: null }
+  | { from_on: null; expected_from_on: string | null }
+);
 type Todo = { kind: "todo"; id: string; phase: TimelinePhase; label: string; typical_days: number | null } & (
   | { state: "finished"; from_on: string | null; to_on: string | null }
   | { state: "current"; from_on: string | null; expected_to_on: string | null; day: number | null }
@@ -38,13 +35,11 @@ type Step = {
   id: string;
   phase: TimelinePhase | null;
   owner: string | null;
-  state: "open" | "late" | "done";
   from_on: string;
   to_on: string | null;
-  done_on: string | null;
   label?: string;
   change_id?: number | null;
-};
+} & ({ state: "open" | "late"; done_on: null } | { state: "done"; done_on: string | null });
 type CriticalDate = {
   kind: "critical_date";
   id: string;
@@ -137,13 +132,10 @@ export function chartRow(
       owner,
       start: row.from_on,
     };
-    if (row.state === "done" && (row.done_on || row.to_on))
-      return {
-        ...base,
-        state: "done",
-        end: row.done_on || row.to_on || row.from_on,
-        when: `Done ${dayText(row.done_on || row.to_on || row.from_on, today)}`,
-      };
+    if (row.state === "done") {
+      const end = row.done_on || row.to_on;
+      if (end) return { ...base, state: "done", end, when: `Done ${dayText(end, today)}` };
+    }
     return row.to_on
       ? { ...base, state: "open", due: row.to_on, when: dayText(row.to_on, today) }
       : { ...base, state: "undated" };
@@ -302,7 +294,7 @@ export function previewPlanDates(plan: Plan, change: { id: string; day: string }
       span.expected_to_on &&
       (end ?? (span.expected_to_on === span.expected_from_on ? expected_from_on : span.expected_to_on));
     previousEnd = expected_to_on;
-    return { ...span, expected_from_on, expected_to_on };
+    return span.from_on === null ? { ...span, expected_from_on, expected_to_on } : { ...span, expected_to_on };
   });
   const signing = updated.get("executed_lease");
   return {

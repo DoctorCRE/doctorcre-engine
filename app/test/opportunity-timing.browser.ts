@@ -86,7 +86,7 @@ async function setup(t: { after(fn: () => unknown): void }, corrupt = false) {
     const asset = assets.get("/js/ui-lead-opportunity-timing.generated.js");
     assert.ok(asset);
     const original = String(asset.body);
-    const changed = original.replace("`Added ", "`Added 1");
+    const changed = original.replace('"Added "', '"Added 1"');
     assert.notEqual(changed, original, "near-miss injection changed the compiled label");
     assets.set("/js/ui-lead-opportunity-timing.generated.js", { ...asset, body: Buffer.from(changed) });
   }

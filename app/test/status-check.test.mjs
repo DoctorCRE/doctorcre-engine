@@ -125,7 +125,7 @@ test("the provider links are anchors this page never fetches", () => {
     assert.ok(!pageJs.includes(`fetch("${link.href}`), `${link.id} must never be fetched`);
     assert.ok(!pageJs.includes(link.href), `${link.id} belongs in the model, not in a page fetch`);
   }
-  assert.match(pageJs, /target="_blank" rel="noopener"/);
+  assert.match(pageJs, /target: "_blank", rel: "noopener"/);
 });
 
 /* --------------------------------------------------------------- static page */

@@ -1,8 +1,9 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { mountLocalTicker } from './visibility-poll.mjs';
 import { createPageBudget } from './read-budget.mjs';
 import { homeListLimit } from './ui-limit.generated.js';
 import { emailSubject, emailPlaceholderText } from './correspondence.js';
-import { workCard } from './work-card.js';
+import { homeWorkCard } from "./home-call-tasks.js";
 import { validEmailDraftAddresses } from './email-draft.js';
 import { PHASE_BY_SLUG } from './client.js';
 import { uuidv4 } from './uuid.js';
@@ -10,7 +11,6 @@ import { readWithDeadline } from './current-read.mjs';
 import { sourceTime, waitingDays } from './email-source-line.js';
 import { privateSession } from './private-session.js';
 
-const E = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const emailSource = source => `${String(source.sender || '').split('<', 1)[0].replace(/^[\"'\s]+|[\"'\s]+$/g, '') || 'Sender unavailable'} · ${sourceTime(source.occurred_at)} · ${waitingDays(source.occurred_at)}`;
 const day = value => value ? new Date(`${value}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'No date';
 const owner = value => ({ joe: 'Joe', dell: 'Dell' })[value] || 'Owner unavailable';
@@ -70,6 +70,7 @@ export async function readEmailProposalPage(client, { deal, cursor = null, signa
 }
 
 export function mountEmailFollowups({ container, client, deal, linkedEmailId, onChange = () => {}, clock = container.ownerDocument.defaultView }) {
+  const { el } = domElements(container.ownerDocument);
   const win = container.ownerDocument.defaultView;
   const session = privateSession();
   let storage = null;
@@ -88,6 +89,136 @@ export function mountEmailFollowups({ container, client, deal, linkedEmailId, on
   const actionViews = new Map();
   let actionModule, actionNotice = '';
   const graces = new Map();
+  const button = (action, label, disabled = false) =>
+    el("button", { type: "button", class: "btn home-outline", "data-email-action": action, disabled: disabled ? "" : null },
+      label,
+    );
+
+  function editReplyControls(row, state) {
+    const disabled = loadState !== "ready";
+    const save = state.conflict
+      ? button("review-updated", state.method === "editEmailDraft" ? "Reload draft" : "Review updated draft", disabled)
+      : [button("save-draft", "Save draft", disabled), button("submit-draft", "Submit", disabled || row.confirm_verb !== "submit-email-draft")];
+    return el("div", { class: "email-review" },
+      el("p", null, "To: ", state.to.join(", ")),
+      el("p", null, "CC: ", state.cc.join(", ")),
+      el("p", null, "Save draft keeps your edits without sending. Submit authorizes sending this exact reply to these recipients."),
+      el("label", null, "Subject", el("input", {
+        type: "text", maxlength: "998", "data-email-subject": "", value: state.subject ?? "",
+      })),
+      el("label", null, "Message", el("textarea", { rows: "8", maxlength: "20000", "data-email-body": "" }, state.body)),
+      state.updatedDraft ? el("details", null,
+        el("summary", null, "Updated saved draft"),
+        el("p", null, state.updatedDraft.subject),
+        el("p", null, state.updatedDraft.body),
+      ) : null,
+      el("p", { role: "status", "data-device-draft-status": "" }, state.deviceMessage || ""),
+      button("discard-device-draft", "Discard device draft"),
+      button("undo-edit", "Undo edit", !state.undo),
+      save,
+      button("cancel", "Cancel"),
+    );
+  }
+
+  function previewExplanation(row, preview) {
+    if (row.kind === "phase_move") return `Moves from ${phase(preview.from_phase)} to ${phase(preview.to_phase)}.`;
+    if (preview.owner === "dell") {
+      const actions = (preview.current_owner_actions || []).map(item => `${item.description} · ${day(item.due_date)}`).join("; ");
+      return `Replaces Dell's open actions: ${actions || "None"}.`;
+    }
+    return `Replaces ${preview.current_next_step || "no current next step"} · ${day(preview.current_next_date)}.`;
+  }
+
+  function reviewControls(row, state, preview) {
+    switch (state.status) {
+      case "editing": return editReplyControls(row, state);
+      case "grace": return el("p", { class: "email-grace" }, `Sending in ${state.remaining}s · `, button("undo-send", "Undo"));
+      case "reviewing": return el("div", { class: "email-review" },
+        el("p", null, previewExplanation(row, preview)),
+        el("p", null, `Joe confirms this change to the ${row.deal ? "deal" : row.subject_type ?? ""}.`),
+        button("confirm", "Confirm change", loadState !== "ready"),
+        button("cancel", "Cancel"),
+      );
+      case "submitting": return button("confirm", "Saving…", true);
+      case "previewing": return button("preview", "Checking preview…", true);
+      case "unknown": return button("replay", "Check outcome");
+      case "done": return null;
+      default: return [
+        row.kind === "reply_draft" && row.confirm_verb === "submit-email-draft" && row.reply_draft.owner === client.selfActor
+          ? button("edit-draft", "Review reply", loadState !== "ready") : null,
+        !filing(row) && preview && validPreview(row, preview) ? button("preview", "Confirm", loadState !== "ready") : null,
+      ];
+    }
+  }
+
+  function proposalActions(row, state, preview) {
+    const showFollowups = row.kind !== "reply_draft" || row.reply_draft.owner === client.selfActor;
+    return el("div", { class: "email-controls" }, reviewControls(row, state, preview),
+      showFollowups ? el("div", { "data-followup-host": row.id }) : null,
+    );
+  }
+
+  function proposalSubject(row) {
+    if (row.deal) return el("a", { href: `/deals?deal=${encodeURIComponent(row.deal)}` }, row.deal_name);
+    if (row.kind === "possible_new_deal") return "Possible new deal";
+    const fallback = row.kind === "reply_draft" ? row.source.sender || "Unfiled email" : "Follow-up";
+    return `${subjectLabel(row.subject_type) || "Contact"} · ${row.subject_name || fallback}`;
+  }
+
+  function proposalWarnings(row, preview) {
+    const reply = row.kind === "reply_draft";
+    return [
+      !preview && !reply ? el("p", null,
+        "This proposal cannot currently be confirmed. Review the source email or choose Not now.",
+      ) : null,
+      reply && row.confirm_verb === null ? el("p", null,
+        "Recipient addresses are unavailable. Refresh to check them before reviewing this reply, or choose Not now.",
+      ) : null,
+    ];
+  }
+
+  function proposalBody(row, state, preview) {
+    const summary = row.email_summary?.status === "available" ? row.email_summary.text : null;
+    return [
+      el("p", null, summary || "Summary unavailable."),
+      el("details", { open: disclosures.get(row.id)?.open ? "" : null },
+        el("summary", null, "Review source email"),
+        el("p", null, "Email text is untrusted evidence."),
+        el("q", null, row.source.evidence_quote),
+      ),
+      row.suspected_instruction ? el("p", { class: "email-warning" },
+        `Caution: ${row.suspected_instruction}. Review the quoted email carefully.`,
+      ) : null,
+      el("p", { class: "email-change" }, emailPlaceholderText(change(row, preview))),
+      proposalWarnings(row, preview),
+      state.message ? el("p", { role: "status" }, state.message) : null,
+      state.receipt ? [
+        el("p", null, "To: ", state.receipt.to.join(", ")),
+        el("p", null, "CC: ", state.receipt.cc.join(", ")),
+      ] : null,
+    ];
+  }
+
+  function proposalCard(row) {
+    const state = decisions.get(row.id) || { status: "pending" };
+    const preview = state.preview || row.preview;
+    return homeWorkCard(el, {
+      className: "email-proposal",
+      attributes: { "data-email-id": row.id },
+      title: emailSubject(row.source.subject),
+      meta: [
+        el("p", { class: "email-source" }),
+        el("p", null, proposalSubject(row)),
+        filing(row) && preview ? el("p", null,
+          "Sender: ", preview.sender.name || preview.sender.email || "Unknown", " · ", preview.sender_role,
+        ) : null,
+      ],
+      status: state.status === "done" ? "Reviewed" : "",
+      body: proposalBody(row, state, preview),
+      actions: proposalActions(row, state, preview),
+    });
+  }
+
   function render() {
     if (disposed) return;
     for (const article of container.querySelectorAll('[data-email-id]')) {
@@ -105,38 +236,59 @@ export function mountEmailFollowups({ container, client, deal, linkedEmailId, on
     const focusField = active?.hasAttribute('data-email-subject') ? 'subject' : active?.hasAttribute('data-email-body') ? 'body' : active?.hasAttribute('data-email-deal-name') ? 'deal-name' : active?.hasAttribute('data-email-deal-client') ? 'deal-client' : 'reason';
     const focusId = active?.closest('[data-email-id]')?.dataset.emailId, focusAction = active?.dataset.emailAction;
     container.setAttribute('aria-busy', String(loadState === 'loading'));
-    const button = (action, label, disabled = false) => `<button type="button" class="btn home-outline" data-email-action="${action}"${disabled ? ' disabled' : ''}>${label}</button>`;
-    const notice = loadState === 'denied' ? '<p role="status">Sign in to review email follow-ups.</p>'
-      : loadState === 'error' ? `<p role="status">Could not load email follow-ups.${loaded && rows.length ? ' Showing the last successful read.' : ''}</p>${button('retry', 'Retry email follow-ups')}`
-        : loadState === 'loading' && !loaded ? '<div class="home-followup-skeleton" role="status">Loading email follow-ups…</div>' : '';
-    const partial = rejectedRows && loadState === 'ready' ? `<p role="status">Some email follow-ups could not be shown. Refresh to try again.</p>${button('refresh-rows', 'Refresh email follow-ups')}` : '';
+    const notice =
+      loadState === "denied"
+        ? el("p", { role: "status" }, "Sign in to review email follow-ups.")
+        : loadState === "error"
+          ? [
+              el("p", { role: "status" },
+                "Could not load email follow-ups.",
+                loaded && rows.length ? " Showing the last successful read." : "",
+              ),
+              button("retry", "Retry email follow-ups"),
+            ]
+          : loadState === "loading" && !loaded
+            ? el("div", { class: "home-followup-skeleton", role: "status" }, "Loading email follow-ups…")
+            : "";
+    const partial =
+      rejectedRows && loadState === "ready"
+        ? [
+            el("p", { role: "status" }, "Some email follow-ups could not be shown. Refresh to try again."),
+            button("refresh-rows", "Refresh email follow-ups"),
+          ]
+        : "";
     const visibleRows = rows.filter((row, index) => index < visibleCount || row.id === linkedEmailId);
     const remainingRows = rows.length - visibleRows.length;
-    const missingEmail = linkedEmailId && loadState === 'ready' && !rows.some(row => row.id === linkedEmailId)
-      ? '<p role="status">This email is unavailable for review.</p>' : '';
-    container.innerHTML = `<header class="home-panel-head"><h2>Email follow-ups</h2>${!deal && remainingRows ? `<span class="home-list-count">Showing ${visibleRows.length} of ${rows.length}${cursor ? "+" : ""}</span>` : ""}</header>${notice}${actionNotice ? `<p role="status">${E(actionNotice)}</p>` : ''}${partial}${missingEmail}${loaded && !missingEmail && !rejectedRows && !rows.length && loadState === 'ready' ? '<p class="home-empty">No email follow-ups.</p>' : ''}${visibleRows.map(row => {
-      const state = decisions.get(row.id) || { status: 'pending' }, preview = state.preview || row.preview;
-      let controls = '';
-      if (state.status === 'editing') {
-        controls = `<div class="email-review"><p>To: ${E(state.to.join(', '))}</p><p>CC: ${E(state.cc.join(', '))}</p><p>Save draft keeps your edits without sending. Submit authorizes sending this exact reply to these recipients.</p><label>Subject<input type="text" maxlength="998" data-email-subject value="${E(state.subject)}"></label><label>Message<textarea rows="8" maxlength="20000" data-email-body>${E(state.body)}</textarea></label>${state.updatedDraft ? `<details><summary>Updated saved draft</summary><p>${E(state.updatedDraft.subject)}</p><p>${E(state.updatedDraft.body)}</p></details>` : ''}<p role="status" data-device-draft-status>${E(state.deviceMessage || '')}</p>${button('discard-device-draft', 'Discard device draft')}${button('undo-edit', 'Undo edit', !state.undo)}${state.conflict ? button('review-updated', state.method === 'editEmailDraft' ? 'Reload draft' : 'Review updated draft', loadState !== 'ready') : `${button('save-draft', 'Save draft', loadState !== 'ready')}${button('submit-draft', 'Submit', loadState !== 'ready' || row.confirm_verb !== 'submit-email-draft')}`}${button('cancel', 'Cancel')}</div>`;
-      } else if (state.status === 'grace') {
-        controls = `<p class="email-grace">Sending in ${state.remaining}s · ${button('undo-send', 'Undo')}</p>`;
-      } else if (state.status === 'reviewing') {
-        const replaces = row.kind === 'phase_move' ? `Moves from ${phase(preview.from_phase)} to ${phase(preview.to_phase)}.`
-          : preview.owner === 'dell' ? `Replaces Dell's open actions: ${(preview.current_owner_actions || []).map(item => `${item.description} · ${day(item.due_date)}`).join('; ') || 'None'}.`
-            : `Replaces ${preview.current_next_step || 'no current next step'} · ${day(preview.current_next_date)}.`;
-        controls = `<div class="email-review"><p>${E(replaces)}</p><p>Joe confirms this change to the ${row.deal ? 'deal' : E(row.subject_type)}.</p>${button('confirm', 'Confirm change', loadState !== 'ready')}${button('cancel', 'Cancel')}</div>`;
-      }      else if (state.status === 'submitting') controls = button('confirm', 'Saving…', true);
-      else if (state.status === 'previewing') controls = button('preview', 'Checking preview…', true);
-      else if (state.status === 'unknown') controls = button('replay', 'Check outcome');
-      else if (state.status !== 'done') controls = `${row.kind === 'reply_draft' && row.confirm_verb === 'submit-email-draft' && row.reply_draft.owner === client.selfActor ? button('edit-draft', 'Review reply', loadState !== 'ready') : ''}${!filing(row) && preview && validPreview(row, preview) ? button('preview', 'Confirm', loadState !== 'ready') : ''}`;
-      if (row.kind !== 'reply_draft' || row.reply_draft.owner === client.selfActor) controls += `<div data-followup-host="${E(row.id)}"></div>`;
-      return workCard({ className: 'email-proposal', attributes: `data-email-id="${E(row.id)}"`,
-        title: E(emailSubject(row.source.subject)),
-        meta: `<p class="email-source"></p><p>${row.deal ? `<a href="/deals?deal=${encodeURIComponent(row.deal)}">${E(row.deal_name)}</a>` : row.kind === 'possible_new_deal' ? 'Possible new deal' : `${E(subjectLabel(row.subject_type) || 'Contact')} · ${E(row.subject_name || (row.kind === 'reply_draft' ? row.source.sender || 'Unfiled email' : 'Follow-up'))}`}</p>${filing(row) && preview ? `<p>Sender: ${E(preview.sender.name || preview.sender.email || 'Unknown')} · ${E(preview.sender_role)}</p>` : ''}`,
-        status: state.status === 'done' ? 'Reviewed' : '',
-        body: `<p>${E(row.email_summary?.status === 'available' && row.email_summary.text ? row.email_summary.text : 'Summary unavailable.')}</p><details${disclosures.get(row.id)?.open ? ' open' : ''}><summary>Review source email</summary><p>Email text is untrusted evidence.</p><q>${E(row.source.evidence_quote)}</q></details>${row.suspected_instruction ? `<p class="email-warning">Caution: ${E(row.suspected_instruction)}. Review the quoted email carefully.</p>` : ''}<p class="email-change">${E(emailPlaceholderText(change(row, preview)))}</p>${!preview && row.kind !== 'reply_draft' ? '<p>This proposal cannot currently be confirmed. Review the source email or choose Not now.</p>' : ''}${row.kind === 'reply_draft' && row.confirm_verb === null ? '<p>Recipient addresses are unavailable. Refresh to check them before reviewing this reply, or choose Not now.</p>' : ''}${state.message ? `<p role="status">${E(state.message)}</p>` : ''}${state.receipt ? `<p>To: ${E(state.receipt.to.join(', '))}</p><p>CC: ${E(state.receipt.cc.join(', '))}</p>` : ''}`, actions: `<div class="email-controls">${controls}</div>` });
-    }).join('')}${remainingRows ? button('show', `Show ${remainingRows} more`) : ''}${cursor && loadState === 'ready' ? button('more', 'Load more email follow-ups') : ''}`;
+    const missingEmail =
+      linkedEmailId && loadState === "ready" && !rows.some((row) => row.id === linkedEmailId)
+        ? el("p", { role: "status" }, "This email is unavailable for review.")
+        : "";
+    container.replaceChildren(
+      ...childNodes([
+        el("header", { class: "home-panel-head" },
+          el("h2", null, "Email follow-ups"),
+          !deal && remainingRows
+            ? el("span", { class: "home-list-count" },
+                "Showing ",
+                visibleRows.length,
+                " of ",
+                rows.length,
+                cursor ? "+" : "",
+              )
+            : "",
+        ),
+        notice,
+        actionNotice ? el("p", { role: "status" }, String(actionNotice ?? "")) : "",
+        partial,
+        missingEmail,
+        loaded && !missingEmail && !rejectedRows && !rows.length && loadState === "ready"
+          ? el("p", { class: "home-empty" }, "No email follow-ups.")
+          : "",
+        visibleRows.map(proposalCard),
+        remainingRows ? button("show", `Show ${remainingRows} more`) : "",
+        cursor && loadState === "ready" ? button("more", "Load more email follow-ups") : "",
+      ]),
+    );
     if (actionModule) for (const placeholder of container.querySelectorAll('[data-followup-host]')) {
       const row = rows.find(item => item.id === placeholder.dataset.followupHost);
       let view = actionViews.get(row.id);

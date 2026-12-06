@@ -492,6 +492,12 @@ for (const [theme, assist] of [
         expect(focused?.focused, report).toBe(true);
         expect(focused?.outline, report).not.toBe(resting.outline);
         expect(focused?.width, report).toBeGreaterThanOrEqual(2);
+        expect(
+          await browser.evaluate(() =>
+            document.activeElement ? getComputedStyle(document.activeElement).outlineOffset : null,
+          ),
+          report,
+        ).toBe("-2px");
         expect(focused?.ring, report).toBeGreaterThanOrEqual(3);
       }
     }

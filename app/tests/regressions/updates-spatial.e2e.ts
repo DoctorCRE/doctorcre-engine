@@ -86,6 +86,8 @@ for (const state of ["empty", "sparse", "full"] as const)
     for (const viewport of computerSizes) {
       await browser.setViewport(viewport);
       await openUpdates(app, browser, state === "empty" ? "#feedState[data-state='empty']" : "#feedList .update-row");
+      // The activity read completes separately, including the empty row in a hidden panel.
+      await expect.poll(() => browser.locator("#activityList .update-row").count()).toBeGreaterThan(0);
       const fit = await updatesFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
       expectFits(fit, report);

@@ -256,6 +256,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
 }
 /* A turned phone is too short for a pinned deal header; it scrolls away so the controls stay in reach. */
 @media (width < 1024px) and (height <= 500px) {
+  :root:has(#workspace-client-portal:not([hidden])) { --deal-header-clearance: 0px; }
   #recordPanel:has(#workspace-client-portal:not([hidden])) > .workspace-header { position: static; }
 }
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {

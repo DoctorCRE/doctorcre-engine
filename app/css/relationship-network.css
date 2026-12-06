@@ -231,7 +231,7 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
   #appToolsSlot > .relationship-filters { flex-wrap: nowrap; width: 100%; min-width: 0; }
   #networkSearch { flex: none; width: 10rem; }
   #networkFilters { flex: 0 1 auto; min-width: 0; }
-  #networkFilters > div { flex-wrap: nowrap; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; padding-block: var(--space-1); }
+  #networkFilters > div { flex-wrap: nowrap; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; padding-block: var(--space-1); scroll-padding-inline: var(--space-4); }
   #networkFilters > div::-webkit-scrollbar { display: none; }
   #networkFilters > div > * { flex: none; }
   #networkFilters > div::after {

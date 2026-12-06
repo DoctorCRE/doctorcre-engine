@@ -11,7 +11,7 @@ import {
   marketingTemplates,
   marketingWeek,
 } from "../fixtures/marketing-spatial.ts";
-import { isPhone, settled, spatialTest } from "./spatial.ts";
+import { isPhone, reverseTabCovers, settled, spatialTest } from "./spatial.ts";
 
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
@@ -88,23 +88,22 @@ for (const [state, query, opens] of computerStates)
     for (const viewport of computerSizes) {
       await browser.setViewport(viewport);
       await openMarketing(app, browser, query);
+      if (opens === "post") await expect(browser.locator(`[data-post-card="${draftedCarousel}"]`)).toBeVisible();
       await settled(browser);
-      const rest = await marketingFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}`;
-      expectMarketingFits(rest, `${report} at rest: ${JSON.stringify(rest)}`);
+      const rest = await expectMarketingFits(browser, `${report} at rest`);
       expect(rest.gutter, report).toBeLessThanOrEqual(1);
       if (opens === "rule") {
         await browser.locator(".marketing-brain-tools .btn").click();
         await expect(browser.locator("form[aria-label='Add rule']")).toBeVisible();
-        const open = await marketingFit(browser);
-        expectMarketingFits(open, `${report} Add rule: ${JSON.stringify(open)}`);
+        const open = await expectMarketingFits(browser, `${report} Add rule`);
         expect(open.rows, report).toEqual(rest.rows);
       }
       if (opens === "post") {
         await openPost(browser);
-        const open = await marketingFit(browser);
+        await expect.poll(async () => (await marketingFit(browser)).selectedInView, { message: report }).toBe(true);
+        const open = await expectMarketingFits(browser, `${report} post open`);
         const opened = `${report} post open: ${JSON.stringify({ rest, open })}`;
-        expectMarketingFits(open, opened);
         // The partner bar, the cells or snapshot and the queue tools hold their place when a post opens.
         expect(open.rows, opened).toEqual(rest.rows);
         expect(open.workspaceShare, opened).toBeGreaterThanOrEqual(0.35);
@@ -129,7 +128,7 @@ test("Marketing reveals a linked post on a day past the calendar's edge", spatia
   await settled(browser);
   const fit = await marketingFit(browser);
   expect(fit.selected, JSON.stringify(fit)).toBe(1);
-  expect(fit.selectedInView, JSON.stringify(fit)).toBe(true);
+  await expect.poll(async () => (await marketingFit(browser)).selectedInView).toBe(true);
 });
 
 function marketingFit(browser: Browser) {
@@ -200,8 +199,20 @@ function marketingFit(browser: Browser) {
     };
   });
 }
-type MarketingFit = Awaited<ReturnType<typeof marketingFit>>;
-function expectMarketingFits(fit: MarketingFit, report: string) {
+async function expectMarketingFits(browser: Browser, state: string) {
+  let fit = await marketingFit(browser);
+  if (!fit.folds) {
+    await expect
+      .poll(
+        async () => {
+          fit = await marketingFit(browser);
+          return fit.folds;
+        },
+        { message: `${state}: pane and toolbar fold cues` },
+      )
+      .toBe(true);
+  }
+  const report = `${state}: ${JSON.stringify(fit)}`;
   expect(fit.page, report).toBeLessThanOrEqual(0);
   expect(fit.sideways, report).toBeLessThanOrEqual(0);
   expect(fit.region, report).toBeLessThanOrEqual(0);
@@ -211,6 +222,7 @@ function expectMarketingFits(fit: MarketingFit, report: string) {
   expect(fit.folds, report).toBe(true);
   expect(fit.workHeight, report).toBeGreaterThanOrEqual(200);
   expect(fit.clipped, report).toEqual([]);
+  return fit;
 }
 
 for (const [theme, assist] of [
@@ -574,3 +586,22 @@ function marketingPhone(browser: Browser) {
     };
   });
 }
+
+test(
+  "Marketing keeps reverse-tabbed queue rows below their day headings on a computer",
+  spatial,
+  async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await stubMarketing(app, browser);
+    for (const viewport of computerSizes)
+      for (const query of ["", "view=list"]) {
+        await browser.setViewport(viewport);
+        await openMarketing(app, browser, query);
+        await settled(browser);
+        const walk = await reverseTabCovers(browser, ":is(.marketing-calendar, .marketing-list)");
+        const report = `${viewport.width}x${viewport.height} ${query || "calendar"}`;
+        expect(walk.visited, report).toBeGreaterThan(5);
+        expect(walk.covered, report).toEqual([]);
+      }
+  },
+);

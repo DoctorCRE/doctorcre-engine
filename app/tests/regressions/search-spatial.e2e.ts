@@ -115,6 +115,33 @@ for (const [name, state] of Object.entries(states))
     }
   });
 
+test("Reverse Tab keeps a linked deal clear of the sticky heading", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await browser.setViewport({ width: 1024, height: 768 });
+  await prepare(app, browser, heavy);
+  await openSearch(app, browser, heavy);
+  await browser.locator(".search-deal-links a").nth(11).focus();
+  await browser.evaluate(() => {
+    const results = document.querySelector("#searchResults");
+    const target = document.querySelectorAll(".search-deal-links a")[10];
+    if (results && target)
+      results.scrollTop += target.getBoundingClientRect().top - results.getBoundingClientRect().top - 1;
+    return null;
+  });
+  await browser.keyboard.press("Shift+Tab");
+  await expect(browser.locator(".search-deal-links a").nth(10)).toBeFocused();
+  const clearance = await browser.evaluate(() => {
+    const target = document.activeElement;
+    const heading = target?.closest("section")?.querySelector(".search-group-title");
+    return (target?.getBoundingClientRect().top ?? 0) - (heading?.getBoundingClientRect().bottom ?? 0);
+  });
+  expect(clearance).toBeGreaterThanOrEqual(0);
+});
+
 test("Search keeps its bar still while a typed search is read again", {
   tags: ["regression", "spatial"],
   requires: ["browser"],

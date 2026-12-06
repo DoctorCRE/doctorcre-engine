@@ -100,6 +100,8 @@
   .deal-overview-grid > * > :first-child:not(:has(> :is(h2, header), > * > :is(h2, header))) { padding-block-start: var(--space-2); }
   /* A section heading stays at the top of its pane while that section's rows scroll under it. */
   .deal-overview-grid :is(.deal-next-steps > h2, .deal-latest > header, .deal-side-tile > h2, .deal-updates > h3) { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
+  /* Keyboard focus scrolls clear of the tallest pinned heading, Next steps: a control's height and its padding. */
+  .deal-overview-grid > * { scroll-padding-block-start: calc(var(--touch) + 2 * var(--space-1) + var(--focus-width)); }
   /* Add step rides the heading's corner, so it stays in reach while the steps scroll. */
   .deal-overview-grid .deal-next-steps > h2 { anchor-name: --deal-steps-heading; }
   .deal-overview-grid .deal-next-steps > .deal-step-editor > summary { z-index: 2; position-anchor: --deal-steps-heading; top: calc(anchor(top) + var(--space-1)); right: calc(anchor(right) + var(--space-2)); }
@@ -126,6 +128,9 @@
 /* A phone reads Overview top to bottom; the dates, the update time and the path sit close together. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   #workspace-overview > :is(.critical-dates, .deal-freshness) { margin-block-end: var(--space-1); }
+}
+@media (pointer: coarse) and (width < 1024px) {
+  #workspace-overview .critical-date h3 .date-open { min-block-size: var(--touch); }
 }
 /* A narrow computer keeps the work pane whole on the left; details and context share the right. */
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) and (max-width: 1099px) {

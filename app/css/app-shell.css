@@ -7,7 +7,7 @@
 .quick-switcher-content { padding: var(--space-4); font-family: var(--font-text); }
 .quick-switcher header { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); }
 .quick-switcher h2 { margin: 0; font-size: var(--font-size-3); }
-.quick-switcher input { box-sizing: border-box; width: 100%; margin-top: var(--space-3); min-height: 48px; padding: var(--space-3); font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--hairline-strong); border-radius: var(--radius-2); }
+.quick-switcher input { box-sizing: border-box; width: 100%; margin-top: var(--space-3); min-height: 48px; padding: var(--space-3); font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--field-border); border-radius: var(--radius-2); }
 .quick-switcher button { min-height: var(--touch); padding: var(--space-1) var(--space-3); font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--hairline-strong); border-radius: var(--radius-2); }
 .quick-switcher :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .quick-switcher [role="listbox"] { list-style: none; padding: 0; margin: var(--space-2) 0; max-height: 42dvh; overflow: auto; }
@@ -166,7 +166,7 @@ html[data-first-paint] #appShell :is(.app-shell-search, [data-pref="theme"], #co
 .app-layout[data-today=closed] { --layout-right: 0px; }
 /* Page stylesheets still set V1 ink names on their own :root; the shared regions
    read the token roles so their text holds contrast in both themes. */
-:root .app-layout-sidebar :is(input, select, textarea), :root .has-app-layout #recordPanel :is(input, select, textarea) { background: var(--surface-2); color: var(--fg); border-color: var(--hairline-strong); color-scheme: inherit; }
+:root .app-layout-sidebar :is(input, select, textarea), :root .has-app-layout #recordPanel :is(input, select, textarea) { background: var(--surface-2); color: var(--fg); border-color: var(--field-border); color-scheme: inherit; }
 .app-layout-sidebar, .app-layout-today { min-width: 0; overflow: auto; position: sticky; top: 0; height: calc(100dvh - var(--layout-bottom)); box-sizing: border-box; background: var(--ground); border-right: var(--hairline-width) solid var(--hairline); color: var(--fg); scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
 .app-layout-today { border: 0; border-left: var(--hairline-width) solid var(--hairline); }
 .app-layout-sidebar > *, .app-layout-today > * { margin: 0 var(--space-4); }
@@ -234,7 +234,7 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 #appRemindersTitle ~ div a.app-layout-item { text-decoration: none; }
 .home-meeting-decision:not([hidden]) { display: flex; flex: 1 0 100%; flex-wrap: wrap; gap: var(--space-2); }
 #appMeetingReviews .work-card-actions label { display: flex; align-items: center; gap: var(--space-2); width: 100%; }
-#appMeetingReviews :is(button, select) { min-height: var(--touch); max-width: 100%; padding: var(--space-2); font: inherit; color: var(--fg); background: var(--surface-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); }
+#appMeetingReviews :is(button, select) { min-height: var(--touch); max-width: 100%; padding: var(--space-2); font: inherit; color: var(--fg); background: var(--surface-2); border: var(--hairline-width) solid var(--field-border); border-radius: var(--radius-2); }
 #appMeetingReviews select { flex: 1; min-width: 0; }
 #appMeetingReviews button:disabled { opacity: .5; }
 #appTodayOwners { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--space-1); margin-bottom: var(--space-3); }
@@ -389,6 +389,10 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-shell-navigation > a, .app-shell-more-toggle { width: auto; min-width: var(--touch); height: var(--touch); min-height: var(--touch); font-size: var(--font-size-3); padding: var(--space-1) !important; grid-template-rows: auto auto; align-content: center; gap: 0; }
   .app-shell-navigation > a .app-shell-nav-label, .app-shell-more-toggle .app-shell-nav-label { font-size: 12px; }
   .app-shell-navigation > a[aria-current=page]::before, .app-shell-more-current::before { left: 10px; right: 10px; top: auto; bottom: -3px; width: auto; height: 2px; }
+  /* The bar scrolls sideways and clips anything drawn outside it, so each focus ring sits inside its button. */
+  .app-shell-navigation > a:focus-visible, .app-shell-more-toggle:focus-visible { outline-offset: calc(var(--focus-width) * -1); }
+  /* The shared bar sticks to the top of the page, so keyboard focus scrolls clear of it. */
+  html:has(.app-layout-tabbar :is(a, button, input, select, textarea)) { scroll-padding-block-start: var(--tabbar-height); }
   .app-shell-controls { flex-direction: row; grid-column: 2; grid-row: 1; gap: var(--space-1) !important; }
   .app-shell-account-menu #callModeButton.recording::after { content: "Recording"; }
   body:has(#callModeButton.recording) #selfAvatar::after { content: ""; position: absolute; top: 0; right: 0; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--status-danger); border: 2px solid var(--surface-1); }
@@ -499,6 +503,8 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
 .app-walkthrough button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .app-walkthrough-target, #askDocLink.app-walkthrough-target { box-sizing: border-box; outline: 3px solid var(--focus-ring); outline-offset: -3px; animation: walkthrough-highlight 450ms ease-out; }
 @keyframes walkthrough-highlight { from { outline-color: transparent; } }
+/* The highlight fades in its own outline; a focus ring drawn over it is solid from the first frame. */
+.app-walkthrough-target:focus-visible { animation: none; }
 
 .email-source, .email-proposal q { color: var(--fg-muted); font-size: var(--font-size-1); }
 .email-proposal { overflow-wrap: anywhere; }
@@ -506,7 +512,7 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
 .email-change { font-size: var(--font-size-1); }
 .email-controls, .email-review { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .email-review p, .email-controls label { flex-basis: 100%; }
-.email-controls textarea, .email-controls input { display: block; box-sizing: border-box; width: 100%; margin-top: var(--space-2); padding: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; }
+.email-controls textarea, .email-controls input { display: block; box-sizing: border-box; width: 100%; margin-top: var(--space-2); padding: var(--space-2); border: var(--hairline-width) solid var(--field-border); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; }
 .email-controls button { background: transparent; font-family: inherit; cursor: pointer; }
 .email-controls button:disabled { opacity: .55; cursor: default; }
 .email-controls [data-email-action="confirm"], .email-controls [data-email-action="submit-draft"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
@@ -604,7 +610,7 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
 .saved-list-views header { justify-content: space-between; margin-block-end: var(--space-3); }
 .saved-list-views h2 { margin: 0; font-size: var(--font-size-3); }
 .saved-list-views form { margin-block-start: var(--space-4); }
-.saved-list-views input { min-height: var(--touch); padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }
+.saved-list-views input { min-height: var(--touch); padding-inline: var(--space-2); border: var(--hairline-width) solid var(--field-border); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font: inherit; }
 .saved-list-views [data-views] button { max-width: 100%; overflow-wrap: anywhere; }
 .saved-list-views-feedback:empty, .saved-list-views [data-feedback]:empty { display: none; }
 

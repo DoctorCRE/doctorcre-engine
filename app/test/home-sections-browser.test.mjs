@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
 import { context as buildContext } from 'esbuild';
-import { returnToTab } from './browser-harness.mjs';
+import { animationsSettled, returnToTab } from './browser-harness.mjs';
 import { scenario } from './browser-scenario.mjs';
 import worker from '../src/worker.js';
 import { controlFloor } from "./control-floor.ts";
@@ -1913,6 +1913,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const edit = review.getByRole('button', { name: 'Edit', exact: true });
   await edit.waitFor();
+  await page.mouse.move(0, 0);
+  await animationsSettled(page);
   assert.equal(await background(review.getByRole('button', { name: 'Send reply', exact: true })), accent, 'Send reply is the primary button');
   const primaries = await page.getByRole('button').evaluateAll((nodes, accent) =>
     nodes.filter(node => getComputedStyle(node).backgroundColor === accent).map(node => node.textContent), accent);

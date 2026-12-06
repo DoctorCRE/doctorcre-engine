@@ -69,6 +69,7 @@
 .pipeline-layout { display: block; }
 /* The board starts right under its one header band (flows B2). */
 .pipeline-layout:has(> #kanban:not([hidden])) { margin-top: 0; }
+:root:has(.dealroom-page) { --phase-heading-size: max(40px, var(--touch)); }
 /* A phase column never narrows past its name, count and Needs attention badge; the board slides sideways first. */
 .kanban { --phase-columns: minmax(max-content, 1fr) repeat(6, minmax(7.5rem, 1fr)); grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: var(--phase-columns); gap: var(--space-2); align-items: start; }
 /* The board is one flush surface whose columns meet at hairline seams, as Home's tiles do. */
@@ -114,6 +115,7 @@
   .kanban-column {
     container-type: scroll-state;
     overflow-y: auto;
+    scroll-padding-block-start: var(--phase-heading-size);
     overscroll-behavior: contain;
     scrollbar-width: none;
   }
@@ -182,7 +184,7 @@
 :is(.kanban-column, .deal-list-phase)[data-column="legal"] { --phase: var(--status-hold); }
 :is(.kanban-column, .deal-list-phase)[data-column="due_diligence"] { --phase: var(--status-danger); }
 :is(.kanban-column, .deal-list-phase)[data-column="closing"] { --phase: var(--status-ok); }
-.kanban-column > h3 { position: sticky; top: -2px; z-index: 2; margin: 0; min-height: 40px; align-items: center; font-size: var(--font-size-1); line-height: 1.25; overflow-wrap: break-word; background: inherit; }
+.kanban-column > h3 { position: sticky; top: -2px; z-index: 2; margin: 0; min-height: var(--phase-heading-size); align-items: center; font-size: var(--font-size-1); line-height: 1.25; overflow-wrap: break-word; background: inherit; }
 /* Heading, card names, + Add deal and the Parked dock share one left edge: the card's border plus its padding. */
 .kanban { --card-inset: calc(var(--space-2) + var(--hairline-width)); }
 .kanban-column > h3 { padding-inline-start: var(--card-inset); }
@@ -530,6 +532,7 @@
 
 .dealroom-heading { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:var(--space-3); margin-bottom:var(--space-4); }
 @media(max-width:760px) {
+ :root:has(.dealroom-page:not(.workspace-open) #kanban:not([hidden]) > .kanban-column) { scroll-padding-block-start: var(--phase-heading-size); }
  .kanban { grid-template-columns: minmax(0, 1fr); overflow: visible; }
  /* The wrapped Deals toolbar is three rows on a phone; it scrolls away so phase names can stay at the top. */
  .dealroom-page .app-layout-tabbar:has(.board-toolbar) { position: static; }
@@ -685,6 +688,13 @@ button.client-portal-link:disabled { cursor: wait; }
 
 /* On a phone the page scrolls, so the top bar (back and deal name) and the tab row both stay pinned. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  /* The tabs, facts, and any signing shortcut each occupy a row in the pinned header. */
+  :root:has(.workspace-open :is(#workspace-overview, #workspace-plan, #workspace-documents, #workspace-tours, #workspace-client-portal):not([hidden])) {
+    scroll-padding-block-start: calc(
+      var(--mobile-topbar-height) + var(--deal-header-clearance, var(--deal-header-rows, 2) * max(44px, var(--touch)) + 2 * var(--space-1)) + var(--focus-width)
+    );
+  }
+  :root:has(#workspaceSigning > .deal-plan-signing-link) { --deal-header-rows: 3; }
   .workspace-open .app-layout-topbar { position: sticky; top: 0; z-index: 71; }
   .workspace-open .app-layout-topbar .deal-crumb h1 { font-size: var(--font-size-1); white-space: normal; max-block-size: 48px; overflow: auto; scrollbar-width: none; }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }
@@ -712,6 +722,7 @@ button.client-portal-link:disabled { cursor: wait; }
 .tour-editor .tour-fields { max-inline-size: 42rem; }
 html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: var(--layout-bottom, 0px); }
 @media (max-width: 760px), (max-height: 600px) {
+  :root:has(#workspace-tours:not([hidden]) .tour-editor) { --deal-header-clearance: 0px; }
   .deal-workspace:has(#workspace-tours:not([hidden]) .tour-editor) > .workspace-header { position: static; }
 }
 .tour-editor input[type="date"], .tour-editor input[type="time"] { max-inline-size: 14rem; }

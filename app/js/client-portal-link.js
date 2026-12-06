@@ -9,6 +9,14 @@ export function renderClientPortalLink(url, grantDeal) {
     : `<a class="client-portal-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
 }
 
+export function clientPortalLink(el, url, grantDeal) {
+  if (typeof url !== "string" || !/^https:\/\//i.test(url)) return null;
+  const label = ["Client website", el("span", { class: "sr-only" }, " (opens in a new tab)")];
+  return grantDeal
+    ? el("button", { class: "client-portal-link", type: "button", "data-open-client-website": grantDeal }, label)
+    : el("a", { class: "client-portal-link", href: url, target: "_blank", rel: "noopener noreferrer" }, label);
+}
+
 const websitePath = deal => `/api/engine/deals/${encodeURIComponent(deal)}/client-website`;
 const requestWebsite = (path, body) => sessionFetch(path, {
   method: 'POST',

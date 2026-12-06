@@ -9,8 +9,9 @@ import {
 	uploadedMetadata,
 } from "./attachments.ts";
 import {
-	createWebsiteRevision,
 	lockWebsiteDeal,
+	nextWebsiteRevision,
+	recordWebsiteRevision,
 	registerPortalWebsite,
 	releaseWebsiteRevision,
 	websiteProperties,
@@ -26,7 +27,12 @@ import { isCompleteWorkbook } from "./doc-workbook.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER, runNextSave, stampNextSave } from "./next-save.ts";
+import {
+	ACTING_USER,
+	runNextSave,
+	type Stamp,
+	stampNextSave,
+} from "./next-save.ts";
 import { storeFile } from "./post-media.ts";
 import { isStoredText } from "./request-shape.ts";
 import { SaveRefusal, sortedHash } from "./save.ts";
@@ -146,6 +152,7 @@ type Bucket = NonNullable<AttachmentEnv["Bindings"]["DEAL_DOCUMENTS"]> & {
 			sha256: string;
 		},
 	): Promise<unknown>;
+	delete(keys: string | string[]): Promise<unknown>;
 };
 export type DocSkillBindings = {
 	DEAL_DOCUMENTS?: Bucket;
@@ -243,8 +250,16 @@ export async function readDocSkillBytes(
 	if (!object) return fail(404, "not_found");
 	const bytes = Buffer.from(await new Response(object.body).arrayBuffer());
 	if (docFileBytes(bytes).sha256 !== sha256) return fail(409, "target_changed");
-	return { bucket, bytes };
+	return { bucket, bytes, sha256 };
 }
+// A read settled before the save opens; its refusal surfaces only after the save's own checks.
+type SkillRead = PromiseSettledResult<
+	Awaited<ReturnType<typeof readDocSkillBytes>>
+>;
+const settled = <T>(result: PromiseSettledResult<T>) => {
+	if (result.status === "rejected") throw result.reason;
+	return result.value;
+};
 
 export async function openDocSkillArtifact(c: Context<SkillSaveEnv>) {
 	const id = uuid.safeParse(c.req.param("id")).data;
@@ -343,25 +358,44 @@ async function requireApproval(
 	};
 }
 
-export async function fileDocSkillSheet(
+type SkillFileEdits = Extract<
+	SkillEdits,
+	{ kind: "loi_comparison" | "document_template" }
+>;
+type SkillFiling = {
+	bucket: Bucket;
+	bytes: Buffer<ArrayBuffer>;
+	proposal: Extract<
+		SkillArtifact,
+		{ kind: "loi_comparison" | "document_template" }
+	>;
+	type: string;
+};
+// The R2 store settled before the save opens; its refusal surfaces only after the save's own checks.
+type SkillStore = PromiseSettledResult<
+	Awaited<ReturnType<typeof uploadedMetadata>>
+>;
+
+async function checkDocSkillSheet(
 	tx: Transaction<DB>,
-	env: DocSkillBindings,
+	read: SkillRead,
 	turn: string,
 	edits: Extract<SkillEdits, { kind: "loi_comparison" }>,
-) {
+): Promise<SkillFiling> {
 	const { proposal } = await requireApproval(tx, turn, edits);
 	if (proposal.kind !== "loi_comparison") return fail(409, "no_proposal");
-	const { bucket, bytes } = await readDocSkillBytes(env, turn, proposal.sha256);
+	const { bucket, bytes, sha256 } = settled(read);
+	if (proposal.sha256 !== sha256) return fail(409, "target_changed");
 	if (!(await isCompleteWorkbook(bytes))) return fail(409, "invalid_workbook");
-	return fileSkillDocument(tx, bucket, bytes, proposal, sheetType);
+	return { bucket, bytes, proposal, type: sheetType };
 }
 
-export async function fileDocTemplateArtifact(
+async function checkDocTemplateArtifact(
 	tx: Transaction<DB>,
-	env: DocSkillBindings,
+	read: SkillRead,
 	turn: string,
 	edits: Extract<SkillEdits, { kind: "document_template" }>,
-) {
+): Promise<SkillFiling> {
 	const record = await tx
 		.selectFrom("doc_turn")
 		.select(["answer", "confirmation_key"])
@@ -376,7 +410,8 @@ export async function fileDocTemplateArtifact(
 	if (proposal?.kind !== "document_template") return fail(409, "no_proposal");
 	if (proposal.deal_id !== edits.deal_id || proposal.sha256 !== edits.sha256)
 		return fail(409, "target_changed");
-	const { bucket, bytes } = await readDocSkillBytes(env, turn, proposal.sha256);
+	const { bucket, bytes, sha256 } = settled(read);
+	if (sha256 !== proposal.sha256) return fail(409, "target_changed");
 	const complete =
 		proposal.format === "xlsx" ? isCompleteWorkbook : isCompleteWordDocument;
 	if (!(await complete(bytes))) return fail(409, "target_changed");
@@ -390,25 +425,15 @@ export async function fileDocTemplateArtifact(
 			.where("template.role", "=", proposal.document_kind)
 			.where("kind.slug", "is", null)
 			.executeTakeFirst());
-	return fileSkillDocument(
-		tx,
+	return {
 		bucket,
 		bytes,
-		oldDefault ? { ...proposal, document_kind: "other" } : proposal,
-		templateMime[proposal.format],
-	);
+		proposal: oldDefault ? { ...proposal, document_kind: "other" } : proposal,
+		type: templateMime[proposal.format],
+	};
 }
 
-async function fileSkillDocument(
-	tx: Transaction<DB>,
-	bucket: Bucket,
-	bytes: Buffer<ArrayBuffer>,
-	proposal: Extract<
-		SkillArtifact,
-		{ kind: "loi_comparison" | "document_template" }
-	>,
-	type: string,
-) {
+async function storeSkillFile({ bucket, bytes, proposal, type }: SkillFiling) {
 	const stored = await storeFile(
 		bucket,
 		proposal.sha256,
@@ -421,7 +446,65 @@ async function fileSkillDocument(
 		stored.bytes !== bytes.length
 	)
 		return fail(409, "target_changed");
-	const upload = await uploadedMetadata(bucket, proposal.sha256);
+	return uploadedMetadata(bucket, proposal.sha256);
+}
+
+// Writes R2 only after the approval checks pass outside the save; a refused check stores nothing
+// and the save then returns that same refusal in its usual order.
+export async function storeDocSkillFile(
+	connectionString: string,
+	stamp: Stamp,
+	read: SkillRead,
+	turn: string,
+	edits: SkillFileEdits,
+): Promise<SkillStore | undefined> {
+	const [checked] = await Promise.allSettled([
+		nextTransaction(connectionString, "save", async (tx) => {
+			await stampNextSave(tx, stamp);
+			return edits.kind === "loi_comparison"
+				? checkDocSkillSheet(tx, read, turn, edits)
+				: checkDocTemplateArtifact(tx, read, turn, edits);
+		}),
+	]);
+	if (checked.status === "rejected") return undefined;
+	const [stored] = await Promise.allSettled([storeSkillFile(checked.value)]);
+	return stored;
+}
+
+export async function fileDocSkillSheet(
+	tx: Transaction<DB>,
+	read: SkillRead,
+	store: SkillStore | undefined,
+	turn: string,
+	edits: Extract<SkillEdits, { kind: "loi_comparison" }>,
+) {
+	return fileSkillDocument(
+		tx,
+		await checkDocSkillSheet(tx, read, turn, edits),
+		store,
+	);
+}
+
+export async function fileDocTemplateArtifact(
+	tx: Transaction<DB>,
+	read: SkillRead,
+	store: SkillStore | undefined,
+	turn: string,
+	edits: Extract<SkillEdits, { kind: "document_template" }>,
+) {
+	return fileSkillDocument(
+		tx,
+		await checkDocTemplateArtifact(tx, read, turn, edits),
+		store,
+	);
+}
+
+async function fileSkillDocument(
+	tx: Transaction<DB>,
+	{ proposal }: SkillFiling,
+	store: SkillStore | undefined,
+) {
+	const upload = settled(store ?? fail(409, "target_changed"));
 	const { document } = await fileDealVersion(tx, upload, proposal.deal_id, {
 		sha256: proposal.sha256,
 		name: proposal.name,
@@ -472,6 +555,40 @@ function renderWebsitePreview(properties: z.infer<typeof websiteProperties>) {
 	return ["<!doctype html><h1>Deal website</h1><ol>", items, "</ol>"].join("");
 }
 
+// Photos go to R2 before the save opens, under the expected revision and a key only this attempt
+// writes, so a failed save deletes no photo another publish may have committed.
+async function stageWebsitePhotos(
+	env: DocSkillBindings,
+	turn: string,
+	{ slug, sha256 }: WebsiteEdits,
+	revision: number,
+) {
+	const { bucket, bytes } = await readDocSkillBytes(env, turn, sha256);
+	const properties = parseWebsiteBytes(bytes);
+	if (!properties) return fail(409, "target_changed");
+	const photos = new Map<string, { key: string; sha256: string }>();
+	const created: string[] = [];
+	try {
+		for (const { property_id, photo } of properties) {
+			if (!photo) continue;
+			const bytes = Buffer.from(photo.content_base64, "base64");
+			const { sha256 } = docFileBytes(bytes);
+			const key = `website-assets/${slug}/${revision}/${property_id}/${crypto.randomUUID()}`;
+			await bucket.put(key, bytes, {
+				httpMetadata: { contentType: photo.type },
+				onlyIf: { etagDoesNotMatch: "*" },
+				sha256,
+			});
+			created.push(key);
+			photos.set(property_id, { key, sha256 });
+		}
+	} catch (error) {
+		if (created.length) await bucket.delete(created);
+		throw error;
+	}
+	return { bucket, revision, properties, photos, created };
+}
+
 export async function publishDocSkillWebsite(
 	c: Context<SkillSaveEnv>,
 	turn: string,
@@ -482,72 +599,90 @@ export async function publishDocSkillWebsite(
 	const origin = URL.parse(c.env.CLIENT_PORTAL_ORIGIN ?? "");
 	if (origin?.protocol !== "https:" || origin.href !== `${origin.origin}/`)
 		return fail(503, "database_unavailable");
-	const { deal_id: deal, slug, sha256 } = edits;
-	const saved = await runNextSave(
+	const { deal_id: deal, slug } = edits;
+	const stamp = c.get("stamp");
+	const revision = await nextTransaction(
 		writer.connectionString,
-		{
-			stamp: c.get("stamp"),
-			verb: "doc-website-release",
-			partnerReceipt: true,
-			args: { idempotency_key: key, turn, ...edits },
-		},
+		"save",
 		async (tx) => {
-			const { confirmationKey, owner } = await requireApproval(tx, turn, edits);
-			if (confirmationKey) return fail(409, "already_confirmed");
-			const { bucket, bytes } = await readDocSkillBytes(c.env, turn, sha256);
-			const properties = parseWebsiteBytes(bytes);
-			if (!properties || !(await lockWebsiteDeal(tx, deal)))
-				return fail(409, "target_changed");
-			const propertyIds = properties.map(({ property_id }) => property_id);
-			const members = await tx
-				.selectFrom("deal_property")
-				.select("property_id")
-				.where("deal_id", "=", deal)
-				.where("property_id", "in", propertyIds)
-				.execute();
-			if (members.length !== propertyIds.length)
-				return fail(409, "target_changed");
-
-			await registerPortalWebsite(tx, deal, slug);
-			const revision = await createWebsiteRevision(tx, {
-				slug,
-				properties,
-				storePhoto: async (path, photo) => {
-					const bytes = Buffer.from(photo.content_base64, "base64");
-					await bucket.put(path, bytes, {
-						httpMetadata: { contentType: photo.type },
-						onlyIf: { etagDoesNotMatch: "*" },
-						sha256: docFileBytes(bytes).sha256,
-					});
-				},
-			});
-			await releaseWebsiteRevision(tx, { deal, slug, revision, broker: owner });
-			await tx
-				.insertInto("portal_website_redirect")
-				.values({ deal_id: deal })
-				.onConflict((conflict) => conflict.column("deal_id").doNothing())
-				.execute();
-			const { id } = await tx
-				.selectFrom("portal_website_redirect")
-				.select("id")
-				.where("deal_id", "=", deal)
-				.where("disabled_at", "is", null)
-				.executeTakeFirstOrThrow();
-			await tx
-				.updateTable("doc_turn")
-				.set({ confirmation_key: key })
-				.where("id", "=", turn)
-				.where("owner_user_id", "=", ACTING_USER)
-				.execute();
-			await completeDocArtifact(tx, turn);
-			return {
-				result: {
-					kind: edits.kind,
-					deal_id: deal,
-					client_portal_url: new URL(`/w/${id}`, origin).href,
-				},
-			};
+			await stampNextSave(tx, stamp);
+			const { confirmationKey } = await requireApproval(tx, turn, edits);
+			return confirmationKey ? null : nextWebsiteRevision(tx, slug);
 		},
 	);
-	return c.json(saved);
+	const staged =
+		revision === null
+			? undefined
+			: await stageWebsitePhotos(c.env, turn, edits, revision);
+	let keep = false;
+	try {
+		const saved = await runNextSave(
+			writer.connectionString,
+			{
+				stamp,
+				verb: "doc-website-release",
+				partnerReceipt: true,
+				args: { idempotency_key: key, turn, ...edits },
+			},
+			async (tx) => {
+				const { confirmationKey, owner } = await requireApproval(
+					tx,
+					turn,
+					edits,
+				);
+				if (confirmationKey) return fail(409, "already_confirmed");
+				if (!staged || !(await lockWebsiteDeal(tx, deal)))
+					return fail(409, "target_changed");
+				const { revision, properties, photos } = staged;
+				const propertyIds = properties.map(({ property_id }) => property_id);
+				const members = await tx
+					.selectFrom("deal_property")
+					.select("property_id")
+					.where("deal_id", "=", deal)
+					.where("property_id", "in", propertyIds)
+					.execute();
+				if (members.length !== propertyIds.length)
+					return fail(409, "target_changed");
+
+				await registerPortalWebsite(tx, deal, slug);
+				await recordWebsiteRevision(tx, { slug, revision, properties, photos });
+				await releaseWebsiteRevision(tx, {
+					deal,
+					slug,
+					revision,
+					broker: owner,
+				});
+				await tx
+					.insertInto("portal_website_redirect")
+					.values({ deal_id: deal })
+					.onConflict((conflict) => conflict.column("deal_id").doNothing())
+					.execute();
+				const { id } = await tx
+					.selectFrom("portal_website_redirect")
+					.select("id")
+					.where("deal_id", "=", deal)
+					.where("disabled_at", "is", null)
+					.executeTakeFirstOrThrow();
+				await tx
+					.updateTable("doc_turn")
+					.set({ confirmation_key: key })
+					.where("id", "=", turn)
+					.where("owner_user_id", "=", ACTING_USER)
+					.execute();
+				await completeDocArtifact(tx, turn);
+				return {
+					result: {
+						kind: edits.kind,
+						deal_id: deal,
+						client_portal_url: new URL(`/w/${id}`, origin).href,
+					},
+				};
+			},
+		);
+		keep = true;
+		return c.json(saved);
+	} finally {
+		if (!keep && staged?.created.length)
+			await staged.bucket.delete(staged.created);
+	}
 }

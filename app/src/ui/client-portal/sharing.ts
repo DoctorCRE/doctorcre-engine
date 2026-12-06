@@ -1,4 +1,5 @@
 import type { ClientPortalView } from "../deal-client-portal.ts";
+import { portalElement as el } from "./requests.ts";
 
 export const esc = (value: unknown) =>
   String(value ?? "").replace(
@@ -88,75 +89,120 @@ const kindLabels: Record<string, string> = {
   property: "Property",
 };
 
-const propertyFields = {
-  base_rent_psf_year: ["Base rent per sq ft per year", "number", 'min="0" step="any"'],
-  estimated_opex_psf_year: ["Estimated operating expenses per sq ft per year", "number", 'min="0" step="any"'],
-  rentable_sq_ft: ["Rentable sq ft", "number", 'min="1"'],
-  cost_as_of_on: ["Cost as of", "date", ""],
-  build_out_contribution: ["Build-out contribution", "text", ""],
-  parking_summary: ["Parking", "text", ""],
-  space_notes: ["Space notes", "text", ""],
-  suite_label: ["Suite", "text", ""],
+const propertyFields: Record<string, [label: string, type: string, limits: Record<string, string>]> = {
+  base_rent_psf_year: ["Base rent per sq ft per year", "number", { min: "0", step: "any" }],
+  estimated_opex_psf_year: ["Estimated operating expenses per sq ft per year", "number", { min: "0", step: "any" }],
+  rentable_sq_ft: ["Rentable sq ft", "number", { min: "1" }],
+  cost_as_of_on: ["Cost as of", "date", {}],
+  build_out_contribution: ["Build-out contribution", "text", {}],
+  parking_summary: ["Parking", "text", {}],
+  space_notes: ["Space notes", "text", {}],
+  suite_label: ["Suite", "text", {}],
 };
 
+const shareButton = (label: string, data: Record<string, string>) =>
+  el("button", { class: "btn", type: "button", ...data }, label);
+const submit = (label: string) => el("button", { class: "btn", type: "submit" }, label);
+
 function contactRow(contact: SharingState["contacts"][number]) {
-  const name = esc(contact.name);
+  const { name } = contact;
   if (contact.enrolled) {
     const address = contact.emails.find(({ id }) => id === contact.email)?.address ?? "";
-    return `<li><span>${name} · In the portal${address ? ` as ${esc(address)}` : ""}</span>
-      <button class="btn" type="button" data-unenroll="${esc(contact.party)}">Remove ${name} from the portal</button></li>`;
+    return el(
+      "li",
+      {},
+      el("span", {}, `${name} · In the portal${address ? ` as ${address}` : ""}`),
+      "\n      ",
+      shareButton(`Remove ${name} from the portal`, { "data-unenroll": contact.party }),
+    );
   }
-  if (!contact.emails.length) return `<li><span>${name} · Add an email to the contact first</span></li>`;
-  const options = contact.emails
-    .map(({ id, address }) => `<option value="${esc(id)}">${esc(address)}</option>`)
-    .join("");
-  return `<li><form data-enroll="${esc(contact.party)}">
-      <span>${name}</span>
-      <label>Email <select name="email">${options}</select></label>
-      <label><input type="checkbox" name="invite"> Email an invite</label>
-      <button class="btn" type="submit">Add ${name} to the portal</button>
-    </form></li>`;
+  if (!contact.emails.length) return el("li", {}, el("span", {}, `${name} · Add an email to the contact first`));
+  const options = contact.emails.map(({ id, address }) => el("option", { value: id }, address));
+  const form = el(
+    "form",
+    { "data-enroll": contact.party },
+    "\n      ",
+    el("span", {}, name),
+    "\n      ",
+    el("label", {}, "Email ", el("select", { name: "email" }, ...options)),
+    "\n      ",
+    el("label", {}, el("input", { type: "checkbox", name: "invite" }), " Email an invite"),
+    "\n      ",
+    submit(`Add ${name} to the portal`),
+    "\n    ",
+  );
+  return el("li", {}, form);
+}
+
+function propertyForm(subject: string) {
+  const inputs = Object.entries(propertyFields).map(([name, [label, type, limits]]) =>
+    el("p", {}, el("label", {}, `${label} `, el("input", { name, type, ...limits }))),
+  );
+  return el(
+    "form",
+    { "data-share-property": subject },
+    "\n          ",
+    el("details", {}, el("summary", {}, "Property details"), "\n          ", ...inputs, "\n          "),
+    submit("Share with client"),
+  );
 }
 
 function itemRow(item: SharingState["shareable"][number], release: SharingState["releases"][number] | undefined) {
-  const label = `${esc(kindLabels[item.kind] ?? "Item")}: ${esc(item.label)}${item.due ? ` · ${esc(item.due)}` : ""}`;
-  return release
-    ? `<li data-shared="${esc(release.id)}"><span>${label} · Shared</span>
-        <button class="btn" type="button" data-stop="${esc(release.id)}">Stop sharing</button></li>`
-    : item.kind === "property"
-      ? `<li><span>${label} · Private</span><form data-share-property="${esc(item.subject)}">
-          <details><summary>Property details</summary>
-          ${Object.entries(propertyFields)
-            .map(
-              ([name, [label, type, limits]]) =>
-                `<p><label>${label} <input name="${name}" type="${type}" ${limits}></label></p>`,
-            )
-            .join("")}
-          </details><button class="btn" type="submit">Share with client</button></form></li>`
-      : `<li><span>${label} · Private</span>
-        <button class="btn" type="button" data-share-kind="${esc(item.kind)}" data-share-subject="${esc(item.subject)}">Share with client</button></li>`;
+  const label = `${kindLabels[item.kind] ?? "Item"}: ${item.label}${item.due ? ` · ${item.due}` : ""}`;
+  if (release)
+    return el(
+      "li",
+      { "data-shared": release.id },
+      el("span", {}, `${label} · Shared`),
+      "\n        ",
+      shareButton("Stop sharing", { "data-stop": release.id }),
+    );
+  const action =
+    item.kind === "property"
+      ? [propertyForm(item.subject)]
+      : [
+          "\n        ",
+          shareButton("Share with client", { "data-share-kind": item.kind, "data-share-subject": item.subject }),
+        ];
+  return el("li", {}, el("span", {}, `${label} · Private`), ...action);
 }
 
-export function sharingHtml(state: SharingState) {
-  const contacts = state.contacts.map(contactRow).join("");
-  const items = state.shareable
-    .map((item) =>
-      itemRow(
-        item,
-        state.releases.find((release) => release.kind === item.kind && release.subject === item.subject),
-      ),
-    )
-    .join("");
-  return `<section class="deal-client-portal" aria-labelledby="deal-portal-people">
-    <h2 id="deal-portal-people">People in the portal</h2>
-    ${contacts ? `<ul class="deal-client-portal-list">${contacts}</ul>` : '<p class="deal-client-portal-none">Add a client or client contact to the deal first.</p>'}
-  </section>
-  <section class="deal-client-portal" aria-labelledby="deal-portal-shared">
-    <h2 id="deal-portal-shared">What the client sees</h2>
-    <p class="deal-client-portal-none">Everything starts private. Progress, dates and next steps follow your edits once shared. Documents and client copies stay at the shared version.</p>
-    ${items ? `<ul class="deal-client-portal-list">${items}</ul>` : ""}
-  </section>
-  <p role="status" class="deal-client-portal-status"></p>`;
+export function sharingContent(state: SharingState) {
+  const contacts = state.contacts.map(contactRow);
+  const items = state.shareable.map((item) =>
+    itemRow(
+      item,
+      state.releases.find((release) => release.kind === item.kind && release.subject === item.subject),
+    ),
+  );
+  const list = (items: HTMLElement[]) => el("ul", { class: "deal-client-portal-list" }, ...items);
+  const note = (message: string) => el("p", { class: "deal-client-portal-none" }, message);
+  const people = el(
+    "section",
+    { class: "deal-client-portal", "aria-labelledby": "deal-portal-people" },
+    "\n    ",
+    el("h2", { id: "deal-portal-people" }, "People in the portal"),
+    "\n    ",
+    contacts.length ? list(contacts) : note("Add a client or client contact to the deal first."),
+    "\n  ",
+  );
+  const shared = el(
+    "section",
+    { class: "deal-client-portal", "aria-labelledby": "deal-portal-shared" },
+    "\n    ",
+    el("h2", { id: "deal-portal-shared" }, "What the client sees"),
+    "\n    ",
+    note(
+      "Everything starts private. Progress, dates and next steps follow your edits once shared. Documents and client copies stay at the shared version.",
+    ),
+    "\n    ",
+    items.length ? list(items) : "",
+    "\n  ",
+  );
+  const content = document.createDocumentFragment();
+  content.append(people, "\n  ", shared, "\n  ", el("p", { role: "status", class: "deal-client-portal-status" }));
+  content.normalize();
+  return content;
 }
 
 const failures: Record<number, string> = {
@@ -167,10 +213,11 @@ const failures: Record<number, string> = {
 function mountSharing(host: HTMLElement, deal: string) {
   const render = async (message = "") => {
     try {
-      host.innerHTML = sharingHtml(await readSharing(deal));
+      host.replaceChildren(sharingContent(await readSharing(deal)));
     } catch {
-      host.innerHTML =
-        '<p class="deal-client-portal-none">Couldn’t load portal sharing. Refresh the deal to try again.</p>';
+      host.replaceChildren(
+        el("p", { class: "deal-client-portal-none" }, "Couldn’t load portal sharing. Refresh the deal to try again."),
+      );
     }
     const status = host.querySelector('[role="status"]');
     if (status) status.textContent = message;
@@ -232,11 +279,12 @@ function mountSharing(host: HTMLElement, deal: string) {
     if (stop) {
       const row = button.closest("li");
       if (!row) return;
-      row.insertAdjacentHTML(
-        "beforeend",
-        `<span class="deal-client-portal-warning">Already downloaded copies stay with the client.</span>
-        <button class="btn btn-primary" type="button" data-confirm-stop="${esc(stop)}">Stop sharing now</button>
-        <button class="btn" type="button" data-keep>Keep sharing</button>`,
+      row.append(
+        el("span", { class: "deal-client-portal-warning" }, "Already downloaded copies stay with the client."),
+        "\n        ",
+        shareButton("Stop sharing now", { class: "btn btn-primary", "data-confirm-stop": stop }),
+        "\n        ",
+        shareButton("Keep sharing", { "data-keep": "" }),
       );
       button.hidden = true;
       row.querySelector<HTMLButtonElement>("[data-confirm-stop]")?.focus();

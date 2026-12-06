@@ -15,6 +15,12 @@ import {
 	tokenDigest,
 } from "./session.ts";
 
+export function padVapidPrivateKey(raw: Buffer) {
+	const padded = Buffer.alloc(32);
+	raw.copy(padded, 32 - raw.length);
+	return padded.toString("base64url");
+}
+
 function pngChunk(type: string, content: Buffer) {
 	const chunk = Buffer.alloc(12 + content.length);
 	chunk.writeUInt32BE(content.length);
@@ -308,7 +314,7 @@ export async function laneCFixture(t: TestContext) {
 		const key = pair.generateKeys().toString("base64url");
 		Object.assign(env, {
 			PHONE_PUSH_VAPID_PUBLIC_KEY: key,
-			PHONE_PUSH_VAPID_PRIVATE_KEY: pair.getPrivateKey().toString("base64url"),
+			PHONE_PUSH_VAPID_PRIVATE_KEY: padVapidPrivateKey(pair.getPrivateKey()),
 			PHONE_PUSH_VAPID_SUBJECT: "mailto:alerts@example.test",
 		});
 		await db.query(await readSchema("add-partner-push-devices.sql"));

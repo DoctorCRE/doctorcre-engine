@@ -704,6 +704,10 @@ test('H05 Relationships renders route names as literal text', async t => {
   await route.waitFor();
   assert.equal(await route.innerText(), 'Demo <em>Lending</em> & Partners → Demo Dental Expansion');
   assert.equal(await route.locator('em').count(), 0);
+  const graphName = page.locator('#networkCanvas .node-name').filter({ hasText: 'Demo <em>Lending</em> & Partners' });
+  assert.equal((await graphName.textContent()).trim(), 'Demo <em>Lending</em> & Partners');
+  assert.equal(await graphName.locator('em').count(), 0);
+  assert.equal(await graphName.evaluate(node => node.closest('foreignObject').namespaceURI), 'http://www.w3.org/2000/svg');
   assert.deepEqual(errors, []);
 });
 

@@ -16,6 +16,25 @@ async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}})
  const app=mountLeadsWorkspace(d,client,{mapFactory});await tick();
  return{dom,w,d,app,client,board,writes,setActor:a=>{actor=a},close:()=>{app.dispose();w.close()}};
 }
+test('Leads renders markup-like names and notes as text', async t => {
+  const label = 'Demo <span data-fixture-text>Lead</span> & Partners';
+  const note = '<svg data-fixture-text>Demo note</svg>';
+  const board = workspace();
+  board.leads[0].doctor_name = label;
+  const s = await setup({
+    getWorkspace: async () => board,
+    getLeadDetail: async () => ({ detail: { ...detail(board.leads[0]), notes: note } }),
+  });
+  t.after(s.close);
+  const card = s.d.querySelector(`[data-lead-id="${id(1)}"]`);
+  assert.equal(card.querySelector('[data-lead-name]').textContent, label);
+  assert.equal(card.querySelector('[data-fixture-text]'), null);
+  await s.app.readDetail(id(1));
+  const details = s.d.getElementById('detailBody');
+  assert.ok(details.textContent.includes(note));
+  assert.equal(details.querySelector('[data-fixture-text]'), null);
+});
+
 test('Reach out uses the board lead ID on the card and in its drawer',async t=>{
  const s=await setup({},undefined,w=>{w.document.documentElement.dataset.partnerSignIn='engine'});
  t.after(s.close);

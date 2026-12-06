@@ -1,16 +1,38 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { createECDH, randomUUID } from "node:crypto";
 import test from "node:test";
 import { drainPhonePush } from "../phone-push/outbox.ts";
+import { phonePushConfig } from "../phone-push/web-push.ts";
 import { FILE_LIMIT } from "./file-check.ts";
 import { portalNotFound } from "./session.ts";
 import {
 	laneCFixture,
+	padVapidPrivateKey,
 	sampleJpeg,
 	samplePdf,
 	samplePng,
 } from "./uploads.test-support.ts";
 import { portalUpload } from "./uploads.ts";
+
+test("pads a short VAPID private key for push configuration", async () => {
+	const raw = Buffer.alloc(31, 1);
+	const pair = createECDH("prime256v1");
+	pair.setPrivateKey(raw);
+	const privateKey = padVapidPrivateKey(raw);
+	assert.equal(privateKey.length, 43);
+	assert.deepEqual(
+		Buffer.from(privateKey, "base64url"),
+		Buffer.concat([Buffer.from([0]), raw]),
+	);
+	assert.ok(
+		await phonePushConfig({
+			PARTNER_APP_ORIGIN: "https://app.example.test",
+			PHONE_PUSH_VAPID_PUBLIC_KEY: pair.getPublicKey().toString("base64url"),
+			PHONE_PUSH_VAPID_PRIVATE_KEY: privateKey,
+			PHONE_PUSH_VAPID_SUBJECT: "mailto:alerts@example.test",
+		}),
+	);
+});
 
 const path = (
 	f: { deal: string; request: string },

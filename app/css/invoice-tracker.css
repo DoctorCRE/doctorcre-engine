@@ -31,6 +31,7 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-controls button { background: transparent; color: var(--fg-muted); white-space: nowrap; }
 .invoice-tabs { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .invoice-tabs button { font-size: var(--font-size-1); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid transparent; background: transparent; color: var(--fg-muted); white-space: nowrap; }
+.invoice-tabs button:focus-visible { outline-color: var(--fg); outline-offset: calc(-1 * var(--focus-width)); }
 .invoice-tabs button:hover { background: var(--surface-2); color: var(--fg); }
 /* The chosen tab carries an edge, not only a tint. */
 .invoice-tabs button[aria-pressed="true"] { border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-3); color: var(--fg); }
@@ -216,7 +217,7 @@ body { background: var(--ground); color: var(--fg); }
   }
   /* The drawer takes the larger share, at least 54rem where the table can keep 18rem, and at most 60rem. */
   .invoice-workspace > .invoice-ledger:has(> .invoice-detail[open]) { grid-template-columns: minmax(0, 1fr) min(max(65%, 54rem), 60rem, 100% - 18rem); }
-  .invoice-ledger > .invoice-table { container-type: inline-size scroll-state; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  .invoice-ledger > .invoice-table { container-type: inline-size scroll-state; display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scroll-padding-block-start: calc(var(--invoice-head-size, 0px) + var(--focus-width)); scrollbar-width: none; }
   .invoice-ledger > .invoice-table::-webkit-scrollbar { display: none; }
   .invoice-ledger > .invoice-table > * { flex: none; }
   .invoice-ledger #invoiceRows > .invoice-row:last-child { border-bottom: 0; }

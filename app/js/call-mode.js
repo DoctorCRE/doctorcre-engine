@@ -6,7 +6,7 @@ import { mountLocalTicker } from './visibility-poll.mjs';
 import { createRetainedCommands } from './retained-commands.mjs';
 import { callChangeText, dayLabel } from './call-change-words.js';
 import { requestCompanion, CALL_MODE_URL, CALL_MODE_HEADER, CALL_MODE_STATES } from './post-call-client.js';
-import { escapeText as esc, compareInstants } from './change-receipts.mjs';
+import { compareInstants } from './change-receipts.mjs';
 import { mountVisibilityPoll } from './visibility-poll.mjs';
 
 export { CALL_MODE_URL, CALL_MODE_HEADER };
@@ -110,6 +110,20 @@ const idlePostCall = () => ({ status: 'idle', session: null, weekly: false, repo
 export function createCallMode(deps) {
   const candidateCommands = createRetainedCommands({ scope: () => deps.client()?.selfActor || null });
   const root = deps.root;
+  function element(tag, attributes, ...children) {
+    const node = root.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, String(value ?? ''));
+    node.append(...children.map(child => child == null ? '' : child));
+    return node;
+  }
+  const paragraph = (text, attributes = {}) => element('p', attributes, text);
+  const button = (label, className, attributes = {}) => element('button', { type: 'button', class: className, ...attributes }, label);
+  function paint(target, ...children) {
+    const fragment = root.createDocumentFragment();
+    fragment.append(...children);
+    fragment.normalize();
+    target.replaceChildren(fragment);
+  }
   const $ = (selector) => root.querySelector(selector);
   const engineSaves = dealsSaveToEngine(root);
   const engineSignIn = () => privateSession()?.engineSignIn === true;
@@ -119,7 +133,7 @@ export function createCallMode(deps) {
     const detail = $('#callModeDetail');
     if (detail) detail.hidden = true;
   }
-  const fetchImpl = deps.fetchImpl || ((...args) => fetch(...args));
+  const fetchImpl = deps.fetchImpl || ((url, init) => fetch(url, { ...init, signal: init.signal }));
   const now = deps.now || (() => Date.now());
   const toast = deps.toast || (() => {});
   const dealName = deps.dealName || (() => undefined);
@@ -160,20 +174,16 @@ export function createCallMode(deps) {
     manualLog = log;
     log.className = 'call-mode-actions';
     log.dataset.deal = deal;
-    log.innerHTML = `<summary>Log a call or meeting</summary>
-      <form>
-        <fieldset>
-          <label class="field">Activity type<select name="kind"><option value="call">Call</option><option value="meeting">Meeting</option></select></label>
-          <label class="field">Summary<textarea name="summary" rows="3" maxlength="10000" required></textarea></label>
-        </fieldset>
-        <button type="submit" class="primary">Save activity</button>
-        <p role="status"></p>
-      </form>`;
+    const fields = element('fieldset', {}, '\n          ',
+      element('label', { class: 'field' }, 'Activity type', element('select', { name: 'kind' },
+        element('option', { value: 'call' }, 'Call'), element('option', { value: 'meeting' }, 'Meeting'))),
+      '\n          ', element('label', { class: 'field' }, 'Summary',
+        element('textarea', { name: 'summary', rows: '3', maxlength: '10000', required: '' })), '\n        ');
+    const button = element('button', { type: 'submit', class: 'primary' }, 'Save activity');
+    const status = paragraph('', { role: 'status' });
+    const form = element('form', {}, '\n        ', fields, '\n        ', button, '\n        ', status, '\n      ');
+    paint(log, element('summary', {}, 'Log a call or meeting'), '\n      ', form);
     actions.after(log);
-    const form = log.querySelector('form');
-    const fields = form.querySelector('fieldset');
-    const button = form.querySelector('button');
-    const status = form.querySelector('[role="status"]');
     let pending = false;
     form.addEventListener('submit', async event => {
       event.preventDefault();
@@ -273,10 +283,10 @@ export function createCallMode(deps) {
     const toolbarButton = $('#callModeButton');
     if (toolbarButton) {
       toolbarButton.classList.toggle('recording', recording);
-      toolbarButton.innerHTML = recording
-        ? `<span aria-hidden="true">●</span> ${elapsedTime(state.callMode.started_at, now)}`
-        : '<span aria-hidden="true">☎</span>';
-      toolbarButton.setAttribute('aria-label', recording ? `Call Mode recording ${elapsedTime(state.callMode.started_at, now)}` : 'Call mode');
+      const elapsed = recording ? elapsedTime(state.callMode.started_at, now) : '';
+      paint(toolbarButton, element('span', { 'aria-hidden': 'true' }, recording ? '●' : '☎'),
+        ...(recording ? [` ${elapsed}`] : []));
+      toolbarButton.setAttribute('aria-label', recording ? `Call Mode recording ${elapsed}` : 'Call mode');
     }
     $('#callModeStage')?.classList.toggle('recording', recording);
     const availability = $('#callModeAvailability');
@@ -345,25 +355,35 @@ export function createCallMode(deps) {
     const checks = item?.checks;
     if (!checks) return '';
     if (checks.unavailable) {
-      return `<p class="post-call-checks post-call-checks-unavailable">Automatic checks did not run for this item.</p>`;
+      return paragraph('Automatic checks did not run for this item.', { class: 'post-call-checks post-call-checks-unavailable' });
     }
     if (checks.flagged) {
       const reasons = Array.isArray(checks.reasons) ? checks.reasons : [];
-      return `<div class="post-call-checks post-call-checks-flagged" role="alert"><b>⚠ Flagged for review</b>${reasons.length ? `<ul>${reasons.map((reason) => `<li>${esc(reportText(reason))}</li>`).join('')}</ul>` : ''}</div>`;
+      return element('div', { class: 'post-call-checks post-call-checks-flagged', role: 'alert' },
+        element('b', {}, '⚠ Flagged for review'),
+        reasons.length ? element('ul', {}, ...reasons.map(reason => element('li', {}, reportText(reason)))) : '');
     }
     return '';
   }
 
+  const cardHead = (title, status) => element('div', { class: 'post-call-card-head' },
+    typeof title === 'string' ? element('b', {}, title) : title,
+    element('span', { class: `post-call-badge ${status}` }, status.replaceAll('_', ' ')));
+  const cardActions = (...buttons) => element('div', { class: 'post-call-card-actions' }, ...buttons);
+  const confirmations = (id, resolver, confirm, skip = 'Skip') => cardActions(
+    button(confirm, 'primary', { 'data-post-call-confirm': id, 'data-candidate-resolver': resolver }),
+    button(skip, 'secondary', { 'data-post-call-skip': id, 'data-candidate-resolver': resolver }));
+  const candidateCard = (item, ...children) =>
+    element('article', { class: 'post-call-card', 'data-post-call-item': item.candidate_id || '' }, ...children);
+
   function taskCard(item, owner) {
     const status = postCallItemStatus(item);
-    const pending = status === 'pending';
     const text = item.action || item.title || item.text || item.summary || 'Action needs review';
-    return `<article class="post-call-card" data-post-call-item="${esc(item.candidate_id || '')}">
-    <div class="post-call-card-head"><b>${esc(postCallDealName(item))}</b><span class="post-call-badge ${esc(status)}">${esc(status.replaceAll('_',' '))}</span></div>
-    <p>${esc(reportText(text))}</p>${item.due_on ? `<small>Due ${esc(dateLabel(item.due_on))}</small>` : ''}
-    ${checksNote(item)}
-    ${pending ? `<div class="post-call-card-actions"><button type="button" class="primary" data-post-call-confirm="${esc(item.candidate_id)}" data-candidate-resolver="post_call">Confirm ${esc(owner)} task</button><button type="button" class="secondary" data-post-call-skip="${esc(item.candidate_id)}" data-candidate-resolver="post_call">Skip</button></div>` : ''}
-  </article>`;
+    return candidateCard(item, '\n    ', cardHead(postCallDealName(item), status),
+      '\n    ', paragraph(reportText(text)), item.due_on ? element('small', {}, `Due ${dateLabel(item.due_on) ?? ''}`) : '',
+      '\n    ', checksNote(item),
+      '\n    ', status === 'pending' ? confirmations(item.candidate_id, 'post_call', `Confirm ${owner} task`) : '',
+      '\n  ');
   }
 
   // The companion appends each change to the summary as raw lines
@@ -381,39 +401,54 @@ export function createCallMode(deps) {
     const summary = cardSummary(item.update || item.summary || item.text || item.action || '') || 'Deal update needs review';
     const resolver = ['assigned_action','email_draft'].includes(item.candidate_kind || item.kind) || item.candidate_table === 'capture_post_call_candidate' ? 'post_call' : 'legacy';
     const step = item.next_step?.applied_automatically ? null : item.next_step;
-    const stepStatus = step ? postCallItemStatus(step) : null;
     const phase = item.phase_move?.applied_automatically ? null : item.phase_move;
-    const phaseStatus = phase ? postCallItemStatus(phase) : null;
-    return `<article class="post-call-card" data-post-call-item="${esc(item.candidate_id || '')}">
-    <div class="post-call-card-head"><b>${esc(postCallDealName(item))}</b><span class="post-call-badge ${esc(status)}">${esc(status.replaceAll('_',' '))}</span></div>
-    <p>${esc(reportText(summary))}</p>
-    ${checksNote(item)}
-    ${pending ? `<div class="post-call-card-actions"><button type="button" class="primary" data-post-call-confirm="${esc(item.candidate_id)}" data-candidate-resolver="${resolver}">Confirm update</button><button type="button" class="secondary" data-post-call-skip="${esc(item.candidate_id)}" data-candidate-resolver="${resolver}">Skip</button></div>` : ''}
-    ${phase ? `<section aria-label="Proposed phase">
-      <div class="post-call-card-head"><b>Proposed phase</b><span class="post-call-badge ${esc(phaseStatus)}">${esc(phaseStatus.replaceAll('_', ' '))}</span></div>
-      <p>${esc(callChangeText({ kind: 'phase_move', payload: phase }).replace('Phase moved to', 'Move to'))}</p>
-      ${phase.review_reason && phaseStatus === 'pending' ? `<p class="post-call-checks">${esc(reportText(phase.review_reason))}</p>` : ''}
-      ${phaseStatus === 'pending' && phase.candidate_id ? `<div class="post-call-card-actions"><button type="button" class="primary" data-post-call-confirm="${esc(phase.candidate_id)}" data-candidate-resolver="legacy">Confirm phase</button><button type="button" class="secondary" data-post-call-skip="${esc(phase.candidate_id)}" data-candidate-resolver="legacy">Skip phase</button></div>` : ''}
-    </section>` : ''}
-    ${step ? `<section aria-label="Proposed next step">
-      <div class="post-call-card-head"><b>Proposed next step</b><span class="post-call-badge ${esc(stepStatus)}">${esc(stepStatus.replaceAll('_', ' '))}</span></div>
-      <p>${esc(reportText(step.text))}</p><small>${step.next_date ? `Next date: ${esc(dateLabel(step.next_date))}` : 'No next date. Confirming clears the current date.'}</small>
-      ${step.review_reason && stepStatus === 'pending' ? `<p class="post-call-checks">${esc(reportText(step.review_reason))}</p>` : ''}
-      ${stepStatus === 'pending' && step.candidate_id ? `<div class="post-call-card-actions"><button type="button" class="primary" data-post-call-confirm="${esc(step.candidate_id)}" data-candidate-resolver="legacy">Confirm next step</button><button type="button" class="secondary" data-post-call-skip="${esc(step.candidate_id)}" data-candidate-resolver="legacy">Skip next step</button></div>` : ''}
-    </section>` : ''}
-  </article>`;
+    const phaseSection = phase ? proposalSection('Proposed phase', phase, 'phase', [
+      paragraph(callChangeText({ kind: 'phase_move', payload: phase }).replace('Phase moved to', 'Move to')),
+    ]) : '';
+    const stepSection = step ? proposalSection('Proposed next step', step, 'next step', [
+      paragraph(reportText(step.text)),
+      element('small', {}, step.next_date ? `Next date: ${dateLabel(step.next_date) ?? ''}` : 'No next date. Confirming clears the current date.'),
+    ]) : '';
+    return candidateCard(item, '\n    ', cardHead(postCallDealName(item), status),
+      '\n    ', paragraph(reportText(summary)),
+      '\n    ', checksNote(item),
+      '\n    ', pending ? confirmations(item.candidate_id, resolver, 'Confirm update') : '',
+      '\n    ', phaseSection, '\n    ', stepSection, '\n  ');
+  }
+
+  function proposalSection(title, item, noun, body) {
+    const status = postCallItemStatus(item);
+    const pending = status === 'pending';
+    return element('section', { 'aria-label': title },
+      '\n      ', cardHead(title, status), '\n      ', ...body,
+      '\n      ', item.review_reason && pending ? paragraph(reportText(item.review_reason), { class: 'post-call-checks' }) : '',
+      '\n      ', pending && item.candidate_id ? confirmations(item.candidate_id, 'legacy', `Confirm ${noun}`, `Skip ${noun}`) : '',
+      '\n    ');
   }
 
   function questionCard(item) {
     const question = typeof item === 'string' ? item : (item.question || item.text || item.summary || 'Needs review');
     const options = Array.isArray(item?.options) ? item.options : [];
     const edit = state.postCall.questionEdits.get(item?.id);
-    return `<article class="post-call-card question"><p>${esc(reportText(question))}</p>${options.length ? `<div class="post-call-options" aria-label="Possible answers">${options.map((option) => `<span>${esc(reportText(typeof option === 'string' ? option : option.label || option.text))}</span>`).join('')}</div>` : ''}
-      ${edit?.error ? `<p class="post-call-inline-error" role="alert">${esc(edit.error)}</p>` : ''}
-      ${item?.resolved === true ? `<p><b>Resolved</b> · ${esc(item.resolution || '')}</p>` : item?.id ? `
-      <div class="field"><label>Resolution <textarea rows="3" data-question-resolution="${esc(item.id)}"${edit?.busy ? ' disabled' : ''}>${esc(edit?.text || '')}</textarea></label></div>
-      <div class="post-call-card-actions"><button type="button" class="primary" data-resolve-question="${esc(item.id)}"${!edit?.text?.trim() || edit?.busy ? ' disabled' : ''}>${edit?.busy ? 'Resolving…' : 'Resolve'}</button></div>
-      ` : ''}</article>`;
+    const card = element('article', { class: 'post-call-card question' },
+      paragraph(reportText(question)),
+      options.length ? element('div', { class: 'post-call-options', 'aria-label': 'Possible answers' },
+        ...options.map(option => element('span', {}, reportText(typeof option === 'string' ? option : option.label || option.text)))) : '',
+      '\n      ', edit?.error ? paragraph(edit.error, { class: 'post-call-inline-error', role: 'alert' }) : '',
+      '\n      ');
+    if (item?.resolved === true) {
+      card.append(element('p', {}, element('b', {}, 'Resolved'), ` · ${item.resolution || ''}`));
+    } else if (item?.id) {
+      const field = element('textarea', { rows: '3', 'data-question-resolution': item.id, ...(edit?.busy ? { disabled: '' } : {}) },
+        (edit?.text || '').replace(/^\r?\n/, ''));
+      const disabled = !edit?.text?.trim() || edit?.busy;
+      const resolve = button(edit?.busy ? 'Resolving…' : 'Resolve', 'primary', {
+        'data-resolve-question': item.id, ...(disabled ? { disabled: '' } : {}),
+      });
+      card.append('\n      ', element('div', { class: 'field' }, element('label', {}, 'Resolution ', field)),
+        '\n      ', cardActions(resolve), '\n      ');
+    }
+    return card;
   }
 
   function questionInput(event) {
@@ -468,18 +503,32 @@ export function createCallMode(deps) {
     const awaitingReceipt = !draft.candidate_id && !created;
     const busyError = state.postCall.draftErrors.get(draft.draft_id);
     const recipient = draft.recipient_name || 'Recipient needs review';
-    return `<article class="post-call-card vendor-draft" data-post-call-draft-card="${esc(draft.draft_id)}">
-    <div class="post-call-card-head"><div><b>${esc(postCallDealName(draft))}</b><small>${esc(recipient)}${draft.recipient_email ? ` · ${esc(draft.recipient_email)}` : ''}</small></div><span class="post-call-badge ${esc(status)}">${esc(status.replaceAll('_',' '))}</span></div>
-    <h5>${esc(reportText(draft.subject || 'Deal update'))}</h5><p class="draft-body">${esc(reportText(draft.body || ''))}</p>
-    ${checksNote(draft)}
-    ${busyError ? `<p class="post-call-inline-error" role="alert">${esc(busyError)} Check the report before retrying.</p>` : ''}
-    <div class="post-call-card-actions"><button type="button" class="primary create-draft" data-create-outlook-draft="${esc(draft.draft_id)}" data-draft-candidate="${esc(draft.candidate_id || '')}" data-draft-status="${esc(status)}" data-content-hash="${esc(draft.content_hash || '')}"${created || skipped || awaitingReceipt || needsAttention ? ' disabled' : ''}>${created ? 'Created in Outlook' : skipped ? 'Skipped' : needsAttention ? 'Check Outlook for this draft' : awaitingReceipt ? 'Preparing draft…' : state.uncertainDrafts?.has(draft.draft_id) ? 'Check draft outcome' : busyError ? 'Retry Outlook draft' : 'Approve and create Outlook draft'}</button>${status === 'pending' && draft.candidate_id ? `<button type="button" class="secondary" ${native ? `data-dismiss-native-draft="${esc(draft.draft_id)}"` : `data-post-call-skip="${esc(draft.candidate_id)}" data-candidate-resolver="post_call"`}>Skip</button>` : ''}</div>
-    <small class="human-gate">Creates a draft only. Joe or Dell reviews and sends it in Outlook.</small>
-  </article>`;
+    const approval = created ? 'Created in Outlook' : skipped ? 'Skipped' : needsAttention ? 'Check Outlook for this draft'
+      : awaitingReceipt ? 'Preparing draft…' : state.uncertainDrafts?.has(draft.draft_id) ? 'Check draft outcome'
+        : busyError ? 'Retry Outlook draft' : 'Approve and create Outlook draft';
+    const create = button(approval, 'primary create-draft', {
+      'data-create-outlook-draft': draft.draft_id, 'data-draft-candidate': draft.candidate_id || '',
+      'data-draft-status': status, 'data-content-hash': draft.content_hash || '',
+      ...(created || skipped || awaitingReceipt || needsAttention ? { disabled: '' } : {}),
+    });
+    const skip = status === 'pending' && draft.candidate_id ? [button('Skip', 'secondary', native
+      ? { 'data-dismiss-native-draft': draft.draft_id }
+      : { 'data-post-call-skip': draft.candidate_id, 'data-candidate-resolver': 'post_call' })] : [];
+    const identity = element('div', {}, element('b', {}, postCallDealName(draft)),
+      element('small', {}, `${recipient}${draft.recipient_email ? ` · ${draft.recipient_email}` : ''}`));
+    return element('article', { class: 'post-call-card vendor-draft', 'data-post-call-draft-card': draft.draft_id },
+      '\n    ', cardHead(identity, status),
+      '\n    ', element('h5', {}, reportText(draft.subject || 'Deal update')), paragraph(reportText(draft.body || ''), { class: 'draft-body' }),
+      '\n    ', checksNote(draft),
+      '\n    ', busyError ? paragraph(`${busyError} Check the report before retrying.`, { class: 'post-call-inline-error', role: 'alert' }) : '',
+      '\n    ', cardActions(create, ...skip),
+      '\n    ', element('small', { class: 'human-gate' }, 'Creates a draft only. Joe or Dell reviews and sends it in Outlook.'),
+      '\n  ');
   }
 
   function reportSection(title, items, renderItem, empty) {
-    return `<section class="post-call-group"><h4>${esc(title)}</h4>${items.length ? `<div class="post-call-cards">${items.map(renderItem).join('')}</div>` : `<p class="post-call-empty">${esc(empty)}</p>`}</section>`;
+    return element('section', { class: 'post-call-group' }, element('h4', {}, title),
+      items.length ? element('div', { class: 'post-call-cards' }, ...items.map(renderItem)) : paragraph(empty, { class: 'post-call-empty' }));
   }
 
   let outcomes = null;
@@ -491,7 +540,7 @@ export function createCallMode(deps) {
     engineReviewScope = undefined;
     engineReportVisible = false;
     const node = $('#postCallOutcomes');
-    if (node) { node.innerHTML = ''; node.hidden = true; }
+    if (node) { node.replaceChildren(); node.hidden = true; }
   }
   function reportCandidateIds(report = state.postCall.report || {}) {
     return ['deal_updates', 'joe_tasks', 'dell_tasks', 'draft_proposals', 'drafts'].flatMap(field =>
@@ -593,8 +642,8 @@ export function createCallMode(deps) {
       $('#postCallStatus').textContent = post.error || (summary ? '' : finished
         ? 'No call summary is available.' : 'Preparing the call summary…');
       const drafts = nativeDrafts();
-      $('#postCallReport').innerHTML = `${summary ? `<p class="post-call-summary">${esc(reportText(summary))}</p>` : ''}
-        ${drafts.length ? reportSection('Outlook drafts', drafts, item => draftCard(item, true), '') : ''}`;
+      paint($('#postCallReport'), summary ? paragraph(reportText(summary), { class: 'post-call-summary' }) : '',
+        '\n        ', drafts.length ? reportSection('Outlook drafts', drafts, item => draftCard(item, true), '') : '');
       return;
     }
     const labels = {
@@ -607,7 +656,10 @@ export function createCallMode(deps) {
       filed: 'Post-call report filed. Outlook drafts still require a person to send them.',
       failed: 'The post-call report needs attention.',
     };
-    $('#postCallStatus').innerHTML = `<span class="post-call-spinner" aria-hidden="true"></span><b>${esc(labels[post.status] || 'Post-call workflow ready.')}</b>${post.error ? `<small role="alert">${esc(post.error)}</small>${post.errorAction === 'report' ? '<button type="button" class="secondary" data-refresh-post-call>Retry report</button>' : '<button type="button" class="secondary" data-retry-call-context>Retry deal context</button>'}` : ''}`;
+    const retry = post.errorAction === 'report' ? ['Retry report', 'data-refresh-post-call'] : ['Retry deal context', 'data-retry-call-context'];
+    paint($('#postCallStatus'), element('span', { class: 'post-call-spinner', 'aria-hidden': 'true' }),
+      element('b', {}, labels[post.status] || 'Post-call workflow ready.'),
+      ...(post.error ? [element('small', { role: 'alert' }, post.error), button(retry[0], 'secondary', { [retry[1]]: '' })] : []));
     $('#postCallStatus').classList.toggle('failed', Boolean(post.error) || post.status === 'failed');
     const envelope = post.report || {};
     const core = envelope.report || {};
@@ -623,12 +675,14 @@ export function createCallMode(deps) {
     const active = root.activeElement;
     const focusedId = active?.dataset?.questionResolution;
     const selection = focusedId ? [active.selectionStart, active.selectionEnd, active.selectionDirection] : null;
-    $('#postCallReport').innerHTML = hasReport ? `${core.summary ? `<p class="post-call-summary">${esc(reportText(core.summary))}</p>` : ''}
-    ${reportSection('Deal by deal', updates, dealUpdateCard, 'No deal updates were identified.')}
-    ${reportSection('Joe this week', joe, (item) => taskCard(item, 'Joe'), 'No Joe tasks were identified.')}
-    ${reportSection('Dell this week', dell, (item) => taskCard(item, 'Dell'), 'No Dell tasks were identified.')}
-    ${reportSection('Questions to resolve', questions, questionCard, 'No unresolved questions.')}
-    ${reportSection('What clients and vendors need to know · email drafts', drafts, draftCard, 'No client or vendor emails are needed from this call.')}` : '';
+    paint($('#postCallReport'), ...(hasReport ? [
+      core.summary ? paragraph(reportText(core.summary), { class: 'post-call-summary' }) : '',
+      '\n    ', reportSection('Deal by deal', updates, dealUpdateCard, 'No deal updates were identified.'),
+      '\n    ', reportSection('Joe this week', joe, item => taskCard(item, 'Joe'), 'No Joe tasks were identified.'),
+      '\n    ', reportSection('Dell this week', dell, item => taskCard(item, 'Dell'), 'No Dell tasks were identified.'),
+      '\n    ', reportSection('Questions to resolve', questions, questionCard, 'No unresolved questions.'),
+      '\n    ', reportSection('What clients and vendors need to know · email drafts', drafts, draftCard, 'No client or vendor emails are needed from this call.'),
+    ] : []));
     if (focusedId) {
       const field = [...$('#postCallReport').querySelectorAll('[data-question-resolution]')].find(node => node.dataset.questionResolution === focusedId);
       if (field && !field.disabled) { field.focus(); field.setSelectionRange(...selection); }
@@ -938,8 +992,8 @@ export function createCallMode(deps) {
         stopPolling();
         state.postCall = idlePostCall();
         retireOutcomes();
-        $('#postCallReport').innerHTML = '';
-        $('#postCallStatus').innerHTML = '';
+        $('#postCallReport').replaceChildren();
+        $('#postCallStatus').replaceChildren();
         renderPostCall();
         close();
       }, { once: true });

@@ -323,6 +323,50 @@ for (const [theme, assist] of [
   ["dark", "on"],
   ["light", "on"],
 ] as const)
+  test(`B4 chat rail keeps keyboard focus inside rows in ${theme} with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await browser.setViewport({ width: 1024, height: 768 });
+    await stubChats(app, browser);
+    await openFull(app, browser);
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    await settled(browser);
+    for (const selector of ["#docChats > ul > li > a[aria-current]", "#docChats > ul > li > a:not([aria-current])"]) {
+      const focus = await focusRings(browser, [selector]);
+      expect(focus.failed).toEqual([]);
+      expect(focus.measured).toEqual([selector]);
+      const ring = await browser.evaluate(() => {
+        const node = document.activeElement;
+        if (!node) return null;
+        const style = getComputedStyle(node);
+        return {
+          width: Number.parseFloat(style.outlineWidth),
+          offset: Number.parseFloat(style.outlineOffset),
+          marker: style.boxShadow,
+        };
+      });
+      expect(ring?.width).toBeGreaterThan(0);
+      expect((ring?.offset ?? 0) + (ring?.width ?? 0)).toBeLessThanOrEqual(0);
+      if (selector.includes("[aria-current]") && !selector.includes(":not")) expect(ring?.marker).toContain("inset");
+    }
+  });
+
+for (const [theme, assist] of [
+  ["dark", "off"],
+  ["light", "off"],
+  ["dark", "on"],
+  ["light", "on"],
+] as const)
   test(`B4 Ask Doc holds WCAG AA contrast in ${theme} with Color Assist ${assist}`, {
     tags: ["regression", "spatial"],
     requires: ["browser"],
@@ -463,7 +507,7 @@ async function focusRings(browser: Browser, selectors: string[]) {
       };
       const [high, low] = [
         luminance(channels(getComputedStyle(outlined).outlineColor)),
-        luminance(backdrop(outlined.parentElement)),
+        luminance(backdrop(outlined.matches("#docChats > ul > li > a") ? outlined : outlined.parentElement)),
       ].sort((a, b) => b - a);
       return { painted: true, value: ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05) };
     }, selector);

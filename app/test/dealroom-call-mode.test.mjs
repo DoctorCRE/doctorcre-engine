@@ -88,6 +88,8 @@ class StubElement {
 class StubDocument extends EventTarget {
   constructor(nodes) { super(); this.nodes = nodes; this.visibilityState = "visible"; this.defaultView = new EventTarget(); }
   querySelector(selector) { return this.nodes.find((node) => node.matches(selector)) || null; }
+  createElement(tag) { return guideDom.window.document.createElement(tag); }
+  createDocumentFragment() { return guideDom.window.document.createDocumentFragment(); }
   getElementById(id) { return this.querySelector(`#${id}`); }
 }
 
@@ -97,7 +99,7 @@ function callModeDocument() {
     "callModeDetail", "callModeSpeakers", "callModeConsentRow", "callModeConsent", "callModeStarts", "callModeStop",
     "callModePermission", "postCallPanel", "postCallRefresh", "postCallStatus", "postCallOutcomes", "postCallReport"];
   const nodes = ids.map((id) => {
-    if (id !== 'postCallOutcomes') return new StubElement(id === "callModeConsent" ? "input" : "div", { id });
+    if (!['callModeButton', 'postCallStatus', 'postCallReport', 'postCallOutcomes'].includes(id)) return new StubElement(id === "callModeConsent" ? "input" : "div", { id });
     const node = guideDom.window.document.createElement('section'); node.id = id;
     return node;
   });
@@ -116,7 +118,7 @@ function drawnButton(html, attribute, value) {
   assert.ok(tag, `no drawn button with ${attribute}="${value}"`);
   const attributes = Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)].map((m) => [m[1], m[2]]));
   const button = new StubElement("button", attributes);
-  button.disabled = /\sdisabled(\s|>)/.test(tag);
+  button.disabled = Object.hasOwn(attributes, "disabled");
   return button;
 }
 
@@ -433,8 +435,8 @@ for (const state of ['recording', 'ready_to_extract']) {
   });
 }
 
-async function reviewReady() {
-  const h = harness({ statuses: [REPORT] });
+async function reviewReady(status = REPORT) {
+  const h = harness({ statuses: [status] });
   h.controller.startPolling("2026.09.23-1500", { weekly: true });
   await new Promise((resolve) => setImmediate(resolve));
   return { ...h, html: h.doc.getElementById("postCallReport").innerHTML };
@@ -664,6 +666,22 @@ test("an Outlook draft is created only from its own approve button, and never se
 });
 
 // --------------------------------------------- 3b. Jev checks (008d682a)
+
+test("companion summaries and draft bodies render markup as text", async t => {
+  const markup = '<script data-fixture>synthetic</script><b>example</b>';
+  const status = structuredClone(REPORT);
+  status.report.report.summary = markup;
+  status.report.draft_proposals[0].body = markup;
+  const h = await reviewReady(status);
+  t.after(() => h.controller.dispose());
+  const report = h.doc.getElementById("postCallReport");
+  for (const selector of ['.post-call-summary', '.draft-body']) {
+    const text = report.querySelector(selector);
+    assert.equal(text.textContent, markup);
+    assert.equal(text.childElementCount, 0);
+  }
+  assert.equal(report.querySelector('script[data-fixture]'), null);
+});
 
 test("an item Jev flagged shows the flag and its plain-English reasons, without hiding the item", async () => {
   const flaggedReport = {

@@ -147,6 +147,7 @@ async function assertTargets(page: Page, label: string) {
   assert.deepEqual(observed.violations, [], `${label}: no accessibility violations`);
 }
 
+const candidateName = "Example <b data-fixture>Smile Studio</b><script>synthetic</script>";
 const themes: ("light" | "dark")[] = ["light", "dark"];
 for (const theme of themes)
   test(`New client offers a likely duplicate, then saves a separate record at 390 px in ${theme}`, async (t) => {
@@ -159,7 +160,7 @@ for (const theme of themes)
             status: 409,
             json: {
               error: "party_exists",
-              candidates: [{ id: other, name: "Example Smile Studio", city: "Demo City" }],
+              candidates: [{ id: other, name: candidateName, city: "Demo City" }],
             },
           };
         if (path === "/api/engine/parties")
@@ -181,8 +182,9 @@ for (const theme of themes)
     const radio = await dialog.getByLabel("Company").boundingBox();
     assert.ok(radio && radio.width <= 24 && radio.height <= 24, `the radio box is small, not ${radio?.width}`);
     await dialog.getByRole("button", { name: "Save client" }).click();
-    const use = dialog.getByRole("button", { name: "Use Example Smile Studio · Demo City" });
+    const use = dialog.getByRole("button", { name: `Use ${candidateName} · Demo City`, exact: true });
     await use.waitFor();
+    assert.equal(await use.evaluate((node) => node.childElementCount), 0);
     assert.equal(
       await use.evaluate(
         (choice) => choice === document.activeElement && choice.getBoundingClientRect().bottom <= innerHeight,
@@ -823,6 +825,34 @@ test("Typing a new search takes back the pick, so Save never links the old match
   await dialog.getByLabel("Blake Example · Demo City").waitFor();
   assert.deepEqual(posts(sent), []);
   await page.close();
+});
+
+test("A link search aborts when the editor closes", async (t) => {
+  const { page, dialog } = await openLink(t, { status: 201, json: {} });
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (!String(input).startsWith("/api/engine/parties/search?")) return fetch(input, init);
+      document.documentElement.dataset.linkSearch = "pending";
+      return new Promise((_, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener(
+          "abort",
+          () => {
+            document.documentElement.dataset.linkSearch = "aborted";
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
+    };
+  });
+  const input = dialog.getByLabel("Find a person or company");
+  await input.fill("Example");
+  await page.locator("html[data-link-search=pending]").waitFor();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator("html[data-link-search=aborted]").waitFor();
 });
 
 test("Link to a record that is gone says to search again", async (t) => {

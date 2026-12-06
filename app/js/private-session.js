@@ -67,13 +67,13 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
     if (startedEpoch !== epoch()) revoke('session-changed');
     if (revoked || ticket !== generation) throw failure();
   }
-  async function verify({ fresh = false, waitForBudget = false } = {}) {
+  async function verify({ fresh = false, waitForBudget = false, signal } = {}) {
     if (revoked) throw failure();
     if (!fresh && trusted && now() - trusted.at < SESSION_TRUST_MS) return trusted;
     if (!fresh && checking) return checking;
     const ticket = generation, startedEpoch = epoch(), startedAt = now();
     const pending = (async () => {
-      const response = await fetchImpl('/auth/session', { credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { accept: 'application/json' }, signal: AbortSignal.timeout(10_000) }, { waitForBudget });
+      const response = await fetchImpl('/auth/session', { credentials: 'same-origin', cache: 'no-store', redirect: 'error', headers: { accept: 'application/json' }, signal: signal ?? AbortSignal.timeout(10_000) }, { waitForBudget });
       const signIn = response.headers.get(PARTNER_SIGN_IN_HEADER);
       engineSessionSeen ||= signIn === 'engine';
       if ([401,403].includes(response.status)) { if (!(anonymousDiagnostics && !binding)) revoke(); throw failure(); }
@@ -100,7 +100,7 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
     async fetch(path, init = {}, { boundRead = false, waitForBudget = false, recheckForbidden = false } = {}) {
       // Writes read the session to scope themselves; that read is a fresh, bound check.
       if (path === '/auth/session') {
-        const { session, signIn } = await verify({ fresh: true, waitForBudget });
+        const { session, signIn } = await verify({ fresh: true, waitForBudget, signal: init.signal ?? undefined });
         return Response.json(session, signIn ? { headers: { [PARTNER_SIGN_IN_HEADER]: signIn } } : undefined);
       }
       // Bound reads are for URLs whose records belong to the already verified partner.
@@ -110,9 +110,10 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
       const { session } = boundRead ? trusted : await verify({ waitForBudget });
       current(ticket, startedEpoch);
       const controller = new AbortController(); active.add(controller);
-      const cancel = () => controller.abort();
-      init.signal?.addEventListener('abort', cancel, { once: true });
-      if (init.signal?.aborted) cancel();
+      const signal = init.signal ?? AbortSignal.timeout(30_000);
+      const cancel = () => controller.abort(signal.reason);
+      signal.addEventListener('abort', cancel, { once: true });
+      if (signal.aborted) cancel();
       try {
         const headers = new Headers(init.headers);
         if (!['GET','HEAD'].includes((init.method || 'GET').toUpperCase())) {
@@ -144,7 +145,7 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
         if (refused) { revoke(); throw failure(); }
         current(ticket, startedEpoch);
         return new Response([204,205,304].includes(response.status) ? null : bytes, {status:response.status,statusText:response.statusText,headers:response.headers});
-      } finally { active.delete(controller); init.signal?.removeEventListener('abort', cancel); }
+      } finally { active.delete(controller); signal.removeEventListener('abort', cancel); }
     },
   };
 }
@@ -165,11 +166,12 @@ function showBudgetPause(document, notice) {
 }
 
 function browserFetch(path, init, budgetOptions) {
-  if (typeof window === 'undefined' || globalThis !== window || resolveDealroomBoot(window.location).mode !== 'live') return globalThis.fetch(path, init);
+  const signal = init?.signal ?? AbortSignal.timeout(30_000);
+  if (typeof window === 'undefined' || globalThis !== window || resolveDealroomBoot(window.location).mode !== 'live') return globalThis.fetch(path, { ...init, signal });
   return (browserRequests ??= createRequestBudget({
-    fetchImpl: (...args) => window.fetch(...args),
+    fetchImpl: (url, options) => window.fetch(url, { ...options, signal: options.signal }),
     onPauseChange: notice => showBudgetPause(window.document, notice),
-  })).fetch(path, init, budgetOptions);
+  })).fetch(path, { ...init, signal }, budgetOptions);
 }
 export function privateSession() {
   if (browserBoundary) return browserBoundary;

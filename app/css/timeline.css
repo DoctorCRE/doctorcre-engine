@@ -139,6 +139,7 @@
 
 #boardTimeline:not([hidden]) { height: max(380px, calc(100dvh - 112px)); min-width: 0; }
 @media (width < 1024px) {
+  :root:has(#workspace-plan:not([hidden])) { --deal-header-clearance: 0px; }
   #recordPanel:has(#workspace-plan:not([hidden])) > .workspace-header { position: static; }
 }
 @media (width >= 1024px) {
@@ -365,7 +366,7 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
 /* A name beside a short bar stops at a readable length; the item's pane and the hover note give it whole. */
 #workspace-plan .timeline-bar[data-label-pos="beside"] .timeline-bar-name { max-inline-size: 22rem; overflow: hidden; text-overflow: ellipsis; }
 /* A hairline fold marks rows below the chart's frame; the date header separates once rows pass under it. */
-#workspace-plan .timeline-scroll { container-type: scroll-state; }
+#workspace-plan .timeline-scroll { container-type: scroll-state; scroll-padding-block-start: var(--head); }
 #workspace-plan .timeline-scroll::after {
   content: "";
   position: sticky;

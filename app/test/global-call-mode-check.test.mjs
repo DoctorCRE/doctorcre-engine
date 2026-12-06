@@ -10,8 +10,10 @@ test('the save switch hides the weekly call and keeps the standalone start', asy
   const dom = new JSDOM('<html data-deals-saves-from-engine><button id="callModeButton"></button><span id="callModeAvailability"></span><button id="callModeRetry"></button>');
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false; };
-  t.mock.method(globalThis, 'fetch', async url =>
-    Response.json(String(url).includes('/api/state') ? { state: 'idle' } : { deals: [], threads: {} }));
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (String(url).startsWith('http://127.0.0.1:4682/')) assert.ok(init?.signal instanceof AbortSignal);
+    return Response.json(String(url).includes('/api/state') ? { state: 'idle' } : { deals: [], threads: {} });
+  });
   const call = await mountGlobalCallMode(dom.window.document);
   t.after(() => { call.dispose(); dom.window.close(); });
   assert.equal(await call.open({ session: 'synthetic-review' }), true);

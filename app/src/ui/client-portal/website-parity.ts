@@ -1,5 +1,6 @@
 import { z } from "zod/mini";
 import type { ClientPortalView } from "../deal-client-portal.ts";
+import { portalElement as el } from "./requests.ts";
 import { defineSection, esc, fields, portalRequest } from "./sharing.ts";
 
 const draftSchema = z.object({
@@ -25,9 +26,11 @@ const draftSchema = z.object({
   ),
 });
 
-function reviewHtml(draft: z.infer<typeof draftSchema>, path: string) {
-  const properties = draft.properties
-    .map((property) => {
+function reviewProperty(draft: z.infer<typeof draftSchema>, path: string) {
+  return el(
+    "ol",
+    {},
+    ...draft.properties.map((property) => {
       const title = property.name ?? property.address;
       const photo = `${path}/photos/${property.property_id}`;
       const details = [
@@ -37,20 +40,23 @@ function reviewHtml(draft: z.infer<typeof draftSchema>, path: string) {
       ].filter(Boolean);
       const reactions = draft.reactions
         .filter(({ property_id }) => property_id === property.property_id)
-        .map(
-          ({ author, reaction, note, tags }) =>
-            `<li>${[author, reaction, note, ...tags].filter(Boolean).map(esc).join(" · ")}</li>`,
-        )
-        .join("");
-      return `<li><h4>${esc(title)}</h4>
-      ${property.photo_href === photo ? `<img src="${esc(photo)}" alt="${esc(title)}" loading="lazy">` : ""}
-      ${details.length ? `<p>${details.map(esc).join(" · ")}</p>` : ""}
-      ${reactions ? `<ul>${reactions}</ul>` : ""}
-    </li>`;
-    })
-    .join("");
-  return `<ol>${properties}</ol>
-    <button class="btn btn-primary" type="button" data-website-matches>Matches</button>`;
+        .map(({ author, reaction, note, tags }) =>
+          el("li", {}, [author, reaction, note, ...tags].filter(Boolean).join(" · ")),
+        );
+      return el(
+        "li",
+        {},
+        el("h4", {}, title),
+        "\n      ",
+        property.photo_href === photo ? el("img", { src: photo, alt: title, loading: "lazy" }) : "",
+        "\n      ",
+        details.length ? el("p", {}, details.join(" · ")) : "",
+        "\n      ",
+        reactions.length ? el("ul", {}, ...reactions) : "",
+        "\n    ",
+      );
+    }),
+  );
 }
 
 async function mountWebsiteParity(host: HTMLElement, deal: string) {
@@ -60,15 +66,29 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
     if (typeof revision !== "number" || !Number.isInteger(revision) || revision < 1) return;
     const endpoint = `websites/${revision}`;
     const draft = draftSchema.parse(await portalRequest(deal, endpoint));
-    host.innerHTML = `<section class="deal-client-portal" aria-labelledby="website-parity-heading">
-      <h3 id="website-parity-heading">Review imported website</h3>
-      <p>Compare this revision with the legacy website above. Choose Matches to publish it in the client portal.</p>
-      ${reviewHtml(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`)}
-      <p role="status"></p>
-    </section>`;
-    const button = host.querySelector<HTMLButtonElement>("[data-website-matches]");
-    const status = host.querySelector<HTMLElement>('[role="status"]');
-    if (!button || !status) return;
+    const button = el("button", { class: "btn btn-primary", type: "button", "data-website-matches": "" }, "Matches");
+    const status = el("p", { role: "status" });
+    const section = el(
+      "section",
+      { class: "deal-client-portal", "aria-labelledby": "website-parity-heading" },
+      "\n      ",
+      el("h3", { id: "website-parity-heading" }, "Review imported website"),
+      "\n      ",
+      el(
+        "p",
+        {},
+        "Compare this revision with the legacy website above. Choose Matches to publish it in the client portal.",
+      ),
+      "\n      ",
+      reviewProperty(draft, `/api/engine/deals/${encodeURIComponent(deal)}/client-portal/${endpoint}`),
+      "\n    ",
+      button,
+      "\n      ",
+      status,
+      "\n    ",
+    );
+    section.normalize();
+    host.replaceChildren(section);
     button.addEventListener("click", async () => {
       button.disabled = true;
       try {
@@ -81,7 +101,7 @@ async function mountWebsiteParity(host: HTMLElement, deal: string) {
       }
     });
   } catch {
-    host.innerHTML = '<p role="status">Couldn’t load the website review.</p>';
+    host.replaceChildren(el("p", { role: "status" }, "Couldn’t load the website review."));
   }
 }
 

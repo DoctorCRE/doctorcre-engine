@@ -35,6 +35,7 @@ type PortalOptions = {
 
 const originalCopy = "Review <space needs>\n  Space per operatory: 100–120 sq ft per operatory\n";
 const updatedCopy = "Review <space needs>\n  Space per operatory: 110–130 sq ft per operatory\n";
+const portalLabel = "<script data-fixture>synthetic</script><b>Example item</b>";
 const staleMeasure = "Asking rent: 22 USD per sq ft per year";
 
 async function openPortal(
@@ -169,9 +170,37 @@ async function openPortal(
         if (path === `${portalPath}/requests/list`)
           return Response.json({
             contacts: [{ party_id: contactId, name: "Example Contact" }],
-            requests: [],
+            requests: websiteParity
+              ? [
+                  {
+                    id: contactId,
+                    label: portalLabel,
+                    contact: "Example Contact",
+                    due_on: null,
+                    state: "requested",
+                    review_note: null,
+                    uploads: [],
+                  },
+                ]
+              : [],
           });
-        if (path === `${portalPath}/tours/list`) return Response.json({ contacts: [], tours: [], reactions: [] });
+        if (path === `${portalPath}/tours/list`)
+          return Response.json({
+            contacts: [],
+            tours: [],
+            reactions: websiteParity
+              ? [
+                  {
+                    address: "1 Example Avenue",
+                    property: portalLabel,
+                    contact: null,
+                    reaction: "love",
+                    note: null,
+                    tags: [],
+                  },
+                ]
+              : [],
+          });
         if (websiteParity && path === `${portalPath}/websites/2`) {
           if (request.method === "POST") {
             assert.equal(request.headers.get("x-carr-csrf"), session.csrf_token);
@@ -183,7 +212,7 @@ async function openPortal(
             properties: [
               {
                 property_id: contactId,
-                name: "Example Clinic",
+                name: portalLabel,
                 address: "1 Example Avenue",
                 size_sf: 1200,
                 rate: null,
@@ -571,7 +600,17 @@ test("the Client portal tab mounts every section and publishes the exact reviewe
   await page.getByText("No planned tours.", { exact: true }).waitFor();
   await page.getByLabel("Send client message").waitFor();
   const review = page.getByRole("region", { name: "Review imported website" });
-  await review.getByText("Example Clinic", { exact: true }).waitFor();
+  const requestLabel = page.locator("partner-portal-requests article h3");
+  await requestLabel.waitFor();
+  assert.equal(await requestLabel.textContent(), portalLabel);
+  assert.equal(await requestLabel.evaluate((node) => node.childElementCount), 0);
+  const reaction = page.locator("partner-portal-tours ul li");
+  await reaction.waitFor();
+  assert.equal((await reaction.textContent())?.trim(), `${portalLabel} · Earlier website response · Love`);
+  assert.equal(await reaction.evaluate((node) => node.childElementCount), 0);
+  const property = review.getByRole("heading", { name: portalLabel, exact: true });
+  await property.waitFor();
+  assert.equal(await property.evaluate((node) => node.childElementCount), 0);
   await review.getByText("love · Example saved note", { exact: true }).waitFor();
   await review.getByRole("button", { name: "Matches", exact: true }).click();
   await review.getByRole("status").getByText("Website published in the client portal.").waitFor();

@@ -22,20 +22,24 @@ function portalDom(t: TestContext, content: string, url: string) {
   return window;
 }
 
-test("MS-2 announces a failed send and its successful retry with one idempotency key", async (t) => {
+test("MS-2 announces a timed-out send and its successful retry with one idempotency key", async (t) => {
   const url = `${base}/messages`;
   const thread = { deal: { id: deal, name: "Example Deal" }, composer: { csrf, idempotency_key: key } };
   const window = portalDom(t, messagesSection(thread), url);
   const requests: URLSearchParams[] = [];
-  const first = Promise.withResolvers<Response>();
   const retry = Promise.withResolvers<Response>();
-  const responses = [first, retry];
+  const deadline = new window.AbortController();
+  const retryDeadline = new window.AbortController();
+  t.mock.method(window.AbortSignal, "timeout", () => (requests.length ? retryDeadline.signal : deadline.signal));
   const draft = "Example question\nSecond line";
   window.fetch = async (_input, init) => {
-    const response = responses[requests.length];
-    assert.ok(response);
+    const first = requests.length === 0;
     requests.push(new URLSearchParams(String(init?.body)));
-    return response.promise;
+    assert.equal(init?.signal, first ? deadline.signal : retryDeadline.signal);
+    if (!first) return retry.promise;
+    return new Promise<Response>((_, reject) => {
+      deadline.signal.addEventListener("abort", () => reject(deadline.signal.reason), { once: true });
+    });
   };
   window.eval(script);
   const { document } = window;
@@ -47,7 +51,7 @@ test("MS-2 announces a failed send and its successful retry with one idempotency
   textarea.value = draft;
   send.click();
   assert.equal(status.textContent, "Sending…");
-  first.resolve(Response.json({ error: "portal_unavailable" }, { status: 503 }));
+  deadline.abort(new window.DOMException("Timed out", "TimeoutError"));
   await setImmediate();
   assert.equal(status.textContent, "Couldn't send. Your message is still here. Try again.");
   assert.equal(textarea.value, draft);
@@ -72,6 +76,52 @@ test("MS-2 announces a failed send and its successful retry with one idempotency
       [key, draft],
     ],
   );
+});
+
+test("partner portal requests and tours recover when a network deadline expires", async (t) => {
+  const window = portalDom(t, "", base);
+  for (const [key, value] of Object.entries({
+    customElements: window.customElements,
+    HTMLElement: window.HTMLElement,
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, { value, configurable: true });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  }
+  const timeout = new DOMException("Timed out", "TimeoutError");
+  const deadlines = new Map<AbortSignal, AbortController>();
+  const calls: string[] = [];
+  t.mock.method(AbortSignal, "timeout", () => {
+    const controller = new AbortController();
+    deadlines.set(controller.signal, controller);
+    return controller.signal;
+  });
+  t.mock.method(globalThis, "fetch", async (path: string, init: RequestInit) => {
+    const deadline = init.signal && deadlines.get(init.signal);
+    assert.ok(deadline);
+    calls.push(path);
+    if (path === "/auth/session") return Response.json({ csrf_token: csrf });
+    deadline.abort(timeout);
+    deadline.signal.throwIfAborted();
+    assert.fail("Expected the deadline to abort the request");
+  });
+
+  const { savePortalPartner } = await import("../src/ui/client-portal/requests.ts");
+  await import("../src/ui/client-portal/tours.ts");
+  const requests = window.document.createElement("partner-portal-requests");
+  const tours = window.document.createElement("partner-portal-tours");
+  requests.dataset.deal = tours.dataset.deal = deal;
+  window.document.body.append(requests, tours);
+  await setImmediate();
+  assert.equal(requests.textContent, "Document requests unavailable.");
+  assert.equal(tours.textContent, "Client tours unavailable.");
+
+  const path = `/api/engine/deals/${deal}/client-portal`;
+  await assert.rejects(savePortalPartner(`${path}/requests/create`, {}), (error) => error === timeout);
+  assert.deepEqual(calls, [`${path}/requests/list`, `${path}/tours/list`, "/auth/session", `${path}/requests/create`]);
 });
 
 test("DC-4 announces transmitted bytes and review and checks a staged upload without resending it", (t) => {

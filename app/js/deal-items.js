@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { workCard } from './work-card.js';
 import { attentionReason, overdueLabel } from './deal-review-model.js';
 import { dealName, noteText } from './pipeline-model.js';
@@ -5,7 +6,6 @@ import { calendarDay } from './deal-timeline.js';
 import { daysBetween } from './calendar-model.js';
 import { fieldLabel } from './change-receipts.mjs';
 import { ACTOR_LABEL } from './client.js';
-import { renderDealVendors } from './deal-vendors.js';
 import { automaticMove, invoiceClose, isPhaseMoveReceipt } from './local-deals-model.js';
 import { sourceTime } from './email-source-line.js';
 import { formatCalendarDate } from './visual-system.js';
@@ -21,8 +21,6 @@ const monthDay = value => {
   const day = String(value || '').slice(0, 10), date = new Date(`${day}T12:00:00Z`);
   return /^\d{4}-\d{2}-\d{2}$/.test(day) && !Number.isNaN(date.getTime()) ? date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' }) : '';
 };
-export const renderOverdueFlag = (id, name, overdue) =>
-  `<button type="button" class="attention-flag" data-open="${esc(id)}" aria-label="${esc(`${overdue}, open ${name}`)}">${esc(overdue)}</button>`;
 export function renderDealAlert(deal, { today = '' } = {}) {
   return workCard({ className: 'home-flag deal-alert',
     title: `<a data-home-key="deal:${esc(deal.id)}" href="/deals?deal=${encodeURIComponent(deal.id)}">${esc(shortDealName(deal))}</a>`,
@@ -71,12 +69,6 @@ export function dealDueDate(value, today) {
   return { day, date: formatCalendarDate(day), late: daysLate ? `${daysLate} day${daysLate === 1 ? '' : 's'} late` : '' };
 }
 
-/** The deal page's one amber Needs attention line, drawn only when the engine gives a reason. */
-export function attentionLineHtml(deal) {
-  const reason = attentionReason(deal);
-  return reason ? `<p class="deal-attention-line"><span class="deal-attention-dot" aria-hidden="true"></span><span><strong>Needs attention.</strong> ${esc(reason)}</span></p>` : '';
-}
-
 /** The engine's own flag: the deal has no step, or its step has no date. */
 export const missingNextStep = deal => deal.next_step_required === true;
 
@@ -106,7 +98,7 @@ export function dealNextStep(deal, actions = deal.open_actions || [], items = de
   return { text: item?.title, dueOn: calendarDay(item?.due_on), action, item, otherActions };
 }
 
-export function renderDealItemButton(dealId, item, text = item.title, className = '') {
+function renderDealItemButton(dealId, item, text = item.title, className = '') {
   return `<button type="button"${className ? ` class="${className}"` : ''} data-deal-item="${esc(item.id)}" data-item-deal="${esc(dealId)}">${esc(text)}</button>`;
 }
 
@@ -143,13 +135,66 @@ function itemInstructionHtml(item) {
   return item.instruction ? `<p class="deal-item-instruction">${esc(item.instruction)}</p>` : '';
 }
 
-export function renderDealItemDetail(item, { today = '' } = {}) {
-  const overdue = item.status === 'open' && item.due_on && item.due_on < today;
-  const sections = [['promised', 'What was promised'], ['call', 'From the call'], ['suggestion', 'Suggested next steps'], ['status', 'Status']];
-  return `${itemInstructionHtml(item)}<div class="deal-item-date" data-overdue="${Boolean(overdue)}">${overdue ? 'Overdue' : 'Due'} ${item.due_on ? `<time class="deal-item-due" datetime="${esc(item.due_on)}">${esc(monthDay(item.due_on) || item.due_on)}</time>` : 'date not recorded'}</div>${sections.map(([kind, label]) => {
-    const bullets = (item.bullets || []).filter(bullet => bullet.kind === kind);
-    return bullets.length ? `<section><h3>${label}</h3><ul>${bullets.map(bullet => `<li>${bullet.date ? `<time datetime="${esc(bullet.date)}">${esc(bullet.date)}</time> · ` : ''}${esc(bullet.text)}</li>`).join('')}</ul></section>` : '';
-  }).join('')}<form data-item-instruction><label for="dealItemInstruction">Tell Dr. CRE</label><textarea id="dealItemInstruction" name="text" aria-label="Tell Dr. CRE" rows="3" maxlength="240" required></textarea><button type="submit" class="btn btn-primary" disabled>Save instruction</button><p>Not submitted. This control cannot send a request to Dr. CRE.</p></form><button type="button" class="btn" data-complete-item${item.status === 'done' ? ' disabled' : ''}>${item.status === 'done' ? 'Done' : 'Mark done'}</button><p role="status" data-item-status></p>`;
+function itemInstruction(el, item) {
+  return item.instruction ? el("p", { class: "deal-item-instruction" }, String(item.instruction ?? "")) : "";
+}
+
+export function renderDealItemDetail(document, item, { today = "" } = {}) {
+  const { el } = domElements(document);
+  const overdue = item.status === "open" && item.due_on && item.due_on < today;
+  const sections = [
+    ["promised", "What was promised"],
+    ["call", "From the call"],
+    ["suggestion", "Suggested next steps"],
+    ["status", "Status"],
+  ];
+  return childNodes(
+    itemInstruction(el, item),
+    el("div", { class: "deal-item-date", "data-overdue": Boolean(overdue) },
+      overdue ? "Overdue" : "Due",
+      " ",
+      item.due_on
+        ? el("time", { class: "deal-item-due", datetime: item.due_on ?? "" },
+            String((monthDay(item.due_on) || item.due_on) ?? ""),
+          )
+        : "date not recorded",
+    ),
+    sections.map(([kind, label]) => {
+      const bullets = (item.bullets || []).filter((bullet) => bullet.kind === kind);
+      return bullets.length
+        ? el("section", null,
+            el("h3", null, label),
+            el("ul", null,
+              bullets.map((bullet) =>
+                el("li", null,
+                  bullet.date
+                    ? [el("time", { datetime: bullet.date ?? "" }, String(bullet.date ?? "")), " · "]
+                    : "",
+                  String(bullet.text ?? ""),
+                ),
+              ),
+            ),
+          )
+        : "";
+    }),
+    el("form", { "data-item-instruction": "" },
+      el("label", { for: "dealItemInstruction" }, "Tell Dr. CRE"),
+      el("textarea", {
+        id: "dealItemInstruction",
+        name: "text",
+        "aria-label": "Tell Dr. CRE",
+        rows: "3",
+        maxlength: "240",
+        required: "",
+      }),
+      el("button", { type: "submit", class: "btn btn-primary", disabled: "" }, "Save instruction"),
+      el("p", null, "Not submitted. This control cannot send a request to Dr. CRE."),
+    ),
+    el("button", { type: "button", class: "btn", "data-complete-item": "", disabled: item.status === "done" ? "" : null },
+      item.status === "done" ? "Done" : "Mark done",
+    ),
+    el("p", { role: "status", "data-item-status": "" }),
+  );
 }
 
 export function autoHtml(deal) {
@@ -170,11 +215,6 @@ export function dealTypeFacts(deal, dealTypeLabel) {
       note: deal.renewal_lease_unrecorded ? 'Lease not recorded' : '' },
   ];
 }
-export function renderDealFacts(facts) {
-  return facts.map(({label, value, note}) => `<div><dt>${esc(label)}</dt><dd>${note
-    ? `<span>${esc(value)}</span><br><small>${esc(note)}</small>`
-    : esc(value)}</dd></div>`).join('');
-}
 export function renderInvoiceClose(deal, canUndo = false, feedback = null) {
   const day = calendarDay(invoiceClose(deal)?.evidence_date);
   if (!day) return '';
@@ -182,10 +222,192 @@ export function renderInvoiceClose(deal, canUndo = false, feedback = null) {
   return `<div class="auto-move"><span>Closed automatically: Invoice received</span> <time datetime="${day}">${formatCalendarDate(day)}</time>${canUndo && deal.phase_change?.undoable !== false ? ` <button class="btn" type="button" data-undo-invoice="${esc(deal.id)}" data-event-id="${esc(deal.phase_change.event_id)}" data-base-version="${deal.seen}">Undo invoice close</button>` : ''}</div>${message ? `<p class="auto-move">${esc(message)}</p>` : ''}`;
 }
 
+function automaticMark(el, deal) {
+  const move = automaticMove(deal);
+  if (!move) return "";
+  const day = calendarDay(move.day);
+  return day
+    ? el("div", { class: "auto-move" },
+        el("span", null, String(move.label ?? "")),
+        " ",
+        el("time", { datetime: day }, formatCalendarDate(day)),
+      )
+    : "";
+}
+function dealFacts(el, facts) {
+  return facts.map(({ label, value, note }) =>
+    el("div", null,
+      el("dt", null, String(label ?? "")),
+      el("dd", null,
+        note
+          ? [el("span", null, String(value ?? "")), el("br", null), el("small", null, String(note ?? ""))]
+          : String(value ?? ""),
+      ),
+    ),
+  );
+}
+function invoiceMark(el, deal, canUndo = false, feedback = null) {
+  const day = calendarDay(invoiceClose(deal)?.evidence_date);
+  if (!day) return "";
+  const message =
+    feedback && (!feedback.eventId || feedback.eventId === deal.phase_change.event_id) ? feedback.message : null;
+  return [
+    el("div", { class: "auto-move" },
+      el("span", null, "Closed automatically: Invoice received"),
+      " ",
+      el("time", { datetime: day }, formatCalendarDate(day)),
+      canUndo && deal.phase_change?.undoable !== false
+        ? [
+            " ",
+            el("button", {
+                class: "btn",
+                type: "button",
+                "data-undo-invoice": deal.id ?? "",
+                "data-event-id": deal.phase_change.event_id ?? "",
+                "data-base-version": deal.seen,
+              },
+              "Undo invoice close",
+            ),
+          ]
+        : "",
+    ),
+    message ? el("p", { class: "auto-move" }, String(message ?? "")) : "",
+  ];
+}
+
+function phoneParts(phone) {
+  const extension = phone.match(/(?:extension|ext\.?|x|#)\s*(\d+)\s*$/i);
+  const digits = (extension ? phone.slice(0, extension.index) : phone).replace(/\D/g, "");
+  return { digits, extension: extension?.[1] || "" };
+}
+
+function breakEmail(el, email) {
+  return email.split(/([@.])/).flatMap(part => part === "@" || part === "." ? [el("wbr", null), part] : [part]);
+}
+
+function sameVendorField(row, vendor, field) {
+  const left = row.contact?.[field]?.trim().toLowerCase();
+  const right = vendor.contact?.[field]?.trim().toLowerCase();
+  if (!left || !right) return true;
+  if (field === "email") return left === right;
+  const first = phoneParts(left);
+  const second = phoneParts(right);
+  return first.digits && second.digits
+    ? first.digits === second.digits && first.extension === second.extension
+    : left === right;
+}
+
+function mergeVendorContact(row, vendor, fields) {
+  for (const field of fields) {
+    if (row.contact?.[field]?.trim() || !vendor.contact?.[field]?.trim()) continue;
+    row.contact = { ...row.contact, [field]: vendor.contact[field] };
+  }
+}
+
+function vendorGroups(vendors) {
+  const roles = new Map();
+  const seen = new Map();
+  for (const vendor of vendors) {
+    const role = (vendor.role || "").trim();
+    const company = (vendor.company?.name || "").trim();
+    const contact = (vendor.contact?.name || "").trim();
+    const roleKey = role.toLowerCase();
+    const key = JSON.stringify([roleKey, company.toLowerCase(), contact.toLowerCase()]);
+    const matches = seen.get(key) || [];
+    const fields = ["email", "phone"];
+    const existing = matches.find((row) => fields.every((field) => sameVendorField(row, vendor, field)));
+    if (existing) {
+      mergeVendorContact(existing, vendor, fields);
+      continue;
+    }
+    const row = { ...vendor, contact: vendor.contact && { ...vendor.contact } };
+    matches.push(row);
+    seen.set(key, matches);
+    if (!roles.has(roleKey)) roles.set(roleKey, { role, rows: [] });
+    roles.get(roleKey).rows.push(row);
+  }
+  return [...roles.values()];
+}
+
+function vendorContact(el, { phone, email }) {
+  if (!phone && !email) return null;
+  const { digits, extension } = phoneParts(phone || "");
+  const number = digits && `${phone.startsWith("+") ? "+" : ""}${digits}${extension ? `;ext=${extension}` : ""}`;
+  return el("details", { class: "deal-vendor-details" },
+    el("summary", null, "Contact details"),
+    email
+      ? el("p", null,
+          "Email ",
+          el("a", { href: `mailto:${encodeURIComponent(email).replaceAll("%40", "@")}` }, breakEmail(el, email)),
+        )
+      : null,
+    phone ? el("p", null, "Phone ", number ? el("a", { href: `tel:${number}` }, phone) : phone) : null,
+  );
+}
+
+function closedDealVendor(el, vendor) {
+  const company = vendor.company?.name?.trim();
+  const contact = vendor.contact?.name?.trim();
+  return el("li", null,
+    company ? el("span", { class: "deal-vendor-company" }, company) : null,
+    contact ? el("span", { class: "deal-vendor-contact" }, contact) : null,
+    vendorContact(el, { phone: vendor.contact?.phone?.trim(), email: vendor.contact?.email?.trim() }),
+  );
+}
+
+function closedDealVendors(el, vendors = []) {
+  if (!vendors.length) return null;
+  return el("dl", { class: "deal-vendors", "aria-label": "Vendors" },
+    vendorGroups(vendors).map(({ role, rows }) => {
+      const label = role.replaceAll("_", " ");
+      return el("div", { class: "deal-vendor-group" },
+        el("dt", { class: "deal-vendor-role" }, label.charAt(0).toUpperCase() + label.slice(1)),
+        el("dd", null,
+          el("ul", null,
+            rows.map((vendor) => closedDealVendor(el, vendor)),
+          ),
+        ),
+      );
+    }),
+  );
+}
+
+function closedDealReceipt(el, deal, canUndo, feedback) {
+  const invoice = invoiceMark(el, deal, canUndo, feedback);
+  if (invoice) return invoice;
+  const { move, message } = automaticPhaseReceipt(deal, feedback, { showEngineMoves: true, canUndo });
+  const undo = move?.action;
+  return [
+    move
+      ? el("div", { class: "auto-move" },
+          el("span", null, move.label),
+          " ",
+          el("time", { datetime: move.day }, move.date),
+          move.callTime ? el("div", null, "Call on ", move.callTime) : null,
+          undo
+            ? el("button", {
+                  class: "btn btn-quiet",
+                  type: "button",
+                  "data-undo-phase": deal.id,
+                  "data-event-id": undo.eventId,
+                  "data-base-version": undo.version,
+                  "data-detail-focus": "phase-undo",
+                  "aria-disabled": undo.busy ? "true" : null,
+                },
+                "Undo",
+              )
+            : null,
+        )
+      : null,
+    message ? el("p", { class: "auto-move" }, message) : null,
+  ];
+}
+
 export function renderEndedDealList(view, {
   rows, dealTypeLabel, lost = false, fromEngine = true, unavailable = false,
   unavailableMessage = 'Closed history is unavailable. Refresh to try again.', canUndo = false, feedback = () => null,
 }) {
+  const { el } = domElements(view.ownerDocument ?? view);
   const search = view.querySelector('#closedSearch').value.trim().toLowerCase();
   const cards = rows.map(deal => {
     const formatted = formatCalendarDate(fromEngine ? calendarDay(deal.closed_on) || '' : deal.closed_on || '');
@@ -206,14 +428,32 @@ export function renderEndedDealList(view, {
   const label = lost ? 'lost' : 'closed';
   view.querySelector('#closedCount').textContent = unavailable ? unavailableMessage
     : `${cards.length} ${label} deal${cards.length === 1 ? '' : 's'}`;
-  const empty = unavailable ? '' : `<p>No ${label} deals${search || !fromEngine ? ' match this search' : ''}.</p>`;
-  view.querySelector('#closedDealsList').innerHTML = cards.map(({deal, title, facts}) => {
-    const receipt = !fromEngine ? autoHtml(deal) : lost ? '' : renderInvoiceClose(deal, canUndo, feedback(deal.id))
-      || renderPhaseReceipt(deal, automaticPhaseReceipt(deal, feedback(deal.id), { showEngineMoves: true, canUndo }), '');
-    return `<article class="closed-deal" data-id="${esc(deal.id)}">
-      <h3><button type="button" class="card-open" data-open-deal="${esc(deal.id)}">${esc(title)}</button></h3>
-      <dl>${renderDealFacts(facts)}</dl>${renderDealVendors(deal.vendors)}${receipt}</article>`;
-  }).join('') || empty;
+  const empty = unavailable
+    ? ""
+    : el("p", null, "No ", label, " deals", search || !fromEngine ? " match this search" : "", ".");
+  view.querySelector("#closedDealsList").replaceChildren(
+    ...childNodes(
+      cards.length
+        ? cards.map(({ deal, title, facts }) => {
+            const receipt = !fromEngine
+              ? automaticMark(el, deal)
+              : lost
+                ? null
+                : closedDealReceipt(el, deal, canUndo, feedback(deal.id));
+            return el("article", { class: "closed-deal", "data-id": deal.id ?? "" },
+              "\n      ", el("h3", null,
+                el("button", { type: "button", class: "card-open", "data-open-deal": deal.id ?? "" },
+                  String(title ?? ""),
+                ),
+              ),
+              "\n      ", el("dl", null, dealFacts(el, facts)),
+              closedDealVendors(el, deal.vendors),
+              receipt,
+            );
+          })
+        : empty,
+    ),
+  );
 }
 
 export function automaticPhaseReceipt(deal, entry, { showEngineMoves = false, canUndo = true } = {}) {
@@ -243,4 +483,69 @@ export function renderPhaseReceipt(deal, { move, message }, legacy, compact = fa
   }
   const mark = move ? `<div class="auto-move"><span>${move.label}</span> <time datetime="${move.day}">${esc(move.date)}</time>${move.callTime ? `<div>Call on ${esc(move.callTime)}</div>` : ''}${button}</div>` : legacy;
   return mark + (message ? `<p class="auto-move">${esc(message)}</p>` : '');
+}
+export const overdueFlagNode = (el, id, name, overdue) =>
+  el("button", { "type": "button", "class": "attention-flag", "data-open": id, "aria-label": `${overdue}, open ${name}` }, overdue);
+
+export function dealItemNodes(el, deal, { today = '', buttons = false, empty = true, board = false, itemOwners } = {}) {
+  const rows = dealItemRows(deal, { today, board });
+  if (!rows.length) return empty ? el("p", { "class": "deal-items-empty" }, "No action items recorded") : '';
+  return [el("p", { "class": "deal-items-label" }, "Still needed:"), el("ol", { "class": "deal-items" },
+    rows.map(({ item, href, date, overdue }) => {
+    const title = buttons ? dealItemButton(el, deal.id, item)
+      : el("a", { "data-home-key": `deal:${deal.id}:${item.id}`, "href": href }, item.title);
+    const time = (day, text) => el("time", { "class": "deal-item-due", "datetime": day }, text);
+    const owner = itemOwners?.get(item.id);
+    const due = itemOwners && dealDueDate(item.due_on);
+    const details = itemOwners
+      ? [" · ", ACTOR_LABEL[owner] || owner || 'Owner not recorded', " · ", due ? time(due.day, due.date) : 'No due date']
+      : date ? time(item.due_on, date) : '';
+    return el("li", { "data-overdue": overdue }, title, details, itemInstruction(el, item));
+  }),
+  )];
+}
+
+export function attentionLine(el, deal) {
+  const reason = attentionReason(deal);
+  return reason ? el("p", { "class": "deal-attention-line" },
+    el("span", { "class": "deal-attention-dot", "aria-hidden": "true" }),
+    el("span", null, el("strong", null, "Needs attention."), " ", reason),
+  ) : '';
+}
+
+export function dealItemButton(el, dealId, item, text = item.title, className = '') {
+  return el("button", { "type": "button", ...(className ? { "class": className } : null), "data-deal-item": item.id, "data-item-deal": dealId },
+    text,
+  );
+}
+
+export { automaticMark as automaticMoveNode, dealFacts as dealFactNodes, invoiceMark as invoiceCloseNodes };
+
+export function phaseReceiptNodes(el, deal, { move, message }, legacy, compact = false) {
+  const undo = move?.action;
+  const button = undo ? el("button", { "class": "btn btn-quiet", "type": "button", "data-undo-phase": deal.id, "data-event-id": undo.eventId, "data-base-version": undo.version, "data-detail-focus": "phase-undo", ...(undo.busy ? { "aria-disabled": "true" } : null) },
+    "Undo",
+  ) : '';
+  if (compact) {
+    const receipt = move ? el("details", null,
+      el("summary", null,
+        el("span", null, move.label),
+        el("span", { "class": "phase-move-evidence" },
+          " · ",
+          el("time", { "datetime": move.day }, move.date),
+          move.callTime ? ` · Call on ${move.callTime}` : '',
+        ),
+      ),
+    ) : '';
+    const notice = message ? el("p", { "class": "phase-move-notice", "role": "status" }, message) : '';
+    return receipt || notice ? el("div", { "class": "auto-move" }, receipt, button, notice) : '';
+  }
+  const mark = move ? el("div", { "class": "auto-move" },
+    el("span", null, move.label),
+    " ",
+    el("time", { "datetime": move.day }, move.date),
+    move.callTime ? el("div", null, "Call on ", move.callTime) : '',
+    button,
+  ) : legacy;
+  return [mark, message ? el("p", { "class": "auto-move" }, message) : ''];
 }

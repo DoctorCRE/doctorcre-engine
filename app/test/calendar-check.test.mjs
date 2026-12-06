@@ -347,11 +347,30 @@ test("a deal whose record cannot be read makes the page PARTIAL and names it; it
     details: { d1: { critical_dates: [{ id: "x", due_on: "2026-10-02", kind: "loi_expiry", status: "open" }] } },
     detailErrors: { d2: httpError(502) },
   });
-  const result = await readCalendar(client);
+  const pauses = [];
+  const result = await readCalendar(client, { random: () => 0.5, pause: async ms => pauses.push(ms) });
+  assert.deepEqual(pauses, [150, 300]);
+  assert.equal(client.calls.filter(([, id]) => id === "d2").length, 3);
   assert.equal(result.status, "ready");
   assert.deepEqual(result.failed, [{ deal_id: "d2", deal_name: "Demo Bayside Ortho" }]);
   assert.equal(result.entries.length, 1);
   assert.equal(calendarPhase(result), "partial");
+});
+
+test("a transient deal read recovers while a missing deal is read only once", async () => {
+  const attempts = [];
+  const result = await readCalendar({
+    getBoard: async () => ({ deals: [deal, { ...deal, id: "missing" }] }),
+    getDeal: async id => {
+      attempts.push(id);
+      if (id === "missing") throw httpError(404);
+      if (attempts.length === 1) throw httpError(503);
+      return { critical_dates: [] };
+    },
+  }, { concurrency: 1, random: () => 0, pause: async () => {} });
+  assert.deepEqual(attempts, [deal.id, deal.id, "missing"]);
+  assert.equal(result.readCount, 1);
+  assert.deepEqual(result.failed.map(row => row.deal_id), ["missing"]);
 });
 
 test("a malformed deal answer counts as unread, never as a deal with no dates", async () => {
@@ -541,12 +560,17 @@ test("reduced motion is honoured by the script too: no programmatic scroll anima
 
 test('Calendar bounds its batch read and reports the remaining deals as unread', async () => {
   let reads = 0;
+  let pauses = 0;
   const result = await readCalendar({
     getBoard: async () => ({ deals: Array.from({length: 120}, (_, i) => ({id: `demo-${i}`, name: `Demo ${i}`})) }),
-    getDeal: async () => { reads++; return { critical_dates: [] }; },
-  });
+    getDeal: async () => {
+      if (++reads === 1) throw httpError(503);
+      return { critical_dates: [] };
+    },
+  }, { concurrency: 1, random: () => 0, pause: async () => { pauses++; } });
   assert.equal(reads, 100);
-  assert.equal(result.failed.length, 20);
+  assert.equal(pauses, 1);
+  assert.equal(result.failed.length, 21);
   assert.equal(calendarPhase(result), 'partial');
 });
 

@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { mountMarketMap } from "./market-map-shell.js";
 import { BIVARIATE_GRID, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
 
@@ -23,6 +24,7 @@ export function marketFeatures(groups) {
       geometry: { type: "Point", coordinates: place.position } }))) };
 }
 export async function mountTerritoryMap(root, selectLead, { signal, markets = operatingTerritory, padding = 32, describeLead = id => id, loadMapLibre, fetchImpl = fetch } = {}) {
+  const { el } = domElements(root.ownerDocument);
   const [geometry, places] = await Promise.all([
     fetchImpl("/data/leads-territory.geojson", { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); }),
     fetchImpl("/data/leads-market-locations.json", { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); }),
@@ -279,9 +281,17 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
   legend.className = "territory-legend";
   legend.setAttribute("role", "img");
   legend.setAttribute("aria-label", "More leads from left to right. Higher share needing action from bottom to top.");
-  legend.innerHTML = `<span class="territory-legend-y">Need action</span>
-    <div class="territory-legend-grid">${BIVARIATE_GRID.map(code => `<span data-biv="${code}"><span class="territory-legend-code">${code.toUpperCase()}</span></span>`).join("")}</div>
-    <span class="territory-legend-x">More leads</span>`;
+  legend.replaceChildren(
+    ...childNodes([
+      el("span", { class: "territory-legend-y" }, "Need action"),
+      "\n    ", el("div", { class: "territory-legend-grid" },
+        BIVARIATE_GRID.map((code) =>
+          el("span", { "data-biv": code }, el("span", { class: "territory-legend-code" }, code.toUpperCase())),
+        ),
+      ),
+      "\n    ", el("span", { class: "territory-legend-x" }, "More leads"),
+    ]),
+  );
   root.after(legend);
   return { resize() { map.resize(); }, locate(lead) { return marketLocation(lead, places); },
     update(groups, leadId) { latest=groups;selected=leadId;draw(); },

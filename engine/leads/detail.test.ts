@@ -505,7 +505,7 @@ test("lead detail exposes the saved Doc result to its owner on the exact lead", 
 	}
 });
 
-test("lead detail opens the lead and checks its Doc storage in one statement", async (t) => {
+test("lead detail reads its board facts with its history and Doc storage check", async (t) => {
 	const { db, setup, cleanup, request, readerUrl } = doorTest();
 	await setup();
 	t.after(cleanup);
@@ -515,6 +515,7 @@ test("lead detail opens the lead and checks its Doc storage in one statement", a
 		randomUUID(),
 		randomUUID(),
 	];
+	const noteId = randomUUID();
 	await db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
@@ -526,10 +527,14 @@ test("lead detail opens the lead and checks its Doc storage in one statement", a
 		insert into role (slug, label) values ('lead', 'Lead');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
 		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new'), ('${quiet}', 'lead', 'new');
+		insert into party_email (party_id, address, label, is_primary)
+			values ('${lead}', 'office@example.test', 'work', true);
+		insert into party_phone (party_id, number, extension, label, is_primary)
+			values ('${lead}', '+12025550100', '123', 'work', true);
 		insert into activity (id, kind, happened_at, summary, from_party_id)
-			values ('${randomUUID()}', 'note', '2026-01-01', 'Example note', '${joe}');
+			values ('${noteId}', 'note', '2026-01-01', 'Example note', '${joe}');
 		insert into activity_about (activity_id, party_id)
-			select id, '${lead}' from activity where summary = 'Example note';
+			values ('${noteId}', '${lead}');
 		commit;`);
 	const opened = async (user: string, id: string) => {
 		const { result, calls } = await countDriverCalls(t, readerUrl, () =>
@@ -542,13 +547,7 @@ test("lead detail opens the lead and checks its Doc storage in one statement", a
 		);
 		const page: unknown = await result.json();
 		assert.ok(isArguments(page));
-		return [
-			result.status,
-			calls,
-			isArguments(page.detail)
-				? [page.detail.notes, page.detail.doc_results]
-				: page.error,
-		];
+		return { status: result.status, calls, page };
 	};
 	const reads = [
 		await opened("joe", lead),
@@ -556,10 +555,77 @@ test("lead detail opens the lead and checks its Doc storage in one statement", a
 		await opened("joe", quiet),
 		await opened("joe", randomUUID()),
 	];
-	assert.deepEqual(reads, [
-		[200, 12, ["Example note", []]],
-		[200, 12, ["Example note", []]],
-		[200, 12, [null, []]],
-		[404, 9, "not_found"],
-	]);
+	const boardResponse = await request(
+		{ user: "joe" },
+		"leads?workspace=leads",
+		{ method: "GET" },
+		{ LEADS_READ_SCHEMA: "next" },
+	);
+	assert.equal(boardResponse.status, 200);
+	const board: unknown = await boardResponse.json();
+	assert.ok(isArguments(board) && Array.isArray(board.leads));
+	const row: unknown = board.leads.find(
+		(entry: unknown) => isArguments(entry) && entry.id === lead,
+	);
+	const page = reads[0]?.page;
+	assert.ok(page && isArguments(row) && isArguments(row.reachability));
+	const entry = {
+		...row,
+		reachability: { ...row.reachability, evaluated_at: page.generated_at },
+	};
+	const emptyPage = { total: 0, has_more: false, next_cursor: null };
+	assert.deepEqual(page, {
+		...board,
+		generated_at: page.generated_at,
+		leads: [entry],
+		detail: {
+			...entry,
+			phone: "+12025550100 x123",
+			email: "office@example.test",
+			notes: "Example note",
+			handling_advice: null,
+			correspondence_coverage: "captured_entries_only",
+			history_limit: 100,
+			correspondence: [],
+			source_email: null,
+			stage_history: [],
+			correspondence_page: emptyPage,
+			stage_history_page: emptyPage,
+			research: {
+				state: "needs_research",
+				evidence: [],
+				coverage: "recorded_findings_only",
+				external_search_performed: false,
+				next_step:
+					"Check the practice website, professional registry and public filings. Save what you find.",
+			},
+			documents: [],
+			doc_results: [],
+			note_entries: [
+				{
+					id: noteId,
+					summary: "Example note",
+					occurred_at: "2026-01-01 00:00:00+00",
+					author_name: "Example Joe",
+				},
+			],
+			record_links: [],
+			plans: "Example note",
+		},
+	});
+	assert.deepEqual(
+		reads.map(({ status, calls, page }) => [
+			status,
+			calls,
+			isArguments(page.detail)
+				? [page.detail.notes, page.detail.doc_results]
+				: page.error,
+		]),
+		[
+			[200, 11, ["Example note", []]],
+			[200, 11, ["Example note", []]],
+			[200, 11, [null, []]],
+			[404, 8, "not_found"],
+		],
+	);
 });

@@ -58,7 +58,9 @@ async function openCalendar(app: App, browser: Browser, view: View) {
   await expect(
     browser
       .locator(
-        view === "list" ? "#calList .cal-list-row" : '#calGrid .cal-day:not([data-out-month="true"]) .cal-day-open',
+        view === "list"
+          ? "#calList .cal-list-row"
+          : '#calGrid[aria-busy="false"] .cal-day:not([data-out-month="true"]) .cal-day-open',
       )
       .first(),
   ).toBeVisible();
@@ -378,6 +380,26 @@ function calendarContrast(browser: Browser) {
   });
 }
 
+async function expectCalendarContrast(browser: Browser, report: string, measured: Set<string>) {
+  const message = `${report}: edges, marks and fold cues under 3:1`;
+  let result = await calendarContrast(browser);
+  // Scroll-state queries update after layout, even when no transition is running.
+  if (result.marks.some((mark) => mark.startsWith("fold cue "))) {
+    await expect
+      .poll(
+        async () => {
+          result = await calendarContrast(browser);
+          return result.marks;
+        },
+        { message },
+      )
+      .toEqual([]);
+  }
+  expect(result.text, `${report}: text under 4.5:1`).toEqual([]);
+  expect(result.marks, message).toEqual([]);
+  for (const name of result.measured) measured.add(name);
+}
+
 for (const [theme, assist] of [
   ["dark", "off"],
   ["light", "off"],
@@ -410,23 +432,17 @@ for (const [theme, assist] of [
         [theme, assist] as const,
       );
       await settled(browser);
-      const rest = await calendarContrast(browser);
+      await expectCalendarContrast(browser, `${view} rest`, measured);
       await openBeside(browser, view);
-      const open = await calendarContrast(browser);
-      const results: Record<string, Awaited<ReturnType<typeof calendarContrast>>> = { rest, open };
+      await expectCalendarContrast(browser, `${view} open`, measured);
       // The step editor opens over the page, outside the board, so its edges are measured open.
       if (view !== "list") {
         await browser.locator("#calAddStep").click();
         await expect(browser.locator("#calStepEditor")).toBeVisible();
         await settled(browser);
-        results.editor = await calendarContrast(browser);
+        await expectCalendarContrast(browser, `${view} editor`, measured);
         await browser.locator("#calStepEditor .cal-step-cancel button").click();
         await expect(browser.locator("#calStepEditor")).toBeHidden();
-      }
-      for (const [state, result] of Object.entries(results)) {
-        expect(result.text, `${view} ${state}: text under 4.5:1`).toEqual([]);
-        expect(result.marks, `${view} ${state}: edges, marks and fold cues under 3:1`).toEqual([]);
-        for (const name of result.measured) measured.add(name);
       }
     }
     expect([...measured], "the open controls were measured").toEqual(
@@ -455,10 +471,44 @@ for (const [theme, assist] of [
 async function tabTo(browser: Browser, selector: string) {
   for (let step = 0; step < 120; step += 1) {
     await browser.keyboard.press("Tab");
-    if (await browser.evaluate((target) => document.activeElement?.matches(target) ?? false, selector)) return;
+    if (await browser.evaluate((target) => document.activeElement === document.querySelector(target), selector)) return;
   }
   throw Error(`Tab never reached ${selector}`);
 }
+
+test("Calendar List keeps a reverse-tabbed row below its sticky date heading", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await browser.setViewport({ width: 1024, height: 768 });
+  await stubCalendar(app, browser);
+  await openCalendar(app, browser, "list");
+  const ready = await browser.evaluate(() => {
+    const list = document.querySelector("#calListPane > .cal-list");
+    const rows = list?.querySelectorAll("section:first-child .cal-list-row");
+    const previous = rows?.[2];
+    const next = rows?.[3];
+    if (!(list instanceof HTMLElement) || !(previous instanceof HTMLElement) || !(next instanceof HTMLElement))
+      return false;
+    next.focus({ preventScroll: true });
+    list.scrollTop += previous.getBoundingClientRect().top - list.getBoundingClientRect().top + 5;
+    return true;
+  });
+  expect(ready).toBe(true);
+  await browser.keyboard.press("Shift+Tab");
+  const result = await browser.evaluate(() => {
+    const row = document.activeElement;
+    const heading = row?.closest("section")?.querySelector("h3");
+    return {
+      focused: row?.matches("section:first-child .cal-list-row") ?? false,
+      clearance: row && heading ? row.getBoundingClientRect().top - heading.getBoundingClientRect().bottom : -Infinity,
+    };
+  });
+  expect(result.focused).toBe(true);
+  expect(result.clearance).toBeGreaterThanOrEqual(-0.5);
+});
 
 /** How far any clipping ancestor cuts into the focused control's ring, in pixels. */
 function focusRing(browser: Browser) {
@@ -498,13 +548,8 @@ test("B8 Calendar's keyboard focus ring is whole on the first List row and the D
     ["day", '.cal-grid[data-view="day"] .cal-day > .cal-chips .cal-chip'],
   ] as const) {
     await openCalendar(app, browser, view);
-    const first = await browser.evaluate((target) => {
-      const node = document.querySelector(target);
-      node?.setAttribute("data-first-focus", "");
-      return Boolean(node);
-    }, selector);
-    expect(first, `${view} has a first control`).toBe(true);
-    await tabTo(browser, "[data-first-focus]");
+    await expect(browser.locator(selector).first()).toBeVisible();
+    await tabTo(browser, selector);
     const ring = await focusRing(browser);
     expect(ring, `${view} ${JSON.stringify(ring)}`).toEqual({ style: "solid", width: 2, clipped: 0 });
   }

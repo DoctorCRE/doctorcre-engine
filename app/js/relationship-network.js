@@ -1,3 +1,4 @@
+import { dom } from "./ui-dom.generated.js";
 import { BUSINESS_TIME_ZONE } from "./business-date.js";
 import { partnerName } from "./visual-system.js";
 import { mountIntroductionRequest, mountRelationshipKindFilter, relationshipKind } from "./ui-relationship-kind-filter.generated.js";
@@ -21,7 +22,6 @@ import {
   indexConnections,
   focusedNetwork,
   readableNetwork,
-  escapeHtml as E,
 } from "./relationship-network-model.js";
 import { mountRelationshipDialog, preserveRelationshipFocus } from "./relationship-dialog.js";
 
@@ -34,6 +34,8 @@ export function mountRelationshipNetwork({
   client,
   intervalMs,
 }) {
+  const { el, svg, fragment } = dom(document);
+  const empty = message => el("p", { class: "relationship-empty" }, message);
   const $ = (id) => document.getElementById(id),
     intro = mountIntroductionRequest({ document, client, validNetwork, onConfirmed: () => auto.refresh(), recoveryHost: $('networkIntroductions').parentElement }),
     dialog = mountRelationshipDialog({
@@ -179,54 +181,98 @@ export function mountRelationshipNetwork({
           t = 1 / Math.max(Math.abs(dx) / 84, Math.abs(dy) / 40, 1),
           start = { x: a.x + 80 + dx * t, y: a.y + 35 + dy * t },
           end = { x: b.x + 80 - dx * t, y: b.y + 35 - dy * t };
-        return `<path class="relationship-edge" data-kind="${E(e.kind)}" data-edge-from="${E(e.from)}" data-edge-to="${E(e.to)}" data-edge-via="${E(e.via || "")}" d="M${start.x},${start.y} L${end.x},${end.y}" marker-end="url(#relationshipArrow)"><title>${E(EDGE_LABELS[e.kind])}${e.via ? ` · via ${E(view.nodes.find((n) => n.id === e.via)?.name || "")}` : ""}</title></path>${
-          e.via
-            ? (() => {
-                const v = visiblePositions.get(e.via);
-                return `<path class="relationship-edge" d="M${v.x + 80},${v.y + 35}L${(a.x + b.x) / 2 + 80},${(a.y + b.y) / 2 + 35}" stroke-dasharray="3 5"><title>Introducer</title></path>`;
-              })()
-            : ""
-        }`;
-      })
-      .join("");
-    $("networkCanvas").innerHTML = graph.nodes.length
-      ? `<svg viewBox="0 0 ${width} ${height}" role="group" aria-label="Connected relationships"><defs><marker id="relationshipArrow" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="relationship-arrow" d="M0 0L10 5L0 10"/></marker></defs><g id="networkScene" transform="translate(${(width * (1 - zoom)) / 2} ${(height * (1 - zoom)) / 2}) scale(${zoom})">${lines}${graph.nodes
-          .map((n) => {
-            const p = visiblePositions.get(n.id);
-            const territory = n.territory || "";
-            return `<g class="relationship-node" data-node="${E(n.id)}" data-kind="${E(n.kind)}" role="button" tabindex="0" aria-label="Open ${E([NODE_LABELS[n.kind], n.name, territory].filter(Boolean).join(", "))}" transform="translate(${p.x} ${p.y})"><rect width="160" height="74" rx="12"/><text aria-hidden="true" class="node-icon" x="12" y="24">${{ vendor: "◇", client: "○", lead: "◎", deal: "▣", contact: "◉" }[n.kind]}</text><text class="node-kind" x="39" y="23">${E(NODE_LABELS[n.kind])} </text><foreignObject x="12" y="32" width="136" height="38"><div xmlns="http://www.w3.org/1999/xhtml"><div class="node-name" title="${E(n.name)}">${E(n.name)} </div><div class="node-territory" title="${E(territory)}">${E(territory)}</div></div></foreignObject></g>`;
-          })
-          .join("")}</g></svg>`
-      : '<p class="relationship-empty">No matching relationships</p>';
+        const label = EDGE_LABELS[e.kind];
+        const introducer = e.via && view.nodes.find((node) => node.id === e.via)?.name;
+        const edge = svg("path", {
+          class: "relationship-edge",
+          "data-kind": e.kind,
+          "data-edge-from": e.from,
+          "data-edge-to": e.to,
+          "data-edge-via": e.via || "",
+          d: `M${start.x},${start.y} L${end.x},${end.y}`,
+          "marker-end": "url(#relationshipArrow)",
+        }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
+        if (!e.via) return edge;
+        const v = visiblePositions.get(e.via);
+        return [edge, svg("path", {
+          class: "relationship-edge",
+          d: `M${v.x + 80},${v.y + 35}L${(a.x + b.x) / 2 + 80},${(a.y + b.y) / 2 + 35}`,
+          "stroke-dasharray": "3 5",
+        }, svg("title", null, "Introducer"))];
+      });
+    const nodes = graph.nodes.map((n) => {
+      const p = visiblePositions.get(n.id);
+      const territory = n.territory || "";
+      return svg("g", {
+        class: "relationship-node",
+        "data-node": n.id,
+        "data-kind": n.kind,
+        role: "button",
+        tabindex: 0,
+        "aria-label": `Open ${[NODE_LABELS[n.kind], n.name, territory].filter(Boolean).join(", ")}`,
+        transform: `translate(${p.x} ${p.y})`,
+      },
+        svg("rect", { width: 160, height: 74, rx: 12 }),
+        svg("text", { "aria-hidden": "true", class: "node-icon", x: 12, y: 24 },
+          { vendor: "◇", client: "○", lead: "◎", deal: "▣", contact: "◉" }[n.kind]),
+        svg("text", { class: "node-kind", x: 39, y: 23 }, `${NODE_LABELS[n.kind]} `),
+        svg("foreignObject", { x: 12, y: 32, width: 136, height: 38 },
+          el("div", { xmlns: "http://www.w3.org/1999/xhtml" },
+            el("div", { class: "node-name", title: n.name }, `${n.name} `),
+            el("div", { class: "node-territory", title: territory }, territory),
+          ),
+        ),
+      );
+    });
+    $("networkCanvas").replaceChildren(nodes.length
+      ? svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": "Connected relationships" },
+          svg("defs", null,
+            svg("marker", { id: "relationshipArrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" },
+              svg("path", { class: "relationship-arrow", d: "M0 0L10 5L0 10" }),
+            ),
+          ),
+          svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
+        )
+      : empty("No matching relationships"));
     $("networkCount").textContent = `${view.nodes.length}`;
     $("networkMore").hidden = graph.nodes.length === view.nodes.length;
     $("networkMoreNodes").hidden = view.nodes.length <= listed;
-    $("networkNodes").innerHTML = view.nodes
-      .slice(0, listed)
-      .map((n) => {
-        const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
-        return `<button type="button" class="relationship-card" data-node="${E(n.id)}"><strong>${E(n.name)}</strong><span>${E(NODE_LABELS[n.kind])}${n.territory ? ` · ${E(n.territory)}` : ""} · ${count} ${count === 1 ? "connection" : "connections"}</span></button>`;
-      })
-      .join("") || '<p class="relationship-empty">No matching relationships</p>';
+    const cards = view.nodes.slice(0, listed).map((n) => {
+      const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
+      const territory = n.territory ? ` · ${n.territory}` : "";
+      return el("button", { type: "button", class: "relationship-card", "data-node": n.id },
+        el("strong", null, n.name),
+        el("span", null, `${NODE_LABELS[n.kind]}${territory} · ${count} ${count === 1 ? "connection" : "connections"}`),
+      );
+    });
+    $("networkNodes").replaceChildren(...(cards.length ? cards : [empty("No matching relationships")]));
     const intros = introductionSuggestions(view, { limit: 6 });
-    $("networkIntroductions").innerHTML =
-      intros
-        .map(
-          (s) =>
-            `<button type="button" class="relationship-card" data-node="${E(s.to)}"><span class="intro-route">${E(introductionRouteLabel(s.path))}</span><strong>${E(s.reason)}</strong><small>Willingness unconfirmed</small></button>`,
-        )
-        .join("") ||
-      '<p class="relationship-empty">No offered introductions</p>';
+    $("networkIntroductions").replaceChildren(...(intros.length
+      ? intros.map((s) => el("button", { type: "button", class: "relationship-card", "data-node": s.to },
+          el("span", { class: "intro-route" }, introductionRouteLabel(s.path)),
+          el("strong", null, s.reason),
+          el("small", null, "Willingness unconfirmed"),
+        ))
+      : [empty("No offered introductions")]));
     const max = Math.max(1, ...view.referrals.map((r) => r.deals));
-    $("networkReferrals").innerHTML =
-      [...view.referrals]
-        .sort((a, b) => b.deals - a.deals || a.node_id.localeCompare(b.node_id))
-        .map((r) => {
-          const n = view.nodes.find((n) => n.id === r.node_id);
-          return `<button type="button" class="relationship-card relationship-referral" data-node="${E(n.id)}"><strong>${E(n.name)}</strong><b>${r.deals}</b><span>${E(NODE_LABELS[n.kind])}</span>${r.win_rate === null ? "" : `<span class="referral-rate">${Math.round(r.win_rate * 100)}% win rate</span>`}<svg viewBox="0 0 300 16" role="img" aria-label="${r.deals} recorded deals sent; ${r.won} won, ${r.lost} lost, ${r.deals - r.won - r.lost} unresolved"><rect class="referral-track" width="300" height="10" rx="5"/><rect width="${(r.deals / max) * 300}" height="10" rx="5" class="referral-fill"/></svg><small>${r.won} won · ${r.lost} lost · ${r.deals - r.won - r.lost} open</small></button>`;
-        })
-        .join("") ||
-      '<p class="relationship-empty">No deal referrals recorded</p>';
+    const referrals = [...view.referrals]
+      .sort((a, b) => b.deals - a.deals || a.node_id.localeCompare(b.node_id))
+      .map((r) => {
+        const n = view.nodes.find((n) => n.id === r.node_id);
+        const unresolved = r.deals - r.won - r.lost;
+        return el("button", { type: "button", class: "relationship-card relationship-referral", "data-node": n.id },
+          el("strong", null, n.name),
+          el("b", null, r.deals),
+          el("span", null, NODE_LABELS[n.kind]),
+          r.win_rate === null ? null : el("span", { class: "referral-rate" }, `${Math.round(r.win_rate * 100)}% win rate`),
+          svg("svg", { viewBox: "0 0 300 16", role: "img", "aria-label": `${r.deals} recorded deals sent; ${r.won} won, ${r.lost} lost, ${unresolved} unresolved` },
+            svg("rect", { class: "referral-track", width: 300, height: 10, rx: 5 }),
+            svg("rect", { width: (r.deals / max) * 300, height: 10, rx: 5, class: "referral-fill" }),
+          ),
+          el("small", null, `${r.won} won · ${r.lost} lost · ${unresolved} open`),
+        );
+      });
+    $("networkReferrals").replaceChildren(...(referrals.length ? referrals : [empty("No deal referrals recorded")]));
     for (const id of [
       "networkNodes",
       "networkIntroductions",
@@ -289,11 +335,8 @@ export function mountRelationshipNetwork({
     // Rebuilding only when the owners change keeps focus on a chosen chip across refreshes.
     if (host.dataset.owners !== owners.join(",")) {
       host.dataset.owners = owners.join(",");
-      host.innerHTML = owners.length
-        ? ["", ...owners]
-            .map((v) => `<button type="button" class="chip" data-owner="${E(v)}">${E(v ? partnerName(v) : "All")}</button>`)
-            .join("")
-        : "";
+      host.replaceChildren(fragment(owners.length ? ["", ...owners]
+            .map((v) => el("button", { "type": "button", "class": "chip", "data-owner": v }, v ? partnerName(v) : "All")) : ""));
     }
     host.hidden = !owners.length;
     for (const chip of host.querySelectorAll("[data-owner]"))
@@ -314,9 +357,7 @@ export function mountRelationshipNetwork({
             .filter(Boolean),
         ),
       ].sort();
-      select.innerHTML =
-        `<option value="">${label}</option>` +
-        values.map((v) => `<option value="${E(v)}">${E(v)}</option>`).join("");
+      select.replaceChildren(fragment([el("option", { "value": "" }, label), values.map((v) => el("option", { "value": v }, v))]));
       if (snapshot && value && !values.includes(value))
         select.add(new window.Option(value, value));
       select.value = value;
@@ -366,9 +407,7 @@ export function mountRelationshipNetwork({
         invalidate();
       }
       $("networkNotice").hidden = false;
-      $("networkNotice").innerHTML = expired
-        ? '<a href="/auth/login?return_to=%2Frelationships">Sign in</a>'
-        : 'Connections temporarily unavailable. <button type="button">Retry</button>';
+      $("networkNotice").replaceChildren(fragment(expired ? el("a", { "href": "/auth/login?return_to=%2Frelationships" }, "Sign in") : ["Connections temporarily unavailable. ", el("button", { "type": "button" }, "Retry")]));
       if (!expired) {
         $("networkNotice").querySelector("button").onclick = auto.refresh;
         dialog.showReadError();

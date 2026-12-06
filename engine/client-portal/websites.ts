@@ -169,27 +169,33 @@ export async function lockWebsiteDeal(tx: Transaction<DB>, deal: string) {
 		.executeTakeFirst();
 }
 
-export async function createWebsiteRevision(
-	tx: Transaction<DB>,
-	{
-		slug,
-		properties,
-		storePhoto,
-	}: {
-		slug: string;
-		properties: WebsiteProperty[];
-		storePhoto: (
-			path: string,
-			photo: NonNullable<WebsiteProperty["photo"]>,
-		) => Promise<void>;
-	},
-) {
-	const previous = await tx
+export async function nextWebsiteRevision(tx: Transaction<DB>, slug: string) {
+	const { revision } = await tx
 		.selectFrom("deal_client_website_revision")
 		.select(({ fn }) => fn.max<number>("revision").as("revision"))
 		.where("slug", "=", slug)
 		.executeTakeFirstOrThrow();
-	const revision = (previous.revision ?? 0) + 1;
+	return (revision ?? 0) + 1;
+}
+
+type WebsitePhotos = ReadonlyMap<string, { key: string; sha256: string }>;
+
+export async function recordWebsiteRevision(
+	tx: Transaction<DB>,
+	{
+		slug,
+		revision,
+		properties,
+		photos,
+	}: {
+		slug: string;
+		revision: number;
+		properties: WebsiteProperty[];
+		photos: WebsitePhotos;
+	},
+) {
+	if ((await nextWebsiteRevision(tx, slug)) !== revision)
+		throw new SaveRefusal(new Refusal(409, "target_changed"));
 	await tx
 		.insertInto("deal_client_website_revision")
 		.values({ slug, revision })
@@ -205,21 +211,51 @@ export async function createWebsiteRevision(
 			})),
 		)
 		.execute();
+	if (photos.size)
+		await tx
+			.insertInto("deal_client_website_photo_approval")
+			.values(
+				[...photos].map(([property_id, { key, sha256 }]) => ({
+					slug,
+					revision,
+					property_id,
+					photo_url: `/${key}`,
+					approval_ref: sha256,
+				})),
+			)
+			.execute();
+}
+
+export async function createWebsiteRevision(
+	tx: Transaction<DB>,
+	{
+		slug,
+		properties,
+		storePhoto,
+	}: {
+		slug: string;
+		properties: WebsiteProperty[];
+		storePhoto: (
+			path: string,
+			photo: NonNullable<WebsiteProperty["photo"]>,
+		) => Promise<void>;
+	},
+) {
+	const revision = await nextWebsiteRevision(tx, slug);
+	const photos = new Map<string, { key: string; sha256: string }>();
 	for (const { property_id, photo } of properties) {
 		if (!photo) continue;
-		const hash = Buffer.from(
+		const sha256 = Buffer.from(
 			await crypto.subtle.digest(
 				"SHA-256",
 				Buffer.from(photo.content_base64, "base64"),
 			),
 		).toString("hex");
-		const photo_url = `/website-assets/${slug}/${revision}/${property_id}/${hash}`;
-		await storePhoto(photo_url.slice(1), photo);
-		await tx
-			.insertInto("deal_client_website_photo_approval")
-			.values({ slug, revision, property_id, photo_url, approval_ref: hash })
-			.execute();
+		const key = `website-assets/${slug}/${revision}/${property_id}/${sha256}`;
+		await storePhoto(key, photo);
+		photos.set(property_id, { key, sha256 });
 	}
+	await recordWebsiteRevision(tx, { slug, revision, properties, photos });
 	return revision;
 }
 

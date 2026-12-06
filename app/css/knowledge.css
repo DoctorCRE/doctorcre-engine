@@ -91,6 +91,7 @@ body:has(#main.knowledge) {
 }
 body:has(#knowledgeReview[hidden]) .knowledge-bar { display: none; }
 .knowledge-bar { display: flex; flex: none; align-items: center; gap: var(--space-1); min-inline-size: max-content; margin: 0; padding: 0 0 0 var(--space-2); border: 0; border-inline-start: var(--hairline-width) solid var(--hairline); }
+body:has(#main.knowledge) #appTabsSlot :is(#knowledgeTabRevisions, .knowledge-bar button):focus-visible { outline-color: var(--fg); outline-offset: calc(-1 * var(--focus-width)); }
 /* The chosen tab and view carry an edge, not only a tint, so they read as chosen in every theme. */
 body:has(#main.knowledge) #appTabsSlot :is([aria-selected="true"], [aria-pressed="true"]):not(:focus-visible) { outline: var(--hairline-width) solid var(--fg-muted); outline-offset: calc(-1 * var(--hairline-width)); }
 body:has(#main.knowledge) .playbook-bar :is(input, select) { border-color: var(--knowledge-edge); }

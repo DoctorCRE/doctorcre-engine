@@ -55,7 +55,9 @@ jobs:
       - run: npm run lint
       - run: npm run dead
       - run: npm run probe:self-test
+      - run: npm run perf:self-test
       - name: Run static code audit
+        id: code-audit
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
@@ -64,6 +66,10 @@ jobs:
             scope=(--all)
           else
             scope=(--diff "$BASE_SHA")
+            changed=$(git diff --name-only "$BASE_SHA" HEAD -- studio/mail/)
+            if [[ -n "$changed" ]]; then
+              echo 'studio-mail=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
           report=out/code-probe-report.json
           status=0
@@ -75,6 +81,18 @@ jobs:
           exit "$status"
       - run: node --test scripts/ci-test-*.test.mjs
       - run: npm run build
+      - name: Check Worker size and test shard balance
+        run: node scripts/perf-probe/perf-probe.mjs --dir . --mode fast --out out/perf-fast-report.json --markdown out/perf-fast-summary.md
+      - name: Publish fast performance summary
+        if: always() && hashFiles('out/perf-fast-summary.md') != ''
+        run: cat out/perf-fast-summary.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Test Studio mail
+        if: github.event_name == 'push' || steps.code-audit.outputs.studio-mail == 'true'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/studio-mail-venv"
+          source "$RUNNER_TEMP/studio-mail-venv/bin/activate"
+          python3 -m pip install -r studio/mail/requirements.txt
+          python3 -m unittest discover -s studio/mail/tests
 
   engine:
     name: engine (shard ${{ matrix.shard }})
@@ -120,6 +138,20 @@ jobs:
         env:
           ENGINE_TEST_MODE: ${{ matrix.shard == 1 && '--ci-types' || '--ci' }}
         run: node scripts/database-check.ts "$ENGINE_TEST_MODE"
+      - name: Check route and query plan budgets
+        if: matrix.shard == 1
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          scope=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git cat-file -e "$BASE_SHA^{commit}" || git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            scope=(--diff "$BASE_SHA")
+          fi
+          node scripts/perf-probe/perf-probe.mjs --dir . --mode routes "${scope[@]}" --out out/perf-routes-report.json --markdown out/perf-routes-summary.md
+      - name: Publish route performance summary
+        if: always() && matrix.shard == 1 && hashFiles('out/perf-routes-summary.md') != ''
+        run: cat out/perf-routes-summary.md >> "$GITHUB_STEP_SUMMARY"
       - if: github.event_name == 'push' && (matrix.shard == 1 || matrix.files[0])
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

@@ -64,6 +64,7 @@ export function mountMessageComposer() {
         method: "POST",
         headers: { Accept: "text/html" },
         body: data,
+        signal: AbortSignal.timeout(15_000),
       });
       if (!response.ok || !response.redirected || response.url !== form.action)
         throw new Error("Message send unavailable");

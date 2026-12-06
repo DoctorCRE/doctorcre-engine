@@ -1,6 +1,17 @@
 import { z } from "zod/mini";
 import type { ClientPortalView } from "../deal-client-portal.ts";
 
+export function portalElement<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string>,
+  ...children: (Node | string)[]
+) {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+  node.append(...children);
+  return node;
+}
+
 export const portalEscape = (value: string) =>
   value.replace(
     /[&<>"']/g,
@@ -12,13 +23,17 @@ export const portalPartnerPath = (deal: string) => `/api/engine/deals/${encodeUR
 const session = z.object({ csrf_token: z.string() });
 
 export async function savePortalPartner(path: string, body: unknown) {
-  const sessionResponse = await fetch("/auth/session", { headers: { Accept: "application/json" } });
+  const sessionResponse = await fetch("/auth/session", {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!sessionResponse.ok) throw new Error("Partner session unavailable");
   const { csrf_token } = session.parse(await sessionResponse.json());
   const response = await fetch(path, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "X-Carr-Csrf": csrf_token },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error("Portal save refused");
 }
@@ -48,6 +63,93 @@ const requests = z.object({
 export const requestsSection = ({ deal }: ClientPortalView) =>
   `<section aria-label="Document requests"><h2>Document requests</h2><partner-portal-requests data-deal="${portalEscape(deal)}"></partner-portal-requests></section>`;
 
+const el = portalElement;
+
+function requestForm(contacts: z.infer<typeof requests>["contacts"]) {
+  if (!contacts.length) return el("p", {}, "Add a contact to the portal to request a file.");
+  const select = el(
+    "select",
+    { name: "party", required: "" },
+    ...contacts.map(({ party_id, name }) => el("option", { value: party_id }, name)),
+  );
+  const mime = [
+    ["application/pdf", "PDF"],
+    ["image/jpeg", "JPEG"],
+    ["image/png", "PNG"],
+  ] as const;
+  const formats = el(
+    "fieldset",
+    {},
+    el("legend", {}, "Accepted file types"),
+    ...mime.flatMap(([value, label]) => [
+      "\n            ",
+      el("label", {}, el("input", { type: "checkbox", name: "mime", value, checked: "" }), ` ${label}`),
+    ]),
+    "\n          ",
+  );
+  return el(
+    "form",
+    { "data-create": "" },
+    "\n          ",
+    el("label", {}, "Contact ", select),
+    "\n          ",
+    el("label", {}, "Document to request ", el("input", { name: "label", required: "" })),
+    "\n          ",
+    el("label", {}, "Due date ", el("input", { type: "date", name: "due" })),
+    "\n          ",
+    formats,
+    "\n          ",
+    el("button", { class: "btn btn-primary", type: "submit" }, "Request file"),
+    "\n        ",
+  );
+}
+
+function uploadRow(base: string, upload: z.infer<typeof requests>["requests"][number]["uploads"][number]) {
+  const review =
+    upload.state === "in_review"
+      ? el(
+          "form",
+          { "data-review": upload.id },
+          "\n              ",
+          el("label", {}, "Re-upload note ", el("input", { name: "note" })),
+          "\n              ",
+          el("button", { class: "btn btn-primary", type: "submit", value: "accepted" }, "Accept"),
+          "\n              ",
+          el("button", { class: "btn", type: "submit", value: "needs_reupload" }, "Needs re-upload"),
+          "\n            ",
+        )
+      : "";
+  return el(
+    "div",
+    {},
+    "\n            ",
+    el("a", { href: `${base}/${upload.id}/file` }, `Download upload from ${upload.created_at.slice(0, 10)}`),
+    "\n            ",
+    el("span", {}, requestStatus(upload.state)),
+    "\n            ",
+    upload.review_note ? el("p", {}, upload.review_note) : "",
+    "\n            ",
+    review,
+    "\n          ",
+  );
+}
+
+function requestRow(base: string, request: z.infer<typeof requests>["requests"][number]) {
+  const { label, contact, due_on, state, review_note, uploads } = request;
+  return el(
+    "article",
+    {},
+    "\n          ",
+    el("h3", {}, label),
+    el("p", {}, `${contact}${due_on ? ` · Due ${due_on}` : ""} · ${requestStatus(state)}`),
+    "\n          ",
+    review_note ? el("p", {}, review_note) : "",
+    "\n          ",
+    ...uploads.map((upload) => uploadRow(base, upload)),
+    "\n        ",
+  );
+}
+
 if (typeof customElements !== "undefined" && !customElements.get("partner-portal-requests")) {
   customElements.define(
     "partner-portal-requests",
@@ -60,55 +162,23 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
         const deal = this.dataset.deal;
         if (!deal) return;
         const base = `${portalPartnerPath(deal)}/requests`;
-        const esc = portalEscape;
         try {
-          const response = await fetch(`${base}/list`, { headers: { Accept: "application/json" } });
+          const response = await fetch(`${base}/list`, {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(10_000),
+          });
           if (!response.ok) throw new Error("Requests unavailable");
           const data = requests.parse(await response.json());
           if (!this.isConnected) return;
-          this.innerHTML = `
-        <p role="status"></p>
-        ${
-          data.contacts.length
-            ? `<form data-create>
-          <label>Contact <select name="party" required>${data.contacts.map(({ party_id, name }) => `<option value="${party_id}">${esc(name)}</option>`).join("")}</select></label>
-          <label>Document to request <input name="label" required></label>
-          <label>Due date <input type="date" name="due"></label>
-          <fieldset><legend>Accepted file types</legend>
-            <label><input type="checkbox" name="mime" value="application/pdf" checked> PDF</label>
-            <label><input type="checkbox" name="mime" value="image/jpeg" checked> JPEG</label>
-            <label><input type="checkbox" name="mime" value="image/png" checked> PNG</label>
-          </fieldset>
-          <button class="btn btn-primary" type="submit">Request file</button>
-        </form>`
-            : "<p>Add a contact to the portal to request a file.</p>"
-        }
-        ${data.requests
-          .map(
-            ({ label, contact, due_on, state, review_note, uploads }) => `<article>
-          <h3>${esc(label)}</h3><p>${esc(contact)}${due_on ? ` · Due ${esc(due_on)}` : ""} · ${esc(requestStatus(state))}</p>
-          ${review_note ? `<p>${esc(review_note)}</p>` : ""}
-          ${uploads
-            .map(
-              (upload) => `<div>
-            <a href="${base}/${upload.id}/file">Download upload from ${esc(upload.created_at.slice(0, 10))}</a>
-            <span>${esc(requestStatus(upload.state))}</span>
-            ${upload.review_note ? `<p>${esc(upload.review_note)}</p>` : ""}
-            ${
-              upload.state === "in_review"
-                ? `<form data-review="${upload.id}">
-              <label>Re-upload note <input name="note"></label>
-              <button class="btn btn-primary" type="submit" value="accepted">Accept</button>
-              <button class="btn" type="submit" value="needs_reupload">Needs re-upload</button>
-            </form>`
-                : ""
-            }
-          </div>`,
-            )
-            .join("")}
-        </article>`,
-          )
-          .join("")}`;
+          this.replaceChildren(
+            "\n        ",
+            el("p", { role: "status" }),
+            "\n        ",
+            requestForm(data.contacts),
+            "\n        ",
+            ...data.requests.map((request) => requestRow(base, request)),
+          );
+          this.normalize();
           for (const form of this.querySelectorAll("form")) {
             form.addEventListener("submit", (event) => {
               event.preventDefault();

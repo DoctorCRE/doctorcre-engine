@@ -25,8 +25,15 @@ export async function observeTaskReceipts(page, assetUrl) {
       check(refused, `Undo refuses ${completion_event_id}`);
     }
     const host = document.body.appendChild(document.createElement('main'));
-    host.innerHTML = `<article><a href="#">Synthetic task</a><button data-task-done="${args.action_id}" data-version="1" data-deal="synthetic">Done</button></article>`;
-    const button = host.querySelector('button');
+    const article = document.createElement('article');
+    const link = document.createElement('a');
+    link.setAttribute('href', '#');
+    link.textContent = 'Synthetic task';
+    const button = document.createElement('button');
+    Object.assign(button.dataset, { taskDone: args.action_id, version: '1', deal: 'synthetic' });
+    button.textContent = 'Done';
+    article.append(link, button);
+    host.append(article);
     const row = { id: args.action_id, status: 'open' };
     const snapshot = { details: new Map([['synthetic', { next_actions: [row] }]]) };
     let reads = 0, updates = 0;

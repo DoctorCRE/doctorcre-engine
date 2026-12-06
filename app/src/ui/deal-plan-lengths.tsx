@@ -13,6 +13,7 @@ type Length = {
 export const savePlanChange = (request: typeof fetch, path: string, body: object) =>
   request(`/api/engine/${path}`, {
     method: "POST",
+    signal: AbortSignal.timeout(15_000),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ idempotency_key: crypto.randomUUID(), ...body }),
   });
@@ -37,10 +38,13 @@ export function TypicalLengths({
   const [saving, setSaving] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    void request(`/api/engine/typical-lengths?deal_kind=${encodeURIComponent(kind)}`, { signal: controller.signal })
+    void request(`/api/engine/typical-lengths?deal_kind=${encodeURIComponent(kind)}`, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]),
+    })
       .then(async (response) => {
         if (!response.ok) throw new Error();
         const body: { items: Length[] } = await response.json();
+        if (controller.signal.aborted) return;
         setItems(body.items);
         setStatus(body.items.length ? "" : "No typical lengths for this deal kind.");
       })

@@ -5,10 +5,12 @@ import { propertiesSection } from "./properties.ts";
 import { toursSection } from "./tours.ts";
 import { websiteSection } from "./website.ts";
 
-type PortalAppEnv = {
-  CLIENT_PORTAL: { fetch(request: Request): Promise<Response> };
-  ASSETS: { fetch(request: Request): Promise<Response> };
-};
+type PortalBinding = { fetch: (request: Request) => Promise<Response> };
+type PortalAppEnv = { CLIENT_PORTAL: PortalBinding; ASSETS: PortalBinding };
+
+function portalSignal(request: Request, timeoutMs = 15_000) {
+  return AbortSignal.any([request.signal, AbortSignal.timeout(timeoutMs)]);
+}
 
 const cookies = new Set([
   "__Host-doctorcre_portal",
@@ -44,6 +46,7 @@ const websitePhoto = new RegExp(`^${dealPath}/website/photos/${resource}$`);
 const exactRelease = new RegExp(`^${resource}$`);
 const linkedRead = new RegExp(`^/(files|w|m)/${resource}$`);
 const linkLanding = /^\/l\/[^/]+$/;
+const fileTransfer = /\/upload$|^\/(?:preview\/)?files\/|\/website\/photos\//;
 const sections = {
   home: homeSection,
   documents: documentsSection,
@@ -114,7 +117,7 @@ async function template(
   path: string,
   values: Record<string, string>,
 ) {
-  const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url)));
+  const asset = await env.ASSETS.fetch(new Request(new URL(path, request.url), { signal: portalSignal(request) }));
   if (!asset.ok) return Response.json({ error: "portal_unavailable" }, { status: 503 });
   const html = (await asset.text()).replace(/<!--portal:([a-z]+)-->/g, (_, key: string) => values[key] ?? "");
   const pageHeaders = new Headers(response.headers);
@@ -179,16 +182,38 @@ async function renderPortal(request: Request, env: PortalAppEnv, response: Respo
   });
 }
 
-async function messageFailurePage(request: Request, path: string, status: number) {
-  const form = await request.formData().catch(() => null);
-  const controls = form
-    ? messageForm(
-        path,
-        { csrf: form.get("csrf"), idempotency_key: form.get("idempotency_key") },
-        form.get("body"),
-        messageSendFailed,
-      )
-    : `<p>Message sending is unavailable. Try again.</p><a href="${escapeHtml(path)}">Return to Messages</a>`;
+type MessageDraft = { csrf: string; idempotency_key: string; body: string };
+
+async function readMessageDraft(request: Request): Promise<MessageDraft | undefined> {
+  if (request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded") return;
+  try {
+    const form: unknown = await request.formData();
+    if (!(form instanceof FormData)) return;
+    const names = [...form.keys()];
+    if (new Set(names).size !== names.length) return;
+    const body = form.get("body");
+    const csrf = request.headers.get("x-portal-csrf") ?? form.get("csrf");
+    const idempotency_key = form.get("idempotency_key");
+    if (
+      typeof body !== "string" ||
+      !body.trim() ||
+      typeof csrf !== "string" ||
+      !csrf ||
+      typeof idempotency_key !== "string" ||
+      !exactRelease.test(idempotency_key)
+    )
+      return;
+    return { csrf, idempotency_key, body };
+  } catch (error) {
+    if (error instanceof TypeError) return;
+    throw error;
+  }
+}
+
+function messageFailurePage(path: string, status: number, draft?: MessageDraft) {
+  const controls = draft
+    ? messageForm(path, draft, draft.body, messageSendFailed)
+    : `<p>This message could not be read.</p><a href="${escapeHtml(path)}">Return to Messages</a>`;
   return new Response(
     `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Try sending your message again</title><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/portal.css"><main class="portal-content"><h1>Try sending your message again</h1>${controls}</main></html>`,
     { status, headers: { "Content-Type": "text/html; charset=utf-8" } },
@@ -200,15 +225,22 @@ export async function handlePortalHost(request: Request, env: PortalAppEnv) {
   const path = url.pathname;
   const head = request.method === "HEAD";
   const browser = request.headers.get("accept")?.includes("text/html");
-  const message =
-    browser && request.method === "POST" && dealRead.exec(path)?.[1] === "messages" ? request.clone() : undefined;
+  let message: MessageDraft | undefined;
   try {
     if ((request.method === "GET" || head) && assets.has(path)) {
       url.search = "";
-      return secure(await env.ASSETS.fetch(new Request(url, { method: request.method })), path, head);
+      return secure(
+        await env.ASSETS.fetch(new Request(url, { method: request.method, signal: portalSignal(request) })),
+        path,
+        head,
+      );
     }
     if (!allowRoute(url, request.method))
       return secure(Response.json({ error: "not_found" }, { status: 404 }), path, head);
+    if (browser && request.method === "POST" && dealRead.exec(path)?.[1] === "messages") {
+      message = await readMessageDraft(request.clone());
+      if (!message) return secure(messageFailurePage(path, 400), path, head);
+    }
     const out = new Headers();
     for (const key of headers) {
       const value = request.headers.get(key);
@@ -220,13 +252,17 @@ export async function handlePortalHost(request: Request, env: PortalAppEnv) {
       .map((part) => part.trim())
       .filter((part) => cookies.has(part.slice(0, part.indexOf("="))));
     if (portalCookies?.length) out.set("Cookie", portalCookies.join("; "));
-    const forwarded = new Request(request, { headers: out, redirect: "manual" });
+    const forwarded = new Request(request, {
+      headers: out,
+      redirect: "manual",
+      signal: portalSignal(request, fileTransfer.test(path) ? 180_000 : 15_000),
+    });
     const response = await env.CLIENT_PORTAL.fetch(forwarded);
     if (message && response.status >= 500)
-      return secure(await messageFailurePage(message, path, response.status), path, head);
+      return secure(messageFailurePage(path, response.status, message), path, head);
     return secure(browser ? await renderPortal(request, env, response, path) : response, path, head);
   } catch {
-    if (message) return secure(await messageFailurePage(message, path, 503), path, head);
+    if (message) return secure(messageFailurePage(path, 503, message), path, head);
     return secure(Response.json({ error: "portal_unavailable" }, { status: 503 }), path, head);
   }
 }

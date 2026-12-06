@@ -43,9 +43,11 @@ import {
 	revokeDocGrant,
 } from "./doc-approval.ts";
 import {
+	fileQuestionFiles,
 	parseQuestionFiles,
 	questionUploadLimit,
-	storeQuestionFiles,
+	type StagedQuestionFiles,
+	withStagedQuestionFiles,
 } from "./doc-attachments.ts";
 import {
 	addChildJobs,
@@ -1134,11 +1136,11 @@ async function reserve(
 	{ key, args, edit, files, knowledgeDraft }: Ask,
 	{
 		skillLaunch = false,
-		bucket,
+		staged,
 		standing = false,
 	}: {
 		skillLaunch?: boolean;
-		bucket?: DocSkillBindings["DEAL_DOCUMENTS"];
+		staged?: StagedQuestionFiles;
 		standing?: boolean;
 	} = {},
 ) {
@@ -1372,8 +1374,8 @@ async function reserve(
 		select ${turnFields} from t cross join link`.execute(tx);
 	if (!turn) throw new Error("Doc reservation returned no turn");
 	if (files) {
-		if (!bucket) return reject(503, "database_unavailable");
-		await storeQuestionFiles(tx, turn.id, files, bucket);
+		if (!staged) return reject(503, "database_unavailable");
+		await fileQuestionFiles(tx, turn.id, staged);
 	}
 	recordDocTurnChange(tx, turn.id, state);
 	return { conversation_id, turn: await projectTurnContext(tx, turn) };
@@ -2267,9 +2269,14 @@ export function docRoutes() {
 			}),
 			async (c) => {
 				const request = await parseAsk(c);
-				const result = await transact(c, (tx) =>
-					reserve(tx, request, { bucket: c.env.DEAL_DOCUMENTS }),
-				);
+				const bucket = c.env.DEAL_DOCUMENTS;
+				const result = request.files
+					? await withStagedQuestionFiles(
+							bucket ?? reject(503, "database_unavailable"),
+							request.files,
+							(staged) => transact(c, (tx) => reserve(tx, request, { staged })),
+						)
+					: await transact(c, (tx) => reserve(tx, request));
 				return reservedTurnResponse(c, result, request.knowledgeDraft);
 			},
 		)

@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { createPageBudget } from './read-budget.mjs';
 import { mountAnswerBlocks, disposeAnswerBlocks } from './ui-answers.generated.js';
 import { selectDocRecord } from './doc-context.js';
@@ -18,10 +19,9 @@ import {
 } from "./conversations-model.js";
 import { uuidv4 } from "./uuid.js";
 
+const { el } = domElements();
 const $ = (id) => document.getElementById(id);
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
+
 
 /** The page of turns this page asks for. */
 const LIMIT = 50;
@@ -83,7 +83,7 @@ function renderHero() {
     $("conversationId").textContent = "";
     $("conversationAsOf").textContent = "";
     $("visibilityWord").textContent = "";
-    $("heroFacts").innerHTML = "";
+    $("heroFacts").replaceChildren();
     return;
   }
   $("conversationAsOf").textContent = asOfText;
@@ -97,7 +97,7 @@ function renderHero() {
     header.pinned ? `Pinned at ${header.pinnedClock}` : "Not pinned",
     header.archived ? `Archived at ${header.archivedClock}` : "Not archived",
   ];
-  $("heroFacts").innerHTML = facts.map((fact) => `<li>${escapeHtml(fact)}</li>`).join("");
+  $("heroFacts").replaceChildren(...childNodes(facts.map((fact) => el("li", null, String(fact ?? "")))));
 }
 
 function renderTurns() {
@@ -122,7 +122,16 @@ function renderTurns() {
       const element = document.createElement('li');
       element.className = 'turn';
       element.tabIndex = -1;
-      element.innerHTML = '<div class="turn-top"><span class="turn-role"></span><span class="turn-clock"></span></div><p class="turn-body"></p><div class="turn-answer"></div>';
+      element.replaceChildren(
+        ...childNodes([
+          el("div", { class: "turn-top" },
+            el("span", { class: "turn-role" }),
+            el("span", { class: "turn-clock" }),
+          ),
+          el("p", { class: "turn-body" }),
+          el("div", { class: "turn-answer" }),
+        ]),
+      );
       item = {element, host:element.querySelector('.turn-answer')};
       renderedTurns.set(identity, item);
     }
@@ -160,14 +169,43 @@ function renderTurns() {
 function renderAccess() {
   const payload = payloadOf();
   const rows = accessRows(payload);
-  $("accessList").innerHTML = rows.map((row) => `<li class="work-item" data-priority="ordinary" data-grantee="${escapeHtml(row.grantee)}">
-    <div><h3 class="access-row">${escapeHtml(row.grantee)}</h3>
-    <div class="work-meta"><span>granted by ${escapeHtml(row.grantedBy)} · ${escapeHtml(row.clock)}</span></div></div>
-    <div class="stack-end"></div>
-  </li>`).join("") || (payload
-    ? `<li class="work-item" data-priority="ordinary"><div><h3 class="access-row">Nobody else can read this conversation</h3><div class="work-meta"><span></span></div></div><div class="stack-end"></div></li>`
-    : "");
-  $("shareControls").innerHTML = shareCandidates(payload, PARTNER_SLUGS).map((row) => `<button class="btn share-toggle" type="button" data-share="${escapeHtml(row.slug)}" aria-pressed="${row.granted}">${row.granted ? "Shared with" : "Not shared with"} ${escapeHtml(row.slug)}</button>`).join("");
+  $("accessList").replaceChildren(
+    ...childNodes(
+      rows.length
+        ? rows.map((row) =>
+            el("li", { class: "work-item", "data-priority": "ordinary", "data-grantee": row.grantee ?? "" },
+              "\n    ", el("div", null,
+                el("h3", { class: "access-row" }, String(row.grantee ?? "")),
+                "\n    ", el("div", { class: "work-meta" },
+                  el("span", null, "granted by ", String(row.grantedBy ?? ""), " · ", String(row.clock ?? "")),
+                ),
+              ),
+              "\n    ", el("div", { class: "stack-end" }),
+              "\n  ",
+            ),
+          )
+        : payload
+          ? el("li", { class: "work-item", "data-priority": "ordinary" },
+              el("div", null,
+                el("h3", { class: "access-row" }, "Nobody else can read this conversation"),
+                el("div", { class: "work-meta" }, el("span", null)),
+              ),
+              el("div", { class: "stack-end" }),
+            )
+          : "",
+    ),
+  );
+  $("shareControls").replaceChildren(
+    ...childNodes(
+      shareCandidates(payload, PARTNER_SLUGS).map((row) =>
+        el("button", { class: "btn share-toggle", type: "button", "data-share": row.slug ?? "", "aria-pressed": row.granted },
+          row.granted ? "Shared with" : "Not shared with",
+          " ",
+          String(row.slug ?? ""),
+        ),
+      ),
+    ),
+  );
   const header = identityHeader(payload);
   for (const id of ["renameInput", "renameSave", "pinToggle", "archiveToggle"]) $(id).disabled = !header;
   $("pinToggle").setAttribute("aria-pressed", header ? String(header.pinned) : "false");
@@ -187,24 +225,59 @@ function renderList() {
   // IN THE VERB'S ORDER. `.map` walks the array as the record layer handed it
   // over; nothing here sorts, filters or regroups, because pinned-first then
   // most-recently-updated is the store's rule and not this page's.
-  list.innerHTML = rows.map((row) => `<li class="work-item" data-priority="${row.pinned ? "deadline" : "ordinary"}" data-conversation="${escapeHtml(row.id)}" data-visibility="${escapeHtml(row.visibility)}">
-    <div>
-      <h3 class="list-title">${escapeHtml(row.title)}</h3>
-      <p class="list-meta">${escapeHtml(row.visibility === "shared" ? "shared" : "private")}${row.pinned ? " · pinned" : ""}${row.archived ? " · archived" : ""}${row.latestClock ? ` · last said ${escapeHtml(row.latestClock)}` : ""} · <span class="mono">${escapeHtml(row.id)}</span></p>
-      <div class="list-open"><button class="btn" type="button" data-open="${escapeHtml(row.id)}">Open this conversation</button></div>
-    </div>
-  </li>`).join("");
-  if (focusedId) [...list.querySelectorAll("[data-open]")].find(button => button.dataset.open === focusedId)?.focus({ preventScroll: true });
+  list.replaceChildren(
+    ...childNodes(
+      rows.map((row) =>
+        el("li", {
+            class: "work-item",
+            "data-priority": row.pinned ? "deadline" : "ordinary",
+            "data-conversation": row.id ?? "",
+            "data-visibility": row.visibility ?? "",
+          },
+          "\n    ", el("div", null,
+            "\n      ", el("h3", { class: "list-title" }, String(row.title ?? "")),
+            "\n      ", el("p", { class: "list-meta" },
+              String((row.visibility === "shared" ? "shared" : "private") ?? ""),
+              row.pinned ? " · pinned" : "",
+              row.archived ? " · archived" : "",
+              row.latestClock ? [" · last said ", String(row.latestClock ?? "")] : "",
+              " · ",
+              el("span", { class: "mono" }, String(row.id ?? "")),
+            ),
+            "\n      ", el("div", { class: "list-open" },
+              el("button", { class: "btn", type: "button", "data-open": row.id ?? "" }, "Open this conversation"),
+            ),
+            "\n    ",
+          ),
+          "\n  ",
+        ),
+      ),
+    ),
+  );
+  if (focusedId)
+    [...list.querySelectorAll("[data-open]")]
+      .find((button) => button.dataset.open === focusedId)
+      ?.focus({ preventScroll: true });
   $("archivedToggle").setAttribute("aria-pressed", String(view.includeArchived));
   $("archivedToggle").textContent = view.includeArchived ? "Hide archived" : "Show archived";
   $("listPagingBlock").hidden = !listPagingState(payload).more;
   const block = $("listState");
   const bare = view.list.state === "read" && rows.length === 0;
   block.hidden = !(loading || bare || view.list.state === "unavailable");
-  block.dataset.state = loading ? "loading" : view.list.state === "unavailable" ? "unavailable" : bare ? "empty" : "ready";
-  $("listStateTitle").textContent = loading ? "Reading conversations…" : view.list.state === "unavailable"
-    ? view.list.sentence
-    : (bare ? LIST_EMPTY : "");
+  block.dataset.state = loading
+    ? "loading"
+    : view.list.state === "unavailable"
+      ? "unavailable"
+      : bare
+        ? "empty"
+        : "ready";
+  $("listStateTitle").textContent = loading
+    ? "Reading conversations…"
+    : view.list.state === "unavailable"
+      ? view.list.sentence
+      : bare
+        ? LIST_EMPTY
+        : "";
 }
 
 /**

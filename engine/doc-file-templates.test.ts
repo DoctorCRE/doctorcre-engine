@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
+import type { Transaction } from "kysely";
 import { Refusal, refuse } from "./answer.ts";
 import { docFileBytes, docFilingTask } from "./doc-file-binding.ts";
 import {
@@ -16,10 +17,13 @@ import {
 	type DocSkillBindings,
 	fileDocTemplateArtifact,
 	openDocSkillArtifact,
+	readDocSkillBytes,
 	skillEdits,
+	storeDocSkillFile,
 } from "./doc-skill-results.ts";
 import { openXmlPackage, openXmlPart } from "./doc-workbook.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
+import type { DB } from "./next-database.d.ts";
 import type { NextSaveEnv } from "./next-door.ts";
 import { SaveRefusal } from "./save.ts";
 import {
@@ -28,6 +32,7 @@ import {
 	db,
 	docClientRequest,
 	issue,
+	openTransactions,
 	other,
 	owner,
 	sharedDeal,
@@ -47,6 +52,12 @@ import {
 	workbook,
 } from "./test-doc-file-templates.ts";
 import worker from "./worker.ts";
+
+const readAsOwner = <T>(run: (tx: Transaction<DB>) => Promise<T>) =>
+	nextTransaction(connectionString, "read", async (tx) => {
+		await setNextReadViewer(tx, owner);
+		return run(tx);
+	});
 
 Object.assign(globalThis, {
 	FixedLengthStream: class extends TransformStream {
@@ -273,22 +284,19 @@ test("Word drafting gates the read, coalesces split runs, injects clauses, and d
 	let allowed = false;
 	let readRule = false;
 	const draft = () =>
-		nextTransaction(connectionString, "read", async (tx) => {
-			await setNextReadViewer(tx, owner);
-			return draftFromFileTemplate(tx, input, {
-				turnId,
-				bindings,
-				state,
-				canReadDeal: (id) => allowed && id === dealId,
-				missingRules: async (_db, target) => {
-					assert.deepEqual(target, {
-						deal_id: dealId,
-						template_key: input.template_key,
-						concepts: ["example_due_date", "example_security"],
-					});
-					return readRule ? [] : [required];
-				},
-			});
+		draftFromFileTemplate(readAsOwner, input, {
+			turnId,
+			bindings,
+			state,
+			canReadDeal: (id) => allowed && id === dealId,
+			missingRules: async (_db, target) => {
+				assert.deepEqual(target, {
+					deal_id: dealId,
+					template_key: input.template_key,
+					concepts: ["example_due_date", "example_security"],
+				});
+				return readRule ? [] : [required];
+			},
 		});
 	assert.deepEqual(await draft(), { status: 404, error: "not_found" });
 	allowed = true;
@@ -359,11 +367,22 @@ test("Word drafting gates the read, coalesces split runs, injects clauses, and d
 	assert.equal(edits.kind, "document_template");
 	if (edits.kind !== "document_template")
 		throw new Error("Expected template filing edits");
-	const file = (target = edits) =>
-		nextTransaction(connectionString, "save", async (tx) => {
+	const file = async (target = edits) => {
+		const [artifact] = await Promise.allSettled([
+			readDocSkillBytes(bindings, turnId, target.sha256),
+		]);
+		const stored = await storeDocSkillFile(
+			connectionString,
+			{ user: "joe" },
+			artifact,
+			turnId,
+			target,
+		);
+		return nextTransaction(connectionString, "save", async (tx) => {
 			await setNextReadViewer(tx, owner);
-			return fileDocTemplateArtifact(tx, bindings, turnId, target);
+			return fileDocTemplateArtifact(tx, artifact, stored, turnId, target);
 		});
+	};
 	const changed = (error: unknown) =>
 		error instanceof SaveRefusal &&
 		error.refusal instanceof Refusal &&
@@ -407,24 +426,53 @@ test("Word drafts refuse same-length replaced template bytes before staging", as
 	});
 	const state = {};
 	assert.deepEqual(
-		await nextTransaction(connectionString, "read", async (tx) => {
-			await setNextReadViewer(tx, owner);
-			return draftFromFileTemplate(
-				tx,
-				{ deal_id: dealId, template_key: "changed_letter" },
-				{
-					bindings,
-					turnId: randomUUID(),
-					state,
-					canReadDeal: () => true,
-					missingRules: async () => [],
-				},
-			);
-		}),
+		await draftFromFileTemplate(
+			readAsOwner,
+			{ deal_id: dealId, template_key: "changed_letter" },
+			{
+				bindings,
+				turnId: randomUUID(),
+				state,
+				canReadDeal: () => true,
+				missingRules: async () => [],
+			},
+		),
 		{ status: 409, error: "target_changed" },
 	);
 	assert.equal(files.size, 1);
 	assert.deepEqual(state, { knowledge_reads: 1 });
+});
+
+test("template drafts read and stage R2 objects after the read transaction closes", async () => {
+	const {
+		ref: { id: dealId },
+	} = await sharedDeal("Example storage deal");
+	const { files, bindings } = bucketMemory();
+	const bytes = word(documentXml(paragraph(run("Template"))));
+	await recordTemplate(files, "closed_letter", bytes);
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const open: number[] = [];
+	const observe =
+		<A extends unknown[], R>(call: (...args: A) => Promise<R>) =>
+		async (...args: A) => {
+			open.push((await openTransactions()) ?? -1);
+			return call(...args);
+		};
+	bucket.get = observe(bucket.get.bind(bucket));
+	bucket.put = observe(bucket.put.bind(bucket));
+	const artifact = await draftFromFileTemplate(
+		readAsOwner,
+		{ deal_id: dealId, template_key: "closed_letter" },
+		{
+			bindings,
+			turnId: randomUUID(),
+			state: {},
+			canReadDeal: () => true,
+			missingRules: async () => [],
+		},
+	);
+	assert.ok("kind" in artifact);
+	assert.deepEqual(open, [0, 0]);
 });
 
 test("Excel drafting returns a formula refusal without staging and serves the successful workbook as an attachment", async () => {
@@ -444,20 +492,17 @@ test("Excel drafting returns a formula refusal without staging and serves the su
 	const turnId = randomUUID();
 	const state: Parameters<typeof draftFromFileTemplate>[2]["state"] = {};
 	const draft = (values: Record<string, number>) =>
-		nextTransaction(connectionString, "read", async (tx) => {
-			await setNextReadViewer(tx, owner);
-			return draftFromFileTemplate(
-				tx,
-				{ template_key: key, deal_id: dealId, values },
-				{
-					turnId,
-					bindings,
-					state,
-					canReadDeal: () => true,
-					missingRules: async () => [],
-				},
-			);
-		});
+		draftFromFileTemplate(
+			readAsOwner,
+			{ template_key: key, deal_id: dealId, values },
+			{
+				turnId,
+				bindings,
+				state,
+				canReadDeal: () => true,
+				missingRules: async () => [],
+			},
+		);
 	assert.deepEqual(await draft({ "Summary!B10": 4 }), {
 		status: 422,
 		error: "formula_cell_protected",
@@ -495,14 +540,32 @@ test("Excel drafting returns a formula refusal without staging and serves the su
 		httpMetadata: { contentType: templateMime.xlsx },
 	});
 	await saveProposal(invalidTurn, { ...artifact, sha256 });
+	const [invalidArtifact] = await Promise.allSettled([
+		readDocSkillBytes(bindings, invalidTurn, sha256),
+	]);
+	const invalidEdits = {
+		kind: "document_template" as const,
+		deal_id: dealId,
+		sha256,
+	};
+	const invalidStore = await storeDocSkillFile(
+		connectionString,
+		{ user: "joe" },
+		invalidArtifact,
+		invalidTurn,
+		invalidEdits,
+	);
+	assert.equal(invalidStore, undefined);
 	await assert.rejects(
 		nextTransaction(connectionString, "save", async (tx) => {
 			await setNextReadViewer(tx, owner);
-			return fileDocTemplateArtifact(tx, bindings, invalidTurn, {
-				kind: "document_template",
-				deal_id: dealId,
-				sha256,
-			});
+			return fileDocTemplateArtifact(
+				tx,
+				invalidArtifact,
+				invalidStore,
+				invalidTurn,
+				invalidEdits,
+			);
 		}),
 		(error: unknown) =>
 			error instanceof SaveRefusal && error.refusal.error === "target_changed",
@@ -1011,6 +1074,45 @@ test("an expired blocked Deal filing can obtain a fresh review and save both des
 	assert.equal(
 		(await sendMac({ kind: "authorize_local", ...fresh.ids })).status,
 		200,
+	);
+});
+
+test("Deal filing writes the template to R2 only after approval and outside the save", async () => {
+	const { turn, deal_id, sha256, partner, bindings, files } =
+		await localTemplateFixture();
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const open: number[] = [];
+	const observe =
+		<A extends [string, ...unknown[]], R>(call: (...args: A) => Promise<R>) =>
+		async (...args: A) => {
+			if (args[0].startsWith("sha256/"))
+				open.push((await openTransactions()) ?? -1);
+			return call(...args);
+		};
+	bucket.head = observe(bucket.head.bind(bucket));
+	bucket.put = observe(bucket.put.bind(bucket));
+	const path = `/turns/${turn}/confirmation`;
+	const edits = { kind: "document_template", deal_id, sha256 };
+	const wrong = await partner(path, {
+		idempotency_key: randomUUID(),
+		edits: { ...edits, deal_id: randomUUID() },
+	});
+	assert.equal(wrong.status, 409);
+	assert.equal((await wrong.json<{ error: string }>()).error, "target_changed");
+	const stranger = await docClientRequest(
+		"dell",
+		connectionString,
+		bindings,
+	)(path, { idempotency_key: randomUUID(), edits });
+	assert.equal(stranger.status, 404);
+	assert.deepEqual(open, [], "a refused filing touches no stored file");
+	const saved = await partner(path, { idempotency_key: randomUUID(), edits });
+	assert.equal(saved.status, 200, await saved.clone().text());
+	assert.ok(files.has(`sha256/${sha256}`));
+	assert.deepEqual(
+		open,
+		[0, 0, 0],
+		"the filing stores and checks the file with no transaction open",
 	);
 });
 

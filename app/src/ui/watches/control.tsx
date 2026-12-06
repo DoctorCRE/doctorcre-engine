@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { dealCutover } from "../deal-cutover.ts";
 import { createEngineWatchClient, createWatchClient, type WatchClient } from "./client.ts";
@@ -10,6 +10,21 @@ type Command = {
   args: Subject & { idempotency_key: string; subscription_id?: string; base_version?: number; policy?: Policy };
 };
 type Phase = "loading" | "ready" | "saving" | "unknown" | "unavailable" | "missing" | "retired";
+type WatchEvent = "read" | "confirmed" | "save" | "uncertain" | "failed" | "absent" | "retire";
+const watchTransitions: Record<Phase, Partial<Record<WatchEvent, Phase>>> = {
+  loading: { read: "loading", confirmed: "ready", failed: "unavailable", absent: "missing", retire: "retired" },
+  ready: { read: "loading", save: "saving", retire: "retired" },
+  saving: { read: "loading", uncertain: "unknown", absent: "missing", retire: "retired" },
+  unknown: { save: "saving", retire: "retired" },
+  unavailable: { read: "loading", retire: "retired" },
+  missing: { retire: "retired" },
+  retired: {},
+};
+
+function watchTransition(phase: Phase, event: WatchEvent): Phase {
+  return watchTransitions[phase][event] ?? phase;
+}
+
 export function WatchControl({
   subject,
   client,
@@ -23,7 +38,7 @@ export function WatchControl({
   const frozen = cutover !== null;
   const opened = useRef(false);
   const [watch, setWatch] = useState<Watch | null | undefined>();
-  const [phase, setPhase] = useState<Phase>("loading");
+  const [phase, dispatch] = useReducer(watchTransition, "loading");
   const [policy, setPolicy] = useState<Policy>(() => defaultPolicy(subject));
   const [days, setDays] = useState("30, 90");
   const [months, setMonths] = useState("");
@@ -38,7 +53,7 @@ export function WatchControl({
     lifetime.current.controller.abort();
     pending.current = null;
     setWatch(undefined);
-    setPhase("retired");
+    dispatch("retire");
     setMessage("Sign in again to inspect this watch.");
   }, []);
   const read = useCallback(
@@ -46,12 +61,12 @@ export function WatchControl({
       const life = lifetime.current;
       if (life.retired) return;
       const sequence = ++life.sequence;
-      setPhase("loading");
+      dispatch("read");
       const outcome = await client("read-subject-watch-v2", subject, life.controller.signal);
       if (life.retired || sequence !== life.sequence) return;
       if (outcome.kind === "missing" && (frozen || engine)) {
         setWatch(undefined);
-        setPhase("missing");
+        dispatch("absent");
         setMessage(engine ? "Watch settings are not available for this deal." : "");
         return;
       }
@@ -60,7 +75,7 @@ export function WatchControl({
         return;
       }
       if (outcome.kind !== "confirmed") {
-        setPhase("unavailable");
+        dispatch("failed");
         setMessage("Watch state unavailable. Previous confirmation may be out of date.");
         return;
       }
@@ -71,14 +86,14 @@ export function WatchControl({
         previous.id === outcome.watch.id &&
         outcome.watch.lifecycle_version < previous.lifecycle_version
       ) {
-        setPhase("unavailable");
+        dispatch("failed");
         setMessage("Watch read is stale. Previous confirmation is kept. Refresh before making changes.");
         return;
       }
       confirmedWatch.current = outcome.watch;
       window.dispatchEvent(new Event("doctorcre-watch-confirmed"));
       setWatch(outcome.watch);
-      setPhase("ready");
+      dispatch("confirmed");
       if (!edited.current && outcome.watch) {
         setPolicy(outcome.watch.policy);
         setDays((outcome.watch.policy.lease_threshold_days ?? []).join(", "));
@@ -152,14 +167,14 @@ export function WatchControl({
       pending.current = { verb, args };
     }
     const command = pending.current;
-    setPhase("saving");
+    dispatch("save");
     setMessage("Saving watch.");
     const outcome = await client(command.verb, command.args, life.controller.signal);
     if (life.retired) return;
     if (outcome.kind === "missing" && engine) {
       pending.current = null;
       setWatch(undefined);
-      setPhase("missing");
+      dispatch("absent");
       setMessage("Watch settings are not available for this deal.");
       return;
     }
@@ -168,7 +183,7 @@ export function WatchControl({
       return;
     }
     if (outcome.kind === "unknown") {
-      setPhase("unknown");
+      dispatch("uncertain");
       setMessage("Outcome unknown. Keep this tab open. Retry sends the identical request and key.");
       return;
     }

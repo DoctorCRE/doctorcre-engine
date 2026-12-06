@@ -68,37 +68,66 @@ type CleanupBucket = Pick<R2Bucket, "list" | "delete">;
 type Metadata = Omit<QuestionFiles[number]["metadata"], "sha256"> & {
 	id: string;
 };
+type QuestionFile = Metadata & { r2_key: string; sha256: string };
+export type StagedQuestionFiles = {
+	expires_at: string;
+	files: (QuestionFiles[number]["metadata"] & { id: string; r2_key: string })[];
+	filed: boolean;
+};
 const fields = sql`id, name, content_type, bytes`;
 
-export async function storeQuestionFiles(
-	tx: Transaction<DB>,
-	turn: string,
-	files: QuestionFiles,
+// Uploads before the turn's transaction opens; objects stay only if run files them and commits.
+export async function withStagedQuestionFiles<T>(
 	bucket: Bucket,
+	files: QuestionFiles,
+	run: (staged: StagedQuestionFiles) => Promise<T>,
 ) {
 	const expires = Date.now() + lifetime;
-	for (const [i, { data, metadata }] of files.entries()) {
-		const id = crypto.randomUUID();
-		const key = `${prefix}${expires}/${id}`;
-		const stored = await bucket.put(key, data, {
-			httpMetadata: { contentType: metadata.content_type },
-			onlyIf: { etagDoesNotMatch: "*" },
-			sha256: metadata.sha256,
-		});
-		if (!stored) throw new Error("Doc question file key already exists");
-		await tx
-			.insertInto("doc_turn_attachment")
-			.values({
-				...metadata,
-				id,
+	const staged: StagedQuestionFiles = {
+		expires_at: new Date(expires).toISOString(),
+		files: [],
+		filed: false,
+	};
+	let keep = false;
+	try {
+		for (const { data, metadata } of files) {
+			const id = crypto.randomUUID();
+			const r2_key = `${prefix}${expires}/${id}`;
+			const stored = await bucket.put(r2_key, data, {
+				httpMetadata: { contentType: metadata.content_type },
+				onlyIf: { etagDoesNotMatch: "*" },
+				sha256: metadata.sha256,
+			});
+			if (!stored) throw new Error("Doc question file key already exists");
+			staged.files.push({ ...metadata, id, r2_key });
+		}
+		const result = await run(staged);
+		keep = staged.filed;
+		return result;
+	} finally {
+		if (!keep && staged.files.length)
+			await bucket.delete(staged.files.map(({ r2_key }) => r2_key));
+	}
+}
+
+export async function fileQuestionFiles(
+	tx: Transaction<DB>,
+	turn: string,
+	staged: StagedQuestionFiles,
+) {
+	await tx
+		.insertInto("doc_turn_attachment")
+		.values(
+			staged.files.map((file, i) => ({
+				...file,
 				owner_user_id: ACTING_USER,
 				turn_id: turn,
 				position: i + 1,
-				expires_at: new Date(expires).toISOString(),
-				r2_key: key,
-			})
-			.execute();
-	}
+				expires_at: staged.expires_at,
+			})),
+		)
+		.execute();
+	staged.filed = true;
 }
 
 export async function claimedQuestionFiles(
@@ -115,11 +144,10 @@ export async function claimedQuestionFiles(
 	return rows;
 }
 
-export async function readQuestionFile(
+export async function findQuestionFile(
 	tx: Transaction<DB>,
 	claim: string,
 	attachment: string,
-	bucket: Bucket | undefined,
 ) {
 	const {
 		rows: [turn],
@@ -130,24 +158,25 @@ export async function readQuestionFile(
 			and claim_state @> '{"prompt_released":true}'::jsonb
 		for update
 	`.execute(tx);
-	if (!turn || !bucket) return null;
+	if (!turn) return null;
 	await sql`select set_config('engine.doc_attachment_claim', ${claim}, true)`.execute(
 		tx,
 	);
-	const lookup = sql<Metadata & { r2_key: string; sha256: string }>`
-		select ${fields}, r2_key, sha256 from doc_turn_attachment where id = ${attachment} and turn_id = ${turn.id}
-	`;
 	const {
 		rows: [file],
-	} = await lookup.execute(tx);
-	if (!file) return null;
+	} = await sql<QuestionFile>`
+		select ${fields}, r2_key, sha256 from doc_turn_attachment where id = ${attachment} and turn_id = ${turn.id}
+	`.execute(tx);
+	return file ?? null;
+}
+
+export async function readQuestionFile(bucket: Bucket, file: QuestionFile) {
 	const stored = await bucket.get(file.r2_key);
 	if (!stored) return null;
 	const data = await new Response(stored.body).arrayBuffer();
 	if (
 		data.byteLength !== file.bytes ||
-		sha256(new Uint8Array(data)) !== file.sha256 ||
-		!(await lookup.execute(tx)).rows.length
+		sha256(new Uint8Array(data)) !== file.sha256
 	)
 		return null;
 	return { data, name: file.name, content_type: file.content_type };

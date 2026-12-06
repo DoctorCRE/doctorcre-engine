@@ -1248,6 +1248,9 @@ for (const [failure, wake] of [
       }
       return Response.json({ conversation, turns: [finished ? answered : queuedTurn] });
     });
+    await page.addInitScript(() => {
+      Math.random = () => 0.5;
+    });
     await pausedClock(page, new Date(created_at));
     const live = await docSocket(page, { autoHello: false });
     await openWaitingChat(page, origin);
@@ -1293,6 +1296,53 @@ for (const [failure, wake] of [
     assert.equal(finalReads, 2, "a successful read clears its retry");
   });
 }
+
+test("Ask Doc respects Retry-After on focus and stops after three automatic retries", async (t) => {
+  let throttled = false;
+  let failedReads = 0;
+  const { page, origin } = await docChatFixture(t, (request) => {
+    const path = new URL(request.url).pathname;
+    if (path === "/api/engine/doc/conversations")
+      return Response.json({ conversations: [conversation], next_before: null });
+    if (path !== detailPath) return Response.json({}, { status: 404 });
+    if (!throttled) return Response.json({ conversation, turns: [queuedTurn] });
+    failedReads++;
+    return Response.json({}, { status: 429, headers: { "retry-after": "3" } });
+  });
+  await page.addInitScript(() => {
+    Math.random = () => 0.5;
+  });
+  await pausedClock(page, new Date(created_at));
+  const live = await docSocket(page, { autoHello: false });
+  await openWaitingChat(page, origin);
+  const initial = page.waitForResponse(`${origin}${optedInDetailPath}`);
+  await live.hello();
+  await initial;
+
+  throttled = true;
+  const firstFailure = page.waitForResponse(
+    (response) => response.url().endsWith(optedInDetailPath) && response.status() === 429,
+  );
+  await live.notice();
+  await firstFailure;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.clock.runFor(2_999);
+  assert.equal(failedReads, 1);
+  for (const count of [2, 3, 4]) {
+    await expect
+      .poll(async () => {
+        await page.clock.runFor(1_000);
+        return failedReads;
+      })
+      .toBe(count);
+  }
+  await page.clock.runFor(30_000);
+  assert.equal(failedReads, 4);
+  throttled = false;
+  const resumed = page.waitForResponse(`${origin}${optedInDetailPath}`);
+  await live.notice();
+  assert.equal((await resumed).status(), 200);
+});
 
 test("An unavailable chat keeps the unsent question and other recent chats for the same account", async (t) => {
   const other = { ...conversation, id: answeredTurn.id, title: "Another example chat" };
