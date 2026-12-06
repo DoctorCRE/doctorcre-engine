@@ -61,6 +61,90 @@ const boards = [
   ["heavy", heavyLeadBoard],
 ] as const;
 
+for (const assist of ["off", "on"] as const)
+  test(`Leads keeps the last Nurture card clear of Stage with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    await browser.setViewport({ width: 700, height: 900 });
+    await stubLeads(browser, populatedLeadBoard);
+    await openBoard(app, browser);
+    await browser.evaluate((assist) => {
+      document.documentElement.dataset.colorAssist = assist;
+      return null;
+    }, assist);
+    await openTerritory(browser);
+    const lane = '#leadBoard [data-stage="nurture_drip"]';
+    await browser.locator(`${lane} [data-expand-stage]`).click();
+    await browser.evaluate((lane) => {
+      document.querySelector(`${lane} .lead-card:last-child`)?.scrollIntoView({ block: "start", behavior: "instant" });
+      return null;
+    }, lane);
+    await settled(browser);
+    const clear = () =>
+      browser.evaluate((lane) => {
+        const card = document.querySelector(`${lane} .lead-card:last-child`);
+        const stage = document.querySelector(".stage-nav")?.getBoundingClientRect();
+        const button = card?.querySelector(".lead-open");
+        const name = button?.querySelector("[data-lead-name]")?.getBoundingClientRect();
+        const action = button?.getBoundingClientRect();
+        const hit = name && document.elementFromPoint((name.left + name.right) / 2, (name.top + name.bottom) / 2);
+        return Boolean(
+          stage &&
+            name &&
+            action &&
+            name.top >= stage.bottom &&
+            action.top >= stage.bottom &&
+            hit?.closest(".lead-open") === button,
+        );
+      }, lane);
+    expect(await clear(), "the last card's name and action clear Stage").toBe(true);
+    await browser.locator(`${lane} .lead-card:last-child [data-quick-menu]`).focus();
+    for (let step = 0; step < 3; step++) await browser.keyboard.press("Shift+Tab");
+    await settled(browser);
+    expect(await clear(), "reverse keyboard focus keeps the last card clear of Stage").toBe(true);
+    const focusClear = await browser.evaluate((lane) => {
+      const focused = document.activeElement;
+      const stage = document.querySelector(".stage-nav")?.getBoundingClientRect();
+      return Boolean(
+        focused?.closest(lane) &&
+          focused.matches(":focus-visible") &&
+          stage &&
+          focused.getBoundingClientRect().top >= stage.bottom,
+      );
+    }, lane);
+    expect(focusClear, "the reverse-Tab target is visible below Stage").toBe(true);
+  });
+
+test("Leads keeps toolbar focus paint inside its scrolling strip", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await browser.setViewport({ width: 1024, height: 768 });
+  await stubLeads(browser, populatedLeadBoard);
+  await openBoard(app, browser);
+  await browser.locator("#appTabsSlot > button:nth-of-type(2)").focus();
+  const ring = await browser.evaluate(() => {
+    const focused = document.activeElement;
+    const strip = document.querySelector("#appTabsSlot")?.getBoundingClientRect();
+    if (!focused || !strip || !focused.closest("#appTabsSlot")) return null;
+    const box = focused.getBoundingClientRect();
+    const style = getComputedStyle(focused);
+    const out = Math.max(0, Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset));
+    return {
+      visible: focused.matches(":focus-visible"),
+      clear:
+        box.top - out >= strip.top &&
+        box.bottom + out <= strip.bottom &&
+        box.left - out >= strip.left &&
+        box.right + out <= strip.right,
+    };
+  });
+  expect(ring).toEqual({ visible: true, clear: true });
+});
+
 // The owner's rule for every board (2026-11-24, 2026-12-04): on a computer the page never scrolls, whatever is open.
 // Stage lanes meet flush at hairline seams, run down to the docked Territory and scroll their own cards.
 for (const [state, board] of boards)

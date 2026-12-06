@@ -17,6 +17,7 @@
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) input::placeholder { color: var(--fg-quiet); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) select { width: 100%; }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+.leads-body #appTabsSlot button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(h1, h2, h3) { margin: 0; font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) h1 { font-size: var(--font-size-4); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) h2 { font-size: var(--font-size-3); }
@@ -405,6 +406,7 @@ dialog::backdrop { background: var(--scrim); }
 }
 /* Phone and small touch screen: the page scrolls. Search shares its row with Territory and refresh, the filters take two compact rows, and Stage stays pinned. */
 @media (max-width: 1023px) {
+  html:has(body.leads-body .leads-workspace) { scroll-padding-block-start: calc(2 * (var(--touch) + 2 * var(--space-2) + var(--hairline-width)) + var(--touch)); }
   .leads-workspace { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); align-content: start; }
   :is(.leads-workspace, .leads-toolbar, .lead-surface) > * { grid-column: 1 / -1; min-width: 0; }
   .leads-toolbar > .search { grid-area: 1 / 1; margin-bottom: var(--space-2); }
@@ -432,6 +434,7 @@ dialog::backdrop { background: var(--scrim); }
 }
 /* A turned phone or a short screen: the filters and Stage join the search row and Stage stops pinning, so a lead's name and owner show above the bottom menu. */
 @media (max-width: 1023px) and (max-height: 500px) {
+  html:has(body.leads-body .leads-workspace) { scroll-padding-block-start: 0; }
   .leads-workspace { grid-template-columns: minmax(7.5rem, 1fr) minmax(0, 2fr) minmax(7.5rem, 1fr) auto; }
   .controls { grid-area: 1 / 2; margin: calc(-1 * var(--ring)) 0 calc(var(--space-2) - var(--ring)); }
   .controls > label { flex: 0 0 9.5rem; }
