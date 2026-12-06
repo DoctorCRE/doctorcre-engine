@@ -1,3 +1,4 @@
+import { warnScriptError } from '../script-errors.ts';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
@@ -117,7 +118,13 @@ async function* artifactInputs(bytes, path, budget, depth = 0) {
     // Fatal decoding keeps unknown binaries and encodings from being skipped.
     const text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     let json;
-    try { json = JSON.parse(text); } catch { /* Most source files are not JSON. */ }
+    try { json = JSON.parse(text); }
+    catch (error) {
+      if (!(error instanceof SyntaxError)) {
+        warnScriptError('Client data check JSON could not be read', error);
+        throw error;
+      }
+    }
     if (json?.schema === 'doctorcre-private-name-hashes.v1') throw new Error('public privacy corpus');
     yield { path, text };
   }

@@ -7,6 +7,7 @@ import { chromium } from "playwright";
 import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
+import { warnScriptError } from "./script-errors.ts";
 
 type ProofPage = Pick<Page, "getByRole" | "evaluate"> & {
   route(pattern: string, handler: (route: Route) => Promise<void>): Promise<unknown>;
@@ -141,7 +142,9 @@ export async function prove({ origin, commit, ref, proposalId, foreignRef, timeo
         let rpc: unknown;
         try {
           rpc = request.postDataJSON();
-        } catch {}
+        } catch (error) {
+          warnScriptError("Reply action proof request body could not be read", error);
+        }
         if (
           object(rpc) &&
           object(rpc.params) &&

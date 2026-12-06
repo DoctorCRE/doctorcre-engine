@@ -4,9 +4,23 @@ import { readFile } from 'node:fs/promises';
 import { init, parse } from 'es-module-lexer';
 import { spawnSync } from 'node:child_process';
 import { ClientLint } from '../scripts/client-lint-rules.mjs';
-import { isUiAsset, uiAssets } from '../scripts/ui-bundle.mjs';
+import { isUiAsset, uiAssets, uiBundle } from '../scripts/ui-bundle.mjs';
 
 const readSource = path => readFile(new URL('../' + path, import.meta.url));
+
+test('UI source probing reports unexpected reads while preserving successful extension fallback', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const entry = 'src/ui/synthetic-bundle';
+  const bundled = await uiBundle(async path => {
+    if (path === `${entry}.tsx`) throw Error(`Missing generated module input ${path}`);
+    if (path === `${entry}.ts`) return 'export { value } from "./synthetic-value";';
+    if (path === 'src/ui/synthetic-value.tsx') throw Object.assign(Error('synthetic read detail'), { code: 'EIO' });
+    if (path === 'src/ui/synthetic-value.ts') return 'export const value = 123;';
+    assert.fail('Unexpected source probe');
+  }, entry);
+  assert.match(bundled.toString(), /123/);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['UI source read failed', 'EIO']]);
+});
 
 test('lead guidance loads without unrelated page UI and shares the React runtime with deal forms', async () => {
   const assets = await uiAssets(readSource);

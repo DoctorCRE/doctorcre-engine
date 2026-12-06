@@ -1,3 +1,4 @@
+import { closeProofResource, warnCleanupError, warnScriptError } from './script-errors.ts';
 import { guardProofReads } from './proof-read-guard.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
@@ -106,11 +107,11 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
         return { newPage: async () => {
           const context = connection.contexts()[0];
           if (!context) throw insufficient('Signed-in context unavailable');
-          pendingPage = context.newPage().catch(() => { throw insufficient('Signed-in page unavailable'); });
-          return pendingPage;
+          pendingPage = context.newPage();
+          return pendingPage.catch(() => { throw insufficient('Signed-in page unavailable'); });
         }, close: () => cleanup ||= (async () => {
-          try { await pendingPage?.then(page => page.close()).catch(() => {}); }
-          finally { await connection.close(); }
+          await closeProofResource('Historical close window proof page cleanup failed', pendingPage);
+          await closeProofResource('Historical close window proof connection close failed', connection);
         })() };
       } };
       browser = await launchProofBrowser(borrowed,{timeout:remaining()},{signal:controller.signal});
@@ -118,19 +119,25 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
       guard = await guardProofReads(page, origin, ['deal-room-board', 'ideal-client-profile']);
       page.on('request', request => {
         if (new URL(request.url()).origin !== origin) return;
-        try { if (request.postDataJSON()?.params?.name === 'ideal-client-profile') reads++; } catch {}
+        try { if (request.postDataJSON()?.params?.name === 'ideal-client-profile') reads++; }
+        catch (error) { warnScriptError('Historical close window proof request body could not be read', error); }
       });
       page.on('response', response => {
         const request = response.request();
         if (new URL(response.url()).origin !== origin) return;
-        let body; try { body = request.postDataJSON(); } catch { return; }
+        let body;
+        try { body = request.postDataJSON(); }
+        catch (error) {
+          warnScriptError('Historical close window proof response request body could not be read', error);
+          return;
+        }
         if (body?.params?.name !== 'ideal-client-profile') return;
         payload = response.json().then(envelope => {
           const text = envelope.result?.content?.find(item => item.type === 'text')?.text;
           if (!text) throw insufficient('Historical response unavailable');
           return JSON.parse(text);
         });
-        payload.catch(() => {});
+        void payload.catch(error => warnCleanupError('Historical close window proof response could not be read', error));
       });
       try { await page.goto(`${origin}/?view=charts`, { waitUntil: "domcontentloaded" }); } catch { throw insufficient('Signed-in page navigation unavailable'); }
       assert.notEqual(new URL(page.url()).pathname, '/leads', 'Historical client fit belongs on charts');
@@ -156,7 +163,11 @@ export async function prove({ origin, expectedCommit, cdpUrl, timeoutMs = 30000,
     guard?.assertSafe();
     if (controller.signal.aborted || error.name === 'TimeoutError') throw insufficient('Proof deadline exceeded');
     throw error;
-  } finally { clearTimeout(timer); await browser?.close(); guard?.assertSafe(); }
+  } finally {
+    clearTimeout(timer);
+    await closeProofResource('Historical close window proof browser close failed', browser);
+    guard?.assertSafe();
+  }
 }
 
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {

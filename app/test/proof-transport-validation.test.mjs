@@ -8,12 +8,38 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { checkProofSource, checkProofTransports, proofRunners } from '../scripts/proof-transport-check.mjs';
 import { launchProofBrowser, readAppRelease, proofFetch } from '../scripts/app-release-reader.mjs';
+import { guardProofReads } from '../scripts/proof-read-guard.ts';
 
 const exec = promisify(execFile);
 const runners = (await proofRunners()).filter(name => name !== 'prove-loop-lint-coverage.mjs');
 
 test('every production proof obeys the transport allowlist', async () => {
   assert.deepEqual(await checkProofTransports(), []);
+});
+
+test('the proof read guard reports a malformed request body and still blocks the request', async t => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  let handler;
+  const page = { async route(_pattern, handle) { handler = handle; } };
+  const guard = await guardProofReads(page, 'https://example.test', ['synthetic-read']);
+  const requests = [];
+  const route = {
+    request: () => ({
+      url: () => 'https://example.test/mcp',
+      method: () => 'POST',
+      postDataJSON: () => { throw new SyntaxError('synthetic body detail'); },
+    }),
+    async abort() { requests.push('abort'); },
+    async fallback() { requests.push('fallback'); },
+  };
+  await handler(route);
+  assert.deepEqual(requests, ['abort']);
+  assert.throws(() => guard.assertSafe(), { exitCode: 1 });
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['Proof request body could not be read', 'SyntaxError']]);
+});
+
+test('proof transport parse errors omit the source line', () => {
+  assert.deepEqual(checkProofSource('const = "synthetic parser detail";'), ['proof.mjs: Proof source parse failed (SyntaxError)']);
 });
 
 for (const source of [

@@ -1,3 +1,4 @@
+import { closeProofResource, warnCleanupError } from './script-errors.ts';
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
@@ -111,12 +112,15 @@ export async function prove({ origin, fixture = false, timeoutMs = 30000, engine
         const body = Buffer.from(await response.arrayBuffer()); bytes += body.length;
         assert.ok(bytes <= 16 * 1024 * 1024, 'byte budget');
         await route.fulfill({ status: 200, contentType: response.headers.get('content-type') || '', body });
-      } catch { await route.abort().catch(() => {}); }
+      } catch (error) {
+        warnCleanupError('Email source disclosure proof asset read or route fulfill failed', error);
+        await route.abort().catch(error => warnCleanupError('Email source disclosure proof route abort failed', error));
+      }
     });
     await page.goto(origin + '/__disclosure-proof');
     const observation = await observe(page);
     return { status: 'fixture_pass', deployed_asset_fixture: observation, natural_authenticated_observation: 'not_executed', requests };
-  } finally { await browser?.close(); }
+  } finally { await closeProofResource('Email source disclosure proof browser close failed', browser); }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

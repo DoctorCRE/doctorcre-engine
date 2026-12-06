@@ -8,6 +8,7 @@ import { parseOpportunityTiming } from "../src/ui/lead-opportunity-timing.ts";
 import { launchProofBrowser, proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
+import { closeProofResource } from "./script-errors.ts";
 
 const insufficient = (message: string) => Object.assign(Error(message), { exitCode: 78 });
 type Options = {
@@ -221,7 +222,7 @@ export async function prove({
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
-          void page?.close().catch(() => {});
+          void closeProofResource("Lead opportunity timing proof page close failed at deadline", page);
           reject(insufficient("Proof deadline expired"));
         }, timeoutMs);
       }),
@@ -233,9 +234,9 @@ export async function prove({
   } finally {
     clearTimeout(timer);
     controller.abort();
-    await page?.close().catch(() => {});
+    await closeProofResource("Lead opportunity timing proof page close failed", page);
     await Promise.allSettled([acquisition, pageAcquisition]);
-    await browser?.close().catch(() => {});
+    await closeProofResource("Lead opportunity timing proof browser close failed", browser);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

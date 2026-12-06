@@ -10,6 +10,7 @@ import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
 import { chromium } from "./proof-browser.mjs";
+import { closeProofResource, warnCleanupError } from "./script-errors.ts";
 
 const phoneDigits = (text: string) => text.replace(/\D/g, "").replace(/^1(?=\d{10,}$)/, "");
 const insufficient = (message: string) => Object.assign(Error(message), { exitCode: 78 });
@@ -106,7 +107,7 @@ export async function prove({
         r.request().postDataJSON()?.params?.arguments?.view === "research",
       { timeout: remaining() },
     );
-    read.catch(() => {});
+    void read.catch((error) => warnCleanupError("Vendor meetings proof response wait failed", error));
     await activePage.goto(`${origin}/vendors`, { timeout: remaining() });
     await activePage.getByRole("button", { name: "People worth meeting", exact: true }).click({ timeout: remaining() });
     const section = activePage.getByRole("region", { name: "People worth meeting" });
@@ -207,7 +208,7 @@ export async function prove({
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           controller.abort();
-          void page?.close().catch(() => {});
+          void closeProofResource("Vendor meetings proof page close failed at deadline", page);
           reject(insufficient("Proof deadline expired"));
         }, timeoutMs);
       }),
@@ -219,9 +220,9 @@ export async function prove({
   } finally {
     clearTimeout(timer);
     controller.abort();
-    await page?.close().catch(() => {});
+    await closeProofResource("Vendor meetings proof page close failed", page);
     await Promise.allSettled([acquisition, pageAcquisition]);
-    await browser?.close().catch(() => {});
+    await closeProofResource("Vendor meetings proof browser close failed", browser);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

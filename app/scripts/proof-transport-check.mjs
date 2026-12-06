@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 import { stripTypeScriptTypes } from 'node:module';
+import { scriptErrorKind } from './script-errors.ts';
 
 const networkModules = /^(?:node:)?(?:https?|http2|net|tls|dgram|dns|undici)(?:\/|$)|^(?:axios|got|node-fetch|ws)$/;
 const controlledImports = new Map([
@@ -15,17 +16,20 @@ const controlledImports = new Map([
 function parseProofSource(source, filename) {
   if (filename.endsWith('.ts')) {
     try { source = stripTypeScriptTypes(source, { mode: 'strip', sourceUrl: filename }); }
-    catch (error) { throw new Error(`Node TypeScript stripping refused: ${error.message}`, { cause: error }); }
+    catch (error) { return { error: `${filename}: Node TypeScript stripping refused (${scriptErrorKind(error)})` }; }
   }
-  return parseSync(source, { sourceType: 'module', configFile: false, babelrc: false });
+  try { return { ast: parseSync(source, { sourceType: 'module', configFile: false, babelrc: false }) }; }
+  catch (error) { return { error: `${filename}: Proof source parse failed (${scriptErrorKind(error)})` }; }
 }
 
 export function checkProofSource(source, filename = 'proof.mjs') {
+  const parsed = parseProofSource(source, filename);
+  return parsed.error ? [parsed.error] : checkParsedProofSource(parsed.ast, filename);
+}
+
+function checkParsedProofSource(ast, filename) {
   const errors = [];
   const fail = (node, reason) => errors.push(`${filename}:${node.loc?.start.line || 1}: ${reason}`);
-  let ast;
-  try { ast = parseProofSource(source, filename); }
-  catch (error) { return [`${filename}: ${error.message}`]; }
   const subprocessNames = new Set();
   for (const node of ast.program.body) if (node.type === 'ImportDeclaration' && node.source.value.replace(/^node:/, '') === 'child_process') for (const specifier of node.specifiers) subprocessNames.add(specifier.local.name);
   function visit(node, parent) {
@@ -112,12 +116,14 @@ export async function checkProofTransports(root = new URL('../', import.meta.url
       catch { errors.push(`${filename}: invalid JSON import`); }
       return;
     }
-    errors.push(...checkProofSource(source, filename.replace(/^scripts\//, '')));
+    const parsed = parseProofSource(source, filename.replace(/^scripts\//, ''));
+    if (parsed.error) {
+      errors.push(parsed.error);
+      return;
+    }
+    errors.push(...checkParsedProofSource(parsed.ast, filename.replace(/^scripts\//, '')));
     if (depth === 0) return;
-    let ast;
-    try { ast = parseProofSource(source, filename); }
-    catch { return; }
-    for (const node of ast.program.body) {
+    for (const node of parsed.ast.program.body) {
       if (!['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(node.type)) continue;
       if (node.source?.value.startsWith('.')) await inspect(new URL(node.source.value, url), depth - 1);
     }
