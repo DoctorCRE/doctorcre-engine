@@ -274,6 +274,18 @@ viewpoints:
     tables:
       - next.post
       - next.post_media
+  - id: paid-ads
+    name: Paid ads
+    desc: Ad versions, approvals, delivery controls and spend.
+    distance: 0
+    tables:
+      - next.ad
+      - next.ad_version
+      - next.ad_approval
+      - next.ad_handoff
+      - next.ad_control
+      - next.ad_spend_ceiling
+      - next.ad_spend_reading
   - id: marketing-categories
     name: Marketing categories
     desc: Tables in this area and their foreign keys, including links to other areas.

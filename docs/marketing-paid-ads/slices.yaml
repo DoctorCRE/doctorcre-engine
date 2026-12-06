@@ -1,0 +1,168 @@
+- title: "Database holds approved ad versions, whole-cent caps and the monthly spend ceiling"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "Saved fields: schema/add-paid-ads.sql applies once to the pinned next.sql inside one transaction, a second application fails inside its transaction and leaves the schema unchanged, and schema/next.sql builds the same tables, columns, constraints, triggers and grants as the pinned schema plus the migration."
+      proof: { kind: test }
+    - text: "Saved fields: ad_version refuses daily_cap_cents 999 (ad_version_daily_cap_floor), lifetime_cap_cents 9999 (ad_version_lifetime_cap_floor), a daily cap above the lifetime cap (ad_version_daily_within_lifetime) and a 91-day flight (ad_version_flight); every money column is bigint and no ad table has a numeric, real or double precision column."
+      proof: { kind: test }
+    - text: "D-1: an approved version cannot change: update or delete of ad_version fails with ad_version_never_changes, a new version on an approved ad fails with ad_version_while_draft, and update or delete of ad_approval fails with ad_approval_never_changes."
+      proof: { kind: test }
+    - text: "PA-4: an approval by a non-account partner fails with ad_approval_by_account_partner, of an older version with ad_approval_latest_version, starting at or before approved_at with ad_approval_starts_ahead, and moving an ad to approved without an approval row fails at commit with ad_approved_has_approval."
+      proof: { kind: test }
+    - text: "PA-4, D-4: with a 100000-cent January ceiling and a live 50000-cent ad, a second 50000-cent January approval saves and a third fails at commit with ad_approval_within_ceiling; a flight touching February with no February row fails with ad_approval_needs_ceiling; a stopped ad counts only its recorded spend; two concurrent approvals that together pass the ceiling leave exactly one saved."
+      proof: { kind: test }
+    - text: "Status moves: ad_status_moves allows exactly the drawn moves and refuses every other pair; ad_final refuses any change to a stopped, ended, failed or discarded ad; ad_stopped_or_failed_says_why and ad_final_at hold."
+      proof: { kind: test }
+    - text: "PA-11: tracked_link accepts ad_id for the ad's own post, refuses another post's (tracked_link_ad_promotes_post) and a second link for one ad (tracked_link_one_per_ad); ad_control_one_pending allows one pending control per ad; the engine role cannot update ad_spend_ceiling, delete from any ad table, or update ad_version or ad_approval."
+      proof: { kind: test }
+    - text: "The ontology catalog tests pass with the new objects rewound to the historical publication, and the generated database pages and engine/next-database.d.ts match the new schema."
+      proof: { kind: test }
+  non_goals:
+    - "No route, job, Meta call or App change."
+    - "No ceiling value in the schema or the migration: ad_spend_ceiling ships empty."
+    - "No change to post, post_text, link_click or marketing_attribution rows or rules."
+  removed_tests: []
+  files:
+    - schema/next.sql
+    - schema/add-paid-ads.sql
+    - engine/marketing/ads/schema.test.ts
+    - engine/ontology/catalog.test.ts
+    - engine/next-database.test.ts
+    - engine/next-database.d.ts
+    - docs/new-database.md
+    - docs/database/README.md
+    - docs/database/.tbls.yml
+    - docs/database/tables/README.md
+    - docs/database/tables/next.ad.md
+    - docs/database/tables/next.ad_version.md
+    - docs/database/tables/next.ad_approval.md
+    - docs/database/tables/next.ad_handoff.md
+    - docs/database/tables/next.ad_control.md
+    - docs/database/tables/next.ad_spend_ceiling.md
+    - docs/database/tables/next.ad_spend_reading.md
+    - docs/database/tables/next.tracked_link.md
+    - docs/database/tables/next.post.md
+    - docs/database/tables/next.post_text.md
+    - docs/database/tables/next.app_user.md
+    - docs/database/tables/viewpoint-marketing-posts.md
+    - docs/database/tables/viewpoint-paid-ads.md
+    - docs/database/tables/viewpoint-users-jobs.md
+  depends_on: []
+
+- title: "Partners draft, edit, approve and discard Meta ads and read paid results beside organic ones"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "PA-2: checkAdVersion returns the drawn codes in the drawn order for every rules row of the replay fixture, including invalid_ad for daily_cap_cents 5000.5, a string amount and an exponent form."
+      proof: { kind: test }
+    - text: "PA-11: costPerLead returns 3750 for 15000 and 4, 7501 for 15001 and 2, and null for no leads, with integer arithmetic only."
+      proof: { kind: test }
+    - text: "PA-1..PA-5, PA-12: the paidAds router answers every drawn refusal in order, including 404 not_found for a non-UUID id and 400 invalid_month before any binding is read, and 503 database_unavailable without its binding."
+      proof: { kind: test }
+    - text: "PA-2, PA-3: on a disposable database a draft saves the ad, version 1 with the post's latest text version and one tracked link with ad_id; an edit saves version 2; a draft of a scheduled or LinkedIn post answers 422 post_not_promotable; a repeated idempotency_key replays the answer and a changed body with it answers 409 key_reuse."
+      proof: { kind: test }
+    - text: "PA-4: approving the latest version saves the approval and status approved and makes no network call; a stale version answers 409 stale_version, a non-account partner 403 not_account_partner, a missing month 422 no_monthly_ceiling with its months, and a full month 422 over_monthly_ceiling with its months."
+      proof: { kind: test }
+    - text: "PA-1, PA-12: GET /marketing/ads and /marketing/ads/scorecard return the drawn shapes and orders, ceiling_cents null without a row, committed_cents as PA-4 counts it, leads split paid and organic by link code, and every list bounded by its drawn limit."
+      proof: { kind: test }
+  non_goals:
+    - "No Meta call, no launcher, guard or control route, and no mount in engine/worker.ts (E4 mounts paidAds)."
+    - "No change to /go/, mintPostLinks or the attribution path."
+  removed_tests: []
+  files:
+    - engine/marketing/ads/rules.ts
+    - engine/marketing/ads/rules.test.ts
+    - engine/marketing/ads/money.ts
+    - engine/marketing/ads/money.test.ts
+    - engine/marketing/ads/routes.ts
+    - engine/marketing/ads/routes.test.ts
+  depends_on:
+    - "Database holds approved ad versions, whole-cent caps and the monthly spend ceiling"
+
+- title: "Meta ads adapter builds paused campaigns, verifies them against the approval and reads spend in whole cents"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "PA-7: metaDailyBudget returns floor(cap * 4 / 7) and, for every cap from 1000 to 200000, 1.75 times the budget never exceeds the cap; centsFromAmount returns 1234, 50 and 700 for 12.34, 0.5 and 7 and throws AmountRejected for 1.234, 1e3, -3.00, an empty string and a leading zero."
+      proof: { kind: test }
+    - text: "PA-7: campaignBody, adSetBody, creativeBody and adBody return the exact drawn JSON, including regions and zips without a radius, no flexible_spec without interests, positions only for placed platforms, advantage_audience 0, spend_cap as an integer, and special_ad_categories ['HOUSING'] plus special_ad_category_country ['US'] when special_ad_category is 'housing'."
+      proof: { kind: test }
+    - text: "PA-7: matchesApproval returns [] for the drawn readback (both 'none' and 'housing') and the drawn field names in order for a changed budget, a widened audience, a mismatched special_ad_categories and an ACTIVE object; metaOutcome classifies 2xx, 5xx, no response, rate-limit codes, code 190 and other 4xx as drawn."
+      proof: { kind: test }
+    - text: "PA-6, PA-9: against a fake Graph v25.0, find-by-name returns the one existing object or none, each create posts the drawn body with the token only in the Authorization header, setStatus posts PAUSED, ACTIVE or ARCHIVED, and readInsights parses daily rows; every call aborts after 20 seconds and no call stores or logs a response body or the token."
+      proof: { kind: test }
+  non_goals:
+    - "No database access, cron or route; calls take a fetcher, an ad account and a token."
+    - "No campaign budget, budget sharing, Lead Ads form or audience expansion."
+  removed_tests: []
+  files:
+    - engine/marketing/ads/meta-ads.ts
+    - engine/marketing/ads/meta-ads.test.ts
+  depends_on: []
+
+- title: "The Engine launches approved ads, guards every cap and applies partner pause, resume and stop"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "PA-6: launchStep returns the drawn action for every launch row of the replay fixture; PA-10: guardAction returns the drawn action for every guard row."
+      proof: { kind: test }
+    - text: "PA-6, D-5: on a disposable database with a fake Graph, an approved ad is claimed, built paused, verified and switched on ad then ad set then campaign, saving one ad_handoff row per step; two concurrent launcher runs create each object once; a crash after Meta answered and before the record re-finds the object by name; no fetch runs while a transaction is open."
+      proof: { kind: test }
+    - text: "PA-6: a readback mismatch, a 400 refusal, a flight that has passed, and a launch still unfinished an hour after its claim each archive any campaign made and fail the ad with the drawn reason; a draft, discarded or unapproved ad is never sent to Meta."
+      proof: { kind: test }
+    - text: "PA-8: pause and stop move the ad and save a pending control before Meta is called and answer 202 with control pending when Meta does not answer, and the next guard minute resends until applied; stop-all stops every approved, launching, live and paused ad in one save; resume changes the ad only after Meta confirms, and an unclear resume answer sends a pause and is marked refused."
+      proof: { kind: test }
+    - text: "PA-9, PA-10: readings save one row per day in whole cents and reject a malformed amount without saving; with readings at the lifetime cap, the monthly ceiling, the daily cap or a DISAPPROVED status the guard stops or pauses the ad with the drawn reason; an ad past its end plus 24 hours is ended; a guard pause is never undone by a job."
+      proof: { kind: test }
+    - text: "runPaidAds runs from scheduled() beside the unchanged publishers with its own catch; engine/worker.ts mounts paidAds and adControls with one partnerApi.route line each, and GET /api/engine/marketing/ads answers through the signed-in partner door on the local Worker."
+      proof: { kind: drive, not_drivable: null }
+    - text: "The integrated head passes npm run check, the code probe reports no new P04, P15, P16 or P19 finding in engine/marketing/ads, and every replay-fixture row returns the result in verification.md."
+      proof: { kind: drive, not_drivable: null }
+  non_goals:
+    - "No change to the Blotato bridge, the direct publisher, the insights sync or Batch 2A sign-in."
+    - "No automatic resume, no retry of a resume, no email alerts."
+    - "No secret in wrangler.jsonc or secrets.required."
+  removed_tests: []
+  files:
+    - engine/marketing/ads/launcher.ts
+    - engine/marketing/ads/launcher.test.ts
+    - engine/marketing/ads/guard.ts
+    - engine/marketing/ads/guard.test.ts
+    - engine/marketing/ads/controls.ts
+    - engine/marketing/ads/controls.test.ts
+    - engine/worker.ts
+    - engine/worker-entry.ts
+    - engine/worker-start-rpc.test.ts
+  depends_on:
+    - "Partners draft, edit, approve and discard Meta ads and read paid results beside organic ones"
+    - "Meta ads adapter builds paused campaigns, verifies them against the approval and reads spend in whole cents"
+
+- title: "Partners draft, approve and control paid ads and see cost per lead in Marketing"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "PA-13: dollars, centsFromDollars, approvalLines, adBadge, reasonWords and capMeter return the drawn values, including Central times, 1,250.00 to 125000 cents, 12.5 refused, and no float arithmetic on money."
+      proof: { kind: test }
+    - text: "PA-13: the Paid ads tab lists the drawn ads, shows the month strip or the no-ceiling notice, offers Approve this version only with can_approve behind a confirmation naming the version, shows the four-sevenths budget while the caps are typed, and posts the drawn bodies to the drawn routes."
+      proof: { kind: test }
+    - text: "PA-13: Pause, Resume, Stop and Stop every ad follow status and can_approve; Stop and Stop every ad ask inline first; a pending control shows the waiting label; ?tab=ads survives the canonical address rule."
+      proof: { kind: test }
+    - text: "PA-14: the Scorecard shows the Paid ads this month pane with spend against the ceiling, paid and organic clicks and leads, cost per lead or No leads yet, and one row per ad, and hides it with no ads and no ceiling."
+      proof: { kind: test }
+    - text: "Every Paid ads text meets 4.5:1 contrast in light and dark themes and the tab fits a 390 px phone without horizontal scroll."
+      proof: { kind: test }
+  non_goals:
+    - "No Engine change; the App reads the drawn wire shapes."
+    - "No ceiling control, no multi-channel hub (Batch 2C)."
+  removed_tests: []
+  files:
+    - app/src/ui/marketing.tsx
+    - app/src/ui/marketing-ads.tsx
+    - app/src/ui/marketing-ads-model.ts
+    - app/src/ui/marketing-scorecard.tsx
+    - app/test/marketing-ads-model.test.ts
+    - app/test/marketing.browser.ts
+    - app/css/marketing.css
+    - docs/screens/marketing.md
+  depends_on: []

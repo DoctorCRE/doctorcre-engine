@@ -1,0 +1,40 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	g1(["Ad is running"])
+	g2["Spend read from Meta in whole cents"]
+	g3{{"Meta rejected the ad?"}}
+	g4{{"Total cap or month's ceiling reached?"}}
+	g5{{"Past the end date?"}}
+	g6{{"Today's cap reached?"}}
+	g7["Paused until a partner resumes"]
+	g8(["Stopped for good, with the reason"])
+	g9(["Ended on schedule"])
+	g10(["Keeps running"])
+	p1(["Partner presses Pause, Stop or Stop every ad"])
+	p2["Recorded at once, then Meta is told"]
+	p3{{"Meta confirmed?"}}
+	p4["Asked again every minute until it is"]
+	p5(["Paused or stopped, as asked"])
+	g1 -->|Every 15 minutes| g2
+	g2 -->|Saved| g3
+	g3 -->|Yes| g8
+	g3 -->|No| g4
+	g4 -->|Yes| g8
+	g4 -->|No| g5
+	g5 -->|Yes| g9
+	g5 -->|No| g6
+	g6 -->|Yes| g7
+	g6 -->|No| g10
+	p1 -->|Asks| p2
+	p2 -->|Sent| p3
+	p3 -->|Yes| p5
+	p3 -->|No answer| p4
+	class g1,g8,g9,g10,p1,p5 terminal
+	class g2,p2 stage
+	class g7,p4 step
+	class g3,g4,g5,g6,p3 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

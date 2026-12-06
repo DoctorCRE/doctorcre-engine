@@ -24,6 +24,7 @@ import {
 	dueReplyDelivery,
 	reconcileReplyDeadline,
 } from "./live/reply-delivery.ts";
+import { runPaidAds } from "./marketing/ads/guard.ts";
 import { runPublisher } from "./marketing/bridge.ts";
 import { runDirectPublisher } from "./marketing/direct-publisher.ts";
 import { type MetaSyncBindings, runMetaSync } from "./marketing/meta-sync.ts";
@@ -52,7 +53,8 @@ export default Object.assign(worker, {
 			MorningDigestBindings &
 			MetaSyncBindings &
 			Parameters<typeof runPublisher>[0] &
-			Parameters<typeof runDirectPublisher>[0] & {
+			Parameters<typeof runDirectPublisher>[0] &
+			Parameters<typeof runPaidAds>[0] & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
 			} & Pick<WorkerEnv["Bindings"], "LIVE_CHANNEL">,
 	) {
@@ -77,6 +79,9 @@ export default Object.assign(worker, {
 					),
 				runMetaSync(env, scheduledAt).catch((error: unknown) => {
 					console.warn("Meta insights sync failed:", failureKind(error));
+				}),
+				runPaidAds(env, scheduledAt).catch((error: unknown) => {
+					console.warn("Paid ads failed:", failureKind(error));
 				}),
 				reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env),
 				env.DATABASE_WRITER &&

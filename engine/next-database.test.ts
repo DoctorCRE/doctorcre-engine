@@ -2602,6 +2602,14 @@ const OWNER_RULES: Record<string, Case[]> = {
 };
 // What the engine may change; every other column, and every row of history, stays as stored.
 const CHANGEABLE: Record<string, string[]> = {
+	ad: [
+		"final_at",
+		"launch_claimed_at",
+		"launch_claimed_until",
+		"reason",
+		"status",
+	],
+	ad_control: ["outcome", "settled_at"],
 	claude_proposal: ["status"],
 	corporate_vendor: ["promoted_party_id"],
 	knowledge_revision: [
@@ -4896,6 +4904,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			table,
 			changeable: CHANGEABLE[table] ?? null,
 			addable: ![
+				"ad_spend_ceiling",
 				"census_county",
 				"brand_term",
 				"corporate_vendor",
