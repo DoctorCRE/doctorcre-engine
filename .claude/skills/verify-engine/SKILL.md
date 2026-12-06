@@ -9,6 +9,10 @@ Verify the candidate head in its isolated checkout. In a Foreman attempt use `ba
 
 For each acceptance criterion, record the command and the assertion or synthetic request that exercised the changed behavior. Migration evidence should apply the SQL to its expected predecessor schema and check repeat application where promised. If existing tests leave a drive criterion uncovered, set up made-up state in the disposable database, drive that criterion directly and discard the state afterwards.
 
+After `npm run build`, run `npm run perf:fast` against that Worker bundle.
+For Engine or schema changes, run `npm run perf:routes -- --diff origin/main` against the local PostgreSQL 18 server.
+Include the measured budgets and any failed checks in the offline evidence.
+
 ## Drive a partner door
 
 The default local Worker listener and the named `PartnerApp` binding are separate entrypoints. Drive a partner request through the binding with a synthetic session. Use the disposable Foreman database and a freshly generated local `PARTNER_AUTH_SECRET`. Adjust the loopback port below if needed. Keep the cookie in its owner-only file.

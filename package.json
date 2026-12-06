@@ -5,7 +5,8 @@
 	"knip": {
 		"entry": [
 			".foreman/mutate.ts",
-			".foreman/production-check.ts"
+			".foreman/production-check.ts",
+			"scripts/perf-probe/engine-routes.ts"
 		],
 		"ignore": [
 			"app/**"
@@ -23,6 +24,10 @@
 		"probe:self-test": "node scripts/code-probe/code-probe.mjs --dir . --self-test",
 		"probe:diff": "node scripts/code-probe/code-probe.mjs --dir . --diff origin/main --baseline .code-audit-baseline.json",
 		"probe:all": "node scripts/code-probe/code-probe.mjs --dir . --all --baseline .code-audit-baseline.json",
+		"perf:self-test": "node scripts/perf-probe/perf-probe.mjs --self-test",
+		"perf:fast": "node scripts/perf-probe/perf-probe.mjs --mode fast",
+		"perf:routes": "node scripts/perf-probe/perf-probe.mjs --mode routes",
+		"perf:full": "node scripts/perf-probe/perf-probe.mjs --mode full",
 		"test": "node --test \"engine/**/*.test.ts\"",
 		"test:migration": "node scripts/database-check.ts --migration",
 		"test:compare": "node scripts/database-check.ts --compare",
