@@ -1702,7 +1702,7 @@ function p08(context, add, { minCommentLines }) {
     for (const { value, prefix } of selectorProducers(file)) {
       for (const part of value.match(/[\w*-]+/g) ?? []) {
         if (part.includes("*")) {
-          if (!prefix && /[a-z0-9]/i.test(part)) patterns.add(part);
+          if (prefix !== "#" && /[a-z0-9]/i.test(part)) patterns.add(part);
         } else values.add(prefix + part);
       }
     }
@@ -3690,7 +3690,8 @@ function regressionFixtures() {
           'const { el, svg } = dom(document);',
           'el("div", { class: "card-title", id: "hero-box", title: "orphan-only" });',
           'el("p", { "className": `card-body ${active ? "card-active" : "card-idle"}` });',
-          'el("a", { id: "orphan-only", class: `card-row orphan-${row.kind}` });',
+          'el("a", { id: "orphan-only", class: "card-row" });',
+          'el("p", { class: `notice-${kind}`, id: `orphan-${kind}` });',
           'svg("g", { class: "card-icon" });',
           'save("div", { class: "orphan-only" });',
           'element(42, { class: "orphan-only" });',
@@ -3705,7 +3706,7 @@ function regressionFixtures() {
         ].join("\n"),
         "app/js/invoice-tracker.js": 'fact("Status", statusLabel(row), { class: "invoice-status" });',
         "app/dom-card.css": [
-          ".card-title, #hero-box, .card-body, .card-active, .card-idle, .card-icon, .card-row { color: red; }",
+          ".card-title, #hero-box, .card-body, .card-active, .card-idle, .card-icon, .card-row, .notice-stale { color: red; }",
           ".call-card, .call-summary, .call-approve, #call-confirm, .invoice-status, #orphan-only, .orphan-only { color: red; }",
         ].join("\n"),
       },
