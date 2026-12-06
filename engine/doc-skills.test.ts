@@ -27,6 +27,7 @@ import {
 	exampleLead,
 	issue,
 	mac,
+	openTransactions,
 	other,
 	owner,
 	poll,
@@ -2027,21 +2028,46 @@ test("Doc website reviews exact structured content and keeps the last good porta
 	const credential = await issue(owner);
 	const objects = new Map<string, Uint8Array>();
 	let failPhoto = false;
+	let racePhoto = false;
+	const storageTransactions: number[] = [];
+	const watch = async (key: string) => {
+		if (key.startsWith("website-assets/") || key.startsWith("doc-skills/"))
+			storageTransactions.push((await openTransactions()) ?? -1);
+	};
 	const bindings = {
 		CLIENT_PORTAL_ORIGIN: "https://client.example.test",
 		DEAL_DOCUMENTS: {
 			async put(key: string, bytes: Uint8Array) {
+				if (key.startsWith("website-assets/")) await watch(key);
 				if (failPhoto && key.startsWith("website-assets/"))
 					throw new Error("Example photo write failure");
+				if (racePhoto && key.startsWith("website-assets/")) {
+					racePhoto = false;
+					await db.query(
+						`insert into deal_client_website_revision (slug, revision)
+						select slug, max(revision) + 1 from deal_client_website_revision
+						where slug = $1 group by slug`,
+						[slug],
+					);
+				}
 				objects.set(key, Uint8Array.from(bytes));
 				return {};
 			},
 			async get(key: string) {
+				await watch(key);
 				const bytes = objects.get(key);
 				return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
 			},
+			async delete(keys: string[]) {
+				await watch(keys[0] ?? "");
+				for (const key of keys) objects.delete(key);
+			},
 		},
 	};
+	const photoKeys = () =>
+		[...objects.keys()].filter((object) =>
+			object.startsWith("website-assets/"),
+		);
 	const slug = "example-portal";
 	const session = `/skill-sessions/deal/${deal}/client_website` as const;
 	const send = client("joe", connectionString, bindings);
@@ -2163,7 +2189,13 @@ test("Doc website reviews exact structured content and keeps the last good porta
 	);
 	assert.deepEqual(await released(), []);
 
+	storageTransactions.length = 0;
 	const saved = await first.confirm(approval, 200);
+	assert.deepEqual(
+		storageTransactions,
+		[0, 0],
+		"the publish reads the revision and writes its photo outside a transaction",
+	);
 	const receipt = z
 		.object({ kind: z.string(), deal_id: z.uuid(), client_portal_url: z.url() })
 		.parse(saved.result);
@@ -2187,11 +2219,9 @@ test("Doc website reviews exact structured content and keeps the last good porta
 		[slug],
 	);
 	assert.deepEqual(registration, { disabled: true, unmatchable: true });
-	assert.equal(
-		[...objects.keys()].filter((object) => object.startsWith("website-assets/"))
-			.length,
-		1,
-	);
+	const [firstPhoto] = photoKeys();
+	assert.match(firstPhoto ?? "", new RegExp(`^website-assets/${slug}/1/`));
+	assert.equal(photoKeys().length, 1);
 
 	const second = await stage({
 		kind: "website_revision",
@@ -2205,6 +2235,36 @@ test("Doc website reviews exact structured content and keeps the last good porta
 		{ revision: 1, name: properties[0]?.name },
 	]);
 	failPhoto = false;
+	racePhoto = true;
+	await second.confirm(replace, 409);
+	assert.deepEqual(
+		photoKeys(),
+		[firstPhoto],
+		"a photo staged for a revision another save took is removed",
+	);
+	await db.query(
+		"delete from deal_client_website_revision where slug = $1 and revision = 2",
+		[slug],
+	);
+	await db.query(`
+		create function reject_example_photo() returns trigger language plpgsql as
+		$$ begin raise exception 'Example commit failure'; end $$;
+		create constraint trigger reject_example_photo after insert on deal_client_website_photo_approval
+			deferrable initially deferred for each row execute function reject_example_photo();
+	`);
+	await second.confirm(replace, 503);
+	await db.query(`
+		drop trigger reject_example_photo on deal_client_website_photo_approval;
+		drop function reject_example_photo();
+	`);
+	assert.deepEqual(
+		photoKeys(),
+		[firstPhoto],
+		"a failed save removes the photo it staged",
+	);
+	assert.deepEqual(await released(), [
+		{ revision: 1, name: properties[0]?.name },
+	]);
 	const replaced = await second.confirm(replace, 200);
 	assert.deepEqual(replaced.result, saved.result);
 	assert.deepEqual(await released(), [{ revision: 2, name: "New example" }]);

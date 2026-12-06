@@ -464,6 +464,9 @@ async function calibrate(t: TestContext, template?: string) {
 						files.set(key, bytes);
 						return {};
 					},
+					async delete(keys) {
+						for (const key of [keys].flat()) files.delete(key);
+					},
 				},
 			} satisfies DocSkillBindings;
 			for (const format of ["docx", "xlsx"] as const) {
