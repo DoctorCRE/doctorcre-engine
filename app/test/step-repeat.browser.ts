@@ -38,6 +38,16 @@ for (const [width, height] of [
         (theme) => localStorage.setItem("doctorcre.visual-preferences", JSON.stringify({ theme })),
         theme,
       );
+      await page.addInitScript(() => {
+        const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+        Object.defineProperty(Element.prototype, "innerHTML", {
+          ...descriptor,
+          set(this: Element, value: string) {
+            if (this.hasAttribute("data-party-step")) throw new TypeError("Party steps require DOM nodes");
+            descriptor?.set?.call(this, value);
+          },
+        });
+      });
       const assetMap = await assets;
       for (const screen of ["deals", "leads", "clients", "vendors"] as const) {
         await t.test(screen, async (t) => {
@@ -204,6 +214,13 @@ for (const [width, height] of [
                 .waitFor();
             await panel.getByText("Add step", { exact: true }).click();
             const repeat = panel.getByLabel("Repeat", { exact: true });
+            if (screen !== "deals") {
+              assert.equal(await repeat.getAttribute("id"), `party-repeat-${party}`);
+              assert.equal(
+                await panel.getByLabel("Your next step", { exact: true }).getAttribute("maxlength"),
+                "10000",
+              );
+            }
             assert.deepEqual(await repeat.locator("option").allTextContents(), [
               "Does not repeat",
               ...cadence.map(([, label]) => label),

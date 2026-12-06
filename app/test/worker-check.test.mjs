@@ -42,6 +42,19 @@ function environment({ partnerApp, assets } = {}) {
   };
 }
 
+test('a failed routing lookup leaves the tour planner closed and reports the failure', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const response = await handleDoctorcreRequest(request('/api/engine/properties/search'), {
+    ...environment({ partnerApp: { fetch: async () => assert.fail('Planner request reached the Engine') } }),
+    ENGINE_ROUTING: { get: async () => { throw new Error('Synthetic private payload'); } },
+  });
+  assert.equal(response.status, 404);
+  assert.deepEqual(await response.json(), { error: 'not_found' });
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [
+    ['Could not read an App routing setting.', { key: 'deal-tours-from-engine' }],
+  ]);
+});
+
 test('older directory references reach only the corresponding engine read', async () => {
   const forwarded = [];
   const env = {

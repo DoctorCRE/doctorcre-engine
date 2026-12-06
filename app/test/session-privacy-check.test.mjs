@@ -40,6 +40,23 @@ test('F07: signing out in another tab invalidates an offline binding, including 
   a.close(); b.close();
 });
 
+test('an offline binding cannot be restored after browser storage fails', (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const shared = storage();
+  const win = tab(shared);
+  t.after(() => win.close());
+  const session = offlineTourSession(win);
+  session.save({scope:'sample-scope',userRef:'test-actor',tourId:'sample-tour'});
+  assert.ok(session.read('sample-tour'));
+  shared.getItem = () => { throw new win.DOMException('Blocked', 'SecurityError'); };
+  assert.equal(session.read('sample-tour'), null);
+  assert.equal(warn.mock.callCount(), 0);
+
+  shared.getItem = () => { throw new Error('Synthetic private payload'); };
+  assert.equal(session.read('sample-tour'), null);
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['Could not read the offline tour session epoch.']]);
+});
+
 async function serviceWorker() {
   await ensureBrowserAssets();
   const handlers = {}, stored = new Map([['/auth/session', new Response('{"actor":"previous"}')]]);

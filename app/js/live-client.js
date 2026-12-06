@@ -56,6 +56,16 @@ const sharedReads = new WeakMap();
 let browserCallDecisions;
 const SHARED_READ_VERBS = new Set(['deal-room-board', 'morning-brief']);
 
+async function readResponseJson(response, message) {
+  if ([204, 205, 304].includes(response.status)) return null;
+  try {
+    return await response.json();
+  } catch (error) {
+    if (error?.name !== 'AbortError') console.warn(message, { status: response.status });
+    return null;
+  }
+}
+
 export function createLiveClient(opts = {}) {
   const baseUrl = (opts.baseUrl || '').replace(/\/$/, '');
   let selfActor = opts.selfActor || null;
@@ -110,7 +120,6 @@ export function createLiveClient(opts = {}) {
       entry.read = rawRpc(verb, args, controller.signal, readTimeoutMs).finally(() => {
         if (reads.get(key) === current) reads.delete(key);
       });
-      entry.read.catch(() => {});
       reads.set(key, entry);
     }
     const shared = entry;
@@ -126,7 +135,7 @@ export function createLiveClient(opts = {}) {
 
   // Engine answers keep their status and body so the page can read the refusal's code.
   const engineAnswer = async response => {
-    const body = await response.json().catch(() => null);
+    const body = await readResponseJson(response, 'Could not read the Engine response.');
     if (!response.ok) throw Object.assign(new Error(`engine ${response.status}`), { status: response.status, payload: body });
     return body;
   };
@@ -225,7 +234,10 @@ export function createLiveClient(opts = {}) {
         return receipt;
       };
       if (!removals) {
-        const detail = await rpc('get-deal-room', { deal }).catch(() => null);
+        const detail = await rpc('get-deal-room', { deal }).catch(error => {
+          if (error?.name !== 'AbortError') console.warn('Could not read the current market agents.');
+          return null;
+        });
         if (detail?.deal_id !== deal || !Number.isSafeInteger(detail.seen) || !Array.isArray(detail.participants))
           throw Object.assign(new Error('Could not read the current market agents. Reload the deal and try again.'), { code: 'not_sent' });
         removals = new Map();
@@ -297,7 +309,8 @@ export function createLiveClient(opts = {}) {
       if (focus) query.set(focus.key, focus.id);
       const read = () => fetchReadImpl(`/api/v1/business/relationships?${query}`, {signal,credentials:'same-origin',cache:'no-store',headers:{accept:'application/json'}});
       let response = await read();
-      if (focus && response.status === 400 && (await response.json().catch(() => null))?.error === 'QUERY_INVALID') {
+      if (focus && response.status === 400
+          && (await readResponseJson(response, 'Could not read the relationships refusal.'))?.error === 'QUERY_INVALID') {
         query.delete(focus.key);
         response = await read();
       }
@@ -671,7 +684,7 @@ export function createLiveClient(opts = {}) {
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ resolution: 'done', base_version, idempotency_key }),
         });
-        const body = await response.json().catch(() => null);
+        const body = await readResponseJson(response, 'Could not read the step completion response.');
         if (!response.ok) throw Object.assign(new Error('Step completion refused'), { status: response.status, payload: body });
         if (body?.error || body?.next_step_id !== next_step_id || body.status !== 'done'
             || !Number.isSafeInteger(body.change_id) || body.change_id <= base_version)
@@ -872,7 +885,10 @@ export function readDealDetail(client, id, signal) {
 
 export async function readCurrentStepDeal(client, id) {
   try { return await client.getDeal(id); }
-  catch { return null; }
+  catch (error) {
+    if (error?.name !== 'AbortError') console.warn('Could not read the deal for the current step.');
+    return null;
+  }
 }
 
 export function prospectClient(client) {
