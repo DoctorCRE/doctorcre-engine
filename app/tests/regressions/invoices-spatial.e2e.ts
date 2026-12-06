@@ -280,6 +280,95 @@ for (const [theme, assist] of [
     );
   });
 
+test("Invoice tabs keep keyboard focus visible inside the phone strip in every theme", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await browser.setViewport({ width: 320, height: 568 });
+  await stubInvoices(browser, populatedInvoices);
+  await openInvoices(app, browser);
+  for (const [theme, assist] of [
+    ["dark", "off"],
+    ["light", "off"],
+    ["dark", "on"],
+    ["light", "on"],
+  ] as const) {
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    await rest(browser);
+    for (let index = 0; index < 4; index++) {
+      await browser.evaluate((index) => {
+        document.querySelectorAll<HTMLElement>("#invoiceTabs button")[index]?.focus();
+        return null;
+      }, index);
+      await browser.keyboard.press("Shift+Tab");
+      await browser.keyboard.press("Tab");
+      const ring = await browser.evaluate((index) => {
+        const tab = document.querySelectorAll<HTMLElement>("#invoiceTabs button")[index];
+        if (!tab) return null;
+        const style = getComputedStyle(tab);
+        return {
+          focused: tab.matches(":focus-visible"),
+          style: style.outlineStyle,
+          width: Number.parseFloat(style.outlineWidth),
+          offset: Number.parseFloat(style.outlineOffset),
+        };
+      }, index);
+      const label = `${theme} assist ${assist} tab ${index}: ${JSON.stringify(ring)}`;
+      expect(ring?.focused, label).toBe(true);
+      expect(ring?.style, label).toBe("solid");
+      expect(ring?.width, label).toBe(2);
+      expect(ring?.offset, label).toBe(-2);
+      const contrast = await invoiceContrast(browser);
+      expect(contrast.measured, label).toEqual(expect.arrayContaining(["tab focus ring"]));
+      expect(
+        contrast.marks.filter((mark) => mark.startsWith("tab focus ring")),
+        label,
+      ).toEqual([]);
+    }
+  }
+});
+
+test("Reverse Tab keeps phone invoice rows clear of sticky controls", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await browser.setViewport({ width: 320, height: 568 });
+  await stubInvoices(browser, heavyInvoices);
+  await openInvoices(app, browser);
+  const placed = await browser.evaluate(() => {
+    const rows = [...document.querySelectorAll<HTMLElement>("#invoiceRows > button")];
+    const target = rows[Math.floor(rows.length / 2)];
+    const next = rows[Math.floor(rows.length / 2) + 1];
+    if (!target || !next) return false;
+    target.dataset.reverseTarget = "";
+    scrollTo(0, scrollY + target.getBoundingClientRect().top - 4);
+    next.focus({ preventScroll: true });
+    return target.getBoundingClientRect().top < 8 && scrollY > 0;
+  });
+  expect(placed).toBe(true);
+  await browser.keyboard.press("Shift+Tab");
+  const result = await browser.evaluate(() => {
+    const target = document.querySelector("[data-reverse-target]");
+    const bar = document.querySelector(".app-layout-tabbar");
+    if (!target || !bar || document.activeElement !== target) return null;
+    const box = target.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.left + box.width / 2, box.top + 1);
+    return { top: box.top, barBottom: bar.getBoundingClientRect().bottom, hit: !!hit && target.contains(hit) };
+  });
+  expect(result).not.toBeNull();
+  expect(result?.top ?? 0, JSON.stringify(result)).toBeGreaterThanOrEqual((result?.barBottom ?? 0) - 1);
+  expect(result?.hit, JSON.stringify(result)).toBe(true);
+});
+
 function invoiceFit(browser: Browser) {
   return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
@@ -498,6 +587,9 @@ function invoiceContrast(browser: Browser) {
       return Number.parseFloat(style.borderTopWidth) > 0 && (channels(style.borderTopColor)[3] ?? 0) > 0;
     });
     const marks: (readonly [string, number])[] = [
+      ...all("#invoiceTabs button:focus-visible").map(
+        (tab) => ["tab focus ring", ratio(channels(getComputedStyle(tab).outlineColor), backdrop(tab))] as const,
+      ),
       ...bordered
         .filter((button) => !button.matches(".invoice-chip"))
         .map((button) => [`${named(button)} edge`, edge(button, getComputedStyle(button).borderTopColor)] as const),
