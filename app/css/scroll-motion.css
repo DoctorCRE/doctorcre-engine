@@ -30,7 +30,7 @@
 .portal-media img { display: block; }
 
 @keyframes reveal-settle {
-  from { opacity: 0.01; transform: translateY(6px); }
+  from { transform: translateY(6px); }
 }
 
 @media (prefers-reduced-motion: no-preference) {
@@ -73,8 +73,8 @@
     transform: scaleX(var(--scroll-progress, 0));
   }
 
-  /* Items below the fold at load wait slightly low and faint, then settle as they scroll in. */
-  :root:not([data-motion="reduced"]) [data-reveal="below"] { opacity: 0.01; transform: translateY(6px); }
+  /* Items below the fold at load wait slightly low, then settle as they scroll in. Text keeps full contrast throughout. */
+  :root:not([data-motion="reduced"]) [data-reveal="below"] { transform: translateY(6px); }
   :root:not([data-motion="reduced"]) [data-reveal="in"] { animation: reveal-settle var(--duration-hover) var(--ease-out); }
 
   /* Photos drift only while the portal is scrolled; at the top they sit untouched. */
