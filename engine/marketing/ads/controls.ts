@@ -253,8 +253,39 @@ const resumeState = (connection: string, control_id: string) =>
 			.executeTakeFirstOrThrow(),
 	);
 
+async function undoResume(
+	connection: string,
+	access: MetaAdsAccess,
+	{
+		ad_id,
+		campaign,
+		requested_by_user_id,
+	}: { ad_id: string; campaign: string; requested_by_user_id: string | null },
+) {
+	const paused = await setStatus(access, {
+		object_id: campaign,
+		status: "PAUSED",
+	});
+	if (paused.outcome === "ok" || !requested_by_user_id) return;
+	// The guard resends a pending pause every minute until Meta confirms it.
+	await nextTransaction(connection, "save", (tx) =>
+		tx
+			.insertInto("ad_control")
+			.values({
+				ad_id,
+				action: "pause",
+				requested_by_user_id,
+			})
+			.onConflict((conflict) =>
+				conflict.column("ad_id").where("outcome", "=", "pending").doNothing(),
+			)
+			.execute(),
+	);
+}
+
 // Resume can start spending, so the ad changes only after Meta confirms, and an
-// unclear answer is undone with a pause.
+// unclear answer settles refused before undoing so an overlapping replay cannot
+// move the ad live after a pause is sent.
 async function resumeAtMeta(
 	connection: string,
 	access: MetaAdsAccess,
@@ -271,7 +302,7 @@ async function resumeAtMeta(
 			const applied = await settleControl(tx, "applied")
 				.where("id", "=", control_id)
 				.executeTakeFirst();
-			// A replay of the same request may have applied it first.
+			// A replay of the same request may have settled it first.
 			if (!applied.numUpdatedRows)
 				return (
 					(
@@ -289,36 +320,40 @@ async function resumeAtMeta(
 			return true;
 		});
 		if (live) return true;
+		if (campaign)
+			await undoResume(connection, access, {
+				ad_id,
+				campaign,
+				requested_by_user_id: state.requested_by_user_id,
+			});
+		return false;
 	}
-	// Re-check before undoing: a concurrent replay of the same key may have already applied this resume.
-	const latest = await resumeState(connection, control_id);
-	if (latest.outcome === "applied") return true;
-	const undo =
+	const outcome = await nextTransaction(connection, "save", async (tx) => {
+		const refused = await settleControl(tx, "refused")
+			.where("id", "=", control_id)
+			.executeTakeFirst();
+		if (refused.numUpdatedRows) return "refused" as const;
+		return (
+			await tx
+				.selectFrom("ad_control")
+				.select("outcome")
+				.where("id", "=", control_id)
+				.executeTakeFirstOrThrow()
+		).outcome;
+	});
+	if (outcome === "applied") return true;
+	if (
+		outcome === "refused" &&
 		campaign &&
 		activated &&
-		!activated.outcome.startsWith("refused:") &&
-		(latest.outcome === "pending" ||
-			(latest.outcome === "superseded" && activated.outcome === "ok"));
-	const paused = undo
-		? await setStatus(access, { object_id: campaign, status: "PAUSED" })
-		: undefined;
-	await nextTransaction(connection, "save", async (tx) => {
-		await settleControl(tx, "refused").where("id", "=", control_id).execute();
-		if (!paused || paused.outcome === "ok" || !state.requested_by_user_id)
-			return;
-		// The guard resends a pending pause every minute until Meta confirms it.
-		await tx
-			.insertInto("ad_control")
-			.values({
-				ad_id,
-				action: "pause",
-				requested_by_user_id: state.requested_by_user_id,
-			})
-			.onConflict((conflict) =>
-				conflict.column("ad_id").where("outcome", "=", "pending").doNothing(),
-			)
-			.execute();
-	});
+		!activated.outcome.startsWith("refused:")
+	) {
+		await undoResume(connection, access, {
+			ad_id,
+			campaign,
+			requested_by_user_id: state.requested_by_user_id,
+		});
+	}
 	return false;
 }
 
