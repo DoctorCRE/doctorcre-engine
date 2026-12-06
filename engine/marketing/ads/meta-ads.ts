@@ -45,7 +45,7 @@ export function metaDailyBudget({
 }: {
 	daily_cap_cents: number;
 }) {
-	return Math.floor((daily_cap_cents * 4) / 7);
+	return Number((BigInt(daily_cap_cents) * 4n) / 7n);
 }
 
 export class AmountRejected extends Error {

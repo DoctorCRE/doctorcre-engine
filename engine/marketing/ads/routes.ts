@@ -24,7 +24,11 @@ type PaidAdsEnv = NextSaveEnv & {
 		paidAdsAccess: { connectionString: string; stamp: { user: string } };
 		scorecardMonth: string;
 	};
-	Bindings: { META_ADS_TOKEN?: string; META_AD_ACCOUNT_ID?: string };
+	Bindings: {
+		META_ADS_TOKEN?: string;
+		META_AD_ACCOUNT_ID?: string;
+		OWN_CLAUDE_RESOURCE?: string;
+	};
 };
 
 const uuid = z
@@ -339,8 +343,15 @@ async function writeDraft(
 	};
 }
 
+function linkHost(c: Context<PaidAdsEnv>) {
+	const own = c.env.OWN_CLAUDE_RESOURCE
+		? URL.parse(c.env.OWN_CLAUDE_RESOURCE)
+		: null;
+	return own ? own.host : new URL(c.req.url).host;
+}
+
 function draftAd(c: Context<PaidAdsEnv>) {
-	const host = new URL(c.req.url).host;
+	const host = linkHost(c);
 	return saveAd(
 		c,
 		{
@@ -693,7 +704,7 @@ export const paidAds = new Hono<PaidAdsEnv>()
 	.get("/marketing/ads", withPartnerAuth("DATABASE"), (c) =>
 		readForPartner(c, async (db, viewer) => {
 			const list = await readAds(db, viewer);
-			const host = new URL(c.req.url).host;
+			const host = linkHost(c);
 			return {
 				...list,
 				ads_connection:

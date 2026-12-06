@@ -290,11 +290,18 @@ async function resumeAtMeta(
 		});
 		if (live) return true;
 	}
-	// No clear answer, or a later control replaced this resume after Meta switched it on.
-	const paused =
-		campaign && activated && !activated.outcome.startsWith("refused:")
-			? await setStatus(access, { object_id: campaign, status: "PAUSED" })
-			: undefined;
+	// Re-check before undoing: a concurrent replay of the same key may have already applied this resume.
+	const latest = await resumeState(connection, control_id);
+	if (latest.outcome === "applied") return true;
+	const undo =
+		campaign &&
+		activated &&
+		!activated.outcome.startsWith("refused:") &&
+		(latest.outcome === "pending" ||
+			(latest.outcome === "superseded" && activated.outcome === "ok"));
+	const paused = undo
+		? await setStatus(access, { object_id: campaign, status: "PAUSED" })
+		: undefined;
 	await nextTransaction(connection, "save", async (tx) => {
 		await settleControl(tx, "refused").where("id", "=", control_id).execute();
 		if (!paused || paused.outcome === "ok" || !state.requested_by_user_id)

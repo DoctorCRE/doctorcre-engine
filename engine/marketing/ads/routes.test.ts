@@ -599,10 +599,18 @@ test("the board and Scorecard report latest readings, Central month attribution 
 			...env,
 			META_ADS_TOKEN: "example-token",
 			META_AD_ACCOUNT_ID: "example-account",
+			OWN_CLAUDE_RESOURCE: "https://redirects.example.test/mcp",
 		};
 		const listed = await call("", undefined, bindingReady);
 		assert.equal(listed.status, 200);
 		const list = boardResponse.parse(await listed.json());
+		assert.ok(
+			list.ads.every(
+				({ tracked_link }) =>
+					typeof tracked_link === "string" &&
+					tracked_link.startsWith("https://redirects.example.test/go/"),
+			),
+		);
 		assert.deepEqual(list.month, {
 			month: dates.month,
 			ceiling_cents: 100000,
@@ -623,7 +631,7 @@ test("the board and Scorecard report latest readings, Central month attribution 
 			status: "live",
 			reason: null,
 			post: { id: postId, social_account_id: id(3), handle: "Example Page" },
-			tracked_link: "https://engine.example.test/go/paid001",
+			tracked_link: "https://redirects.example.test/go/paid001",
 			latest_version: 1,
 			approved: {
 				version: 1,

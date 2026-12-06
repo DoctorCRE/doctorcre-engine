@@ -121,6 +121,10 @@ function jsonBody(sent: Sent | undefined) {
 test("metaDailyBudget is four sevenths of the cap, so Meta's 75% overspend day stays within the cap", () => {
 	assert.equal(metaDailyBudget({ daily_cap_cents: 5000 }), 2857);
 	assert.equal(metaDailyBudget({ daily_cap_cents: 1000 }), 571);
+	assert.equal(
+		metaDailyBudget({ daily_cap_cents: Number.MAX_SAFE_INTEGER }),
+		5_146_971_002_709_137,
+	);
 	for (let cap = 1000; cap <= 200000; cap++) {
 		const budget = metaDailyBudget({ daily_cap_cents: cap });
 		assert.ok(Number.isSafeInteger(budget));

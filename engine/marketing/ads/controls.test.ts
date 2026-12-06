@@ -588,3 +588,51 @@ test("resume changes the ad only after Meta confirms and undoes an unclear answe
 		assert.equal((await controls(db, silent))[1]?.outcome, "applied");
 	});
 });
+
+test("an overlapping resume replay that times out never pauses an ad already moved live", async (t) => {
+	t.mock.timers.enable({
+		apis: ["Date"],
+		now: Date.parse("2027-01-20T15:00:00Z"),
+	});
+	await withControls(async (db, env) => {
+		const ad = await insertAd(db, 320, "paused");
+		let releaseSecond!: () => void;
+		const secondReady = new Promise<void>((resolve) => {
+			releaseSecond = resolve;
+		});
+		let seen = 0;
+		const sent: { url: string; body: unknown }[] = [];
+		t.mock.method(
+			globalThis,
+			"fetch",
+			async (input: unknown, init?: RequestInit) => {
+				const url = String(input);
+				const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+				sent.push({ url, body });
+				seen += 1;
+				if (seen === 1) return Response.json({ success: true });
+				if (seen === 2) {
+					await secondReady;
+					throw new Error("timed out");
+				}
+				throw new Error(`Unexpected Meta call: ${url} ${JSON.stringify(body)}`);
+			},
+		);
+
+		const body = { idempotency_key: key(320), action: "resume" };
+		const first = call(`/${ad}/control`, body, env);
+		const second = call(`/${ad}/control`, body, env);
+		await answer(await first, 200, { ad_id: ad, status: "live" });
+		releaseSecond();
+		await answer(await second, 200, { ad_id: ad, status: "live" });
+		assert.deepEqual(await adRow(db, ad), {
+			status: "live",
+			reason: null,
+			final: false,
+		});
+		assert.deepEqual(
+			sent.map(({ body: b }) => b),
+			[{ status: "ACTIVE" }, { status: "ACTIVE" }],
+		);
+	});
+});

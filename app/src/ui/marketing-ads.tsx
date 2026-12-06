@@ -507,7 +507,12 @@ export function PaidAdsTab({
     try {
       const result = await api.save(path, body);
       setNotice(result.ok ? message : (saveErrors.get(result.error) ?? "The change could not be saved. Try again."));
-      if (result.ok || result.error === "stale_version" || result.error === "ad_not_draft") {
+      if (
+        result.ok ||
+        result.error === "stale_version" ||
+        result.error === "ad_not_draft" ||
+        result.error === "meta_unconfirmed"
+      ) {
         cancel();
         await reload();
       }
