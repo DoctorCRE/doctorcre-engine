@@ -127,6 +127,9 @@ function memoryBucket() {
 					sha256,
 				});
 			},
+			async delete(keys) {
+				for (const key of [keys].flat()) objects.delete(key);
+			},
 		},
 	} satisfies DocSkillBindings;
 	return { objects, put, bindings };

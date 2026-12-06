@@ -2031,22 +2031,20 @@ export function registerDocTools(
 				async (args) => {
 					if (state.failed || state.choices)
 						throw new Error("Choose an authorized source first");
-					const result = await readTransaction((db) =>
-						draftFromFileTemplate(db, args, {
-							turnId,
-							bindings: templateBindings,
-							state,
-							canReadDeal,
-							missingRules: (db, { concepts, ...target }) =>
-								checkMandatoryActionRules(
-									db,
-									{ kind: "draft_from_file_template", ...target },
-									context,
-									state.sources,
-									concepts,
-								),
-						}),
-					);
+					const result = await draftFromFileTemplate(readTransaction, args, {
+						turnId,
+						bindings: templateBindings,
+						state,
+						canReadDeal,
+						missingRules: (db, { concepts, ...target }) =>
+							checkMandatoryActionRules(
+								db,
+								{ kind: "draft_from_file_template", ...target },
+								context,
+								state.sources,
+								concepts,
+							),
+					});
 					if (state.continuity) state.continuity.evidence.incomplete = true;
 					const response = toolResult(result);
 					return "error" in result ? { ...response, isError: true } : response;

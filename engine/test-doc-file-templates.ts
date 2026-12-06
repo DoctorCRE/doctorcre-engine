@@ -74,6 +74,9 @@ export function bucketMemory() {
 			files.set(key, { data, httpMetadata: options.httpMetadata });
 			return {};
 		},
+		async delete(keys: string | string[]) {
+			for (const key of [keys].flat()) files.delete(key);
+		},
 	};
 	return {
 		files,

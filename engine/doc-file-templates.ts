@@ -608,6 +608,8 @@ async function readTemplateFacts(
 	};
 }
 
+const maxTemplateClauses = 50;
+
 async function readTemplateClauses(
 	db: Transaction<DB>,
 	dealId: string,
@@ -647,7 +649,10 @@ async function readTemplateClauses(
 				and knowledge_deal_geography_matches(traits.deal_id, s.market_id, s.market_city)
 		))
 		order by l.concept, (i.private_to_user_id is not null) desc, r.effective_on desc, r.approved_at desc, i.id
+		limit ${maxTemplateClauses + 1}
 	`.execute(db);
+	if (rows.length > maxTemplateClauses)
+		throw new Error(`Use at most ${maxTemplateClauses} template clauses`);
 	const clauses = new Map(rows.map(({ concept, notes }) => [concept, notes]));
 	if (explicit.some((slug) => !clauses.has(slug)))
 		throw new Error("A required or requested template clause is unavailable");
@@ -660,6 +665,9 @@ type MandatoryRule = {
 	title: string;
 	concept: string | null;
 };
+type ReadTransaction = <T>(
+	run: (db: Transaction<DB>) => Promise<T>,
+) => Promise<T>;
 type DraftOptions = {
 	turnId: string;
 	bindings: DocSkillBindings;
@@ -675,17 +683,12 @@ type DraftOptions = {
 	): Promise<readonly MandatoryRule[]>;
 };
 
-export async function draftFromFileTemplate(
+async function readTemplateDraft(
 	db: Transaction<DB>,
 	input: z.infer<typeof fileTemplateInput>,
-	{ turnId, bindings, state, canReadDeal, missingRules }: DraftOptions,
+	{ state, missingRules }: Pick<DraftOptions, "state" | "missingRules">,
 ) {
 	const { deal_id, template_key } = input;
-	const bucket = bindings.DEAL_DOCUMENTS;
-	if (!bucket)
-		return { status: 503 as const, error: "database_unavailable" as const };
-	if (!canReadDeal(deal_id))
-		return { status: 404 as const, error: "not_found" as const };
 	const links = await db
 		.selectFrom("knowledge_concept_link")
 		.select("concept")
@@ -729,6 +732,40 @@ export async function draftFromFileTemplate(
 		.where("retired_on", "is", null)
 		.executeTakeFirst();
 	if (!template) return { status: 404 as const, error: "not_found" as const };
+	const facts = await readTemplateFacts(db, deal_id);
+	if (!facts) return { status: 404 as const, error: "not_found" as const };
+	const format = documentFormat.parse(template.format);
+	const spec = documentTemplateSchemaSpec.parse(template.schema_spec);
+	const clauses =
+		format === "docx"
+			? await readTemplateClauses(
+					db,
+					deal_id,
+					concepts,
+					[...spec.clauses, ...(input.clause_keys ?? [])],
+					template.todo_key,
+				)
+			: new Map<string, string>();
+	return { template, format, spec, facts, clauses };
+}
+
+// Reads the database in its own transaction, then touches R2 only after it closes.
+export async function draftFromFileTemplate(
+	read: ReadTransaction,
+	input: z.infer<typeof fileTemplateInput>,
+	{ turnId, bindings, state, canReadDeal, missingRules }: DraftOptions,
+) {
+	const { deal_id } = input;
+	const bucket = bindings.DEAL_DOCUMENTS;
+	if (!bucket)
+		return { status: 503 as const, error: "database_unavailable" as const };
+	if (!canReadDeal(deal_id))
+		return { status: 404 as const, error: "not_found" as const };
+	const draft = await read((db) =>
+		readTemplateDraft(db, input, { state, missingRules }),
+	);
+	if ("error" in draft) return draft;
+	const { template, format, spec, facts, clauses } = draft;
 	const object = await bucket.get(`company-templates/${template.sha256}`);
 	if (!object) return { status: 404 as const, error: "not_found" as const };
 	const bytes = Buffer.from(await new Response(object.body).arrayBuffer());
@@ -737,10 +774,6 @@ export async function draftFromFileTemplate(
 		docFileBytes(bytes).sha256 !== template.sha256
 	)
 		return { status: 409 as const, error: "target_changed" as const };
-	const format = documentFormat.parse(template.format);
-	const spec = documentTemplateSchemaSpec.parse(template.schema_spec);
-	const facts = await readTemplateFacts(db, deal_id);
-	if (!facts) return { status: 404 as const, error: "not_found" as const };
 	const values = input.values ?? {};
 	const fill = (label: string, source: string): TemplateValue | undefined => {
 		if (Object.hasOwn(values, label)) return values[label];
@@ -755,13 +788,6 @@ export async function draftFromFileTemplate(
 	let output: Buffer;
 	let unfilled_slots: { label: string }[] = [];
 	if (format === "docx") {
-		const clauses = await readTemplateClauses(
-			db,
-			deal_id,
-			concepts,
-			[...spec.clauses, ...(input.clause_keys ?? [])],
-			template.todo_key,
-		);
 		const word = await populateWordDocument(
 			bytes,
 			fill,

@@ -456,6 +456,17 @@ async function answeredProposal(proposal: object, partner = owner) {
 	return { id, conversation_id, path: `/turns/${id}/confirmation` as const };
 }
 
+async function openTransactions() {
+	const {
+		rows: [row],
+	} = await db.query<{ count: number }>(
+		`select count(*)::int as count from pg_stat_activity
+		where datname = current_database() and pid <> pg_backend_pid()
+			and xact_start is not null`,
+	);
+	return row?.count;
+}
+
 async function waitForBlockedTransaction(
 	observer: pg.Client,
 	blocker?: number,
@@ -728,6 +739,7 @@ export {
 	mailQuote,
 	modelReply,
 	nonPartner,
+	openTransactions,
 	opinionMailRead,
 	opinionTool,
 	other,
