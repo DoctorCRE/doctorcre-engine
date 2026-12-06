@@ -135,8 +135,8 @@
   .search-page #recentSearches::after { content: none; }
   #recentSearches .chip { max-width: 24ch; }
   .search-state { flex: none; }
-  .search-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; }
-  .search-group-title { position: sticky; top: 0; z-index: 2; background: var(--surface-1); }
+  .search-results { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; container-type: scroll-state; scroll-padding-block-start: calc(var(--font-size-1) * 1.25 + var(--space-2) + var(--space-1) + var(--focus-width)); }
+  .search-group-title { position: sticky; top: 0; z-index: 2; background: var(--surface-1); line-height: 1.25; }
   /* A solid fold marks rows hidden below the frame. */
   .search-results::after {
     content: "";
