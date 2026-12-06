@@ -772,7 +772,8 @@ test("#1739 stale 409 conflict on Cancel surfaces Review updated card and Doc re
 });
 
 test("#1730 quoting email with HTML entities preserves exact raw source text and clicking away dismisses toolbar", async (t) => {
-  const rawBody = "\uFEFFAT&amp;T&#39;s &quot;Suite A&quot;&nbsp;rent is $42/SF.";
+  const rawBody =
+    "\uFEFFAT&amp;T&#39;s &quot;Suite A&quot;&nbsp;rent is $42/SF. &copy; &lt;script&gt;synthetic&lt;/script&gt;";
   const { page } = await openHomePage(t, {
     thread: [
       {
@@ -787,7 +788,11 @@ test("#1730 quoting email with HTML entities preserves exact raw source text and
   });
   await page.getByRole("link", { name: "Reply to Sam about LOI Terms Update" }).click();
   const dialog = page.getByRole("dialog");
-  await dialog.getByText('AT&T\'s "Suite A"\u00A0rent is $42/SF.').waitFor();
+  const source = dialog.locator(`[data-email-quote-source="${secondEmailId}"]`);
+  assert.ok(
+    (await source.textContent())?.includes('AT&T\'s "Suite A"\u00A0rent is $42/SF. © <script>synthetic</script>'),
+  );
+  assert.equal(await source.locator("script").count(), 0);
 
   await selectSubstringInLocator(page, `[data-email-quote-source="${secondEmailId}"]`, 'AT&T\'s "Suite A"\u00A0rent');
   const toolbar = dialog.getByRole("region", { name: "Selected email quote", exact: true });

@@ -86,6 +86,20 @@ async function open(t, {
     },
   };
 }
+test('an invoice name with markup is literal in the list and drawer', async t => {
+  const data = invoiceTrackerFixture(today);
+  const name = '<script data-fixture>synthetic</script><b>Example invoice</b>';
+  data.entries[0].name = name;
+  const { page } = await open(t, { data });
+  const title = page.locator('#invoiceRows').getByText(name, { exact: true });
+  await title.waitFor();
+  assert.equal(await title.evaluate(node => node.childElementCount), 0);
+  assert.equal(await title.getAttribute('title'), name);
+  await title.click();
+  assert.equal(await page.locator('#invoiceDetailTitle').textContent(), name);
+  assert.equal(await page.locator('#invoiceDetailTitle').evaluate(node => node.childElementCount), 0);
+});
+
 test('phone invoice keeps its title and actions in view while details scroll', async t => {
   const { page } = await open(t, { width: 390 });
   await page.setViewportSize({ width: 390, height: 560 });

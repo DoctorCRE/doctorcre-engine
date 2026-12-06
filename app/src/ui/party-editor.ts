@@ -80,18 +80,6 @@ const REFUSALS: Record<string, string> = {
   missing_required: "Fill in the highlighted fields.",
 };
 
-const escapeHtml = (value: unknown) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char] ?? char,
-  );
-const options = (pairs: string[][], selected: unknown) =>
-  pairs
-    .map(
-      ([value = "", label]) =>
-        `<option value="${escapeHtml(value)}"${String(selected ?? "") === value ? " selected" : ""}>${escapeHtml(label)}</option>`,
-    )
-    .join("");
 const facetPairs = (list: Facet[] | undefined) =>
   (list ?? []).filter((item) => item.slug !== "national_account").map((item) => [item.slug, item.label]);
 const humanized = (slug: string) => slug.replaceAll("_", " ").replace(/^./, (first) => first.toUpperCase());
@@ -102,16 +90,6 @@ const withHeld = (pairs: string[][], held: unknown) => {
   );
   return [...pairs, ...slugs.map((slug) => [slug, humanized(slug)])];
 };
-// A label points at its control, so a select's name is its label and not its chosen option.
-const field = (label: string, name: string, control: string) =>
-  `<div class="party-field"><label for="party-${name}">${label}</label>${control}</div>`;
-const input = (name: string, value: unknown = "", attrs = "") =>
-  `<input id="party-${name}" name="${name}" value="${escapeHtml(value)}" ${attrs}>`;
-const select = (name: string, pairs: string[][], selected: unknown, attrs = "") =>
-  `<select id="party-${name}" name="${name}" ${attrs}>${options(pairs, selected)}</select>`;
-const textarea = (name: string, value: unknown = "") =>
-  `<textarea id="party-${name}" name="${name}" rows="2">${escapeHtml(value)}</textarea>`;
-
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const textOrNull = (value: unknown) => (typeof value === "string" ? value : null);
@@ -177,6 +155,39 @@ function editSession(phoneLabel: (phone: string) => string) {
 }
 
 export function mountPartyEditor({ document, client, dataset, facets, saved, recordParty, phoneLabel }: Options) {
+  function element<K extends keyof HTMLElementTagNameMap>(
+    tag: K,
+    attributes: Record<string, string>,
+    ...children: (Node | string)[]
+  ) {
+    const node = document.createElement(tag);
+    for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+    node.append(...children);
+    return node;
+  }
+  const asText = (value: unknown) => String(value ?? "");
+  const paragraph = (message: string) => element("p", {}, message);
+  const field = (label: string, name: string, control: HTMLElement) =>
+    element("div", { class: "party-field" }, element("label", { for: `party-${name}` }, label), control);
+  const input = (name: string, value: unknown = "", attributes: Record<string, string> = {}) =>
+    element("input", { id: `party-${name}`, name, value: asText(value), ...attributes });
+  const select = (name: string, pairs: string[][], selected: unknown, required = false) =>
+    element(
+      "select",
+      { id: `party-${name}`, name, ...(required ? { required: "" } : {}) },
+      ...pairs.map(([value = "", label]) =>
+        element("option", { value, ...(asText(selected) === value ? { selected: "" } : {}) }, asText(label)),
+      ),
+    );
+  const textarea = (name: string, value: unknown = "") =>
+    element("textarea", { id: `party-${name}`, name, rows: "2" }, asText(value).replace(/^\r?\n/, ""));
+  const check = (type: "checkbox" | "radio", name: string, value: string, label: string, checked = false) =>
+    element(
+      "label",
+      { class: "party-check" },
+      element("input", { type, name, value, ...(checked ? { checked: "" } : {}) }),
+      label,
+    );
   const dialog = document.createElement("dialog");
   dialog.className = "party-editor";
   dialog.setAttribute("aria-labelledby", "partyEditorTitle");
@@ -226,7 +237,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
 
   function show(
     title: string,
-    body: string,
+    body: Node | Node[],
     submit: string,
     onSubmit: (form: HTMLFormElement) => Promise<void>,
     from = document.activeElement,
@@ -234,11 +245,24 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     trigger = from;
     session = crypto.randomUUID();
     unconfirmed = false;
-    dialog.innerHTML = `<form novalidate><header><h2 id="partyEditorTitle" tabindex="-1">${escapeHtml(title)}</h2><button type="button" class="party-close" data-close aria-label="Close">×</button></header>${body}<div data-candidates></div><p class="party-status" role="status" data-status></p><div class="party-actions"><button type="submit" class="party-submit">${escapeHtml(submit)}</button></div></form>`;
-    const form = dialog.querySelector("form");
-    if (!form) throw Error("Editor form unavailable");
+    const heading = element("h2", { id: "partyEditorTitle", tabindex: "-1" }, title);
+    const close = element(
+      "button",
+      { type: "button", class: "party-close", "data-close": "", "aria-label": "Close" },
+      "×",
+    );
+    const form = element(
+      "form",
+      { novalidate: "" },
+      element("header", {}, heading, close),
+      ...[body].flat(),
+      element("div", { "data-candidates": "" }),
+      element("p", { class: "party-status", role: "status", "data-status": "" }),
+      element("div", { class: "party-actions" }, element("button", { type: "submit", class: "party-submit" }, submit)),
+    );
+    dialog.replaceChildren(form);
     bindNoteBullets(form.querySelector<HTMLTextAreaElement>('textarea[name="offers"]'));
-    dialog.querySelector("[data-close]")?.addEventListener("click", () => dialog.close());
+    close.addEventListener("click", () => dialog.close());
     // An edit after an unanswered save is a new change, so it goes under a new key.
     form.addEventListener("input", () => {
       if (!unconfirmed) return;
@@ -263,7 +287,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       }
     });
     if (!dialog.open) dialog.showModal();
-    dialog.querySelector("h2")?.focus();
+    heading.focus();
     return form;
   }
 
@@ -303,30 +327,39 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
   function offer(
     form: HTMLFormElement,
     found: Candidate[],
-    text: { status: string; intro: string; use: string; separate: string },
+    text: { status: string; intro: Node[]; use: string; separate: string },
     choose: (partyId: string | null) => void,
   ) {
     status(text.status);
     const box = form.querySelector<HTMLElement>("[data-candidates]");
     if (!box) return;
-    box.innerHTML = `${text.intro}<ul class="party-candidates">${found
-      .map(
-        (candidate) =>
-          `<li><button type="button" data-use="${escapeHtml(candidate.id)}">${text.use} ${escapeHtml(candidate.name)}${candidate.city ? ` · ${escapeHtml(candidate.city)}` : ""}</button></li>`,
-      )
-      .join("")}<li><button type="button" data-use="">${text.separate}</button></li></ul>`;
+    const option = (id: string, label: string) =>
+      element("li", {}, element("button", { type: "button", "data-use": id }, label));
+    box.replaceChildren(
+      ...text.intro,
+      element(
+        "ul",
+        { class: "party-candidates" },
+        ...found.map(({ id, name, city }) => option(id, `${text.use} ${name}${city ? ` · ${city}` : ""}`)),
+        option("", text.separate),
+      ),
+    );
     // On a phone the choices fall below the fold, so the first one takes focus and scrolls into view.
     box.querySelector("button")?.focus();
     box.onclick = (event) => {
       const choice = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-use]") : null;
       if (!choice) return;
-      box.innerHTML = "";
+      box.replaceChildren();
       choose(choice.dataset.use || null);
     };
   }
 
-  const contactFields = (shown: Record<string, Value> = {}) =>
-    `${field("Name", "name", input("name", shown.name, 'required maxlength="200" autocomplete="off"'))}${field("Email", "email", input("email", shown.email, 'type="email" autocomplete="off"'))}${field("Phone", "phone", input("phone", shown.phone, 'type="tel" autocomplete="off"'))}${field("City", "city", input("city", shown.city, 'autocomplete="off"'))}`;
+  const contactFields = (shown: Record<string, Value> = {}) => [
+    field("Name", "name", input("name", shown.name, { required: "", maxlength: "200", autocomplete: "off" })),
+    field("Email", "email", input("email", shown.email, { type: "email", autocomplete: "off" })),
+    field("Phone", "phone", input("phone", shown.phone, { type: "tel", autocomplete: "off" })),
+    field("City", "city", input("city", shown.city, { autocomplete: "off" })),
+  ];
 
   // An edited record keeps a how found copied as Not recorded until a partner picks one; a partner never picks Not recorded.
   function clientFields(shown: Record<string, Value> = {}, editing = false, practice?: PracticeChoices) {
@@ -337,34 +370,39 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         ? [["", "Not recorded"]]
         : [];
     const howFound = [...blank, ...HOW_FOUND];
-    const subtype = editing ? '<p class="party-hint">Changing the practice type clears the subtype.</p>' : "";
     const type = practice
       ? select("vertical", [["", "Not set"], ...withHeld(practice.types, shown.vertical)], shown.vertical)
-      : input("vertical", shown.vertical, 'autocomplete="off"');
-    const stage = practice
-      ? field(
-          "Practice stage",
-          "practice_stage",
-          select(
-            "practice_stage",
-            [["", "Not set"], ...withHeld(practice.stages, shown.practice_stage)],
-            shown.practice_stage,
-          ),
-        )
-      : "";
-    return `${field("How found", "how_found", select("how_found", howFound, shown.how_found, editing ? "" : "required"))}${field("Status", "status", select("status", STATUSES, shown.status ?? "roster"))}${field("Client type", "client_type", select("client_type", types, shown.client_type))}${field("Practice type", "vertical", type)}${stage}${subtype}`;
+      : input("vertical", shown.vertical, { autocomplete: "off" });
+    const fields = [
+      field("How found", "how_found", select("how_found", howFound, shown.how_found, !editing)),
+      field("Status", "status", select("status", STATUSES, shown.status ?? "roster")),
+      field("Client type", "client_type", select("client_type", types, shown.client_type)),
+      field("Practice type", "vertical", type),
+    ];
+    if (practice) {
+      const stages = [["", "Not set"], ...withHeld(practice.stages, shown.practice_stage)];
+      fields.push(field("Practice stage", "practice_stage", select("practice_stage", stages, shown.practice_stage)));
+    }
+    if (editing) fields.push(element("p", { class: "party-hint" }, "Changing the practice type clears the subtype."));
+    return fields;
   }
 
   function vendorFields(shown: Record<string, Value> = {}) {
     const stages = [["", "No stage"], ...withHeld(facetPairs(facets().stages), shown.stage)];
     const held = new Set(Array.isArray(shown.categories) ? shown.categories : []);
-    const categories = withHeld(facetPairs(facets().categories), shown.categories)
-      .map(
-        ([slug = "", label]) =>
-          `<label class="party-check"><input type="checkbox" name="categories" value="${escapeHtml(slug)}"${held.has(slug) ? " checked" : ""}>${escapeHtml(label)}</label>`,
-      )
-      .join("");
-    return `<fieldset class="party-categories"><legend>Categories</legend>${categories || "<p>No categories yet.</p>"}</fieldset>${field("Stage", "stage", select("stage", stages, shown.stage))}${field("What they offer", "offers", textarea("offers", shown.offers))}`;
+    const categories = withHeld(facetPairs(facets().categories), shown.categories).map(([slug = "", label]) =>
+      check("checkbox", "categories", slug, asText(label), held.has(slug)),
+    );
+    return [
+      element(
+        "fieldset",
+        { class: "party-categories" },
+        element("legend", {}, "Categories"),
+        ...(categories.length ? categories : [paragraph("No categories yet.")]),
+      ),
+      field("Stage", "stage", select("stage", stages, shown.stage)),
+      field("What they offer", "offers", textarea("offers", shown.offers)),
+    ];
   }
 
   const formValue = (form: HTMLFormElement, name: string): Value =>
@@ -383,7 +421,17 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
   function openNew() {
     const kind = dataset();
     const noun = kind === "clients" ? "client" : "vendor";
-    const body = `<fieldset class="party-kind"><legend>Person or company</legend><label class="party-check"><input type="radio" name="kind" value="company" checked>Company</label><label class="party-check"><input type="radio" name="kind" value="person">Person</label></fieldset>${contactFields()}${kind === "clients" ? clientFields() : vendorFields()}`;
+    const body = [
+      element(
+        "fieldset",
+        { class: "party-kind" },
+        element("legend", {}, "Person or company"),
+        check("radio", "kind", "company", "Company", true),
+        check("radio", "kind", "person", "Person"),
+      ),
+      ...contactFields(),
+      ...(kind === "clients" ? clientFields() : vendorFields()),
+    ];
     let partyId: string | null = null;
     let forceNew = false;
     show(`New ${noun}`, body, `Save ${noun}`, async (form) => {
@@ -403,15 +451,15 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         if (!party.ok) {
           const problem = problemOf(party.problem);
           if (problem.error !== "party_exists" || party.pending) return refuse(form, party);
-          const left = Object.keys(contact).length
-            ? "<p>An existing record keeps its own email, phone and city, not the ones typed here.</p>"
-            : "";
+          const intro = [paragraph("Use an existing record, or keep this one separate.")];
+          if (Object.keys(contact).length)
+            intro.push(paragraph("An existing record keeps its own email, phone and city, not the ones typed here."));
           return offer(
             form,
             problem.candidates,
             {
               status: "A record like this already exists.",
-              intro: `<p>Use an existing record, or keep this one separate.</p>${left}`,
+              intro,
               use: "Use",
               separate: "Save as a separate record",
             },
@@ -485,7 +533,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     if (!contact) {
       show(
         "Add email",
-        "<p>This contact could not be opened. Try again.</p>",
+        paragraph("This contact could not be opened. Try again."),
         "Close",
         async () => dialog.close(),
         from,
@@ -494,7 +542,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     }
     const form = show(
       `Add email for ${contact.name}`,
-      field("Email", "email", input("email", contact.email, 'required type="email" autocomplete="off"')),
+      field("Email", "email", input("email", contact.email, { required: "", type: "email", autocomplete: "off" })),
       "Save email",
       async (form) => {
         const email = value(form, "email");
@@ -527,7 +575,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     if (!contact || !isRecord(profile)) {
       show(
         "Edit",
-        "<p>This record could not be opened for editing. Refresh and try again.</p>",
+        paragraph("This record could not be opened for editing. Refresh and try again."),
         "Close",
         async () => dialog.close(),
         button,
@@ -562,7 +610,10 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         `Someone changed this since you opened it. Now: ${problem.fields.map((name) => label(name, shown[name] ?? null)).join("; ")}. Save again to replace it with what you entered.`,
       );
     }
-    const body = `${contactFields(shown)}${kind === "clients" ? clientFields(shown, true, practice) : vendorFields(shown)}`;
+    const body = [
+      ...contactFields(shown),
+      ...(kind === "clients" ? clientFields(shown, true, practice) : vendorFields(shown)),
+    ];
     let keepEmail = false;
     let contactSaved = false;
     const editForm = show(
@@ -586,7 +637,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
               problem.candidates,
               {
                 status: "Another record has this email.",
-                intro: "<p>Open that record, or keep this email here too.</p>",
+                intro: [paragraph("Open that record, or keep this email here too.")],
                 use: "Open",
                 separate: "Keep this email",
               },
@@ -633,7 +684,17 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
   }
 
   function openLink(partyId: string, name: string) {
-    const body = `${field("Link", "kind", select("kind", LINKS, "knows"))}${field("Find a person or company", "query", input("query", "", 'type="search" autocomplete="off" maxlength="100"'))}<div role="radiogroup" aria-label="Who to link" aria-live="polite" data-results></div><div class="field" data-started-on></div>${field("Note", "note", textarea("note"))}`;
+    const body = [
+      field("Link", "kind", select("kind", LINKS, "knows")),
+      field(
+        "Find a person or company",
+        "query",
+        input("query", "", { type: "search", autocomplete: "off", maxlength: "100" }),
+      ),
+      element("div", { role: "radiogroup", "aria-label": "Who to link", "aria-live": "polite", "data-results": "" }),
+      element("div", { class: "field", "data-started-on": "" }),
+      field("Note", "note", textarea("note")),
+    ];
     let other: string | null = null;
     let since: HTMLInputElement | undefined;
     let searchTimer = 0;
@@ -680,7 +741,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       searchTimer = window.setTimeout(async () => {
         if (!results || !form.isConnected || !dialog.open) return;
         if (!query) {
-          results.innerHTML = "";
+          results.replaceChildren();
           return;
         }
         const controller = new AbortController();
@@ -695,19 +756,24 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         search = undefined;
         const parties = isRecord(payload) && Array.isArray(payload.parties) ? payload.parties.filter(isRecord) : null;
         // A record cannot link to itself, so it is never offered.
-        const matches = (parties ?? [])
-          .filter((party) => typeof party.id === "string" && party.id !== partyId)
-          .map(
-            (party) =>
-              `<li><label class="party-check"><input type="radio" name="other" value="${escapeHtml(party.id)}">${escapeHtml(party.display_name)}${party.city ? ` · ${escapeHtml(party.city)}` : ""}</label></li>`,
-          )
-          .join("");
-        results.innerHTML =
+        const matches = (parties ?? []).flatMap(({ id, display_name, city }) =>
+          typeof id === "string" && id !== partyId
+            ? [
+                element(
+                  "li",
+                  {},
+                  check("radio", "other", id, `${asText(display_name)}${city ? ` · ${asText(city)}` : ""}`),
+                ),
+              ]
+            : [],
+        );
+        results.replaceChildren(
           parties === null
-            ? "<p>Search is unavailable. Try again.</p>"
-            : matches
-              ? `<ul class="party-results">${matches}</ul>`
-              : "<p>No matches.</p>";
+            ? paragraph("Search is unavailable. Try again.")
+            : matches.length
+              ? element("ul", { class: "party-results" }, ...matches)
+              : paragraph("No matches."),
+        );
       }, 250);
     });
     results?.addEventListener("change", (event) => {
@@ -729,8 +795,10 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       else {
         show(
           "Add vendor contact",
-          field("Name", "name", input("name", "", 'required maxlength="200" autocomplete="off"')) +
-            field("Email", "email", input("email", "", 'required type="email" autocomplete="off"')),
+          [
+            field("Name", "name", input("name", "", { required: "", maxlength: "200", autocomplete: "off" })),
+            field("Email", "email", input("email", "", { required: "", type: "email", autocomplete: "off" })),
+          ],
           "Save contact",
           async (form) => {
             const name = value(form, "name");

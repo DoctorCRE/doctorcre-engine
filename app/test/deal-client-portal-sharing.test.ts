@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { JSDOM } from "jsdom";
 import { threadHtml } from "../src/ui/client-portal/messages.ts";
-import { type SharingState, sharingHtml } from "../src/ui/client-portal/sharing.ts";
+import { type SharingState, sharingContent } from "../src/ui/client-portal/sharing.ts";
 import { clientPortalHtml, portalAccessBody } from "../src/ui/deal-client-portal.ts";
 
 const contact = {
@@ -57,14 +58,34 @@ test("WS-7 and PV-1 copy the portal link and view only as enrolled contacts", ()
   assert.match(empty, /Add a contact to the portal/);
 });
 
-test("SH-1 to SH-5 the sharing list starts private and names each action", () => {
-  const html = sharingHtml(state);
-  assert.match(html, /Example Contact · In the portal as contact@example\.test/);
-  assert.match(html, /Add Second &lt;Contact&gt; to the portal/);
-  assert.match(html, /Email an invite/);
-  assert.match(html, /Next step: Pick tour dates · 2026-12-08 · Shared[\s\S]*Stop sharing/);
-  assert.match(html, /Document: Floor plan\.pdf · Private[\s\S]*data-share-kind="document_version"/);
-  assert.match(html, /Property: Example property · Private[\s\S]*name="rentable_sq_ft"[\s\S]*Share with client/);
+test("SH-1 to SH-5 the sharing list starts private and names each action", (t) => {
+  const { window } = new JSDOM();
+  const previous = globalThis.document;
+  globalThis.document = window.document;
+  t.after(() => {
+    globalThis.document = previous;
+    window.close();
+  });
+  const payload = "<script data-fixture>synthetic</script><b>example</b>";
+  const content = sharingContent({ ...state, contacts: [contact, { ...waiting, name: payload }] });
+  const add = content.querySelector("[data-enroll] button");
+  assert.equal(add?.textContent, `Add ${payload} to the portal`);
+  assert.equal(add?.childElementCount, 0);
+  assert.equal(content.querySelector("script[data-fixture]"), null);
+  assert.match(content.textContent ?? "", /Example Contact · In the portal as contact@example\.test/);
+  assert.match(content.querySelector("[data-enroll] label:has(input)")?.textContent ?? "", /Email an invite/);
+  assert.equal(
+    content.querySelector("[data-stop]")?.closest("li")?.querySelector("span")?.textContent,
+    "Next step: Pick tour dates · 2026-12-08 · Shared",
+  );
+  assert.equal(
+    content.querySelector('[data-share-kind="document_version"]')?.closest("li")?.querySelector("span")?.textContent,
+    "Document: Floor plan.pdf · Private",
+  );
+  const property = content.querySelector("[data-share-property]");
+  assert.equal(property?.previousElementSibling?.textContent, "Property: Example property · Private");
+  assert.equal(property?.querySelector("input[name=rentable_sq_ft]")?.getAttribute("min"), "1");
+  assert.equal(property?.querySelector("button")?.textContent, "Share with client");
 });
 
 test("MS-1 the client composer names who sees it and cannot send to no one", () => {
