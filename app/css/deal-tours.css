@@ -194,6 +194,10 @@
   }
   .deal-tour-plans :is(.tour-plan-list, .deal-past-tours, .tour-editor-pane)::-webkit-scrollbar { display: none; }
   .deal-tour-plans :is(.tour-plan-list, .deal-past-tours, .tour-editor-pane) > * { flex: none; }
+  #workspace-tours .deal-past-tours:focus-visible {
+    outline: var(--focus-width) solid var(--focus-ring);
+    outline-offset: calc(-1 * var(--focus-width));
+  }
   .deal-tour-plans .deal-past-tours > h3 { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
   @container scroll-state(scrollable: top) {
     .deal-tour-plans .deal-past-tours > h3 { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
@@ -232,6 +236,7 @@
 }
 /* A turned phone is too short for a pinned deal header: the header scrolls away, so the tours and Save keep the screen. */
 @media (width < 1024px) and (height <= 500px) {
+  :root:has(#workspace-tours:not([hidden])) { --deal-header-clearance: 0px; }
   #recordPanel:has(#workspace-tours:not([hidden])) > .workspace-header { position: static; }
   #workspace-tours .tour-editor-dock { position: static; }
 }

@@ -127,6 +127,9 @@
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   #workspace-overview > :is(.critical-dates, .deal-freshness) { margin-block-end: var(--space-1); }
 }
+@media (pointer: coarse) and (width < 1024px) {
+  #workspace-overview .critical-date h3 .date-open { min-block-size: var(--touch); }
+}
 /* A narrow computer keeps the work pane whole on the left; details and context share the right. */
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) and (max-width: 1099px) {
   #workspace-overview > .deal-overview-grid { grid-template: minmax(0, 1fr) minmax(0, 1fr) / minmax(0, 1.2fr) minmax(0, 1fr); }
