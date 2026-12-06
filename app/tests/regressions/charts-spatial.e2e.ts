@@ -356,6 +356,26 @@ test("Charts keeps reverse-tabbed chart controls below each tile's heading on a 
   }
 });
 
+test("Charts keeps reverse-tabbed Historical client fit controls below its heading on a computer", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubCharts(browser, fullCharts);
+  for (const viewport of computerSizes) {
+    await browser.setViewport(viewport);
+    await app.open(chartsPath);
+    await browser.locator(".charts-fit summary").first().click();
+    await expect(browser.locator(".charts-fit table")).toBeVisible();
+    await settled(browser);
+    const walk = await reverseTabCovers(browser, ".charts-fit");
+    const report = `${viewport.width}x${viewport.height}`;
+    expect(walk.visited, report).toBeGreaterThan(5);
+    expect(walk.covered, report).toEqual([]);
+  }
+});
+
 test("Charts keeps the focused Home link's ring solid while the walkthrough highlights it", {
   tags: ["regression", "spatial"],
   requires: ["browser"],

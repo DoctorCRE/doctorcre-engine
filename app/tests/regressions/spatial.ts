@@ -372,7 +372,8 @@ function focusCover(browser: Browser, root: string) {
 
 /**
  * Reverse-tabs from the last control in `root` until focus leaves it, as a keyboard user walks back up a screen, and
- * returns every control a sticky bar still covered once focus landed on it.
+ * returns every control a sticky bar still covered once focus landed on it. A native date or time field takes one
+ * press per segment while focus stays on it, so the walk counts presses, not controls, and ends only when focus leaves.
  */
 export async function reverseTabCovers(browser: Browser, root: string) {
   const controls = await browser.evaluate((root) => {
@@ -384,14 +385,18 @@ export async function reverseTabCovers(browser: Browser, root: string) {
     all.at(-1)?.focus();
     return all.length;
   }, root);
-  const covered: string[] = [];
+  const covered = new Map<string, string>();
   let visited = 0;
-  for (let cover = await focusCover(browser, root); cover; cover = await focusCover(browser, root)) {
-    if (cover.px > 0.5) covered.push(`${cover.control} under ${cover.bar} by ${cover.px.toFixed(2)}px`);
-    if (++visited > controls) break;
+  let previous = "";
+  // Each control takes at most a handful of presses; the bound only stops a walk that focus never leaves.
+  for (let presses = 0, cover = await focusCover(browser, root); cover; cover = await focusCover(browser, root)) {
+    if (cover.control !== previous) visited++;
+    previous = cover.control;
+    if (cover.px > 0.5) covered.set(cover.control, `${cover.control} under ${cover.bar} by ${cover.px.toFixed(2)}px`);
+    if (++presses > controls * 8) throw Error(`Reverse Tab never left ${root}`);
     await browser.keyboard.press("Shift+Tab");
   }
-  return { visited, covered };
+  return { visited, covered: [...covered.values()] };
 }
 
 /**
