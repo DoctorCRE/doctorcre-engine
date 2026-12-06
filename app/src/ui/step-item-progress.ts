@@ -1,4 +1,5 @@
 import type { StepItemProgressReceipt, StepItemProgressRequest } from "../../../shared/deals.ts";
+import { readAppResponseJson } from "./failure-report.ts";
 import { record } from "./step-checklist.ts";
 
 export { stepChecklist } from "./step-checklist.ts";
@@ -53,7 +54,7 @@ export async function saveStepItemProgress(
           signal: AbortSignal.timeout(10_000),
         },
       );
-      const receipt: unknown = await response.json().catch(() => null);
+      const receipt = await readAppResponseJson(response, "Could not read the item progress response.");
       if (!response.ok)
         throw Object.assign(Error("Item progress refused"), { status: response.status, payload: receipt });
       const saved = stepItemProgressReceipt(receipt);

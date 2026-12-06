@@ -1,3 +1,5 @@
+import { reportAppFailure } from "./failure-report.ts";
+
 const extensions = new Map([
   ["audio/wav", "wav"],
   ["audio/x-wav", "wav"],
@@ -71,7 +73,9 @@ async function showSavedRecordings(status: HTMLElement, list: HTMLElement) {
       const { actor } = await verify();
       if (signal.aborted) return [];
       const { list: read, store } = openPhoneCallAudio(actor.slug);
-      const notes = await read().finally(() => store.close().catch(() => {}));
+      const notes = await read().finally(() =>
+        store.close().catch((error: unknown) => reportAppFailure("Could not close the phone recording store.", error)),
+      );
       return notes.filter(hasRecording);
     }
 

@@ -1,4 +1,5 @@
 import type { LiveFrame, LiveNoticeFrame } from "../../../shared/live.ts";
+import { reportAppFailure } from "./failure-report.ts";
 
 const IDLE_MS = 30 * 60_000;
 const PING_MS = 30_000;
@@ -141,11 +142,15 @@ function reread(views: Set<View>, notice?: LiveNoticeFrame) {
 function notify(readers: readonly Reader[], notice?: LiveNoticeFrame) {
   for (const read of new Set(readers)) {
     try {
-      void Promise.resolve(notice ? read(notice) : read()).catch(() => {});
-    } catch {
-      // A view's own refresh failure cannot stop the channel or the other views.
+      void Promise.resolve(notice ? read(notice) : read()).catch(reportRefreshFailure);
+    } catch (error) {
+      reportRefreshFailure(error);
     }
   }
+}
+
+function reportRefreshFailure(error: unknown) {
+  reportAppFailure("Could not refresh a live view.", error);
 }
 
 function isSequence(value: unknown): value is number {
@@ -156,7 +161,8 @@ function parseFrame(data: string): LiveFrame | undefined {
   let frame: unknown;
   try {
     frame = JSON.parse(data);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) reportAppFailure("Could not read a live channel frame.", error);
     return;
   }
   if (!frame || typeof frame !== "object" || !("type" in frame) || !("seq" in frame) || !isSequence(frame.seq)) return;

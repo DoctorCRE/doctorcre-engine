@@ -1,4 +1,5 @@
 import type { ClientPortalView } from "../deal-client-portal.ts";
+import { readAppResponseJson } from "../failure-report.ts";
 import { portalElement as el } from "./requests.ts";
 
 export const esc = (value: unknown) =>
@@ -23,7 +24,8 @@ export async function portalRequest(deal: string, path: string, body?: Record<st
     ...(body && { headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
     signal: AbortSignal.timeout(10_000),
   });
-  const answer: unknown = response.status === 204 ? null : await response.json().catch(() => null);
+  const answer =
+    response.status === 204 ? null : await readAppResponseJson(response, "Could not read the client portal response.");
   if (!response.ok) throw Object.assign(Error("Client portal request refused"), { status: response.status, answer });
   return answer;
 }

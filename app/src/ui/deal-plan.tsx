@@ -20,6 +20,7 @@ import {
   type SourceStep,
   workSpan,
 } from "./deal-plan-model.ts";
+import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import {
   RowGlyph,
@@ -488,7 +489,9 @@ function PlanScreen(props: Inputs) {
       setPanel((current) =>
         current === panel && current?.kind === "item" && current.edit ? { kind: "item", id: current.id } : current,
       );
-      await props.reload().catch(() => false);
+      await props.reload().catch((error: unknown) => {
+        reportAppFailure("Could not refresh the deal plan after saving.", error);
+      });
       return true;
     } catch {
       setStatus("Could not confirm the save. Refresh to see the latest version.");

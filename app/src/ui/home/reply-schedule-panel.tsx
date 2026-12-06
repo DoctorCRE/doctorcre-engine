@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { readAppResponseJson, reportAppFailure } from "../failure-report.ts";
 import { type ReplyEvidence, refusedReplyEvidence } from "./engine-review.ts";
 import {
   defaultPickLocalTime,
@@ -262,16 +263,20 @@ export function DocReplySchedulePreview({
           headers: { accept: "application/json" },
           ...(signal && { signal }),
         });
-        if (!response.ok || signal?.aborted) return false;
-        const parsed = parseDocReplyDraft(await response.json().catch(() => null), draftId);
+        if (signal?.aborted) return false;
+        if (!response.ok) {
+          reportAppFailure("Could not read the reply draft schedule.", response);
+          return false;
+        }
+        const parsed = parseDocReplyDraft(await response.json(), draftId);
         if (!signal?.aborted && parsed) {
           setDraft(parsed);
           if (parsed.reviewEvidence) setRefusedEvidence(null);
           if (!options?.keepConflict) setConflict(false);
           return true;
         }
-      } catch {
-        // Fails quiet when the draft detail is unavailable.
+      } catch (error) {
+        if (!signal?.aborted) reportAppFailure("Could not read the reply draft schedule.", error);
       }
       return false;
     },
@@ -316,7 +321,7 @@ export function DocReplySchedulePreview({
           ...(activeEvidence?.activityId && { review_activity_id: activeEvidence.activityId }),
         }),
       });
-      const payload: unknown = await response.json().catch(() => null);
+      const payload = await readAppResponseJson(response, "Could not read the scheduled reply submission response.");
       if (!response.ok) {
         const classified = scheduleErrorText(response.status, payload, draft.attachments);
         if (classified.kind === "review_required") {

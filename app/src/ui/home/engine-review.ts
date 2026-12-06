@@ -1,5 +1,6 @@
 import type { CallSuggestionStep } from "../../../../shared/deals.ts";
 import { parseCallSuggestionStep } from "../call-suggestion-step.tsx";
+import { reportAppFailure } from "../failure-report.ts";
 import { sendOutcome } from "../send-outcome.ts";
 import { type EmailThread, emailThread } from "./email-thread.ts";
 import { type CardReview, type InboxItem, object, type ReviewItem, type ReviewRequest } from "./inbox.tsx";
@@ -229,7 +230,10 @@ export type StepOwnerRead = {
 };
 
 async function stepOwners({ read }: StepOwnerRead, signal?: AbortSignal) {
-  const value = await read(signal).catch(() => null);
+  const value = await read(signal).catch((error: unknown) => {
+    if (!signal?.aborted) reportAppFailure("Could not read Home step owners.", error);
+    return null;
+  });
   const partners = new Map<"joe" | "dell", StepOwner>();
   if (!Array.isArray(value)) return partners;
   for (const row of value) {

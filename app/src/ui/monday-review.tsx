@@ -2,6 +2,7 @@ import { type FormEvent, useCallback, useEffect, useEffectEvent, useId, useRef, 
 import { createRoot } from "react-dom/client";
 import type { DealStep, ReviewData, ReviewEdits, ReviewNote } from "../../js/live-client.js";
 import { pageScroller } from "../../js/touch-layout.js";
+import { reportAppFailure } from "./failure-report.ts";
 import { FormDate } from "./form-date.tsx";
 import { mondayStepDraft } from "./monday-step-draft";
 import { privateEditorDraft } from "./private-editor-draft";
@@ -192,7 +193,14 @@ function DealEditor({
     const submittedDraft = draft.read();
     const submittedDue = dueDraft?.read();
     setBusy(true);
-    const result = await edits.deal(row, note ? { kind, text } : { kind, text, due, current: step }).catch(() => null);
+    let result: Awaited<ReturnType<ReviewEdits["deal"]>>;
+    try {
+      result = await edits.deal(row, note ? { kind, text } : { kind, text, due, current: step });
+    } catch {
+      setMessage("Could not confirm the save. Try again with the same text.");
+      setBusy(false);
+      return;
+    }
     if (result?.status === "ok" || result?.status === "conflict") {
       if (dueDraft) {
         if (draft.read() === submittedDraft) draft.write("");
@@ -470,7 +478,7 @@ function Review({ data }: { data: ReviewData }) {
   const [rows, setRows] = useState<ReviewItem[] | "unavailable" | null>(null);
   const mode = url.searchParams.get("mode");
   const [edits, setEdits] = useState<ReviewEdits | null>(null);
-  const partnerEdits = useRef<Promise<ReviewEdits> | null>(null);
+  const partnerEdits = useRef<Promise<ReviewEdits | null> | null>(null);
   const [message, setMessage] = useState("");
   const [revision, setRevision] = useState(0);
   const sequence = useRef(0);
@@ -482,12 +490,13 @@ function Review({ data }: { data: ReviewData }) {
         const { review, canEdit } = await data.read();
         const fresh = parseReview(review);
         if (canEdit) {
-          partnerEdits.current ??= data.edits().catch((error) => {
+          partnerEdits.current ??= data.edits().catch((error: unknown) => {
             partnerEdits.current = null;
-            throw error;
+            reportAppFailure("Could not open Monday review editing.", error);
+            return null;
           });
         }
-        const editing = canEdit ? await partnerEdits.current?.catch(() => null) : null;
+        const editing = canEdit ? await partnerEdits.current : null;
         if (request === sequence.current) {
           setEdits(editing ?? null);
           setRows(fresh);
@@ -537,8 +546,10 @@ function Review({ data }: { data: ReviewData }) {
         try {
           const { review } = await data.read(signal);
           if (!signal.aborted && request === sequence.current) applyRows(parseReview(review));
-        } catch {
-          // Keep the last review visible while the next read retries.
+        } catch (error) {
+          if (!signal.aborted && request === sequence.current) {
+            reportAppFailure("Could not refresh Monday review.", error);
+          }
         }
       },
       { immediate: false, resumeImmediately: true },

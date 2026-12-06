@@ -1,5 +1,6 @@
 import type { UpdatesCount } from "../../../../shared/updates.ts";
 import type { DocLinkRequest } from "../doc-link";
+import { reportAppFailure } from "../failure-report.ts";
 import { createDraftEdits, type ReviewDraftStore } from "./draft-edits.ts";
 import type { StepOwnerRead } from "./engine-review.ts";
 import { fixtureInboxRpc } from "./fixture.tsx";
@@ -124,7 +125,9 @@ export async function bootInbox(host: HTMLElement) {
       await sibling("./app-shell.js");
       void sibling("./shell.js")
         .then(({ mountNotificationBadge }) => (!isSessionRevoked() ? mountNotificationBadge(badgeClient) : undefined))
-        .catch(() => {});
+        .catch((error: unknown) => {
+          if (!isSessionRevoked()) reportAppFailure("Could not mount the Home notification badge.", error);
+        });
     }
     const drafts = createDraftEdits(reviewDraftStore);
     mountInbox(host, createInboxClient(rpc, drafts.clearFilingReasons, stepOwners), docLinkRequest, drafts, actor);

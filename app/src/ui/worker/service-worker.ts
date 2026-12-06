@@ -1,4 +1,5 @@
 import { portalNoticeBody } from "../../../../shared/client-portal-notices.ts";
+import { reportAppFailure } from "../failure-report.ts";
 
 declare const self: ServiceWorkerGlobalScope;
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object";
@@ -85,8 +86,8 @@ self.addEventListener("push", (event) => {
           const notice = value.portal_notice;
           if (notice === "message" || notice === "upload") body = portalNoticeBody[notice];
         }
-      } catch {
-        /* Invalid payloads still produce a generic visible notification. */
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) reportAppFailure("Could not read push notification data.", error);
       }
       await self.registration.showNotification("DoctorCRE", {
         body,

@@ -95,6 +95,42 @@ function tab(t: TestContext, random = 0, initiallyHidden = false) {
 const hello = { type: "hello", epoch: "first", seq: 3 };
 const deal = { type: "notice", seq: 5, topic: "deal", id: "synthetic-deal", version: 9 };
 
+test("a live refresh reports failed readers while the other views still refresh", async (t) => {
+  const page = tab(t);
+  const warn = t.mock.method(console, "warn", () => {});
+  const healthy = t.mock.fn();
+  mountLiveRefresh(page.document, ["deal"], () => {
+    throw new TypeError("fixture private response");
+  });
+  mountLiveRefresh(page.document, ["deal"], async () => {
+    throw Object.assign(new Error("fixture private response"), { name: "fixture private name" });
+  });
+  mountLiveRefresh(page.document, ["deal"], async () => {
+    throw new DOMException("fixture cancellation", "AbortError");
+  });
+  mountLiveRefresh(page.document, ["deal"], healthy);
+
+  page.mount();
+  const socket = page.latest();
+  socket.open();
+  socket.receive(hello);
+  await Promise.resolve();
+  assert.equal(healthy.mock.callCount(), 1);
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [
+      ["Could not refresh a live view.", { name: "TypeError" }],
+      ["Could not refresh a live view.", { name: "Error" }],
+    ],
+  );
+  warn.mock.resetCalls();
+  socket.receive("{fixture malformed frame");
+  socket.receive(deal);
+  await Promise.resolve();
+  assert.equal(healthy.mock.callCount(), 2);
+  assert.equal(warn.mock.callCount(), 2);
+});
+
 test("the tab owns one socket, including while its previous socket is closing", (t) => {
   const page = tab(t, 0, true);
   page.mount();

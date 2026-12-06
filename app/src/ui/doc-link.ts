@@ -10,6 +10,7 @@ import {
   type DocReadinessCode,
   reportedDocLinkReason,
 } from "../../../shared/doc.ts";
+import { reportAppFailure } from "./failure-report.ts";
 
 // Link data is parsed on pages with a content security policy that blocks eval.
 z.config({ jitless: true });
@@ -141,7 +142,7 @@ export async function requestDocLink(
     method,
     signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
-  if (!response.ok) throw Error("Doc link unavailable");
+  if (!response.ok) throw Object.assign(Error("Doc link unavailable"), { status: response.status });
   return response;
 }
 
@@ -170,7 +171,8 @@ export async function readDocLinkStatus(request: DocLinkRequest, signal?: AbortS
       ...(protocol && { protocol }),
       ...(localFolder && { localFolder }),
     };
-  } catch {
+  } catch (error) {
+    if (!signal?.aborted) reportAppFailure("Could not read Doc link status.", error);
     return null;
   }
 }

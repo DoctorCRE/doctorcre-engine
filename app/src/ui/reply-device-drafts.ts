@@ -1,3 +1,5 @@
+import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
+
 type Draft = { baseVersion: number; subject: string; body: string; to: string[]; cc: string[] };
 type Row = { id: string; version: number; reply_draft: Omit<Draft, "baseVersion"> };
 type Storage = Pick<globalThis.Storage, "getItem" | "setItem" | "removeItem">;
@@ -43,7 +45,10 @@ export function createReplyDeviceDrafts(storage: Storage | null, actor: string) 
               JSON.stringify(draft.cc) !== JSON.stringify(row.reply_draft.cc),
           }
         );
-      } catch {
+      } catch (error) {
+        if (!isStorageUnavailable(error) && !(error instanceof SyntaxError)) {
+          reportAppFailure("Could not restore a reply draft.", error);
+        }
         return null;
       }
     },
@@ -54,7 +59,8 @@ export function createReplyDeviceDrafts(storage: Storage | null, actor: string) 
       try {
         storage.setItem(key(id), JSON.stringify(parsed));
         return true;
-      } catch {
+      } catch (error) {
+        if (!isStorageUnavailable(error)) reportAppFailure("Could not save a reply draft on this device.", error);
         return false;
       }
     },
@@ -72,8 +78,10 @@ export function createReplyDeviceDrafts(storage: Storage | null, actor: string) 
         )
           return;
         storage?.removeItem(key(id));
-      } catch {
-        /* Keep the current editor usable when storage is denied. */
+      } catch (error) {
+        if (!isStorageUnavailable(error) && !(error instanceof SyntaxError)) {
+          reportAppFailure("Could not remove a reply draft.", error);
+        }
       }
     },
   };
