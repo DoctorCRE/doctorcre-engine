@@ -393,7 +393,6 @@
 .home-today-context,
 .home-tour-copy { min-width: 0; }
 .home-today-context { display: block; overflow: hidden; text-overflow: ellipsis; }
-.home-today-row[data-ended] { opacity: 0.6; }
 .home-today-row[data-ended] .home-today-title { color: var(--fg-quiet); }
 .home-today-next { color: var(--accent-ink); font-weight: var(--font-weight-strong); }
 .home-today-row > summary {
