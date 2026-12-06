@@ -48,6 +48,7 @@ import {
   withSparseBoard,
 } from "../fixtures/spatial-records.ts";
 import { isPhone, type Layout, measure, seed, settled, spatialTest, stubJson } from "./spatial.ts";
+import { textContrast } from "./support.mjs";
 
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
@@ -2106,3 +2107,70 @@ dealsTest(
     browserExpect(await focusRing(past)).toEqual([true, "2px", "-2px"]);
   },
 );
+
+test("ended Home appointments remain readable in every theme", {
+  tags: ["regression"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await stubJson(app, browser, "/api/engine/home/today", {
+    ok: true,
+    schema_version: "home-today.v1",
+    today: "2026-12-03",
+    viewer: "joe",
+    meetings: {
+      state: "ready",
+      items: homeMeetings.map((meeting) => ({ ...meeting, context_label: "Example practice" })),
+    },
+    reminders: { state: "empty", late: [], upcoming: [] },
+  });
+  await app.open("/");
+  const row = ".home-today-row[data-ended]";
+  await expect(browser.locator(`${row} .home-today-title`).first()).toBeVisible();
+  await expect(browser.locator(".home-bento-tile:has(.home-today-row) .home-tile-status").first()).toBeVisible();
+  await settled(browser);
+  const point = await browser.evaluate((selector) => {
+    const summary = document.querySelector(`${selector} summary`);
+    if (!summary) throw Error("Ended appointment missing");
+    summary.scrollIntoView({ block: "center" });
+    const box = summary.getBoundingClientRect();
+    return { x: box.x + 10, y: box.y + box.height / 2 };
+  }, row);
+
+  for (const theme of ["light", "dark"]) {
+    for (const assist of [false, true]) {
+      await browser.evaluate(
+        ({ theme, assist }) => {
+          document.documentElement.setAttribute("data-theme", theme);
+          if (assist) document.documentElement.setAttribute("data-color-assist", "on");
+          else document.documentElement.removeAttribute("data-color-assist");
+          return null;
+        },
+        { theme, assist },
+      );
+      for (const state of ["default", "hover", "active"]) {
+        await browser.mouse.move(state === "default" ? 0 : point.x, state === "default" ? 0 : point.y);
+        if (state === "active") await browser.mouse.down();
+        await settled(browser);
+        const label = `${theme} assist=${assist} ${state}`;
+        const matched = await browser.evaluate(
+          ({ selector, state }) =>
+            state === "default" || Boolean(document.querySelector(`${selector} summary:${state}`)),
+          { selector: row, state },
+        );
+        expect(matched, label).toBe(true);
+        const opacity = await browser.evaluate((selector) => {
+          const element = document.querySelector(selector);
+          if (!element) throw Error("Ended appointment missing");
+          return getComputedStyle(element).opacity;
+        }, row);
+        expect(opacity, label).toBe("1");
+        for (const part of [".home-today-time", ".home-today-title", ".home-today-context", ".home-today-mark"]) {
+          const contrast = await textContrast(browser, `${row} ${part}`);
+          expect(contrast.ratio, `${label} ${part} ${JSON.stringify(contrast)}`).toBeGreaterThanOrEqual(4.5);
+        }
+        if (state === "active") await browser.mouse.up();
+      }
+    }
+  }
+});
