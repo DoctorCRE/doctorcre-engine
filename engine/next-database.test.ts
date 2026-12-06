@@ -1710,6 +1710,10 @@ const RULES: Record<string, Case[]> = {
 	"the engine holds only posts scheduled from its account's engine_publishes_from, and none means never":
 		[
 			[
+				`update social_account set engine_publishes_from = null where id = '${LINKEDIN}'`,
+				notGranted("social_account"),
+			],
+			[
 				`insert into social_account (platform, owner_party_id, handle, engine_publishes_from)
 				values ('facebook', '${USER}', 'example-page', now())`,
 				notGranted("social_account"),
@@ -2560,12 +2564,11 @@ const OWNER_RULES: Record<string, Case[]> = {
 			"post_review_in_window",
 		],
 	],
-	"the engine claims no post once its account's engine_publishes_from moves past it":
+	"an account cannot move its cut-over past an Engine post waiting to be claimed":
 		[
 			[
-				`update social_account set engine_publishes_from = '2026-07-01' where id = '${LINKEDIN}';
-			set local role engine; ${CLAIM}`,
-				"post_engine_publishes_from",
+				`update social_account set engine_publishes_from = '2026-07-01' where id = '${LINKEDIN}'`,
+				"social_account_one_publisher",
 			],
 		],
 	"a platform offers formats from the known lists, each once": [
@@ -3189,6 +3192,7 @@ const DEFAULTED: Record<string, string[]> = {
 		"changed_by_user_id",
 		"changed_for_user_id",
 		"engine_publishes_from",
+		"x_owned_by_partner",
 	],
 	partner_ask: [
 		"created_at",
@@ -4893,6 +4897,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 			changeable: CHANGEABLE[table] ?? null,
 			addable: ![
 				"census_county",
+				"brand_term",
 				"corporate_vendor",
 				"corporate_vendor_category",
 				"deal_invoice",
@@ -5778,6 +5783,26 @@ test("an account's engine_publishes_from waits while the engine claims one of it
 			await client.query("rollback");
 			await client.end();
 		}
+	}
+});
+
+test("a Blotato save holds the account even before it cuts over", async () => {
+	const [engine, owner] = [await connect(), await connect("none")];
+	try {
+		await engine.query(
+			`begin; ${newPost({ social_account_id: X, platform: "x", external_publisher: "blotato" })}`,
+		);
+		await assert.rejects(
+			owner.query(
+				"select from social_account where id = $1 for no key update nowait",
+				[X],
+			),
+			{ code: "55P03" },
+		);
+	} finally {
+		await engine.query("rollback");
+		await engine.end();
+		await owner.end();
 	}
 });
 

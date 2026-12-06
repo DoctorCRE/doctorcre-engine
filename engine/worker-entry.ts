@@ -25,6 +25,7 @@ import {
 	reconcileReplyDeadline,
 } from "./live/reply-delivery.ts";
 import { runPublisher } from "./marketing/bridge.ts";
+import { runDirectPublisher } from "./marketing/direct-publisher.ts";
 import { type MetaSyncBindings, runMetaSync } from "./marketing/meta-sync.ts";
 import { runReviewClose } from "./marketing/review-close.ts";
 import {
@@ -50,7 +51,8 @@ export default Object.assign(worker, {
 			ContractDateWarningBindings &
 			MorningDigestBindings &
 			MetaSyncBindings &
-			Parameters<typeof runPublisher>[0] & {
+			Parameters<typeof runPublisher>[0] &
+			Parameters<typeof runDirectPublisher>[0] & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
 			} & Pick<WorkerEnv["Bindings"], "LIVE_CHANNEL">,
 	) {
@@ -64,9 +66,14 @@ export default Object.assign(worker, {
 						console.warn("Marketing review close failed:", failureKind(error)),
 					)
 					.then(() =>
-						runPublisher(env).catch((error: unknown) =>
-							console.warn("Marketing publisher failed:", failureKind(error)),
-						),
+						Promise.all([
+							runPublisher(env).catch((error: unknown) =>
+								console.warn("Marketing publisher failed:", failureKind(error)),
+							),
+							runDirectPublisher(env).catch((error: unknown) =>
+								console.warn("Direct publisher failed:", failureKind(error)),
+							),
+						]),
 					),
 				runMetaSync(env, scheduledAt).catch((error: unknown) => {
 					console.warn("Meta insights sync failed:", failureKind(error));

@@ -272,15 +272,28 @@ test("a draft is stored once per email and owner, submissions freeze the known U
 });
 
 test("delivery checks owner, version and digest; same sent item converges and a different one conflicts", async () => {
-	const { d, a } = await approved(11);
+	const d = await draft(11);
 	const path = `reply-drafts/${d}/delivery`;
-	const receipt = {
-		version: a.version,
-		sha256: a.sha256,
+	const sha256 = createHash("sha256")
+		.update(JSON.stringify({ subject: mail.subject, body: mail.body }))
+		.digest("hex");
+	const pendingReceipt = {
+		version: 1,
+		sha256,
 		status: "sent",
 		sent_item_id: "example-sent-11",
 		sent_at: "2026-01-01T12:00:00Z",
 	};
+	const unapproved = await post(path, pendingReceipt);
+	assert.equal(unapproved[0], 409);
+	assert.partialDeepStrictEqual(unapproved[1], {
+		error: "draft_changed",
+		version: 1,
+	});
+	const [approvedStatus, a] = await submit(d);
+	assert.equal(approvedStatus, 200);
+	assert.equal(a.sha256, sha256);
+	const receipt = { ...pendingReceipt, version: a.version };
 	assert.equal(
 		(await post(path, receipt, { ...job, for_user: "blair" }))[1].error,
 		"not_mailbox_owner",
@@ -303,17 +316,17 @@ test("delivery checks owner, version and digest; same sent item converges and a 
 	});
 	assert.equal(conflict[1].error, "already_sent");
 	assert.equal(conflict[1].sent_item_id, receipt.sent_item_id);
-	assert.equal(
-		(
-			await post(path, {
-				version: 2,
-				sha256: a.sha256,
-				status: "failed",
-				reason: "late",
-			})
-		)[1].rule,
-		"reply_draft_sent_once",
-	);
+	const late = await post(path, {
+		version: 2,
+		sha256: a.sha256,
+		status: "failed",
+		reason: "late",
+	});
+	assert.equal(late[0], 409);
+	assert.partialDeepStrictEqual(late[1], {
+		error: "draft_changed",
+		version: 2,
+	});
 });
 
 test("database rules allow aborted resubmission and unconfirmed reconciliation, and keep other failures final", async () => {
@@ -383,8 +396,18 @@ test("lists page by draft id, requests validate shape, and entrances stay separa
 	const second = (await list(`?limit=1&after=${first.next_cursor}`))[1];
 	assert.ok(Array.isArray(second.drafts));
 	assert.notDeepEqual(first.drafts, second.drafts);
-	for (const query of ["?limit=101", "?after=no", "?unconfirmed=false"])
-		assert.equal((await list(query))[0], 400);
+	for (const query of [
+		"?limit=101",
+		"?limit=",
+		"?after=no",
+		"?after=",
+		"?unconfirmed=false",
+		"?limit=1&limit=2",
+	]) {
+		const [status, refusal] = await list(query);
+		assert.equal(status, 400, query);
+		assert.equal(refusal.error, "invalid_field_value");
+	}
 	assert.equal(
 		(await list("", { job: "agent", for_user: "alex" }))[1].error,
 		"unknown_job",
@@ -882,6 +905,30 @@ commit;`);
 			(await preview("choice=pick&local_time=2098-12-30T10:00"))[0],
 			422,
 		);
+		for (const query of [
+			"choice=later",
+			"choice=monday&local_time=2099-07-06T08:00",
+			"choice=pick&local_time=2099-07-06T24:00",
+			"choice=monday&choice=tomorrow",
+		]) {
+			const [status, refusal] = await preview(query);
+			assert.equal(status, 400, query);
+			assert.deepEqual(refusal.fields, ["choice", "local_time"]);
+		}
+		for (const query of [
+			"choice=later",
+			"choice=monday&local_time=2099-07-06T08:00",
+			"choice=pick&local_time=2099-07-06T24:00",
+		]) {
+			const [status, refusal] = await save(
+				managedOwner,
+				`reply-drafts/${id(998)}/schedule-preview?${query}`,
+				{},
+				"GET",
+			);
+			assert.equal(status, 400, query);
+			assert.equal(refusal.error, "invalid_field_value");
+		}
 		await db.query(
 			"begin; set local engine.job = 'old_system'; insert into user_preference (user_id, time_zone) select id, 'Asia/Kathmandu' from app_user where slug = 'joe'; commit",
 		);
@@ -1649,6 +1696,25 @@ commit;`);
 				.status,
 			404,
 		);
+		for (const path of [
+			`${attachmentPath(firstFile.document_id)}&version=3`,
+			`${attachmentPath(firstFile.document_id)}&claim_token=${id(323)}`,
+			`reply-drafts/${d}/documents/${firstFile.document_id}?version=9007199254740993&claim_token=${lease.claim_token}`,
+		])
+			assert.equal(
+				(
+					await request(
+						managedJob,
+						path,
+						{ method: "GET" },
+						{
+							DEAL_DOCUMENTS: downloadBucket,
+						},
+					)
+				).status,
+				400,
+				path,
+			);
 		assert.equal((await fetchAttachment(firstFile.document_id)).status, 503);
 		files.delete(missingKey);
 		const missing = await fetchAttachment(firstFile.document_id, {

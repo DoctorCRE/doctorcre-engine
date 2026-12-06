@@ -10,9 +10,17 @@ import {
 	lockAttentionDelivery,
 	reserveDueAttentionSweep,
 } from "./attention-sweeps.ts";
-import { warningKindLabel } from "./deals/date-warnings.ts";
+import {
+	deliverPush,
+	type PushClaimRetryTiming,
+	type PushSender,
+	pushSettlement,
+	reconcilePush,
+	retryPushClaim,
+	transitionPushState,
+	warningKindLabel,
+} from "./deals/date-warnings.ts";
 import { openDealExists } from "./deals/next-read.ts";
-import { failureKind } from "./failure.ts";
 import { readHomeInbox } from "./home-inbox.ts";
 import { readHomeToday } from "./home-today.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
@@ -67,22 +75,7 @@ export type MorningDigestPushPayload = {
 	attention_sweep?: { scheduled_at: string; item_count: number };
 };
 
-type PushSendOutcome =
-	| { status: "delivered"; receipt_id?: string }
-	| { status: "pre_dispatch_refusal"; reason: string }
-	| { status: "uncertain"; reason: string };
-
-type PushReconcileOutcome =
-	| { status: "delivered"; receipt_id?: string }
-	| { status: "not_sent" }
-	| { status: "unknown" };
-
-export type MorningDigestPushSender = {
-	deliver(
-		payload: MorningDigestPushPayload,
-	): Promise<PushSendOutcome | undefined>;
-	reconcile?(dedupeKey: string): Promise<PushReconcileOutcome>;
-};
+export type MorningDigestPushSender = PushSender<MorningDigestPushPayload>;
 
 export type MorningDigestBindings = {
 	DATABASE?: { connectionString: string };
@@ -322,6 +315,15 @@ type DigestCandidateRow = {
 	in_quiet_hours: boolean;
 };
 
+function digestSkipReason(row: DigestCandidateRow) {
+	if (row.missed_day) return "missed_day";
+	if (row.past_noon_cutoff) return "noon_cutoff";
+	if (!row.still_partner) return "ineligible";
+	if (row.passed_effective_from) return "before_effective_from";
+	if (!row.opted_in) return "opted_out";
+	return null;
+}
+
 async function claimNextMorningDigestPush(
 	tx: Transaction<DB>,
 	reader: string,
@@ -392,45 +394,24 @@ async function claimNextMorningDigestPush(
 	`.execute(tx);
 
 	if (!row) return { action: "none" };
-	if (row.missed_day) {
-		await sql`
-			update morning_digest_delivery
-			set push_state = 'skipped', push_reserved_at = null, push_error = 'missed_day'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "skipped_expired" };
-	}
-	if (row.past_noon_cutoff) {
-		await sql`
-			update morning_digest_delivery
-			set push_state = 'skipped', push_reserved_at = null, push_error = 'noon_cutoff'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "skipped_expired" };
-	}
-	if (!row.still_partner) {
-		await sql`
-			update morning_digest_delivery
-			set push_state = 'cancelled', push_reserved_at = null, push_error = 'ineligible'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "cancelled" };
-	}
-	if (row.passed_effective_from) {
-		await sql`
-			update morning_digest_delivery
-			set push_state = 'skipped', push_reserved_at = null, push_error = 'before_effective_from'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "skipped_expired" };
-	}
-	if (!row.opted_in) {
-		await sql`
-			update morning_digest_delivery
-			set push_state = 'skipped', push_reserved_at = null, push_error = 'opted_out'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "skipped_opted_out" };
+	const skipReason = digestSkipReason(row);
+	if (skipReason) {
+		const state = skipReason === "ineligible" ? "cancelled" : "skipped";
+		const updated = await transitionPushState(
+			tx,
+			"morning_digest_delivery",
+			row.id,
+			{
+				state,
+				error: skipReason,
+			},
+		);
+		if (!updated.length) return { action: "none" };
+		if (state === "cancelled") return { action: "cancelled" };
+		return {
+			action:
+				skipReason === "opted_out" ? "skipped_opted_out" : "skipped_expired",
+		};
 	}
 	if (row.in_quiet_hours) return { action: "held_quiet", id: row.id };
 
@@ -475,19 +456,17 @@ async function claimNextMorningDigestPush(
 		};
 	}
 
-	const {
-		rows: [reserved],
-	} = await sql<{ push_reserved_at: string; push_attempt_count: number }>`
-		update morning_digest_delivery
-		set push_state = 'reserved',
-			push_reserved_at = ${nowIso}::timestamptz,
-			push_attempt_count = push_attempt_count + 1,
-			push_payload = ${JSON.stringify(payload)}::jsonb,
-			push_error = null
-		where id = ${row.id}
-		returning push_reserved_at::text, push_attempt_count
-	`.execute(tx);
-	if (!reserved) return { action: "none" };
+	const [reserved] = await transitionPushState(
+		tx,
+		"morning_digest_delivery",
+		row.id,
+		{
+			state: "reserved",
+			at: nowIso,
+			payload,
+		},
+	);
+	if (!reserved?.push_reserved_at) return { action: "none" };
 	return {
 		action: "deliver",
 		id: row.id,
@@ -528,39 +507,28 @@ async function reconcileReservedPushes(
 
 	let reconciledDelivered = 0;
 	for (const row of reserved) {
-		let outcome: PushReconcileOutcome;
-		try {
-			outcome = await sender.reconcile(row.dedupe_key);
-		} catch {
+		const outcome = await reconcilePush(
+			sender,
+			row.dedupe_key,
+			"Morning summary push reconciliation failed",
+		);
+		if (outcome.status !== "delivered" && outcome.status !== "not_sent")
 			continue;
-		}
-		if (outcome.status === "delivered") {
-			const updated = await digestJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update morning_digest_delivery
-					set push_state = 'delivered',
-						push_delivered_at = ${nowIso}::timestamptz,
-						push_error = null
-					where id = ${row.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${row.reserved_at}::timestamptz
-						and push_attempt_count = ${row.push_attempt_count}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			reconciledDelivered += updated;
-		} else if (outcome.status === "not_sent") {
-			await digestJobTransaction(writer, async (tx) => {
-				await sql`
-					update morning_digest_delivery
-					set push_state = 'retry_ready', push_reserved_at = null, push_error = null
-					where id = ${row.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${row.reserved_at}::timestamptz
-						and push_attempt_count = ${row.push_attempt_count}
-				`.execute(tx);
-			});
-		}
+		const lease = {
+			reservedAt: row.reserved_at,
+			attemptCount: row.push_attempt_count,
+		};
+		const updated = await digestJobTransaction(writer, (tx) =>
+			transitionPushState(
+				tx,
+				"morning_digest_delivery",
+				row.id,
+				outcome.status === "delivered"
+					? { state: "delivered", at: nowIso, lease }
+					: { state: "retry_ready", error: null, lease },
+			),
+		);
+		if (outcome.status === "delivered") reconciledDelivered += updated.length;
 	}
 	return reconciledDelivered;
 }
@@ -569,6 +537,7 @@ async function dispatchSweepPushes(
 	writer: string,
 	sink: NonNullable<MorningDigestBindings["ATTENTION_SWEEP_PUSH"]>,
 	now: Date,
+	retryTiming: PushClaimRetryTiming,
 ) {
 	const owners = await digestJobTransaction(writer, (tx) =>
 		tx
@@ -578,20 +547,18 @@ async function dispatchSweepPushes(
 			.execute(),
 	);
 	for (const { id } of owners) {
-		let sweep: AttentionSweepPush | null;
-		do {
-			sweep = await digestJobTransaction(writer, async (tx) => {
-				await lockAttentionDelivery(tx);
-				return reserveDueAttentionSweep(tx, id, now);
-			});
-			if (sweep) {
-				try {
-					await sink.deliver(sweep);
-				} catch (error) {
-					console.warn("Sweep push delivery failed:", failureKind(error));
-				}
-			}
-		} while (sweep);
+		while (true) {
+			const sweep = await retryPushClaim(
+				() =>
+					digestJobTransaction(writer, async (tx) => {
+						await lockAttentionDelivery(tx);
+						return reserveDueAttentionSweep(tx, id, now);
+					}),
+				retryTiming,
+			);
+			if (!sweep) break;
+			await deliverPush(sink, sweep, "Sweep push delivery failed");
+		}
 	}
 }
 
@@ -603,6 +570,7 @@ export async function dispatchMorningDigestPushes(
 		ATTENTION_SWEEP_PUSH,
 	}: MorningDigestBindings,
 	now = new Date(),
+	retryTiming: PushClaimRetryTiming = {},
 ): Promise<MorningDigestPushSummary> {
 	const summary: MorningDigestPushSummary = {
 		delivered: 0,
@@ -620,7 +588,7 @@ export async function dispatchMorningDigestPushes(
 	if (!installed) return summary;
 	if (!DATABASE || !MORNING_DIGEST_PUSH) {
 		if (ATTENTION_SWEEP_PUSH)
-			await dispatchSweepPushes(writer, ATTENTION_SWEEP_PUSH, now);
+			await dispatchSweepPushes(writer, ATTENTION_SWEEP_PUSH, now, retryTiming);
 		return summary;
 	}
 	const reader = DATABASE.connectionString;
@@ -634,14 +602,18 @@ export async function dispatchMorningDigestPushes(
 	const skipIds: string[] = [];
 	const nowIso = now.toISOString();
 	for (let processed = 0; processed < 50; processed++) {
-		const claimed = await digestJobTransaction(writer, (tx) =>
-			claimNextMorningDigestPush(
-				tx,
-				reader,
-				now,
-				skipIds,
-				!!ATTENTION_SWEEP_PUSH,
-			),
+		const claimed = await retryPushClaim(
+			() =>
+				digestJobTransaction(writer, (tx) =>
+					claimNextMorningDigestPush(
+						tx,
+						reader,
+						now,
+						skipIds,
+						!!ATTENTION_SWEEP_PUSH,
+					),
+				),
+			retryTiming,
 		);
 		if (claimed.action === "none") break;
 		if (claimed.action === "held_quiet") {
@@ -650,17 +622,14 @@ export async function dispatchMorningDigestPushes(
 			continue;
 		}
 		if (claimed.action === "combined") {
-			try {
-				const outcome = await MORNING_DIGEST_PUSH.deliver(claimed.payload);
-				if (!outcome || outcome.status === "delivered") summary.delivered += 1;
-				else summary.held_uncertain += 1;
-			} catch (error) {
-				console.warn(
-					"Combined morning push delivery failed:",
-					failureKind(error),
-				);
-				summary.held_uncertain += 1;
-			}
+			const outcome = await deliverPush(
+				MORNING_DIGEST_PUSH,
+				claimed.payload,
+				"Combined morning push delivery failed",
+			);
+			summary[
+				outcome.status === "delivered" ? "delivered" : "held_uncertain"
+			] += 1;
 			continue;
 		}
 		if (claimed.action !== "deliver") {
@@ -668,67 +637,21 @@ export async function dispatchMorningDigestPushes(
 			continue;
 		}
 
-		// Reservation is already committed before calling the sender so uncertain delivery never double-sends.
-		let outcome: PushSendOutcome;
-		try {
-			const result = await MORNING_DIGEST_PUSH.deliver(claimed.payload);
-			outcome = result ?? { status: "delivered" };
-		} catch (error) {
-			console.warn(
-				"Morning summary push delivery uncertain:",
-				failureKind(error),
-			);
-			outcome = { status: "uncertain", reason: failureKind(error) };
-		}
-
-		if (outcome.status === "delivered") {
-			const updated = await digestJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update morning_digest_delivery
-					set push_state = 'delivered',
-						push_delivered_at = ${nowIso}::timestamptz,
-						push_error = null
-					where id = ${claimed.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${claimed.reservedAt}::timestamptz
-						and push_attempt_count = ${claimed.attemptCount}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			summary.delivered += updated;
-		} else if (outcome.status === "pre_dispatch_refusal") {
-			const updated = await digestJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update morning_digest_delivery
-					set push_state = 'retry_ready',
-						push_reserved_at = null,
-						push_error = ${outcome.reason.trim() || "pre_dispatch_refusal"}
-					where id = ${claimed.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${claimed.reservedAt}::timestamptz
-						and push_attempt_count = ${claimed.attemptCount}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			skipIds.push(claimed.id);
-			summary.retry_ready += updated;
-		} else {
-			const updated = await digestJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update morning_digest_delivery
-					set push_error = ${outcome.reason.trim() || "uncertain"}
-					where id = ${claimed.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${claimed.reservedAt}::timestamptz
-						and push_attempt_count = ${claimed.attemptCount}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			summary.held_uncertain += updated;
-		}
+		const outcome = await deliverPush(
+			MORNING_DIGEST_PUSH,
+			claimed.payload,
+			"Morning summary push delivery uncertain",
+		);
+		const change = pushSettlement(outcome, nowIso, claimed);
+		const updated = await digestJobTransaction(writer, (tx) =>
+			transitionPushState(tx, "morning_digest_delivery", claimed.id, change),
+		);
+		if (change.state === "retry_ready") skipIds.push(claimed.id);
+		summary[change.state === "uncertain" ? "held_uncertain" : change.state] +=
+			updated.length;
 	}
 	if (ATTENTION_SWEEP_PUSH)
-		await dispatchSweepPushes(writer, ATTENTION_SWEEP_PUSH, now);
+		await dispatchSweepPushes(writer, ATTENTION_SWEEP_PUSH, now, retryTiming);
 	return summary;
 }
 

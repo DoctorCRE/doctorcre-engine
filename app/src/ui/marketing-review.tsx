@@ -30,6 +30,18 @@ const refusals: Record<string, string> = {
   not_sent: "Not sent. Check the connection and try again.",
 };
 const refusal = (error: string) => refusals[error] ?? "Not saved. Try again.";
+const failureLabels: Record<string, string> = {
+  needs_sign_in: "the account needed a new sign-in",
+  delivery_unconfirmed: "we could not confirm it went out. Check the platform before posting again.",
+  brand_firewall: "it crossed the brand firewall",
+  media_not_ready: "the video was still processing",
+  media_refused: "the platform refused the media",
+};
+function failure(reason: string) {
+  const refusedBy = /^([a-z]+)_refused_\d{3}$/.exec(reason)?.[1];
+  if (refusedBy) return `${platformLabels[refusedBy] ?? words(refusedBy)} refused it`;
+  return failureLabels[reason] ?? words(reason).toLowerCase();
+}
 
 export type Badge = { tone: "ok" | "warn" | "danger" | "info" | "quiet"; label: string };
 export function statusBadge(post: QueuePost, now: number): Badge {
@@ -48,7 +60,7 @@ export function statusBadge(post: QueuePost, now: number): Badge {
     case "published":
       return { tone: "quiet", label: "Published" };
     case "failed":
-      return { tone: "danger", label: post.reason ? `Failed: ${words(post.reason).toLowerCase()}` : "Failed" };
+      return { tone: "danger", label: post.reason ? `Failed: ${failure(post.reason)}` : "Failed" };
     case "cancelled": {
       const reason =
         post.reason === "approval_missing"

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import pg from "pg";
 import {
 	enrollContact,
 	releaseItem,
@@ -9,7 +10,12 @@ import {
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
 import type { PortalViewer } from "./home.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
-import { cookieNames, randomToken, tokenDigest } from "./session.ts";
+import {
+	cookieNames,
+	keyedDigest,
+	randomToken,
+	tokenDigest,
+} from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
 
 const origin = "https://client.example.test";
@@ -96,9 +102,9 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 	} as PortalBindings;
 	const token = randomToken(32);
 	const cookie = `${cookieNames.client}=${token}`;
-	const check = (path: string) =>
+	const check = (path: string, sessionCookie = cookie) =>
 		routePortal(
-			new Request(`${origin}${path}`, { headers: { cookie } }),
+			new Request(`${origin}${path}`, { headers: { cookie: sessionCookie } }),
 			env,
 			() => {},
 		);
@@ -139,6 +145,102 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 				app_origin: null,
 				deals: [{ id: dealA, name: "New clinic" }],
 			});
+		},
+	);
+
+	await t.test(
+		"Home and Documents use one viewer identity read per request",
+		async (sub) => {
+			const previewToken = randomToken(32);
+			await db.query(
+				`insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
+				values ('fixture-partner', $1, 'Example Broker', 'broker@example.test', true, now(), now())`,
+				[owner],
+			);
+			await db.query(
+				`insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")
+				values ('fixture-account', 'fixture-partner', 'google', 'fixture-provider', now(), now());
+			insert into doctorcre_auth.session (id, "userId", token, origin, "csrfToken", "googleAuthenticatedAt", "createdAt", "updatedAt", "expiresAt")
+				values ('fixture-session', 'fixture-partner', 'fixture-token', 'https://app.example.test', 'fixture-csrf',
+					now(), now(), now(), now() + interval '30 minutes')`,
+			);
+			await db.query(
+				`insert into portal_session (digest, kind, party_id, deal_id, partner_user_id, partner_session_ref, expires_at)
+				values ($1, 'preview', $2, $3, $4, 'fixture-session', now() + interval '30 minutes')`,
+				[await tokenDigest(previewToken), contact, dealA, owner],
+			);
+
+			const queries: string[] = [];
+			const query = pg.Client.prototype.query;
+			sub.mock.method(
+				pg.Client.prototype,
+				"query",
+				function (this: pg.Client, ...args: unknown[]) {
+					const input = args[0];
+					const sql =
+						typeof input === "string"
+							? input
+							: input && typeof input === "object" && "text" in input
+								? input.text
+								: undefined;
+					if (typeof sql === "string") queries.push(sql);
+					return Reflect.apply(query, this, args);
+				},
+			);
+			const deal = { id: dealA, name: "New clinic" };
+			const csrf = await keyedDigest(env.PORTAL_SESSION_SECRET, "csrf", token);
+			const identityCounts: number[] = [];
+			for (const preview of [false, true]) {
+				const path = `${preview ? "/preview" : ""}/deals/${dealA}`;
+				const sessionCookie = preview
+					? `${cookieNames.preview}=${previewToken}`
+					: cookie;
+				const viewer = {
+					name: "Example Contact",
+					preview,
+					app_origin: preview ? env.PARTNER_APP_ORIGIN : null,
+					deals: [deal],
+				};
+				for (const [suffix, expected] of [
+					[
+						"",
+						{
+							viewer,
+							deal,
+							next_step: null,
+							phase_label: null,
+							dates: [],
+							updated_at: null,
+							unread: 0,
+						},
+					],
+					[
+						"/documents",
+						{
+							viewer,
+							deal: dealA,
+							preview,
+							writable: !preview,
+							csrf: preview ? null : csrf,
+							requests: [],
+							documents: [],
+						},
+					],
+				] as const) {
+					queries.length = 0;
+					const response = await check(path + suffix, sessionCookie);
+					assert.equal(response.status, 200);
+					assert.equal(await response.text(), JSON.stringify(expected));
+					const identityQueries = queries.filter((sql) =>
+						sql.includes('from "portal_identity"'),
+					);
+					identityCounts.push(identityQueries.length);
+					sub.diagnostic(
+						`${preview ? "preview" : "client"} ${suffix ? "Documents" : "Home"}: ${queries.length} PostgreSQL calls (${identityQueries.length} against portal_identity)`,
+					);
+				}
+			}
+			assert.deepEqual(identityCounts, [1, 1, 1, 1]);
 		},
 	);
 

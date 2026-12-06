@@ -156,6 +156,17 @@
 .marketing-brain-form :is(input, select, textarea) { box-sizing: border-box; min-inline-size: 0; }
 .marketing-rows .marketing-brain-form { padding-block-end: 0; border: 0; }
 
+/* Accounts */
+.marketing-accounts { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); align-content: start; gap: var(--space-3); }
+.marketing-account { display: grid; align-content: start; gap: var(--space-1); min-inline-size: 0; padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
+.marketing-account p { margin: 0; }
+.marketing-account .marketing-badge.is-quiet { background: var(--surface-3); }
+.marketing-account-head { display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: var(--space-2); }
+.marketing-account-head h3 { min-inline-size: 0; margin: 0; color: var(--fg); font-size: var(--font-size-2); }
+.marketing-account .marketing-actions { margin-block-start: var(--space-2); }
+.marketing-confirm { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
+.marketing-notice + .marketing-accounts { margin-block-start: var(--space-3); }
+
 /*
  * Computer: Marketing is one flush surface under the tabs, like Home, the Deals board and a deal's tabs, and the page
  * never scrolls. The partner bar, Mine's cells or the team snapshot and each tab's tools keep their rows; the work
@@ -178,7 +189,7 @@
   .marketing-toolbar { padding-block: var(--space-1); }
   .marketing-syncs { flex-wrap: wrap; }
   .marketing-snapshot { max-block-size: 38%; }
-  .marketing-panel > :is(.marketing-board, .marketing-linkedin, .marketing-gallery, .marketing-scorecard, .marketing-brain, .marketing-state) { flex: 1; min-block-size: 0; }
+  .marketing-panel > :is(.marketing-board, .marketing-linkedin, .marketing-gallery, .marketing-scorecard, .marketing-brain, .marketing-accounts, .marketing-state) { flex: 1; min-block-size: 0; }
   .marketing-linkedin { display: flex; flex-direction: column; }
   .marketing-linkedin > .marketing-pane { flex: 1; }
 
@@ -226,8 +237,8 @@
   .marketing-workspace { padding-block-end: var(--space-3); border-inline-start: var(--hairline-width) solid var(--hairline); }
   .marketing-workspace .marketing-detail-head { margin-inline: calc(-1 * var(--space-3)); padding-inline: var(--space-3); }
 
-  .marketing-linkedin > .marketing-pane, .marketing-gallery.marketing-pane { padding-block-end: var(--space-3); }
-  .marketing-gallery.marketing-pane::after { margin-block-start: calc(-1 * var(--space-3)); }
+  .marketing-linkedin > .marketing-pane, .marketing-gallery.marketing-pane, .marketing-accounts.marketing-pane { padding-block-end: var(--space-3); }
+  .marketing-gallery.marketing-pane::after, .marketing-accounts.marketing-pane::after { margin-block-start: calc(-1 * var(--space-3)); }
   .marketing-gallery { grid-template-columns: repeat(auto-fill, minmax(13rem, 1fr)); }
 
   .marketing-scorecard {

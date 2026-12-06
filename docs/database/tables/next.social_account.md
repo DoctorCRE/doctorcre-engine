@@ -2,19 +2,20 @@
 
 ## Columns
 
-| Name                  | Type                     | Default           | Nullable | Children                                                                | Parents                           | Comment |
-| --------------------- | ------------------------ | ----------------- | -------- | ----------------------------------------------------------------------- | --------------------------------- | ------- |
-| changed_at            | timestamp with time zone |                   | false    |                                                                         |                                   |         |
-| changed_by_job        | text                     |                   | true     |                                                                         | [next.job](next.job.md)           |         |
-| changed_by_user_id    | uuid                     |                   | true     |                                                                         | [next.app_user](next.app_user.md) |         |
-| changed_for_user_id   | uuid                     |                   | true     |                                                                         | [next.app_user](next.app_user.md) |         |
-| created_at            | timestamp with time zone | now()             | false    |                                                                         |                                   |         |
-| engine_publishes_from | timestamp with time zone |                   | true     |                                                                         |                                   |         |
-| handle                | text                     |                   | false    |                                                                         |                                   |         |
-| id                    | uuid                     | gen_random_uuid() | false    | [next.post](next.post.md) [next.social_sign_in](next.social_sign_in.md) |                                   |         |
-| owner_party_id        | uuid                     |                   | false    |                                                                         | [next.party](next.party.md)       |         |
-| platform              | text                     |                   | false    | [next.post](next.post.md)                                               |                                   |         |
-| platform_account_id   | text                     |                   | true     | [next.social_sign_in](next.social_sign_in.md)                           |                                   |         |
+| Name                  | Type                     | Default           | Nullable | Extra Definition                                                                                                          | Children                                                                | Parents                                                       | Comment |
+| --------------------- | ------------------------ | ----------------- | -------- | ------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------- | ------- |
+| changed_at            | timestamp with time zone |                   | false    |                                                                                                                           |                                                                         |                                                               |         |
+| changed_by_job        | text                     |                   | true     |                                                                                                                           |                                                                         | [next.job](next.job.md)                                       |         |
+| changed_by_user_id    | uuid                     |                   | true     |                                                                                                                           |                                                                         | [next.app_user](next.app_user.md)                             |         |
+| changed_for_user_id   | uuid                     |                   | true     |                                                                                                                           |                                                                         | [next.app_user](next.app_user.md)                             |         |
+| created_at            | timestamp with time zone | now()             | false    |                                                                                                                           |                                                                         |                                                               |         |
+| engine_publishes_from | timestamp with time zone |                   | true     |                                                                                                                           |                                                                         |                                                               |         |
+| handle                | text                     |                   | false    |                                                                                                                           |                                                                         |                                                               |         |
+| id                    | uuid                     | gen_random_uuid() | false    |                                                                                                                           | [next.post](next.post.md) [next.social_sign_in](next.social_sign_in.md) |                                                               |         |
+| owner_party_id        | uuid                     |                   | false    |                                                                                                                           |                                                                         | [next.app_user](next.app_user.md) [next.party](next.party.md) |         |
+| platform              | text                     |                   | false    |                                                                                                                           | [next.post](next.post.md)                                               |                                                               |         |
+| platform_account_id   | text                     |                   | true     |                                                                                                                           | [next.social_sign_in](next.social_sign_in.md)                           |                                                               |         |
+| x_owned_by_partner    | boolean                  |                   | true     | GENERATED ALWAYS AS <br />CASE<br />    WHEN (platform = 'x'::text) THEN true<br />    ELSE NULL::boolean<br />END STORED |                                                                         | [next.app_user](next.app_user.md)                             |         |
 
 ## Viewpoints
 
@@ -44,6 +45,7 @@
 | social_account_platform_check                   | CHECK       | CHECK ((platform = ANY (ARRAY['x'::text, 'linkedin'::text, 'facebook'::text, 'instagram'::text])))                                   |
 | social_account_platform_not_null                | n           | NOT NULL platform                                                                                                                    |
 | social_account_platform_platform_account_id_key | UNIQUE      | UNIQUE (platform, platform_account_id)                                                                                               |
+| social_account_x_personal                       | FOREIGN KEY | FOREIGN KEY (owner_party_id, x_owned_by_partner) REFERENCES app_user(id, is_account_partner)                                         |
 
 ## Indexes
 
@@ -57,10 +59,11 @@
 
 ## Triggers
 
-| Name          | Definition                                                                                                                             |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| record_change | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.social_account FOR EACH ROW EXECUTE FUNCTION record_change('id') |
-| stamp_change  | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.social_account FOR EACH ROW EXECUTE FUNCTION stamp_change()                |
+| Name                         | Definition                                                                                                                                                             |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| record_change                | CREATE TRIGGER record_change AFTER INSERT OR DELETE OR UPDATE ON next.social_account FOR EACH ROW EXECUTE FUNCTION record_change('id')                                 |
+| social_account_one_publisher | CREATE TRIGGER social_account_one_publisher BEFORE UPDATE OF engine_publishes_from ON next.social_account FOR EACH ROW EXECUTE FUNCTION social_account_one_publisher() |
+| stamp_change                 | CREATE TRIGGER stamp_change BEFORE INSERT OR UPDATE ON next.social_account FOR EACH ROW EXECUTE FUNCTION stamp_change()                                                |
 
 ---
 

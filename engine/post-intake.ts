@@ -6,8 +6,11 @@ import pg from "pg";
 import { z } from "zod";
 import { isInstant } from "./calendar-date.ts";
 import { failureKind } from "./failure.ts";
+import { brandFirewall, readBrandTerms } from "./marketing/brand-firewall.ts";
+import { publisherFor } from "./marketing/cut-over.ts";
 import { scanPostIdentifiers } from "./marketing/identifier-scan.ts";
 import { mintPostLinks, postLinks } from "./marketing/links.ts";
+import { platformRefusals } from "./marketing/platforms/rules.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { saveNextChange } from "./next-save.ts";
@@ -93,7 +96,7 @@ const postInput = z
 			)
 			.default([]),
 		rotation_override_note: z.string().nullish(),
-		external_publisher: z.literal("blotato").nullish(),
+		x_reply_to: z.string().nullish(),
 		quality_checks: z.array(qualityCheck).default([]),
 		links: postLinks,
 	})
@@ -109,6 +112,9 @@ const postInput = z
 const REFUSALS: Record<string, string> = {
 	post_pkey: "post_exists",
 	post_engine_publishes_from: "before_engine_publishes_from",
+	post_blotato_before_engine_publishes_from: "after_engine_publishes_from",
+	post_x_reply_to_check: "invalid_post",
+	post_reply_only_on_x: "invalid_post",
 	post_platform_format_fkey: "format_not_offered",
 	post_text_body_check: "blank_text",
 	post_media_fits_format: "media_do_not_fit_format",
@@ -418,6 +424,37 @@ intake.post("/posts", async (c) => {
 		]);
 		if (matches.length)
 			return c.json({ error: "identifier_found", matches }, 422);
+		const account = await db
+			.selectFrom("social_account")
+			.select("platform")
+			.select((eb) => [
+				asText(eb.ref("engine_publishes_from")).as("engine_publishes_from"),
+				asText(sql`${post.scheduled_at}::timestamptz`)
+					.$notNull()
+					.as("scheduled_at"),
+			])
+			.where("id", "=", post.social_account_id)
+			.forShare()
+			.executeTakeFirst();
+		if (!account) return c.json({ error: "unknown_account" }, 422);
+		const { platform, scheduled_at } = account;
+		const findings = brandFirewall({
+			platform,
+			text: post.text,
+			brand: await readBrandTerms(db),
+		});
+		if (findings.length)
+			return c.json({ error: "brand_firewall", findings }, 422);
+		const refusals = platformRefusals({
+			platform,
+			format: post.format,
+			text: post.text,
+			media_count: post.media.length,
+			long_posts: true,
+		});
+		if (refusals.length)
+			return c.json({ error: "platform_rules", refusals }, 422);
+
 		const result = await saveNextChange(
 			db,
 			{
@@ -427,53 +464,25 @@ intake.post("/posts", async (c) => {
 			},
 			async (tx) => {
 				if (post.idea) await saveIdea(tx, post.idea);
-
-				const created = await tx
+				await tx
 					.insertInto("post")
-					.columns([
-						"id",
-						"social_account_id",
-						"platform",
-						"format",
-						"scheduled_at",
-						"status",
-						"idea_id",
-						"design_template_id",
-						"approval_reasons",
-						"rotation_override_note",
-						"external_publisher",
-					])
-					.expression((eb) =>
-						eb
-							.selectFrom("social_account")
-							.select([
-								eb.val(post.id).as("id"),
-								"id as social_account_id",
-								"platform",
-								eb.val(post.format).as("format"),
-								eb.val(post.scheduled_at).as("scheduled_at"),
-								eb
-									.val(post.approval_reasons.length ? "drafted" : "scheduled")
-									.as("status"),
-								eb.val(post.idea?.id ?? null).as("idea_id"),
-								eb
-									.val(post.design_template_id ?? null)
-									.as("design_template_id"),
-								sql<string[]>`${post.approval_reasons}::text[]`.as(
-									"approval_reasons",
-								),
-								eb
-									.val(post.rotation_override_note ?? null)
-									.as("rotation_override_note"),
-								eb
-									.val(post.external_publisher ?? null)
-									.as("external_publisher"),
-							])
-							.where("id", "=", post.social_account_id),
-					)
-					.executeTakeFirstOrThrow();
-				if (created.numInsertedOrUpdatedRows === 0n)
-					throw new Refused("unknown_account");
+					.values({
+						id: post.id,
+						social_account_id: post.social_account_id,
+						platform,
+						format: post.format,
+						scheduled_at,
+						changed_at: sql<string>`now()`,
+						status: post.approval_reasons.length ? "drafted" : "scheduled",
+						idea_id: post.idea?.id ?? null,
+						design_template_id: post.design_template_id ?? null,
+						approval_reasons: post.approval_reasons,
+						rotation_override_note: post.rotation_override_note ?? null,
+						external_publisher:
+							publisherFor(account) === "blotato" ? "blotato" : null,
+						x_reply_to: post.x_reply_to ?? null,
+					})
+					.execute();
 				await tx
 					.insertInto("post_text")
 					.values({

@@ -13,18 +13,44 @@ const esc = (value: unknown) =>
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
   );
 
-/** The partners' view of the client's portal and site. Each opens in its own tab. */
+/**
+ * The partners' view of the client's portal and site. Each opens in its own tab.
+ * Under the access bar, one pane publishes the site and who sees what; the other holds the client's requests, tours and messages.
+ */
 export function clientPortalHtml(view: ClientPortalView): string {
-  return [
-    portalAccessHtml(view),
+  const publish = [
     clientWebsiteHtml(view),
     websiteParitySection(view),
     sharingSection(view),
-    requestsSection(view),
-    toursSection(view),
-    messagesSection(view),
-  ].join("");
+    slotHtml("dealPortalWebsiteSkill"),
+  ];
+  const client = [requestsSection(view), toursSection(view), messagesSection(view), slotHtml("deal-client-copy")];
+  return `${portalAccessHtml(view)}<div class="deal-client-portal-pane">${publish.join("")}</div><div class="deal-client-portal-pane">${client.join("")}</div>`;
 }
+
+const slotHtml = (holds: string) => `<deal-client-portal-slot data-holds="${holds}"></deal-client-portal-slot>`;
+
+/**
+ * The deal page mounts the website skill and client copy beside this tab's template, so each moves into its pane and
+ * scrolls with it. A refreshed pane hands it back first, so the deal page still finds it.
+ */
+if (typeof customElements !== "undefined" && !customElements.get("deal-client-portal-slot"))
+  customElements.define(
+    "deal-client-portal-slot",
+    class extends HTMLElement {
+      #home: ParentNode | null = null;
+      connectedCallback() {
+        const held = document.getElementById(this.dataset.holds ?? "");
+        if (!held || this.contains(held)) return;
+        this.#home = held.parentNode;
+        this.append(held);
+      }
+      disconnectedCallback() {
+        const held = this.firstElementChild;
+        if (held && this.#home?.isConnected) this.#home.append(held);
+      }
+    },
+  );
 
 function clientWebsiteHtml({ deal, url, clientName }: ClientPortalView): string {
   if (typeof url !== "string" || !/^https:\/\/[^/]/i.test(url))
@@ -218,6 +244,11 @@ function mountPortalAccess(host: HTMLElement, deal: string) {
       const status = host.querySelector('[role="status"]');
       if (status) status.textContent = message ?? "";
     });
+  });
+  // The browser leaves a focused button that is partly shown in the sliding bar partly hidden, ring and all.
+  host.addEventListener("focusin", (event) => {
+    if (event.target instanceof Element && event.target.parentElement?.matches(".deal-client-portal-line"))
+      event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   host.parentElement?.addEventListener("deal-client-portal-changed", () => void render());
   void render();

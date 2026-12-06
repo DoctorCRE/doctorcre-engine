@@ -4,6 +4,7 @@ import { after, before, type TestContext, test } from "node:test";
 import type { NoticeInput } from "../live/core.ts";
 import { livePublishContext } from "../live/publish.ts";
 import { nextTransaction } from "../next-connection.ts";
+import { stampNextSave } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
@@ -15,6 +16,7 @@ import {
 	dispatchContractDateWarningPushes,
 	INITIAL_WARNING_OFFSETS,
 	runContractDateWarnings,
+	transitionPushState,
 } from "./date-warnings.ts";
 
 const joeCaller = { user: "partner_a" };
@@ -733,9 +735,20 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 		},
 		reconcile: async (key) => {
 			reconciledKeys.push(key);
+			if (key === deliveredKey) {
+				throw Object.assign(
+					new Error("example@example.test private deal details"),
+					{
+						code: "EXAMPLE_SECRET",
+						name: "ExampleSecret",
+					},
+				);
+			}
 			return { status: "unknown" };
 		},
 	};
+	const warnings: unknown[][] = [];
+	t.mock.method(console, "warn", (...args: unknown[]) => warnings.push(args));
 	const runUnknown = await dispatchContractDateWarningPushes(
 		{
 			DATABASE_WRITER: { connectionString: fx.writerUrl },
@@ -746,6 +759,14 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 	assert.equal(runUnknown.delivered, 0);
 	assert.equal(thirdAttempts.length, 0);
 	assert.deepEqual(reconciledKeys.sort(), [deliveredKey, notSentKey].sort());
+	assert.deepEqual(warnings, [
+		[
+			{
+				message: "Contract date warning push reconciliation failed",
+				name: "Error",
+			},
+		],
+	]);
 
 	const reconcileSender: ContractDateWarningPushSender = {
 		deliver: async (payload) => {
@@ -770,6 +791,74 @@ test("G02 sender boundary handles pre-dispatch refusal, uncertain outcomes, and 
 		(a) => a.critical_date_id === uncertainNotSentDate,
 	);
 	assert.deepEqual(thirdAttempts[0], originalNotSentPayload);
+});
+
+test("contract warning reservation caps deadlock retries without sending", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
+	const now = new Date("2026-08-13T13:00:00Z");
+	await fx.runAt(now.toISOString());
+	await fx.db.query(`
+		create function refuse_warning_claim() returns trigger language plpgsql as $$
+		begin raise exception 'Synthetic deadlock' using errcode = '40P01'; end
+		$$;
+		create trigger refuse_warning_claim before update on contract_date_warning
+			for each row execute function refuse_warning_claim()
+	`);
+	const delays: number[] = [];
+	const jitter = [0.5, 0.75];
+	await assert.rejects(
+		dispatchContractDateWarningPushes(
+			{
+				DATABASE_WRITER: { connectionString: fx.writerUrl },
+				CONTRACT_DATE_WARNING_PUSH: {
+					deliver: async () => assert.fail("No push was reserved"),
+				},
+			},
+			now,
+			{
+				random: () => jitter.shift() ?? assert.fail("Retry budget exceeded"),
+				sleep: async (ms: number) => {
+					delays.push(ms);
+				},
+			},
+		),
+		{ code: "40P01" },
+	);
+	assert.deepEqual(delays, [50, 150]);
+	const { rows } = await fx.db.query(
+		"select push_state, push_attempt_count from contract_date_warning",
+	);
+	assert.deepEqual(rows, [{ push_state: "pending", push_attempt_count: 0 }]);
+});
+
+test("a delivered contract warning cannot transition to skipped", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	await fx.addConfirmedDate(fx.deal, "other", "2026-08-20");
+	await fx.runAt("2026-08-13T13:00:00Z", { deliver: async () => {} });
+	const {
+		rows: [warning],
+	} = await fx.db.query<{ id: string }>("select id from contract_date_warning");
+	assert.ok(warning);
+	await nextTransaction(fx.writerUrl, "save", async (tx) => {
+		await stampNextSave(tx, warningJob);
+		const updated = await transitionPushState(
+			tx,
+			"contract_date_warning",
+			warning.id,
+			{
+				state: "skipped",
+				error: "missed_day",
+			},
+		);
+		assert.equal(updated.length, 0);
+	});
+	const { rows } = await fx.db.query(
+		"select push_state from contract_date_warning",
+	);
+	assert.deepEqual(rows, [{ push_state: "delivered" }]);
 });
 
 test("G02 Q23 applies schedule edits to future occurrences only and leaves missed days unsent", async (t) => {
