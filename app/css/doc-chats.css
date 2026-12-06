@@ -73,6 +73,7 @@
 @media (prefers-reduced-motion: reduce) { .doc-chat__chat-mark .app-shell-icon { animation: none; } }
 .doc-chat__chats a:hover, .doc-chat__older:hover { color: var(--fg); background: var(--surface-2); }
 .doc-chat__chats a[aria-current] { color: var(--fg); background: var(--surface-3); box-shadow: inset 3px 0 0 var(--fg); }
+#docChats > ul > li > a:focus-visible { outline-color: var(--accent-ink); outline-offset: calc(-1 * var(--focus-width)); }
 .doc-chat__chats p { margin: var(--space-2); color: var(--fg-quiet); }
 .doc-chat__older { inline-size: 100%; font: inherit; color: var(--fg-quiet); background: transparent; border: 0; cursor: pointer; }
 /* Matches a disabled button: Older chats waits while the open chat loads but keeps focus, so it is aria-disabled. */
