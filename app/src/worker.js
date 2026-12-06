@@ -176,6 +176,12 @@ async function claudeFetch(request, env, route) {
   return noStore(await env.PARTNER_APP.fetch(new Request(request, { headers, redirect: 'manual' })));
 }
 
+function cancelUnusedStream(stream) {
+  void stream?.cancel().catch(error => {
+    if (error?.name !== 'AbortError') console.warn('Could not cancel an unused Engine response stream.');
+  });
+}
+
 async function claudeResponse(request, env, route) {
   if (route.methods && !route.methods.includes(request.method)) {
     const response = json({ error: 'method_not_allowed' }, 405);
@@ -198,21 +204,21 @@ async function claudeResponse(request, env, route) {
     const response = await claudeFetch(request, env, route);
     if (browserRequest) {
       if (response.status === 400 || response.status === 401) {
-        void response.body?.cancel().catch(() => {});
+        cancelUnusedStream(response.body);
         return copySessionCookies(response, claudeRestartPage(request, response.status));
       }
       if (response.status >= 300 && response.status < 400 && !isSameOriginRedirect(response, requestUrl)) {
-        void response.body?.cancel().catch(() => {});
+        cancelUnusedStream(response.body);
         return copySessionCookies(response, claudeRestartPage(request, 400));
       }
       if (response.status >= 500) {
-        void response.body?.cancel().catch(() => {});
+        cancelUnusedStream(response.body);
         return copySessionCookies(response, signInPage(request));
       }
       return response;
     }
     if (response.status >= 500) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return copySessionCookies(response, json({ error: 'temporarily_unavailable' }, 503));
     }
     return response;
@@ -232,7 +238,7 @@ async function authResponse(request, env, documentRequest) {
     const response = await engineFetch(request, env);
     if (response.status === 401 && documentRequest && new URL(request.url).pathname === '/auth/callback/google' &&
         request.headers.get('accept')?.includes('text/html')) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return copySessionCookies(response, signInPage(request, 401));
     }
     if (response.status < 500 || (!documentRequest && response.status === 503)) return response;
@@ -247,7 +253,7 @@ async function pageGate(request, env, gateRequest) {
     return new Response(null, { status: 404, headers: JSON_HEADERS });
   const url = new URL(request.url);
   const response = await authResponse(new Request(new URL('/auth/session', url), { headers: request.headers }), env, false);
-  void response.body?.cancel().catch(() => {});
+  cancelUnusedStream(response.body);
   if (response.status === 200) return new Response(null, { headers: response.headers });
   if (response.status !== 401) return signInPage(request);
   return partnerLoginRedirect(url);
@@ -334,7 +340,7 @@ ${await response.text()}`;
     || (path === '/business.html' && pathname === '/clients');
   const directorySelection = pathname === '/leads' || pathname === '/vendors';
   const date = ['/pipeline.html', '/lease-anniversaries.html', '/workspace.html', '/inbox.html'].includes(path)
-    ? await Promise.resolve(env.ENGINE_ROUTING?.get('deal-cutover-date', { cacheTtl: 30 })).catch(() => null)
+    ? await readRoutingSetting(env, 'deal-cutover-date')
     : null;
   const rewriter = new HTMLRewriter().on('html', {
     element(node) {
@@ -434,9 +440,18 @@ function effectiveMcpVerb(params) {
   return { verb, args };
 }
 
+async function readRequestJson(request) {
+  try {
+    return await request.clone().json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error?.name !== 'AbortError') console.warn('Could not read the App request body.');
+    return null;
+  }
+}
+
 async function mcpCall(request, url) {
   if (request.method !== 'POST' || url.pathname !== '/mcp') return null;
-  try { return await request.clone().json(); } catch { return null; }
+  return readRequestJson(request);
 }
 
 // The old system's tools/call reply around an engine answer's exact text.
@@ -468,8 +483,17 @@ async function prospectsOn(env) {
   return board && saves;
 }
 
+async function readRoutingSetting(env, key) {
+  try {
+    return await env?.ENGINE_ROUTING?.get(key, { cacheTtl: 30 });
+  } catch {
+    console.warn('Could not read an App routing setting.', { key });
+    return null;
+  }
+}
+
 async function switchedOn(env, key) {
-  try { return await env?.ENGINE_ROUTING?.get(key, { cacheTtl: 30 }) === 'on'; } catch { return false; }
+  return await readRoutingSetting(env, key) === 'on';
 }
 
 // The app's own deadline for these reads in js/live-client.js and js/leads-client.js.
@@ -512,12 +536,12 @@ async function engineResponse(request, env, call) {
       (async () => {
         const response = await engineFetch(new Request(url, { headers, signal: controller.signal, redirect: 'manual' }), env);
         if (controller.signal.aborted) {
-          void response.body?.cancel().catch(() => {});
+          cancelUnusedStream(response.body);
           return null;
         }
         if ([401, 403, 429].includes(response.status)) return response;
         if (response.status >= 500 || (response.status !== 200 && response.status < 400)) {
-          void response.body?.cancel().catch(() => {});
+          cancelUnusedStream(response.body);
           return null;
         }
         reader = response.body?.getReader();
@@ -564,7 +588,7 @@ async function engineResponse(request, env, call) {
         // eslint-disable-next-line no-restricted-syntax -- One engine deadline per read, cleared when the response settles.
         timer = setTimeout(() => {
         controller.abort();
-        void reader?.cancel().catch(() => {});
+        cancelUnusedStream(reader);
         resolve(null);
       }, READ_DEADLINE_MS); }),
     ]);
@@ -951,7 +975,10 @@ async function sendEngineSave(request, env, path, body) {
   }
   try {
     return await engineFetch(new Request(new URL(path, request.url), { method: 'POST', headers, body: JSON.stringify(body), redirect: 'manual' }), env);
-  } catch { return null; }
+  } catch (error) {
+    if (error?.name !== 'AbortError') console.warn('Could not send a save to the Engine.');
+    return null;
+  }
 }
 
 async function engineAnswer(request, env, call, save, { body = call.params.arguments, rawClientError = false, uncertainServerError = false, mapReceipt } = {}) {
@@ -1004,7 +1031,10 @@ function decodeActionLink(ref) {
   if (!/^al1_[A-Za-z0-9_-]{1,120}$/.test(ref)) return null;
   try {
     return atob(ref.slice(4).replace(/-/g, '+').replace(/_/g, '/'));
-  } catch { return null; }
+  } catch (error) {
+    if (error?.name !== 'InvalidCharacterError') console.warn('Could not decode an action link.');
+    return null;
+  }
 }
 
 function retiredActionLink(ref) {
@@ -1032,11 +1062,11 @@ async function openEngineActionLink(request, env, url) {
       signal: request.signal,
     }), env);
     if (response.status === 404) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return unavailableActionLink(request);
     }
     if (!response.ok) {
-      void response.body?.cancel().catch(() => {});
+      cancelUnusedStream(response.body);
       return response.status === 401 ? partnerLoginRedirect(url) : signInPage(request);
     }
     const path = actionLinkDestination(await response.json(), ref);
@@ -1054,7 +1084,10 @@ function oldToursPage(pathname) {
     const path = decodeURIComponent(pathname).replace(/\/+$/, '');
     return /^\/tours(?:\.html)?$/i.test(path) ||
       /^\/tours\/(?:[^/]+\/)*[^/.]+(?:\.html)?$/i.test(path);
-  } catch { return false; }
+  } catch (error) {
+    if (!(error instanceof URIError)) console.warn('Could not decode a Tours path.');
+    return false;
+  }
 }
 
 async function moveOldTours(request, env, url) {
@@ -1201,7 +1234,7 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     }
     const itemProgress = /^\/api\/engine\/next-steps\/[^/]+\/items\/[^/]+\/progress$/.test(pathname);
     if (request.method === 'POST' && (itemProgress || /^\/api\/engine\/next-steps\/[^/]+\/end$/.test(pathname))) {
-      const command = await request.clone().json().catch(() => null);
+      const command = await readRequestJson(request);
       if (!isUuid(command?.idempotency_key) || !Number.isSafeInteger(command?.base_version) || command.base_version < 0
           || (itemProgress && typeof command.completed !== 'boolean'))
         return json({ error: 'invalid_arguments' }, 400);

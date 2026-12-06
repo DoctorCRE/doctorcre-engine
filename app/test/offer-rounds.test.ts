@@ -295,6 +295,10 @@ test("offer estimates retain exact decimal totals, partial terms and commission"
   const flat = computeOfferEstimates(terms);
   assert.equal(flat.totalLeaseValue.value, 0.3);
   assert.equal(flat.estimatedCommission.value, 0.015);
+  const abated = computeOfferEstimates({ ...terms, rent_per_sf_yr: 0.3, free_rent_months: 4 });
+  assert.equal(abated.freeRentValue.value, 0.1);
+  assert.equal(abated.netBaseRentTotal.value, 0.2);
+  assert.equal(abated.totalLeaseValue.value, 0.4);
 
   const stepped = computeOfferEstimates({
     ...terms,

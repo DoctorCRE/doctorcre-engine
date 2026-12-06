@@ -1,6 +1,6 @@
 import { createRequestBudget } from './request-budget.mjs';
 import { invoiceReturnPath, resolveDealroomBoot, sessionReturnPath } from './boot-mode.js';
-import { clearPrivateStorage, offlineTourSession, sessionEpoch, SESSION_EPOCH_KEY, TOUR_SIGN_IN_EPOCH_KEY } from './offline-tour-session.js';
+import { clearPrivateStorage, offlineTourSession, sessionEpoch, SESSION_EPOCH_KEY, TOUR_SIGN_IN_EPOCH_KEY, warnPrivateStorage } from './offline-tour-session.js';
 
 // Twice the 60 s poll, so a steady tab checks once per window. Denials still
 // end the view at once, and every /mcp POST carries the verified CSRF token,
@@ -19,7 +19,10 @@ function storedText(win, storage, activeKey) {
     read() {
       const key = activeKey();
       try { return key ? win[storage].getItem(key) ?? '' : ''; }
-      catch { return ''; }
+      catch (error) {
+        warnPrivateStorage(error, 'Could not read a private text draft.');
+        return '';
+      }
     },
     write(text, { evictOnFailure = false } = {}) {
       const key = activeKey();
@@ -27,10 +30,11 @@ function storedText(win, storage, activeKey) {
       try {
         if (text) win[storage].setItem(key, text);
         else win[storage].removeItem(key);
-      } catch {
+      } catch (error) {
+        warnPrivateStorage(error, 'Could not write a private text draft.');
         if (!evictOnFailure) return;
         try { win[storage].removeItem(key); }
-        catch { /* Storage may be blocked even for deletion. */ }
+        catch (error) { warnPrivateStorage(error, 'Could not evict a private text draft.'); }
       }
     },
   };
@@ -48,7 +52,9 @@ function clearTextDrafts(win, storageName, scopeKey) {
     for (const key of Object.keys(storage)) {
       if (key === scopeKey || key.startsWith(prefix)) storage.removeItem(key);
     }
-  } catch { /* Private storage may be blocked. */ }
+  } catch (error) {
+    warnPrivateStorage(error, 'Could not clear private text drafts.');
+  }
 }
 
 export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '', acceptSession = async () => true, anonymousDiagnostics = false, now = () => performance.now() }) {
@@ -137,11 +143,16 @@ export function createSessionBoundary({ fetchImpl, invalidate, epoch = () => '',
         if ([401,403].includes(response.status)) { revoke(); throw failure(); }
         const bytes = await response.arrayBuffer();
         let refused = false;
-        try {
-          const envelope = JSON.parse(new TextDecoder().decode(bytes));
-          const payload = envelope?.result?.isError ? JSON.parse(envelope.result.content?.find(item => item.type === 'text')?.text || '{}') : envelope;
-          refused = ['unauthorized','not_authenticated','forbidden','permission_denied','authentication_required','authorization_refused','session_expired'].includes(String(payload?.error || '').toLowerCase());
-        } catch { /* Payload validation belongs to the existing domain adapter. */ }
+        if (bytes.byteLength) {
+          try {
+            const envelope = JSON.parse(new TextDecoder().decode(bytes));
+            const payload = envelope?.result?.isError ? JSON.parse(envelope.result.content?.find(item => item.type === 'text')?.text || '{}') : envelope;
+            refused = ['unauthorized','not_authenticated','forbidden','permission_denied','authentication_required','authorization_refused','session_expired'].includes(String(payload?.error || '').toLowerCase());
+          } catch (error) {
+            if (!(error instanceof SyntaxError) || response.headers.get('content-type')?.includes('application/json'))
+              console.warn('Could not check the response for a session refusal.');
+          }
+        }
         if (refused) { revoke(); throw failure(); }
         current(ticket, startedEpoch);
         return new Response([204,205,304].includes(response.status) ? null : bytes, {status:response.status,statusText:response.statusText,headers:response.headers});
@@ -180,7 +191,8 @@ export function privateSession() {
   const { pathname } = win.location;
   const initialEpoch = sessionEpoch(win);
   let anonymousDiagnostics = false;
-  try { anonymousDiagnostics = win.location.pathname === '/status' && !win.localStorage.getItem('doctorcre-session-binding-v1'); } catch {}
+  try { anonymousDiagnostics = pathname === '/status' && !win.localStorage.getItem('doctorcre-session-binding-v1'); }
+  catch (error) { warnPrivateStorage(error, 'Could not check the browser session binding.'); }
   let draftSession = null;
   const active = () => !browserBoundary.revoked && initialEpoch !== null && sessionEpoch(win) === initialEpoch;
   const deviceDraftKey = (kind, scope) => draftSession && `doctorcre:${kind}:v1:${JSON.stringify([draftSession.actor, ...scope])}`;
@@ -190,7 +202,9 @@ export function privateSession() {
       if (pathname === '/tours/day.html' && path === '/auth/session' && response.headers.get(PARTNER_SIGN_IN_HEADER) === 'engine') {
         // The Tours entry is outside the old worker's scope.
         win.location.replace('/tours' + win.location.search);
-        void response.body?.cancel().catch(() => {});
+        void response.body?.cancel().catch(error => {
+          if (error?.name !== 'AbortError') console.warn('Could not cancel the retired Tour day session response.');
+        });
         throw new Error('Tour day moved');
       }
       return response;
@@ -209,7 +223,9 @@ export function privateSession() {
         if (!previous) await clearPrivateStorage(win);
         win.localStorage.setItem('doctorcre-session-binding-v1',digest);
         draftSession = { actor: session.actor.slug, digest };
-      } catch { /* Storage-denied browsers cannot restore private offline state. */ }
+      } catch (error) {
+        warnPrivateStorage(error, 'Could not persist the browser session binding.');
+      }
       return true;
     },
     invalidate(reason) {

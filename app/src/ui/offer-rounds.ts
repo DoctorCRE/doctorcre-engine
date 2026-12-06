@@ -657,9 +657,11 @@ export function computeOfferEstimates(inputs: OfferScenarioInputs): Counteroffer
       ? { value: multiply(freePerSfValue, area), formula: freeFormula }
       : unknownEstimate([...freePerSfMissing, ...(inputs.square_feet === null ? ["square feet"] : [])], freeFormula);
 
+  const { value: scheduledRentDecimal } = scheduledBaseRentTotal;
+  const { value: abatedRentDecimal } = freeRentValue;
   const netBaseRentTotal: EstimateValue<bigint> =
-    scheduledBaseRentTotal.value !== null && freeRentValue.value !== null
-      ? { value: scheduledBaseRentTotal.value - freeRentValue.value, formula: netBaseFormula }
+    scheduledRentDecimal !== null && abatedRentDecimal !== null
+      ? { value: scheduledRentDecimal - abatedRentDecimal, formula: netBaseFormula }
       : unknownEstimate(
           [
             ...new Set([

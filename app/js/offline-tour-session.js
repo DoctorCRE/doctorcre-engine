@@ -5,21 +5,33 @@ export const TOUR_DRAFT_KEYS = {
 };
 const tourRecoveryKeys = [key, ...Object.values(TOUR_DRAFT_KEYS)];
 
+export function warnPrivateStorage(error, message) {
+  if (error?.name !== 'SecurityError') console.warn(message);
+}
+
 function retireDayBinding(window) {
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(key));
     if (saved?.epoch != null) window.sessionStorage.setItem(key, JSON.stringify({ ...saved, epoch: null }));
-  } catch { /* Storage failure already prevents offline restore. */ }
+  } catch (error) {
+    warnPrivateStorage(error, 'Could not retire the offline tour binding.');
+  }
 }
 export function hasTourDrafts(window) {
   try { return tourRecoveryKeys.some(name => window.sessionStorage.getItem(name) !== null); }
-  catch { return false; }
+  catch (error) {
+    warnPrivateStorage(error, 'Could not check for offline tour drafts.');
+    return false;
+  }
 }
 export function legacyTourDraftScope(window, actor) {
   try {
     const saved = JSON.parse(window.sessionStorage.getItem(key));
     return actor && saved?.userRef === actor && /^[a-f0-9]{64}$/.test(saved.scope) ? saved.scope : null;
-  } catch { return null; }
+  } catch (error) {
+    warnPrivateStorage(error, 'Could not read the legacy offline tour binding.');
+    return null;
+  }
 }
 export const SESSION_EPOCH_KEY = 'doctorcre-session-epoch-v1';
 // Old cached pages treat the original epoch as an instruction to erase drafts.
@@ -29,7 +41,10 @@ export function sessionEpoch(window) {
     const epoch = window.localStorage.getItem(SESSION_EPOCH_KEY) || 'initial';
     const tourSignIn = window.localStorage.getItem(TOUR_SIGN_IN_EPOCH_KEY);
     return tourSignIn ? `${epoch}:${tourSignIn}` : epoch;
-  } catch { return null; }
+  } catch (error) {
+    warnPrivateStorage(error, 'Could not read the offline tour session epoch.');
+    return null;
+  }
 }
 export async function clearPrivateStorage(window, { shared = true } = {}) {
   retireDayBinding(window);
@@ -42,7 +57,9 @@ export async function clearPrivateStorage(window, { shared = true } = {}) {
         if (/^doctorcre[.:-]/.test(k) && k !== SESSION_EPOCH_KEY && k !== TOUR_SIGN_IN_EPOCH_KEY && k !== 'doctorcre.visual-preferences' &&
           !(name === 'sessionStorage' && tourRecoveryKeys.includes(k))) storage.removeItem(k);
       }
-    } catch { /* Revocation remains fail-closed when browser storage is denied. */ }
+    } catch (error) {
+      warnPrivateStorage(error, 'Could not clear private browser storage.');
+    }
   }
   if (!shared) return;
   const tasks = [];
@@ -71,13 +88,18 @@ export function offlineTourSession(window) {
     read(tourId) {
       try {
         const saved = JSON.parse(window.sessionStorage.getItem(key));
-        return sessionEpoch(window) !== null && saved?.epoch === sessionEpoch(window) && saved?.tourId === tourId && typeof saved.scope === 'string' && saved.scope && typeof saved.userRef === 'string' ? saved : null;
-      } catch { return null; }
+        const epoch = sessionEpoch(window);
+        return epoch !== null && saved?.epoch === epoch && saved?.tourId === tourId && typeof saved.scope === 'string' && saved.scope && typeof saved.userRef === 'string' ? saved : null;
+      } catch (error) {
+        warnPrivateStorage(error, 'Could not read the offline tour binding.');
+        return null;
+      }
     },
     async revoke({ expectedEpoch } = {}) {
       const shared = expectedEpoch === undefined || expectedEpoch === sessionEpoch(window);
       if (shared) {
-        try { window.localStorage.setItem(TOUR_SIGN_IN_EPOCH_KEY, window.crypto.randomUUID()); } catch { /* Offline restore requires storage. */ }
+        try { window.localStorage.setItem(TOUR_SIGN_IN_EPOCH_KEY, window.crypto.randomUUID()); }
+        catch (error) { warnPrivateStorage(error, 'Could not update the offline tour sign-in epoch.'); }
       }
       window.dispatchEvent(new window.Event('doctorcre-offline-session-revoked'));
       await clearPrivateStorage(window, { shared });
