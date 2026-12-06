@@ -204,6 +204,38 @@ for (const [theme, assist] of [
     });
     expect(tab.ringColor).not.toEqual(tab.edgeColor);
     const focusedTab = await chartsContrast(browser);
+    if (!(await isPhone(browser))) {
+      await browser.setViewport({ width: 1024, height: 768 });
+      await app.open(chartsPath);
+      await expect(browser.locator("#chartPhase tbody tr").first()).toBeVisible();
+      if ((await browser.locator("#appTodayToggle").getAttribute("aria-expanded")) !== "true")
+        await browser.locator("#appTodayToggle").click();
+      await browser.evaluate(
+        ([theme, assist]) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.colorAssist = assist;
+          return null;
+        },
+        [theme, assist] as const,
+      );
+      await browser.keyboard.press("Tab");
+      await browser.locator("#chartCoverage").focus();
+      const coverage = await browser.evaluate(() => {
+        const tile = document.querySelector("#chartCoverage");
+        if (!tile) throw new Error("Missing coverage tile");
+        const style = getComputedStyle(tile);
+        return {
+          focused: tile.matches(":focus-visible"),
+          style: style.outlineStyle,
+          width: style.outlineWidth,
+          offset: style.outlineOffset,
+        };
+      });
+      expect(coverage).toEqual({ focused: true, style: "solid", width: "2px", offset: "-2px" });
+      const focus = await chartsContrast(browser);
+      expect(focus.measured).toContain("focus ring");
+      expect(focus.marks.filter((mark) => mark.startsWith("focus ring"))).toEqual([]);
+    }
     // A failed read offers Refresh, whose edge holds 3:1 like every other control.
     await browser.route(/\/mcp$/, async (route) => {
       const call = JSON.parse(route.request.postData ?? "{}");
@@ -277,6 +309,31 @@ test("Charts reads top to bottom on a phone and a small touch screen", {
     if (viewport.width <= 600) expect(phone.fitSideways, report).toBeLessThanOrEqual(0);
     // Tiles stack in reading order: the snapshot first, then every chart, Historical client fit last.
     expect(phone.order, report).toEqual([...phone.order].sort((a, b) => a - b));
+  }
+});
+
+test("Charts keeps reverse-tabbed market controls below the sticky bar on a phone", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await browser.setViewport({ width: 320, height: 568 });
+  await stubCharts(browser, fullCharts);
+  await app.open(chartsPath);
+  await expect(browser.locator("#chartMarket [data-pick]").first()).toBeVisible();
+  await browser.locator("#chartMarket [data-pick]").last().focus();
+  for (;;) {
+    await browser.keyboard.press("Shift+Tab");
+    const position = await browser.evaluate(() => {
+      const focused = document.activeElement;
+      if (!focused?.matches("#chartMarket [data-pick]")) return null;
+      const bar = document.querySelector(".app-layout-tabbar");
+      if (!bar) throw new Error("Missing sticky bar");
+      return { top: focused.getBoundingClientRect().top, barBottom: bar.getBoundingClientRect().bottom };
+    });
+    if (!position) break;
+    expect(position.top, JSON.stringify(position)).toBeGreaterThanOrEqual(position.barBottom);
   }
 });
 
@@ -463,7 +520,12 @@ function chartsContrast(browser: Browser) {
     }
     const focused = document.activeElement;
     if (focused && getComputedStyle(focused).outlineStyle !== "none")
-      mark("focus ring", focused, getComputedStyle(focused).outlineColor);
+      mark(
+        "focus ring",
+        focused,
+        getComputedStyle(focused).outlineColor,
+        focused.id === "chartCoverage" ? focused : undefined,
+      );
     const tab = document.querySelector('.page-views a[aria-current="page"]');
     if (tab) edge("page tab", tab, getComputedStyle(tab, "::after"));
     return { text, marks, measured: [...new Set(measured)] };
