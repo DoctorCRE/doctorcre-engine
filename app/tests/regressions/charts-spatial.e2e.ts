@@ -1,7 +1,7 @@
 import type { Browser } from "@e2e-dev/web";
 import { expect, type JsonValue } from "e2e";
 import { fullCharts, historicalFit, populatedCharts, sparseCharts } from "../fixtures/charts-spatial.ts";
-import { isPhone, settled, spatialTest } from "./spatial.ts";
+import { focusRingContrast, isPhone, reverseTabCovers, settled, spatialTest } from "./spatial.ts";
 
 // The owner's rule for Charts (#2167): on a computer the page never scrolls, however full the board and whatever
 // is open. One flush surface holds the snapshot bar, the slice strip, every chart and Historical client fit; a tile
@@ -334,6 +334,106 @@ test("Charts keeps reverse-tabbed market controls below the sticky bar on a phon
     });
     if (!position) break;
     expect(position.top, JSON.stringify(position)).toBeGreaterThanOrEqual(position.barBottom);
+  }
+});
+
+test("Charts keeps reverse-tabbed chart controls below each tile's heading on a computer", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubCharts(browser, fullCharts);
+  for (const viewport of computerSizes) {
+    await browser.setViewport(viewport);
+    await app.open(chartsPath);
+    await expect(browser.locator("#chartMarket [data-pick]").first()).toBeVisible();
+    await settled(browser);
+    const walk = await reverseTabCovers(browser, ".charts-canvas");
+    const report = `${viewport.width}x${viewport.height}`;
+    expect(walk.visited, report).toBeGreaterThan(50);
+    expect(walk.covered, report).toEqual([]);
+  }
+});
+
+test("Charts keeps reverse-tabbed Historical client fit controls below its heading on a computer", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubCharts(browser, fullCharts);
+  for (const viewport of computerSizes) {
+    await browser.setViewport(viewport);
+    await app.open(chartsPath);
+    await browser.locator(".charts-fit summary").first().click();
+    await expect(browser.locator(".charts-fit table")).toBeVisible();
+    await settled(browser);
+    const walk = await reverseTabCovers(browser, ".charts-fit");
+    const report = `${viewport.width}x${viewport.height}`;
+    expect(walk.visited, report).toBeGreaterThan(5);
+    expect(walk.covered, report).toEqual([]);
+  }
+});
+
+test("Charts keeps the focused Home link's ring solid while the walkthrough highlights it", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await stubCharts(browser, fullCharts);
+  for (const viewport of (await isPhone(browser)) ? [{ width: 320, height: 568 }] : [{ width: 1024, height: 768 }]) {
+    await browser.setViewport(viewport);
+    await app.open(chartsPath);
+    const home = ".app-shell-navigation > a[aria-current=page]";
+    await expect(browser.locator(`${home}.app-walkthrough-target`)).toBeVisible();
+    for (const [theme, assist] of [
+      ["dark", "off"],
+      ["light", "off"],
+      ["dark", "on"],
+      ["light", "on"],
+    ] as const) {
+      await browser.evaluate(
+        ([theme, assist]) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.colorAssist = assist;
+          return null;
+        },
+        [theme, assist] as const,
+      );
+      await browser.evaluate((home) => {
+        document.querySelector<HTMLElement>(home)?.focus();
+        return null;
+      }, home);
+      await browser.keyboard.press("Shift+Tab");
+      await browser.keyboard.press("Tab");
+      // Stepping the walkthrough away and back highlights Home again, as every step change does; the ring is read 100ms
+      // into that highlight, once the theme's colour transitions finish.
+      await browser.evaluate((home) => {
+        document.querySelector<HTMLElement>(".app-walkthrough [data-next]")?.click();
+        document.querySelector<HTMLElement>(".app-walkthrough [data-back]")?.click();
+        for (const animation of document.getAnimations()) {
+          if (animation instanceof CSSTransition) animation.finish();
+          else if (
+            animation.effect instanceof KeyframeEffect &&
+            animation.effect.target === document.querySelector(home)
+          ) {
+            animation.pause();
+            animation.currentTime = 100;
+          }
+        }
+        return null;
+      }, home);
+      const label = `${viewport.width}x${viewport.height} ${theme} assist ${assist}`;
+      expect(
+        await browser.evaluate((home) => document.activeElement === document.querySelector(home), home),
+        label,
+      ).toBe(true);
+      expect(await browser.locator(`${home}.app-walkthrough-target`).count(), label).toBe(1);
+      const ring = await focusRingContrast(browser);
+      expect(ring?.visible, `${label} ${JSON.stringify(ring)}`).toBe(true);
+      expect(ring?.ratio, `${label} ${JSON.stringify(ring)}`).toBeGreaterThanOrEqual(3);
+    }
   }
 });
 

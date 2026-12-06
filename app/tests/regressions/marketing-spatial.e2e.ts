@@ -11,7 +11,7 @@ import {
   marketingTemplates,
   marketingWeek,
 } from "../fixtures/marketing-spatial.ts";
-import { isPhone, settled, spatialTest } from "./spatial.ts";
+import { isPhone, reverseTabCovers, settled, spatialTest } from "./spatial.ts";
 
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
@@ -586,3 +586,22 @@ function marketingPhone(browser: Browser) {
     };
   });
 }
+
+test(
+  "Marketing keeps reverse-tabbed queue rows below their day headings on a computer",
+  spatial,
+  async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await stubMarketing(app, browser);
+    for (const viewport of computerSizes)
+      for (const query of ["", "view=list"]) {
+        await browser.setViewport(viewport);
+        await openMarketing(app, browser, query);
+        await settled(browser);
+        const walk = await reverseTabCovers(browser, ":is(.marketing-calendar, .marketing-list)");
+        const report = `${viewport.width}x${viewport.height} ${query || "calendar"}`;
+        expect(walk.visited, report).toBeGreaterThan(5);
+        expect(walk.covered, report).toEqual([]);
+      }
+  },
+);

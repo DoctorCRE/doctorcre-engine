@@ -209,6 +209,10 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   }
   function closeDetail(){ $('invoiceDetail').close();returnFocus(); }
   onDialogClosed($('invoiceDetail'),returnFocus);
+  // Rows scroll under the column names, whose height follows how the totals wrap, so that height is the table's scroll padding.
+  const columnHead=document.querySelector('.invoice-column-head');
+  const columnHeadSize=window.ResizeObserver?new window.ResizeObserver(()=>columnHead.parentElement.style.setProperty('--invoice-head-size',`${columnHead.getBoundingClientRect().height}px`)):null;
+  columnHeadSize?.observe(columnHead,{box:'border-box'});
   // Crossing the computer width moves an open drawer between beside the table and over it.
   beside?.addEventListener('change',()=>{if(!$('invoiceDetail').open)return;$('invoiceDetail').close();showDetail();},{signal:listening.signal});
   // Escape closes a drawer open beside the table, as it closes one over it; in the search field it clears the search.
@@ -322,7 +326,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     if(refusalMessage){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=refusalMessage;}
   });
   render();const ready=auto.refresh();
-  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;listening.abort();liveRefresh.dispose();auto.dispose();}};
+  return {ready,refresh:()=>auto.refresh(),dispose(){disposed=true;listening.abort();columnHeadSize?.disconnect();liveRefresh.dispose();auto.dispose();}};
 }
 if(typeof document!=='undefined'&&document.getElementById('invoiceRows')){
   const boot=resolveDealroomBoot(window.location);

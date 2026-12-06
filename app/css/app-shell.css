@@ -503,6 +503,8 @@ body.has-app-layout:has(> .app-walkthrough[data-position=bottom]) { padding-bott
 .app-walkthrough button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .app-walkthrough-target, #askDocLink.app-walkthrough-target { box-sizing: border-box; outline: 3px solid var(--focus-ring); outline-offset: -3px; animation: walkthrough-highlight 450ms ease-out; }
 @keyframes walkthrough-highlight { from { outline-color: transparent; } }
+/* The highlight fades in its own outline; a focus ring drawn over it is solid from the first frame. */
+.app-walkthrough-target:focus-visible { animation: none; }
 
 .email-source, .email-proposal q { color: var(--fg-muted); font-size: var(--font-size-1); }
 .email-proposal { overflow-wrap: anywhere; }
