@@ -1,4 +1,5 @@
-import { sql, type Transaction } from "kysely";
+import { type RawBuilder, sql, type Transaction } from "kysely";
+import { jsonArrayFrom } from "kysely/helpers/postgres";
 import {
 	CONTACT_FRESHNESS_DAYS,
 	EVIDENCE_LIMIT,
@@ -123,8 +124,7 @@ const leadsInBoardOrder = (db: Reader) =>
 		.orderBy("b.stage_sort")
 		.orderBy("b.score", (ob) => ob.desc().nullsLast())
 		.orderBy("b.name")
-		.orderBy("b.id")
-		.execute();
+		.orderBy("b.id");
 
 // The view drops suppressed leads, and a do-not-contact stage is always
 // suppressed, so neither old check can fail here.
@@ -167,7 +167,7 @@ function advise<Lead extends LeadWorkspaceRow>(lead: Lead) {
 }
 
 type Row<Lead extends LeadWorkspaceRow = LeadWorkspaceRow> = Omit<
-	Awaited<ReturnType<typeof leadsInBoardOrder>>[number],
+	Awaited<ReturnType<ReturnType<typeof leadsInBoardOrder>["execute"]>>[number],
 	"lead"
 > & { lead: Lead };
 
@@ -186,7 +186,10 @@ function refusal(rows: Row[]) {
 }
 
 export async function readLeadBoard(db: Reader) {
-	return leadBoard(await leadsInBoardOrder(db));
+	const { rows } = await db
+		.selectNoFrom(jsonArrayFrom(leadsInBoardOrder(db)).as("rows"))
+		.executeTakeFirstOrThrow();
+	return leadBoard(rows);
 }
 
 const leadMarket = sql`select case when count(*) = 1
@@ -201,12 +204,10 @@ const leadMarket = sql`select case when count(*) = 1
 		order by priority fetch first row with ties
 	) match`;
 
-export async function readNextLeadBoard(
-	db: Transaction<NextDB>,
-	scope?: { partyId: string | null },
-) {
-	const partyId = scope && sql`${scope.partyId}::uuid`;
-	const { rows } = await sql<Row<NextLeadWorkspaceRow>>`
+export type NextLeadBoardRow = Row<NextLeadWorkspaceRow>;
+
+export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
+	return sql<NextLeadBoardRow>`
 		with board as (
 			select coalesce(legacy.value, p.id::text) as id,
 				p.id as party_id, p.name, p.name as entity_name,
@@ -285,15 +286,31 @@ export async function readNextLeadBoard(
 						and a.happened_at >= greatest(b.created_at, now() - make_interval(days => ${CONTACT_FRESHNESS_DAYS}))
 						and a.happened_at <= now()
 					order by a.happened_at desc, a.id limit ${EVIDENCE_LIMIT + 1}) a), '[]')) as contact
-		from board b order by b.stage_sort, b.name, b.id`.execute(db);
+		from board b order by b.stage_sort, b.name, b.id`;
+}
+
+export async function readNextLeadBoard(db: Transaction<NextDB>) {
+	const { rows } = await nextLeadBoardRows().execute(db);
+	return nextLeadWorkspace(db, rows);
+}
+
+export async function nextLeadWorkspace(
+	db: Transaction<NextDB>,
+	rows: NextLeadBoardRow[],
+) {
 	const board = await leadBoard(rows);
 	if (board.error) return { error: board.error } as const;
-	const markets = await db
-		.selectFrom("market")
-		.select(["id", "name"])
-		.orderBy("name")
-		.orderBy("id")
-		.execute();
+	const { markets } = await db
+		.selectNoFrom(
+			jsonArrayFrom(
+				db
+					.selectFrom("market")
+					.select(["id", "name"])
+					.orderBy("name")
+					.orderBy("id"),
+			).as("markets"),
+		)
+		.executeTakeFirstOrThrow();
 	const counts = Map.groupBy(board.leads, (lead) => lead.market?.id);
 	return {
 		...board,

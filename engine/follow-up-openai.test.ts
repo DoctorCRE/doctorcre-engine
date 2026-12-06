@@ -7,6 +7,7 @@ import { claimFollowUp, finishFollowUp } from "./follow-up-queue.ts";
 import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { doorTest } from "./test-door.ts";
+import { countDriverCalls } from "./test-driver-calls.ts";
 import {
 	followUpAnswer,
 	followUpBindings,
@@ -178,6 +179,52 @@ test("a queued follow-up skips an older email when another deal gets newer mail 
 	await tick();
 	assert.equal(fetch.mock.callCount(), 0);
 	assert.deepEqual(await state(older), { state: "failed", result: null });
+});
+
+test("a claim batches stale jobs, skips locked jobs, and leaves later jobs queued", async (t) => {
+	const { db, owner, sweep, state, writerUrl } = await fixture(t);
+	const jobs = [];
+	for (const conversation of [
+		"Stale one",
+		"Locked",
+		"Stale two",
+		"Eligible",
+		"Later",
+	]) {
+		const deal = await quietDeal(db, owner);
+		const mail = await quietEmail(db, deal, owner, conversation);
+		await sweep();
+		jobs.push({ deal, mail, conversation });
+	}
+	const [first, locked, second, eligible, later] = jobs;
+	assert.ok(first && locked && second && eligible && later);
+	await quietEmail(db, first.deal, owner, first.conversation, { age: 0 });
+	await quietEmail(db, second.deal, owner, second.conversation, { age: 0 });
+	const claim = () =>
+		nextTransaction(writerUrl, "save", async (tx) => {
+			await sql`set local engine.job = 'follow_up_draft';
+				set local lock_timeout = '1s'`.execute(tx);
+			return claimFollowUp(tx);
+		});
+	await db.query("begin");
+	const { result, calls } = await countDriverCalls(t, writerUrl, async () => {
+		try {
+			await db.query(
+				"select from doc_judgment_job where activity_id = $1 for update",
+				[locked.mail],
+			);
+			return await claim();
+		} finally {
+			await db.query("rollback");
+		}
+	});
+	assert.equal(result?.activity_id, eligible.mail);
+	assert.equal((await state(first.mail))?.state, "failed");
+	assert.equal((await state(second.mail))?.state, "failed");
+	assert.equal((await state(locked.mail))?.state, "queued");
+	assert.equal((await state(later.mail))?.state, "queued");
+	assert.equal(await claim(), null);
+	assert.ok(calls <= 10, `Claim sent ${calls} driver calls`);
 });
 
 test("a live follow-up saves only the latest mailbox email across deals", async (t) => {
