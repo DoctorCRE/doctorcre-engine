@@ -689,7 +689,7 @@ button.client-portal-link:disabled { cursor: wait; }
 /* On a phone the page scrolls, so the top bar (back and deal name) and the tab row both stay pinned. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   /* The tabs, facts, and any signing shortcut each occupy a row in the pinned header. */
-  :root:has(.workspace-open :is(#workspace-plan, #workspace-documents, #workspace-tours, #workspace-client-portal):not([hidden])) {
+  :root:has(.workspace-open :is(#workspace-overview, #workspace-plan, #workspace-documents, #workspace-tours, #workspace-client-portal):not([hidden])) {
     scroll-padding-block-start: calc(
       var(--mobile-topbar-height) + var(--deal-header-clearance, var(--deal-header-rows, 2) * max(44px, var(--touch)) + 2 * var(--space-1)) + var(--focus-width)
     );

@@ -1,7 +1,7 @@
 import type { Browser } from "@e2e-dev/web";
 import { expect, type JsonValue } from "e2e";
 import { heavyInvoices, populatedInvoices, sparseInvoices } from "../fixtures/invoices-spatial.ts";
-import { isPhone, settled, spatialTest } from "./spatial.ts";
+import { isPhone, reverseTabCovers, settled, spatialTest } from "./spatial.ts";
 
 // The owner's rule for Invoices (2026-12-04): on a computer the page never scrolls, however many invoices and whether
 // or not a payment is open. One flush surface holds the table, which scrolls under its column names, and the open
@@ -367,6 +367,23 @@ test("Reverse Tab keeps phone invoice rows clear of sticky controls", {
   expect(result).not.toBeNull();
   expect(result?.top ?? 0, JSON.stringify(result)).toBeGreaterThanOrEqual((result?.barBottom ?? 0) - 1);
   expect(result?.hit, JSON.stringify(result)).toBe(true);
+});
+
+test("Reverse Tab keeps computer invoice rows clear of the column names", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubInvoices(browser, heavyInvoices);
+  for (const viewport of computerSizes) {
+    await browser.setViewport(viewport);
+    await openInvoices(app, browser);
+    const walk = await reverseTabCovers(browser, "#invoiceRows");
+    const report = `${viewport.width}x${viewport.height}`;
+    expect(walk.visited, report).toBeGreaterThan(20);
+    expect(walk.covered, report).toEqual([]);
+  }
 });
 
 function invoiceFit(browser: Browser) {

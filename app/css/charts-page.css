@@ -176,6 +176,8 @@
     scrollbar-width: thin;
     scrollbar-color: var(--hairline-strong) transparent;
   }
+  /* Keyboard focus scrolls clear of a tile's pinned heading: its padding and one line of its title. */
+  .charts-canvas > .chart-card { scroll-padding-block-start: calc(var(--space-2) + var(--space-1) + 1.4 * var(--font-size-2) + var(--focus-width)); }
   .charts-fit { display: flex; flex-direction: column; }
   .charts-fit > * { flex: none; }
   /* A fold marks rows hidden below the tile's frame, and the heading gains a seam once rows pass under it. */

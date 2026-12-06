@@ -339,3 +339,105 @@ export function statusContrast(browser: Browser, selector: string) {
     return rows;
   }, selector);
 }
+
+/** How far a sticky or fixed bar painted over the focused control covers its top, or null once focus leaves `root`. */
+function focusCover(browser: Browser, root: string) {
+  return browser.evaluate((root): { control: string; bar: string; px: number } | null => {
+    const control = document.activeElement;
+    if (!(control instanceof HTMLElement) || !document.querySelector(root)?.contains(control)) return null;
+    const box = control.getBoundingClientRect();
+    const name = (node: Element) =>
+      node.id
+        ? `#${node.id}`
+        : `${node.localName}.${[...node.classList].join(".")} "${node.textContent?.trim().slice(0, 30)}"`;
+    let cover = { control: name(control), bar: "", px: 0 };
+    for (const bar of document.querySelectorAll("*")) {
+      const { position } = getComputedStyle(bar);
+      if ((position !== "sticky" && position !== "fixed") || bar.contains(control) || control.contains(bar)) continue;
+      const edge = bar.getBoundingClientRect();
+      if (edge.top > box.top || edge.bottom <= box.top || edge.right <= box.left || edge.left >= box.right) continue;
+      const bottom = Math.min(edge.bottom, box.bottom);
+      const stack = document.elementsFromPoint(
+        (Math.max(edge.left, box.left) + Math.min(edge.right, box.right)) / 2,
+        (box.top + bottom) / 2,
+      );
+      const above = stack.findIndex((node) => bar.contains(node));
+      const below = stack.findIndex((node) => control.contains(node));
+      if (above < 0 || (below >= 0 && below < above)) continue;
+      if (bottom - box.top > cover.px) cover = { control: cover.control, bar: name(bar), px: bottom - box.top };
+    }
+    return cover;
+  }, root);
+}
+
+/**
+ * Reverse-tabs from the last control in `root` until focus leaves it, as a keyboard user walks back up a screen, and
+ * returns every control a sticky bar still covered once focus landed on it.
+ */
+export async function reverseTabCovers(browser: Browser, root: string) {
+  const controls = await browser.evaluate((root) => {
+    const all = [
+      ...document.querySelectorAll<HTMLElement>(
+        `${root} :is(a[href], button:not(:disabled), summary, input:not(:disabled), select, textarea, [tabindex])`,
+      ),
+    ].filter((node) => node.tabIndex >= 0 && node.checkVisibility());
+    all.at(-1)?.focus();
+    return all.length;
+  }, root);
+  const covered: string[] = [];
+  let visited = 0;
+  for (let cover = await focusCover(browser, root); cover; cover = await focusCover(browser, root)) {
+    if (cover.px > 0.5) covered.push(`${cover.control} under ${cover.bar} by ${cover.px.toFixed(2)}px`);
+    if (++visited > controls) break;
+    await browser.keyboard.press("Shift+Tab");
+  }
+  return { visited, covered };
+}
+
+/**
+ * The focused control's ring and its contrast against the surface it is drawn on: the control's own surface when the
+ * ring sits inside it, else the surface around it. A translucent ring is first laid over that surface.
+ */
+export function focusRingContrast(browser: Browser) {
+  return browser.evaluate(() => {
+    const control = document.activeElement;
+    if (!(control instanceof HTMLElement)) return null;
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    const context = canvas.getContext("2d", { willReadFrequently: true });
+    if (!context) throw Error("No 2D canvas to resolve colours");
+    const rgba = (value: string) => {
+      context.clearRect(0, 0, 1, 1);
+      context.fillStyle = value;
+      context.fillRect(0, 0, 1, 1);
+      const [r = 0, g = 0, b = 0, a = 0] = context.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const over = (top: number[], ground: number[]) => {
+      const alpha = top[3] ?? 1;
+      return ground.map((v, i) => (top[i] ?? 0) * alpha + v * (1 - alpha));
+    };
+    const weights = [0.2126, 0.7152, 0.0722];
+    const luminance = (c: number[]) =>
+      c
+        .map((v) => {
+          const s = v / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        })
+        .reduce((n, v, i) => n + v * (weights[i] ?? 0), 0);
+    const style = getComputedStyle(control);
+    const width = Number.parseFloat(style.outlineWidth);
+    const offset = Number.parseFloat(style.outlineOffset);
+    const chain: Element[] = [];
+    for (let p = width + offset <= 0 ? control : control.parentElement; p; p = p.parentElement) chain.unshift(p);
+    const ground = chain.reduce((under, p) => over(rgba(getComputedStyle(p).backgroundColor), under), [255, 255, 255]);
+    const [hi = 0, lo = 0] = [luminance(over(rgba(style.outlineColor), ground)), luminance(ground)].sort(
+      (a, b) => b - a,
+    );
+    return {
+      visible: control.matches(":focus-visible") && style.outlineStyle === "solid",
+      width,
+      ratio: Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100,
+    };
+  });
+}
