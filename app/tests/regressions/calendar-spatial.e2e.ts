@@ -460,6 +460,40 @@ async function tabTo(browser: Browser, selector: string) {
   throw Error(`Tab never reached ${selector}`);
 }
 
+test("Calendar List keeps a reverse-tabbed row below its sticky date heading", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await browser.setViewport({ width: 1024, height: 768 });
+  await stubCalendar(app, browser);
+  await openCalendar(app, browser, "list");
+  const ready = await browser.evaluate(() => {
+    const list = document.querySelector("#calListPane > .cal-list");
+    const rows = list?.querySelectorAll("section:first-child .cal-list-row");
+    const previous = rows?.[2];
+    const next = rows?.[3];
+    if (!(list instanceof HTMLElement) || !(previous instanceof HTMLElement) || !(next instanceof HTMLElement))
+      return false;
+    next.focus({ preventScroll: true });
+    list.scrollTop += previous.getBoundingClientRect().top - list.getBoundingClientRect().top + 5;
+    return true;
+  });
+  expect(ready).toBe(true);
+  await browser.keyboard.press("Shift+Tab");
+  const result = await browser.evaluate(() => {
+    const row = document.activeElement;
+    const heading = row?.closest("section")?.querySelector("h3");
+    return {
+      focused: row?.matches("section:first-child .cal-list-row") ?? false,
+      clearance: row && heading ? row.getBoundingClientRect().top - heading.getBoundingClientRect().bottom : -Infinity,
+    };
+  });
+  expect(result.focused).toBe(true);
+  expect(result.clearance).toBeGreaterThanOrEqual(-0.5);
+});
+
 /** How far any clipping ancestor cuts into the focused control's ring, in pixels. */
 function focusRing(browser: Browser) {
   return browser.evaluate(() => {
