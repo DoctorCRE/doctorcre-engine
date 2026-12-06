@@ -28,6 +28,19 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     $("#status").textContent = message;
     return ++statusRevision;
   }
+  function reportTourReadFailure(operation, error) {
+    if (state.sessionInvalidated || error?.name === "AbortError" || [401, 403].includes(error?.status)) return;
+    console.warn("Tour read failed", { operation, name: error?.name });
+  }
+  function readTabJson(key) {
+    try {
+      return JSON.parse(sessionStorage.getItem(key) || "null");
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && error?.name !== "SecurityError")
+        reportTourReadFailure("read saved tab state", error);
+      return null;
+    }
+  }
   const text = (value, fallback = "") => typeof value === "string" && value ? value : fallback;
   const digest = (value) => /^sha256:[0-9a-f]{64}$/i.test(value);
   const id = (value) => typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
@@ -129,15 +142,13 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
   }
   function restoreOtherWrites() {
     if (sheetPending || tourAction) return;
-    try {
-      const saved = JSON.parse(sessionStorage.getItem(otherWritesKey) || "null");
-      if (saved?.sessionBinding !== sessionBinding) return;
-      sheetPending = saved.sheet || null;
-      if (tourActionReceipts.has(saved.action?.path)) tourAction = saved.action;
-      if (sheetPending) sheetPending.uncertain = true;
-      if (tourAction) tourAction.uncertain = true;
-      if (sheetPending) sheetMessage = "Save outcome unknown after reload. Check outcome replays the retained request.";
-    } catch { /* Invalid tab state cannot authorize a write. */ }
+    const saved = readTabJson(otherWritesKey);
+    if (saved?.sessionBinding !== sessionBinding) return;
+    sheetPending = saved.sheet && typeof saved.sheet === "object" ? saved.sheet : null;
+    if (tourActionReceipts.has(saved.action?.path)) tourAction = saved.action;
+    if (sheetPending) sheetPending.uncertain = true;
+    if (tourAction) tourAction.uncertain = true;
+    if (sheetPending) sheetMessage = "Save outcome unknown after reload. Check outcome replays the retained request.";
   }
   function canRegenerateSheet() {
     return Boolean(state.tour && state.cheatDraftTourId === state.tour.id && sessionBinding &&
@@ -279,7 +290,8 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
   }
   function readPending() {
     if (readOnly) return null;
-    try { const saved = JSON.parse(sessionStorage.getItem(pendingKey) || "null"); return saved?.sessionBinding === sessionBinding ? saved : null; } catch { return null; }
+    const saved = readTabJson(pendingKey);
+    return saved?.sessionBinding === sessionBinding ? saved : null;
   }
   function persistPending() {
     if (readOnly) return;
@@ -495,9 +507,13 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       const filters = { ...searchFilters(cursor), query: null, counties: [], property_types: [],
         min_square_feet: null, max_square_feet: null, availability: [], entrance_verified: null,
         public_projection_ready: null, photos_available: null, sort: "updated_desc", cursor, limit: 100 };
-      let search;
-      try { ({ search } = await post("/api/tours/properties/search", filters)); } catch { return; }
-      if (seq !== state.hydrationSeq || state.tour?.id !== tourId) return;
+      const result = await post("/api/tours/properties/search", filters).catch(error => {
+        if (seq === state.hydrationSeq && state.tour?.id === tourId)
+          reportTourReadFailure("read selected property details", error);
+        return null;
+      });
+      if (!result || seq !== state.hydrationSeq || state.tour?.id !== tourId) return;
+      const { search } = result;
       for (const item of Array.isArray(search?.items) ? search.items : []) {
         if (missing.has(item?.property_id) && id(item.property_id) && (text(item.name) || text(item.address))) {
           state.knownProperties.set(item.property_id, item); missing.delete(item.property_id);
@@ -912,10 +928,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     if (!state.tour && !retained?.plan && !createPending) {
       const requestedTour = new URLSearchParams(window.location.search).get("tour");
       if (id(requestedTour)) await loadTour(requestedTour, { requireComposerDetail: true });
-      let saved = null;
-      try {
-        saved = JSON.parse(sessionStorage.getItem("doctorcre-itinerary-tour-v1") || "null");
-      } catch { /* Invalid tab pointers do not select a Tour. */ }
+      const saved = readTabJson("doctorcre-itinerary-tour-v1");
       if (!requestedTour && !dealContext && !state.tour && saved?.scope === sessionBinding && state.tours.some(tour => tour.id === saved.tour_id)) {
         try { await loadTour(saved.tour_id, { requireComposerDetail: true }); }
         catch { status("Saved Tour temporarily unavailable."); }
@@ -1112,7 +1125,8 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
   $("#route-reviewed").addEventListener("change", renderComposerSummary);
   $("#retry-library").addEventListener("click", async () => {
     $("#retry-library").disabled = true;
-    try { await loadLibrary(); } catch { /* loadLibrary shows its own read failure. */ }
+    try { await loadLibrary(); }
+    catch (error) { reportTourReadFailure("retry library", error); }
     finally { $("#retry-library").disabled = false; }
   });
   $("#reload-composer").addEventListener("click", () => void action(async () => {
@@ -1288,7 +1302,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     }
   });
   renderCreate();
-  void loadLibrary().catch(() => {});
+  void loadLibrary().catch(error => reportTourReadFailure("open library", error));
   mountAutoRefresh({ document, window, refresh: async () => {
     await loadLibrary();
     const draftOpen = stopDrag?.active() || state.selectionDirty || state.pendingSelection || state.selectionSave || state.cheatDirty || sheetPending || sheetConflict || sheetBusy || tourAction || composer?.dirty || composer?.plan || composer?.busy || navigationBusy;

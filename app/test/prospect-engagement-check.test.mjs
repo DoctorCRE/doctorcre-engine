@@ -61,6 +61,20 @@ test('refresh restores original requests and isolates actors and clients', async
   assert.equal(write.values('joe').length, 1);
   assert.equal(data.size, 1);
 });
+test('a malformed tab entry does not hide a later pending request', async () => {
+  const pending = { ...request(), idempotency_key: 'synthetic-pending-key' };
+  const data = new Map([
+    ['doctorcre:prospect-write:malformed', '{'],
+    ['doctorcre:prospect-write:["joe","synthetic-a"]', JSON.stringify(pending)],
+  ]);
+  const storage = {
+    get length() { return data.size; },
+    key: index => [...data.keys()][index],
+    getItem: key => data.get(key),
+  };
+  const write = createEngagementWriter(async () => ({ ok: true }), { storage });
+  assert.deepEqual(write.get('synthetic-a', 'joe')?.request, pending);
+});
 test('read-back requires the same client, target status, and a newer version', async () => {
   const sent = [];
   const write = createEngagementWriter(async args => { sent.push(args); throw failure('unknown_outcome'); });
