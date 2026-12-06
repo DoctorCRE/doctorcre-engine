@@ -148,6 +148,8 @@ Standard posts with passing checks enter the review window ready to publish. Vid
 
 Before moving an account's publishing cut-over, cancel any live posts that would change publishers. Keep the brokerage's brand terms in reviewed SQL outside this repository. [Direct publishing drawing](marketing-direct-publishing/README.md) · [Database migration](../schema/add-direct-publishing.sql)
 
+Paid ads pin a published Facebook post's creative and require an account partner's approval before launch. The owner sets the monthly spend ceiling through reviewed SQL. [Paid ads drawing](marketing-paid-ads/README.md) · [Database migration](../schema/add-paid-ads.sql)
+
 Compare post observations at seven days after publication so older posts do not win simply because they had longer to accumulate activity. Preserve the measurement date and publisher definitions. A channel may omit a measurement, report it too late for comparison, or hide it because of its own policy. Keep the reason with the observation. A measured zero is useful evidence. Missing is never zero.
 
 ## Commissions
