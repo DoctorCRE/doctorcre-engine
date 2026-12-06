@@ -1,0 +1,279 @@
+{
+	"bundle": {
+		"files": [
+			{
+				"path": "dist/worker-entry.js",
+				"requireMinified": true,
+				"maxRawBytes": 4399697,
+				"maxGzipBytes": 1212853
+			}
+		]
+	},
+	"shards": {
+		"timings": "scripts/ci-engine-timings.json",
+		"include": ["engine/**/*.test.ts"],
+		"exclude": ["engine/copy-*", "engine/compare/**"],
+		"shardCount": 4,
+		"maxSpreadMs": 15000,
+		"maxUntrackedFiles": 15
+	},
+	"routes": {
+		"command": ["node", "scripts/perf-probe/engine-routes.ts"],
+		"sharedWatchPaths": [
+			".perf-audit.json",
+			"package.json",
+			"package-lock.json",
+			"wrangler.jsonc",
+			"schema/**",
+			"shared/**",
+			"scripts/perf-probe/**",
+			"scripts/test-database.ts",
+			"engine/answer.ts",
+			"engine/next-connection.ts",
+			"engine/next-door.ts",
+			"engine/next-save.ts",
+			"engine/reader.ts",
+			"engine/session.ts",
+			"engine/partner-auth*.ts",
+			"engine/worker.ts",
+			"engine/worker-entry.ts"
+		],
+		"groups": {
+			"home": {
+				"watchPaths": [
+					"engine/home-*.ts",
+					"engine/next-step*.ts",
+					"engine/calendar/**",
+					"engine/deals/next-board.ts",
+					"engine/deals/next-read.ts"
+				],
+				"routes": {
+					"today": {
+						"maxDriverCalls": 15,
+						"maxGzipBytes": 1802,
+						"requireJitOff": true,
+						"maxSharedBuffers": 58,
+						"maxSubplanLoops": 18
+					},
+					"inbox": {
+						"maxDriverCalls": 17,
+						"maxGzipBytes": 12654,
+						"requireJitOff": true,
+						"maxSharedBuffers": 6562,
+						"maxSubplanLoops": 125
+					}
+				}
+			},
+			"updates": {
+				"watchPaths": [
+					"engine/updates.ts",
+					"engine/home-*.ts",
+					"engine/who-did-what.ts"
+				],
+				"routes": {
+					"list": {
+						"maxDriverCalls": 9,
+						"maxGzipBytes": 10539,
+						"requireJitOff": true,
+						"maxSharedBuffers": 10744,
+						"maxSubplanLoops": 1
+					},
+					"count": {
+						"maxDriverCalls": 8,
+						"maxGzipBytes": 50,
+						"requireJitOff": true,
+						"maxSharedBuffers": 18,
+						"maxSubplanLoops": 0
+					}
+				}
+			},
+			"deals": {
+				"watchPaths": [
+					"engine/deals/**",
+					"engine/deal-*.ts",
+					"engine/next-step*.ts"
+				],
+				"routes": {
+					"list": {
+						"maxDriverCalls": 8,
+						"maxGzipBytes": 42762,
+						"requireJitOff": true,
+						"maxSharedBuffers": 28144,
+						"maxSubplanLoops": 1125
+					},
+					"detail": {
+						"maxDriverCalls": 9,
+						"maxGzipBytes": 4644,
+						"requireJitOff": true,
+						"maxSharedBuffers": 4152,
+						"maxSubplanLoops": 125
+					}
+				}
+			},
+			"clients": {
+				"watchPaths": [
+					"engine/clients/**",
+					"engine/parties/**",
+					"engine/deals/next-board.ts",
+					"engine/deals/next-read.ts"
+				],
+				"routes": {
+					"list": {
+						"maxDriverCalls": 8,
+						"maxGzipBytes": 2048,
+						"requireJitOff": true,
+						"maxSharedBuffers": 464,
+						"maxSubplanLoops": 32
+					},
+					"detail": {
+						"maxDriverCalls": 8,
+						"maxGzipBytes": 914,
+						"requireJitOff": true,
+						"maxSharedBuffers": 468,
+						"maxSubplanLoops": 1
+					}
+				}
+			},
+			"leads": {
+				"watchPaths": [
+					"engine/leads/**",
+					"engine/parties/**",
+					"engine/next-step*.ts"
+				],
+				"routes": {
+					"list": {
+						"maxDriverCalls": 9,
+						"maxGzipBytes": 14945,
+						"requireJitOff": true,
+						"maxSharedBuffers": 1002,
+						"maxSubplanLoops": 125
+					},
+					"detail": {
+						"maxDriverCalls": 13,
+						"maxGzipBytes": 1873,
+						"requireJitOff": true,
+						"maxSharedBuffers": 142,
+						"maxSubplanLoops": 1
+					}
+				}
+			},
+			"vendors": {
+				"watchPaths": [
+					"engine/vendors/**",
+					"engine/clients/routes.ts",
+					"engine/parties/**"
+				],
+				"routes": {
+					"list": {
+						"maxDriverCalls": 10,
+						"maxGzipBytes": 2224,
+						"requireJitOff": true,
+						"maxSharedBuffers": 584,
+						"maxSubplanLoops": 32
+					},
+					"summary": {
+						"maxDriverCalls": 9,
+						"maxGzipBytes": 198,
+						"requireJitOff": true,
+						"maxSharedBuffers": 94,
+						"maxSubplanLoops": 75
+					}
+				}
+			},
+			"calendar": {
+				"watchPaths": [
+					"engine/calendar/**",
+					"engine/calendar-*.ts",
+					"engine/deals/calendar.ts",
+					"engine/deals/routes.ts",
+					"engine/deals/tours.ts"
+				],
+				"routes": {
+					"meetings": {
+						"maxDriverCalls": 11,
+						"maxGzipBytes": 2045,
+						"requireJitOff": true,
+						"maxSharedBuffers": 448,
+						"maxSubplanLoops": 13
+					},
+					"critical-dates": {
+						"maxDriverCalls": 12,
+						"maxGzipBytes": 21064,
+						"requireJitOff": true,
+						"maxSharedBuffers": 812,
+						"maxSubplanLoops": 1
+					}
+				}
+			},
+			"doc": {
+				"watchPaths": ["engine/doc.ts", "engine/doc-*.ts"],
+				"routes": {
+					"conversations": {
+						"maxDriverCalls": 8,
+						"maxGzipBytes": 597,
+						"requireJitOff": true,
+						"maxSharedBuffers": 44,
+						"maxSubplanLoops": 1
+					},
+					"conversation": {
+						"maxDriverCalls": 15,
+						"maxGzipBytes": 619,
+						"requireJitOff": true,
+						"maxSharedBuffers": 10,
+						"maxSubplanLoops": 4
+					}
+				}
+			},
+			"portal": {
+				"watchPaths": [
+					"engine/client-portal/**",
+					"engine/deals/client-portal/**"
+				],
+				"routes": {
+					"home": {
+						"maxDriverCalls": 12,
+						"maxGzipBytes": 324,
+						"requireJitOff": true,
+						"maxSharedBuffers": 86,
+						"maxSubplanLoops": 1,
+						"identityReads": 1,
+						"r2Calls": 0,
+						"r2InsideTransaction": 0
+					},
+					"documents": {
+						"maxDriverCalls": 12,
+						"maxGzipBytes": 590,
+						"requireJitOff": true,
+						"maxSharedBuffers": 56,
+						"maxSubplanLoops": 0,
+						"identityReads": 1,
+						"r2Calls": 0,
+						"r2InsideTransaction": 0
+					},
+					"file": {
+						"maxDriverCalls": 8,
+						"maxGzipBytes": 38,
+						"requireJitOff": true,
+						"maxSharedBuffers": 40,
+						"maxSubplanLoops": 0,
+						"identityReads": 1,
+						"r2Calls": 1,
+						"r2InsideTransaction": 0
+					}
+				}
+			}
+		}
+	},
+	"static": {
+		"codeProbe": {
+			"path": "scripts/code-probe/code-probe.mjs",
+			"probes": ["P15", "P16", "P22"],
+			"baseline": ".code-audit-baseline.json"
+		}
+	},
+	"baselineHeadroom": {
+		"gzipBytes": 16,
+		"totalSharedBuffers": 2,
+		"routes/deals/list/totalSharedBuffers": 256
+	}
+}
