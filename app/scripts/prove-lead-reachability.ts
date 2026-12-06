@@ -8,6 +8,7 @@ import { parseReachability, reachabilityText } from "../src/ui/lead-reachability
 import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
 import { prove as runProof } from "./prove-activity-attribution-panel.mjs";
+import { warnScriptError } from "./script-errors.ts";
 
 const unavailable = (message: string) => Object.assign(Error(message), { exitCode: 78 });
 export function compareReachability(expected: unknown, displayed: string) {
@@ -70,7 +71,8 @@ async function observe(page: Page, origin: string) {
             try {
               const body = response.request().postDataJSON();
               return body?.params?.name === "lead-board" && typeof body.params.arguments?.lead_id === "string";
-            } catch {
+            } catch (error) {
+              warnScriptError("Lead reachability proof request body could not be read", error);
               return false;
             }
           }),

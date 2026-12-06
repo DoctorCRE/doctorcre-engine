@@ -7,6 +7,7 @@ import { parseCoordinateReview } from "../src/ui/tour-coordinate-review-model.ts
 import { navigationFromEvidence } from "../src/ui/tour-navigation.ts";
 import { launchProofBrowser, readAppRelease } from "./app-release-reader.mjs";
 import { chromium } from "./proof-browser.mjs";
+import { closeProofResource, warnCleanupError } from "./script-errors.ts";
 
 const unavailable = (message: string) => Object.assign(Error(message), { exitCode: 78 });
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -56,7 +57,6 @@ export async function prove({
   const aborted = new Promise<never>((_, reject) =>
     controller.signal.addEventListener("abort", () => reject(controller.signal.reason), { once: true }),
   );
-  void aborted.catch(() => {});
   function bounded<T>(value: Promise<T>) {
     return Promise.race([value, aborted]);
   }
@@ -110,13 +110,13 @@ export async function prove({
           (response) => new URL(response.url()).pathname === "/api/tours/detail" && response.ok(),
           { timeout: timeoutMs },
         );
+        void response.catch((error) => warnCleanupError("Tour navigation proof response wait failed", error));
         await bounded(
           page.goto(new URL(`/tours/route-editor.html?tour=${encodeURIComponent(tourId)}`, base).href, {
             timeout: timeoutMs,
           }),
         );
         assert.equal(await bounded(page.locator("html").getAttribute("data-theme")), theme);
-        void response.catch(() => {});
         const payload: unknown = await bounded((await bounded(response)).json());
         if (!isRecord(payload) || !isRecord(payload.data) || !Array.isArray(payload.data.routes))
           throw unavailable("Tour detail unavailable");
@@ -217,7 +217,9 @@ export async function prove({
             (response) => new URL(response.url()).pathname === "/api/tours/detail" && response.ok(),
             { timeout: timeoutMs },
           );
-          void negativeResponse.catch(() => {});
+          void negativeResponse.catch((error) =>
+            warnCleanupError("Tour navigation proof unapproved route response wait failed", error),
+          );
           await bounded(
             page.goto(new URL(`/tours/route-editor.html?tour=${encodeURIComponent(unapprovedTour ?? "")}`, base).href, {
               timeout: timeoutMs,
@@ -270,7 +272,7 @@ export async function prove({
     throw error;
   } finally {
     clearTimeout(timer);
-    await browser?.close();
+    await closeProofResource("Tour navigation proof browser close failed", browser);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

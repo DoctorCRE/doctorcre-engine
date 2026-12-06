@@ -1,3 +1,4 @@
+import { closeProofResource } from './script-errors.ts';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
@@ -82,7 +83,11 @@ export async function prove({origin,expectedCommit,cdpUrl,timeoutMs=30000}) {
     if(error.exitCode===78)throw error;
     if(!snapshotObserved || !containing || controller.signal.aborted || error.name==='TimeoutError' || !page || /session|unavailable|sign in/i.test(error.message))throw insufficient('Natural session or observation unavailable');
     throw error;
-  } finally { clearTimeout(timer); await page?.close().catch(()=>{}); await browser?.close().catch(()=>{}); }
+  } finally {
+    clearTimeout(timer);
+    await closeProofResource('Client anniversary proof page close failed', page);
+    await closeProofResource('Client anniversary proof browser close failed', browser);
+  }
 }
 async function main() {
   try {

@@ -1,3 +1,4 @@
+import { closeProofResource, warnCleanupError } from './script-errors.ts';
 import { chromium } from 'playwright';
 import { readFile } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
@@ -52,7 +53,7 @@ export async function proveLoadedSearch({ origin, timeout = 30000, syntheticOnly
     || !Number.isSafeInteger(timeout) || timeout < 100 || timeout > 300000) throw Error('Invalid origin or timeout');
   if (syntheticOnly && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)) throw Error('Synthetic success is loopback-only');
   const abort = new AbortController(), assets = new Map();
-  let browser, timer, pendingBrowser, acquisition, requests = 0, bytes = 0;
+  let timer, pendingBrowser, acquisition, requests = 0, bytes = 0;
   const read = async target => {
     if (++requests > 64) throw insufficient('Request budget exceeded');
     const response = await proofFetch(target, { signal: abort.signal, redirect: 'manual' });
@@ -68,7 +69,7 @@ export async function proveLoadedSearch({ origin, timeout = 30000, syntheticOnly
   const run = async () => {
     const before = await readAppRelease(url, read);
     pendingBrowser = launchProofBrowser({ launch(options) { acquisition = engine.launch({ ...options, args: [...CHROMIUM_SAFETY_ARGS, ...(options.args || [])] }); return acquisition; } }, { args: [...CHROMIUM_SAFETY_ARGS], timeout }, { signal: abort.signal });
-    browser = await pendingBrowser;
+    const browser = await pendingBrowser;
     abort.signal.throwIfAborted();
     const context = await browser.newContext({ serviceWorkers: 'block', storageState: { cookies: [], origins: [] } });
     const page = await context.newPage(); page.setDefaultTimeout(timeout);
@@ -86,7 +87,7 @@ export async function proveLoadedSearch({ origin, timeout = 30000, syntheticOnly
           assets.set(target.href, asset);
         }
         await route.fulfill({ body: asset.body, contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' } });
-      } catch (error) { errors.push(error); await route.abort().catch(() => {}); }
+      } catch (error) { errors.push(error); await route.abort().catch(error => warnCleanupError('Loaded document search proof route abort failed', error)); }
     });
     await page.goto(new URL('/__loaded-search-proof', url).href);
     const observed = await observeLoadedSearch(page, new URL('/js/ui-deal-documents.generated.js', url).href);
@@ -104,9 +105,10 @@ export async function proveLoadedSearch({ origin, timeout = 30000, syntheticOnly
   } finally {
     clearTimeout(timer);
     abort.abort(insufficient('Observation retired'));
-    await browser?.close().catch(() => {});
-    await acquisition?.then(acquired => acquired.close(), () => {}).catch(() => {});
-    await pendingBrowser?.then(acquired => acquired.close(), () => {}).catch(() => {});
+    const [acquired, launched] = await Promise.allSettled([acquisition, pendingBrowser]);
+    const browser = launched.status === 'fulfilled' ? launched.value
+      : acquired.status === 'fulfilled' ? acquired.value : undefined;
+    await closeProofResource('Loaded document search proof browser close failed', browser);
   }
 }
 

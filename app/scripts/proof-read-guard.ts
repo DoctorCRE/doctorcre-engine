@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import type { Route } from "playwright";
+import { warnScriptError } from "./script-errors.ts";
 
 type ProofRoutes = { route(pattern: string, handler: (route: Route) => Promise<void>): Promise<unknown> };
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
@@ -15,7 +16,9 @@ export async function guardProofReads(page: ProofRoutes, origin: string, mcpRead
     let body: unknown;
     try {
       body = request.postDataJSON();
-    } catch {}
+    } catch (error) {
+      warnScriptError("Proof request body could not be read", error);
+    }
     if (url.pathname === "/mcp" && request.method() === "POST" && object(body) && body.method === "tools/call") {
       const name = object(body.params) ? body.params.name : undefined;
       if (typeof name === "string" && mcpReads.includes(name)) return route.fallback();

@@ -7,6 +7,7 @@ import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
 import { installDragReadGuard } from "./drag-read-guard.ts";
 import { signedInReplyEngine } from "./prove-reply-action-link.ts";
+import { closeProofResource } from "./script-errors.ts";
 
 export async function observeStopDrag(page: Page) {
   const editor = page.frames().find((frame) => frame.url().includes("/tours/route-editor.html"));
@@ -171,7 +172,7 @@ export async function prove(options: {
         controller.signal.addEventListener(
           "abort",
           () => {
-            void page?.close().catch(() => {});
+            void closeProofResource("Tour stop drag proof page close failed at deadline", page);
             reject(controller.signal.reason);
           },
           { once: true },
@@ -185,10 +186,8 @@ export async function prove(options: {
   } finally {
     clearTimeout(timer);
     controller.abort();
-    await acquisition?.then(
-      (owner) => owner.close(),
-      () => {},
-    );
+    const [acquired] = acquisition ? await Promise.allSettled([acquisition]) : [];
+    if (acquired?.status === "fulfilled") await acquired.value.close();
   }
 }
 

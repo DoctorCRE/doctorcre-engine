@@ -11,15 +11,20 @@ export async function observeNaturalChecklist(page, origin) {
   catch { throw unavailable('No signed-in natural deal available'); }
   await card.click();
   await page.locator('#detailUpdateForm').waitFor();
-  const snapshot = await page.evaluate(async () => {
+  const result = await page.evaluate(async () => {
     const {state} = await import('/js/pipeline.js');
     const {isDealChecklistSnapshot} = await import('/js/ui-checklist.generated.js');
     if (!state.panelDeal) return null;
     let detail;
     try { detail = await state.client.getDeal(state.panelDeal); }
-    catch { return null; }
-    return isDealChecklistSnapshot(detail?.checklist) ? detail.checklist : null;
+    catch (error) {
+      const aborted = error instanceof Error && error.name === 'AbortError';
+      return { readFailed: !aborted };
+    }
+    return isDealChecklistSnapshot(detail?.checklist) ? { snapshot: detail.checklist } : null;
   });
+  if (result?.readFailed) console.warn('Outstanding checklist proof deal read failed', 'Error');
+  const snapshot = result?.snapshot;
   if (!snapshot || snapshot.schema_version !== 'deal-checklist.v1' || !['current','deal_type_unknown'].includes(snapshot.template_state) || !snapshot.phases?.some(p=>p.items?.length)) throw unavailable('No natural recorded checklist available');
   const root = page.locator('.deal-checklist');
   const summary = root.locator(':scope > summary');

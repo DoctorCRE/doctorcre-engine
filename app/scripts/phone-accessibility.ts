@@ -6,14 +6,20 @@ import type { Frame, Page } from "playwright";
 export async function inspectPhoneAccessibility(page: Page, frame: Frame = page.mainFrame(), reverse = false) {
   if (page.context().browser()?.browserType().name() !== "chromium")
     throw Error("Phone accessibility inspection requires Chromium's accessibility tree");
-  await frame.evaluate(async () => {
-    await Promise.all(
+  const animationWaitFailed = await frame.evaluate(async () => {
+    const results = await Promise.allSettled(
       document
         .getAnimations()
         .filter((animation) => animation.effect?.getComputedTiming().iterations !== Infinity)
-        .map((animation) => animation.finished.catch(() => {})),
+        .map((animation) => animation.finished),
     );
+    return results.some((result) => {
+      if (result.status === "fulfilled") return false;
+      const reason: unknown = result.reason;
+      return !(reason instanceof DOMException && reason.name === "AbortError");
+    });
   });
+  if (animationWaitFailed) console.warn("Phone accessibility animation wait failed", "Error");
   const axeSource = await readFile(new URL("../node_modules/axe-core/axe.min.js", import.meta.url), "utf8");
   type TapCandidate = {
     element: Element;

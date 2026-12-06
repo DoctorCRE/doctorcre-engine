@@ -1,3 +1,4 @@
+import { closeProofResource, warnCleanupError } from './script-errors.ts';
 import { launchProofBrowser, proofFetch, readAppRelease } from './app-release-reader.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -129,7 +130,7 @@ export async function prove({ origin, timeoutMs }) {
           assets.set(url.href, asset);
         }
         await route.fulfill({ contentType: 'text/javascript', body: asset.body });
-      } catch (error) { routeFailure ||= error; await route.abort().catch(() => {}); }
+      } catch (error) { routeFailure ||= error; await route.abort().catch(error => warnCleanupError('Agenda proof route abort failed', error)); }
     });
     const page = await context.newPage();
     await page.goto(new URL('/__agenda_proof__', base).href);
@@ -144,8 +145,8 @@ export async function prove({ origin, timeoutMs }) {
   } finally {
     clearTimeout(expired);
     controller.abort();
-    const browser = await browserLaunch?.catch(() => null);
-    await browser?.close();
+    const [launch] = await Promise.allSettled([browserLaunch]);
+    if (launch.status === 'fulfilled') await closeProofResource('Agenda proof browser close failed', launch.value);
   }
 }
 

@@ -2,6 +2,7 @@ import { build, transform } from "esbuild";
 import { readFile } from "node:fs/promises";
 import { posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { getSystemErrorMap } from "node:util";
 
 // React islands compile to browser modules with a shared runtime. The island
 // sources are read through readSource, so an artifact verified from committed
@@ -146,7 +147,13 @@ async function buildUi(readSource, options) {
     try {
       const source = await readSource(path);
       return source == null ? null : String(source);
-    } catch { return null; }
+    } catch (error) {
+      // The fixture graph signals a missing candidate with this message.
+      if (error?.code === 'ENOENT' || error?.message === `Missing generated module input ${path}`) return null;
+      const code = [...getSystemErrorMap().values()].find(([name]) => name === error?.code)?.[0];
+      console.warn('UI source read failed', code ?? (error instanceof TypeError ? 'TypeError' : 'Error'));
+      return null;
+    }
   };
   const result = await build({
     absWorkingDir: INSTALL, bundle: true, write: false, format: "esm",

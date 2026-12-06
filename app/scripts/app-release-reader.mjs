@@ -1,3 +1,4 @@
+import { closeProofResource, warnCleanupError } from './script-errors.ts';
 export const APP_RELEASE_PATH = '/app-release';
 
 const unavailable = message => Object.assign(new Error(message), { exitCode: 78 });
@@ -65,16 +66,22 @@ export async function launchProofBrowser(engine, options = {}, { signal } = {}) 
     const expire = () => {
       expired = true;
       failure = signal?.reason || failure;
-      void browser?.close().catch(() => {});
+      void closeProofResource('Proof browser close failed at deadline', browser);
       reject(failure);
     };
     if (signal) { onAbort = expire; signal.addEventListener('abort', onAbort, { once: true }); }
     else timer = setTimeout(expire, timeout);
   });
   const pending = Promise.resolve().then(() => engine.launch(options)).then(async acquired => {
-    if (expired) { await acquired.close(); throw failure; }
+    if (expired) {
+      await closeProofResource('Late proof browser close failed', acquired);
+      throw failure;
+    }
     browser = acquired;
     return acquired;
+  }, error => {
+    if (expired && error !== failure) warnCleanupError('Proof browser launch failed after deadline', error);
+    throw error;
   });
   const proxies = new WeakMap();
   function wrap(target) {

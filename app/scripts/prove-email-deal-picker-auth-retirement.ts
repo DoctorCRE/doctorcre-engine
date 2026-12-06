@@ -7,6 +7,7 @@ import { proofFetch, readAppRelease } from "./app-release-reader.mjs";
 import { CHROMIUM_SAFETY_ARGS } from "./chromium-safety-args.mjs";
 import { requireContainingRelease } from "./containing-release.ts";
 import { chromium } from "./proof-browser.mjs";
+import { closeProofResource } from "./script-errors.ts";
 
 export async function exercise(page: Page, asset: string) {
   return page.evaluate(async (asset) => {
@@ -498,7 +499,7 @@ async function prove({ origin, commit, timeoutMs = 30000 }: { origin: string; co
   } finally {
     clearTimeout(timer);
     controller.abort();
-    await (await browserPromise?.catch(() => null))?.close();
+    await closeProofResource("Email deal picker proof browser cleanup failed", browserPromise);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
