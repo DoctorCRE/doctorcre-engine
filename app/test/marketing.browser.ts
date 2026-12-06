@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { Page, Request, Route } from "playwright";
+import type { Ad, AdVersion, PaidAds, PaidScorecard } from "../src/ui/marketing-ads-model.ts";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
 
@@ -393,6 +394,52 @@ const templatePreview = /^\/api\/engine\/marketing\/templates\/[^/]+\/preview$/;
 const templateHtml =
   '<!doctype html><style>body{margin:0;background:#f6f2ea;font:96px sans-serif}</style><h1>Example slide</h1><img src="https://example.com/pixel.png" alt=""><script>fetch("https://example.com/beacon")</script>';
 
+const adsPath = "/api/engine/marketing/ads";
+const featuredPost = {
+  id: id(201),
+  handle: "Example Brokerage Page",
+  format: "photo",
+  published_at: "2026-12-01T15:00:00Z",
+  text: "Example workspace post.",
+} as const;
+const adVersion: AdVersion = {
+  headline: "Workspace near Example City",
+  call_to_action: "LEARN_MORE",
+  special_ad_category: "none",
+  audience: {
+    places: [{ kind: "city", key: "2400001", name: "Example City", radius_miles: 25 }],
+    age_min: 30,
+    age_max: 65,
+    interests: [{ id: "6003000000001", name: "Architecture" }],
+  },
+  placements: ["facebook", "instagram"],
+  starts_at: "2026-12-07T14:00:00Z",
+  ends_at: "2026-12-21T14:00:00Z",
+  daily_cap_cents: 5000,
+  lifetime_cap_cents: 50000,
+  meta_daily_budget_cents: 2857,
+};
+const sampleAd = (sequence: number, name: string, status: Ad["status"]): Ad => ({
+  id: id(sequence),
+  name,
+  status,
+  reason: null,
+  post: { id: featuredPost.id, handle: featuredPost.handle },
+  tracked_link: `https://engine.example.test/go/example-${sequence}`,
+  latest_version: 1,
+  version: structuredClone(adVersion),
+  spend: { today_cents: 1210, total_cents: 4210 },
+  pending_control: null,
+});
+const paidResults = {
+  spend_cents: 15000,
+  impressions: 18200,
+  link_clicks: 240,
+  human_clicks: 190,
+  leads: 4,
+  cost_per_lead_cents: 3750,
+};
+
 type Engine = {
   posts: ReturnType<typeof post>[];
   linkedin: ReturnType<typeof linkedInPost>[];
@@ -401,6 +448,9 @@ type Engine = {
   brain: typeof brain;
   templates: typeof templates;
   socialAccounts: typeof socialAccounts;
+  paidAds: PaidAds;
+  paidScorecard: PaidScorecard;
+  paidReads: string[];
   nextWeek: Promise<void>;
   /** Holds a GET until the returned promise settles. */
   gate: (pathname: string) => Promise<void>;
@@ -460,10 +510,76 @@ function freshEngine(): Engine {
     brain: structuredClone(brain),
     templates: structuredClone(templates),
     socialAccounts: structuredClone(socialAccounts),
+    paidAds: {
+      month: { month: "2026-12", ceiling_cents: 100000, committed_cents: 50000, spent_cents: 4210 },
+      ads_connection: "ready",
+      can_approve: true,
+      ads: [],
+      promotable_posts: [featuredPost],
+    },
+    paidScorecard: {
+      month: "2026-12",
+      ceiling_cents: null,
+      paid: { spend_cents: 0, impressions: 0, link_clicks: 0, human_clicks: 0, leads: 0, cost_per_lead_cents: null },
+      organic: { human_clicks: 210, leads: 3 },
+      ads: [],
+    },
+    paidReads: [],
     nextWeek: Promise.resolve(),
     gate: () => Promise.resolve(),
     writes: [],
   };
+}
+
+function answerAds(engine: Engine, route: Route, pathname: string, body: Record<string, unknown>) {
+  const { paidAds } = engine;
+  if (pathname === `${adsPath}/stop-all`) {
+    const active = paidAds.ads.filter(({ status }) => ["approved", "launching", "live", "paused"].includes(status));
+    for (const ad of active) {
+      ad.status = "stopped";
+      ad.reason = "partner_stop_all";
+    }
+    return route.fulfill({ status: 202, json: { stopped: active.length, pending: 0 } });
+  }
+  const [adId, endpoint] = pathname.slice(adsPath.length + 1).split("/");
+  const ad = paidAds.ads.find(({ id }) => id === adId);
+  if (pathname === adsPath && typeof body.version === "object" && body.version) {
+    const draft = sampleAd(310, String(body.name), "draft");
+    draft.version = { ...draft.version, ...body.version };
+    paidAds.ads.unshift(draft);
+    return route.fulfill({ status: 201, json: { ad_id: draft.id, version: 1, tracked_link: draft.tracked_link } });
+  }
+  if (!ad) return route.fulfill({ status: 404, json: { error: "not_found" } });
+  if (endpoint === "versions" && typeof body.version === "object" && body.version) {
+    ad.version = { ...ad.version, ...body.version };
+    ad.latest_version++;
+    return route.fulfill({ status: 201, json: { ad_id: ad.id, version: ad.latest_version } });
+  }
+  if (endpoint === "approval") {
+    if (body.version !== ad.latest_version) return route.fulfill({ status: 409, json: { error: "stale_version" } });
+    ad.status = "approved";
+    return route.fulfill({ json: { ad_id: ad.id, status: ad.status, version: ad.latest_version } });
+  }
+  if (endpoint === "discard") {
+    paidAds.ads = paidAds.ads.filter((row) => row !== ad);
+    return route.fulfill({ json: { ad_id: ad.id, status: "discarded" } });
+  }
+  if (endpoint === "control" && body.action === "pause") {
+    ad.status = "paused";
+    ad.pending_control = { action: "pause" };
+    return route.fulfill({ status: 202, json: { ad_id: ad.id, status: ad.status, control: "pending" } });
+  }
+  if (endpoint === "control" && body.action === "resume") {
+    ad.status = "live";
+    return route.fulfill({ json: { ad_id: ad.id, status: ad.status } });
+  }
+  if (endpoint === "control" && body.action === "stop") {
+    ad.status = "stopped";
+    ad.reason = "partner_stop";
+    ad.pending_control = { action: "stop" };
+    return route.fulfill({ status: 202, json: { ad_id: ad.id, status: ad.status, control: "pending" } });
+  }
+  return route.fulfill({ status: 400, json: { error: "invalid_ad" } });
 }
 
 function answerBrain(engine: Engine, route: Route, pathname: string, body: Record<string, unknown>) {
@@ -520,6 +636,14 @@ async function answer(engine: Engine, route: Route) {
   const url = new URL(request.url());
   if (request.method() === "GET") {
     await engine.gate(url.pathname);
+    if (url.pathname === adsPath) {
+      engine.paidReads.push(url.pathname);
+      return route.fulfill({ json: engine.paidAds });
+    }
+    if (url.pathname === `${adsPath}/scorecard`) {
+      engine.paidReads.push(url.pathname + url.search);
+      return route.fulfill({ json: engine.paidScorecard });
+    }
     if (url.pathname === pdfPath) return route.fulfill({ contentType: "application/pdf", body: previewPdf });
     if (url.pathname.startsWith("/api/engine/marketing/media/"))
       return route.fulfill({ contentType: "image/png", body: previewPng });
@@ -553,6 +677,8 @@ async function answer(engine: Engine, route: Route) {
   }
   const body: Record<string, unknown> = request.postDataJSON();
   engine.writes.push({ path: url.pathname, body, csrf: request.headers()["x-carr-csrf"] });
+  if (url.pathname === adsPath || url.pathname.startsWith(`${adsPath}/`))
+    return answerAds(engine, route, url.pathname, body);
   if (url.pathname.startsWith(`${brainPath}/`)) return answerBrain(engine, route, url.pathname, body);
   const disconnected = engine.socialAccounts.find(
     (account) => url.pathname === `/api/engine/marketing/accounts/${account.id}/disconnect`,
@@ -1012,7 +1138,7 @@ const lowContrast = (page: Page) =>
     const luminance = ([r, g, b]: Rgba) => 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b);
     const failures: string[] = [];
     const measure = (element: Element, text: string) => {
-      if (element.closest(":disabled")) return;
+      if (element.closest(":disabled") && !element.closest(".marketing-ads")) return;
       const box = element.getBoundingClientRect();
       if (!box.width || !box.height || !element.checkVisibility()) return;
       const color = parse(getComputedStyle(element).color);
@@ -1031,7 +1157,7 @@ const lowContrast = (page: Page) =>
         if (element && text) measure(element, text);
       }
       for (const input of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-        ".marketing-brain-form :is(input, select, textarea)",
+        ":is(.marketing-brain-form, .marketing-ad-form) :is(input, select, textarea)",
       ))
         if (input.value) measure(input, input.value);
     }
@@ -1929,4 +2055,360 @@ for (const viewport of [
     await page.getByRole("region", { name: "Team snapshot" }).waitFor();
     await expectTargets("team snapshot");
     assert.ok(await noOverflow(page), "no horizontal overflow");
+  });
+
+const paidTab = (page: Page) => page.getByRole("tab", { name: "Paid ads", exact: true });
+const adCard = (page: Page, name: string) => page.getByRole("article", { name, exact: true });
+const button = (scope: Pick<Page, "getByRole">, name: string) => scope.getByRole("button", { name, exact: true });
+
+function adWrite(engine: Engine, index: number, path: string, expected: object) {
+  const write = engine.writes.at(index);
+  assert.ok(write);
+  assert.equal(write.path, path);
+  assert.equal(write.csrf, "synthetic");
+  const { idempotency_key, ...body } = write.body;
+  assert.match(String(idempotency_key), uuid);
+  assert.deepEqual(body, expected);
+}
+
+test("Paid ads reads on first open, keeps its address and shares the same list across partner views", async (t) => {
+  const engine = controlRoomEngine();
+  engine.paidAds.ads = [sampleAd(301, "Example workspace campaign", "live")];
+  const page = await openMarketing(t, viewports[0], engine, "tab=accounts");
+  await page.getByRole("list", { name: "Social accounts" }).waitFor();
+  assert.deepEqual(engine.paidReads, []);
+  const tabs = await page.getByRole("tablist", { name: "Marketing views" }).getByRole("tab").allTextContents();
+  assert.deepEqual(tabs.slice(-2), ["Accounts", "Paid ads"]);
+  await paidTab(page).click();
+  const card = adCard(page, "Example workspace campaign");
+  await card.getByText("Running", { exact: true }).waitFor();
+  await card.getByText(featuredPost.handle, { exact: true }).waitFor();
+  assert.equal(await card.getByRole("link").getAttribute("href"), "https://engine.example.test/go/example-301");
+  await card.getByText("$12.10 of $50.00", { exact: true }).waitFor();
+  await card.getByText("$42.10 of $500.00", { exact: true }).waitFor();
+  const monthly = page.getByRole("region", { name: "Monthly ad spending" });
+  await monthly.getByText("$42.10 of $1,000.00", { exact: true }).waitFor();
+  await monthly.getByText("$500.00 of $1,000.00", { exact: true }).waitFor();
+  await partnerButton(page, "All partners").click();
+  await card.waitFor();
+  await partnerButton(page, ownerB.name).click();
+  await card.waitFor();
+  assert.equal(param(page, "tab"), "ads");
+  assert.deepEqual(engine.paidReads, [adsPath]);
+  await page.getByRole("tab", { name: "Accounts", exact: true }).click();
+  await paidTab(page).click();
+  await card.waitFor();
+  assert.deepEqual(engine.paidReads, [adsPath], "the first read is reused");
+
+  engine.paidAds.month.ceiling_cents = null;
+  engine.paidAds.ads_connection = "missing";
+  await page.reload();
+  await monthly.getByText("No ceiling set for December. Ads cannot be approved.", { exact: true }).waitFor();
+  await monthly
+    .getByText("The ads connection is not set up yet. Approved ads wait until it is.", { exact: true })
+    .waitFor();
+  assert.equal(await paidTab(page).getAttribute("aria-selected"), "true");
+  assert.equal(param(page, "partner"), ownerB.slug);
+  assert.equal(param(page, "tab"), "ads");
+});
+
+test("Paid ads drafts Housing by default, edits targeting, and confirms the exact saved version", async (t) => {
+  const engine = freshEngine();
+  engine.paidAds.promotable_posts.push({ ...featuredPost, id: id(202), format: "video", text: "Example video post" });
+  const page = await openMarketing(t, viewports[1], engine, "tab=ads");
+  await button(page, "New ad").click();
+  const form = page.getByRole("form", { name: "New ad" });
+  const category = form.getByLabel("Housing special ad category");
+  const minAge = form.getByLabel("Minimum age");
+  const maxAge = form.getByLabel("Maximum age");
+  const radius = form.getByLabel("Radius (miles)");
+  assert.equal(await category.isChecked(), true);
+  assert.equal(await minAge.inputValue(), "18");
+  assert.equal(await maxAge.inputValue(), "65");
+  assert.ok(await minAge.isDisabled());
+  assert.ok(await maxAge.isDisabled());
+  assert.ok(await button(form, "Add interest").isDisabled());
+  assert.ok(await form.locator("option[value=zip]").evaluate((option: HTMLOptionElement) => option.disabled));
+  assert.equal(await form.getByRole("option", { name: /Example video post/ }).count(), 0);
+  assert.equal(await radius.getAttribute("min"), "15");
+
+  await form.getByLabel("Published Facebook post").selectOption(featuredPost.id);
+  await form.getByLabel("Ad name").fill("Example workspace campaign");
+  await form.getByLabel("Destination URL").fill("https://www.example.test/workspace");
+  await form.getByLabel("Headline").fill(adVersion.headline);
+  await form.getByLabel("Start (Central)").fill("2026-12-07T08:00");
+  await form.getByLabel("End (Central)").fill("2026-12-21T08:00");
+  await form.getByLabel("Daily cap ($)").fill("14");
+  await form.getByText("Meta daily budget $8.00", { exact: true }).waitFor();
+  await form.getByLabel("Daily cap ($)").fill("50.00");
+  await form.getByText("Meta daily budget $28.57", { exact: true }).waitFor();
+  await form.getByLabel("Total cap ($)").fill("$500.00");
+  await form.getByLabel("Instagram", { exact: true }).check();
+  await form.getByLabel("Place name").fill("Example City");
+  await form.getByLabel("Meta place key").fill("2400001");
+  await radius.fill("14");
+  assert.equal(await radius.evaluate((element: HTMLInputElement) => element.validity.rangeUnderflow), true);
+
+  await category.uncheck();
+  assert.equal(await radius.getAttribute("min"), "10");
+  await minAge.fill("30");
+  await maxAge.fill("55");
+  await button(form, "Add place").click();
+  const zip = form.getByRole("group", { name: "Place 2", exact: true });
+  await zip.getByLabel("Place type").selectOption("zip");
+  await zip.getByLabel("Place name").fill("Example ZIP");
+  await zip.getByLabel("Meta place key").fill("US:00001");
+  await button(form, "Add interest").click();
+  await form.getByLabel("Interest name").fill("Architecture");
+  await form.getByLabel("Meta interest ID").fill("6003000000001");
+
+  await category.check();
+  assert.equal(await minAge.inputValue(), "18");
+  assert.equal(await maxAge.inputValue(), "65");
+  assert.equal(await radius.inputValue(), "15");
+  assert.equal(await zip.count(), 0);
+  assert.equal(await form.getByLabel("Interest name").count(), 0);
+  assert.ok(await button(form, "Add interest").isDisabled());
+  await button(form, "Save draft").click();
+
+  const card = adCard(page, "Example workspace campaign");
+  await card.getByText("Housing special ad category", { exact: true }).waitFor();
+  const { meta_daily_budget_cents: _budget, ...base } = adVersion;
+  const housing = {
+    ...base,
+    starts_at: "2026-12-07T14:00:00.000Z",
+    ends_at: "2026-12-21T14:00:00.000Z",
+    special_ad_category: "housing",
+    audience: {
+      age_min: 18,
+      age_max: 65,
+      places: [{ kind: "city", key: "2400001", name: "Example City", radius_miles: 15 }],
+      interests: [],
+    },
+  };
+  adWrite(engine, 0, adsPath, {
+    post_id: featuredPost.id,
+    name: "Example workspace campaign",
+    destination: "https://www.example.test/workspace",
+    version: housing,
+  });
+  await button(card, "Approve this version").click();
+  const housingApproval = card.getByRole("group", { name: "Approve version 1" });
+  await housingApproval.getByText("Housing special ad category", { exact: true }).waitFor();
+  await button(housingApproval, "Cancel").click();
+
+  await button(card, "Edit").click();
+  const edit = card.getByRole("form", { name: "Edit ad" });
+  const editCategory = edit.getByLabel("Housing special ad category");
+  assert.ok(await editCategory.isChecked());
+  assert.equal(await edit.getByLabel("Start (Central)").inputValue(), "2026-12-07T08:00");
+  await editCategory.uncheck();
+  await edit.getByLabel("Minimum age").fill("30");
+  await edit.getByLabel("Maximum age").fill("55");
+  await edit.getByLabel("Radius (miles)").fill("10");
+  await button(edit, "Add place").click();
+  const editZip = edit.getByRole("group", { name: "Place 2", exact: true });
+  await editZip.getByLabel("Place type").selectOption("zip");
+  await editZip.getByLabel("Place name").fill("Example ZIP");
+  await editZip.getByLabel("Meta place key").fill("US:00001");
+  await button(edit, "Add interest").click();
+  await edit.getByLabel("Interest name").fill("Architecture");
+  await edit.getByLabel("Meta interest ID").fill("6003000000001");
+  await button(edit, "Save new version").click();
+  await card
+    .getByText("People aged 30–55 within 10 miles of Example City or in Example ZIP, interested in Architecture", {
+      exact: true,
+    })
+    .waitFor();
+  const path = `${adsPath}/${id(310)}`;
+  adWrite(engine, 1, `${path}/versions`, {
+    version: {
+      ...housing,
+      special_ad_category: "none",
+      audience: {
+        age_min: 30,
+        age_max: 55,
+        places: [
+          { kind: "city", key: "2400001", name: "Example City", radius_miles: 10 },
+          { kind: "zip", key: "US:00001", name: "Example ZIP" },
+        ],
+        interests: [{ id: "6003000000001", name: "Architecture" }],
+      },
+    },
+  });
+  const disclosed = await card.getByRole("listitem").allTextContents();
+  await button(card, "Approve this version").click();
+  const approval = card.getByRole("group", { name: "Approve version 2" });
+  await approval.getByText("Approve version 2?", { exact: true }).waitFor();
+  assert.deepEqual(await approval.getByRole("listitem").allTextContents(), disclosed);
+  await button(approval, "Cancel").click();
+  assert.equal(engine.writes.length, 2);
+  await button(card, "Approve this version").click();
+  await button(approval, "Approve version 2").click();
+  await card.getByText("Building at Meta", { exact: true }).waitFor();
+  adWrite(engine, 2, `${path}/approval`, { version: 2 });
+});
+
+test("Paid ads preserves the reviewed version through a concurrent draft edit", async (t) => {
+  const engine = freshEngine();
+  const draft = sampleAd(301, "Example draft", "draft");
+  engine.paidAds.ads = [draft];
+  const path = `${adsPath}/${draft.id}`;
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads", [`409 ${path}/approval`]);
+  const card = adCard(page, draft.name);
+  await button(card, "Approve this version").click();
+  draft.latest_version = 2;
+  draft.version.headline = "Example revised headline";
+  await button(card, "Approve version 1").click();
+  adWrite(engine, 0, `${path}/approval`, { version: 1 });
+  await card.getByText("Example revised headline", { exact: true }).waitFor();
+  await page.getByText("A newer version was saved. Review it before approving.", { exact: true }).waitFor();
+  await button(card, "Discard").click();
+  await card.waitFor({ state: "detached" });
+  adWrite(engine, 1, `${path}/discard`, {});
+});
+
+test("Paid ads applies access and pending-control rules, and confirms each stop inline", async (t) => {
+  const engine = controlRoomEngine();
+  const live = sampleAd(301, "Example live ad", "live");
+  const paused = sampleAd(302, "Example paused ad", "paused");
+  const draft = sampleAd(303, "Example draft", "draft");
+  const approved = sampleAd(304, "Example approved ad", "approved");
+  const building = sampleAd(305, "Example building ad", "launching");
+  engine.paidAds.ads = [live, paused, draft, approved, building];
+  engine.paidAds.can_approve = false;
+  const page = await openMarketing(t, viewports[0], engine, "tab=ads&partner=all");
+  const liveCard = adCard(page, live.name);
+  const pausedCard = adCard(page, paused.name);
+  await liveCard.waitFor();
+  assert.equal(await button(adCard(page, draft.name), "Approve this version").count(), 0);
+  assert.equal(await button(pausedCard, "Resume").count(), 0);
+  await button(adCard(page, draft.name), "Edit").waitFor();
+  await button(page, "Stop every ad").waitFor();
+  await button(adCard(page, approved.name), "Stop").waitFor();
+  await button(adCard(page, building.name), "Stop").waitFor();
+  await button(liveCard, "Pause").click();
+  await liveCard.getByText("Pause asked, waiting for Meta to confirm", { exact: true }).waitFor();
+  adWrite(engine, 0, `${adsPath}/${live.id}/control`, { action: "pause" });
+
+  engine.paidAds.can_approve = true;
+  await page.reload();
+  await liveCard.getByText("Pause asked, waiting for Meta to confirm", { exact: true }).waitFor();
+  assert.equal(await button(liveCard, "Resume").count(), 0);
+  await button(pausedCard, "Resume").click();
+  await pausedCard.getByText("Running", { exact: true }).waitFor();
+  adWrite(engine, 1, `${adsPath}/${paused.id}/control`, { action: "resume" });
+
+  await button(liveCard, "Stop").click();
+  await liveCard
+    .getByText("Stopping is final. Meta stops delivering, and a new ad is needed to run again.", { exact: true })
+    .waitFor();
+  assert.equal(engine.writes.length, 2);
+  await button(liveCard, "Stop this ad").click();
+  await liveCard.getByText("Stop asked, waiting for Meta to confirm", { exact: true }).waitFor();
+  await liveCard.getByText("Stopped by a partner", { exact: true }).waitFor();
+  adWrite(engine, 2, `${adsPath}/${live.id}/control`, { action: "stop" });
+  assert.equal(await button(liveCard, "Stop").count(), 0);
+
+  await button(page, "Stop every ad").click();
+  const stopAll = page.getByRole("group", { name: "Stop every ad", exact: true });
+  await stopAll.getByText("Stop every approved, building, running and paused ad now? Stopping is final.").waitFor();
+  assert.equal(engine.writes.length, 3);
+  await button(stopAll, "Stop every ad").click();
+  for (const row of [paused, approved, building])
+    await adCard(page, row.name).getByText("Stopped with every ad", { exact: true }).waitFor();
+  adWrite(engine, 3, `${adsPath}/stop-all`, {});
+  await adCard(page, draft.name).getByText("Draft", { exact: true }).waitFor();
+});
+
+test("Scorecard shows paid and organic results for the current Central month beside Last week", async (t) => {
+  const engine = freshEngine();
+  const page = await openMarketing(t, viewports[0], engine, "tab=accounts");
+  await page.getByRole("list", { name: "Social accounts" }).waitFor();
+  assert.deepEqual(engine.paidReads, []);
+  await page.clock.setFixedTime(new Date("2027-01-01T03:00:00Z"));
+  const openScorecard = () => page.getByRole("tab", { name: "Scorecard", exact: true }).click();
+  const results = page.getByRole("region", { name: "Paid ads this month" });
+  const lastWeek = page.getByRole("region", { name: "Last week" });
+  await Promise.all([
+    page.waitForResponse((response) => response.url().includes(`${adsPath}/scorecard`)),
+    openScorecard(),
+  ]);
+  await lastWeek.waitFor();
+  assert.deepEqual(engine.paidReads, [`${adsPath}/scorecard?month=2026-12`]);
+  assert.equal(await results.count(), 0, "no ads and no ceiling");
+
+  await page.clock.setFixedTime(now);
+  engine.paidScorecard.ceiling_cents = 100000;
+  await page.reload();
+  await results.getByText("No leads yet", { exact: true }).waitFor();
+  await results.getByText("$0.00 of $1,000.00", { exact: true }).waitFor();
+
+  engine.paidScorecard.paid = paidResults;
+  engine.paidScorecard.ads = [
+    { ...paidResults, ad_id: id(301), name: "Example workspace ad", status: "live" },
+    {
+      ...paidResults,
+      spend_cents: 0,
+      leads: 0,
+      cost_per_lead_cents: null,
+      ad_id: id(302),
+      name: "Example second ad",
+      status: "discarded",
+    },
+  ];
+  await page.reload();
+  await results.getByText("$150.00 of $1,000.00", { exact: true }).waitFor();
+  for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3"]) {
+    await results.getByText(number, { exact: true }).first().waitFor();
+  }
+  const rows = results.getByRole("list", { name: "Ad results" }).getByRole("listitem");
+  assert.equal(await rows.count(), 2);
+  await rows.filter({ hasText: "Example workspace ad" }).getByText("$37.50", { exact: true }).waitFor();
+  await rows.filter({ hasText: "Example second ad" }).getByText("No leads yet", { exact: true }).waitFor();
+  const left = await lastWeek.boundingBox();
+  const right = await results.boundingBox();
+  assert.ok(left && right && left.y === right.y && right.x > left.x);
+
+  engine.paidScorecard.ceiling_cents = null;
+  await page.reload();
+  await results.getByText("$150.00 · No ceiling set", { exact: true }).waitFor();
+  assert.equal(await rows.count(), 2);
+});
+
+for (const theme of ["light", "dark"] as const)
+  test(`Paid ads fits 390px in ${theme} with at least 4.5:1 text contrast`, async (t) => {
+    const engine = freshEngine();
+    engine.paidAds.ads_connection = "missing";
+    engine.paidAds.ads = [
+      sampleAd(301, "Example draft", "draft"),
+      sampleAd(302, "Example building ad", "launching"),
+      sampleAd(303, "Example running ad", "live"),
+      {
+        ...sampleAd(304, "Example stopped ad", "stopped"),
+        tracked_link: `https://engine.example.test/go/${"long".repeat(20)}`,
+        pending_control: { action: "stop" },
+      },
+      sampleAd(305, "Example failed ad", "failed"),
+    ];
+    engine.paidScorecard.ceiling_cents = 100000;
+    const page = await openMarketing(t, viewports[1], engine, "tab=ads", [], theme);
+    const draft = adCard(page, "Example draft");
+    const checkLayout = async () => {
+      assert.ok(await noOverflow(page), "no horizontal page overflow");
+      assert.deepEqual(await lowContrast(page), [], "text contrast at least 4.5:1");
+    };
+    await button(draft, "Approve this version").click();
+    await button(draft, "Approve version 1").waitFor();
+    await checkLayout();
+    await button(draft, "Cancel").click();
+    await button(page, "New ad").click();
+    const form = page.getByRole("form", { name: "New ad" });
+    await form.getByLabel("Published Facebook post").selectOption(featuredPost.id);
+    await form.getByLabel("Daily cap ($)").fill("50");
+    await form.getByText("Meta daily budget $28.57", { exact: true }).waitFor();
+    await checkLayout();
+    await page.getByRole("tab", { name: "Scorecard", exact: true }).click();
+    await page.getByRole("region", { name: "Paid ads this month" }).waitFor();
+    await checkLayout();
   });

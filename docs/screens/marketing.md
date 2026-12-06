@@ -2,7 +2,7 @@
 
 Partners plan and review the week's social posts, keep LinkedIn day-7 numbers complete, browse the Campaign Book, approve what the brain learns and connect their social accounts for direct publishing. The screen holds no marketing rule. Approval modes, rotation, rest dates, freshness, review windows and refusals come from the Engine. [Marketing engine drawing](../marketing-engine/README.md) · [Control room drawing](../marketing-ui-v2/README.md) · [Direct publishing drawing](../marketing-direct-publishing/README.md)
 
-Marketing opens in **Mine** with the signed-in partner's accounts and shared company accounts. When other owners are available, the toolbar offers **All partners** and a button for each other partner or company, named from the Engine's partner list. **All partners** and each owner view are read only. The selected view carries across every tab in the `partner` URL query. The partner buttons stay on screen while another week loads.
+Marketing opens in **Mine** with the signed-in partner's accounts and shared company accounts. When other owners are available, the toolbar offers **All partners** and a button for each other partner or company, named from the Engine's partner list. **All partners** and each owner view are read only for posts, social accounts and guidance. The selected view carries across every tab in the `partner` URL query. The partner buttons stay on screen while another week loads.
 
 The address keeps only values the screen can use. An unknown `partner`, `tab`, `view`, `format`, `approval` or `post` value is removed once without adding a history entry, and the screen shows the default. A `sign_in` value is always removed the same way.
 
@@ -38,6 +38,8 @@ The current Campaign Book designs, newest first, filtered by format (`format`) a
 
 Last week's day-7 coverage and best format follow the selected partner view, as do the top and bottom posts by account. Idea and template averages carry their real names. Attributed leads, link clicks, the AI writing check pass rate and cold audiences describe the team.
 
+**Paid ads this month** sits beside **Last week** on a computer. It compares paid and organic human clicks and leads for the current Central month. Paid results include spend against the ceiling, Meta impressions and link clicks, and cost per lead, with one row per ad. The pane appears when the month has a ceiling or ad results.
+
 ## Brain & voice
 
 **Needs your review** lists drafts and proposals beside the active rules on a computer and above them on a phone. In **Mine**, approve or decline a revision in one click, edit a draft or proposed rule, or approve all waiting revisions together. Generated lessons support approval and decline. Approved revisions take effect that day.
@@ -49,3 +51,11 @@ In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, 
 One card per social account: platform and handle, the owner outside **Mine**, the connection (connected, sign in again by a date, sign-in expired or not connected), which publisher posts it now (Blotato, or directly from a Central date) and who signed in when. **Mine** lists the partner's own accounts and the company accounts. The cut-over date is read only.
 
 In **Mine**, an account the partner may connect offers **Connect**, or **Sign in again** once connected, which opens the platform's sign-in. **Disconnect** asks inline first: direct posts from the account stop until it is connected again. Owner views and **All partners** are read only. The sign-in result and a finished disconnect each show once as a status line.
+
+## Paid ads
+
+**Paid ads** (`tab=ads`) shows the same ad account in every partner view. The month strip shows spend and commitments against the ceiling. Each ad shows its Facebook Page, tracked link, creative details, audience, placements, Central schedule and spend against its daily and total caps.
+
+**New ad** starts from a published Facebook post. **Housing special ad category** starts on, sets ages to 18–65, requires a city radius of at least 15 miles and clears ZIP targeting and interests. The form shows Meta's daily budget as you enter the daily cap. Editing a draft saves a new version. Account partners approve the exact version after reviewing the confirmation, and can resume a paused ad once Meta confirms the pause.
+
+Any partner can pause or stop an active ad. **Stop** and **Stop every ad** ask for confirmation inline. The ad card shows when Meta still has to confirm a pause or stop. [Paid ads drawing](../marketing-paid-ads/README.md)
