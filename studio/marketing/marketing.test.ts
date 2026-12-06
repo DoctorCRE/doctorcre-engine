@@ -524,6 +524,7 @@ test("a short caption with a declared numbered link passes writing checks and au
 				return Response.json({ spikes: [spike] });
 			case "/intake/posts": {
 				const submitted = body(request);
+				assert.equal(Object.hasOwn(submitted, "external_publisher"), false);
 				assert.equal(submitted.text, text);
 				assert.deepEqual(submitted.links, links);
 				assert.deepEqual(submitted.approval_reasons, []);

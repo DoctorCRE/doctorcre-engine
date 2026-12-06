@@ -1,0 +1,661 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Direct publishing drawing</title>
+	<script>
+		(() => {
+			const asked = new URLSearchParams(window.location.search).get("theme");
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = asked === "light" || asked === "dark" ? asked : dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939;
+			--muted-ink: #435d6f;
+			--line: #cbd9e2;
+			--page: #ffffff;
+			--panel: #f4f8fb;
+			--card: #f8fbfd;
+			--canvas-dot: #d9e4eb;
+			--diagram: #ffffff;
+			--diagram-filter: none;
+			--button: #ffffff;
+			--hover: #e7f1f7;
+			--link: #184f68;
+			--focus: #196482;
+
+			/* DoctorCRE App tokens, light. */
+			--dc-ground: #e6e4df;
+			--dc-surface-1: #eeece8;
+			--dc-surface-2: #f4f2ee;
+			--dc-hairline: #d0ccc4;
+			--dc-hairline-strong: #aaa59c;
+			--dc-fg: #1e2126;
+			--dc-fg-muted: #474c54;
+			--dc-accent: #f57f29;
+			--dc-accent-ink: #9a440a;
+			--dc-focus: #b4520c;
+			--dc-ok: #2f7a4f;
+			--dc-ok-ink: #24613e;
+			--dc-warn: #946100;
+			--dc-warn-ink: #7a5000;
+			--dc-danger: #b23a30;
+			--dc-danger-ink: #962f26;
+			--dc-info-ink: #22587f;
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5;
+			--muted-ink: #b5c7d3;
+			--line: #3b4f60;
+			--page: #141d27;
+			--panel: #1b2733;
+			--card: #1b2733;
+			--canvas-dot: #2a3a48;
+			--diagram: #141d27;
+			--diagram-filter: invert(0.9) hue-rotate(180deg);
+			--button: #22313f;
+			--hover: #2b3e4f;
+			--link: #a7d8f1;
+			--focus: #a7d8f1;
+		}
+
+		/* The preview follows the page theme unless the owner picks one. */
+		:root[data-theme="dark"] .dc:not([data-preview-theme="light"]),
+		.dc[data-preview-theme="dark"] {
+			--dc-ground: #111419;
+			--dc-surface-1: #1a1e27;
+			--dc-surface-2: #222833;
+			--dc-hairline: #2b3240;
+			--dc-hairline-strong: #414b5c;
+			--dc-fg: #e3e7ed;
+			--dc-fg-muted: #b9c1cc;
+			--dc-accent-ink: #f8a267;
+			--dc-focus: #f57f29;
+			--dc-ok: #6cc497;
+			--dc-ok-ink: #8fd6b0;
+			--dc-warn: #dcae55;
+			--dc-warn-ink: #e8c47e;
+			--dc-danger: #ec8479;
+			--dc-danger-ink: #f3a59c;
+			--dc-info-ink: #9cc8e6;
+			color-scheme: dark;
+		}
+		.dc[data-preview-theme="light"] {
+			--dc-ground: #e6e4df;
+			--dc-surface-1: #eeece8;
+			--dc-surface-2: #f4f2ee;
+			--dc-hairline: #d0ccc4;
+			--dc-hairline-strong: #aaa59c;
+			--dc-fg: #1e2126;
+			--dc-fg-muted: #474c54;
+			--dc-accent-ink: #9a440a;
+			--dc-focus: #b4520c;
+			--dc-ok: #2f7a4f;
+			--dc-ok-ink: #24613e;
+			--dc-warn: #946100;
+			--dc-warn-ink: #7a5000;
+			--dc-danger: #b23a30;
+			--dc-danger-ink: #962f26;
+			--dc-info-ink: #22587f;
+			color-scheme: light;
+		}
+
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1240px; margin: 0 auto; }
+		header.page { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header.page p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 68ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; }
+		nav.sections { align-self: start; position: sticky; top: 16px; display: grid; gap: 6px; }
+		nav.sections a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav.sections a[aria-current="location"], nav.sections a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 560px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; }
+		table { border-collapse: collapse; width: 100%; font-size: 0.9rem; line-height: 1.45; }
+		th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+		th { background: var(--panel); font-weight: 600; }
+		tr:last-child td { border-bottom: 0; }
+		td.tag { white-space: nowrap; color: var(--muted-ink); font-variant-numeric: tabular-nums; }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; margin: 10px 0 0; }
+		.decisions li { margin-top: 6px; }
+		.decisions h3 { margin-top: 16px; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; color: var(--muted-ink); }
+		footer a { margin-right: 12px; }
+
+		/* Screen preview, drawn with the App's tokens. */
+		.preview-controls { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; margin-top: 14px; }
+		.view-pick, .theme-pick { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; border: 0; padding: 0; margin: 0; }
+		.view-pick legend, .theme-pick legend { float: left; margin-right: 6px; color: var(--muted-ink); font-size: 0.82rem; }
+		.view-pick button, .theme-pick button { min-height: 36px; border: 1px solid var(--line); border-radius: 999px; padding-inline: 14px; background: var(--button); color: var(--ink); font: inherit; font-size: 0.88rem; cursor: pointer; }
+		.view-pick button[aria-pressed="true"], .theme-pick button[aria-pressed="true"] { background: var(--ink); color: var(--page); border-color: var(--ink); }
+		.dc { margin-top: 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--dc-ground); color: var(--dc-fg); padding: 16px; font-size: 0.92rem; }
+		.dc-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--dc-hairline); padding-bottom: 8px; }
+		.dc-tabs span { padding: 6px 10px; border-radius: 6px; color: var(--dc-fg-muted); }
+		.dc-tabs span.on { background: var(--dc-surface-2); color: var(--dc-fg); font-weight: 600; box-shadow: inset 0 -2px 0 var(--dc-accent); }
+		.dc-notice { margin-top: 12px; padding: 10px 12px; border-radius: 8px; background: var(--dc-surface-2); border: 1px solid var(--dc-hairline); color: var(--dc-ok-ink); font-weight: 600; }
+		.dc-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; margin-top: 12px; }
+		.dc-card { background: var(--dc-surface-1); border: 1px solid var(--dc-hairline); border-radius: 10px; padding: 12px; display: grid; gap: 6px; align-content: start; }
+		.dc-card h4 { margin: 0; font-size: 0.95rem; }
+		.dc-card p { margin: 0; color: var(--dc-fg-muted); line-height: 1.45; }
+		.dc-owner { font-size: 0.82rem; }
+		.dc-badge { justify-self: start; border-radius: 999px; padding: 2px 10px; font-size: 0.8rem; font-weight: 600; border: 1px solid currentColor; }
+		.dc-badge.ok { color: var(--dc-ok-ink); }
+		.dc-badge.warn { color: var(--dc-warn-ink); }
+		.dc-badge.danger { color: var(--dc-danger-ink); }
+		.dc-badge.quiet { color: var(--dc-fg-muted); }
+		.dc-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+		.dc-btn { min-height: 34px; border-radius: 7px; border: 1px solid var(--dc-hairline-strong); background: var(--dc-surface-2); color: var(--dc-fg); padding-inline: 12px; font: inherit; font-size: 0.86rem; cursor: pointer; }
+		.dc-btn.primary { border-color: var(--dc-accent-ink); color: var(--dc-accent-ink); font-weight: 600; }
+		.dc-btn.danger { border-color: var(--dc-danger-ink); color: var(--dc-danger-ink); }
+		.dc-btn:focus-visible { outline: 2px solid var(--dc-focus); outline-offset: 2px; }
+		.dc-confirm { margin-top: 4px; padding: 10px; border-radius: 8px; background: var(--dc-surface-2); border: 1px solid var(--dc-hairline); display: grid; gap: 8px; }
+		.dc-confirm p { color: var(--dc-fg); }
+		.dc-failed { margin-top: 14px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--dc-hairline); background: var(--dc-surface-1); }
+		.dc-failed strong { color: var(--dc-danger-ink); }
+
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav.sections { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav.sections a { border: 1px solid var(--line); }
+			.canvas { height: 440px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header class="page">
+			<h1>Posting directly to LinkedIn, Facebook, Instagram and X</h1>
+			<p>Today every scheduled post goes out through Blotato. This drawing lets the Engine post by itself, one account at a time: a partner connects the account once, the post's media is uploaded an hour early, and the post goes out once at its minute or says plainly what went wrong. Accounts that have not switched keep posting through Blotato exactly as today. Drawing for owner review.</p>
+		</header>
+		<div class="layout">
+			<nav class="sections" aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">How posting works</a>
+				<a href="#connect">Connecting and switching</a>
+				<a href="#sending">Sending a post</a>
+				<a href="#build">How it gets built</a>
+				<a href="#preview">Accounts tab preview</a>
+				<a href="#steps">Every step</a>
+				<a href="#keep">What stays, what changes</a>
+				<a href="#slices">Build pieces</a>
+				<a href="#decisions">Decisions and questions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>How posting works</h2>
+					<p>A partner connects each social account once. Every new post is checked against that account's switch date: before it, Blotato posts it; from it on, the Engine does.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="How posting works diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="How posting works diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-overview.svg" alt="A partner connects a social account through the LinkedIn, Meta or X sign-in page; the sign-in is locked away outside the database and the Accounts tab shows it. Each planned post goes to Blotato when the account has not switched yet, or to the Engine from its switch date on. The Engine uploads media an hour early, checks brand and platform rules, sends once at its minute, and ends published with a link or failed with a readable reason.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Connecting an account changes nothing by itself. Posting switches only when an owner-approved switch date is set for that one account.</p></article>
+						<article><h3>Why it matters</h3><p>The Engine stops depending on Blotato one account at a time, with no week where posts could go out twice or not at all.</p></article>
+						<article><h3>How edge cases are protected</h3><p>The database refuses any post that both publishers could claim, and any post that crosses the brand firewall or a platform's limits fails before it is sent.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="connect" hidden>
+					<h2>Connecting and switching</h2>
+					<p>The sign-in only counts when the same partner finishes it on the same platform within ten minutes, signed in as the profile or Page shown.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Connecting and switching diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Connecting and switching diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-oauth-and-cutover.svg" alt="A partner clicks Connect. Only their own or a company account can be connected. After the platform's sign-in page, a sign-in from another partner, another platform or older than ten minutes is refused, and a sign-in as a different profile is refused. Otherwise the sign-in is locked with the secret key, recorded with who, when and until when, and the Accounts tab shows Connected. Separately, an owner-approved switch date sends each new post to Blotato if it is before the date, or to the Engine. Before sending, an X sign-in is renewed quietly; a LinkedIn sign-in asks the partner to sign in again after 60 days.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>The partner signs in on the platform's own page. The Engine keeps the sign-in locked with a secret key, never in the database, and records only who signed in and until when.</p></article>
+						<article><h3>Why it matters</h3><p>Nobody types a password into DoctorCRE, and a stolen database copy holds no way to post as a partner.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A Facebook sign-in also connects the Instagram account linked to that Page. A LinkedIn sign-in lasts 60 days; the tab warns ten days ahead.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="sending" hidden>
+					<h2>Sending a post</h2>
+					<p>When review closes an hour before the post, the Engine uploads its media. At the post's minute, one run claims it, checks it one last time and sends it once.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Sending a post diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Sending a post diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-platform-pipelines.svg" alt="When review closes an hour before the post, a signed-in account has its media prepared: LinkedIn uploads images, a PDF or video; Facebook uploads photos or starts the Reel; Instagram builds the post and lets it process; X uploads images and never video. The Engine checks every minute until the post time and the media are ready, then claims the post so only one run sends it, checks the brand firewall and platform limits, and sends it. The post ends published with its link, failed because the platform said no, or, with no answer in 30 minutes, marked for the partner to check and never resent. A missing sign-in or a video that never finishes fails the post.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>LinkedIn takes text, photos, a PDF carousel or video; Facebook text, photos or a Reel; Instagram a photo, carousel or Reel; X text, up to four images and replies, never video.</p></article>
+						<article><h3>Why it matters</h3><p>Instagram Reels need time to process, so preparing an hour early lets them go out on time.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Posting twice is worse than posting late, so a post with no clear answer is never resent; the partner checks the platform.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="build" hidden>
+					<h2>How it gets built</h2>
+					<p>Four builders start together on separate files. The publisher is built last, once the database rules, sign-in and platform senders it uses are ready.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="How it gets built diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="How it gets built diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/04-lanes-and-slices.svg" alt="After the owner approves this drawing, builder one does the database rules and then post routing and brand checks; builder two does account sign-in; builder three the platform senders; builder four the Accounts tab. The publisher is built once routing, sign-in and senders are ready. The combined build is checked with tests, the replay and the probes, gets one fresh review and one fix round, and the owner approves the merge. Accounts then switch over one at a time.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Each builder owns its own files, so nothing collides. One combined check runs the whole build against a made-up week before review.</p></article>
+						<article><h3>Why it matters</h3><p>The work is ready in one review instead of six, with one fix round planned.</p></article>
+						<article><h3>How edge cases are protected</h3><p>No account switches on merge. Each switch is a separate, reviewed change after that account's dry run.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="preview" hidden>
+					<h2>Accounts tab preview</h2>
+					<p>A new tab in Marketing. In your own view you connect, sign in again or disconnect your accounts; the team views are look-only. Made-up accounts.</p>
+					<div class="preview-controls">
+						<fieldset class="view-pick">
+							<legend>View</legend>
+							<button type="button" data-view="mine" aria-pressed="true">Mine</button>
+							<button type="button" data-view="all" aria-pressed="false">All partners</button>
+						</fieldset>
+						<fieldset class="theme-pick">
+							<legend>Preview theme</legend>
+							<button type="button" data-preview-theme="page" aria-pressed="true">Page</button>
+							<button type="button" data-preview-theme="light" aria-pressed="false">Light</button>
+							<button type="button" data-preview-theme="dark" aria-pressed="false">Dark</button>
+						</fieldset>
+					</div>
+					<section class="dc" id="dc" aria-label="Accounts tab preview">
+						<div class="dc-tabs">
+							<span>Queue</span><span>LinkedIn day 7</span><span>Templates</span><span>Scorecard</span><span>Brain &amp; voice</span><span class="on">Accounts</span>
+						</div>
+						<p class="dc-notice" id="notice" role="status" hidden>Account connected.</p>
+						<div class="dc-grid" id="accounts"></div>
+						<p class="dc-failed"><strong>Failed:</strong> we could not confirm it went out. Check the platform before posting again. <span class="dc-owner">How a Queue card reads when a post gets no clear answer.</span></p>
+					</section>
+				</section>
+
+				<section class="view" id="steps" hidden>
+					<h2>Every step</h2>
+					<p>The engineering steps in plain words. The full contract for each is in the flows page.</p>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th scope="col">Step</th><th scope="col">What happens</th></tr></thead>
+							<tbody>
+								<tr><td class="tag">DP-1</td><td>The Accounts tab reads every social account, its connection, who signed in, until when, and who posts it now.</td></tr>
+								<tr><td class="tag">DP-2</td><td>Connect sends the partner to the platform's sign-in page with a one-time, ten-minute code tied to them.</td></tr>
+								<tr><td class="tag">DP-3</td><td>The platform sends the partner back; the Engine checks the code, the profile or Page, locks the sign-in away and records it.</td></tr>
+								<tr><td class="tag">DP-4</td><td>Disconnect removes the sign-in; direct posts for that account stop until it is connected again.</td></tr>
+								<tr><td class="tag">DP-5</td><td>A sign-in is locked with a secret key so it opens only for its own account.</td></tr>
+								<tr><td class="tag">DP-6</td><td>X sign-ins renew quietly, one renewal at a time; LinkedIn asks for a new sign-in after 60 days.</td></tr>
+								<tr><td class="tag">DP-7</td><td>Each new post goes to Blotato or the Engine by the account's switch date, and the database refuses anything both could claim.</td></tr>
+								<tr><td class="tag">DP-8</td><td>Brand words stay off X, and X handles stay off every other account.</td></tr>
+								<tr><td class="tag">DP-9</td><td>X accounts belong only to partners, X takes no video, and each platform's text and image limits are checked.</td></tr>
+								<tr><td class="tag">DP-10</td><td>Every minute the Engine decides, for each of its posts, to wait, prepare, send or fail with a reason.</td></tr>
+								<tr><td class="tag">DP-11</td><td>Media is uploaded from an hour before the post, once the text is final.</td></tr>
+								<tr><td class="tag">DP-12</td><td>LinkedIn: text, photos, a PDF carousel or video, posted exactly as written.</td></tr>
+								<tr><td class="tag">DP-13</td><td>Facebook: text, photos or a Reel on the partner's Page.</td></tr>
+								<tr><td class="tag">DP-14</td><td>Instagram: a photo, carousel or Reel, published once the platform has finished processing it.</td></tr>
+								<tr><td class="tag">DP-15</td><td>X: a standalone post with up to four images, or a reply.</td></tr>
+								<tr><td class="tag">DP-16</td><td>Published with its link, refused with the platform's answer, or never resent when no answer comes.</td></tr>
+								<tr><td class="tag">DP-17</td><td>Blotato keeps every post scheduled before an account's switch date, unchanged.</td></tr>
+								<tr><td class="tag">DP-18</td><td>The Accounts tab and plain failure reasons in Marketing.</td></tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				<section class="view" id="keep" hidden>
+					<h2>What stays, what changes</h2>
+					<p>Everything that publishes today keeps working. The changes add rules the database enforces and one new tab.</p>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th scope="col">Today</th><th scope="col">After this batch</th></tr></thead>
+							<tbody>
+								<tr><td>Blotato publishes every post.</td><td>Kept, unchanged, for every account until its switch date.</td></tr>
+								<tr><td>Each account already has an empty switch date.</td><td>Kept; set only by a reviewed change per account.</td></tr>
+								<tr><td>Nothing stops a Blotato post after an account's switch date.</td><td>Changed: the database refuses it, and refuses moving a switch date across waiting posts.</td></tr>
+								<tr><td>The weekly drafts always name Blotato.</td><td>Changed: the Engine picks the publisher from the switch date.</td></tr>
+								<tr><td>X allows video and any owner.</td><td>Changed: no video on X, and only partners own X accounts.</td></tr>
+								<tr><td>Facebook takes one photo per post.</td><td>Changed: several photos allowed.</td></tr>
+								<tr><td>Nothing keeps brand words off X.</td><td>Changed: a two-way brand firewall at drafting and again before sending.</td></tr>
+								<tr><td>Marketing has five tabs.</td><td>Kept, plus an Accounts tab.</td></tr>
+								<tr><td>Instagram photos must be JPEG; edits stop an hour before a post.</td><td>Kept; preparing media starts at that hour.</td></tr>
+								<tr><td>Meta numbers are read daily with their own key.</td><td>Kept unchanged.</td></tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				<section class="view" id="slices" hidden>
+					<h2>Build pieces</h2>
+					<p>Six pieces on five builder tracks. No file belongs to two tracks.</p>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th scope="col">Piece</th><th scope="col">Track</th><th scope="col">Starts after</th></tr></thead>
+							<tbody>
+								<tr><td>Database keeps one publisher per account and minute, partner-only X, and prepared uploads</td><td>Database and routing</td><td>Approval</td></tr>
+								<tr><td>New posts are routed by the switch date and checked against the brand firewall and platform limits</td><td>Database and routing</td><td>The database piece</td></tr>
+								<tr><td>Partners connect, check and disconnect accounts, with locked sign-ins</td><td>Sign-in</td><td>Approval</td></tr>
+								<tr><td>LinkedIn, Facebook, Instagram and X senders for every post type</td><td>Senders</td><td>Approval</td></tr>
+								<tr><td>Accounts tab and plain failure reasons in Marketing</td><td>Accounts tab</td><td>Approval</td></tr>
+								<tr><td>The publisher prepares, claims, sends and records each post once</td><td>Publisher</td><td>Routing, sign-in and senders</td></tr>
+							</tbody>
+						</table>
+					</div>
+				</section>
+
+				<section class="view decisions" id="decisions" hidden>
+					<h2>Decisions and questions</h2>
+					<ul>
+						<li>Each account switches on its own date; posts before the date stay with Blotato, so nothing changes until a date is set.</li>
+						<li>The database, not two jobs agreeing, makes sure no post can be sent by both Blotato and the Engine.</li>
+						<li>Sign-ins are locked with a secret key outside the database and never shown or logged.</li>
+						<li>X is personal only, takes no video, and is walled off from brokerage branding both ways.</li>
+						<li>Media is uploaded an hour early; a post is sent once and never resent automatically.</li>
+						<li>Switch dates are set by a reviewed change after each account's dry run, not by a button.</li>
+						<li>X Articles have no publishing route, so long X posts are long posts on a Premium account.</li>
+					</ul>
+					<h3>Questions with a recommended answer</h3>
+					<ul>
+						<li>LinkedIn company pages keep posting through Blotato until LinkedIn approves the separate company-page product. Recommended.</li>
+						<li>Every Facebook video posts as a Reel, the same clip as Instagram's. Recommended.</li>
+						<li>The coordinator drafts the list of brokerage brand words from the public site and the owner approves it. Recommended.</li>
+					</ul>
+				</section>
+
+				<footer>
+					<a href="README.md">Engineering drawing</a>
+					<a href="flows.md">Flows</a>
+					<a href="current-state.md">Current state</a>
+					<a href="slices.md">Slices</a>
+					<a href="lanes.md">Lanes</a>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+					<a href="verification.md">Verification</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		const askedTheme = new URLSearchParams(window.location.search).get("theme");
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else if (askedTheme !== "light" && askedTheme !== "dark") {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(1, (canvas.clientWidth - 24) / diagram.naturalWidth, (canvas.clientHeight - 24) / diagram.naturalHeight);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+		for (const view of document.querySelectorAll(".view")) if (view.querySelector(".canvas")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav.sections a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) link.setAttribute("aria-current", "location");
+				else link.removeAttribute("aria-current");
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+
+		/* Accounts tab preview: made-up social accounts in the drawn shape. */
+		const accounts = [
+			{ id: "a1", platform: "LinkedIn", handle: "example-partner-a", owner: "Example Partner A", mine: true, badge: ["ok", "Connected"], publisher: "Posts directly since Mon Jan 4", signedIn: "Signed in by Example Partner A on Dec 28" },
+			{ id: "a2", platform: "Facebook", handle: "Example Partner A page", owner: "Example Partner A", mine: true, badge: ["ok", "Connected"], publisher: "Blotato until Mon Jan 11, then posts directly", signedIn: "Signed in by Example Partner A on Dec 28" },
+			{ id: "a3", platform: "Instagram", handle: "example_partner_a", owner: "Example Partner A", mine: true, badge: ["ok", "Connected"], publisher: "Blotato until Mon Jan 11, then posts directly", signedIn: "Connected with the Facebook Page on Dec 28" },
+			{ id: "a4", platform: "X", handle: "partner_a_x", owner: "Example Partner A", mine: true, badge: ["quiet", "Not connected"], publisher: "Blotato until Mon Jan 4, then posts directly", signedIn: "Not signed in yet" },
+			{ id: "c1", platform: "LinkedIn", handle: "example-brokerage", owner: "Example Brokerage", mine: true, badge: ["quiet", "Not connected"], publisher: "Posts through Blotato", signedIn: "Company page: stays with Blotato for now" },
+			{ id: "b1", platform: "LinkedIn", handle: "example-partner-b", owner: "Example Partner B", mine: false, badge: ["warn", "Sign in again by Mon Feb 22"], publisher: "Posts through Blotato", signedIn: "Signed in by Example Partner B on Dec 24" },
+			{ id: "b2", platform: "Instagram", handle: "example_partner_b", owner: "Example Partner B", mine: false, badge: ["danger", "Sign-in expired"], publisher: "Posts through Blotato", signedIn: "Signed in by Example Partner B on Oct 20" },
+		];
+		let partnerView = "mine";
+		const grid = document.getElementById("accounts");
+		const notice = document.getElementById("notice");
+
+		function text(tag, className, value) {
+			const element = document.createElement(tag);
+			if (className) element.className = className;
+			element.textContent = value;
+			return element;
+		}
+		function button(label, className, action, id) {
+			const element = text("button", `dc-btn ${className}`, label);
+			element.type = "button";
+			element.dataset.action = action;
+			element.dataset.account = id;
+			return element;
+		}
+		function drawAccounts() {
+			grid.replaceChildren();
+			for (const account of accounts) {
+				if (partnerView === "mine" && !account.mine) continue;
+				const card = document.createElement("article");
+				card.className = "dc-card";
+				card.append(text("h4", "", `${account.platform} · ${account.handle}`));
+				if (partnerView !== "mine") card.append(text("p", "dc-owner", account.owner));
+				card.append(text("span", `dc-badge ${account.badge[0]}`, account.badge[1]));
+				card.append(text("p", "", account.publisher));
+				card.append(text("p", "dc-owner", account.signedIn));
+				if (partnerView === "mine") {
+					const actions = document.createElement("div");
+					actions.className = "dc-actions";
+					const connected = account.badge[1] !== "Not connected";
+					actions.append(button(connected ? "Sign in again" : "Connect", "primary", "connect", account.id));
+					if (connected) actions.append(button("Disconnect", "danger", "ask", account.id));
+					card.append(actions);
+				}
+				grid.append(card);
+			}
+		}
+		grid.addEventListener("click", (event) => {
+			const control = event.target.closest("[data-action]");
+			if (!control) return;
+			const account = accounts.find((item) => item.id === control.dataset.account);
+			const card = control.closest(".dc-card");
+			if (control.dataset.action === "connect") {
+				account.badge = ["ok", "Connected"];
+				account.signedIn = "Signed in by Example Partner A just now";
+				notice.textContent = "Account connected.";
+				notice.hidden = false;
+				drawAccounts();
+			} else if (control.dataset.action === "ask") {
+				card.querySelector(".dc-confirm")?.remove();
+				const confirm = document.createElement("div");
+				confirm.className = "dc-confirm";
+				confirm.append(text("p", "", "Disconnecting stops direct posts from this account until you connect it again."));
+				const actions = document.createElement("div");
+				actions.className = "dc-actions";
+				actions.append(button("Disconnect", "danger", "disconnect", account.id), button("Keep connected", "", "keep", account.id));
+				confirm.append(actions);
+				card.append(confirm);
+				confirm.querySelector("button").focus();
+			} else if (control.dataset.action === "disconnect") {
+				account.badge = ["quiet", "Not connected"];
+				account.signedIn = "Disconnected just now";
+				notice.textContent = "Account disconnected.";
+				notice.hidden = false;
+				drawAccounts();
+			} else if (control.dataset.action === "keep") {
+				control.closest(".dc-confirm").remove();
+			}
+		});
+		for (const choice of document.querySelectorAll("[data-view]")) {
+			choice.addEventListener("click", () => {
+				partnerView = choice.dataset.view;
+				for (const other of document.querySelectorAll("[data-view]")) other.setAttribute("aria-pressed", String(other === choice));
+				notice.hidden = true;
+				drawAccounts();
+			});
+		}
+		drawAccounts();
+
+		const dc = document.getElementById("dc");
+		const themeButtons = document.querySelectorAll("[data-preview-theme]");
+		for (const choice of themeButtons) {
+			choice.addEventListener("click", () => {
+				const picked = choice.dataset.previewTheme;
+				if (picked === "page") delete dc.dataset.previewTheme;
+				else dc.dataset.previewTheme = picked;
+				for (const other of themeButtons) other.setAttribute("aria-pressed", String(other === choice));
+			});
+		}
+	</script>
+</body>
+</html>

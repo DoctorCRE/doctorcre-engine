@@ -1,0 +1,35 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	l1(["Owner approves this drawing"])
+	l2["Database: one publisher per minute, personal-only X"]
+	l3["New posts routed by switch date, brand checks"]
+	l4["Account sign-in and locked tokens"]
+	l5["LinkedIn, Facebook, Instagram and X senders"]
+	l6["Accounts tab in Marketing"]
+	l7["The publisher's minute: prepare, claim, send"]
+	l8{{"Whole build checked: tests, replay, probes"}}
+	l9(["One fresh review and one fix round"])
+	l10{{"Owner approves the merge"}}
+	l11(["Accounts switch over one at a time"])
+	l1 -->|Builder 1| l2
+	l2 -->|Then| l3
+	l1 -->|Builder 2| l4
+	l1 -->|Builder 3| l5
+	l1 -->|Builder 4| l6
+	l3 -->|Ready| l7
+	l4 -->|Ready| l7
+	l5 -->|Ready| l7
+	l7 -->|Combined| l8
+	l6 -->|Combined| l8
+	l8 -->|Pass| l9
+	l9 -->|Checked head| l10
+	l10 -->|Merged and verified live| l11
+	class l1,l9,l11 terminal
+	class l2,l3,l4,l5,l6 stage
+	class l7 worker
+	class l8,l10 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

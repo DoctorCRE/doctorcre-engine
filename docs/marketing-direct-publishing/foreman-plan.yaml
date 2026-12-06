@@ -1,0 +1,29 @@
+base: "56b8e5de12b6d11dc5ccac1e4edc6670b6ca623c"
+brief: "docs/marketing-direct-publishing/README.md"
+drawing: "docs/marketing-direct-publishing/flows.md"
+glossary: "docs/marketing-direct-publishing/glossary.md"
+decisions: "docs/marketing-direct-publishing/decisions.md"
+projection: "docs/marketing-direct-publishing/verification.md"
+keep_or_drop: "docs/marketing-direct-publishing/current-state.md"
+slices: "docs/marketing-direct-publishing/slices.yaml"
+fixture: "docs/marketing-direct-publishing/replay-fixture.json"
+starting_state: "docs/marketing-direct-publishing/replay-starting-state.json"
+lanes:
+  - id: "schema-intake"
+    slices:
+      - "Database keeps one publisher per social account, personal-only X accounts and prepared uploads"
+      - "Post intake routes each post by its account's cut-over time and refuses text that crosses the brand firewall"
+  - id: "sign-in"
+    slices:
+      - "Partners connect, check and disconnect LinkedIn, Meta and X accounts with sealed tokens"
+  - id: "adapters"
+    slices:
+      - "LinkedIn, Facebook, Instagram and X adapters check, prepare and send every drawn post format"
+  - id: "app-accounts"
+    slices:
+      - "Partners see each social account's connection and publisher and connect or disconnect it in Marketing"
+  - id: "publisher"
+    slices:
+      - "The Engine prepares, claims, sends and records each due direct post exactly once"
+integration:
+  projection_check: "repository_check"
