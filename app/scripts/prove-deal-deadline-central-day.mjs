@@ -35,18 +35,34 @@ export function options(args) {
 }
 
 export async function exercise(page, assetUrl) {
-  return page.evaluate(async ({ assetUrl, cases }) => {
+  const markup = await page.evaluate(async cases => {
     const view = await import('/js/deal-timeline.js');
+    return cases.map(([, instant, day]) => {
+      const detail = { deal: { phase: 'Legal', phase_started_on: { legal: '2026-10-03' } }, critical_dates: [
+        { id: 'synthetic', kind: 'loi_expiry', due_on: day, source: 'Synthetic recorded clause' },
+      ] };
+      const original = JSON.stringify(detail);
+      const html = view.renderCriticalDates(detail, Date.parse(instant));
+      if (JSON.stringify(detail) !== original) throw Error('Rendering changed the recorded date');
+      return `<template>${html}</template>`;
+    }).join('');
+  }, cases);
+  const fixtureUrl = new URL('/__deadline-render', assetUrl).href;
+  await page.route(fixtureUrl, route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><body>${markup}</body>` }), { times: 1 });
+  await page.goto(fixtureUrl);
+  return page.evaluate(async cases => {
+    const view = await import('/js/deal-timeline.js');
+    const fixtures = document.querySelectorAll('template');
     const assertions = [];
     const check = (name, passed) => { if (!passed) throw Error(name); assertions.push({ name, passed }); };
-    for (const [name, instant, day, expected] of cases) {
+    for (const [index, [name, instant, day, expected]] of cases.entries()) {
       const now = Date.parse(instant);
       check(`${name}:countdown`, view.countdown({ day, deadline: true }, now).text === expected);
       const detail = { deal: { phase: 'Legal', phase_started_on: { legal: '2026-10-03' } }, critical_dates: [
         { id: 'synthetic', kind: 'loi_expiry', due_on: day, source: 'Synthetic recorded clause' },
       ] };
       const original = JSON.stringify(detail);
-      document.body.innerHTML = view.renderCriticalDates(detail, now);
+      document.body.replaceChildren(fixtures[index].content);
       check(`${name}:render`, document.querySelector('[data-countdown]').textContent === expected);
       document.querySelector('[data-countdown]').textContent = 'stale';
       view.updateCountdowns(document, now);
@@ -67,7 +83,7 @@ export async function exercise(page, assetUrl) {
       ['upcoming', {day:'2026-11-13', deadline:true}, 'in 8 days'],
     ]) check(`disposition:${name}`, view.countdown(date, now).text === expected);
     return assertions;
-  }, { assetUrl, cases });
+  }, cases);
 }
 
 export async function prove({ origin, timeoutMs }) {

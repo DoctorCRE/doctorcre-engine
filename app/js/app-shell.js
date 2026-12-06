@@ -138,7 +138,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   const mac = /Mac|iPhone|iPad/.test(root.defaultView.navigator.platform);
   toggle.setAttribute('aria-keyshortcuts', mac ? 'Meta+K' : 'Control+K');
   toggle.title = mac ? 'Search (⌘K)' : 'Search (Ctrl+K)';
-  toggle.innerHTML = search.innerHTML;
+  toggle.append(...Array.from(search.childNodes, (node) => node.cloneNode(true)));
   if (search.hasAttribute("aria-current")) toggle.setAttribute("aria-current", "page");
   search.replaceWith(toggle);
   const { picker, plus } = mountShellQuickAdd(root, pathname);
@@ -309,9 +309,24 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
     panel.querySelector("#accountProfile").onclick = () => {
       const dialog = root.createElement("dialog");
       dialog.className = "app-shell-profile";
-      dialog.innerHTML = `<header><h2>Profile</h2><button type="button" aria-label="Close profile">×</button></header><div class="app-shell-profile-identity"><span>${identity.initial}</span><h3>${identity.name}</h3></div>`;
+      const header = root.createElement("header");
+      const title = root.createElement("h2");
+      title.textContent = "Profile";
+      const button = root.createElement("button");
+      button.type = "button";
+      button.setAttribute("aria-label", "Close profile");
+      button.textContent = "×";
+      header.append(title, button);
+      const person = root.createElement("div");
+      person.className = "app-shell-profile-identity";
+      const initial = root.createElement("span");
+      initial.textContent = identity.initial;
+      const name = root.createElement("h3");
+      name.textContent = identity.name;
+      person.append(initial, name);
+      dialog.append(header, person);
       root.body.append(dialog);
-      dialog.querySelector("button").onclick = () => dialog.close();
+      button.onclick = () => dialog.close();
       dialog.addEventListener("close", () => { dialog.remove(); avatar.focus(); });
       close(); dialog.showModal();
     };
