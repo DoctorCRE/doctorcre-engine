@@ -46,6 +46,7 @@
 .charts-surface a.chip { color: var(--fg); }
 
 .chart-card { display: flex; flex-direction: column; padding: 0 var(--space-3) var(--space-2); }
+#chartCoverage:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: calc(-1 * var(--focus-width)); }
 .chart-card > * { flex: none; }
 .chart-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); padding-block: var(--space-2) var(--space-1); background: var(--surface-1); }
 .chart-head h2 { margin: 0; font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.4; }
@@ -211,6 +212,7 @@
 
 /* Phone and small touch screen: the tiles stack and the page scrolls; every control is a full touch target. */
 @media (width < 1024px) {
+  html:has(.charts-surface) { scroll-padding-block-start: var(--tabbar-height); }
   .charts-surface .chart-card { padding-block-end: var(--space-3); }
   .chart-head { position: static; }
   .market-attention-markets { flex-basis: 100%; }
