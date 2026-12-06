@@ -25,6 +25,25 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
     if (!localStorage.getItem('doctorcre.visual-preferences')) localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ walkthroughSeen: { joe: true, dell: true } }));
   });
   if (simulatedClock) await page.clock.install({ time: new Date('2026-10-01T15:00:00Z') });
+  if (signoutMode.startsWith('timeout-')) await page.addInitScript(mode => {
+    const deadlines = new WeakMap();
+    AbortSignal.timeout = () => {
+      const controller = new AbortController();
+      deadlines.set(controller.signal, controller);
+      return controller.signal;
+    };
+    const fetch = window.fetch.bind(window);
+    window.fetch = (path, init) => {
+      const target = mode === 'timeout-submit' ? '/auth/signout' : '/auth/session';
+      if (path !== target || init?.redirect !== 'manual') return fetch(path, init);
+      const controller = deadlines.get(init.signal);
+      if (!controller) return fetch(path, init);
+      return new Promise((_, reject) => {
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+        queueMicrotask(() => controller.abort(new DOMException('Timed out', 'TimeoutError')));
+      });
+    };
+  }, signoutMode);
   const errors = [], consoleErrors = [], calls = [];
   let signedOut = false;
   page.on('pageerror', error => errors.push(error.message));
@@ -41,7 +60,7 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
     if (url.pathname === '/auth/signout') {
       if (request.method() !== 'POST' || request.headers()['x-carr-csrf'] !== 'synthetic-test-token' || signoutMode === 'refused')
         return route.fulfill({ status: 403 });
-      signedOut = signoutMode === 'success';
+      signedOut = ['success', 'timeout-verify'].includes(signoutMode);
       return route.fulfill({ status: 302, headers: { location: '/' } });
     }
     if (url.pathname === '/auth/login') return route.fulfill({ status: 302, headers: { location: '/' } });
@@ -183,6 +202,15 @@ for (const signoutMode of ['refused','still-authenticated']) test(`sign-out ${si
   assert.equal(await page.locator('#selfAvatar').count(), 1);
   assert.equal(await page.locator('#accountSignOut').isEnabled(), true);
   assert.ok(calls.some(call => call.url === '/auth/session'));
+  assert.deepEqual(errors, []);
+});
+
+for (const signoutMode of ['timeout-submit', 'timeout-verify']) test(`sign-out recovers the control after ${signoutMode}`, async t => {
+  const { page, errors } = await open(t, { live: true, minimal: true, signoutMode });
+  await page.locator('#selfAvatar').click();
+  await page.getByText('Sign out', { exact: true }).click();
+  await page.getByText('Sign-out unavailable', { exact: true }).waitFor();
+  assert.equal(await page.locator('#accountSignOut').isEnabled(), true);
   assert.deepEqual(errors, []);
 });
 

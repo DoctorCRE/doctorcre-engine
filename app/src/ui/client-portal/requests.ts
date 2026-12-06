@@ -12,13 +12,17 @@ export const portalPartnerPath = (deal: string) => `/api/engine/deals/${encodeUR
 const session = z.object({ csrf_token: z.string() });
 
 export async function savePortalPartner(path: string, body: unknown) {
-  const sessionResponse = await fetch("/auth/session", { headers: { Accept: "application/json" } });
+  const sessionResponse = await fetch("/auth/session", {
+    headers: { Accept: "application/json" },
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!sessionResponse.ok) throw new Error("Partner session unavailable");
   const { csrf_token } = session.parse(await sessionResponse.json());
   const response = await fetch(path, {
     method: "POST",
     headers: { Accept: "application/json", "Content-Type": "application/json", "X-Carr-Csrf": csrf_token },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error("Portal save refused");
 }
@@ -62,7 +66,10 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
         const base = `${portalPartnerPath(deal)}/requests`;
         const esc = portalEscape;
         try {
-          const response = await fetch(`${base}/list`, { headers: { Accept: "application/json" } });
+          const response = await fetch(`${base}/list`, {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(10_000),
+          });
           if (!response.ok) throw new Error("Requests unavailable");
           const data = requests.parse(await response.json());
           if (!this.isConnected) return;

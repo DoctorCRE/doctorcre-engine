@@ -388,11 +388,11 @@ function mountAccount(root, host, pathname, reactWorkspaceRequested, ready) {
       // that redirect into a fresh login flow before we check revocation.
       await boundary.verify();
       const response = await fetch("/auth/signout", { method: "POST", credentials: "same-origin",
-        redirect: "manual", headers: { "x-carr-csrf": session.csrf_token } });
+        redirect: "manual", headers: { "x-carr-csrf": session.csrf_token }, signal: AbortSignal.timeout(10_000) });
       if ([401,403].includes(response.status)) { boundary.revoke(); return; }
       if (response.type !== "opaqueredirect") throw new Error();
       const after = await fetch("/auth/session", { credentials: "same-origin", cache: "no-store",
-        redirect: "manual", headers: { accept: "application/json" } });
+        redirect: "manual", headers: { accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
       if (after.status !== 401) throw new Error();
       session = null;
       boundary.revoke('signed-out');

@@ -85,7 +85,10 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
         if (!deal) return;
         const base = `${portalPartnerPath(deal)}/tours`;
         try {
-          const result = await fetch(`${base}/list`, { headers: { Accept: "application/json" } });
+          const result = await fetch(`${base}/list`, {
+            headers: { Accept: "application/json" },
+            signal: AbortSignal.timeout(10_000),
+          });
           if (!result.ok) throw new Error("Tours unavailable");
           const data = tours.parse(await result.json());
           if (!this.isConnected) return;
