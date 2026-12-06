@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { reportAppFailure } from "./failure-report.ts";
 import { fixtureInboxRpc } from "./home/fixture";
 import { createInboxClient, parseSnapshot } from "./home/inbox";
 import { recordRoutes } from "./home/routes";
@@ -176,10 +177,16 @@ function contactDestinations(network: unknown): RecordDestination[] {
   return results;
 }
 
-function admittedSection(parse: () => RecordDestination[]): RecordDestination[] | null {
+function admittedSection(
+  source: unknown,
+  parse: (source: unknown) => RecordDestination[],
+  operation: string,
+): RecordDestination[] | null {
+  if (source === undefined) return null;
   try {
-    return parse();
-  } catch {
+    return parse(source);
+  } catch (error) {
+    reportAppFailure(operation, error);
     return null;
   }
 }
@@ -193,25 +200,29 @@ export function destinations({
   network: unknown;
   inbox: unknown;
 }): Extract<ReadState, { kind: "ready" }> {
-  const deals = admittedSection(() => boardDestinations(board));
-  const contacts = admittedSection(() => contactDestinations(network));
+  const deals = admittedSection(board, boardDestinations, "Could not read Quick Switcher deals.");
+  const contacts = admittedSection(network, contactDestinations, "Could not read Quick Switcher contacts.");
   let inboxNotice = "";
-  const tasks = admittedSection(() => {
-    const snapshot = parseSnapshot(inbox);
-    if (snapshot.truncated) inboxNotice = "Some Home tasks are not shown.";
-    return snapshot.items
-      .filter(
-        (item) =>
-          (item.source_type === "next_action" || item.source_type === "capture_post_call_action") &&
-          !internalTask(item.title),
-      )
-      .map((item) => ({
-        id: `task:${item.item_id}`,
-        label: taskLabel(item.title, item.context_label),
-        kind: "Task" as const,
-        href: recordRoutes.card(item.item_id),
-      }));
-  });
+  const tasks = admittedSection(
+    inbox,
+    (value) => {
+      const snapshot = parseSnapshot(value);
+      if (snapshot.truncated) inboxNotice = "Some Home tasks are not shown.";
+      return snapshot.items
+        .filter(
+          (item) =>
+            (item.source_type === "next_action" || item.source_type === "capture_post_call_action") &&
+            !internalTask(item.title),
+        )
+        .map((item) => ({
+          id: `task:${item.item_id}`,
+          label: taskLabel(item.title, item.context_label),
+          kind: "Task" as const,
+          href: recordRoutes.card(item.item_id),
+        }));
+    },
+    "Could not read Quick Switcher Home tasks.",
+  );
   if (inbox !== undefined && tasks === null)
     inboxNotice = "Home tasks unavailable. Deals, contacts and pages are still available.";
   const items = new Map([...(deals ?? []), ...(contacts ?? []), ...(tasks ?? [])].map((item) => [item.id, item]));

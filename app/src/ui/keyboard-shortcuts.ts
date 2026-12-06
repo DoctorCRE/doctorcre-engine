@@ -1,4 +1,5 @@
 import { navigationItems } from "../../js/routes.js";
+import { reportAppFailure } from "./failure-report.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
 
 // One owner for the app shell's single-key shortcuts: 'g' sequences, '/',
@@ -239,8 +240,11 @@ const isMac = (win: Window) => /Mac|iPhone|iPad/.test(win.navigator.platform);
 export function hasOpenModal(doc: Document): boolean {
   try {
     if (doc.querySelector("dialog:modal")) return true;
-  } catch {
-    // Synthetic DOM test engines such as jsdom do not implement :modal.
+  } catch (error) {
+    // Some DOM engines do not implement :modal.
+    if (!(doc.defaultView && error instanceof doc.defaultView.DOMException && error.name === "SyntaxError")) {
+      reportAppFailure("Could not check for an open modal.", error);
+    }
   }
   return Boolean(doc.querySelector(ARIA_MODAL_SELECTOR));
 }

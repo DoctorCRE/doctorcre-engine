@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal, flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import {
   arrowPath,
   DAY_WIDTH,
@@ -176,8 +177,8 @@ export function useTimelineFolds(key: string) {
 function writeFolds(key: string, folds: Folds) {
   try {
     localStorage.setItem(foldStorage(key), JSON.stringify(folds));
-  } catch {
-    // A private window keeps the fold for this visit only.
+  } catch (error) {
+    if (!isStorageUnavailable(error)) reportAppFailure("Could not save timeline folds.", error);
   }
 }
 

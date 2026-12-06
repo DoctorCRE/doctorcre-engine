@@ -37,3 +37,33 @@ test("a rejected write keeps the old text unless the draft asks to evict it", ()
   draft.write("new", { evictOnFailure: true });
   assert.equal(draft.read(), "");
 });
+
+test("draft storage failures preserve the editor and report only unexpected failures", (t) => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, "localStorage", previous);
+    else Reflect.deleteProperty(globalThis, "localStorage");
+  });
+  const warn = t.mock.method(console, "warn", () => {});
+  const storage = fakeLocalStorage();
+  const draft = deviceTextDraft("fixture-actor", "reply-edit", "fixture-draft");
+  draft.write("previous fixture");
+  storage.rejectWrites = true;
+  assert.equal(draft.read(), "previous fixture");
+  storage.removeItem = () => {
+    throw new TypeError("fixture draft text");
+  };
+  draft.write("replacement fixture", { evictOnFailure: true });
+  assert.equal(draft.read(), "previous fixture");
+  Object.defineProperty(globalThis, "localStorage", {
+    configurable: true,
+    get() {
+      throw new DOMException("fixture storage setting", "SecurityError");
+    },
+  });
+  assert.equal(deviceTextDraft("fixture-actor", "reply-edit", "fixture-draft").read(), "");
+  assert.deepEqual(
+    warn.mock.calls.map(({ arguments: args }) => args),
+    [["Could not remove a device draft after a failed write.", { name: "TypeError" }]],
+  );
+});

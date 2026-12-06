@@ -1,3 +1,4 @@
+import { reportAppFailure } from "../failure-report.ts";
 import { object } from "./inbox";
 
 export type DraftEdit = { subject: string; body: string; baseVersion: string };
@@ -25,8 +26,8 @@ function draftEdits(privateDraft?: (id: string) => TextDraft) {
         const { subject, body, baseVersion } = value;
         if (typeof subject === "string" && typeof body === "string" && typeof baseVersion === "string")
           return { subject, body, baseVersion };
-      } catch {
-        // An unreadable local draft cannot be restored.
+      } catch (error) {
+        if (!(error instanceof SyntaxError)) reportAppFailure("Could not read a Home draft edit.", error);
       }
     },
     write(id: string, edit: DraftEdit | null) {

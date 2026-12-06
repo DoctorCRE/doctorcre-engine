@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
 import type { DealBoard } from "../../../../shared/deals.ts";
+import { reportAppFailure } from "../failure-report.ts";
 import { object } from "./inbox";
 import { onDay } from "./today-lines.ts";
 
@@ -66,7 +67,10 @@ export async function readMeetings(signal: AbortSignal) {
             ({ id, name, owner }: PickerDeal) => ({ id, name, owner }),
           ) ?? null,
       )
-      .catch(() => null);
+      .catch((error: unknown) => {
+        if (!signal.aborted) reportAppFailure("Could not read deals for Home meeting review.", error);
+        return null;
+      });
   }
   return { actor, items, reviews, deals };
 }

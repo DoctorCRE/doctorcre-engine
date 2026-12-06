@@ -1,5 +1,6 @@
 import type { HomeCardGroup, HomeDashboardCard } from "../../../../shared/home.ts";
 import { proposalReviewHref } from "../../../js/routes.js";
+import { reportAppFailure } from "../failure-report.ts";
 import { saveStepItemProgress } from "../step-item-progress.ts";
 import {
   type AutomaticResolution,
@@ -61,8 +62,8 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
   const path = "/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6";
   const response = await request(cover ? `${path}&cover=other` : path, { signal });
   const answer: unknown = await response.json().catch(() => null);
-  if (!response.ok || !object(answer) || answer.ok !== true || answer.schema_version !== "home-inbox.v6")
-    throw Error(unavailable);
+  if (!response.ok) throw Object.assign(Error(unavailable), { status: response.status });
+  if (!object(answer) || answer.ok !== true || answer.schema_version !== "home-inbox.v6") throw Error(unavailable);
   const reminders = cards(answer.reminders);
   const inbox = cards(answer.inbox);
   const waiting = cards(answer.waiting);
@@ -85,7 +86,10 @@ export async function readDashboardGroups(signal: AbortSignal, cover?: "other") 
 export async function readDashboard(signal: AbortSignal): Promise<DashboardSnapshot> {
   const [groups, automatic] = await Promise.all([
     readDashboardGroups(signal),
-    readAutomaticCompletions(signal).catch(() => []),
+    readAutomaticCompletions(signal).catch((error: unknown) => {
+      if (!signal.aborted) reportAppFailure("Could not read Home automatic completions.", error);
+      return [];
+    }),
   ]);
   const items = dashboardTiles.flatMap((tile) =>
     groups[tile].map((item): InboxItem => {
@@ -140,7 +144,7 @@ function readAttentionSweep(value: unknown, items: InboxItem[]): DashboardSnapsh
 
 async function readAutomaticCompletions(signal: AbortSignal) {
   const response = await request("/api/engine/home/held-steps", { signal });
-  if (!response.ok) return [];
+  if (!response.ok) throw Object.assign(Error("Home automatic completions unavailable."), { status: response.status });
   const answer: unknown = await response.json();
   if (!object(answer) || !Array.isArray(answer.automatic_resolutions)) return [];
   const items = new Map<string, InboxItem>();

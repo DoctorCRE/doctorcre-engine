@@ -1,4 +1,5 @@
 import type { HomeTodayMeetings } from "../../../../shared/calendar.ts";
+import { reportAppFailure } from "../failure-report.ts";
 import { readDashboardGroups } from "./dashboard-read";
 
 const text = (value: unknown): value is string => typeof value === "string" && value.trim().length > 0;
@@ -292,8 +293,8 @@ export async function mountHomeTodayPanel(
           },
           { signal },
         );
-      } catch {
-        /* Both sections show the read failure below. */
+      } catch (error) {
+        if (!signal.aborted && current === revision) reportAppFailure("Could not read Home Today.", error);
       }
       if (signal.aborted || current !== revision) return false;
       if (
@@ -314,7 +315,12 @@ export async function mountHomeTodayPanel(
       const dated = reminders({ ...answer, today: answer.today });
       const groups =
         dated && [...dated.late, ...dated.upcoming].some((item) => text(item.home_item_id))
-          ? await readDashboardGroups(signal).catch(() => null)
+          ? await readDashboardGroups(signal).catch((error: unknown) => {
+              if (!signal.aborted && current === revision) {
+                reportAppFailure("Could not read Home cards for dated reminders.", error);
+              }
+              return null;
+            })
           : null;
       if (signal.aborted || current !== revision) return false;
       homeCards = new Set(
@@ -332,7 +338,12 @@ export async function mountHomeTodayPanel(
       const actor = text(answer.viewer) ? answer.viewer : null;
       let deals: unknown[] | null = [];
       if (actor && Array.isArray(calendar?.follow_up_reviews) && calendar.follow_up_reviews.length) {
-        deals = await transport.readWithDeadline(readDeals, { signal }).catch(() => null);
+        deals = await transport.readWithDeadline(readDeals, { signal }).catch((error: unknown) => {
+          if (!signal.aborted && current === revision) {
+            reportAppFailure("Could not read deals for Today meeting review.", error);
+          }
+          return null;
+        });
         if (signal.aborted || current !== revision) return false;
         if (!deals) retry.hidden = false;
       }

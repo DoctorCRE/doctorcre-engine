@@ -6,6 +6,7 @@ import type {
   MorningSummaryPreferences,
   DateWarningPreferences as WarningPreferences,
 } from "../../../shared/updates.ts";
+import { reportAppFailure } from "./failure-report.ts";
 
 // Settings run on pages whose Content Security Policy blocks eval.
 z.config({ jitless: true });
@@ -725,7 +726,11 @@ function MorningSummarySettings({ request, partnerName }: DateReminderSettingsOp
     async (signal: AbortSignal) => {
       try {
         const response = await request(MORNING_SUMMARY_PREFERENCES_PATH, { method: "GET", signal });
-        if (!response.ok) return;
+        if (signal.aborted) return;
+        if (!response.ok) {
+          reportAppFailure("Could not refresh morning summary device status.", response);
+          return;
+        }
         const fresh = parseMorningSummaryPreferences(await response.json());
         if (signal.aborted) return;
         setView((current) => {
@@ -742,8 +747,8 @@ function MorningSummarySettings({ request, partnerName }: DateReminderSettingsOp
             draft: current.draft,
           };
         });
-      } catch {
-        // Keep the loaded morning summary visible if a background status refresh fails.
+      } catch (error) {
+        if (!signal.aborted) reportAppFailure("Could not refresh morning summary device status.", error);
       }
     },
     [request],

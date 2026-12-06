@@ -1,4 +1,5 @@
 import * as z from "zod";
+import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { hasOpenModal, isReopenRecordShortcut } from "./keyboard-shortcuts.ts";
 import { mountSinceLastVisit, type SinceLastVisitHandle } from "./since-last-visit.tsx";
 
@@ -166,8 +167,10 @@ function partnerSession(win: Window, partner: string | null) {
       if (saved.success && saved.data.partner === partner) session = saved.data;
       sessionStorage.setItem(sessionKey, JSON.stringify(session));
     }
-  } catch {
-    // History stays usable within this document when session storage is blocked.
+  } catch (error) {
+    if (!isStorageUnavailable(error) && !(error instanceof SyntaxError)) {
+      reportAppFailure("Could not restore record panel history.", error);
+    }
   }
   return session;
 }

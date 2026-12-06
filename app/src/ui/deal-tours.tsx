@@ -1,5 +1,6 @@
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
+import { reportAppFailure } from "./failure-report.ts";
 
 type Tour = { id: string; deal_id: string | null; name: string; status: string };
 type Library = { kind: "loading" } | { kind: "ready"; tours: Tour[] } | { kind: "unavailable" };
@@ -117,7 +118,9 @@ export function mountDealTours(
     if (!departure && check.readback) {
       waitingForReadback = true;
       render();
-      await check.readback.catch(() => {});
+      await check.readback.catch((error: unknown) => {
+        if (active()) reportAppFailure("Could not check the tour save before leaving.", error);
+      });
       waitingForReadback = false;
       if (!active()) return false;
       render();

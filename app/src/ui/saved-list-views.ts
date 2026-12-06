@@ -1,3 +1,5 @@
+import { reportAppFailure } from "./failure-report.ts";
+
 type ListName = "deals-list" | "leads" | "clients" | "vendors";
 type SavedView = { name: string; filters: string };
 type ViewOptions = {
@@ -28,7 +30,8 @@ function readViews(storage: Storage, key: string): SavedView[] {
   let stored: unknown;
   try {
     stored = JSON.parse(raw);
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) reportAppFailure("Could not parse saved list views.", error);
     return [];
   }
   return Array.isArray(stored) ? stored.filter(isView).slice(0, MAX_VIEWS) : [];
@@ -68,9 +71,14 @@ export function mountSavedListViews(host: HTMLElement, options: ViewOptions) {
   let generation = 0;
 
   async function storageKey() {
-    const list = options.list();
-    const actor = await options.actor();
-    return actor && list === options.list() ? `doctorcre.list-views.v1:${list}:${encodeURIComponent(actor)}` : null;
+    try {
+      const list = options.list();
+      const actor = await options.actor();
+      return actor && list === options.list() ? `doctorcre.list-views.v1:${list}:${encodeURIComponent(actor)}` : null;
+    } catch (error) {
+      reportAppFailure("Could not verify sign-in for saved list views.", error);
+      return null;
+    }
   }
 
   const render = (views: SavedView[]) => {
@@ -88,7 +96,7 @@ export function mountSavedListViews(host: HTMLElement, options: ViewOptions) {
         const attempt = ++generation;
         const scopedKey = key;
         const list = options.list();
-        const verified = await storageKey().catch(() => null);
+        const verified = await storageKey();
         const isCurrent = () => dialog.open && key === scopedKey && generation === attempt && list === options.list();
         if (!scopedKey || scopedKey !== verified || !isCurrent()) return;
         const omitted = await options.apply(view.filters, isCurrent);
@@ -103,7 +111,7 @@ export function mountSavedListViews(host: HTMLElement, options: ViewOptions) {
   trigger.addEventListener("click", async () => {
     feedback.textContent = "";
     const attempt = ++generation;
-    const scopedKey = await storageKey().catch(() => null);
+    const scopedKey = await storageKey();
     if (generation !== attempt) return;
     if (!scopedKey) {
       feedback.textContent = "Views are unavailable until sign-in is verified.";
@@ -146,7 +154,7 @@ export function mountSavedListViews(host: HTMLElement, options: ViewOptions) {
     const openGeneration = generation;
     const scopedKey = key;
     const list = options.list();
-    const verified = await storageKey().catch(() => null);
+    const verified = await storageKey();
     if (!name || !scopedKey || scopedKey !== verified) return;
     const save = () => {
       if (!dialog.open || key !== scopedKey || generation !== openGeneration || options.list() !== list) return;

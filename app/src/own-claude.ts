@@ -1,3 +1,5 @@
+import { reportAppFailure } from "./ui/failure-report.ts";
+
 // Claude connects through the app origin; the engine makes every OAuth and consent decision.
 // Each route forwards only the proofs its engine endpoint reads.
 const SESSION_COOKIE = "__Host-doctorcre_session";
@@ -88,12 +90,11 @@ export async function hasRequestBody(request: Request): Promise<boolean> {
     for (let reads = 0; reads < 8; reads += 1) {
       const { done, value } = await reader.read();
       if (done) return false;
-      if (value.byteLength > 0) {
-        await reader.cancel().catch(() => {});
-        return true;
-      }
+      if (value.byteLength > 0) break;
     }
-    await reader.cancel().catch(() => {});
+    await reader
+      .cancel()
+      .catch((error: unknown) => reportAppFailure("Could not cancel the Claude request body.", error));
     return true;
   } finally {
     reader.releaseLock();

@@ -1,3 +1,4 @@
+import { isStorageUnavailable, reportAppFailure } from "./failure-report.ts";
 import { blocksShortcut } from "./keyboard-input.ts";
 
 type CreateKind = "prospect" | "deal";
@@ -48,7 +49,8 @@ function routeQuickAdd(action: DealAction) {
   if ("deal" in action) url.searchParams.set("deal", action.deal);
   try {
     sessionStorage.setItem(pendingKey, action.kind === "deal" ? "1" : JSON.stringify(action));
-  } catch {
+  } catch (error) {
+    if (!isStorageUnavailable(error)) reportAppFailure("Could not hand off a Quick Add action.", error);
     return false;
   }
   location.assign(url);
@@ -78,8 +80,10 @@ export function takeQuickAdd(deal: string | null): DealAction | null {
       (kind === "step" || kind === "note" || kind === "critical-date")
     )
       return { kind, deal };
-  } catch {
-    return null;
+  } catch (error) {
+    if (!isStorageUnavailable(error) && !(error instanceof SyntaxError)) {
+      reportAppFailure("Could not restore a Quick Add action.", error);
+    }
   }
   return null;
 }

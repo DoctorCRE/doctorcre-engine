@@ -5,6 +5,7 @@ import type {
   ReplyDraftReceipt,
 } from "../../../../shared/home.ts";
 import { proposalReviewHref } from "../../../js/routes.js";
+import { reportAppFailure } from "../failure-report.ts";
 import { repeatMark } from "../repeat-cadence.ts";
 import type { SendOutcome } from "../send-outcome.ts";
 import { stepChecklist } from "../step-checklist.ts";
@@ -865,8 +866,8 @@ export function parseResults(
       try {
         const item = parseBaseItem(row.item);
         if (item.item_id === item_id) return { item_id, ok: true, item };
-      } catch {
-        /* Preserve an unconfirmed item. */
+      } catch (error) {
+        reportAppFailure("Could not read a Home command receipt.", error);
       }
     }
     return {
@@ -1073,7 +1074,10 @@ export function createInboxClient(
           : endStep(entry, "cancelled", { idempotency_key, reason: request.reason });
       }),
     );
-    const snapshot = await read().catch(() => undefined);
+    const snapshot = await read().catch((error: unknown) => {
+      reportAppFailure("Could not refresh Home after saving steps.", error);
+      return undefined;
+    });
     return saves.map((save, index): ItemResult => {
       const item_id = request.covers[index]?.item_id ?? "";
       const code = save.status === "rejected" && object(save.reason) ? refusalCode(save.reason) : null;

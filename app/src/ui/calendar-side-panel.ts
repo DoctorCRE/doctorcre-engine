@@ -8,6 +8,7 @@ import type {
 } from "../../../shared/calendar.ts";
 import { createPageBudget } from "../../js/read-budget.mjs";
 import { pageScroller, TOUCH_LAYOUT } from "../../js/touch-layout.js";
+import { reportAppFailure } from "./failure-report.ts";
 import { mountRecordPanel, type PanelRead, type PanelSelection } from "./record-panel.ts";
 
 type CalendarListRow = CalendarList["items"][number];
@@ -278,8 +279,14 @@ export function mountCalendarList({ partner, request, updated, formatDay, onHist
             takePage();
             if (!(await fetchPage(false))) break;
           }
-        } catch {
-          /* The loaded rows remain available when the old extent cannot be restored. */
+        } catch (error) {
+          if (
+            scope === current &&
+            !lifetime.signal.aborted &&
+            !(error instanceof Error && error.message === "read_paused")
+          ) {
+            reportAppFailure("Could not restore the Calendar List position.", error);
+          }
         }
         restore();
       })();

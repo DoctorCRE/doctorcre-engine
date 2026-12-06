@@ -14,6 +14,7 @@ import { createRoot } from "react-dom/client";
 import { BrowserRouter, Link, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { showToast } from "../../../js/toast.js";
 import type { DocLinkRequest } from "../doc-link";
+import { reportAppFailure } from "../failure-report.ts";
 import { mountLiveRefresh } from "../live-channel";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
@@ -846,8 +847,9 @@ function Inbox({
             null,
         });
       })
-      // Without the menu every card still has its own buttons.
-      .catch(() => {});
+      .catch((error: unknown) => {
+        if (!gone) reportAppFailure("Could not mount the Home quick menu.", error);
+      });
     return () => {
       gone = true;
       unbind?.();

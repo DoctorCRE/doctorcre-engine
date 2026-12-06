@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { dealCutover } from "./deal-cutover.ts";
+import { reportAppFailure } from "./failure-report.ts";
 
 type Row = {
   client_id: string;
@@ -138,13 +139,22 @@ async function readEngineAnniversaries(signal: AbortSignal): Promise<EngineRead>
   const payload: unknown = await response.json();
   if (!Array.isArray(payload) || !payload.every(isAnniversaryRow)) throw Error("Anniversary response unavailable");
   // An empty window names the next date after it; a failed read leaves the plain empty line.
-  const nextOn = payload.length ? null : await readNextAnniversary(signal).catch(() => null);
+  const nextOn = payload.length
+    ? null
+    : await readNextAnniversary(signal).catch((error: unknown) => {
+        if (!signal.aborted) reportAppFailure("Could not read the next closing anniversary.", error);
+        return null;
+      });
   return { rows: payload, nextOn };
 }
 
 async function readNextAnniversary(signal: AbortSignal) {
   const response = await fetchAnniversaries("/api/engine/closing-anniversaries/next", signal);
-  const payload: unknown = response.ok ? await response.json() : null;
+  if (!response.ok) {
+    if (!signal.aborted) reportAppFailure("Could not read the next closing anniversary.", response);
+    return null;
+  }
+  const payload: unknown = await response.json();
   return object(payload) && date(payload.next_anniversary_on) ? payload.next_anniversary_on : null;
 }
 
