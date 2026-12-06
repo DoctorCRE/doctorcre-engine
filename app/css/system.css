@@ -20,6 +20,7 @@ body {
 }
 a { color: inherit; }
 button, input, select, textarea { font: inherit; color: inherit; }
+:is(input, textarea)::placeholder { color: var(--placeholder); opacity: 1; }
 button { cursor: pointer; }
 button:disabled { cursor: not-allowed; opacity: 0.55; }
 :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
@@ -117,7 +118,7 @@ small, .small { font-size: var(--font-size-1); color: var(--fg-muted); }
 /* ------------------------------------------------------------- fields */
 .field { display: grid; gap: var(--space-1); min-width: 0; }
 .field label { color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
-.field input:not([type="radio"], [type="checkbox"]), .field select, .field textarea { min-height: var(--touch); width: 100%; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-size: var(--font-size-2); transition: border-color var(--duration-hover) var(--ease-out); }
+.field input:not([type="radio"], [type="checkbox"]), .field select, .field textarea { min-height: var(--touch); width: 100%; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--field-border); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-size: var(--font-size-2); transition: border-color var(--duration-hover) var(--ease-out); }
 .field textarea { min-height: 90px; padding-block: var(--space-2); resize: vertical; }
 @media (hover: hover) { .field input:not([type="radio"], [type="checkbox"]):hover, .field select:hover, .field textarea:hover { border-color: var(--fg-quiet); } }
 .field-hint { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.4; }

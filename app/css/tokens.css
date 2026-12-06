@@ -23,6 +23,8 @@
   --fg: #e3e7ed;
   --fg-muted: #b9c1cc;
   --fg-quiet: #a3acb8;
+  --placeholder: var(--fg-quiet);
+  --field-border: #76808f;
   --scrim: rgba(6, 9, 14, 0.72);
 
   --accent: #f57f29;
@@ -92,6 +94,7 @@
   --fg: #1e2126;
   --fg-muted: #474c54;
   --fg-quiet: #585d65;
+  --field-border: #7d776d;
   --scrim: rgba(30, 33, 38, 0.42);
 
   --accent: #f57f29;
