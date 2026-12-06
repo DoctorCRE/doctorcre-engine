@@ -1,21 +1,22 @@
+import { dom, sameChildren } from "./ui-dom.generated.js";
 import { saveStepItemProgress, stepChecklist } from './ui-step-item-progress.generated.js';
-import { repeatDateMessage, repeatMark, repeatOptions, writeStep } from "./ui-step-repeat.generated.js";
+import { repeatDateMessage, repeatMark, repeatOptionNodes, writeStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNotesOn } from './leads-workspace-app.js';
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
-import { boardPlaceholderHtml, dealPlaceholderHtml, dealTabsHtml, requestedDealTab, workspaceTabs } from './ui-page-placeholders.generated.js';
+import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from './ui-page-placeholders.generated.js';
 import { mountDealPlan, signingCaption } from './ui-deal-plan.generated.js';
 import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from './offline-tour-session.js';
 import { createDayStore } from '../tours/day-store.js';
 import { emailConversation, redactEmailAddresses, suggestionEmail } from './ui-deal-suggestion-email.generated.js';
 import { createMcpRequests } from './mcp-requests.mjs';
-import { dealPathHtml, pathQuestionHtml } from './ui-deal-path.generated.js';
-import { clientPortalHtml, copyClientLink, mountClientCopy } from './ui-deal-client-portal.generated.js';
-import { workCard } from './work-card.js';
+import { dealPath, pathQuestion } from './ui-deal-path.generated.js';
+import { clientPortalNodes, copyClientLink, mountClientCopy } from './ui-deal-client-portal.generated.js';
+import { workCardNode } from './work-card.js';
 import { bindCardQuickMenu } from './ui-card-menu.generated.js';
 import { cardDueLabel } from './ui-card-due.generated.js';
 import {
-  attentionLineHtml, autoHtml, automaticPhaseReceipt, dealDueDate, dealNextStep, dealTypeFacts, lossReasonLabel, renderDealFacts, renderDealItemButton,
-  missingNextStep, renderDealItems, renderEndedDealList, renderInvoiceClose, renderOverdueFlag, renderPhaseReceipt, stepText,
+  attentionLine, automaticMoveNode, automaticPhaseReceipt, dealDueDate, dealNextStep, dealTypeFacts, lossReasonLabel, dealFactNodes, dealItemButton,
+  missingNextStep, dealItemNodes, renderEndedDealList, invoiceCloseNodes, overdueFlagNode, phaseReceiptNodes, stepText,
 } from './deal-items.js';
 import { mountDealItemSheet } from './deal-item-sheet.js';
 import { OWNER_FILTERS } from './owner-filters.js';
@@ -24,10 +25,10 @@ import { showToast } from './toast.js';
 import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { foldEmailBody } from './ui-email-fold.generated.js';
 import { mountActivityEmailQuote, openActivityFind, renderDealActivity, renderLatestActivity, renderOverviewNoteForm, showActivityFilter } from './ui-deal-activity.generated.js';
-import { filedSendOutcomeHtml } from './ui-send-outcome.generated.js';
-import { dealInvoiceHtml, dealOverviewCatchUpSlotHtml, dealPeopleHtml, dealProposalHolders, hasPendingProposalAsk, mountDealCatchUp, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
-import { renderDealVendors } from './deal-vendors.js';
-import { openEngineClientWebsite, renderClientPortalLink } from './client-portal-link.js';
+import { filedSendOutcome } from './ui-send-outcome.generated.js';
+import { dealInvoiceSection, dealOverviewCatchUpSlot, dealPeopleSection, dealProposalHolders, hasPendingProposalAsk, mountDealCatchUp, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
+import { dealVendorNodes } from './deal-vendors.js';
+import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
 import { pageDocContext, selectDocRecord, setDocFilters, publishDocRead } from './doc-context.js';
 import { createCommandDock } from './command-dock.js';
@@ -38,7 +39,7 @@ import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
 import { performCommand, pendingCommand } from './command-feedback.mjs';
 import { createLiveClient, dealTypeLabel, prospectClient, readCurrentStepDeal, readDealDetail } from './live-client.js';
-import { emailSubject, emailPlaceholderText, loadEvidence, renderEvidence } from './correspondence.js';
+import { emailSubject, emailPlaceholderText, loadEvidence, evidenceNodes } from './correspondence.js';
 import { dealToursFromEngine, dealsSaveToEngine, deploymentIdentity, markPageEntryLoaded, resolveDealroomBoot } from './boot-mode.js';
 import { dealsPageOrigin, returnToDealsPage } from './routes.js';
 import { ACTOR_LABEL, authorLabel } from './client.js';
@@ -52,7 +53,7 @@ import {
   cellKey, createPhaseObserver, performFieldWrite, unresolvedFieldWrites, fieldWriteMessage, nextCellBase, prepareAutomaticPhaseUndo,
 } from './field-write-reconciliation.mjs';
 import {
-  compareInstants, escapeText, fieldLabel, readableValue, ingestChangeEvents, receiptViews, receiptListHtml,
+  compareInstants, escapeText, fieldLabel, readableValue, ingestChangeEvents, receiptViews, receiptListNodes,
   receiptsSignature, createFeedProgress, observeChangeBatch, performUndo,
 } from './change-receipts.mjs';
 import {
@@ -68,11 +69,11 @@ import {
 } from './local-deals-model.js';
 import { sourceTime, stepOriginLabel } from './email-source-line.js';
 import {
-  mountActivityAttribution, renderDealTimeline, renderDealUpdates, renderCriticalDates, askDateReason,
+  mountActivityAttribution, dealTimelineNodes, dealUpdateNodes, criticalDateNodes, askDateReason,
   dealTimeline, dateCaption, calendarDay, changeText, importedHistoryEntries, timelineActor, CRITICAL_DATE_OPTIONS,
 } from './deal-timeline.js';
 import { uuidv4 } from './uuid.js';
-import { linkRecordNames } from './ui-record-links.generated.js';
+import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { mountVisibilityPoll } from './visibility-poll.mjs';
 import { mountSavedListViews } from './ui-saved-list-views.generated.js';
 import { mountDealsBoardControls } from './ui-deals-board-controls.generated.js';
@@ -81,7 +82,7 @@ import { pageScroller } from './touch-layout.js';
 
 
 const $ = (id) => document.getElementById(id);
-const esc = escapeText;
+const { el, fragment, template: templateNode } = dom(document);
 const actorName = (slug) => ACTOR_LABEL[slug] || slug || 'Unassigned';
 const incomingScope = new URLSearchParams(globalThis.location?.search);
 const scopeFilters = new Set(['all', 'flagged', 'no-next-step']);
@@ -161,21 +162,23 @@ const automaticPhase = prepareAutomaticPhaseUndo({
   refreshedMessage: 'The deal page was refreshed.',
 });
 
+const phaseReceiptSnapshot = new WeakMap();
+
 function renderPhaseUndo(detail = state.panelDetail) {
   const host = $('workspacePhaseMove');
   if (!host || !detail) return;
   const deal = detail.deal;
-  const html = isEngineDealDetail(detail)
-    ? renderPhaseReceipt(deal, automaticPhaseReceipt(deal, automaticPhase.detailFeedback(deal.id), {
+  const content = fragment(isEngineDealDetail(detail)
+    ? phaseReceiptNodes(el, deal, automaticPhaseReceipt(deal, automaticPhase.detailFeedback(deal.id), {
         showEngineMoves: isPhaseMoveReceipt(deal.phase_change), canUndo: detail.next_deal_saves === true,
-      }), '', true)
-    : '';
-  if (host.dataset.receipt === html) return;
+      }), null, true)
+    : null);
+  if (phaseReceiptSnapshot.get(host)?.isEqualNode(content)) return;
   const previous = host.querySelector('details');
   const focused = host.contains(document.activeElement);
   const toggle = focused && document.activeElement.matches('summary');
-  host.dataset.receipt = html;
-  host.innerHTML = html;
+  phaseReceiptSnapshot.set(host, content.cloneNode(true));
+  host.replaceChildren(content);
   const next = host.querySelector('details');
   if (next && previous?.open) next.open = true;
   if (focused) {
@@ -186,9 +189,9 @@ function renderPhaseUndo(detail = state.panelDetail) {
 
 const dealTitle = (deal) => dealName(deal.name);
 function parkingAttributionHtml(deal) {
-  if (deal.parked_automatically === true) return '<p>Parked automatically</p>';
+  if (deal.parked_automatically === true) return el("p", null, "Parked automatically");
   const parker = Object.hasOwn(ACTOR_LABEL, deal.parked_by) ? actorName(deal.parked_by) : '';
-  return parker ? `<p>Parked by ${esc(parker)}</p>` : '';
+  return parker ? el("p", null, "Parked by ", parker) : '';
 }
 function parkingNoteText(deal) {
   return deal.parking_note === 'unverified import — 2026-10-01 records audit; revive if active' ? 'Imported Oct 1, not yet confirmed. Revive if still active.' : deal.parking_note;
@@ -198,16 +201,22 @@ function parkingDetailsHtml(deal) {
   const reason = PARKING_REASONS.get(deal.parking_reason);
   const timestamp = deal.parked_at ? new Date(deal.parked_at) : null;
   const day = Number.isFinite(timestamp?.getTime()) ? businessDay(timestamp) : null;
-  return (reason ? `<p>${reason}</p>` : '<p>Parked</p>')
-    + (note ? `<p class="note-original">${esc(note)}</p>` : '')
-    + (day ? `<p>Parked on <time datetime="${day}">${esc(dateWords(day))}</time></p>` : '')
-    + parkingAttributionHtml(deal);
+  return [reason ? el("p", null, reason) : el("p", null, "Parked"), note ? el("p", { "class": "note-original" }, note) : '', day ? el("p", null, "Parked on ", el("time", { "datetime": day }, dateWords(day))) : '', parkingAttributionHtml(deal)];
 }
 function parkFormHtml(nextDealSaves) {
   const fields = nextDealSaves
-    ? `<label>Park reason<select name="reason" required><option value="">Choose a reason</option>${Array.from(PARKING_REASONS, ([value, label]) => `<option value="${value}">${label}</option>`).join('')}</select></label><label>Parking note (optional)<textarea name="note" maxlength="500"></textarea></label>`
-    : '<label>Park reason<input name="reason" maxlength="500" required></label>';
-  return `<details class="park-options"><summary class="park-control">Park deal</summary><form id="detailParkForm">${fields}<button class="btn park-control" type="submit">Park</button></form></details>`;
+    ? [el("label", null,
+      "Park reason",
+      el("select", { "name": "reason", "required": "" },
+        el("option", { "value": "" }, "Choose a reason"),
+        Array.from(PARKING_REASONS, ([value, label]) => el("option", { "value": value }, label)),
+      ),
+    ), el("label", null, "Parking note (optional)", el("textarea", { "name": "note", "maxlength": "500" }))]
+    : el("label", null, "Park reason", el("input", { "name": "reason", "maxlength": "500", "required": "" }));
+  return el("details", { "class": "park-options" },
+    el("summary", { "class": "park-control" }, "Park deal"),
+    el("form", { "id": "detailParkForm" }, fields, el("button", { "class": "btn park-control", "type": "submit" }, "Park")),
+  );
 }
 function dealOwnerFirstSteps(deal, actions) {
   const steps = ordinaryOpenSteps(actions);
@@ -225,40 +234,50 @@ function listNextStep(deal) {
 function listNextStepHtml(deal, { text, day }) {
   const today = businessDay();
   const due = day && cardDueLabel(day, today);
-  const label = due ? `<time datetime="${day}" data-tone="${due.tone}">${esc(due.text)}</time>`
-    : text ? '<span>No due date</span>' : '';
+  const label = due ? el("time", { "datetime": day, "data-tone": due.tone }, due.text)
+    : text ? el("span", null, "No due date") : '';
   const legacyToday = state.boardFromEngine ? null : todayIso();
   const overdue = legacyToday && overdueLabel(overdueSince(deal, legacyToday), legacyToday);
   const late = state.boardFromEngine && due?.tone === 'late' && dealDueDate(day, today)?.late;
-  const age = overdue ? renderOverdueFlag(deal.id, dealTitle(deal), overdue)
-    : late ? `<span> · </span><span>${esc(late)}</span>` : '';
-  const caption = label ? `<span class="deal-row-due" data-tone="${due?.tone || ''}">${label}${age}</span>` : age;
+  const age = overdue ? overdueFlagNode(el, deal.id, dealTitle(deal), overdue)
+    : late ? [el("span", null, " · "), el("span", null, late)] : '';
+  const caption = label ? el("span", { "class": "deal-row-due", "data-tone": due?.tone || '' }, label, age) : age;
   const missing = state.boardFromEngine ? 'No next step set' : 'Next step missing';
-  return `<div class="deal-row-next"><p class="next-line deal-list-next-step"${text ? ` title="${esc(text)}"` : ''}>${esc(text || missing)}</p>${state.list.columns.has('step-date') ? '' : caption}</div>`;
+  return el("div", { "class": "deal-row-next" },
+    el("p", { "class": "next-line deal-list-next-step", ...(text ? { "title": text } : null) }, text || missing),
+    state.list.columns.has('step-date') ? '' : caption,
+  );
 }
 function dealAttentionHtml(deal) {
-  return attentionReason(deal) ? '<span class="deal-attention-label">Needs attention</span>' : '';
+  return attentionReason(deal) ? el("span", { "class": "deal-attention-label" }, "Needs attention") : '';
 }
 function ownerMarkHtml(name) {
-  return `<span class="owner" title="Owner: ${esc(name)}"><span aria-hidden="true">${esc(name === 'Unassigned' ? '?' : name.slice(0, 1))}</span><span class="sr-only">Owner: ${esc(name)}</span></span>`;
+  return el("span", { "class": "owner", "title": `Owner: ${name}` },
+    el("span", { "aria-hidden": "true" }, name === 'Unassigned' ? '?' : name.slice(0, 1)),
+    el("span", { "class": "sr-only" }, "Owner: ", name),
+  );
 }
 function cardAttentionHtml(deal) {
-  const reason = esc(attentionReason(deal) ?? '');
+  const reason = attentionReason(deal) ?? '';
   if (!reason) return '';
-  const reasonId = `board-attention-${esc(deal.id)}`;
-  return `<button class="deal-board-attention" type="button" aria-label="Needs attention: ${reason}" aria-expanded="false" aria-controls="${reasonId}"><span class="deal-board-badge">Needs attention</span></button>
-    <span class="deal-board-reason" id="${reasonId}" hidden>${reason}</span>`;
+  const reasonId = `board-attention-${deal.id}`;
+  return [el("button", { "class": "deal-board-attention", "type": "button", "aria-label": `Needs attention: ${reason}`, "aria-expanded": "false", "aria-controls": reasonId },
+    el("span", { "class": "deal-board-badge" }, "Needs attention"),
+  ), el("span", { "class": "deal-board-reason", "id": reasonId, "hidden": "" }, reason)];
 }
 function cardHtml(deal) {
   const parked = deal.operating_state === 'parked';
   const pending = pendingCommand(state.fieldWrites, cellKey(deal.id, 'phase'));
-  const moveAttrs = parked ? 'tabindex="-1"' : `draggable="true" tabindex="0" data-phase="${esc(deal.phase)}"${pending ? ' data-pending="true"' : ''}${state.lifted === deal.id ? ' data-lifted="true"' : ''}`;
+  const moveAttrs = parked ? { tabindex: -1 } : {
+    draggable: "true", tabindex: 0, "data-phase": deal.phase,
+    "data-pending": pending ? "true" : null, "data-lifted": state.lifted === deal.id ? "true" : null,
+  };
   const parkingLabel = deal.parking_reason === 'other' ? 'Parked' : PARKING_REASONS.get(deal.parking_reason) || 'Parked';
-  const badge = parked ? `<span class="deal-board-badge">${parkingLabel}</span>` : cardAttentionHtml(deal);
-  return workCard({ variant: 'tile', className: `kanban-card deal-card${parked ? ' parked-card' : ''}`, heading: 'h4',
-    attributes: `data-id="${esc(deal.id)}" data-shortcut-card ${moveAttrs} aria-label="${esc(dealTitle(deal))}, ${esc(parked ? 'Parked' : columnLabel(deal.phase))}"`,
-    title: `<button class="card-open" type="button" data-open="${esc(deal.id)}" data-shortcut-open>${esc(dealTitle(deal))}</button>`,
-    meta: `${badge}${ownerMarkHtml(actorName(deal.owner))}` });
+  const badge = parked ? el("span", { "class": "deal-board-badge" }, parkingLabel) : cardAttentionHtml(deal);
+  return workCardNode(el, { variant: 'tile', className: `kanban-card deal-card${parked ? ' parked-card' : ''}`, heading: 'h4',
+    attributes: { "data-id": deal.id, "data-shortcut-card": "", ...moveAttrs, "aria-label": `${dealTitle(deal)}, ${parked ? "Parked" : columnLabel(deal.phase)}` },
+    title: el("button", { "class": "card-open", "type": "button", "data-open": deal.id, "data-shortcut-open": "" }, dealTitle(deal)),
+    meta: [badge, ownerMarkHtml(actorName(deal.owner))] });
 }
 const closedDate = deal => deal.closed_on || deal.invoiced_on || deal.phase_at || '';
 
@@ -266,36 +285,38 @@ function closedCardHtml(deal, variant) {
   const row = variant === 'row';
   const label = deal.invoiced_on || deal.phase?.toLowerCase() === 'invoiced' ? 'Invoiced' : 'Closed';
   const day = calendarDay(deal.invoiced_on || closedDate(deal));
-  const date = day ? ` · <time datetime="${day}">${dateCaption(day)}</time>` : '';
-  return workCard({ variant, className: `kanban-card closed-card${row ? ' deal-row' : ' deal-card'}`, heading: 'h4',
-    attributes: `data-id="${esc(deal.id)}" ${row ? 'data-shortcut-card tabindex="0"' : 'tabindex="-1"'}`,
-    title: `<button class="card-open" type="button" data-open="${esc(deal.id)}"${row ? ' data-shortcut-open' : ''}>${esc(dealTitle(deal))}</button>`,
-    meta: `<span class="deal-board-badge">${label}${date}</span>${ownerMarkHtml(actorName(deal.owner))}` });
+  const date = day ? [" · ", el("time", { "datetime": day }, dateCaption(day))] : '';
+  return workCardNode(el, { variant, className: `kanban-card closed-card${row ? ' deal-row' : ' deal-card'}`, heading: 'h4',
+    attributes: { "data-id": deal.id, "data-shortcut-card": row ? "" : null, tabindex: row ? 0 : -1 },
+    title: el("button", { "class": "card-open", "type": "button", "data-open": deal.id, ...(row ? { "data-shortcut-open": "" } : null) },
+      dealTitle(deal),
+    ),
+    meta: [el("span", { "class": "deal-board-badge" }, label, date), ownerMarkHtml(actorName(deal.owner))] });
 }
 
 function closedCardsHtml(deals) {
-  return deals.map(deal => closedCardHtml(deal, 'tile')).join('');
+  return deals.map(deal => closedCardHtml(deal, 'tile'));
 }
 
 function rowHtml(deal) {
   const parked = deal.operating_state === 'parked';
   const attention = attentionReason(deal) !== null;
-  const parking = parked ? `<div class="deal-row-parking"><span class="deal-stage">${esc(columnLabel(deal.phase))}</span>${parkingSummaryHtml(deal)}</div>` : '';
-  const website = parked && state.nextDealSaves ? renderClientPortalLink(deal.client_portal_url, deal.id) : '';
-  const revive = parked ? `<button class="btn btn-quiet" type="button" data-revive="${esc(deal.id)}">Revive</button>` : '';
+  const parking = parked ? el("div", { "class": "deal-row-parking" }, el("span", { "class": "deal-stage" }, columnLabel(deal.phase)), parkingSummaryHtml(deal)) : '';
+  const website = parked && state.nextDealSaves ? clientPortalLink(el, deal.client_portal_url, deal.id) : '';
+  const revive = parked ? el("button", { "class": "btn btn-quiet", "type": "button", "data-revive": deal.id }, "Revive") : '';
   const move = automaticPhaseReceipt(deal, null, { showEngineMoves: state.boardFromEngine, canUndo: false });
-  const receipt = renderPhaseReceipt(deal, move, autoHtml(deal));
-  const vendors = renderDealVendors(deal.vendors, { linkRecords: true });
+  const receipt = phaseReceiptNodes(el, deal, move, automaticMoveNode(el, deal));
+  const vendors = dealVendorNodes(el, deal.vendors, { linkRecords: true });
   const nextStep = listNextStep(deal);
-  return workCard({ variant: 'row', className: `kanban-card deal-row${parked && !state.boardFromEngine ? ' parked-card' : ''}`, heading: 'h4', attributes: `data-id="${esc(deal.id)}" data-shortcut-card tabindex="0" data-attention="${attention}"`,
-    title: `<button class="card-open" type="button" data-open="${esc(deal.id)}" data-shortcut-open>${esc(dealTitle(deal))}</button>`,
-    meta: `${ownerMarkHtml(actorName(deal.owner))}${dealAttentionHtml(deal)}`,
-    body: listNextStepHtml(deal, nextStep) + dealListFactsHtml(deal, nextStep.day),
-    actions: `${receipt}${parking}${website}${revive}${vendors}` });
+  return workCardNode(el, { variant: 'row', className: `kanban-card deal-row${parked && !state.boardFromEngine ? ' parked-card' : ''}`, heading: 'h4', attributes: { "data-id": deal.id, "data-shortcut-card": "", tabindex: 0, "data-attention": attention },
+    title: el("button", { "class": "card-open", "type": "button", "data-open": deal.id, "data-shortcut-open": "" }, dealTitle(deal)),
+    meta: [ownerMarkHtml(actorName(deal.owner)), dealAttentionHtml(deal)],
+    body: [listNextStepHtml(deal, nextStep), dealListFactsHtml(deal, nextStep.day)],
+    actions: [receipt, parking, website, revive, vendors] });
 }
 function parkingSummaryHtml(deal) {
   return state.nextDealSaves ? parkingDetailsHtml(deal)
-    : `<p class="next-line">${esc(parkingNoteText(deal) || deal.parking_reason?.replaceAll('_',' ') || 'Parked')}</p>${state.boardFromEngine ? parkingAttributionHtml(deal) : ''}`;
+    : [el("p", { "class": "next-line" }, parkingNoteText(deal) || deal.parking_reason?.replaceAll('_',' ') || 'Parked'), state.boardFromEngine ? parkingAttributionHtml(deal) : ''];
 }
 let dealCreation = null;
 let nextDealCreation = false;
@@ -486,18 +507,23 @@ function visibleClosedDeals() {
 }
 
 function closedColumnHtml(deals) {
-  return `<section class="closed-column" data-column="closed" data-collapsed="${!state.closedOpen}" aria-label="Closed deals">
-    <h3><button type="button" data-collapse-stage="closed" aria-expanded="${state.closedOpen}" aria-controls="closedCards" aria-label="Closed · ${deals.length}">
-      <span>Closed</span><small>${deals.length}</small>
-    </button></h3>
-    <div id="closedCards" class="closed-cards"${state.closedOpen ? '' : ' inert'}>${state.closedOpen ? closedCardsHtml(deals) : ''}</div>
-  </section>`;
+  return el("section", { "class": "closed-column", "data-column": "closed", "data-collapsed": !state.closedOpen, "aria-label": "Closed deals" },
+    el("h3", null,
+      el("button", { "type": "button", "data-collapse-stage": "closed", "aria-expanded": state.closedOpen, "aria-controls": "closedCards", "aria-label": `Closed · ${deals.length}` },
+        el("span", null, "Closed"),
+        el("small", null, deals.length),
+      ),
+    ),
+    el("div", { "id": "closedCards", "class": "closed-cards", ...(state.closedOpen ? null : { "inert": "" }) },
+      state.closedOpen ? closedCardsHtml(deals) : '',
+    ),
+  );
 }
 
 function toggleClosedColumn(button) {
   const column = button.closest('.closed-column');
   const cards = column.querySelector('.closed-cards');
-  if (state.closedOpen && !cards.hasChildNodes()) cards.innerHTML = closedCardsHtml(visibleClosedDeals() ?? []);
+  if (state.closedOpen && !cards.hasChildNodes()) cards.replaceChildren(fragment(closedCardsHtml(visibleClosedDeals() ?? [])));
   cards.inert = !state.closedOpen;
   column.dataset.collapsed = String(!state.closedOpen);
   button.setAttribute('aria-expanded', String(state.closedOpen));
@@ -546,12 +572,17 @@ function dealListFactsHtml(deal, stepDate) {
     market: deal.market,
     activity: formatCalendarDate(deal.last_touch),
   };
-  return `<div class="deal-list-facts">${Object.entries(listColumns)
+  return el("div", { "class": "deal-list-facts" },
+    Object.entries(listColumns)
     .filter(([key]) => state.list.columns.has(key))
     .map(([key, label]) => {
       const value = facts[key] || 'Not recorded';
-      return `<div class="deal-list-fact" title="${esc(value)}"><span class="deal-list-fact-label">${label}: </span><span>${esc(value)}</span></div>`;
-    }).join('')}</div>`;
+      return el("div", { "class": "deal-list-fact", "title": value },
+        el("span", { "class": "deal-list-fact-label" }, label, ": "),
+        el("span", null, value),
+      );
+    }),
+  );
 }
 
 function dealListGroups({ columns, unplaced }) {
@@ -574,14 +605,18 @@ function dealListGroups({ columns, unplaced }) {
 
 function dealListGroupHtml({ slug, label, deals }, expanded, index) {
   const headingId = `deal-list-group-${index}`;
-  const region = slug === 'parked' ? `aria-label="${label} · ${deals.length}"` : `aria-labelledby="${headingId}"`;
+  const region = slug === "parked" ? { "aria-label": `${label} · ${deals.length}` } : { "aria-labelledby": headingId };
   const rows = !expanded ? [] : slug === 'closed'
     ? deals.map(deal => closedCardHtml(deal, 'row'))
     : urgencyOrder(deals).map(rowHtml);
-  return `<section class="deal-list-phase" data-column="${esc(slug)}" ${region}>
-    <h3 id="${headingId}"><button type="button" data-collapse-stage="${esc(slug)}" aria-expanded="${expanded}">${esc(label)} <small>${deals.length}</small></button></h3>
-    ${rows.join('')}
-  </section>`;
+  return el("section", { "class": "deal-list-phase", "data-column": slug, ...region },
+    el("h3", { "id": headingId },
+      el("button", { "type": "button", "data-collapse-stage": slug, "aria-expanded": expanded }, label, " ", el("small", null, deals.length)),
+    ),
+    "\n    ",
+    rows,
+    "\n  ",
+  );
 }
 
 function dealListHtml(grouped, closed) {
@@ -590,9 +625,16 @@ function dealListHtml(grouped, closed) {
   groups.push(dealListGroupHtml({ slug: 'parked', label: 'Parked', deals: grouped.parked }, state.list.parkedOpen, groups.length));
   if (closed) groups.push(dealListGroupHtml({ slug: 'closed', label: 'Closed', deals: closed }, state.closedOpen, groups.length));
   const columns = Object.entries(listColumns).filter(([key]) => state.list.columns.has(key));
-  const layout = columns.length ? ` data-facts="${columns.length}"` : '';
-  const headers = columns.map(([, label]) => `<span>${label}</span>`).join('');
-  return `<div class="deal-list"${layout}><div class="deal-list-head" aria-hidden="true"><span>Deal</span><span>Next step</span><span>Owner</span>${headers}</div>${groups.join('')}</div>`;
+  const headers = columns.map(([, label]) => el("span", null, label));
+  return el("div", { "class": "deal-list", "data-facts": columns.length || null },
+    el("div", { "class": "deal-list-head", "aria-hidden": "true" },
+      el("span", null, "Deal"),
+      el("span", null, "Next step"),
+      el("span", null, "Owner"),
+      headers,
+    ),
+    groups,
+  );
 }
 
 // Until the first snapshot lands the board shows its shape; a failed or offline first read leaves it empty.
@@ -603,7 +645,7 @@ function renderBoardPlaceholder() {
   const status = state.boardSync.status();
   const reading = status.online && ![HEALTH.FAILED, HEALTH.RENDER_FAILED].includes(status.board_health);
   board.setAttribute('aria-busy', String(reading));
-  board.innerHTML = reading ? boardPlaceholderHtml(state.view) : '';
+  board.replaceChildren(fragment(reading ? boardPlaceholder(document, state.view) : ''));
 }
 
 let closeWorkflowTodo;
@@ -694,18 +736,30 @@ function renderBoard({ revealFocusedStage = false } = {}) {
     .map(column => [column.dataset.column, column.scrollTop]));
   preserveBoardFocus({ board, document, announce, paint() {
     for (const child of [...board.children]) if (child !== lane) child.remove();
-    const insert = list ? 'beforebegin' : 'afterend';
-    (lane ?? board).insertAdjacentHTML(lane ? insert : 'afterbegin', list ? dealListHtml(grouped, closed) : grouped.columns.map((column) => {
+    const content = fragment(list ? dealListHtml(grouped, closed) : [grouped.columns.map((column) => {
       const cards = urgencyOrder(column.deals);
       const collapsed = state.boardFolds.has(column.slug);
       const chosen = state.lifted && state.target === column.slug;
-      return `<section class="kanban-column" data-column="${esc(column.slug)}" ${!state.boardFromEngine && !cards.length && !state.showEmptyStages ? 'data-hide-empty="true" ' : ''}data-collapsed="${collapsed}"${chosen ? ' data-drop="true"' : ''}
-        aria-label="${esc(column.label)}, ${cards.length} cards">
-        <h3 title="${esc(PHASE_TRIGGERS[column.slug])}"><button type="button" data-collapse-stage="${esc(column.slug)}" aria-expanded="${!collapsed}" aria-label="${collapsed ? 'Expand' : 'Collapse'} ${esc(column.label)}"><span>${esc(column.label)}</span><small>${cards.length}</small></button></h3>
-        ${collapsed ? '' : `${cards.map(cardHtml).join('')}<button class="column-add" type="button" data-add-to="${esc(column.value)}" aria-label="Add deal to ${esc(column.label)}">+ Add deal</button>`}
-      </section>`;
-    }).join('') + (closed ? closedColumnHtml(closed) : '')
-      + (state.boardFromEngine ? '' : emptyStagesNote(grouped.columns.filter(c => !c.deals.length).length)) + `<details class="parked-lane"${state.parkedOpen ? ' open' : ''}><summary>Parked · ${grouped.parked.length}</summary><div class="parked-cards">${grouped.parked.map(cardHtml).join('')}</div></details>`);
+      return el("section", { "class": "kanban-column", "data-column": column.slug, ...(!state.boardFromEngine && !cards.length && !state.showEmptyStages ? { "data-hide-empty": "true" } : null), "data-collapsed": collapsed, ...(chosen ? { "data-drop": "true" } : null), "aria-label": `${column.label}, ${cards.length} cards` },
+        el("h3", { "title": PHASE_TRIGGERS[column.slug] },
+          el("button", { "type": "button", "data-collapse-stage": column.slug, "aria-expanded": !collapsed, "aria-label": `${collapsed ? 'Expand' : 'Collapse'} ${column.label}` },
+            el("span", null, column.label),
+            el("small", null, cards.length),
+          ),
+        ),
+        "\n        ",
+        collapsed ? '' : [cards.map(cardHtml), el("button", { "class": "column-add", "type": "button", "data-add-to": column.value, "aria-label": `Add deal to ${column.label}` },
+          "+ Add deal",
+        )],
+        "\n      ",
+      );
+    }), closed ? closedColumnHtml(closed) : '', state.boardFromEngine ? '' : emptyStagesNote(grouped.columns.filter(c => !c.deals.length).length), el("details", { "class": "parked-lane", ...(state.parkedOpen ? { "open": "" } : null) },
+      el("summary", null, "Parked · ", grouped.parked.length),
+      el("div", { "class": "parked-cards" }, grouped.parked.map(cardHtml)),
+    )]);
+    if (!lane) board.prepend(content);
+    else if (list) lane.before(content);
+    else lane.after(content);
   } });
   const note = $('boardNote');
   if (note) {
@@ -724,7 +778,16 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   renderPendingWrites();
 }
 
-const emptyStagesNote = count => count ? `<p class="stages-hidden"><span>${state.showEmptyStages ? `Showing ${count} stage${count === 1 ? '' : 's'} with no deals` : `${count} stage${count === 1 ? '' : 's'} hidden`}</span> <button type="button" data-toggle-empty-stages aria-pressed="${Boolean(state.showEmptyStages)}"><span aria-hidden="true">${state.showEmptyStages ? '− ' : '+ '}</span>${state.showEmptyStages ? 'Hide empty stages' : 'Show empty stages'}</button></p>` : '';
+const emptyStagesNote = count => count ? el("p", { "class": "stages-hidden" },
+  el("span", null,
+    state.showEmptyStages ? `Showing ${count} stage${count === 1 ? '' : 's'} with no deals` : `${count} stage${count === 1 ? '' : 's'} hidden`,
+  ),
+  " ",
+  el("button", { "type": "button", "data-toggle-empty-stages": "", "aria-pressed": Boolean(state.showEmptyStages) },
+    el("span", { "aria-hidden": "true" }, state.showEmptyStages ? '− ' : '+ '),
+    state.showEmptyStages ? 'Hide empty stages' : 'Show empty stages',
+  ),
+) : '';
 
 function boardControlsState() {
   if (!OWNER_FILTERS.some((entry) => entry.value === state.filter)) state.filter = 'all';
@@ -810,13 +873,13 @@ function renderPendingWrites() {
   if (!node) return;
   const pending = unresolvedFieldWrites(state.fieldWrites);
   node.hidden = pending.length === 0;
-  if (!pending.length) { node.innerHTML = ''; return; }
-  node.innerHTML = `<b>Unconfirmed changes · ${pending.length}</b>`
-    + pending.map((entry) => {
+  if (!pending.length) { node.replaceChildren(); return; }
+  node.replaceChildren(fragment([el("b", null, "Unconfirmed changes · ", pending.length), pending.map((entry) => {
       const name = state.deals.get(entry.deal)?.name || 'a record this board is not showing right now';
-      return `<span>${esc(fieldLabel(entry.field))} on ${esc(name)} — not confirmed
-        <button class="btn btn-quiet" type="button" data-retry-write="${esc(entry.cell)}">Send again</button></span>`;
-    }).join('');
+      const button = el("button", { class: "btn btn-quiet", type: "button" }, "Send again");
+      button.dataset.retryWrite = entry.cell;
+      return el("span", null, fieldLabel(entry.field), " on ", name, " — not confirmed\n        ", button);
+    })]));
 }
 
 function renderReceipts() {
@@ -831,8 +894,11 @@ function renderReceipts() {
   const signature = engineDeals ? 'engine-deals' : receiptsSignature(views);
   if (signature === state.receiptSignature) return;
   state.receiptSignature = signature;
-  list.innerHTML = views.length ? receiptListHtml(views.map(view => ({...view, can_undo:false})))
-    : `<li class="receipt"><p class="receipt-line">${engineDeals ? 'Open a deal to see its recent changes.' : 'Nothing has changed in this session yet.'}</p></li>`;
+  list.replaceChildren(fragment(views.length ? receiptListNodes(el, views.map(view => ({...view, can_undo:false}))) : el("li", { "class": "receipt" },
+    el("p", { "class": "receipt-line" },
+      engineDeals ? 'Open a deal to see its recent changes.' : 'Nothing has changed in this session yet.',
+    ),
+  )));
 }
 
 
@@ -961,7 +1027,7 @@ function applyBoardSnapshot(board, { ticket }) {
     disposePanelEmailFollowups();
     $('panelTitle').textContent = 'Deal';
     $('workspaceFacts').replaceChildren();
-    $('panelBody').innerHTML = dealPlaceholderHtml;
+    $('panelBody').replaceChildren(dealPlaceholder(document));
   }
   if (state.personalScope && ['joe','dell'].includes(state.selfActor)) state.filter = state.selfActor;
   state.lostDeals = Array.isArray(board.lost_deals) ? board.lost_deals : null;
@@ -982,7 +1048,7 @@ function applyBoardSnapshot(board, { ticket }) {
   syncUpdateForm();
   if (!previousActor && state.panelDetail) mountDealSharedNote(state.panelDetail);
   if (!previousPanelRow && state.panelDetail && state.deals.has(state.panelDeal)) {
-    const template = document.createElement('div'); template.innerHTML = workspaceHtml(state.panelDetail);
+    const template = document.createElement('div'); template.replaceChildren(fragment(workspaceHtml(state.panelDetail)));
     for (const section of ['path', 'board-controls', 'prospect']) {
       const selector = `[data-detail-read="${section}"]`;
       $('panelBody').querySelector(selector)?.replaceWith(template.querySelector(selector));
@@ -1587,9 +1653,15 @@ function showConflict(conflict) {
     ? [value.state, value.reason, value.note].filter(Boolean).join(' · ')
     : readableValue(conflict.field, value, {actorLabel:actorName});
   $('conflictTitle').textContent = `Choose the value for ${fieldLabel(conflict.field)}`;
-  $('conflictChoices').innerHTML = ['a', 'b'].map((side) => `<label class="field">
-    <input type="radio" name="winner" value="${side}"${side === 'a' ? ' checked' : ''}>
-    <span>${esc(actorName(conflict[side].actor))}: ${esc(display(conflict[side].value))}${conflict[side].recorded_at ? ` · ${esc(dateWords(conflict[side].recorded_at))}` : ''}</span></label>`).join('');
+  $('conflictChoices').replaceChildren(fragment(['a', 'b'].map((side) => el("label", { "class": "field" },
+      el("input", { "type": "radio", "name": "winner", "value": side, ...(side === 'a' ? { "checked": "" } : null) }),
+      el("span", null,
+        actorName(conflict[side].actor),
+        ": ",
+        display(conflict[side].value),
+        conflict[side].recorded_at ? ` · ${dateWords(conflict[side].recorded_at)}` : '',
+      ),
+    ))));
   dialog.dataset.conflict = conflict.conflict_id;
   if (!$('conflictStatus')) { const status = document.createElement('p'); status.id = 'conflictStatus'; status.setAttribute('role','status'); $('conflictChoices').after(status); }
   syncConflictForm();
@@ -1677,7 +1749,7 @@ async function mountPanelEmailFollowups(id) {
       onChange: () => { if (state.panelDeal === id) void refreshPanel({ changed: true }); } });
     void panelEmailFollowups.refresh();
   } catch {
-    if (sequence === emailMountSequence && container?.isConnected) container.innerHTML = '<p role="status">Could not load email follow-ups.</p><button class="btn" type="button" data-refresh-detail>Retry email follow-ups</button>';
+    if (sequence === emailMountSequence && container?.isConnected) container.replaceChildren(fragment([el("p", { "role": "status" }, "Could not load email follow-ups."), el("button", { "class": "btn", "type": "button", "data-refresh-detail": "" }, "Retry email follow-ups")]));
   }
 }
 let panelReadSequence = 0;
@@ -1724,7 +1796,12 @@ function refusePanelDetail(error) {
   disposePanelEmailFollowups();
   $('panelTitle').textContent = 'Deal';
   $('workspaceFacts').replaceChildren();
-  $('panelBody').innerHTML = '<p role="status">Unavailable. Sign in to reload this record. <a href="/auth/login">Sign in</a> <button class="btn" type="button" data-refresh-detail>Retry</button></p>';
+  $('panelBody').replaceChildren(fragment(el("p", { "role": "status" },
+    "Unavailable. Sign in to reload this record. ",
+    el("a", { "href": "/auth/login" }, "Sign in"),
+    " ",
+    el("button", { "class": "btn", "type": "button", "data-refresh-detail": "" }, "Retry"),
+  )));
   return true;
 }
 function canEditOwnDealStep(detail) {
@@ -1964,18 +2041,33 @@ async function saveActivityNote(id, formId) {
 }
 function requirementEmailHtml(deal) {
   const draft = requirementDrafts.get(deal.id) || {};
-  return `<details id="requirementEmail"><summary>Draft requirement email</summary>
-    <p>Unsent draft · kept while this page is open.</p>
-    <p>Enter only requirements approved for sharing. Client details are never added automatically.</p>
-    <form id="requirementEmailForm" class="deal-update-form"><fieldset class="add-deal-fields"${state.selfActor ? '' : ' disabled'}>
-      ${requirementFields.map(([name,label]) => `<div class="field"><label for="requirement-${name}">${label}</label>${name === 'requirements' ? `<textarea id="requirement-${name}" name="${name}" rows="3" maxlength="2000">${esc(draft[name] || '')}</textarea>` : `<input id="requirement-${name}" name="${name}" maxlength="2000" value="${esc(draft[name] || '')}"${['use','location'].includes(name) ? ' required' : ''}>`}</div>`).join('')}
-      <button class="btn" type="button" data-generate-requirement>Generate email preview</button>
-      <div class="field"><label for="requirementSubject">Email subject</label><input id="requirementSubject" name="subject" maxlength="500" value="${esc(draft.subject || '')}"></div>
-      <div class="field"><label for="requirementMessage">Email message</label><textarea id="requirementMessage" name="message" rows="10" maxlength="15000">${esc(draft.message || '')}</textarea></div>
-      <button class="btn" type="button" data-copy-requirement>Copy email draft</button>
-      <button class="btn btn-quiet" type="button" data-discard-requirement>Discard email draft</button>
-      <p id="requirementEmailStatus" role="status">Preview and copy only. Nothing is sent.</p>
-    </fieldset></form></details>`;
+  return el("details", { "id": "requirementEmail" },
+    el("summary", null, "Draft requirement email"),
+    el("p", null, "Unsent draft · kept while this page is open."),
+    el("p", null, "Enter only requirements approved for sharing. Client details are never added automatically."),
+    el("form", { "id": "requirementEmailForm", "class": "deal-update-form" },
+      el("fieldset", { "class": "add-deal-fields", ...(state.selfActor ? null : { "disabled": "" }) },
+        "\n      ",
+        requirementFields.map(([name,label]) => el("div", { "class": "field" },
+            el("label", { "for": `requirement-${name}` }, label),
+            name === 'requirements' ? el("textarea", { "id": `requirement-${name}`, "name": name, "rows": "3", "maxlength": "2000" }, draft[name] || '') : el("input", { "id": `requirement-${name}`, "name": name, "maxlength": "2000", "value": draft[name] || '', ...(['use','location'].includes(name) ? { "required": "" } : null) }),
+          )),
+        "\n      ",
+        el("button", { "class": "btn", "type": "button", "data-generate-requirement": "" }, "Generate email preview"),
+        el("div", { "class": "field" },
+          el("label", { "for": "requirementSubject" }, "Email subject"),
+          el("input", { "id": "requirementSubject", "name": "subject", "maxlength": "500", "value": draft.subject || '' }),
+        ),
+        el("div", { "class": "field" },
+          el("label", { "for": "requirementMessage" }, "Email message"),
+          el("textarea", { "id": "requirementMessage", "name": "message", "rows": "10", "maxlength": "15000" }, draft.message || ''),
+        ),
+        el("button", { "class": "btn", "type": "button", "data-copy-requirement": "" }, "Copy email draft"),
+        el("button", { "class": "btn btn-quiet", "type": "button", "data-discard-requirement": "" }, "Discard email draft"),
+        el("p", { "id": "requirementEmailStatus", "role": "status" }, "Preview and copy only. Nothing is sent."),
+      ),
+    ),
+  );
 }
 async function copyRequirementDraft() {
   const form = $('requirementEmailForm');
@@ -2035,20 +2127,25 @@ function workspaceFacts(detail) {
 }
 function renderWorkspaceFacts(detail) {
   const host = $('workspaceFacts');
-  const markup = `<dl class="workspace-facts">${workspaceFacts(detail).map(({ label, value, href, note, slvField }) => {
+  const markup = el("dl", { "class": "workspace-facts" },
+    workspaceFacts(detail).map(({ label, value, href, note, slvField }) => {
     const text = note ? `${value} · ${note}` : value;
-    const fieldAttr = slvField ? ` data-slv-field="${esc(slvField)}"` : '';
-    const clientClass = label === 'Client' ? ' class="workspace-client"' : '';
-    return `<div${fieldAttr}${clientClass}><dt>${esc(label)}</dt><dd title="${esc(text)}">${href ? `<a href="${esc(href)}" data-detail-focus="workspace-fact:${esc(label)}">${esc(text)}</a>` : esc(text)}</dd></div>`;
-  }).join('')}</dl>`;
-  if (host.innerHTML !== markup) {
+    return el("div", { "data-slv-field": slvField, class: label === "Client" ? "workspace-client" : null },
+        el("dt", null, label),
+        el("dd", { "title": text }, href ? el("a", { "href": href, "data-detail-focus": `workspace-fact:${label}` }, text) : text),
+      );
+  }),
+  );
+  if (!host.firstChild?.isEqualNode(markup)) {
     const focused = host.contains(document.activeElement) ? document.activeElement : null;
-    host.innerHTML = markup;
+    host.replaceChildren(markup);
     restoreDetailFocus(host, focused);
   }
   renderPhaseUndo(detail);
   const signing = signingCaption(detail.plan, businessDay());
-  if ($('workspaceSigning').textContent !== signing) $('workspaceSigning').innerHTML = signing ? `<button class="btn btn-quiet deal-plan-signing-link" type="button" data-open-deal-plan title="${esc(signing)}">${esc(signing)}</button>` : '';
+  if ($('workspaceSigning').textContent !== signing) $('workspaceSigning').replaceChildren(fragment(signing ? el("button", { "class": "btn btn-quiet deal-plan-signing-link", "type": "button", "data-open-deal-plan": "", "title": signing },
+    signing,
+  ) : ''));
 }
 // The updated time follows the dates on Overview and heads every other tab.
 function placeFreshness(id) {
@@ -2083,13 +2180,17 @@ function foldEmptyTabs(detail = state.panelDetail) {
 }
 const emptyTabCopy = { tours: ['No tours planned', 'Plan a tour'], documents: ['No files', 'Add a document'] };
 const emptyTabRowsHtml = () => [...emptyDealTabs].filter(id => $(`tab-${id}`)?.hidden)
-  .map(id => `<p class="deal-empty-tab">${emptyTabCopy[id][0]} · <button type="button" class="btn btn-quiet" data-open-tab="${id}">${emptyTabCopy[id][1]}</button></p>`).join('');
+  .map(id => el("p", { "class": "deal-empty-tab" },
+    emptyTabCopy[id][0],
+    " · ",
+    el("button", { "type": "button", "class": "btn btn-quiet", "data-open-tab": id }, emptyTabCopy[id][1]),
+  ));
 function foldEmptyTab(id, empty) {
   if (empty) emptyDealTabs.add(id);
   else emptyDealTabs.delete(id);
   $(`tab-${id}`).hidden = empty && (pendingWorkspaceTab ?? workspaceTab) !== id;
   const rows = document.querySelector('#workspace-overview [data-empty-tabs]');
-  if (rows) rows.innerHTML = emptyTabRowsHtml();
+  if (rows) rows.replaceChildren(fragment(emptyTabRowsHtml()));
 }
 function mountClientPortal() {
   const template = $('workspace-client-portal')?.querySelector('[data-detail-read="client-website"] > template');
@@ -2126,7 +2227,17 @@ function selectWorkspaceTab(id) {
   }
 }
 function workspaceNotesHtml(detail) {
-  return `<section aria-label="Deal notes"><h3>Deal notes</h3>${(detail.thread || []).map(note => `<article class="workspace-note"><b>${esc(authorLabel(note.actor))}</b> <time datetime="${esc(note.at || note.created_at || note.recorded_at || '')}">${esc(sourceTime(note.at || note.created_at || note.recorded_at, undefined, 'Date not recorded'))}</time><p class="note-original">${linkRecordNames(noteText(note.text), detail.record_links)}</p></article>`).join('') || '<p>No notes recorded.</p>'}</section>`;
+  return el("section", { "aria-label": "Deal notes" },
+    el("h3", null, "Deal notes"),
+    detail.thread?.length ? detail.thread.map(note => el("article", { "class": "workspace-note" },
+        el("b", null, authorLabel(note.actor)),
+        " ",
+        el("time", { "datetime": note.at || note.created_at || note.recorded_at || '' },
+          sourceTime(note.at || note.created_at || note.recorded_at, undefined, 'Date not recorded'),
+        ),
+        el("p", { "class": "note-original" }, linkedRecordNodes(document, noteText(note.text), detail.record_links)),
+      )) : el("p", null, "No notes recorded."),
+  );
 }
 function legacyTimelineEntries(detail, nextItem) {
   const view = dealTimeline(detail);
@@ -2143,7 +2254,21 @@ function legacyTimelineEntries(detail, nextItem) {
 function workspaceEventsHtml(detail, nextItem) {
   const events = legacyTimelineEntries(detail, nextItem).filter(event => event.text.trim());
   if (!events.some(event => event.type === timelineType)) timelineType = '';
-  return `<div class="workspace-tab-heading"><h2>Dated events</h2><label class="sr-only" for="timelineType">Filter by kind</label><select id="timelineType"><option value="">All types</option>${[...new Set(events.map(e => e.type))].map(type => `<option${type === timelineType ? ' selected' : ''}>${esc(type)}</option>`).join('')}</select></div><ol class="workspace-events">${events.map(e => `<li data-event-type="${esc(e.type)}"${timelineType && e.type !== timelineType ? ' hidden' : ''}>${e.actor ? `<b>${esc(e.actor)}</b> ` : ''}<time datetime="${esc(e.when)}">${esc(e.caption)}</time><small>${esc(e.type)}</small><p class="note-original">${linkRecordNames(e.text, detail.record_links)}</p></li>`).join('')}</ol>${events.length ? '' : '<p>No dated events recorded.</p>'}`;
+  return [el("div", { "class": "workspace-tab-heading" },
+    el("h2", null, "Dated events"),
+    el("label", { "class": "sr-only", "for": "timelineType" }, "Filter by kind"),
+    el("select", { "id": "timelineType" },
+      el("option", { "value": "" }, "All types"),
+      [...new Set(events.map(e => e.type))].map(type => el("option", { ...(type === timelineType ? { "selected": "" } : null) }, type)),
+    ),
+  ), el("ol", { "class": "workspace-events" },
+    events.map(e => el("li", { "data-event-type": e.type, ...(timelineType && e.type !== timelineType ? { "hidden": "" } : null) },
+        e.actor ? [el("b", null, e.actor), " "] : '',
+        el("time", { "datetime": e.when }, e.caption),
+        el("small", null, e.type),
+        el("p", { "class": "note-original" }, linkedRecordNodes(document, e.text, detail.record_links)),
+      )),
+  ), events.length ? '' : el("p", null, "No dated events recorded.")];
 }
 let dealToursPanel, dealDocumentsPanel, heldInvoicePanel;
 let checklistPanel, dealCatchUpPanel, dealSkillsPanel, dealFieldHistoryPanel, dealSinceLastVisitPanel;
@@ -2204,7 +2329,7 @@ function askPathMove(button) {
   if (!phase) return;
   button.setAttribute('aria-expanded', 'true');
   const path = button.closest('.deal-path-section');
-  path.insertAdjacentHTML('beforeend', pathQuestionHtml(phase, businessDay()));
+  path.append(fragment(pathQuestion(document, phase, businessDay())));
   const ask = path.querySelector('.deal-path-ask');
   ask.querySelector('input')?.focus();
   const detail = state.panelDetail;
@@ -2237,7 +2362,7 @@ async function movePathPhase(ask) {
 
 function dueDateHtml(day, today) {
   const due = dealDueDate(day, today);
-  return due ? `Due <time datetime="${due.day}">${due.date}</time>${due.late ? ` · ${due.late}` : ''}` : 'No due date';
+  return due ? ["Due ", el("time", { "datetime": due.day }, due.date), due.late ? ` · ${due.late}` : ''] : 'No due date';
 }
 function undoInvoiceClose() {
   const deal = state.panelDetail?.deal;
@@ -2250,12 +2375,22 @@ function undoInvoiceClose() {
 }
 
 function filedDocumentsHtml(documents) {
-  return documents.length ? `<ul class="deal-document-list">${documents.map(file => {
+  return documents.length ? el("ul", { "class": "deal-document-list" },
+    documents.map(file => {
     const version = `Version ${file.version}`;
-    return `<li><h3><a href="/api/engine/documents/${encodeURIComponent(file.id)}" aria-label="${esc(`${file.name}, ${version}`)}" data-detail-focus="file-${esc(file.id)}">${esc(file.name)}</a></h3>
-      <p>${esc(version)}${file.prepared_at ? ` · ${esc(sourceTime(file.prepared_at))}` : ''}</p>
-      <button class="btn" type="button" data-open-document-text="${esc(file.id)}" data-detail-focus="text-${esc(file.id)}" aria-label="${esc(`Open text for ${file.name}, ${version}`)}">Open text</button></li>`;
-  }).join('')}</ul>` : '<p>No documents filed for this deal.</p>';
+    return el("li", null,
+        el("h3", null,
+          el("a", { "href": `/api/engine/documents/${encodeURIComponent(file.id)}`, "aria-label": `${file.name}, ${version}`, "data-detail-focus": `file-${file.id}` },
+            file.name,
+          ),
+        ),
+        el("p", null, version, file.prepared_at ? ` · ${sourceTime(file.prepared_at)}` : ''),
+        el("button", { "class": "btn", "type": "button", "data-open-document-text": file.id, "data-detail-focus": `text-${file.id}`, "aria-label": `Open text for ${file.name}, ${version}` },
+          "Open text",
+        ),
+      );
+  }),
+  ) : el("p", null, "No documents filed for this deal.");
 }
 
 function closeFiledDocumentText() {
@@ -2286,11 +2421,17 @@ function openFiledDocumentText(documentId, { fromHistory = false, initialExtract
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog deal-dialog deal-document-text';
   dialog.setAttribute('aria-labelledby', 'filed-document-text-title');
-  dialog.innerHTML = `<article>
-    <header><h2 id="filed-document-text-title">${esc(file.name)}</h2>
-      <button class="btn icon-btn" type="button" aria-label="Close document text">×</button></header>
-    <div class="dialog-body"><p role="status"></p><button class="btn" type="button" hidden>Retry</button><div data-clause-viewer-host></div></div>
-  </article>`;
+  dialog.replaceChildren(fragment(el("article", null,
+    el("header", null,
+      el("h2", { "id": "filed-document-text-title" }, file.name),
+      el("button", { "class": "btn icon-btn", "type": "button", "aria-label": "Close document text" }, "×"),
+    ),
+    el("div", { "class": "dialog-body" },
+      el("p", { "role": "status" }),
+      el("button", { "class": "btn", "type": "button", "hidden": "" }, "Retry"),
+      el("div", { "data-clause-viewer-host": "" }),
+    ),
+  )));
   const status = dialog.querySelector('[role="status"]');
   const retry = dialog.querySelector('.dialog-body button');
   const viewerHost = dialog.querySelector('[data-clause-viewer-host]');
@@ -2408,7 +2549,7 @@ function suggestionSource({ sender_name, sender, happened_at }) {
   return Number.isFinite(date) ? `${from}, ${emailDay.format(date)}` : from;
 }
 
-// Cleaned email HTML by suggestion: null while its one read runs, '' when unreadable.
+// Each suggestion reads its email once. Null is pending, and false is unreadable.
 const suggestionEmails = new Map();
 const mcpRequest = createMcpRequests();
 async function readDealProposal(id) {
@@ -2416,8 +2557,7 @@ async function readDealProposal(id) {
   return result.kind === 'payload' && !result.isError ? result.payload : null;
 }
 function cleanedEmailHtml(email) {
-  return email ? `<p class="deal-suggestion-from">From ${esc(email.sender)} · <time datetime="${esc(email.occurredAt)}">${esc(email.sent)}</time></p>${
-    email.paragraphs.map(paragraph => `<p>${esc(paragraph)}</p>`).join('')}` : '';
+  return email ? [el("p", { "class": "deal-suggestion-from" }, "From ", email.sender, " · ", el("time", { "datetime": email.occurredAt }, email.sent)), email.paragraphs.map(paragraph => el("p", null, paragraph))] : '';
 }
 function loadSuggestionEmails(detail) {
   if (!isEngineDealDetail(detail)) return;
@@ -2425,7 +2565,7 @@ function loadSuggestionEmails(detail) {
   const show = (node, id) => {
     if (!node) return;
     const markup = suggestionEmailSlot(node.dataset.fallback, id);
-    if (node.outerHTML !== markup) node.outerHTML = markup;
+    if (!node.isEqualNode(markup)) node.replaceWith(markup);
   };
   for (const { proposal_id: id, email } of detail.email_follow_ups) {
     const node = slot(id);
@@ -2437,7 +2577,7 @@ function loadSuggestionEmails(detail) {
     }
     suggestionEmails.set(id, null);
     void readDealProposal(id).catch(() => null).then(read => {
-      suggestionEmails.set(id, cleanedEmailHtml(suggestionEmail(read, email?.activity_id)));
+      suggestionEmails.set(id, suggestionEmail(read, email?.activity_id) || false);
       show(slot(id), id);
     });
   }
@@ -2451,7 +2591,7 @@ function sameSuggestionMarkup(current, fresh) {
   const snapshot = current.cloneNode(true);
   snapshot.querySelectorAll('[data-suggestion-decision]').forEach((form, index) => {
     const markup = suggestionFormMarkup.get(forms[index]);
-    if (markup !== undefined) form.outerHTML = markup;
+    if (markup) form.replaceWith(markup.cloneNode(true));
   });
   for (const slot of snapshot.querySelectorAll('[data-proposal-ask]')) slot.hidden = true;
   for (const button of snapshot.querySelectorAll('[data-proposal-handoff]')) {
@@ -2459,7 +2599,7 @@ function sameSuggestionMarkup(current, fresh) {
     delete button.dataset.pending;
     button.textContent = 'Hand off';
   }
-  return snapshot.innerHTML === fresh.innerHTML;
+  return sameChildren(snapshot, fresh);
 }
 
 function suggestionReplacement(form, fresh) {
@@ -2467,7 +2607,7 @@ function suggestionReplacement(form, fresh) {
 }
 
 function patchSuggestions(current, fresh) {
-  if (current.innerHTML === fresh.innerHTML || sameSuggestionMarkup(current, fresh)) {
+  if (sameChildren(current, fresh) || sameSuggestionMarkup(current, fresh)) {
     deferredSuggestions.delete(current);
     return;
   }
@@ -2475,7 +2615,7 @@ function patchSuggestions(current, fresh) {
     const form = edit.closest('form');
     return { form, replacement: suggestionReplacement(form, fresh) };
   });
-  if (editors.some(({ form, replacement }) => suggestionFormMarkup.get(form) !== replacement?.outerHTML)) {
+  if (editors.some(({ form, replacement }) => !suggestionFormMarkup.get(form)?.isEqualNode(replacement))) {
     deferredSuggestions.set(current, fresh);
     return;
   }
@@ -2520,7 +2660,7 @@ function suggestionOwnerEdit(select) {
 function setSuggestionEdit(form, editing, focus = true) {
   const fields = form?.querySelector('[data-suggestion-edit]');
   if (!fields) return;
-  if (editing && !suggestionFormMarkup.has(form)) suggestionFormMarkup.set(form, form.outerHTML);
+  if (editing && !suggestionFormMarkup.has(form)) suggestionFormMarkup.set(form, form.cloneNode(true));
   fields.hidden = !editing;
   form.querySelector('[data-edit-suggestion]').hidden = editing;
   form.querySelector('[data-cancel-edit]').hidden = !editing;
@@ -2537,18 +2677,19 @@ function setSuggestionEdit(form, editing, focus = true) {
 }
 function suggestionEmailSlot(fallback, id) {
   const cleaned = suggestionEmails.get(id);
-  const body = cleaned || (cleaned === '' && fallback ? `<p>${esc(fallback)}</p>` : '');
-  return `<div class="deal-suggestion-email" data-suggestion-email="${esc(id)}" data-fallback="${esc(fallback)}"${body ? '' : ' hidden'}>${body}</div>`;
+  const body = cleaned ? cleanedEmailHtml(cleaned) : cleaned === false && fallback ? el("p", null, fallback) : null;
+  return el("div", { "class": "deal-suggestion-email", "data-suggestion-email": id, "data-fallback": fallback, ...(body ? null : { "hidden": "" }) },
+    body,
+  );
 }
 
 function proposalAttentionHtml(holder, actionable) {
   if (!holder) return '';
-  const id = esc(holder.proposal_id);
+  const id = holder.proposal_id;
   const signedIn = document.documentElement.dataset.partnerSignIn === 'engine';
-  return `<p>With ${esc(holder.display_name)}</p>
-    ${actionable && holder.routing_revision !== '0' ? `<p data-proposal-ask="${id}" hidden>Pending partner ask</p>` : ''}
-    ${actionable && signedIn ? `<button class="btn btn-quiet" type="button" data-proposal-handoff="${id}"
-      data-detail-focus="handoff-${id}">Hand off</button>` : ''}`;
+  return [el("p", null, "With ", holder.display_name), "\n    ", actionable && holder.routing_revision !== '0' ? el("p", { "data-proposal-ask": id, "hidden": "" }, "Pending partner ask") : '', "\n    ", actionable && signedIn ? el("button", { "class": "btn btn-quiet", "type": "button", "data-proposal-handoff": id, "data-detail-focus": `handoff-${id}` },
+    "Hand off",
+  ) : ''];
 }
 
 function readProposalAsks(detail) {
@@ -2608,7 +2749,7 @@ async function handoffProposal(button) {
   }
 }
 
-function suggestionHtml(row, today, canDecide, showEmail, holder) {
+function suggestionHtml(row, today, canDecide, showEmail, holder, idPrefix = "suggestion") {
   const workflow = row.kind === 'workflow_step';
   const email = row.email || {};
   const subject = emailSubject(redactEmailAddresses(email.subject || ''));
@@ -2618,29 +2759,55 @@ function suggestionHtml(row, today, canDecide, showEmail, holder) {
     : row.what && emailPlaceholderText(redactEmailAddresses(row.what)) || 'Review email';
   const title = workflow ? change : row.title || (subject === '(No subject)' ? 'Email follow-up' : subject);
   const step = workflow || row.kind === 'next_step';
-  const line = [esc(workflow ? row.evidence : suggestionSource(email)), title !== change && esc(change), step && row.owner && `For ${esc(actorName(row.owner))}`,
-    row.due_on && dueDateHtml(row.due_on, today)].filter(Boolean).join(' · ');
-  const id = esc(row.proposal_id);
-  const actions = canDecide ? `<form class="deal-suggestion-actions" data-suggestion-decision="${id}">
-      <div class="deal-suggestion-buttons">
-        <button class="btn" type="submit" value="accept" data-detail-focus="accept-${id}">Accept</button>
-        ${step ? `<button class="btn btn-quiet" type="button" data-edit-suggestion data-detail-focus="edit-${id}">Edit</button>
-        <button class="btn btn-quiet" type="button" data-cancel-edit data-detail-focus="cancel-${id}" hidden>Cancel</button>` : ''}
-        <button class="btn btn-quiet" type="submit" value="dismiss" formnovalidate data-detail-focus="dismiss-${id}">Dismiss</button>
-      </div>
-      ${step ? `<div class="deal-next-step-fields" data-suggestion-edit hidden>
-        <label>Next step<input name="what" value="${esc(row.what)}" maxlength="10000" data-detail-focus="step-${id}"></label>
-        <label>Due date<input type="date" name="due_on" value="${esc(row.due_on)}" data-detail-focus="date-${id}"></label>
-        <div class="field" data-suggestion-owner hidden>
-          <label for="suggestion-owner-${id}">Owner</label>
-          <select id="suggestion-owner-${id}" name="owner_party_id" data-owner-slug="${esc(row.owner || state.selfActor)}" data-detail-focus="owner-${id}" disabled></select>
-        </div>
-      </div>` : ''}
-    </form>` : '';
+  const line = [
+    workflow ? row.evidence : suggestionSource(email),
+    title !== change && change,
+    step && row.owner && `For ${actorName(row.owner)}`,
+    row.due_on && dueDateHtml(row.due_on, today),
+  ].filter(Boolean).flatMap((part, index) => [index ? " · " : "", part]);
+  const id = row.proposal_id;
+  const actions = canDecide ? el("form", { "class": "deal-suggestion-actions", "data-suggestion-decision": id },
+    el("div", { "class": "deal-suggestion-buttons" },
+      el("button", { "class": "btn", "type": "submit", "value": "accept", "data-detail-focus": `accept-${id}` }, "Accept"),
+      "\n        ",
+      step ? [el("button", { "class": "btn btn-quiet", "type": "button", "data-edit-suggestion": "", "data-detail-focus": `edit-${id}` }, "Edit"), el("button", { "class": "btn btn-quiet", "type": "button", "data-cancel-edit": "", "data-detail-focus": `cancel-${id}`, "hidden": "" },
+        "Cancel",
+      )] : '',
+      "\n        ",
+      el("button", { "class": "btn btn-quiet", "type": "submit", "value": "dismiss", "formnovalidate": "", "data-detail-focus": `dismiss-${id}` },
+        "Dismiss",
+      ),
+    ),
+    "\n      ",
+    step ? el("div", { "class": "deal-next-step-fields", "data-suggestion-edit": "", "hidden": "" },
+      el("label", null,
+        "Next step",
+        el("input", { "name": "what", "value": row.what, "maxlength": "10000", "data-detail-focus": `step-${id}` }),
+      ),
+      el("label", null,
+        "Due date",
+        el("input", { "type": "date", "name": "due_on", "value": row.due_on ?? "", "data-detail-focus": `date-${id}` }),
+      ),
+      el("div", { "class": "field", "data-suggestion-owner": "", "hidden": "" },
+        el("label", { "for": `${idPrefix}-owner-${id}` }, "Owner"),
+        el("select", { "id": `${idPrefix}-owner-${id}`, "name": "owner_party_id", "data-owner-slug": row.owner || state.selfActor, "data-detail-focus": `owner-${id}`, "disabled": "" }),
+      ),
+    ) : '',
+    "\n    ",
+  ) : '';
   const emailBody = showEmail ? suggestionEmailSlot(redactEmailAddresses(row.evidence || email.summary || ''), row.proposal_id) : '';
-  return `<li class="deal-suggestion" aria-labelledby="suggestion-${id}"><div class="deal-suggestion-row">
-      <div><h3 id="suggestion-${id}" tabindex="-1">${esc(title)}</h3><p>${line}</p>${proposalAttentionHtml(holder, Boolean(row.ball_user_id && row.ball_user_id === holder?.user_id))}</div>${actions}
-    </div>${emailBody}</li>`;
+  return el("li", { "class": "deal-suggestion", "aria-labelledby": `${idPrefix}-${id}` },
+    el("div", { "class": "deal-suggestion-row" },
+      el("div", null,
+        el("h3", { "id": `${idPrefix}-${id}`, "tabindex": "-1" }, title),
+        el("p", null, line),
+        proposalAttentionHtml(holder, Boolean(row.ball_user_id && row.ball_user_id === holder?.user_id)),
+      ),
+      actions,
+      "\n    ",
+    ),
+    emailBody,
+  );
 }
 
 const stepWording = text => typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').toLowerCase() : '';
@@ -2670,9 +2837,11 @@ function dealSuggestionsHtml({ deal, correspondence, email_follow_ups, workflow_
     holders.delete(row.proposal_id);
     return suggestionHtml(row, today, next_deal_saves, showEmail, holder);
   });
-  for (const holder of holders.values()) suggestions.push(`<li class="deal-suggestion" data-proposal-id="${esc(holder.proposal_id)}"><p>Proposal ${esc(holder.proposal_id)}</p>${proposalAttentionHtml(holder, false)}</li>`);
-  return suggestions.length ? `<h3 class="deal-steps-group">Suggested</h3>
-    <ul class="deal-suggestions" aria-label="Suggested steps" role="list">${suggestions.join('')}</ul>` : '';
+  for (const holder of holders.values()) suggestions.push(el("li", { "class": "deal-suggestion", "data-proposal-id": holder.proposal_id },
+    el("p", null, "Proposal ", holder.proposal_id),
+    proposalAttentionHtml(holder, false),
+  ));
+  return suggestions.length ? [el("h3", { "class": "deal-steps-group" }, "Suggested"), el("ul", { "class": "deal-suggestions", "aria-label": "Suggested steps", "role": "list" }, suggestions)] : '';
 }
 
 function renderSnapshotFacts(deal, fromEngine) {
@@ -2694,17 +2863,16 @@ function renderSnapshotFacts(deal, fromEngine) {
     ? { label: 'Closed value', value: value.toLocaleString('en-US', { style: 'currency', currency: 'USD' }) }
     : null;
   if (fromEngine && closedValue) facts.push(closedValue);
-  return `<dl class="deal-snapshot-facts">${renderDealFacts(facts)}</dl>
-    ${!fromEngine && closedValue ? `<dl class="deal-snapshot-facts">${renderDealFacts([closedValue])}</dl>` : ''}`;
+  return [el("dl", { "class": "deal-snapshot-facts" }, dealFactNodes(el, facts)), "\n    ", !fromEngine && closedValue ? el("dl", { "class": "deal-snapshot-facts" }, dealFactNodes(el, [closedValue])) : ''];
 }
 
 function stepFocusAttrs(step) {
-  return step?.id ? ` tabindex="-1" data-detail-focus="next-step-${esc(step.id)}"` : '';
+  return step?.id ? { tabindex: -1, "data-detail-focus": `next-step-${step.id}` } : null;
 }
 
 function stepOrigin(step) {
   const origin = stepOriginLabel(step, { showDateOnly: true });
-  return origin ? `<small>${esc(origin)}</small>` : '';
+  return origin ? el("small", null, origin) : '';
 }
 
 let repeatUndo;
@@ -2713,34 +2881,46 @@ const savingStepItems = new Set();
 
 function dealStepChecklistHtml(checklist, canSave, saving) {
   if (!checklist) return '';
-  return `<div class="step-checklist">
-    <p aria-live="polite">${esc(checklist.summary)}</p>
-    ${checklist.items.map(({id, text, date, checked}) => `<label>
-      <input type="checkbox" data-step-item="${esc(id)}" data-detail-focus="step-item-${esc(id)}"
-        ${checked ? 'checked' : ''}${canSave ? '' : ' disabled'}${saving ? ' aria-disabled="true"' : ''}>
-      <span>${date ? `<time datetime="${esc(date)}">${esc(date)}</time> · ` : ''}${esc(text)}</span>
-    </label>`).join('')}
-  </div>`;
+  return el("div", { "class": "step-checklist" },
+    el("p", { "aria-live": "polite" }, checklist.summary),
+    "\n    ",
+    checklist.items.map(({id, text, date, checked}) => el("label", null,
+        el("input", { "type": "checkbox", "data-step-item": id, "data-detail-focus": `step-item-${id}`, ...(checked ? { "checked": "" } : null), ...(canSave ? null : { "disabled": "" }), ...(saving ? { "aria-disabled": "true" } : null) }),
+        el("span", null, date ? [el("time", { "datetime": date }, date), " · "] : '', text),
+      )),
+    "\n  ",
+  );
 }
 
 function openStepOwnerHtml(step, textId, canSave, today) {
-  const id = esc(step.id);
+  const id = step.id;
   const canFinish = canSave && dealStepVersion(step);
   const savingItems = savingStepItems.has(step.id);
   const saving = savingItems || pendingCommand(commandState, completeStepKey(step.id))?.status === 'pending';
   const repeat = repeatMark(step.repeat_cadence);
-  return `<div class="deal-step-owner" role="group" aria-labelledby="${textId} step-owner-${id}" data-open-step="${id}"${stepFocusAttrs(step)}>
-    ${canFinish ? `<button class="deal-step-done" type="button" data-complete-step="${id}" data-detail-focus="done-${id}" aria-label="Done" title="Mark done" aria-describedby="${textId} step-owner-${id}"${saving ? ' aria-disabled="true"' : ''}></button>` : ''}
-    <div><p id="step-owner-${id}">${esc(actorName(step.owner))} · ${dueDateHtml(calendarDay(step.due_on), today)}${repeat ? ` · <small>${repeat}</small>` : ''}</p>
-      ${stepOrigin(step)}${dealStepChecklistHtml(stepChecklist(step), canFinish, savingItems)}</div>
-  </div>`;
+  return el("div", { "class": "deal-step-owner", "role": "group", "aria-labelledby": `${textId} step-owner-${id}`, "data-open-step": id, ...stepFocusAttrs(step) },
+    "\n    ",
+    canFinish ? el("button", { "class": "deal-step-done", "type": "button", "data-complete-step": id, "data-detail-focus": `done-${id}`, "aria-label": "Done", "title": "Mark done", "aria-describedby": `${textId} step-owner-${id}`, ...(saving ? { "aria-disabled": "true" } : null) }) : '',
+    "\n    ",
+    el("div", null,
+      el("p", { "id": `step-owner-${id}` },
+        actorName(step.owner),
+        " · ",
+        dueDateHtml(calendarDay(step.due_on), today),
+        repeat ? [" · ", el("small", null, repeat)] : '',
+      ),
+      "\n      ",
+      stepOrigin(step),
+      dealStepChecklistHtml(stepChecklist(step), canFinish, savingItems),
+    ),
+  );
 }
 
 function openDealStepsHtml(detail, steps, today) {
   const successor = repeatUndo?.dealId === detail.deal.id && repeatUndo.actor === state.selfActor
     ? steps.find(step => step.id === repeatUndo.successor) : null;
   const canUndo = successor && (repeatUndo.successorVersion === undefined || successor.change_id === repeatUndo.successorVersion);
-  const undo = canUndo ? '<button type="button" class="btn" data-undo-repeat-step data-detail-focus="undo-repeat-step">Undo</button>' : '';
+  const undo = canUndo ? el("button", { "type": "button", "class": "btn", "data-undo-repeat-step": "", "data-detail-focus": "undo-repeat-step" }, "Undo") : '';
   const label = isClosedDeal(detail.deal) && steps.length ? 'Open before this deal ended' : 'Open';
   const canSave = detail.next_deal_saves && Number.isSafeInteger(detail.deal.seen);
   const displayedSteps = steps.map(step => {
@@ -2751,25 +2931,36 @@ function openDealStepsHtml(detail, steps, today) {
   const groups = Map.groupBy(displayedSteps, ({ title, instruction }) => JSON.stringify([title, instruction]));
   const rows = Array.from(groups.values(), owners => {
     const { step, title, instruction } = owners[0];
-    const textId = `step-text-${esc(step.id)}`;
-    return `<li><strong id="${textId}">${esc(title)}</strong>
-      ${instruction ? `<p>${esc(instruction)}</p>` : ''}
-      ${owners.map(({ step }) => openStepOwnerHtml(step, textId, canSave, today)).join('')}
-    </li>`;
-  }).join('');
-  return `<h3 class="deal-steps-group">${label}</h3>
-    ${rows ? `<ul aria-label="Open steps" role="list">${rows}</ul>` : '<p>No next step set.</p>'}${undo}`;
+    const textId = `step-text-${step.id}`;
+    return el("li", null,
+      el("strong", { "id": textId }, title),
+      "\n      ",
+      instruction ? el("p", null, instruction) : '',
+      "\n      ",
+      owners.map(({ step }) => openStepOwnerHtml(step, textId, canSave, today)),
+      "\n    ",
+    );
+  });
+  return [el("h3", { "class": "deal-steps-group" }, label), "\n    ", rows.length ? el("ul", { "aria-label": "Open steps", "role": "list" }, rows) : el("p", null, "No next step set."), undo];
 }
 
 function dealNextStepsHtml(detail, today, { addStep, callReview, askDoc }) {
   const openSteps = dealOwnerFirstSteps(detail.deal, detail.next_actions);
   const checklists = (detail.next_actions ?? []).filter(step => step.title && step.status === 'open' && stepChecklist(step));
-  return `<section class="deal-next-steps" aria-labelledby="deal-next-steps-heading">
-    <h2 id="deal-next-steps-heading">Next steps</h2><div data-detail-read="step-attention">${attentionLineHtml(detail.deal)}</div>${addStep}
-    <div class="deal-open-steps" data-detail-read="open-steps">${openDealStepsHtml(detail, [...openSteps, ...checklists], today)}</div>
-    <div data-detail-read="suggested">${dealSuggestionsHtml(detail, openSteps, today)}</div>
-    ${callReview}${askDoc}
-  </section>`;
+  return el("section", { "class": "deal-next-steps", "aria-labelledby": "deal-next-steps-heading" },
+    el("h2", { "id": "deal-next-steps-heading" }, "Next steps"),
+    el("div", { "data-detail-read": "step-attention" }, attentionLine(el, detail.deal)),
+    addStep,
+    "\n    ",
+    el("div", { "class": "deal-open-steps", "data-detail-read": "open-steps" },
+      openDealStepsHtml(detail, [...openSteps, ...checklists], today),
+    ),
+    el("div", { "data-detail-read": "suggested" }, dealSuggestionsHtml(detail, openSteps, today)),
+    "\n    ",
+    callReview,
+    askDoc,
+    "\n  ",
+  );
 }
 
 function displayedDealStep(id) {
@@ -2882,7 +3073,7 @@ async function undoRepeatStep(button) {
     $('panelBody').querySelector(`[data-complete-step="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
 
-const callReviewHtml = '<details id="panelCallReview"><summary>Review calls</summary><div></div></details>';
+const callReviewHtml = () => el("details", { "id": "panelCallReview" }, el("summary", null, "Review calls"), el("div", null));
 function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const fromEngine = isEngineDealDetail(detail);
   const planTours = dealToursFromEngine();
@@ -2895,11 +3086,17 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const ended = isClosedDeal(d);
   const stepToday = ended ? undefined : today;
   const stepLabel = stepToday && dueOn && dueOn < stepToday ? 'Overdue action' : 'Next action';
-  const stepSummary = fromEngine ? '' : `
-    ${nextStep ? `<p class="deal-current-action"><span>${stepLabel}</span>: <strong>${nextItem ? renderDealItemButton(d.id, nextItem, nextStep, 'btn btn-quiet') : esc(nextStep)}</strong> · <span>${dueDateHtml(dueOn)}</span></p>` : '<p>No next step or key date set.</p>'}
-    ${otherActions.length ? `${ended ? '' : '<p class="deal-items-label">Also open:</p>'}<ul class="deal-items" aria-label="Other open steps">${otherActions.map(action =>
-      `<li>${esc(action.description.trim())} · ${esc(actorName(action.owner))} · ${dueDateHtml(calendarDay(action.due_on), stepToday)}</li>`
-    ).join('')}</ul>` : ''}`;
+  const stepSummary = fromEngine ? '' : ["\n    ", nextStep ? el("p", { "class": "deal-current-action" },
+    el("span", null, stepLabel),
+    ": ",
+    el("strong", null, nextItem ? dealItemButton(el, d.id, nextItem, nextStep, 'btn btn-quiet') : nextStep),
+    " · ",
+    el("span", null, dueDateHtml(dueOn)),
+  ) : el("p", null, "No next step or key date set."), "\n    ", otherActions.length ? [ended ? '' : el("p", { "class": "deal-items-label" }, "Also open:"), el("ul", { "class": "deal-items", "aria-label": "Other open steps" },
+    otherActions.map(action =>
+      el("li", null, action.description.trim(), " · ", actorName(action.owner), " · ", dueDateHtml(calendarDay(action.due_on), stepToday))
+    ),
+  )] : ''];
   const stepId = state.panelStepId;
   const completedStep = fromEngine && stepId && detail.next_actions?.find(step => step.id === stepId && step.status === 'done');
   const itemOwners = fromEngine ? new Map(detail.next_actions?.map(step => [step.id, step.owner])) : undefined;
@@ -2911,66 +3108,190 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const nextParking = detail.next_deal_saves === true;
   const engineSaves = nextParking || dealsSaveToEngine();
   const parkingSummary = nextParking && parked ? parkingDetailsHtml(d)
-    : parkingNote ? `<p>${esc(parkingNote)}</p>${parker}` : parker || '<p>Parked</p>';
+    : parkingNote ? [el("p", null, parkingNote), parker] : parker || el("p", null, "Parked");
   const controlsAvailable = (state.deals.has(d.id) || (state.nextDealSaves && Number.isSafeInteger(d.seen))) && !ended;
   const canAddCriticalDate = canAddDealDate(detail);
-  const phaseMove = !fromEngine && !ended ? autoHtml(d) : '';
-  const stepsHtml = (tail = '') => `<section class="deal-opening-snapshot" aria-label="Deal snapshot">
-      <div data-detail-read="step-overview">
-      ${renderInvoiceClose(d, state.nextDealSaves)}
-      ${!fromEngine && phaseMove ? `<div data-phase-move aria-live="polite">${phaseMove}</div>` : ''}
-      ${!fromEngine && ended && (nextStep || otherActions.length) ? `<section aria-labelledby="ended-deal-steps"><h3 id="ended-deal-steps">Open before this deal ended</h3>${stepSummary}</section>` : stepSummary}
-      ${completedStep ? `<section aria-label="Completed step"${stepFocusAttrs(completedStep)}>
-      <h2>Completed step</h2><p>${esc(completedStep.description)}</p>${stepOrigin(completedStep)}
-    </section>` : ''}
-      </div>
-      ${fromEngine ? dealNextStepsHtml(detail, stepToday, {
-        addStep: ownStep ? `<details id="detailNextStepEditor" class="deal-step-editor"><summary>Add step</summary>${dealUpdateFormHtml(true, true)}</details>` : '',
-        callReview: engineMode ? callReviewHtml : '',
-        askDoc: engineMode ? `<a class="btn btn-quiet" href="/doc-chats?deal=${encodeURIComponent(d.id)}&amp;workflow=deal_follow_up">Ask Doc for an update</a>` : '' })
-      : ownStep ? `<details id="detailNextStepEditor" class="deal-step-editor"><summary>Add next step</summary>${dealUpdateFormHtml(true)}</details>` : ''}
-    ${tail}</section>`;
-  const snapshotHtml = `<div data-detail-read="snapshot">
-    <div class="deal-alert">${renderDealItems({...d,items:items.filter(item => item !== nextItem)},{today:stepToday,buttons:true,empty:false,itemOwners})}</div>
-      ${renderSnapshotFacts(d, fromEngine)}
-      ${!fromEngine && d.client_portal_url ? renderClientPortalLink(d.client_portal_url) || '<p>Client website link is invalid.</p>' : ''}
-      </div>`;
-  const ownerHtml = `<div data-detail-read="board-controls" data-available="${controlsAvailable}">${controlsAvailable ? `<div class="detail-actions"><div class="detail-controls" data-slv-field="owner_user_id"><label>Owner<select id="detailOwner">${fromEngine ? '' : '<option value="">Unassigned</option>'}${['joe','dell'].map(owner => `<option value="${owner}"${owner === d.owner ? ' selected' : ''}>${actorName(owner)}</option>`).join('')}</select></label></div>${fromEngine ? '' : `<div data-detail-read="parking" data-parked="${parked}" data-next-parking="${nextParking}">${parked ? `${parkingSummary}<button type="button" class="btn" data-revive="${esc(d.id)}">Revive</button>` : parkFormHtml(nextParking)}</div>`}</div>` : ''}</div>`;
-  const prospectHtml = `<div data-detail-read="prospect">${!engineSaves && controlsAvailable && prospect?.client_status === 'prospect' ? `<form id="detailInactiveForm"><p>Inactive prospects return to Leads.</p><label>Reason<input name="reason" maxlength="1000" required value="${esc(pendingProspect?.request.reason || '')}"${pendingProspect ? ' readonly' : ''}></label><button class="btn" type="submit">${pendingProspect ? 'Check outcome' : 'Mark inactive'}</button><p role="status" data-prospect-status>${pendingProspect ? 'Confirmation pending for this prospect. Check outcome to retry the same request.' : ''}</p></form>` : ''}</div>`;
-  return `<section id="workspace-overview" role="tabpanel" aria-labelledby="tab-overview">${renderCriticalDates(detail, Date.now(), state.nextDealSaves && Number.isSafeInteger(d.seen), canAddCriticalDate)}
-    <div data-detail-read="add-critical-date" data-available="${canAddCriticalDate}">${canAddCriticalDate ? criticalDateFormHtml() : ''}</div>
-    <div class="deal-freshness">${fromEngine ? `<a class="btn btn-quiet" data-deal-playbook href="/knowledge?tab=playbook&deal=${encodeURIComponent(d.id)}">Deal workflow playbook</a>` : ''}<time id="detailUpdated" title="Last updated"></time><button class="btn icon-btn" type="button" data-refresh-detail aria-label="Refresh deal" title="Refresh">↻</button></div><p id="detailReadStatus" role="status"></p>
-    ${fromEngine ? `<p id="detailStepStatus" role="status"></p><div class="deal-parked-line notice" data-tone="hold" data-detail-read="parked" data-slv-field="operating_state">${parked ? `${parkingSummary}${controlsAvailable ? `<button type="button" class="btn" data-revive="${esc(d.id)}">Revive</button>` : ''}` : ''}</div>` : ''}
-    <div data-detail-read="path" data-slv-field="phase">${dealPathHtml({ phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) })}</div>${fromEngine ? `<div class="deal-overview-grid"><div class="deal-overview-primary">${engineMode ? '<div id="dealSinceLastVisit"></div>' : ''}${stepsHtml(`${snapshotHtml}${ownStep ? '' : dealUpdateFormHtml(false)}`)}
-      <div data-detail-read="overview-note" data-can-note="${Boolean(state.selfActor)}">${renderOverviewNoteForm({ note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor), ports: activityPorts })}</div></div>
-      <div class="deal-overview-side">
-        <div data-empty-tabs>${emptyTabRowsHtml()}</div>
-        <div data-detail-read="latest">${renderLatestActivity(detail, { planTours, ports: activityPorts })}</div>
-        ${dealOverviewCatchUpSlotHtml({ id: d.id, name: dealTitle(d) }, Boolean(engineMode))}
-      </div>
-      <div class="deal-overview-details">
-        ${engineMode ? '<section class="deal-side-tile" aria-label="Ask Doc about this deal"><h2>Ask Doc to</h2><div id="dealSkills"></div></section>' : ''}
-        <div data-detail-read="invoice">${dealInvoiceHtml(detail.invoice, dateCaption)}</div>
-        ${engineMode ? '<div id="dealHeldInvoices"></div>' : ''}
-        <div data-detail-read="vendors">${dealPeopleHtml(d, detail.participants)}</div>
-        ${ownerHtml}${prospectHtml}${requirementEmailHtml(d)}
-        ${detail.next_deal_saves ? '<details class="deal-side-tile deal-field-history-disclosure" id="dealFieldHistoryDetails"><summary>Earlier values &amp; restore</summary><div id="dealFieldHistory"></div></details>' : ''}
-        <div class="deal-park-line" data-detail-read="parking" data-parked="${parked}" data-next-parking="${nextParking}" data-available="${controlsAvailable}">${controlsAvailable && !parked ? parkFormHtml(nextParking) : ''}</div>
-      </div></div>` : `<div class="deal-overview-grid"><div class="deal-overview-primary">${stepsHtml(snapshotHtml)}
-      <div data-detail-read="checklist"></div>
-      ${ownStep ? '' : dealUpdateFormHtml(false)}</div>
-      <div class="deal-overview-side"><div data-detail-read="updates">${renderDealUpdates(detail, Date.now(), { engineSignIn: engineMode, noteHtml: text => linkRecordNames(text, detail.record_links) })}</div></div>
-      <div class="deal-overview-details"><section id="panelEmailFollowups" aria-label="Email follow-ups"><p role="status">Updating email follow-ups…</p></section>
-      ${engineMode ? `${callReviewHtml}\n      ` : ''}${requirementEmailHtml(d)}
-      <div data-detail-read="vendors">${renderDealVendors(d.vendors)}</div>${ownerHtml}${prospectHtml}</div></div>`}</section>
-    <section id="workspace-documents" role="tabpanel" aria-labelledby="tab-documents" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Documents</h2></div><div data-detail-read="filed-documents">${filedDocumentsHtml(detail.documents)}</div>${detail.next_deal_saves ? '<div id="deal-document-upload"></div>' : ''}<div id="dealOfferRounds"></div>` : ''}</section>
-    <section id="workspace-client-portal" role="tabpanel" aria-labelledby="tab-client-portal" hidden>${fromEngine ? `<div data-detail-read="client-website"><template>${clientPortalHtml({ deal: d.id, url: d.client_portal_url, clientName: d.client_name })}</template></div>${engineMode ? '<div id="dealPortalWebsiteSkill"></div>' : ''}<div id="deal-client-copy"></div>` : ''}</section>
-    <section id="workspace-tours" role="tabpanel" aria-labelledby="tab-tours" hidden>${fromEngine && engineMode && planTours ? '<div id="dealToursWebsiteSkill" hidden></div>' : ''}<div id="dealToursContent">${engineMode ? '<p>Not available yet</p>' : ''}</div></section>
-    <section id="workspace-plan" role="tabpanel" aria-labelledby="tab-plan" hidden></section>
-    <section id="workspace-activity" role="tabpanel" aria-labelledby="tab-activity" hidden>${fromEngine ? `<div class="workspace-tab-heading"><h2>Activity</h2><button class="btn btn-quiet" type="button" data-activity-find>Find in Activity</button></div>${activityPanel(detail, planTours)}` : `<div data-detail-read="events">${workspaceEventsHtml(detail, nextItem)}</div>${renderDealTimeline(detail)}
-      <h2>Correspondence &amp; notes</h2>
-      <details id="panelEvidenceSection"><summary>Threads &amp; meetings</summary><div id="panelEvidence"></div></details>
-      <div data-detail-read="notes">${workspaceNotesHtml(detail)}</div>`}</section>`;
+  const phaseMove = !fromEngine && !ended ? automaticMoveNode(el, d) : '';
+  const stepsHtml = (tail = '') => el("section", { "class": "deal-opening-snapshot", "aria-label": "Deal snapshot" },
+    el("div", { "data-detail-read": "step-overview" },
+      "\n      ",
+      invoiceCloseNodes(el, d, state.nextDealSaves),
+      "\n      ",
+      !fromEngine && phaseMove ? el("div", { "data-phase-move": "", "aria-live": "polite" }, phaseMove) : '',
+      "\n      ",
+      !fromEngine && ended && (nextStep || otherActions.length) ? el("section", { "aria-labelledby": "ended-deal-steps" },
+        el("h3", { "id": "ended-deal-steps" }, "Open before this deal ended"),
+        stepSummary,
+      ) : stepSummary,
+      "\n      ",
+      completedStep ? el("section", { "aria-label": "Completed step", ...stepFocusAttrs(completedStep) },
+        el("h2", null, "Completed step"),
+        el("p", null, completedStep.description),
+        stepOrigin(completedStep),
+        "\n    ",
+      ) : '',
+      "\n      ",
+    ),
+    "\n      ",
+    fromEngine ? dealNextStepsHtml(detail, stepToday, {
+        addStep: ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
+          el("summary", null, "Add step"),
+          dealUpdateFormHtml(true, true),
+        ) : '',
+        callReview: engineMode ? callReviewHtml() : '',
+        askDoc: engineMode ? el("a", { "class": "btn btn-quiet", "href": `/doc-chats?deal=${encodeURIComponent(d.id)}&workflow=deal_follow_up` },
+          "Ask Doc for an update",
+        ) : '' }) : ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
+      el("summary", null, "Add next step"),
+      dealUpdateFormHtml(true),
+    ) : '',
+    "\n    ",
+    tail,
+  );
+  const snapshotHtml = el("div", { "data-detail-read": "snapshot" },
+    el("div", { "class": "deal-alert" },
+      dealItemNodes(el, {...d,items:items.filter(item => item !== nextItem)},{today:stepToday,buttons:true,empty:false,itemOwners}),
+    ),
+    "\n      ",
+    renderSnapshotFacts(d, fromEngine),
+    "\n      ",
+    !fromEngine && d.client_portal_url ? clientPortalLink(el, d.client_portal_url) || el("p", null, "Client website link is invalid.") : '',
+    "\n      ",
+  );
+  const ownerHtml = el("div", { "data-detail-read": "board-controls", "data-available": controlsAvailable },
+    controlsAvailable ? el("div", { "class": "detail-actions" },
+      el("div", { "class": "detail-controls", "data-slv-field": "owner_user_id" },
+        el("label", null,
+          "Owner",
+          el("select", { "id": "detailOwner" },
+            fromEngine ? '' : el("option", { "value": "" }, "Unassigned"),
+            ['joe','dell'].map(owner => el("option", { "value": owner, ...(owner === d.owner ? { "selected": "" } : null) }, actorName(owner))),
+          ),
+        ),
+      ),
+      fromEngine ? '' : el("div", { "data-detail-read": "parking", "data-parked": parked, "data-next-parking": nextParking },
+        parked ? [parkingSummary, el("button", { "type": "button", "class": "btn", "data-revive": d.id }, "Revive")] : parkFormHtml(nextParking),
+      ),
+    ) : '',
+  );
+  const prospectHtml = el("div", { "data-detail-read": "prospect" },
+    !engineSaves && controlsAvailable && prospect?.client_status === 'prospect' ? el("form", { "id": "detailInactiveForm" },
+      el("p", null, "Inactive prospects return to Leads."),
+      el("label", null,
+        "Reason",
+        el("input", { "name": "reason", "maxlength": "1000", "required": "", "value": pendingProspect?.request.reason || '', ...(pendingProspect ? { "readonly": "" } : null) }),
+      ),
+      el("button", { "class": "btn", "type": "submit" }, pendingProspect ? 'Check outcome' : 'Mark inactive'),
+      el("p", { "role": "status", "data-prospect-status": "" },
+        pendingProspect ? 'Confirmation pending for this prospect. Check outcome to retry the same request.' : '',
+      ),
+    ) : '',
+  );
+  return [el("section", { "id": "workspace-overview", "role": "tabpanel", "aria-labelledby": "tab-overview" },
+    criticalDateNodes(el, detail, Date.now(), state.nextDealSaves && Number.isSafeInteger(d.seen), canAddCriticalDate),
+    "\n    ",
+    el("div", { "data-detail-read": "add-critical-date", "data-available": canAddCriticalDate },
+      canAddCriticalDate ? criticalDateFormHtml() : '',
+    ),
+    el("div", { "class": "deal-freshness" },
+      fromEngine ? el("a", { "class": "btn btn-quiet", "data-deal-playbook": "", "href": `/knowledge?tab=playbook&deal=${encodeURIComponent(d.id)}` },
+        "Deal workflow playbook",
+      ) : '',
+      el("time", { "id": "detailUpdated", "title": "Last updated" }),
+      el("button", { "class": "btn icon-btn", "type": "button", "data-refresh-detail": "", "aria-label": "Refresh deal", "title": "Refresh" },
+        "↻",
+      ),
+    ),
+    el("p", { "id": "detailReadStatus", "role": "status" }),
+    "\n    ",
+    fromEngine ? [el("p", { "id": "detailStepStatus", "role": "status" }), el("div", { "class": "deal-parked-line notice", "data-tone": "hold", "data-detail-read": "parked", "data-slv-field": "operating_state" },
+      parked ? [parkingSummary, controlsAvailable ? el("button", { "type": "button", "class": "btn", "data-revive": d.id }, "Revive") : ''] : '',
+    )] : '',
+    "\n    ",
+    el("div", { "data-detail-read": "path", "data-slv-field": "phase" },
+      dealPath(document, { phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) }),
+    ),
+    fromEngine ? el("div", { "class": "deal-overview-grid" },
+      el("div", { "class": "deal-overview-primary" },
+        engineMode ? el("div", { "id": "dealSinceLastVisit" }) : '',
+        stepsHtml([snapshotHtml, ownStep ? '' : dealUpdateFormHtml(false)]),
+        "\n      ",
+        el("div", { "data-detail-read": "overview-note", "data-can-note": Boolean(state.selfActor) },
+          renderOverviewNoteForm(document, { note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor) }),
+        ),
+      ),
+      el("div", { "class": "deal-overview-side" },
+        el("div", { "data-empty-tabs": "" }, emptyTabRowsHtml()),
+        el("div", { "data-detail-read": "latest" }, renderLatestActivity(document, detail, { planTours, ports: activityPorts })),
+        "\n        ",
+        dealOverviewCatchUpSlot(document, { id: d.id, name: dealTitle(d) }, Boolean(engineMode)),
+        "\n      ",
+      ),
+      el("div", { "class": "deal-overview-details" },
+        "\n        ",
+        engineMode ? el("section", { "class": "deal-side-tile", "aria-label": "Ask Doc about this deal" },
+          el("h2", null, "Ask Doc to"),
+          el("div", { "id": "dealSkills" }),
+        ) : '',
+        "\n        ",
+        el("div", { "data-detail-read": "invoice" }, dealInvoiceSection(document, detail.invoice, dateCaption)),
+        "\n        ",
+        engineMode ? el("div", { "id": "dealHeldInvoices" }) : '',
+        "\n        ",
+        el("div", { "data-detail-read": "vendors" }, dealPeopleSection(document, d, detail.participants)),
+        "\n        ",
+        ownerHtml,
+        prospectHtml,
+        requirementEmailHtml(d),
+        "\n        ",
+        detail.next_deal_saves ? el("details", { "class": "deal-side-tile deal-field-history-disclosure", "id": "dealFieldHistoryDetails" },
+          el("summary", null, "Earlier values & restore"),
+          el("div", { "id": "dealFieldHistory" }),
+        ) : '',
+        "\n        ",
+        el("div", { "class": "deal-park-line", "data-detail-read": "parking", "data-parked": parked, "data-next-parking": nextParking, "data-available": controlsAvailable },
+          controlsAvailable && !parked ? parkFormHtml(nextParking) : '',
+        ),
+      ),
+    ) : el("div", { "class": "deal-overview-grid" },
+      el("div", { "class": "deal-overview-primary" },
+        stepsHtml(snapshotHtml),
+        "\n      ",
+        el("div", { "data-detail-read": "checklist" }),
+        "\n      ",
+        ownStep ? '' : dealUpdateFormHtml(false),
+      ),
+      el("div", { "class": "deal-overview-side" },
+        el("div", { "data-detail-read": "updates" },
+          dealUpdateNodes(el, detail, Date.now(), { engineSignIn: engineMode, noteNodes: text => linkedRecordNodes(document, text, detail.record_links) }),
+        ),
+      ),
+      el("div", { "class": "deal-overview-details" },
+        el("section", { "id": "panelEmailFollowups", "aria-label": "Email follow-ups" },
+          el("p", { "role": "status" }, "Updating email follow-ups…"),
+        ),
+        "\n      ",
+        engineMode ? [callReviewHtml(), "\n      "] : '',
+        requirementEmailHtml(d),
+        "\n      ",
+        el("div", { "data-detail-read": "vendors" }, dealVendorNodes(el, d.vendors)),
+        ownerHtml,
+        prospectHtml,
+      ),
+    ),
+  ), el("section", { "id": "workspace-documents", "role": "tabpanel", "aria-labelledby": "tab-documents", "hidden": "" },
+    fromEngine ? [el("div", { "class": "workspace-tab-heading" }, el("h2", null, "Documents")), el("div", { "data-detail-read": "filed-documents" }, filedDocumentsHtml(detail.documents)), detail.next_deal_saves ? el("div", { "id": "deal-document-upload" }) : '', el("div", { "id": "dealOfferRounds" })] : '',
+  ), el("section", { "id": "workspace-client-portal", "role": "tabpanel", "aria-labelledby": "tab-client-portal", "hidden": "" },
+    fromEngine ? [el("div", { "data-detail-read": "client-website" }, templateNode(clientPortalNodes(document, { deal: d.id, url: d.client_portal_url, clientName: d.client_name }))), engineMode ? el("div", { "id": "dealPortalWebsiteSkill" }) : '', el("div", { "id": "deal-client-copy" })] : '',
+  ), el("section", { "id": "workspace-tours", "role": "tabpanel", "aria-labelledby": "tab-tours", "hidden": "" },
+    fromEngine && engineMode && planTours ? el("div", { "id": "dealToursWebsiteSkill", "hidden": "" }) : '',
+    el("div", { "id": "dealToursContent" }, engineMode ? el("p", null, "Not available yet") : ''),
+  ), el("section", { "id": "workspace-plan", "role": "tabpanel", "aria-labelledby": "tab-plan", "hidden": "" }), el("section", { "id": "workspace-activity", "role": "tabpanel", "aria-labelledby": "tab-activity", "hidden": "" },
+    fromEngine ? [el("div", { "class": "workspace-tab-heading" },
+      el("h2", null, "Activity"),
+      el("button", { "class": "btn btn-quiet", "type": "button", "data-activity-find": "" }, "Find in Activity"),
+    ), activityPanel(detail, planTours)] : [el("div", { "data-detail-read": "events" }, workspaceEventsHtml(detail, nextItem)), dealTimelineNodes(el, detail), "\n      ", el("h2", null, "Correspondence & notes"), el("details", { "id": "panelEvidenceSection" }, el("summary", null, "Threads & meetings"), el("div", { "id": "panelEvidence" })), el("div", { "data-detail-read": "notes" }, workspaceNotesHtml(detail))],
+  )];
 }
 const activityPorts = {
   businessDay, compareInstants, escapeText, emailSubject, calendarDay, changeText, dateCaption,
@@ -2994,14 +3315,14 @@ function mountDealSharedNote(detail) {
   for (const formId of ["activityNoteForm", "overviewNoteForm"]) note.mount($(formId));
 }
 function activityPanel(detail, planTours) {
-  const view = renderDealActivity(detail, {
+  const view = renderDealActivity(document, detail, {
     planTours, now: new Date(), fold: foldEmailBody, filter: activityFilter, note: activityNoteDrafts.get(detail.deal.id) ?? '',
-    canNote: Boolean(state.selfActor), link: text => linkRecordNames(text, detail.record_links),
-    open: activityOpen, emailHtml: id => activityEmailHtml(detail, id), ports: activityPorts,
+    canNote: Boolean(state.selfActor), link: text => linkedRecordNodes(document, text, detail.record_links),
+    open: activityOpen, emailNodes: id => activityEmailHtml(detail, id), ports: activityPorts,
   });
   activityFilter = view.filter;
   activityOpen = view.open;
-  return view.html;
+  return view.element;
 }
 
 // A filed email's cleaned conversation by deal and email: null while its read runs, 'failed' when it could not be read.
@@ -3036,23 +3357,42 @@ const threadKey = (detail, id) => `${detail.deal.id}:${id}`;
 function activityEmailHtml(detail, id) {
   const today = businessDay(new Date());
   // An opened email is already filed to this deal, so filing it again is never offered.
-  const suggestions = detail.email_follow_ups.filter(row => row.email?.activity_id === id && row.kind !== 'file_to_deal')
-    .map(row => suggestionHtml(row, today, detail.next_deal_saves, false)).join('')
-    .replace(/(id|for|aria-labelledby)="suggestion-/g, '$1="activity-suggestion-');
-  return `${suggestions ? `<ul class="deal-suggestions activity-suggestions">${suggestions}</ul>` : ''}<div data-activity-thread="${esc(id)}">${activityThreadHtml(activityThreads.get(threadKey(detail, id)))}</div>`;
+  const suggestions = detail.email_follow_ups.filter(row => row.email?.activity_id === id && row.kind !== "file_to_deal")
+    .map(row => suggestionHtml(row, today, detail.next_deal_saves, false, null, "activity-suggestion"));
+  return [
+    suggestions.length ? el("ul", { class: "deal-suggestions activity-suggestions" }, suggestions) : null,
+    el("div", { "data-activity-thread": id }, activityThreadHtml(activityThreads.get(threadKey(detail, id)))),
+  ];
 }
 function activityThreadHtml(thread) {
-  if (thread === undefined || thread === null) return '<p role="status">Loading the conversation…</p>';
-  if (thread === 'failed') return '<p role="status">The conversation couldn\'t be loaded.</p><button class="btn" type="button" data-activity-retry>Retry</button>';
-  if (!thread.length) return '<p>This email\'s text isn\'t in your mailbox.</p>';
+  if (thread === undefined || thread === null) return el("p", { "role": "status" }, "Loading the conversation…");
+  if (thread === 'failed') {
+    const button = el("button", { class: "btn", type: "button" }, "Retry");
+    button.dataset.activityRetry = "";
+    return [el("p", { role: "status" }, "The conversation couldn't be loaded."), button];
+  }
+  if (!thread.length) return el("p", null, "This email's text isn't in your mailbox.");
   const earlier = thread.some(message => message.earlier.length);
-  return `${thread.map(message => {
-    const mark = filedSendOutcomeHtml(message.sendOutcome, message.id);
-    return `<article class="activity-message"><p class="deal-suggestion-from">From ${esc(message.sender)} · <time datetime="${esc(message.occurredAt)}">${esc(message.sent)}</time>${mark ? ` ${mark}` : ''}</p><div class="activity-message-body" data-email-quote-source="${esc(message.id)}">${
-      message.paragraphs.map(text => `<p>${esc(text)}</p>`).join('')}</div>${
-      message.earlier.length ? `<div class="activity-earlier" data-email-quote-source="${esc(message.id)}" data-email-quote-part="folded"${activityFullEmails ? '' : ' hidden'}>${message.earlier.map(text => `<p>${esc(text)}</p>`).join('')}</div>` : ''}</article>`;
-  }).join('')}${
-    earlier ? `<button class="btn btn-quiet" type="button" data-activity-full aria-expanded="${activityFullEmails}">${activityFullEmails ? 'Hide the full emails' : 'Show the full emails'}</button>` : ''}`;
+  return [thread.map(message => {
+    const mark = filedSendOutcome(document, message.sendOutcome, message.id);
+    return el("article", { "class": "activity-message" },
+      el("p", { "class": "deal-suggestion-from" },
+        "From ",
+        message.sender,
+        " · ",
+        el("time", { "datetime": message.occurredAt }, message.sent),
+        mark ? [' ', mark] : null,
+      ),
+      el("div", { "class": "activity-message-body", "data-email-quote-source": message.id },
+        message.paragraphs.map(text => el("p", null, text)),
+      ),
+      message.earlier.length ? el("div", { "class": "activity-earlier", "data-email-quote-source": message.id, "data-email-quote-part": "folded", ...(activityFullEmails ? null : { "hidden": "" }) },
+        message.earlier.map(text => el("p", null, text)),
+      ) : '',
+    );
+  }), earlier ? el("button", { "class": "btn btn-quiet", "type": "button", "data-activity-full": "", "aria-expanded": activityFullEmails },
+    activityFullEmails ? 'Hide the full emails' : 'Show the full emails',
+  ) : ''];
 }
 function mountActivityQuotes(pane, detail, emailId, thread) {
   activityQuotePane?.dispose();
@@ -3081,7 +3421,7 @@ async function loadActivityThread(detail) {
   const activePane = $('panelBody').querySelector('.activity-pane');
   const slot = activePane?.querySelector(`[data-activity-thread="${CSS.escape(id)}"]`);
   if (slot && state.panelDetail?.deal.id === detail.deal.id) {
-    slot.innerHTML = activityThreadHtml(thread);
+    slot.replaceChildren(fragment(activityThreadHtml(thread)));
     mountActivityQuotes(activePane, detail, id, thread);
   }
 }
@@ -3109,7 +3449,7 @@ function showActivityItem(key) {
   activityOpen = key;
   disposeActivityPane();
   const template = document.createElement('div');
-  template.innerHTML = activityPanel(detail, dealToursFromEngine());
+  template.replaceChildren(fragment(activityPanel(detail, dealToursFromEngine())));
   const fresh = template.firstElementChild;
   current.replaceWith(fresh);
   fresh.querySelector('.activity-list').scrollTop = scroll;
@@ -3162,30 +3502,44 @@ function clearance({ top, bottom }, floor, ceiling) {
   return 0;
 }
 function dealUpdateFormHtml(stepEditor, engine = false) {
-  const stepFields = `<div class="deal-next-step-fields"><label for="dealUpdateStep">${stepEditor ? 'Your next step' : 'Next step'}</label><textarea id="dealUpdateStep" name="step" maxlength="10000" autocomplete="off"></textarea><label for="dealUpdateDate">Next date</label><input id="dealUpdateDate" name="date" type="date" min="${businessDay()}"><small id="detailUpdateDateHint" hidden>Current next date is overdue.</small></div>`;
-  const noteField = `<label for="dealUpdate">${stepEditor ? 'Note' : 'Update'}</label><textarea id="dealUpdate" name="text" rows="2" maxlength="10000"${stepEditor ? '' : ' required'}></textarea>`;
-  return `<form id="detailUpdateForm" class="deal-update-form" novalidate>
-    ${stepEditor ? `${stepFields}${engine ? `<label id="dealStepRepeatLabel" for="dealStepRepeat">Repeat</label><select id="dealStepRepeat" name="cadence">${repeatOptions}</select>` : ''}<details id="detailNoteEditor"><summary>Add a note</summary>${noteField}</details>`
-      : `${noteField}<details id="detailNextStepEditor"><summary>Change next step</summary>${stepFields}</details>`}
-    <button class="btn btn-primary" type="submit">${stepEditor ? 'Save next step' : 'Add update'}</button>
-    <button class="btn" type="button" data-review-update-step hidden>Review current next step</button>
-    <button class="btn btn-quiet" type="button" data-discard-update hidden>Discard draft</button>
-    <p id="detailUpdateStatus" role="status"></p>
-  </form>`;
+  const stepFields = el("div", { "class": "deal-next-step-fields" },
+    el("label", { "for": "dealUpdateStep" }, stepEditor ? 'Your next step' : 'Next step'),
+    el("textarea", { "id": "dealUpdateStep", "name": "step", "maxlength": "10000", "autocomplete": "off" }),
+    el("label", { "for": "dealUpdateDate" }, "Next date"),
+    el("input", { "id": "dealUpdateDate", "name": "date", "type": "date", "min": businessDay() }),
+    el("small", { "id": "detailUpdateDateHint", "hidden": "" }, "Current next date is overdue."),
+  );
+  const noteField = [el("label", { "for": "dealUpdate" }, stepEditor ? 'Note' : 'Update'), el("textarea", { "id": "dealUpdate", "name": "text", "rows": "2", "maxlength": "10000", ...(stepEditor ? null : { "required": "" }) })];
+  return el("form", { "id": "detailUpdateForm", "class": "deal-update-form", "novalidate": "" },
+    "\n    ",
+    stepEditor ? [stepFields, engine ? [el("label", { "id": "dealStepRepeatLabel", "for": "dealStepRepeat" }, "Repeat"), el("select", { "id": "dealStepRepeat", "name": "cadence" }, repeatOptionNodes(document))] : '', el("details", { "id": "detailNoteEditor" }, el("summary", null, "Add a note"), noteField)] : [noteField, el("details", { "id": "detailNextStepEditor" }, el("summary", null, "Change next step"), stepFields)],
+    "\n    ",
+    el("button", { "class": "btn btn-primary", "type": "submit" }, stepEditor ? 'Save next step' : 'Add update'),
+    el("button", { "class": "btn", "type": "button", "data-review-update-step": "", "hidden": "" }, "Review current next step"),
+    el("button", { "class": "btn btn-quiet", "type": "button", "data-discard-update": "", "hidden": "" }, "Discard draft"),
+    el("p", { "id": "detailUpdateStatus", "role": "status" }),
+  );
 }
 function criticalDateFormHtml() {
-  return `<div popover id="addDatePanel" class="date-panel" role="dialog" aria-labelledby="addDateTitle"><h3 id="addDateTitle">Add critical date</h3>
-    <form id="detailAddDateForm">
-      <div><label for="criticalDateKind">Kind</label><select id="criticalDateKind" name="kind" required><option value="">Choose a kind</option>
-        ${CRITICAL_DATE_OPTIONS.map(([kind, label]) => `<option value="${kind}">${label}</option>`).join('')}
-      </select></div>
-      <label>Date<input name="due_on" type="date" required></label>
-      <label>Where did this date come from?<input name="source" maxlength="1000" required></label>
-      <label>Note (optional)<input name="note" maxlength="1000"></label>
-      <button class="btn" type="submit">Save critical date</button>
-      <p role="status"></p>
-    </form>
-  </div>`;
+  return el("div", { "popover": "", "id": "addDatePanel", "class": "date-panel", "role": "dialog", "aria-labelledby": "addDateTitle" },
+    el("h3", { "id": "addDateTitle" }, "Add critical date"),
+    el("form", { "id": "detailAddDateForm" },
+      el("div", null,
+        el("label", { "for": "criticalDateKind" }, "Kind"),
+        el("select", { "id": "criticalDateKind", "name": "kind", "required": "" },
+          el("option", { "value": "" }, "Choose a kind"),
+          "\n        ",
+          CRITICAL_DATE_OPTIONS.map(([kind, label]) => el("option", { "value": kind }, label)),
+          "\n      ",
+        ),
+      ),
+      el("label", null, "Date", el("input", { "name": "due_on", "type": "date", "required": "" })),
+      el("label", null, "Where did this date come from?", el("input", { "name": "source", "maxlength": "1000", "required": "" })),
+      el("label", null, "Note (optional)", el("input", { "name": "note", "maxlength": "1000" })),
+      el("button", { "class": "btn", "type": "submit" }, "Save critical date"),
+      el("p", { "role": "status" }),
+    ),
+  );
 }
 
 async function addCriticalDate(deal, form, values) {
@@ -3306,7 +3660,7 @@ async function readPanel(id) {
       $('detailReadStatus').textContent = '';
       $('panelTitle').textContent = dealTitle(detail.deal);
       renderWorkspaceFacts(detail);
-      const template = document.createElement('div'); template.innerHTML = workspaceHtml(detail);
+      const template = document.createElement('div'); template.replaceChildren(fragment(workspaceHtml(detail)));
       for (let fresh of template.querySelectorAll('[data-detail-read]')) {
         const current = $('panelBody').querySelector(`[data-detail-read="${fresh.dataset.detailRead}"]`);
         if (!current) continue;
@@ -3318,7 +3672,7 @@ async function readPanel(id) {
         if (fresh.dataset.detailRead === 'parking' && fresh.dataset.parked === 'false'
             && current.dataset.parked === 'false' && current.dataset.nextParking === fresh.dataset.nextParking
             && current.dataset.available === fresh.dataset.available) continue;
-        if (current.innerHTML !== fresh.innerHTML) {
+        if (!sameChildren(current, fresh)) {
           const expanded = new Set([...current.querySelectorAll('.deal-note details[open]')].map(n => n.closest('.deal-note').dataset.id));
           const focused = current.contains(document.activeElement) ? document.activeElement : null;
           const historyOpen = current.querySelector('.updates-history')?.open;
@@ -3379,7 +3733,7 @@ async function readPanel(id) {
     const message = 'Updates temporarily unavailable';
     const status = $('detailReadStatus');
     if (status) status.textContent = message;
-    else $('panelBody').innerHTML = `<p role="status">${message}</p><button class="btn" type="button" data-refresh-detail>Retry</button>`;
+    else $('panelBody').replaceChildren(fragment([el("p", { "role": "status" }, message), el("button", { "class": "btn", "type": "button", "data-refresh-detail": "" }, "Retry")]));
     return false;
   }
 }
@@ -3394,10 +3748,10 @@ async function refreshEvidence(detail, id, seq) {
   if (state.panelDeal !== id || seq !== panelReadSequence) return;
   if (!$('panelEvidenceSection')?.open) return;
   const root = $('panelEvidence');
-  const template = document.createElement('div'); template.innerHTML = renderEvidence(evidence);
-  if (root.innerHTML === template.innerHTML) return;
+  const template = document.createElement('div'); template.replaceChildren(fragment(evidenceNodes(el, evidence)));
+  if (sameChildren(root, template)) return;
   const expanded = new Set([...root.querySelectorAll('details[open]')].map(n => n.querySelector('summary')?.textContent));
-  root.innerHTML = template.innerHTML;
+  root.replaceChildren(...template.childNodes);
   root.querySelectorAll('details').forEach(n => { if (expanded.has(n.querySelector('summary')?.textContent)) n.open = true; });
 }
 
@@ -3481,7 +3835,7 @@ function paintPanel(detail) {
   const linkedProperty = toursParams.get('deal') === detail.deal.id ? toursParams.get('property') : null;
   const property = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linkedProperty ?? '') ? linkedProperty : null;
   disposePanelCallReview();
-  $('panelBody').innerHTML = workspaceHtml(detail, engineMode);
+  $('panelBody').replaceChildren(fragment(workspaceHtml(detail, engineMode)));
   const updateForm = $('detailUpdateForm');
   enhanceDealDate(updateForm?.elements.date, 'Next date', raw => {
     if (!updateDraft) return;
@@ -3607,20 +3961,27 @@ function paintPanel(detail) {
       if (engineMode && property) {
         const engineProperty = detail.properties?.find(({ id }) => id === property.toLowerCase());
         if (!engineProperty) {
-          root.innerHTML = '<p>This property is no longer on this deal.</p>';
+          root.replaceChildren(fragment(el("p", null, "This property is no longer on this deal.")));
           return;
         }
         const { name, address } = engineProperty;
-        root.innerHTML = `<section aria-label="Property from tour feedback">
-          <h2 tabindex="-1">${esc(name || address)}</h2>
-          ${name ? `<p>${esc(address)}</p>` : ''}
-          ${planTours ? `<a href="${esc(toursUrl)}">See deal tours</a>` : ''}
-        </section>`;
+        root.replaceChildren(fragment(el("section", { "aria-label": "Property from tour feedback" },
+          el("h2", { "tabindex": "-1" }, name || address),
+          "\n          ",
+          name ? el("p", null, address) : '',
+          "\n          ",
+          planTours ? el("a", { "href": toursUrl }, "See deal tours") : '',
+          "\n        ",
+        )));
         root.querySelector('h2').focus();
         return;
       }
       if (property) {
-        root.innerHTML = `<section aria-label="Property from tour feedback"><h2 tabindex="-1">Property from tour feedback</h2><p role="status">Loading property…</p><a href="${esc(toursUrl)}">See deal tours</a></section>`;
+        root.replaceChildren(fragment(el("section", { "aria-label": "Property from tour feedback" },
+          el("h2", { "tabindex": "-1" }, "Property from tour feedback"),
+          el("p", { "role": "status" }, "Loading property…"),
+          el("a", { "href": toursUrl }, "See deal tours"),
+        )));
         const section = root.firstElementChild;
         section.querySelector('h2').focus();
         const params = new URLSearchParams({ property_id: property, as_of: new Date().toISOString() });
@@ -3637,9 +3998,7 @@ function paintPanel(detail) {
           if (data?.schema !== 'tour-property-evidence.v1' || data.property_id !== property) throw Error('Property unavailable');
           const facts = propertyPanelView(data).filter(fact => fact.status === 'reviewed');
           section.querySelector('[role="status"]').remove();
-          section.insertAdjacentHTML('beforeend', facts.length
-            ? `<dl>${facts.map(fact => `<dt>${esc(fact.label)}</dt><dd>${esc(fact.value)}</dd>`).join('')}</dl>`
-            : '<p>No reviewed property details are recorded.</p>');
+          section.append(fragment(facts.length ? el("dl", null, facts.map(fact => [el("dt", null, fact.label), el("dd", null, fact.value)])) : el("p", null, "No reviewed property details are recorded.")));
         } catch {
           if (!toursDisposed) section.querySelector('[role="status"]').textContent = 'Property details are unavailable.';
         }
@@ -3821,12 +4180,12 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   state.panelReturnTo = trigger?.closest('.kanban-card')?.dataset.id || dealId;
   $('panelTitle').textContent = state.deals.get(dealId)?.name || 'Deal';
   document.title = 'Deal · DoctorCRE';
-  $('panelBody').innerHTML = dealPlaceholderHtml;
+  $('panelBody').replaceChildren(dealPlaceholder(document));
   $('workspaceFacts').replaceChildren();
   $('workspacePhaseMove').replaceChildren();
-  delete $('workspacePhaseMove').dataset.receipt;
+  phaseReceiptSnapshot.delete($('workspacePhaseMove'));
   $('workspaceSigning').replaceChildren();
-  $('workspaceTabs').innerHTML = dealTabsHtml(linkedTab);
+  $('workspaceTabs').replaceChildren(...dealTabs(document, linkedTab));
   emptyDealTabs.clear();
   if (linkedTab !== 'documents') $('tab-documents').hidden = true;
   toursEmpty = dealToursFromEngine() ? null : false;
@@ -4351,8 +4710,7 @@ function wire() {
     }
   });
 
-  $('addDealStage').innerHTML = '<option value="" hidden>Choose a phase</option>'
-    + OPEN_COLUMNS.map(c => `<option value="${esc(c.value)}">${esc(c.label)}</option>`).join('');
+  $('addDealStage').replaceChildren(fragment([el("option", { "value": "", "hidden": "" }, "Choose a phase"), OPEN_COLUMNS.map(c => el("option", { "value": c.value }, c.label))]));
   $('addDealOpen').addEventListener('click', () => openAddDeal());
   $('addDealForm').addEventListener('submit', submitDeal);
   $('addDealCancel').addEventListener('click', () => $('addDealDialog').close());
@@ -4512,7 +4870,7 @@ function wire() {
     if (e.target.closest('[data-activity-full]') && state.panelDetail) {
       activityFullEmails = !activityFullEmails;
       const slot = $('panelBody').querySelector('[data-activity-thread]');
-      slot.innerHTML = activityThreadHtml(activityThreads.get(threadKey(state.panelDetail, slot.dataset.activityThread)));
+      slot.replaceChildren(fragment(activityThreadHtml(activityThreads.get(threadKey(state.panelDetail, slot.dataset.activityThread)))));
       return slot.querySelector('[data-activity-full]')?.focus();
     }
     const documentText = e.target.closest('[data-open-document-text]');
@@ -4642,7 +5000,7 @@ function wire() {
     if (proposal && state.panelDetail?.next_deal_saves && ['accept', 'dismiss'].includes(choice)) {
       const suggestion = e.target;
       const fresh = deferredSuggestions.get(suggestion.closest('[data-detail-read="suggested"]'));
-      if (fresh && (suggestionFormMarkup.get(suggestion) ?? suggestion.outerHTML) !== suggestionReplacement(suggestion, fresh)?.outerHTML) {
+      if (fresh && !(suggestionFormMarkup.get(suggestion) ?? suggestion).isEqualNode(suggestionReplacement(suggestion, fresh))) {
         showToast('This suggestion changed while you were editing.', { error: true });
         return;
       }

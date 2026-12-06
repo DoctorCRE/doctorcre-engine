@@ -3,6 +3,7 @@ import { requestsSection } from "./client-portal/requests.ts";
 import { defineSection, readSharing, type SharingState, sharingSection } from "./client-portal/sharing.ts";
 import { toursSection } from "./client-portal/tours.ts";
 import { websiteParitySection } from "./client-portal/website-parity.ts";
+import { dom } from "./dom.ts";
 
 export type ClientPortalView = { deal: string; url: unknown; clientName: unknown };
 
@@ -26,6 +27,58 @@ export function clientPortalHtml(view: ClientPortalView): string {
   ];
   const client = [requestsSection(view), toursSection(view), messagesSection(view), slotHtml("deal-client-copy")];
   return `${portalAccessHtml(view)}<div class="deal-client-portal-pane">${publish.join("")}</div><div class="deal-client-portal-pane">${client.join("")}</div>`;
+}
+
+export function clientPortalNodes(document: Document, view: ClientPortalView) {
+  const { el } = dom(document);
+  const subject = { "data-deal": view.deal };
+  const slot = (holds: string) => el("deal-client-portal-slot", { "data-holds": holds });
+  const source = typeof view.url === "string" && /^https:\/\/[^/]/i.test(view.url) ? view.url : null;
+  const title =
+    typeof view.clientName === "string" && view.clientName ? `Website for ${view.clientName}` : "Client website";
+  const site = source
+    ? el(
+        "section",
+        { class: "deal-client-portal", "aria-labelledby": "deal-client-portal-title" },
+        el("div", { class: "deal-client-portal-line" }, el("h2", { id: "deal-client-portal-title" }, title)),
+        el(
+          "button",
+          { class: "deal-client-portal-preview", type: "button", "data-open-client-website": view.deal },
+          el("span", null, source.replace(/^https:\/\//i, "").replace(/\/$/, "")),
+          el("span", { "aria-hidden": "true" }, "↗"),
+          el("span", { class: "sr-only" }, " (opens in a new tab)"),
+        ),
+      )
+    : el("p", { class: "deal-client-portal-none" }, "No client website yet.");
+  return [
+    el("deal-client-portal-access", subject),
+    el(
+      "div",
+      { class: "deal-client-portal-pane" },
+      site,
+      el("deal-client-portal-website-parity", subject),
+      el("deal-client-portal-sharing", subject),
+      slot("dealPortalWebsiteSkill"),
+    ),
+    el(
+      "div",
+      { class: "deal-client-portal-pane" },
+      el(
+        "section",
+        { "aria-label": "Document requests" },
+        el("h2", null, "Document requests"),
+        el("partner-portal-requests", subject),
+      ),
+      el(
+        "section",
+        { "aria-label": "Client tours" },
+        el("h2", null, "Client tours"),
+        el("partner-portal-tours", subject),
+      ),
+      el("deal-client-portal-messages", subject),
+      slot("deal-client-copy"),
+    ),
+  ];
 }
 
 const slotHtml = (holds: string) => `<deal-client-portal-slot data-holds="${holds}"></deal-client-portal-slot>`;

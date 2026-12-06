@@ -13,7 +13,7 @@ const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL('../', import.meta.url));
 const calendarPath = '/calendar?view=month&d=2026-10-01&day=2026-10-20';
 const sameName = 'Demo Joe Dental Relocation 001';
-const longName = `Demo ${'Extraordinarily Long Multi-Specialty Medical Office Building Relocation '.repeat(3)}`;
+const longName = `Demo ${'Extraordinarily Long Multi-Specialty Medical Office Building Relocation '.repeat(3)}<span data-fixture-text>Demo</span>`;
 const undatedId = 'qa/deal?3&x="yes"';
 
 test('Calendar opens each owning deal and Back restores the selected period and day', async t => {
@@ -96,6 +96,9 @@ test('Calendar opens each owning deal and Back restores the selected period and 
         assert.deepEqual(await links.evaluateAll(nodes => nodes.map(node => node.getAttribute('href'))), [
           '/deals?deal=qa-deal-1', '/deals?deal=qa-deal-2', '/deals?deal=qa-deal-4',
         ]);
+        const longDeal = links.locator('xpath=self::a[@href="/deals?deal=qa-deal-4"]');
+        assert.equal(await longDeal.textContent(), longName);
+        assert.equal(await page.locator('#dayPanelBody [data-fixture-text]').count(), 0);
         await expect(page.locator('#calUndated')).toHaveText('1 without a date');
         for (const row of await page.locator('#dayPanelBody .cal-day-entry').all()) {
           const name = await row.locator('a').textContent();

@@ -445,3 +445,133 @@ export function mountActivityAttribution(root, { engineSignIn = false, read = cr
   window.addEventListener('doctorcre-session-invalidated',retire);
   return {dispose:retire};
 }
+
+const dateAskNode = (el, resolution) => el("button", { "type": "button", "class": "btn", "data-date-ask": resolution }, DATE_RESOLUTIONS.get(resolution));
+
+function dateDecisionNodes(el, date) {
+  const open = date.status === 'open';
+  const proposed = date.status === 'proposed';
+  return open || proposed ? el("form", { "id": dateFormId(date.id), "data-date-decision": date.id },
+    el("div", { "class": "date-reason", "hidden": "" },
+      el("label", null,
+        "Reason ",
+        el("input", { "name": "reason", "required": "", "maxlength": "1000", "data-detail-focus": `date-reason:${date.id}` }),
+      ),
+      el("button", { "type": "submit", "class": "btn" }),
+      el("button", { "type": "button", "class": "btn btn-quiet", "data-date-ask": "" }, "Cancel"),
+    ),
+    el("div", { "class": "date-actions" },
+      "\n        ",
+      proposed ? el("button", { "type": "submit", "class": "btn", "value": "confirm", "formnovalidate": "" }, "Confirm") : dateAskNode(el, 'done'),
+      "\n        ",
+      dateAskNode(el, 'dropped'),
+      "\n        ",
+      open ? dateAskNode(el, 'passed') : '',
+      "\n      ",
+    ),
+  ) : '';
+}
+
+function dateTileNode(el, d, body, { proposed = false, panel }) {
+  const panelId = `critical-date-${d.id}`;
+  return el("article", { "class": "critical-date", "data-date-id": d.id, "data-state": body.state },
+    el("h3", null,
+      el("button", { "type": "button", "class": "date-open", "popovertarget": panelId, "data-detail-focus": `date-open:${d.id}` }, d.label),
+      proposed ? el("span", { "class": "date-proposed" }, "proposed") : '',
+    ),
+    "\n    ",
+    body.content,
+    "\n    ",
+    el("div", { "popover": "", "id": panelId, "class": "date-panel", "role": "dialog", "aria-label": d.label }, panel),
+  );
+}
+
+function datePanelNodes(el, d, status, decided) {
+  return [el("h3", null, d.label), el("p", null, d.day ? el("time", { "datetime": d.day }, dateCaption(d.day)) : 'Date not recorded', status ? ` · ${status}` : ''), "\n    ", d.original ? el("p", { "class": "note-original" }, d.original) : '', !d.day && d.evidence ? el("p", { "class": "date-source" }, "Source: ", d.evidence) : '', "\n    ", decided ? dateDecisionNodes(el, d) : ''];
+}
+
+function datedTileNode(el, d, now, dateDecisions) {
+  const decided = dateDecisions && isSavedDate(d);
+  const proposed = decided && d.status === 'proposed';
+  const count = countdown(d, now);
+  const day = el("time", { "datetime": d.day }, tileDay(d.day, now));
+  const until = el("strong", { "data-countdown": d.day, "data-deadline": Boolean(d.deadline), "data-date-status": d.status || '' }, count.text);
+  const confirm = proposed ? el("button", { "type": "submit", "class": "btn date-confirm", "form": dateFormId(d.id), "value": "confirm", "formnovalidate": "" },
+    "Confirm",
+  ) : '';
+  return dateTileNode(el, d, { state: count.state, content: el("p", null, day, el("span", null, until, confirm)) },
+    { proposed, panel: datePanelNodes(el, d, decided && DATE_STATES.get(d.status), decided) });
+}
+
+function undatedTileNode(el, d) {
+  const text = d.dateState === 'missing' ? 'Date not recorded' : 'Date unavailable';
+  return dateTileNode(el, d, { state: 'unknown', content: el("p", null, el("strong", null, text), d.status ? el("small", null, "Status: ", d.status) : '') },
+    { panel: datePanelNodes(el, d, d.status, false) });
+}
+
+export function criticalDateNodes(el, detail, now = Date.now(), dateDecisions = false, canAdd = false) {
+  const view = dealTimeline(detail, now, dateDecisions);
+  const tiles = [
+    ...view.dates.filter(unsettled).map(d => datedTileNode(el, d, now, dateDecisions)),
+    ...view.undated.filter(unsettled).map(d => undatedTileNode(el, d)),
+  ];
+  const addDate = { type: "button", popovertarget: "addDatePanel", "data-detail-focus": "add-date" };
+  const body = tiles.length
+    ? [tiles, canAdd ? el("button", { ...addDate, "class": "critical-date-add", "aria-label": "Add date" }, "+") : '']
+    : el("p", { "class": "critical-dates-empty" },
+      "No critical dates",
+      canAdd ? el("button", { ...addDate, "class": "btn" }, "+ Add date") : '',
+    );
+  return el("section", { "class": "critical-dates", "data-detail-read": "dates", "aria-label": "Critical dates" }, body);
+}
+
+export function dealTimelineNodes(el, detail, now = Date.now()) {
+  const view = dealTimeline(detail,now);
+  return el("section", { "class": "deal-timeline", "data-detail-read": "timeline", "aria-label": "Deal phases and timeline" },
+    el("h3", null, "Phase timeline"),
+    el("ol", { "class": "phase-rail" },
+      view.phases.map(p => el("li", { ...(p.current ? { "aria-current": "step" } : null) },
+          el("span", null, p.label),
+          p.day ? el("time", { "datetime": p.day }, dateCaption(p.day)) : '',
+        )),
+    ),
+  );
+}
+
+export function dealUpdateNodes(el, detail, now = Date.now(), { engineSignIn = false, noteNodes = value => value } = {}) {
+  const entries = (detail.entries || []).filter(e => e.source !== 'document' && (e.source !== 'hold' || calendarDay(e.holdUntil) > today(now)))
+    .map(e => e.source === 'hold' ? {...e, kind:`Held until ${dateCaption(calendarDay(e.holdUntil))}`} : e);
+  if (!entries.length) return '';
+  const notes = engineSignIn && isEngineDealDetail(detail) ? (detail.thread || []).filter(note => note.kind === 'note') : [];
+  const activityIds = new Set([...(detail.activities || []), ...notes]
+    .map(activity => activity.id)
+    .filter(id => typeof id === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)));
+  const overview = concise(entries[0]?.summary, 72);
+  const latestDate = new Date(entries[0].when || NaN);
+  const latestDay = Number.isFinite(latestDate.getTime()) ? latestDate.toLocaleDateString('en-US',{timeZone:'America/Chicago',month:'short',day:'numeric',year:'numeric'}) : 'Date not recorded';
+  const attribution = id => activityIds.has(id)
+    ? el("button", { "type": "button", "class": "btn", "data-attribution-id": id, "aria-expanded": "false" }, "Show deal attribution")
+    : '';
+  return el("section", { "class": "deal-updates", "data-detail-read": "updates", "aria-label": "Deal updates" },
+    el("h3", null, "Updates"),
+    entries.length ? el("details", { "class": "updates-history" },
+      el("summary", { "data-detail-focus": "update-history" },
+        el("span", null, entries.length, " update", entries.length === 1 ? '' : 's', " · ", latestDay, " · ", overview),
+      ),
+      (detail.activities || []).length >= 50 ? el("p", { "class": "updates-scope" }, "Includes the latest 50 activities; older activities may be omitted.") : '',
+      entries.map(e => el("article", { "class": "deal-note", "data-id": e.id, "data-kind": e.kind },
+          el("div", { "class": "timeline-entry-top" },
+            el("b", null, authorLabel(e.actor)),
+            el("time", { "datetime": e.when || '' }, sourceTime(e.when, undefined, 'Date not recorded')),
+          ),
+          el("small", null, e.kind),
+          el("p", null, noteNodes(e.summary)),
+          attribution(e.id),
+          e.original && e.original !== e.summary ? el("details", null,
+            el("summary", { "data-detail-focus": `entry-original:${e.id}` }, "Read full update"),
+            el("p", { "class": "note-original" }, noteNodes(e.original)),
+          ) : '',
+        )),
+    ) : el("p", null, "No updates recorded."),
+  );
+}

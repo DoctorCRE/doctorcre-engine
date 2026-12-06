@@ -6,12 +6,17 @@ import { activityRows } from '../js/notifications-model.js';
 import { activityState } from '../js/record-activity-model.js';
 import { prepareDealDetail } from '../js/local-deals-model.js';
 import { sourceTime } from '../js/email-source-line.js';
-import { activityGroupLabel, activityItems, renderDealActivity } from '../src/ui/deal-activity.ts';
+import { activityGroupLabel, activityItems, renderDealActivity as activityView } from '../src/ui/deal-activity.ts';
 import { foldEmailBody } from '../src/ui/home/email-signature.ts';
 import { businessDay } from '../js/business-date.js';
 import { compareInstants, escapeText } from '../js/change-receipts.mjs';
 import { emailSubject } from '../js/correspondence.js';
 import { noteText } from '../js/pipeline-model.js';
+const { document: activityDocument } = new JSDOM().window;
+const renderDealActivity = (detail, options) => {
+  const view = activityView(activityDocument, detail, options);
+  return { ...view, html: view.element.outerHTML };
+};
 const { countdown, renderCriticalDates, calendarDay, updateCountdowns } = view;
 // Renderers read a detail that was prepared once, as the app does when it loads a deal.
 const dealTimeline = (d, n) => view.dealTimeline(prepareDealDetail(d), n);

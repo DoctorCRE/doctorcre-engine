@@ -17,7 +17,7 @@ import {
   WORD,
   withRole,
 } from "./deal-diagram.tsx";
-import { RELATIONSHIP_SHAPES } from "./relationship-shapes.ts";
+import { relationshipMarkContents } from "./relationship-shapes.ts";
 
 export type VendorRelationships = Omit<EngineVendorRelationships, "client_brought_in"> &
   Partial<Pick<EngineVendorRelationships, "client_brought_in">>;
@@ -242,9 +242,8 @@ function RelationshipShape({ relationship }: { relationship: DiagramClient["rela
       data-relationship={relationship}
       viewBox="0 0 12 12"
       aria-hidden="true"
-      // The shapes are this app's own fixed markup, shared with the Vendors table.
       ref={(svg) => {
-        if (svg) svg.innerHTML = RELATIONSHIP_SHAPES[relationship];
+        if (svg) svg.replaceChildren(...relationshipMarkContents(svg.ownerDocument, relationship));
       }}
     />
   );

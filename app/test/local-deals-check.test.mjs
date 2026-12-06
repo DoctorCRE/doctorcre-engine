@@ -85,10 +85,16 @@ test('automatic receipts keep their captions and offer Undo only when allowed', 
   assert.doesNotMatch(renderInvoiceClose({ ...invoice, phase_change: { ...invoice.phase_change, undoable: false } }, true), /data-undo-invoice/);
 });
 
-test('Lost deals says when its loss reason was not recorded', () => {
-  const nodes = { '#closedSearch': { value: '' }, '#closedCount': {}, '#closedDealsList': {} };
-  const view = { querySelector: key => nodes[key] };
-  const rows = [{ id: 'sample-lost', name: 'Sample Lost Deal', outcome: 'lost', lost_reason: null }];
-  renderEndedDealList(view, { rows, dealTypeLabel: () => '', lost: true });
-  assert.match(nodes['#closedDealsList'].innerHTML, /<dt>Reason for loss<\/dt><dd>Not recorded before this system<\/dd>/);
+test('Lost deals says when its loss reason was not recorded', async () => {
+  const { JSDOM } = await import('jsdom');
+  const { window } = new JSDOM('<input id="closedSearch"><div id="closedCount"></div><div id="closedDealsList"></div>');
+  try {
+    const rows = [{ id: 'sample-lost', name: 'Sample Lost Deal', outcome: 'lost', lost_reason: null }];
+    renderEndedDealList(window.document, { rows, dealTypeLabel: () => '', lost: true });
+    const terms = [...window.document.querySelectorAll('#closedDealsList dt')];
+    const reason = terms.find(term => term.textContent === 'Reason for loss');
+    assert.equal(reason?.nextElementSibling.textContent, 'Not recorded before this system');
+  } finally {
+    window.close();
+  }
 });

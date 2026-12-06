@@ -87,12 +87,14 @@ import { openDom } from './jsdom-harness.mjs';
 import * as model from '../js/workspace-business-model.js';
 import { activityCopy } from '../js/record-activity-model.js';
 import { BUSINESS_TIME_ZONE } from '../js/business-date.js';
-import { RELATIONSHIP_SHAPES } from '../src/ui/relationship-shapes.ts';
+import { relationshipMark } from '../src/ui/relationship-shapes.ts';
 import { phoneLabel, withoutRecordCodes } from '../js/visual-system.js';
 import { updatedLabel } from '../js/auto-refresh.mjs';
 import { renderEvidence } from '../js/correspondence.js';
 import { privateSession } from '../js/private-session.js';
-import { linkRecordNames } from '../src/ui/record-links.ts';
+import { linkedRecordNodes } from '../src/ui/record-links.ts';
+
+import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
 
 const source = readFileSync(new URL('../js/workspace-business.js', import.meta.url), 'utf8');
 const page = readFileSync(new URL('../business.html', import.meta.url), 'utf8');
@@ -100,7 +102,7 @@ const page = readFileSync(new URL('../business.html', import.meta.url), 'utf8');
 function setup(dataset, locale = 'en-US') {
   const dom = openDom(page, { url: `https://example.test/${dataset}`, runScripts: 'outside-only' });
   const { window } = dom;
-  Object.assign(window, model, { activityCopy, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, RELATIONSHIP_SHAPES, phoneLabel, withoutRecordCodes, linkRecordNames, privateSession, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
+  Object.assign(window, model, { activityCopy, updatedLabel, renderEvidence, BUSINESS_TIME_ZONE, relationshipMark, createDom, sameChildren, phoneLabel, withoutRecordCodes, linkedRecordNodes, privateSession, resolveDealroomBoot: () => ({ mode: 'fixture' }) });
   window.matchMedia = () => Object.assign(new window.EventTarget(), { matches: false });
   // Emulate a browser whose default clock is 24-hour without changing the
   // renderer. Explicit locales and clock options still reach native Intl.
@@ -109,7 +111,7 @@ function setup(dataset, locale = 'en-US') {
     return nativeLocaleString.call(this, !locales || locales.length === 0 ? locale : locales, options);
   };
   // Execute the page's real renderers, leaving boot/transport reads unstarted.
-  window.eval(source.slice(source.indexOf('const EXPIRY_TICK_MS')).replace(/\nstart\(\);\s*$/, '')
+  window.eval(source.slice(source.indexOf('const { el, fragment }')).replace(/\nstart\(\);\s*$/, '')
     + '\n globalThis.renderers = { view, rowHtml, renderRecordPanel, formatMoment };');
   const app = window.renderers;
   app.view.dataset = dataset;
@@ -122,7 +124,7 @@ function setup(dataset, locale = 'en-US') {
 for (const dataset of ['clients', 'vendors']) {
   test(`${dataset}: primary row names the record without an internal reference`, () => {
     const { document, app, row } = setup(dataset);
-    document.querySelector('#recordList').innerHTML = app.rowHtml(dataset, row, row.id);
+    document.querySelector('#recordList').replaceChildren(app.rowHtml(dataset, row, row.id));
     const link = document.querySelector('.record-row');
     assert.equal(link.querySelector('.row-name').textContent, row.name);
     assert.doesNotMatch(link.textContent, new RegExp(row.ref));
@@ -133,6 +135,20 @@ for (const dataset of ['clients', 'vendors']) {
     assert.match(link.textContent, /Owner: Joe/);
   });
 
+  test(`${dataset}: markup-like names stay text in the directory and drawer`, () => {
+    const { document, app, row, payload } = setup(dataset);
+    const name = 'Demo <span data-fixture-text>Party</span> & Partners';
+    row.name = payload.record.name = name;
+    document.querySelector('#recordList').replaceChildren(app.rowHtml(dataset, row, row.id));
+    assert.equal(document.querySelector('.row-name').textContent, name);
+    assert.equal(document.querySelector('#recordList [data-fixture-text]'), null);
+    app.view.recordId = payload.record.id;
+    app.view.record = { status: 'ready', payload };
+    app.renderRecordPanel();
+    assert.equal(document.querySelector('#recordTitle').textContent, name);
+    assert.equal(document.querySelector('#recordTitle [data-fixture-text]'), null);
+  });
+
   test(`${dataset}: drawer follows the internal reference visibility for this directory`, () => {
     const { document, app, payload } = setup(dataset);
     app.view.recordId = payload.record.id;
@@ -140,6 +156,7 @@ for (const dataset of ['clients', 'vendors']) {
     app.renderRecordPanel();
     assert.equal(document.querySelector('#recordTitle').textContent, payload.record.name);
     const body = document.querySelector('#recordBody');
+    assert.equal(body.querySelector('#recordActivity [id="recordActivityTitle"]').textContent, 'Recent activity');
     const reference = [...body.querySelectorAll('details')].find(el => el.textContent.includes(payload.record.ref));
     if (dataset === 'vendors') {
       assert.equal(reference, undefined);
@@ -164,7 +181,7 @@ for (const dataset of ['clients', 'vendors']) {
         const expected = `${hour % 12 || 12}:07 ${hour < 12 ? 'AM' : 'PM'}`;
         assert.ok(app.formatMoment(value).includes(expected), app.formatMoment(value));
       }
-      document.querySelector('#recordList').innerHTML = app.rowHtml(dataset, row, null);
+      document.querySelector('#recordList').replaceChildren(app.rowHtml(dataset, row, null));
       assert.match(document.querySelector('.row-updated').textContent, /\b(?:AM|PM)\b/);
       if (dataset === 'vendors') {
         assert.equal(document.querySelector('.contact-note time').textContent, 'Sep 30, 2026');
@@ -190,7 +207,7 @@ test('Vendors show recorded facts and keep names, phones and notes readable', ()
   row.owner_label = 'Avery Example';
   Object.assign(row.relationship, { computed_tier: 'Trial', win_rate: null });
   Object.assign(payload.record, { phone: '+15550102000', intro_notes: 'Recovered from CARR calendar history' });
-  document.querySelector('#recordList').innerHTML = app.rowHtml('vendors', row, row.id);
+  document.querySelector('#recordList').replaceChildren(app.rowHtml('vendors', row, row.id));
   const link = document.querySelector('.record-row');
   assert.equal(link.querySelector('.row-name').textContent, '(TBD: intake contact)');
   assert.equal(link.querySelector('.row-owner').textContent, 'Owner: Avery');
@@ -208,7 +225,7 @@ test('Vendors show recorded facts and keep names, phones and notes readable', ()
 test('Vendor contact dates keep their calendar day while timestamps use Central', () => {
   const { document, app, row, payload } = setup('vendors');
   row.relationship.last_contacted_at = payload.record.relationship.last_contacted_at = '2026-03-08';
-  document.querySelector('#recordList').innerHTML = app.rowHtml('vendors', row, row.id);
+  document.querySelector('#recordList').replaceChildren(app.rowHtml('vendors', row, row.id));
   assert.equal(document.querySelector('.contact-note time').textContent, 'Mar 8, 2026');
   app.view.recordId = payload.record.id;
   app.view.record = { status: 'ready', payload };
@@ -231,7 +248,7 @@ test('A vendor shows one relationship by shape, word and name color, the same on
   ];
   for (const [facts, key, word, wantToMeet] of cases) {
     Object.assign(row, facts);
-    list.innerHTML = app.rowHtml('vendors', row, row.id);
+    list.replaceChildren(app.rowHtml('vendors', row, row.id));
     const name = list.querySelector('.row-name');
     assert.equal(name.dataset.relationship, key, word);
     assert.ok(name.querySelector('svg.rel-shape'), `${word} has a shape before the name`);

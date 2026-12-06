@@ -1,20 +1,55 @@
-const placeholderLines = '<span class="skeleton-line"></span><span class="skeleton-line short"></span>';
+import { dom } from "./dom.ts";
 
-export function boardPlaceholderHtml(view: string | null) {
-  if (view === "list")
-    return `<div class="deal-list board-placeholder" aria-hidden="true">${`<div class="board-placeholder-row">${placeholderLines}</div>`.repeat(6)}</div>`;
-  return [3, 2, 2, 1, 1, 1, 1]
-    .map(
-      (cards) =>
-        `<div class="kanban-column board-placeholder" aria-hidden="true"><h3><span class="skeleton-line short"></span></h3>${`<div class="board-placeholder-card">${placeholderLines}</div>`.repeat(cards)}</div>`,
-    )
-    .join("");
+type ElementBuilder = ReturnType<typeof dom>["el"];
+
+function line(el: ElementBuilder, short = false) {
+  return el("span", { class: short ? "skeleton-line short" : "skeleton-line" });
 }
 
-export const dealPlaceholderHtml = `<p class="sr-only" role="status">Updating…</p><div class="deal-placeholder" aria-hidden="true">${`<section class="panel-section"><span class="skeleton-line short"></span><span class="skeleton-line"></span><span class="skeleton-line"></span>${placeholderLines}</section>`.repeat(2)}</div>`;
+export function boardPlaceholder(document: Document, view: string | null) {
+  const { el, fragment } = dom(document);
+  if (view === "list") {
+    return el(
+      "div",
+      { class: "deal-list board-placeholder", "aria-hidden": "true" },
+      Array.from({ length: 6 }, () => el("div", { class: "board-placeholder-row" }, line(el), line(el, true))),
+    );
+  }
+  return fragment(
+    [3, 2, 2, 1, 1, 1, 1].map((cards) =>
+      el(
+        "div",
+        { class: "kanban-column board-placeholder", "aria-hidden": "true" },
+        el("h3", null, line(el, true)),
+        Array.from({ length: cards }, () => el("div", { class: "board-placeholder-card" }, line(el), line(el, true))),
+      ),
+    ),
+  );
+}
 
-export function directoryTilePlaceholderHtml(count: number) {
-  return `<ul class="directory-tile-grid" aria-hidden="true">${`<li><span class="directory-tile">${placeholderLines}</span></li>`.repeat(count)}</ul>`;
+export function dealPlaceholder(document: Document) {
+  const { el, fragment } = dom(document);
+  return fragment(
+    el("p", { class: "sr-only", role: "status" }, "Updating…"),
+    el(
+      "div",
+      { class: "deal-placeholder", "aria-hidden": "true" },
+      Array.from({ length: 2 }, () =>
+        el("section", { class: "panel-section" }, line(el, true), line(el), line(el), line(el), line(el, true)),
+      ),
+    ),
+  );
+}
+
+export function directoryTilePlaceholder(document: Document, count: number) {
+  const { el } = dom(document);
+  return el(
+    "ul",
+    { class: "directory-tile-grid", "aria-hidden": "true" },
+    Array.from({ length: count }, () =>
+      el("li", null, el("span", { class: "directory-tile" }, line(el), line(el, true))),
+    ),
+  );
 }
 
 export const workspaceTabs = [
@@ -36,13 +71,25 @@ export function requestedDealTab(params: URLSearchParams): WorkspaceTab {
   return tab === "plan" || tab === "activity" || tab === "client-portal" ? tab : "overview";
 }
 
-export function dealTabsHtml(selected: WorkspaceTab) {
+export function dealTabs(document: Document, selected: WorkspaceTab) {
+  const { el } = dom(document);
   const isHidden = (id: WorkspaceTab) => id === "plan" || id === "client-portal";
   const active = isHidden(selected) ? "overview" : selected;
-  return workspaceTabs
-    .map(({ id, label }) => {
-      const hidden = isHidden(id);
-      return `<button class="workspace-tab" type="button" role="tab" id="tab-${id}" aria-controls="workspace-${id}" aria-selected="${id === active}" tabindex="${id === active ? 0 : -1}" data-workspace-tab="${id}"${hidden ? " hidden" : ""}>${label}</button>`;
-    })
-    .join("");
+  return workspaceTabs.map(({ id, label }) =>
+    el(
+      "button",
+      {
+        class: "workspace-tab",
+        type: "button",
+        role: "tab",
+        id: `tab-${id}`,
+        "aria-controls": `workspace-${id}`,
+        "aria-selected": id === active,
+        tabindex: id === active ? 0 : -1,
+        "data-workspace-tab": id,
+        hidden: isHidden(id) ? "" : null,
+      },
+      label,
+    ),
+  );
 }

@@ -1,3 +1,4 @@
+import { dom } from "./dom.ts";
 import { type Cadence, cadences, isCadence, repeatMark } from "./repeat-cadence.ts";
 
 export { repeatMark };
@@ -16,6 +17,14 @@ export const repeatOptions =
   Object.entries(cadences)
     .map(([value, label]) => `<option value="${value}">${label}</option>`)
     .join("");
+
+export function repeatOptionNodes(document: Document) {
+  const { el } = dom(document);
+  return [
+    el("option", { value: "" }, "Does not repeat"),
+    ...Object.entries(cadences).map(([value, label]) => el("option", { value }, label)),
+  ];
+}
 
 type StepFields = { due_on: string | null; repeat_cadence: Cadence | null };
 type StepCommand =

@@ -571,3 +571,39 @@ function receiptRowHtml(view) {
 export function receiptListHtml(views) {
   return (Array.isArray(views) ? views : []).map(receiptRowHtml).join('');
 }
+
+function receiptRowNode(el, view) {
+  const badge = view.badge
+    ? el("span", { "class": `receipt-badge ${view.undo_status}` }, view.badge)
+    : '';
+  const undoControl = view.can_undo
+    ? el("button", { "type": "button", "class": "receipt-undo", "data-undo": view.event_id },
+      view.undo_status === 'unconfirmed' ? 'Try undo again' : 'Undo',
+    )
+    : view.undo_status === 'pending'
+      ? el("button", { "type": "button", "class": "receipt-undo", "disabled": "" }, "Undoing…")
+      : '';
+  const message = view.message
+    ? el("p", { "class": `receipt-message ${view.message_tone || ''}` }, view.message)
+    : '';
+  return el("li", { "class": `receipt${view.superseded ? ' superseded' : ''}`, "data-receipt": view.event_id, "tabindex": "-1" },
+    el("p", { "class": "receipt-line" },
+      el("button", { "type": "button", "class": "receipt-deal", "data-open-deal": view.deal_id }, view.deal_name),
+      el("span", { "class": "receipt-action" }, todayMove(view).action),
+    ),
+    el("p", { "class": "receipt-meta" },
+      el("span", { "class": "receipt-actor" }, ({joe:'Joe', dell:'Dell', doc:'Doc'})[view.actor] || 'Team member'),
+      el("span", { "aria-hidden": "true" }, "·"),
+      el("time", { "class": "receipt-time", "datetime": view.recorded_at || '' }, view.time_label),
+      badge,
+    ),
+    "\n    ",
+    undoControl ? el("div", { "class": "receipt-actions" }, undoControl) : '',
+    message,
+    "\n  ",
+  );
+}
+
+export function receiptListNodes(el, views) {
+  return (Array.isArray(views) ? views : []).map(view => receiptRowNode(el, view));
+}
