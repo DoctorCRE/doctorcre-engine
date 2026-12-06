@@ -116,6 +116,61 @@ for (const [theme, assist] of [
   ["dark", "on"],
   ["light", "on"],
 ] as const)
+  test(`R1 Relationships filter links keep focus clear in ${theme} with Color Assist ${assist}`, {
+    tags: ["regression", "spatial"],
+    requires: ["browser"],
+    retries: 0,
+  }, async ({ app, browser }) => {
+    if (await isPhone(browser)) return;
+    await browser.setViewport({ width: 1024, height: 768 });
+    await serve(browser, fullNetwork);
+    await open(app, browser);
+    await browser.evaluate(
+      ([theme, assist]) => {
+        document.documentElement.dataset.theme = theme;
+        document.documentElement.dataset.colorAssist = assist;
+        return null;
+      },
+      [theme, assist] as const,
+    );
+    await browser.locator("#networkReset").focus();
+    for (const label of ["Vendors", "Clients"]) {
+      await browser.keyboard.press("Tab");
+      const focus = await browser.evaluate(() => {
+        const link = document.activeElement;
+        const strip = document.querySelector("#networkFilters > div");
+        if (!(link instanceof HTMLElement) || !(strip instanceof HTMLElement)) return null;
+        const bounds = link.getBoundingClientRect();
+        const frame = strip.getBoundingClientRect();
+        const style = getComputedStyle(link);
+        const fold = getComputedStyle(strip, "::after");
+        return {
+          label: link.textContent?.trim(),
+          visible: link.matches(":focus-visible"),
+          outlineWidth: style.outlineWidth,
+          outlineOffset: style.outlineOffset,
+          scrollPadding: Number.parseFloat(getComputedStyle(strip).scrollPaddingInlineEnd) || 0,
+          foldWidth: Number.parseFloat(fold.width),
+          left: bounds.left - frame.left,
+          right: frame.right - bounds.right - (fold.display === "block" ? Number.parseFloat(fold.width) : 0),
+        };
+      });
+      expect(focus?.label).toContain(label);
+      expect(focus?.visible).toBe(true);
+      expect(focus?.outlineWidth).toBe("2px");
+      expect(focus?.outlineOffset).toBe("-2px");
+      expect(focus?.scrollPadding).toBeGreaterThanOrEqual(focus?.foldWidth ?? 0);
+      expect(focus?.left).toBeGreaterThanOrEqual(-0.5);
+      expect(focus?.right).toBeGreaterThanOrEqual(-0.5);
+    }
+  });
+
+for (const [theme, assist] of [
+  ["dark", "off"],
+  ["light", "off"],
+  ["dark", "on"],
+  ["light", "on"],
+] as const)
   test(`R1 Relationships holds WCAG AA contrast in ${theme} with Color Assist ${assist}`, {
     tags: ["regression", "spatial"],
     requires: ["browser"],
