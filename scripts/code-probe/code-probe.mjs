@@ -1595,15 +1595,24 @@ function combineClassParts(parts, separator) {
     left + (index ? separator : "") + right)).slice(0, 64), [""]);
 }
 
+function domSelectorProps(file, call) {
+  const { path, args } = call;
+  if (file.path === "app/js/call-mode.js" && path === "paragraph") return args[1];
+  if (file.path === "app/js/invoice-tracker.js" && path === "fact") return args[2];
+  if (/^(?:el|svg|element)$/.test(path) && /^[a-z][\w:-]*$/i.test(plain(args[0]?.text) ?? "")) return args[1];
+}
+
 function selectorProducers(file) {
   const values = [];
   const code = file.code;
-  function collect(value, start, expression = false) {
-    if (expression) values.push(...classValues(value, code.slice(0, start)));
+  function collect(value, start, expression = false, prefix = "") {
+    let candidates = [value];
+    if (expression) candidates = classValues(value, code.slice(0, start));
     else if (value.includes("$" + "{")) {
       const quote = String.fromCharCode(96);
-      values.push(...classValues(quote + value + quote, code.slice(0, start)));
-    } else values.push(value);
+      candidates = classValues(quote + value + quote, code.slice(0, start));
+    }
+    for (const candidate of candidates) values.push({ value: candidate, prefix });
   }
   for (const tag of code.matchAll(/<[a-z][\w.:_-]*(?=\s|\/?>)(?:[^<>"'\x60]|"[^"]*"|'[^']*'|\x60[^\x60]*\x60)*>/gi)) {
     for (const match of tag[0].matchAll(/\s(?:class(?:Name)?|id)\s*=\s*(?:"([^"]*)"|'([^']*)'|\{([^}\n]*)\}|([^\s>]+))/g)) {
@@ -1616,11 +1625,25 @@ function selectorProducers(file) {
     }
   }
   for (const call of file.calls ?? []) {
+    const { args, tokens } = call;
+    const callModeButton = file.path === "app/js/call-mode.js" && call.path === "button";
+    const props = callModeButton ? args[2] : domSelectorProps(file, call);
+    if (props && tokens[props.first].value === "{" && tokens[props.first].pair === props.last) {
+      for (const { first, last } of argumentRanges(tokens, props.first, props.last)) {
+        const key = plain(tokens[first].value) ?? tokens[first].value;
+        if (/^(?:class(?:Name)?|id)$/.test(key) && tokens[first + 1]?.value === ":" && last > first + 1) {
+          collect(code.slice(tokens[first + 2].start, tokens[last].end), props.start, true, key === "id" ? "#" : ".");
+        }
+      }
+    }
+    if (callModeButton && args[1]) {
+      collect(args[1].text, args[1].start, true, ".");
+    }
     if (/\bclassList\.(?:add|toggle|replace|remove|contains)$/.test(call.path) || /^(?:querySelector(?:All)?|closest|matches|getElementById|setAttribute)$/.test(call.name)) {
       const attribute = plain(call.args[0]?.text);
       if (call.name === "setAttribute" && !["class", "id"].includes(attribute)) continue;
       const args = call.name === "setAttribute" ? call.args.slice(1, 2) : call.args;
-      for (const arg of args) values.push(...classValues(arg.text, code.slice(0, arg.start)));
+      for (const arg of args) collect(arg.text, arg.start, true);
     }
   }
   return values;
@@ -1676,11 +1699,11 @@ function p08(context, add, { minCommentLines }) {
   const patterns = new Set();
   for (const file of context.files.values()) {
     if (file.test || file.fixture || !file.js && !/\.html?$/.test(file.path)) continue;
-    for (const value of selectorProducers(file)) {
+    for (const { value, prefix } of selectorProducers(file)) {
       for (const part of value.match(/[\w*-]+/g) ?? []) {
         if (part.includes("*")) {
-          if (/[a-z0-9]/i.test(part)) patterns.add(part);
-        } else values.add(part);
+          if (prefix !== "#" && /[a-z0-9]/i.test(part)) patterns.add(part);
+        } else values.add(prefix + part);
       }
     }
   }
@@ -1694,9 +1717,8 @@ function p08(context, add, { minCommentLines }) {
       if (selector.startsWith("@") || selector.includes("@apply")) continue;
       for (const { text } of columnClauses(selector)) {
         const component = text.replace(/\[(?:[^\]"']|"[^"]*"|'[^']*')*\]|:not\([^)]*\)/g, "");
-        const names = [...component.matchAll(/(?:^|[^\w\\])([.#])([-_a-zA-Z][\w-]*)/g)].map((entry) => entry[2]);
-        for (const name of names) {
-          if (reported.has(name) || values.has(name) || dynamicNames.some((pattern) => pattern.test(name))) continue;
+        for (const [, prefix, name] of component.matchAll(/(?:^|[^\w\\])([.#])([-_a-zA-Z][\w-]*)/g)) {
+          if (reported.has(name) || values.has(name) || values.has(prefix + name) || dynamicNames.some((pattern) => pattern.test(name))) continue;
           reported.add(name);
           add(file, match.index + match[0].indexOf(match[1]), "unreferenced_css", `No markup or JS/TS string references selector name ${name}.`, name);
         }
@@ -3663,12 +3685,40 @@ function regressionFixtures() {
         "engine/rows.test.ts": 'test("self", () => assert.deepEqual(rows.map((row) => row.id), rows.map((row) => row.id))); test("mock", async () => { const save = mock.fn(async () => ({ saved: true })); const reply = await save(); assert.equal(reply.saved, true); });',
         "app/main.tsx": 'const unused = "abandoned"; export const card = () => <div className="card" data-old={unused} />;',
         "app/main.css": ".card .abandoned { color: red; }",
+        "app/dom-card.ts": [
+          'import { dom } from "./ui/dom.ts";',
+          'const { el, svg } = dom(document);',
+          'el("div", { class: "card-title", id: "hero-box", title: "orphan-only" });',
+          'el("p", { "className": `card-body ${active ? "card-active" : "card-idle"}` });',
+          'el("a", { id: "orphan-only", class: "card-row" });',
+          'el("p", { class: `notice-${kind}`, id: `orphan-${kind}` });',
+          'svg("g", { class: "card-icon" });',
+          'save("div", { class: "orphan-only" });',
+          'element(42, { class: "orphan-only" });',
+          'paragraph("Copy", { class: "orphan-only" });',
+          'button("Save", "orphan-only");',
+          'fact("Label", "Value", { class: "orphan-only" });',
+        ].join("\n"),
+        "app/js/call-mode.js": [
+          'element("p", { class: "call-card" });',
+          'paragraph(summary, { class: "call-summary" });',
+          'button(approval, "call-approve", { id: "call-confirm" });',
+        ].join("\n"),
+        "app/js/invoice-tracker.js": 'fact("Status", statusLabel(row), { class: "invoice-status" });',
+        "app/dom-card.css": [
+          ".card-title, #hero-box, .card-body, .card-active, .card-idle, .card-icon, .card-row, .notice-stale { color: red; }",
+          ".call-card, .call-summary, .call-approve, #call-confirm, .invoice-status, #orphan-only, .orphan-only { color: red; }",
+        ].join("\n"),
       },
       good: {
         "app/main.tsx": 'export function card(ok) { const tone = ok ? "saved" : "draft"; const name = ["record", tone].join("-"); return <div id="record" data-state={tone} className={name} />; } node.classList.toggle("visible"); node.className = "open";',
         "app/main.css": ".record-saved, .record-draft, .visible, .open { color: red; }",
       },
-      counts: { tautological_test: 1, mock_only_test: 1, unreferenced_css: 1 },
+      counts: { tautological_test: 1, mock_only_test: 1, unreferenced_css: 2 },
+      verify: ({ findings }) => assert.deepEqual(
+        findings.filter(({ path }) => path === "app/dom-card.css").map(({ message }) => message),
+        ["No markup or JS/TS string references selector name orphan-only."],
+      ),
     },
     {
       bad: { "package.json": '{"dependencies":{"date-fns":"^4.0.0"}}', "app/package.json": '{"dependencies":{"date-fns":"^3.0.0"}}' },
