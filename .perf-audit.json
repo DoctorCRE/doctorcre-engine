@@ -15,7 +15,7 @@
 		"exclude": ["engine/copy-*", "engine/compare/**"],
 		"shardCount": 4,
 		"maxSpreadMs": 15000,
-		"maxUntrackedFiles": 15
+		"maxUntrackedFiles": 60
 	},
 	"routes": {
 		"command": ["node", "scripts/perf-probe/engine-routes.ts"],

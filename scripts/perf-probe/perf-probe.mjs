@@ -243,6 +243,13 @@ function selfTest() {
 		put("invalid.json", '{"shards":true}');
 		check(2, "--config", "invalid.json");
 		check(2, "--mode", "invalid");
+		put(
+			"adapter.mjs",
+			'console.error("Fixture setup failed"); process.exitCode = 2;',
+		);
+		const result = invoke("--mode", "routes");
+		assert.equal(result.status, 2);
+		assert.match(result.error, /Fixture setup failed/);
 	} finally {
 		rmSync(dir, { recursive: true, force: true });
 	}
@@ -272,8 +279,9 @@ function command(dir, executable, args, allowed = [0]) {
 		maxBuffer: 32 * 1024 * 1024,
 	});
 	if (!allowed.includes(result.status)) {
+		const stderr = result.stderr?.trim().slice(0, 2000);
 		throw new Error(
-			`${executable} failed (${result.error?.code ?? result.status ?? result.signal})`,
+			`${executable} failed (${result.error?.code ?? result.status ?? result.signal})${stderr ? `\n${stderr}` : ""}`,
 		);
 	}
 	return result.stdout;
