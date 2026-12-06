@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
 import { Refusal, refuse } from "../answer.ts";
-import { failureKind } from "../failure.ts";
+import { failureKind, sqlState } from "../failure.ts";
 import { livePublishContext, publishLiveNotices } from "../live/publish.ts";
 import { nextTransaction } from "../next-connection.ts";
-import type { DB } from "../next-database.d.ts";
+import type { DB, Json, JsonObject } from "../next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { stampNextSave } from "../next-save.ts";
 import { fit, isUuid } from "../request-shape.ts";
@@ -113,12 +113,157 @@ type PushReconcileOutcome =
 	| { status: "not_sent" }
 	| { status: "unknown" };
 
-export type ContractDateWarningPushSender = {
-	deliver(
-		payload: ContractDateWarningPushPayload,
-	): Promise<PushSendOutcome | undefined>;
+export type PushSender<Payload> = {
+	deliver(payload: Payload): Promise<PushSendOutcome | undefined>;
 	reconcile?(dedupeKey: string): Promise<PushReconcileOutcome>;
 };
+
+export type ContractDateWarningPushSender =
+	PushSender<ContractDateWarningPushPayload>;
+
+export type PushClaimRetryTiming = {
+	random?: () => number;
+	sleep?: (ms: number) => Promise<void>;
+};
+
+export async function retryPushClaim<T>(
+	claim: () => Promise<T>,
+	{
+		random,
+		sleep = (ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+	}: PushClaimRetryTiming,
+): Promise<T> {
+	for (let retry = 0; retry < 2; retry++) {
+		try {
+			return await claim();
+		} catch (error) {
+			const code = sqlState(error);
+			// These SQLSTATEs guarantee rollback. A failed send or ambiguous commit cannot be replayed.
+			if (code !== "40001" && code !== "40P01") throw error;
+			await sleep(Math.floor((random?.() ?? Math.random()) * 100 * 2 ** retry));
+		}
+	}
+	return claim();
+}
+
+function logPushFailure(message: string, error: unknown) {
+	console.warn({
+		message,
+		name: error instanceof Error ? "Error" : "UnknownError",
+	});
+}
+
+export async function deliverPush<Payload>(
+	sender: PushSender<Payload> | { deliver(payload: Payload): Promise<void> },
+	payload: Payload,
+	failureMessage: string,
+): Promise<PushSendOutcome> {
+	try {
+		return (await sender.deliver(payload)) ?? { status: "delivered" };
+	} catch (error) {
+		logPushFailure(failureMessage, error);
+		return { status: "uncertain", reason: failureKind(error) };
+	}
+}
+
+export async function reconcilePush(
+	sender: Pick<PushSender<unknown>, "reconcile">,
+	dedupeKey: string,
+	failureMessage: string,
+): Promise<PushReconcileOutcome> {
+	try {
+		return (await sender.reconcile?.(dedupeKey)) ?? { status: "unknown" };
+	} catch (error) {
+		logPushFailure(failureMessage, error);
+		return { status: "unknown" };
+	}
+}
+
+type PushTable = "contract_date_warning" | "morning_digest_delivery";
+type PushLease = { reservedAt: string; attemptCount: number };
+type PushSettlement =
+	| { state: "delivered"; at: string; lease: PushLease }
+	| {
+			state: "retry_ready" | "uncertain";
+			error: string | null;
+			lease: PushLease;
+	  };
+type PushTransition =
+	| { state: "reserved"; at: string; payload: JsonObject }
+	| { state: "skipped" | "cancelled"; error: string }
+	| PushSettlement;
+
+const claimablePushStates = ["pending", "retry_ready"] as const;
+const allowedPushSources = {
+	reserved: claimablePushStates,
+	skipped: claimablePushStates,
+	cancelled: claimablePushStates,
+	delivered: ["reserved"],
+	retry_ready: ["reserved"],
+	uncertain: ["reserved"],
+} satisfies Record<PushTransition["state"], readonly string[]>;
+
+function pushTransitionValues(change: PushTransition) {
+	switch (change.state) {
+		case "reserved":
+			return {
+				push_state: change.state,
+				push_reserved_at: change.at,
+				push_attempt_count: sql<number>`push_attempt_count + 1`,
+				push_payload: sql<Json>`${JSON.stringify(change.payload)}::jsonb`,
+				push_error: null,
+			};
+		case "delivered":
+			return {
+				push_state: change.state,
+				push_delivered_at: change.at,
+				push_error: null,
+			};
+		case "uncertain":
+			return { push_error: change.error };
+		default:
+			return {
+				push_state: change.state,
+				push_reserved_at: null,
+				push_error: change.error,
+			};
+	}
+}
+
+export function transitionPushState(
+	tx: Transaction<DB>,
+	table: PushTable,
+	id: string,
+	change: PushTransition,
+) {
+	let update = tx
+		.updateTable(table)
+		.where("id", "=", id)
+		.where("push_state", "in", allowedPushSources[change.state]);
+	if ("lease" in change) {
+		update = update
+			.where("push_reserved_at", "=", change.lease.reservedAt)
+			.where("push_attempt_count", "=", change.lease.attemptCount);
+	}
+	return update
+		.set(pushTransitionValues(change))
+		.returning(["push_reserved_at", "push_attempt_count"])
+		.execute();
+}
+
+export function pushSettlement(
+	outcome: PushSendOutcome,
+	at: string,
+	lease: PushLease,
+): PushSettlement {
+	if (outcome.status === "delivered") return { state: "delivered", at, lease };
+	return {
+		state:
+			outcome.status === "pre_dispatch_refusal" ? "retry_ready" : "uncertain",
+		error: outcome.reason.trim() || outcome.status,
+		lease,
+	};
+}
 
 export type ContractDateWarningBindings = {
 	DATABASE_WRITER?: { connectionString: string };
@@ -358,6 +503,14 @@ type WarningCandidateRow = {
 	in_quiet_hours: boolean;
 };
 
+function warningSkipReason(row: WarningCandidateRow) {
+	if (row.missed_day) return "missed_day";
+	if (!row.still_eligible) return "ineligible";
+	if (row.passed_effective_from) return "before_effective_from";
+	if (!row.opted_in) return "opted_out";
+	return null;
+}
+
 function buildPushPayload(
 	row: WarningCandidateRow,
 ): ContractDateWarningPushPayload {
@@ -454,54 +607,39 @@ async function claimNextWarningPush(
 	`.execute(tx);
 
 	if (!row) return { action: "none" };
-	if (row.missed_day) {
-		await sql`
-			update contract_date_warning
-			set push_state = 'skipped', push_reserved_at = null, push_error = 'missed_day'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "skipped_missed" };
-	}
-	if (!row.still_eligible) {
-		await sql`
-			update contract_date_warning
-			set push_state = 'cancelled', push_reserved_at = null, push_error = 'ineligible'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "cancelled" };
-	}
-	if (row.passed_effective_from) {
-		await sql`
-			update contract_date_warning
-			set push_state = 'skipped', push_reserved_at = null, push_error = 'before_effective_from'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "skipped_missed" };
-	}
-	if (!row.opted_in) {
-		await sql`
-			update contract_date_warning
-			set push_state = 'skipped', push_reserved_at = null, push_error = 'opted_out'
-			where id = ${row.id}
-		`.execute(tx);
-		return { action: "skipped_opted_out" };
+	const skipReason = warningSkipReason(row);
+	if (skipReason) {
+		const state = skipReason === "ineligible" ? "cancelled" : "skipped";
+		const updated = await transitionPushState(
+			tx,
+			"contract_date_warning",
+			row.id,
+			{
+				state,
+				error: skipReason,
+			},
+		);
+		if (!updated.length) return { action: "none" };
+		if (state === "cancelled") return { action: "cancelled" };
+		return {
+			action:
+				skipReason === "opted_out" ? "skipped_opted_out" : "skipped_missed",
+		};
 	}
 	if (row.in_quiet_hours) return { action: "held_quiet", id: row.id };
 
 	const payload = buildPushPayload(row);
-	const {
-		rows: [reserved],
-	} = await sql<{ push_reserved_at: string; push_attempt_count: number }>`
-		update contract_date_warning
-		set push_state = 'reserved',
-			push_reserved_at = ${nowIso}::timestamptz,
-			push_attempt_count = push_attempt_count + 1,
-			push_payload = ${JSON.stringify(payload)}::jsonb,
-			push_error = null
-		where id = ${row.id}
-		returning push_reserved_at::text, push_attempt_count
-	`.execute(tx);
-	if (!reserved) return { action: "none" };
+	const [reserved] = await transitionPushState(
+		tx,
+		"contract_date_warning",
+		row.id,
+		{
+			state: "reserved",
+			at: nowIso,
+			payload,
+		},
+	);
+	if (!reserved?.push_reserved_at) return { action: "none" };
 	return {
 		action: "deliver",
 		id: row.id,
@@ -542,39 +680,28 @@ async function reconcileReservedPushes(
 
 	let reconciledDelivered = 0;
 	for (const row of reserved) {
-		let outcome: PushReconcileOutcome;
-		try {
-			outcome = await sender.reconcile(row.dedupe_key);
-		} catch {
+		const outcome = await reconcilePush(
+			sender,
+			row.dedupe_key,
+			"Contract date warning push reconciliation failed",
+		);
+		if (outcome.status !== "delivered" && outcome.status !== "not_sent")
 			continue;
-		}
-		if (outcome.status === "delivered") {
-			const updated = await warningJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update contract_date_warning
-					set push_state = 'delivered',
-						push_delivered_at = ${nowIso}::timestamptz,
-						push_error = null
-					where id = ${row.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${row.reserved_at}::timestamptz
-						and push_attempt_count = ${row.push_attempt_count}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			reconciledDelivered += updated;
-		} else if (outcome.status === "not_sent") {
-			await warningJobTransaction(writer, async (tx) => {
-				await sql`
-					update contract_date_warning
-					set push_state = 'retry_ready', push_reserved_at = null, push_error = null
-					where id = ${row.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${row.reserved_at}::timestamptz
-						and push_attempt_count = ${row.push_attempt_count}
-				`.execute(tx);
-			});
-		}
+		const lease = {
+			reservedAt: row.reserved_at,
+			attemptCount: row.push_attempt_count,
+		};
+		const updated = await warningJobTransaction(writer, (tx) =>
+			transitionPushState(
+				tx,
+				"contract_date_warning",
+				row.id,
+				outcome.status === "delivered"
+					? { state: "delivered", at: nowIso, lease }
+					: { state: "retry_ready", error: null, lease },
+			),
+		);
+		if (outcome.status === "delivered") reconciledDelivered += updated.length;
 	}
 	return reconciledDelivered;
 }
@@ -582,6 +709,7 @@ async function reconcileReservedPushes(
 export async function dispatchContractDateWarningPushes(
 	{ DATABASE_WRITER, CONTRACT_DATE_WARNING_PUSH }: ContractDateWarningBindings,
 	now = new Date(),
+	retryTiming: PushClaimRetryTiming = {},
 ): Promise<ContractDateWarningPushSummary> {
 	const summary: ContractDateWarningPushSummary = {
 		delivered: 0,
@@ -607,8 +735,12 @@ export async function dispatchContractDateWarningPushes(
 	const skipIds: string[] = [];
 	const nowIso = now.toISOString();
 	for (let processed = 0; processed < 50; processed++) {
-		const claimed = await warningJobTransaction(writer, (tx) =>
-			claimNextWarningPush(tx, now, skipIds),
+		const claimed = await retryPushClaim(
+			() =>
+				warningJobTransaction(writer, (tx) =>
+					claimNextWarningPush(tx, now, skipIds),
+				),
+			retryTiming,
 		);
 		if (claimed.action === "none") break;
 		if (claimed.action === "held_quiet") {
@@ -621,64 +753,18 @@ export async function dispatchContractDateWarningPushes(
 			continue;
 		}
 
-		// Reservation is already committed before calling the sender so uncertain delivery never double-sends.
-		let outcome: PushSendOutcome;
-		try {
-			const result = await CONTRACT_DATE_WARNING_PUSH.deliver(claimed.payload);
-			outcome = result ?? { status: "delivered" };
-		} catch (error) {
-			console.warn(
-				"Contract date warning push delivery uncertain:",
-				failureKind(error),
-			);
-			outcome = { status: "uncertain", reason: failureKind(error) };
-		}
-
-		if (outcome.status === "delivered") {
-			const updated = await warningJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update contract_date_warning
-					set push_state = 'delivered',
-						push_delivered_at = ${nowIso}::timestamptz,
-						push_error = null
-					where id = ${claimed.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${claimed.reservedAt}::timestamptz
-						and push_attempt_count = ${claimed.attemptCount}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			summary.delivered += updated;
-		} else if (outcome.status === "pre_dispatch_refusal") {
-			const updated = await warningJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update contract_date_warning
-					set push_state = 'retry_ready',
-						push_reserved_at = null,
-						push_error = ${outcome.reason.trim() || "pre_dispatch_refusal"}
-					where id = ${claimed.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${claimed.reservedAt}::timestamptz
-						and push_attempt_count = ${claimed.attemptCount}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			skipIds.push(claimed.id);
-			summary.retry_ready += updated;
-		} else {
-			const updated = await warningJobTransaction(writer, async (tx) => {
-				const result = await sql`
-					update contract_date_warning
-					set push_error = ${outcome.reason.trim() || "uncertain"}
-					where id = ${claimed.id}
-						and push_state = 'reserved'
-						and push_reserved_at = ${claimed.reservedAt}::timestamptz
-						and push_attempt_count = ${claimed.attemptCount}
-				`.execute(tx);
-				return Number(result.numAffectedRows ?? 0);
-			});
-			summary.held_uncertain += updated;
-		}
+		const outcome = await deliverPush(
+			CONTRACT_DATE_WARNING_PUSH,
+			claimed.payload,
+			"Contract date warning push delivery uncertain",
+		);
+		const change = pushSettlement(outcome, nowIso, claimed);
+		const updated = await warningJobTransaction(writer, (tx) =>
+			transitionPushState(tx, "contract_date_warning", claimed.id, change),
+		);
+		if (change.state === "retry_ready") skipIds.push(claimed.id);
+		summary[change.state === "uncertain" ? "held_uncertain" : change.state] +=
+			updated.length;
 	}
 	return summary;
 }
