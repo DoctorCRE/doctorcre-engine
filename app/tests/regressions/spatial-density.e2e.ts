@@ -189,7 +189,7 @@ const budgets: Budget[] = [
     id: "B8 Calendar",
     path: "/calendar?mode=live",
     // A week with days, never the weekday label row; the phone opens on the agenda.
-    first: "#calGrid:not([hidden]) .cal-week:has(.cal-day), #calListLayout:not([hidden]) li",
+    first: '#calGrid:not([hidden])[aria-busy="false"] .cal-week:has(.cal-day), #calListLayout:not([hidden]) li',
     records: "#calGrid:not([hidden]) .cal-week:has(.cal-day), #calListLayout:not([hidden]) li",
     firstRecord: 112,
     phoneChrome: 25,

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { FixtureHtmlRewriter } from './fixtures/worker-html.ts';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
-import { chromium, returnToTab } from './browser-harness.mjs';
+import { chromium, returnToTab, settles } from './browser-harness.mjs';
 import { handleDoctorcreRequest } from '../src/worker.js';
 import { controlFloor } from "./control-floor.ts";
 
@@ -3653,8 +3653,10 @@ for (const width of [1440, 390]) {
     const view = page.getByRole('tabpanel', { name: 'Client website' });
     const open = websitePreview(view, website);
     await open.waitFor();
-    await view.getByRole('button', { name: 'View as Example Contact (opens in a new tab)', exact: true }).waitFor();
-    assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 2), ['Copy client link', 'View as Example Contact (opens in a new tab)']);
+    await settles(async () => {
+      assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 2),
+        ['Copy client link', 'View as Example Contact (opens in a new tab)']);
+    });
     await page.route('http://127.0.0.1:4682/api/state', route => route.fulfill({ json: { state: 'idle' } }));
     await page.getByRole('button', { name: /account and settings/i }).click();
     await page.getByRole('button', { name: 'Check call recorder status' }).click();

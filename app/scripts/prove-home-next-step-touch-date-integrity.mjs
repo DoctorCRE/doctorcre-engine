@@ -37,26 +37,31 @@ export async function exerciseHomeDates(board) {
   const { mountMissingNextStep } = await import('/js/ui-next-step.generated.js');
   const results = [];
   const check = (name, condition) => { if (!condition) throw Error(name); results.push({ name, passed: true }); };
-  const settle = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   const host = document.createElement('main'); document.body.append(host);
+  const drawn = async (name, condition) => {
+    const deadline = performance.now() + 5000;
+    while (!condition() && performance.now() < deadline) await new Promise(requestAnimationFrame);
+    check(name, condition());
+  };
+  const links = () => host.querySelectorAll('a').length;
   const view = mountMissingNextStep(host, { joe: 'Joe', dell: 'Dell' });
-  const update = async scope => { view.update(board, scope); await settle(); };
+  const update = scope => view.update(board, scope);
   let disposed = false;
   try {
-    await update('team');
-    check('collapsed shows one deal per owner', host.querySelectorAll('a').length === 3);
+    update('team');
+    await drawn('collapsed shows one deal per owner', () => links() === 3);
     check('impossible date unavailable without Mar 3', host.textContent.includes('Last touch unavailable') && !host.textContent.includes('Mar 3'));
     check('explicit missing date differs', host.textContent.includes('No last touch'));
     check('owner groups and phase retained', host.querySelectorAll('[role="group"]').length === 3 && host.textContent.includes('Negotiation'));
-    const toggle = host.querySelector('button'); toggle.focus(); toggle.click(); await settle();
-    check('expanded shows all and retains focus', host.querySelectorAll('a').length === 4 && document.activeElement === toggle && toggle.getAttribute('aria-expanded') === 'true');
+    const toggle = host.querySelector('button'); toggle.focus(); toggle.click();
+    await drawn('expanded shows all and retains focus', () => links() === 4 && document.activeElement === toggle && toggle.getAttribute('aria-expanded') === 'true');
     check('valid leap date formatted without timezone shift', host.textContent.includes('Last touch Feb 29'));
     check('links and names retained', [...host.querySelectorAll('a')].every(link => board.deals.some(deal => link.getAttribute('href') === `/deals?deal=${encodeURIComponent(deal.id)}&focus=next-step` && link.textContent.includes(deal.name))));
-    await update('mine');
-    check('expanded mine keeps own and unassigned', host.querySelectorAll('a').length === 3 && !host.textContent.includes('Dell'));
-    host.querySelector('button').click(); await settle();
-    check('show less collapses', host.querySelectorAll('a').length === 2 && host.querySelector('button').getAttribute('aria-expanded') === 'false');
-    await update('team'); check('collapsed team restores owners', host.querySelectorAll('a').length === 3);
+    update('mine');
+    await drawn('expanded mine keeps own and unassigned', () => links() === 3 && !host.textContent.includes('Dell'));
+    host.querySelector('button').click();
+    await drawn('show less collapses', () => links() === 2 && host.querySelector('button').getAttribute('aria-expanded') === 'false');
+    update('team'); await drawn('collapsed team restores owners', () => links() === 3);
     const first = board.deals[0];
     for (const [value, text] of [
       ['2028-02-29', 'Last touch Feb 29'], [null, 'No last touch'], ['2026-02-31', 'Last touch unavailable'],
@@ -65,25 +70,36 @@ export async function exerciseHomeDates(board) {
       ['', 'Last touch unavailable'], [0, 'Last touch unavailable'], [false, 'Last touch unavailable'],
       ['2026-02-28T23:00:00-06:00', 'Last touch unavailable'], ['2026-02-28junk', 'Last touch unavailable'],
     ]) {
-      first.last_touch = value; await update('team');
-      check(`refresh date ${JSON.stringify(value)}`, host.querySelector('a div span')?.textContent === text);
+      const name = `Synthetic deal for ${JSON.stringify(value)}`;
+      first.name = name;
+      first.last_touch = value;
+      update('team');
+      // The name confirms a commit even when consecutive inputs have the same date label.
+      await drawn(`refresh date ${JSON.stringify(value)}`, () =>
+        host.querySelector('a strong')?.textContent === name && host.querySelector('a div span')?.textContent === text);
     }
-    board.missing_next_action = []; await update('team'); check('collapsed empty hides panel', host.childElementCount === 0);
+    board.missing_next_action = []; update('team'); await drawn('collapsed empty hides panel', () => host.childElementCount === 0);
     board.missing_next_action = [{ owner: 'joe', deal_ids: board.deals.slice(0, 2).map(d => d.id) }];
-    await update('team'); check('empty recovers collapsed', host.querySelectorAll('a').length === 1);
-    host.querySelector('button').click(); await settle();
-    board.missing_next_action = []; await update('team'); check('expanded empty hides panel', host.childElementCount === 0);
+    update('team'); await drawn('empty recovers collapsed', () => links() === 1);
+    host.querySelector('button').click();
+    await drawn('show all expands again', () => links() === 2);
+    board.missing_next_action = []; update('team'); await drawn('expanded empty hides panel', () => host.childElementCount === 0);
     board.missing_next_action = [{ owner: 'joe', deal_ids: board.deals.slice(0, 2).map(d => d.id) }];
-    await update('team'); check('empty recovers expanded', host.querySelectorAll('a').length === 2);
-    board.missing_next_action = []; await update('team');
+    update('team'); await drawn('empty recovers expanded', () => links() === 2);
+    board.missing_next_action = []; update('team');
+    await drawn('empty panel clears before disposal', () => host.childElementCount === 0);
     view.dispose(); disposed = true; check('empty dispose removes island', host.childElementCount === 0);
   } finally { if (!disposed) view.dispose(); host.remove(); }
   for (const expanded of [false, true]) {
     const host = document.createElement('main'); document.body.append(host);
     const view = mountMissingNextStep(host, {});
     board.missing_next_action = [{ owner: 'joe', deal_ids: board.deals.slice(0, 2).map(d => d.id) }];
-    view.update(board, 'team'); await settle();
-    if (expanded) { host.querySelector('button').click(); await settle(); }
+    view.update(board, 'team');
+    await drawn('panel draws before disposal', () => host.querySelectorAll('a').length === 1);
+    if (expanded) {
+      host.querySelector('button').click();
+      await drawn('panel expands before disposal', () => host.querySelectorAll('a').length === 2);
+    }
     view.dispose(); check(`${expanded ? 'expanded' : 'collapsed'} dispose removes island`, host.childElementCount === 0); host.remove();
   }
   return results;
