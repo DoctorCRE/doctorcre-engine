@@ -102,7 +102,7 @@ test("DC-8 serves attachments with UTF-8 filenames and checks each requested byt
 		const { rows } = await f.db.query<{ count: number }>(
 			`select count(*)::int as count from pg_stat_activity
 			 where datname = current_database() and pid <> pg_backend_pid()
-			 and xact_start is not null`,
+			 and xact_start is not null and backend_type = 'client backend'`,
 		);
 		const row = rows[0];
 		assert.ok(row);

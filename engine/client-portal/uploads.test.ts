@@ -52,7 +52,7 @@ async function openTransactions({
 	const { rows } = await db.query<{ count: number }>(
 		`select count(*)::int as count from pg_stat_activity
 		 where datname = current_database() and pid <> pg_backend_pid()
-		 and xact_start is not null`,
+		 and xact_start is not null and backend_type = 'client backend'`,
 	);
 	return rows[0]?.count;
 }
