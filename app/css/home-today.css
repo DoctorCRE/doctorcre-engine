@@ -376,6 +376,9 @@
 .home-today-row > summary::-webkit-details-marker { display: none; }
 .home-today-row > summary:hover,
 .home-tour:is(a):hover { background: var(--surface-2); }
+/* The inbox's accent ring is too faint on a schedule row; the focus colour holds 3:1 in every theme. */
+.home-today-row > summary:focus-visible,
+.home-tour:is(a):focus-visible { outline-color: var(--focus-ring); }
 .home-today-time,
 .home-today-mark,
 .home-today-context {

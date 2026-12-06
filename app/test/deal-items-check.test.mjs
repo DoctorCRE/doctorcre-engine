@@ -4,6 +4,12 @@ import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { renderDealAlert, renderDealItemDetail, renderDealSummary, renderDealItems, stepText } from '../js/deal-items.js';
 
+function itemDetail(item, options) {
+  const document = new JSDOM().window.document;
+  document.body.replaceChildren(...renderDealItemDetail(document, item, options));
+  return document;
+}
+
 const deal = { id: 'synthetic-deal', short_name: "Dr. Demo's Sample Deal", next_step: 'A legacy paragraph that must not appear.',
   items: [
     { id: 'intro', title: 'Vendor Introductions', due_on: '2026-10-01', status: 'open', bullets: [] },
@@ -31,7 +37,7 @@ test('item detail uses dated fact bullets and offers instruction and completion 
     { date: null, kind: 'suggestion', text: 'Arrange the introduction.' },
     { date: '2026-10-01', kind: 'status', text: 'Awaiting introduction.' },
   ] };
-  const doc = new JSDOM(renderDealItemDetail(item)).window.document;
+  const doc = itemDetail(item);
   assert.deepEqual([...doc.querySelectorAll('section h3')].map(n => n.textContent), ['What was promised', 'From the call', 'Suggested next steps', 'Status']);
   assert.equal(doc.querySelector('section li').textContent, '2026-09-11 · Introduce a lender.');
   assert.equal(doc.querySelectorAll('section p').length, 0);
@@ -41,14 +47,14 @@ test('item detail uses dated fact bullets and offers instruction and completion 
 });
 
 test('the item sheet keeps the overdue date visible as a due chip', () => {
-  const doc = new JSDOM(renderDealItemDetail(deal.items[0], { today: '2026-10-22' })).window.document;
+  const doc = itemDetail(deal.items[0], { today: '2026-10-22' });
   assert.match(doc.querySelector('.deal-item-date').textContent, /Overdue/);
   assert.equal(doc.querySelector('.deal-item-date[data-overdue="true"] time').getAttribute('datetime'), '2026-10-01');
 });
 
 
 test('the instruction input caps the text at 240 characters', () => {
-  const doc = new JSDOM(renderDealItemDetail(deal.items[0])).window.document;
+  const doc = itemDetail(deal.items[0]);
   assert.equal(doc.querySelector('textarea').maxLength, 240);
 });
 
@@ -157,4 +163,18 @@ test('national account action identifies the other owner by name', () => {
 test('a step read from the deal\'s client is marked as the client\'s step', () => {
   assert.equal(stepText({ description: ' Call the practice ', client_step: true }), 'Client step: Call the practice');
   assert.equal(stepText({ description: ' Send the plans ' }), 'Send the plans');
+});
+
+test('deal item instructions and fact bullets render as literal text', () => {
+  const payload = '<strong>sample</strong><script>sample</script>';
+  const document = itemDetail({ ...deal.items[0], instruction: payload,
+    bullets: [{ kind: 'call', date: null, text: payload }] });
+  const instruction = document.querySelector('.deal-item-instruction');
+  const bullet = document.querySelector('section li');
+  for (const line of [instruction, bullet]) {
+    assert.equal(line.firstChild.nodeType, document.defaultView.Node.TEXT_NODE);
+    assert.equal(line.firstChild.textContent, payload);
+    assert.equal(line.childElementCount, 0);
+  }
+  document.defaultView.close();
 });

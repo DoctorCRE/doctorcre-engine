@@ -825,6 +825,34 @@ test("Typing a new search takes back the pick, so Save never links the old match
   await page.close();
 });
 
+test("A link search aborts when the editor closes", async (t) => {
+  const { page, dialog } = await openLink(t, { status: 201, json: {} });
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = (input, init) => {
+      if (!String(input).startsWith("/api/engine/parties/search?")) return fetch(input, init);
+      document.documentElement.dataset.linkSearch = "pending";
+      return new Promise((_, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener(
+          "abort",
+          () => {
+            document.documentElement.dataset.linkSearch = "aborted";
+            reject(signal.reason);
+          },
+          { once: true },
+        );
+      });
+    };
+  });
+  const input = dialog.getByLabel("Find a person or company");
+  await input.fill("Example");
+  await page.locator("html[data-link-search=pending]").waitFor();
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.waitFor({ state: "hidden" });
+  await page.locator("html[data-link-search=aborted]").waitFor();
+});
+
 test("Link to a record that is gone says to search again", async (t) => {
   const { dialog } = await openLink(t, { status: 404, json: { error: "not_found" } });
   await dialog.getByLabel("Find a person or company").fill("Avery");

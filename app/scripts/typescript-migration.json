@@ -620,8 +620,6 @@
     "src/ui/portal/marker-layout.ts": "d16110eb4514762d654dc41ed6bedff72bd80bc7f78407ad6bacebe5a90dd071",
     "src/ui/portal/microzones-competition-data.ts": "b91c4a660626e526ec059bd4d0bcf89412c5be4b0aedfd3177c284e788543191",
     "src/ui/portal/microzones-competition.tsx": "291395f3e586e4417555d62356de55b909b0ac4e8d78d2388aafdeec5fd9148e",
-    "src/ui/portal/ownership-model.ts": "70267d4669cdff464d8bb803d60d20fa395fdc34017db5f9a2285e2022bb0c43",
-    "src/ui/portal/ownership-modeler.tsx": "d0a44b32cfd1ac2f02470cb37b723b9a1230f0a026b737441330c953579dcb0a",
     "src/ui/portal/package.ts": "458ace809980cba231d393c3de608ec7682e6bfafdc364303fe52c8ad97ff6d8",
     "src/ui/portal/shell-geometry.ts": "84e3fe8c192cb4eeaa6e51d3327ae602f180a5c7ba45310be26c257c2601748f",
     "src/ui/portal/shell-home-sources.tsx": "58d328b30a09f102f62df552768be8874e2b733388dd55bc0e2519087caaf1c1",

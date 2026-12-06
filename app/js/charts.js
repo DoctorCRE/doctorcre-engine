@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { createCurrentRead } from "./current-read.mjs";
 import { mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 import { formatDueStamp, formatClock } from "./visual-system.js";
@@ -25,10 +26,9 @@ import {
   validBoardPayload, waitingSummary, writeChartsView,
 } from "./charts-model.js";
 
+const { el } = domElements();
 const $ = (id) => document.getElementById(id);
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
+
 
 /** One place holds what the Charts tab believes; nothing else keeps a copy. */
 const view = {
@@ -47,113 +47,252 @@ const boardReads = createCurrentRead();
  * the control — a button inside the first cell, so it is reachable by Tab, by
  * Enter and by a 44 px tap, in that one place.
  */
-function chartHtml({ id, title, rows, note = "", group = null, after = "" }) {
+function chartCard({ id, title, rows, note = "", group = null, after = "" }) {
   const total = rowTotal(rows);
   const body = rows.map((row) => {
     const share = barShare(row, rows);
     const selected = group && view.group === group && view.pick === row.key;
     const pick = group
-      ? `<button class="chart-pick" type="button" data-group="${escapeHtml(group)}" data-pick="${escapeHtml(row.key)}" data-focus-key="${escapeHtml(pickFocusKey(group, row.key))}" aria-pressed="${selected}">${escapeHtml(row.label)}</button>`
-      : `<span>${escapeHtml(row.label)}</span>`;
-    return `<tr${row.missing ? ' data-missing="true"' : ""}${selected ? ' data-selected="true"' : ""}>
-      <th scope="row">${pick}</th>
-      <td class="chart-count">${escapeHtml(String(row.count))}</td>
-      <td class="chart-bar-cell"><span class="chart-bar" aria-hidden="true" data-share="${share}"></span></td>
-    </tr>`;
-  }).join("");
-  return `<section class="chart-card" id="${escapeHtml(id)}" aria-labelledby="${escapeHtml(id)}Title">
-    ${tileHead(id, title, `${total} records`)}
-    <table class="chart-table">
-      <caption class="sr-only">${escapeHtml(title)} — ${escapeHtml(String(total))} records</caption>
-      <thead><tr><th scope="col">${escapeHtml(dimensionById(group)?.label || "Row")}</th><th scope="col">Records</th><th scope="col" class="chart-bar-head"><span class="sr-only">Share</span></th></tr></thead>
-      <tbody>${body}</tbody>
-    </table>
-    ${note ? `<p class="caption">${escapeHtml(note)}</p>` : ""}${after}
-  </section>`;
+      ? el("button", {
+            class: "chart-pick",
+            type: "button",
+            "data-group": group ?? "",
+            "data-pick": row.key ?? "",
+            "data-focus-key": pickFocusKey(group, row.key) ?? "",
+            "aria-pressed": selected,
+          },
+          String(row.label ?? ""),
+        )
+      : el("span", null, String(row.label ?? ""));
+    return el("tr", { "data-missing": row.missing ? "true" : null, "data-selected": selected ? "true" : null },
+      "\n      ", el("th", { scope: "row" }, pick),
+      "\n      ", el("td", { class: "chart-count" }, String(row.count)),
+      "\n      ", el("td", { class: "chart-bar-cell" },
+        el("span", { class: "chart-bar", "aria-hidden": "true", "data-share": share }),
+      ),
+      "\n    ",
+    );
+  });
+  return el("section", { class: "chart-card", id: id ?? "", "aria-labelledby": `${id ?? ""}Title` },
+    "\n    ", tileHead(id, title, `${total} records`),
+    "\n    ", el("table", { class: "chart-table" },
+      "\n      ", el("caption", { class: "sr-only" }, String(title ?? ""), " — ", String(total), " records"),
+      "\n      ", el("thead", null,
+        el("tr", null,
+          el("th", { scope: "col" }, String((dimensionById(group)?.label || "Row") ?? "")),
+          el("th", { scope: "col" }, "Records"),
+          el("th", { scope: "col", class: "chart-bar-head" }, el("span", { class: "sr-only" }, "Share")),
+        ),
+      ),
+      "\n      ", el("tbody", null, body),
+      "\n    ",
+    ),
+    "\n    ",
+    note ? el("p", { class: "caption" }, String(note ?? "")) : "",
+    after,
+    "\n  ",
+  );
 }
 
-function marketAttentionHtml(deals) {
+function marketAttentionCard(deals) {
   const { rows, cells } = marketAttentionMatrix(deals);
-  return `<section class="chart-card" id="chartMarket" aria-labelledby="chartMarketTitle">
-    ${tileHead("chartMarket", "Market × Attention", `${rows.length} markets`)}
-    <div class="market-attention">
-      <div class="market-attention-legend">
-        <span class="market-attention-y">↑ Attention</span>
-        <ul class="market-attention-grid" role="list" aria-label="Deals per cell by market volume and attention share">
-          ${BIVARIATE_GRID.map((code) => {
+  return el("section", { class: "chart-card", id: "chartMarket", "aria-labelledby": "chartMarketTitle" },
+    "\n    ", tileHead("chartMarket", "Market × Attention", `${rows.length} markets`),
+    "\n    ", el("div", { class: "market-attention" },
+      "\n      ", el("div", { class: "market-attention-legend" },
+        "\n        ", el("span", { class: "market-attention-y" }, "↑ Attention"),
+        "\n        ", el("ul", {
+            class: "market-attention-grid",
+            role: "list",
+            "aria-label": "Deals per cell by market volume and attention share",
+          },
+          "\n          ",
+          BIVARIATE_GRID.map((code) => {
             const { count } = cells[code];
-            return `<li data-biv="${code}"><span class="market-attention-code">${code.toUpperCase()}</span>${count || ""}</li>`;
-          }).join("")}
-        </ul>
-        <span class="market-attention-x">More deals →</span>
-      </div>
-      <div class="market-attention-markets">
-        ${rows.map(({ key, label, count, attentionCount, cell }) => `<button class="market-attention-pick" type="button" data-biv="${cell.code}" data-group="market" data-pick="${escapeHtml(key)}" data-focus-key="${escapeHtml(pickFocusKey("market", key))}" aria-pressed="${view.group === "market" && view.pick === key}">
-          <span class="market-attention-code">${cell.label}</span>
-          <span>${escapeHtml(label)}</span>
-          <strong aria-hidden="true">${count}</strong><span class="sr-only">${count} deals, ${attentionCount} need attention</span>
-        </button>`).join("")}
-      </div>
-    </div>
-  </section>`;
+            return el("li", { "data-biv": code },
+              el("span", { class: "market-attention-code" }, code.toUpperCase()),
+              count || "",
+            );
+          }),
+          "\n        ",
+        ),
+        "\n        ", el("span", { class: "market-attention-x" }, "More deals →"),
+        "\n      ",
+      ),
+      "\n      ", el("div", { class: "market-attention-markets" },
+        "\n        ",
+        rows.map(({ key, label, count, attentionCount, cell }) =>
+          el("button", {
+              class: "market-attention-pick",
+              type: "button",
+              "data-biv": cell.code,
+              "data-group": "market",
+              "data-pick": key ?? "",
+              "data-focus-key": pickFocusKey("market", key) ?? "",
+              "aria-pressed": view.group === "market" && view.pick === key,
+            },
+            "\n          ", el("span", { class: "market-attention-code" }, cell.label),
+            "\n          ", el("span", null, String(label ?? "")),
+            "\n          ", el("strong", { "aria-hidden": "true" }, count),
+            el("span", { class: "sr-only" }, count, " deals, ", attentionCount, " need attention"),
+            "\n        ",
+          ),
+        ),
+        "\n      ",
+      ),
+      "\n    ",
+    ),
+    "\n  ",
+  );
 }
 
-function accountsHtml(accounts) {
+function accountsCard(accounts) {
   if (accounts.length === 0) {
-    return `<section class="chart-card" id="chartAccounts" aria-labelledby="chartAccountsTitle">
-      ${tileHead("chartAccounts", "Accounts")}
-      <div class="state-block" data-state="empty"><h3>No national accounts on this board</h3></div>
-    </section>`;
+    return el("section", { class: "chart-card", id: "chartAccounts", "aria-labelledby": "chartAccountsTitle" },
+      "\n      ", tileHead("chartAccounts", "Accounts"),
+      "\n      ", el("div", { class: "state-block", "data-state": "empty" },
+        el("h3", null, "No national accounts on this board"),
+      ),
+      "\n    ",
+    );
   }
-  const rows = accounts.map((account) => `<tr>
-    <th scope="row">${escapeHtml(account.name)}</th>
-    ${account.counts.map((count) => `<td class="chart-count"${count.known ? "" : ' data-unknown="true"'}>${escapeHtml(count.text)}</td>`).join("")}
-    <td>${escapeHtml(formatDueStamp(account.review, formatClock(account.review)) || account.review)}</td>
-    <td>${account.ref ? `<details class="chart-details" data-account="${escapeHtml(account.ref)}"${view.openAccounts.has(account.ref) ? " open" : ""}><summary data-focus-key="${escapeHtml(`account:${account.ref}`)}">Details<span class="sr-only"> for ${escapeHtml(account.name)}</span></summary><dl><dt>Account reference</dt><dd>${escapeHtml(account.ref)}</dd></dl></details>` : "—"}</td>
-  </tr>`).join("");
-  return `<section class="chart-card" id="chartAccounts" aria-labelledby="chartAccountsTitle">
-    ${tileHead("chartAccounts", "Accounts", `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"}`)}
-    <div class="chart-scroll"><table class="chart-table">
-      <thead><tr><th scope="col">Account</th><th scope="col">Open</th><th scope="col">Flagged</th><th scope="col">Overdue</th><th scope="col">Stale</th><th scope="col">Parked</th><th scope="col">Last review</th><th scope="col">Details</th></tr></thead>
-      <tbody>${rows}</tbody>
-    </table></div>
-  </section>`;
+  const rows = accounts.map((account) =>
+    el("tr", null,
+      "\n    ", el("th", { scope: "row" }, String(account.name ?? "")),
+      "\n    ",
+      account.counts.map((count) =>
+        el("td", { class: "chart-count", "data-unknown": count.known ? null : "true" }, String(count.text ?? "")),
+      ),
+      "\n    ", el("td", null,
+        String((formatDueStamp(account.review, formatClock(account.review)) || account.review) ?? ""),
+      ),
+      "\n    ", el("td", null,
+        account.ref
+          ? el("details", {
+                class: "chart-details",
+                "data-account": account.ref ?? "",
+                open: view.openAccounts.has(account.ref) ? "" : null,
+              },
+              el("summary", { "data-focus-key": `account:${account.ref}` ?? "" },
+                "Details",
+                el("span", { class: "sr-only" }, " for ", String(account.name ?? "")),
+              ),
+              el("dl", null, el("dt", null, "Account reference"), el("dd", null, String(account.ref ?? ""))),
+            )
+          : "—",
+      ),
+      "\n  ",
+    ),
+  );
+  return el("section", { class: "chart-card", id: "chartAccounts", "aria-labelledby": "chartAccountsTitle" },
+    "\n    ", tileHead("chartAccounts", "Accounts", `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"}`),
+    "\n    ", el("div", { class: "chart-scroll" },
+      el("table", { class: "chart-table" },
+        "\n      ", el("thead", null,
+          el("tr", null,
+            el("th", { scope: "col" }, "Account"),
+            el("th", { scope: "col" }, "Open"),
+            el("th", { scope: "col" }, "Flagged"),
+            el("th", { scope: "col" }, "Overdue"),
+            el("th", { scope: "col" }, "Stale"),
+            el("th", { scope: "col" }, "Parked"),
+            el("th", { scope: "col" }, "Last review"),
+            el("th", { scope: "col" }, "Details"),
+          ),
+        ),
+        "\n      ", el("tbody", null, rows),
+        "\n    ",
+      ),
+    ),
+    "\n  ",
+  );
 }
 
-function ownerHtml(deals) {
+function ownerCard(deals) {
   const rows = ownerRows(deals);
-  return `<section class="chart-card" id="chartOwners" aria-labelledby="chartOwnersTitle">
-    ${tileHead("chartOwners", "Owner split")}
-    <details id="ownerDisclosure"${view.ownerOpen ? " open" : ""}>
-      <summary data-focus-key="owner-disclosure">Show the owner split</summary>
-      <table class="chart-table">
-        <thead><tr><th scope="col">Owner</th><th scope="col">Records</th></tr></thead>
-        <tbody>${rows.map((row) => `<tr${row.missing ? ' data-missing="true"' : ""}><th scope="row"><button class="chart-pick" type="button" data-group="owner" data-pick="${escapeHtml(row.key)}" data-focus-key="${escapeHtml(pickFocusKey("owner", row.key))}" aria-pressed="${view.group === "owner" && view.pick === row.key}">${escapeHtml(row.label)}</button></th><td class="chart-count">${escapeHtml(String(row.count))}</td></tr>`).join("")}</tbody>
-      </table>
-    </details>
-    <p class="caption">${escapeHtml(OWNER_DISCLOSURE_SENTENCE)}</p>
-  </section>`;
+  return el("section", { class: "chart-card", id: "chartOwners", "aria-labelledby": "chartOwnersTitle" },
+    "\n    ", tileHead("chartOwners", "Owner split"),
+    "\n    ", el("details", { id: "ownerDisclosure", open: view.ownerOpen ? "" : null },
+      "\n      ", el("summary", { "data-focus-key": "owner-disclosure" }, "Show the owner split"),
+      "\n      ", el("table", { class: "chart-table" },
+        "\n        ", el("thead", null,
+          el("tr", null, el("th", { scope: "col" }, "Owner"), el("th", { scope: "col" }, "Records")),
+        ),
+        "\n        ", el("tbody", null,
+          rows.map((row) =>
+            el("tr", { "data-missing": row.missing ? "true" : null },
+              el("th", { scope: "row" },
+                el("button", {
+                    class: "chart-pick",
+                    type: "button",
+                    "data-group": "owner",
+                    "data-pick": row.key ?? "",
+                    "data-focus-key": pickFocusKey("owner", row.key) ?? "",
+                    "aria-pressed": view.group === "owner" && view.pick === row.key,
+                  },
+                  String(row.label ?? ""),
+                ),
+              ),
+              el("td", { class: "chart-count" }, String(row.count)),
+            ),
+          ),
+        ),
+        "\n      ",
+      ),
+      "\n    ",
+    ),
+    "\n    ", el("p", { class: "caption" }, String(OWNER_DISCLOSURE_SENTENCE ?? "")),
+    "\n  ",
+  );
 }
 
 /** Each parked record on its own line, with the reason it is parked, rather than one run-on sentence. */
-function parkedHtml(parked) {
+function parkedRows(parked) {
   if (parked.length === 0) return "";
-  return `<h3 class="chart-subhead" id="chartParkedTitle">Parked <span class="chart-total">${escapeHtml(String(parked.length))}</span></h3>
-    <ul class="chart-parked" aria-labelledby="chartParkedTitle">${parked.map((row) => `<li><span>${escapeHtml(row.name)}</span><span class="caption">${escapeHtml(row.reason)}</span></li>`).join("")}</ul>`;
+  return [
+    el("h3", { class: "chart-subhead", id: "chartParkedTitle" },
+      "Parked ",
+      el("span", { class: "chart-total" }, String(parked.length)),
+    ),
+    "\n    ", el("ul", { class: "chart-parked", "aria-labelledby": "chartParkedTitle" },
+      parked.map((row) =>
+        el("li", null,
+          el("span", null, String(row.name ?? "")),
+          el("span", { class: "caption" }, String(row.reason ?? "")),
+        ),
+      ),
+    ),
+  ];
 }
 
-function selectionHtml(deals, all) {
+function selectionCard(deals, all) {
   const label = selectionLabel(view.group, view.pick);
   if (!label) {
-    return `<p class="caption" id="chartsSelection">No slice chosen. All ${escapeHtml(String(all.length))} records on the board are counted below.</p>`;
+    return el("p", { class: "caption", id: "chartsSelection" },
+      "No slice chosen. All ",
+      String(all.length),
+      " records on the board are counted below.",
+    );
   }
   const destination = dealsDestination(view.group, view.pick);
-  return `<div class="chip-bar" id="chartsSelection">
-    <span class="chip-label">${escapeHtml(label)}</span>
-    <span class="chip-list"><span class="chip">${escapeHtml(String(deals.length))} of ${escapeHtml(String(all.length))} records</span>
-    <button class="chip" type="button" id="chartsClear" data-focus-key="clear">Clear this slice</button>
-    <a class="chip" href="${escapeHtml(destination.href)}" data-focus-key="deals">${escapeHtml(destination.label)}</a></span>
-  </div>`;
+  return el("div", { class: "chip-bar", id: "chartsSelection" },
+    "\n    ", el("span", { class: "chip-label" }, String(label ?? "")),
+    "\n    ", el("span", { class: "chip-list" },
+      el("span", { class: "chip" },
+        String(deals.length),
+        " of ",
+        String(all.length),
+        " records",
+      ),
+      "\n    ", el("button", { class: "chip", type: "button", id: "chartsClear", "data-focus-key": "clear" },
+        "Clear this slice",
+      ),
+      "\n    ", el("a", { class: "chip", href: destination.href ?? "", "data-focus-key": "deals" },
+        String(destination.label ?? ""),
+      ),
+    ),
+    "\n  ",
+  );
 }
 
 function renderState(phase) {
@@ -163,13 +302,21 @@ function renderState(phase) {
   const shows = phase !== "ready";
   block.hidden = !shows;
   block.setAttribute("data-state", phase);
-  block.innerHTML = shows
-    ? [
-      `<h3>${escapeHtml(copy.title)}</h3>`,
-      `<p class="small">${escapeHtml(copy.copy)}</p>`,
-      copy.retry ? '<button class="btn" type="button" id="chartsRetry" aria-label="Refresh" title="Refresh"><span aria-hidden="true">↻</span></button>' : "",
-    ].join("")
-    : "";
+  block.replaceChildren(
+    ...childNodes(
+      shows
+        ? [
+            el("h3", null, String(copy.title ?? "")),
+            el("p", { class: "small" }, String(copy.copy ?? "")),
+            copy.retry
+              ? el("button", { class: "btn", type: "button", id: "chartsRetry", "aria-label": "Refresh", title: "Refresh" },
+                  el("span", { "aria-hidden": "true" }, "↻"),
+                )
+              : "",
+          ]
+        : "",
+    ),
+  );
   const live = $("chartsLive");
   if (live && live.textContent !== copy.title) live.textContent = copy.title;
 }
@@ -178,7 +325,11 @@ function renderState(phase) {
 const pickFocusKey = (group, pick) => `pick:${group}:${pick}`;
 
 /** A tile's heading row: the title, and the count it holds on the right. */
-const tileHead = (id, title, total = "") => `<div class="chart-head"><h2 id="${escapeHtml(id)}Title">${escapeHtml(title)}</h2>${total ? `<span class="chart-total">${escapeHtml(total)}</span>` : ""}</div>`;
+const tileHead = (id, title, total = "") =>
+  el("div", { class: "chart-head" },
+    el("h2", { id: `${id ?? ""}Title` }, String(title ?? "")),
+    total ? el("span", { class: "chart-total" }, String(total ?? "")) : "",
+  );
 
 /**
  * Every paint replaces the canvas, so what a person was doing in it is carried
@@ -210,36 +361,60 @@ function render({ focusFallback = null } = {}) {
   if (canvas) {
     canvas.setAttribute("aria-busy", String(phase === "loading"));
     if (phase === "loading") {
-      canvas.innerHTML = '<section class="chart-card" data-skeleton="true" aria-hidden="true"><p class="caption">Updating…</p></section>';
+      canvas.replaceChildren(
+        ...childNodes(
+          el("section", { class: "chart-card", "data-skeleton": "true", "aria-hidden": "true" },
+            el("p", { class: "caption" }, "Updating…"),
+          ),
+        ),
+      );
     } else if (phase === "empty" || phase === "refused" || phase === "unavailable" || phase === "unreadable") {
       // No chart is drawn at all. A chart of zeros here would be a claim.
-      canvas.innerHTML = "";
+      canvas.replaceChildren();
     } else if (phase === "no_match") {
       // The board answered and holds records; this SLICE holds none. The way
       // back out is offered, and not one chart is painted from the empty set.
-      canvas.innerHTML = selectionHtml(deals, all);
+      canvas.replaceChildren(selectionCard(deals, all));
     } else {
       const coverage = nextDateCoverage(deals);
       const touch = touchCoverage(deals);
       const waiting = waitingSummary(deals);
-      canvas.innerHTML = [
-        selectionHtml(deals, all),
-        chartHtml({ id: "chartPhase", title: "By phase", rows: phaseRows(deals), group: "phase" }),
-        chartHtml({ id: "chartType", title: "By deal type", rows: bucketRows(deals, "type"), group: "type" }),
-        chartHtml({ id: "chartSegment", title: "By segment", rows: bucketRows(deals, "segment"), group: "segment", note: "A record with no segment is counted in its own row, never dropped." }),
-        marketAttentionHtml(deals),
-        chartHtml({
-          id: "chartWaiting", title: "By operating state", rows: waiting.states, group: "operating_state",
-          note: `${waiting.attentionLine}.`, after: parkedHtml(waiting.parked),
-        }),
-        `<section class="chart-card" id="chartCoverage" aria-labelledby="chartCoverageTitle">
-          ${tileHead("chartCoverage", "Coverage")}
-          <p class="count-line">${escapeHtml(coverage.sentence)}</p>
-          <p class="caption">${escapeHtml(touch.sentence)}. A record with no last review recorded is "${escapeHtml(NEVER_REVIEWED)}"; this board carried no review time on any record, so no review clock is drawn.</p>
-        </section>`,
-        accountsHtml(accountRows(view.payload?.accounts)),
-        ownerHtml(deals),
-      ].join("");
+      canvas.replaceChildren(
+        ...childNodes([
+          selectionCard(deals, all),
+          chartCard({ id: "chartPhase", title: "By phase", rows: phaseRows(deals), group: "phase" }),
+          chartCard({ id: "chartType", title: "By deal type", rows: bucketRows(deals, "type"), group: "type" }),
+          chartCard({
+            id: "chartSegment",
+            title: "By segment",
+            rows: bucketRows(deals, "segment"),
+            group: "segment",
+            note: "A record with no segment is counted in its own row, never dropped.",
+          }),
+          marketAttentionCard(deals),
+          chartCard({
+            id: "chartWaiting",
+            title: "By operating state",
+            rows: waiting.states,
+            group: "operating_state",
+            note: `${waiting.attentionLine}.`,
+            after: parkedRows(waiting.parked),
+          }),
+          el("section", { class: "chart-card", id: "chartCoverage", "aria-labelledby": "chartCoverageTitle" },
+            "\n          ", tileHead("chartCoverage", "Coverage"),
+            "\n          ", el("p", { class: "count-line" }, String(coverage.sentence ?? "")),
+            "\n          ", el("p", { class: "caption" },
+              String(touch.sentence ?? ""),
+              '. A record with no last review recorded is "',
+              String(NEVER_REVIEWED ?? ""),
+              '"; this board carried no review time on any record, so no review clock is drawn.',
+            ),
+            "\n        ",
+          ),
+          accountsCard(accountRows(view.payload?.accounts)),
+          ownerCard(deals),
+        ]),
+      );
       // `--share` is set through CSSOM: the Worker's CSP (src/worker.js)
       // refuses a `style` attribute written into markup, so the bar cell
       // above only emits `data-share`, and this reads it back.

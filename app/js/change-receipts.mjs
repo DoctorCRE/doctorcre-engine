@@ -545,33 +545,6 @@ export function receiptsSignature(views) {
     .join('|');
 }
 
-/** One row. Every value from the feed passes through escapeText on the way in. */
-function receiptRowHtml(view) {
-  const badge = view.badge
-    ? `<span class="receipt-badge ${escapeText(view.undo_status)}">${escapeText(view.badge)}</span>`
-    : '';
-  const undoControl = view.can_undo
-    ? `<button type="button" class="receipt-undo" data-undo="${escapeText(view.event_id)}">${view.undo_status === 'unconfirmed' ? 'Try undo again' : 'Undo'}</button>`
-    : view.undo_status === 'pending'
-      ? '<button type="button" class="receipt-undo" disabled>Undoing…</button>'
-      : '';
-  const message = view.message
-    ? `<p class="receipt-message ${escapeText(view.message_tone || '')}">${escapeText(view.message)}</p>`
-    : '';
-  // tabindex="-1" keeps the row out of the tab order but available as a focus
-  // target: an Undo button that succeeds, is refused, or goes pending is
-  // removed or replaced, and the keyboard has to land somewhere sensible.
-  return `<li class="receipt${view.superseded ? ' superseded' : ''}" data-receipt="${escapeText(view.event_id)}" tabindex="-1">
-    <p class="receipt-line"><button type="button" class="receipt-deal" data-open-deal="${escapeText(view.deal_id)}">${escapeText(view.deal_name)}</button><span class="receipt-action">${escapeText(todayMove(view).action)}</span></p>
-    <p class="receipt-meta"><span class="receipt-actor">${escapeText(({joe:'Joe', dell:'Dell', doc:'Doc'})[view.actor] || 'Team member')}</span><span aria-hidden="true">·</span><time class="receipt-time" datetime="${escapeText(view.recorded_at || '')}">${escapeText(view.time_label)}</time>${badge}</p>
-    ${undoControl ? `<div class="receipt-actions">${undoControl}</div>` : ''}${message}
-  </li>`;
-}
-
-export function receiptListHtml(views) {
-  return (Array.isArray(views) ? views : []).map(receiptRowHtml).join('');
-}
-
 function receiptRowNode(el, view) {
   const badge = view.badge
     ? el("span", { "class": `receipt-badge ${view.undo_status}` }, view.badge)
@@ -586,6 +559,7 @@ function receiptRowNode(el, view) {
   const message = view.message
     ? el("p", { "class": `receipt-message ${view.message_tone || ''}` }, view.message)
     : '';
+  // Restore focus to the row when the Undo button is replaced or removed.
   return el("li", { "class": `receipt${view.superseded ? ' superseded' : ''}`, "data-receipt": view.event_id, "tabindex": "-1" },
     el("p", { "class": "receipt-line" },
       el("button", { "type": "button", "class": "receipt-deal", "data-open-deal": view.deal_id }, view.deal_name),

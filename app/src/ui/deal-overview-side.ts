@@ -1,8 +1,40 @@
 import { z } from "zod";
 import type { HeldInvoiceSelection, HeldInvoices } from "../../../shared/invoices.ts";
 import { mountDateInput } from "./date-input.ts";
-import { type Child, dom } from "./dom.ts";
+import { type Child as DomChild, dom } from "./dom.ts";
 import { refreshWhileVisible } from "./visible-refresh.ts";
+
+type Child = Node | string | number | null | undefined | Child[];
+
+function childNodes(...children: Child[]): (Node | string)[] {
+  const nodes: (Node | string)[] = [];
+  for (const child of children) {
+    if (Array.isArray(child)) {
+      for (const node of childNodes(...child)) append(node);
+    } else if (child != null && child !== "") append(child);
+  }
+  return nodes;
+
+  function append(node: Node | string | number) {
+    const last = nodes.at(-1);
+    if (typeof node === "object") nodes.push(node);
+    else if (typeof last === "string") nodes[nodes.length - 1] = last + node;
+    else nodes.push(String(node));
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number | null> | null,
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes ?? {})) {
+    if (value != null) node.setAttribute(name, String(value));
+  }
+  node.append(...childNodes(...children));
+  return node;
+}
 
 // Zod probes dynamic code support when it creates object schemas.
 z.config({ jitless: true });
@@ -53,11 +85,6 @@ type Party = { role: string; name: string; party_id?: string; actor?: string | n
 export type PeopleDeal = { client_id?: string | null; client_name?: string | null };
 type Person = { name: string; role: string; href: string };
 
-const esc = (value: unknown) =>
-  String(value ?? "").replace(
-    /[&<>"']/g,
-    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
-  );
 const GOES_OUT = { lease_signed: "the lease is signed", purchase_closed: "the purchase closes" } as const;
 const ROLES: Record<string, string> = {
   landlord_rep: "Landlord's broker",
@@ -169,7 +196,7 @@ export function dealInvoiceSection(document: Document, invoice: unknown, dateWor
     [...new Set(payments.map((payment) => payment[key]).filter((day): day is string => !!day))].sort();
   const paid = days("paid_on");
   const sent = days("sent_on");
-  const head = (...children: Child[]) =>
+  const head = (...children: DomChild[]) =>
     el(
       "section",
       { class: "deal-side-tile deal-invoice", "aria-labelledby": "deal-invoice-heading" },
@@ -244,7 +271,7 @@ export function mountHeldInvoices(
   let data: z.infer<typeof heldInvoiceReview> | undefined;
   let review: HTMLFormElement | undefined;
   let inFlight: AbortController | undefined;
-  let rendered = "";
+  let rendered: Node | undefined;
   let saving = false;
 
   function notice(message: string) {
@@ -256,20 +283,46 @@ export function mountHeldInvoices(
     const invoices = data?.invoices ?? [];
     const canApply = Boolean(data?.payments.length);
     const markup = invoices.length
-      ? `<section class="deal-side-tile" aria-labelledby="held-invoice-heading">
-      <h2 id="held-invoice-heading">Held invoices</h2><ul>${invoices
-        .map(
-          (invoice) => `<li>
-        <time datetime="${esc(invoice.email_date)}">${esc(ports.dateWords(invoice.email_date))}</time>
-        <span> · ${esc(invoice.sender)}</span>
-        ${canApply ? `<button class="btn" type="button" data-review-invoice="${esc(invoice.invoice_id)}">Review invoice</button>` : ""}
-      </li>`,
+      ? el(
+          "section",
+          { class: "deal-side-tile", "aria-labelledby": "held-invoice-heading" },
+          "\n      ",
+          el("h2", { id: "held-invoice-heading" }, "Held invoices"),
+          el(
+            "ul",
+            null,
+            invoices.map((invoice) =>
+              el(
+                "li",
+                null,
+                "\n        ",
+                el(
+                  "time",
+                  { datetime: String(invoice.email_date ?? "") },
+                  String(ports.dateWords(invoice.email_date) ?? ""),
+                ),
+                "\n        ",
+                el("span", null, " · ", String(invoice.sender ?? "")),
+                "\n        ",
+                canApply
+                  ? el(
+                      "button",
+                      { class: "btn", type: "button", "data-review-invoice": String(invoice.invoice_id ?? "") },
+                      "Review invoice",
+                    )
+                  : "",
+                "\n      ",
+              ),
+            ),
+          ),
+          canApply ? "" : el("p", null, "No installment is available for this invoice."),
         )
-        .join("")}</ul>${canApply ? "" : "<p>No installment is available for this invoice.</p>"}</section>`
       : "";
-    if (rendered === markup) return;
-    rendered = markup;
-    list.innerHTML = markup;
+    const fragment = document.createDocumentFragment();
+    fragment.append(...childNodes(markup));
+    if (fragment.isEqualNode(rendered ?? null)) return;
+    rendered = fragment.cloneNode(true);
+    list.replaceChildren(fragment);
   }
 
   async function refresh(keepNotice = false) {
@@ -308,18 +361,41 @@ export function mountHeldInvoices(
       review = form;
       const single = payments.length === 1 ? payments[0] : undefined;
       const label = (payment: HeldInvoices["payments"][number]) => installmentAmount.format(Number(payment.amount));
-      form.innerHTML = `<p>Applying this invoice date will close this deal and move it to Invoiced.</p>
-      <p>Invoice date ${esc(ports.dateWords(invoice.email_date))}</p>
-      ${
-        single
-          ? `<p>Installment ${esc(label(single))}</p>`
-          : `<label>Installment
-        <select required><option value="">Choose an installment</option>
-        ${payments.map((payment, index) => `<option value="${esc(payment.payment_id)}">${esc(label(payment))} · Installment ${index + 1}</option>`).join("")}
-        </select></label>`
-      }
-      <button class="btn" type="submit"${single ? "" : " disabled"}>Apply invoice date</button>
-      <button class="btn btn-quiet" type="button">Cancel</button>`;
+      form.replaceChildren(
+        ...childNodes([
+          el("p", null, "Applying this invoice date will close this deal and move it to Invoiced."),
+          "\n      ",
+          el("p", null, "Invoice date ", String(ports.dateWords(invoice.email_date) ?? "")),
+          "\n      ",
+          single
+            ? el("p", null, "Installment ", String(label(single) ?? ""))
+            : el(
+                "label",
+                null,
+                "Installment\n        ",
+                el(
+                  "select",
+                  { required: "" },
+                  el("option", { value: "" }, "Choose an installment"),
+                  "\n        ",
+                  payments.map((payment, index) =>
+                    el(
+                      "option",
+                      { value: String(payment.payment_id ?? "") },
+                      String(label(payment) ?? ""),
+                      " · Installment ",
+                      index + 1,
+                    ),
+                  ),
+                  "\n        ",
+                ),
+              ),
+          "\n      ",
+          el("button", { class: "btn", type: "submit", disabled: single ? null : "" }, "Apply invoice date"),
+          "\n      ",
+          el("button", { class: "btn btn-quiet", type: "button" }, "Cancel"),
+        ]),
+      );
       button.hidden = true;
       button.after(form);
       const select = form.querySelector("select");
@@ -441,33 +517,43 @@ export function dealOverviewCatchUpSlot(
   );
 }
 
-export function dealTourHtml(tour: TourView | null, status: TourStatus, live = false): string {
+export function dealTourNodes(tour: TourView | null, status: TourStatus, live = false): Child[] {
   const action = status === "ready" ? (tour ? (tour.rewrite_suggested ? "Rewrite" : "") : "Catch me up") : "";
-  const stops = tour?.stops
-    .map(({ kind, text, sources, ask_about_this: context }) => {
-      const query = new URLSearchParams({
-        deal: context.id,
-        tour_turn: context.tour_turn_id,
-        tour_stop: context.tour_stop,
-      });
-      if (live) query.set("mode", "live");
-      const citations = sources
-        .map(
-          ({ label, href }) =>
-            `<li>${
-              href.startsWith("/") && !href.startsWith("//") && !/[\\\s]/.test(href)
-                ? `<a href="${esc(href)}">${esc(label)}</a>`
-                : esc(label)
-            }</li>`,
-        )
-        .join("");
-      return `<li class="deal-tour-stop"><h3>${tourStopLabels[kind]}</h3><p>${esc(text)}</p>
-        <ul aria-label="Sources">${citations}</ul><a href="/doc-chats?${esc(query.toString())}">Ask about this</a></li>`;
-    })
-    .join("");
-  return `${action ? `<button type="button" class="btn" data-tour-action>${action}</button>` : ""}
-    ${status === "failed" ? '<button type="button" class="btn" data-tour-retry>Retry</button>' : ""}
-    ${stops ? `<ol class="deal-tour-stops">${stops}</ol>` : ""}`;
+  const stops = tour?.stops.map(({ kind, text, sources, ask_about_this: context }) => {
+    const query = new URLSearchParams({
+      deal: context.id,
+      tour_turn: context.tour_turn_id,
+      tour_stop: context.tour_stop,
+    });
+    if (live) query.set("mode", "live");
+    const citations = sources.map(({ label, href }) =>
+      el(
+        "li",
+        null,
+        href.startsWith("/") && !href.startsWith("//") && !/[\\\s]/.test(href)
+          ? el("a", { href: String(href ?? "") }, String(label ?? ""))
+          : String(label ?? ""),
+      ),
+    );
+    return el(
+      "li",
+      { class: "deal-tour-stop" },
+      el("h3", null, tourStopLabels[kind]),
+      el("p", null, String(text ?? "")),
+      "\n        ",
+      el("ul", { "aria-label": "Sources" }, citations),
+      el("a", { href: `/doc-chats?${String(query.toString() ?? "")}` }, "Ask about this"),
+    );
+  });
+  const reload = status === "failed" ? el("button", { type: "button", class: "btn" }, "Retry") : null;
+  if (reload) reload.dataset.tourRetry = "";
+  return [
+    action ? el("button", { type: "button", class: "btn", "data-tour-action": "" }, action) : "",
+    "\n    ",
+    reload,
+    "\n    ",
+    stops?.length ? el("ol", { class: "deal-tour-stops" }, stops) : "",
+  ];
 }
 
 export function mountDealCatchUp(
@@ -485,7 +571,7 @@ export function mountDealCatchUp(
   let writing = false;
   let revision = 0;
   let pending: { idempotency_key: string; rerun: boolean } | undefined;
-  let rendered = "";
+  let rendered: Node | undefined;
   const statusLine = document.createElement("p");
   statusLine.setAttribute("role", "status");
   const content = document.createElement("div");
@@ -497,13 +583,14 @@ export function mountDealCatchUp(
     const message =
       status === "working" ? (tour ? "Rewriting your tour…" : "Preparing your tour…") : tourStatus[status];
     if (statusLine.textContent !== message) statusLine.textContent = message;
-    const html = dealTourHtml(tour, status, live);
-    if (html === rendered) return;
+    const fragment = document.createDocumentFragment();
+    fragment.append(...childNodes(dealTourNodes(tour, status, live)));
+    if (fragment.isEqualNode(rendered ?? null)) return;
     const active = host.ownerDocument.activeElement;
     const focused = content.contains(active);
     const href = active?.getAttribute("href");
-    rendered = html;
-    content.innerHTML = html;
+    rendered = fragment.cloneNode(true);
+    content.replaceChildren(fragment);
     if (focused) {
       const target = href
         ? [...content.querySelectorAll("a")].find((link) => link.getAttribute("href") === href)
@@ -657,7 +744,7 @@ export function mountDealSkills(
     let starting = false;
     let key: string | undefined;
     let failed = false;
-    let markup = "";
+    let rendered: Node | undefined;
 
     function render() {
       const published = skill === "client_website" && hasWebsite();
@@ -676,14 +763,21 @@ export function mountDealSkills(
               : "Open chat";
       const next =
         chat && !starting
-          ? `<a class="btn" href="${esc(chatHref(chat))}">${action} · ${status}</a>`
-          : `<button class="btn" type="button"${starting || (!session && !failed) ? " disabled" : ""}>${action}</button>`;
-      const html = next + (failed ? '<p role="status">Could not open this Doc skill. Try again.</p>' : "");
-      if (html === markup) return;
-      markup = html;
+          ? el("a", { class: "btn", href: String(chatHref(chat) ?? "") }, action, " · ", status)
+          : el(
+              "button",
+              { class: "btn", type: "button", disabled: starting || (!session && !failed) ? "" : null },
+              action,
+            );
+      const fragment = document.createDocumentFragment();
+      fragment.append(next);
+      if (failed) fragment.append(el("p", { role: "status" }, "Could not open this Doc skill. Try again."));
+      if (fragment.isEqualNode(rendered ?? null)) return;
+      rendered = fragment;
+
       for (const row of rows) {
         const focused = row.contains(document.activeElement);
-        row.innerHTML = html;
+        row.replaceChildren(fragment.cloneNode(true));
         if (focused && !row.closest("[hidden]"))
           row.querySelector<HTMLElement>("button:not(:disabled), a")?.focus({ preventScroll: true });
       }

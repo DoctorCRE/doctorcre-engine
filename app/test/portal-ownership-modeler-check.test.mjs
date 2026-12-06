@@ -24,6 +24,32 @@ test('zero-interest mortgage and year-one cash match hand calculation without in
  assert.ok(Math.abs(r.points[10].balance-480000)<0.000001);
  assert.equal(model.formatMoney(1.005),'$1.01');
 });
+test('ownership combines fractional rates, cash and rent exactly before displaying cents', () => {
+ const ownership = {...pkg.ownership, program: {min_share: 0, min_sf: 0}};
+ const small = {...property, ownership: {...property.ownership, total_sf: 10, contiguous_sf: 10, available_sf: 10}};
+ const result = model.calculateScenario(ownership, small, {
+  ...defaults(), price: 0.3, share: 30, rate: 0, financed_pct: 0, buildout_psf: 0.1,
+  tenant_ti: 0.1, rent_psf: 0.1, collection_pct: 50, lease_up_months: 0,
+ });
+ assert.equal(result.kind, 'valid');
+ assert.equal(result.value.buildout, 0.3);
+ assert.equal(result.value.upfrontCash, 1.3);
+ assert.equal(result.value.annualOutsideRent, 0.7);
+ assert.equal(result.value.points[1].rentCollected, 0.35);
+ assert.equal(result.value.points[1].cashCarry, -0.35);
+ assert.equal(result.value.points[1].cashContributed, 0.95);
+ assert.equal(model.formatMoney(10.075), '$10.08');
+ assert.equal(model.formatMoney(-10.075), '-$10.08');
+});
+test('a fractional practice minimum accepts exactly the available area', () => {
+ const ownership = {...pkg.ownership, program: {min_share: 0.14, min_sf: 0}};
+ const small = {...property, ownership: {...property.ownership, total_sf: 10, contiguous_sf: 1.4, available_sf: 1.4}};
+ assert.deepEqual(model.ownershipChoices({ownership, properties: [small]}), [small]);
+ const result = model.calculateScenario(ownership, small, {...defaults(), share: 14});
+ assert.equal(result.kind, 'valid');
+ assert.equal(result.value.practiceSf, 1.4);
+ assert.equal(result.value.outsideSf, 8.6);
+});
 test('zero collection, zero financing, paid-off term, and no outside area stay finite', () => {
  for(const patch of [{collection_pct:0},{financed_pct:0},{years:1},{share:100},{rate:100},{rate:1e-12}]) {
  const r=model.calculateScenario(pkg.ownership,property,{...defaults(),...patch});

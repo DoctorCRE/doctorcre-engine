@@ -47,7 +47,17 @@ import {
   withManySteps,
   withSparseBoard,
 } from "../fixtures/spatial-records.ts";
-import { isPhone, type Layout, measure, seed, settled, spatialTest, stubJson } from "./spatial.ts";
+import {
+  focusRingContrast,
+  isPhone,
+  type Layout,
+  measure,
+  reverseTabCovers,
+  seed,
+  settled,
+  spatialTest,
+  stubJson,
+} from "./spatial.ts";
 import { textContrast } from "./support.mjs";
 
 const test = spatialTest();
@@ -599,6 +609,53 @@ test("B3 Deal Overview reads top to bottom on a phone", {
   expect(phone.factRows, report).toBe(1);
   expect(phone.ordered, report).toBe(true);
   expect(phone.adds, report).toBeLessThanOrEqual(1);
+});
+
+test("B3 Deal Overview keeps reverse-tabbed controls below the pinned deal header on a phone", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (!(await isPhone(browser))) return;
+  await stubFullDeal(app, browser);
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 320, height: 568 },
+    { width: 700, height: 900 },
+    { width: 740, height: 390 },
+  ]) {
+    await browser.setViewport(viewport);
+    await app.open(fullDealPath);
+    await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+    await settled(browser);
+    const walk = await reverseTabCovers(browser, "#workspace-overview");
+    const report = `${viewport.width}x${viewport.height}`;
+    expect(walk.visited, report).toBeGreaterThan(10);
+    expect(walk.covered, report).toEqual([]);
+  }
+});
+
+test("B3 Deal Overview keeps reverse-tabbed controls below each pane's heading on a computer", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubFullDeal(app, browser);
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 720 },
+    { width: 1440, height: 900 },
+  ]) {
+    await browser.setViewport(viewport);
+    await app.open(fullDealPath);
+    await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+    await settled(browser);
+    const walk = await reverseTabCovers(browser, "#workspace-overview");
+    const report = `${viewport.width}x${viewport.height}`;
+    expect(walk.visited, report).toBeGreaterThan(10);
+    expect(walk.covered, report).toEqual([]);
+  }
 });
 
 type OverviewFit = Awaited<ReturnType<typeof overviewFit>>;
@@ -2170,6 +2227,64 @@ test("ended Home appointments remain readable in every theme", {
           expect(contrast.ratio, `${label} ${part} ${JSON.stringify(contrast)}`).toBeGreaterThanOrEqual(4.5);
         }
         if (state === "active") await browser.mouse.up();
+      }
+    }
+  }
+});
+
+test("Home appointment summaries draw a 3:1 focus ring in every theme", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await stubJson(app, browser, "/api/engine/home/today", {
+    ok: true,
+    schema_version: "home-today.v1",
+    today: "2026-12-03",
+    viewer: "joe",
+    meetings: {
+      state: "ready",
+      items: homeMeetings.map((meeting) => ({ ...meeting, context_label: "Example practice" })),
+    },
+    reminders: { state: "empty", late: [], upcoming: [] },
+  });
+  for (const viewport of [
+    { width: 1024, height: 768 },
+    { width: 1280, height: 720 },
+    { width: 1440, height: 900 },
+  ]) {
+    await browser.setViewport(viewport);
+    await app.open("/");
+    const summaries = browser.locator(".home-today-row > summary");
+    await expect(summaries.first()).toBeVisible();
+    await settled(browser);
+    for (const [theme, assist] of [
+      ["dark", "off"],
+      ["light", "off"],
+      ["dark", "on"],
+      ["light", "on"],
+    ] as const) {
+      await browser.evaluate(
+        ([theme, assist]) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.dataset.colorAssist = assist;
+          return null;
+        },
+        [theme, assist] as const,
+      );
+      for (let index = 0; index < (await summaries.count()); index++) {
+        await browser.evaluate((index) => {
+          document.querySelectorAll<HTMLElement>(".home-today-row > summary")[index]?.focus();
+          return null;
+        }, index);
+        await browser.keyboard.press("Shift+Tab");
+        await browser.keyboard.press("Tab");
+        await settled(browser);
+        const ring = await focusRingContrast(browser);
+        const label = `${viewport.width}x${viewport.height} ${theme} assist ${assist} row ${index}: ${JSON.stringify(ring)}`;
+        expect(ring?.visible, label).toBe(true);
+        expect(ring?.ratio, label).toBeGreaterThanOrEqual(3);
       }
     }
   }

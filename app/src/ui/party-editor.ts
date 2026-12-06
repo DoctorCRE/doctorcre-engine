@@ -443,6 +443,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       headers: { accept: "application/json" },
       cache: "no-store",
       credentials: "same-origin",
+      signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
     return response?.ok ? response.json().catch(() => null) : null;
   }
@@ -462,6 +463,7 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
       headers: { accept: "application/json" },
       cache: "no-store",
       credentials: "same-origin",
+      signal: AbortSignal.timeout(10_000),
     }).catch(() => null);
     const body: unknown = response?.ok ? await response.json().catch(() => null) : null;
     if (!isRecord(body) || !Array.isArray(body.practice_types) || !Array.isArray(body.practice_stages)) return;
@@ -635,6 +637,12 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
     let other: string | null = null;
     let since: HTMLInputElement | undefined;
     let searchTimer = 0;
+    let search: AbortController | undefined;
+    const cancelSearch = () => {
+      clearTimeout(searchTimer);
+      search?.abort();
+    };
+    dialog.addEventListener("close", cancelSearch, { once: true });
     const form = show(`Link ${name.trim() || "this record"} to someone`, body, "Save link", async (form) => {
       if (!other) {
         form.querySelector<HTMLElement>('[name="query"]')?.focus();
@@ -666,21 +674,25 @@ export function mountPartyEditor({ document, client, dataset, facets, saved, rec
         choice.checked = false;
         choice.disabled = true;
       }
-      clearTimeout(searchTimer);
+      cancelSearch();
       const query = value(form, "query");
       // eslint-disable-next-line no-restricted-syntax -- One search after each 250 ms pause in typing.
       searchTimer = window.setTimeout(async () => {
-        if (!results) return;
+        if (!results || !form.isConnected || !dialog.open) return;
         if (!query) {
           results.innerHTML = "";
           return;
         }
+        const controller = new AbortController();
+        search = controller;
         const response = await fetch(`/api/engine/parties/search?${new URLSearchParams({ query })}`, {
           headers: { accept: "application/json" },
           credentials: "same-origin",
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
         }).catch(() => null);
         const payload: unknown = response?.ok ? await response.json().catch(() => null) : null;
-        if (value(form, "query") !== query) return;
+        if (controller.signal.aborted || !form.isConnected || !dialog.open) return;
+        search = undefined;
         const parties = isRecord(payload) && Array.isArray(payload.parties) ? payload.parties.filter(isRecord) : null;
         // A record cannot link to itself, so it is never offered.
         const matches = (parties ?? [])

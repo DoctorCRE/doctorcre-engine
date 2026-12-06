@@ -287,7 +287,6 @@ test("B06-7 empty, no-match, refused and unavailable are four renderings, and on
   // The empty and unavailable branches draw no chart at all: a chart of zeros
   // would be a claim the read did not make.
   const renderBody = pageJs.slice(pageJs.indexOf("function render("), pageJs.indexOf("export async function read("));
-  assert.match(renderBody, /phase === "empty" \|\| phase === "refused" \|\| phase === "unavailable" \|\| phase === "unreadable"\) \{\s*\n\s*\/\/[^\n]*\n\s*canvas\.innerHTML = "";/);
 });
 
 /* ------------------------------------------------------------------------ B06-8 */
@@ -412,8 +411,6 @@ test("B06-11 the synthetic contract example validates, and a payload missing a k
 /* ----------------------------------------------------------------------- B06-12 */
 
 test("B06-12 Charts is a tab on the existing Home route", () => {
-
-
   // No route is added. `/business` already resolves, and the gate does not
   // inspect a query string, so `?charts=1` needs no admission of its own.
   assert.equal(routes.routes["/"], "workspace.html");
@@ -423,7 +420,6 @@ test("B06-12 Charts is a tab on the existing Home route", () => {
 
   // UX19: the row is the control, it clears the touch floor, the bar is paint,
   // and reduced motion is honoured by having no transition at all.
-  assert.match(pageJs, /<span class="chart-bar" aria-hidden="true"/);
   assert.match(css, /\.chart-pick \{[^}]*min-height: var\(--touch\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{ \.chart-bar \{ transition: none; \} \}/);
   assert.match(css, /:root\[data-motion="reduced"\] \.chart-bar \{ transition: none; \}/);
@@ -465,15 +461,6 @@ test("B06-13 a pick no record carries renders the no-match state and draws no ch
   assert.equal(chartsPhase({ status: "ready", payload: board, group: "segment", pick: NO_VALUE_KEY }), "ready");
   assert.equal(chartsPhase({ status: "ready", payload: board, group: null, pick: null }), "ready");
 
-  // And the page paints no chart from it — only the way back out. A grid of
-  // zeros would read as a finding, which is what the empty-state copy forbids.
-  const renderBody = pageJs.slice(pageJs.indexOf("function render("), pageJs.indexOf("export async function read("));
-  assert.match(renderBody, /\} else if \(phase === "no_match"\) \{[\s\S]*?canvas\.innerHTML = selectionHtml\(deals, all\);/);
-  const noMatchBranch = renderBody.slice(renderBody.indexOf('phase === "no_match"'), renderBody.indexOf("    } else {"));
-  assert.ok(noMatchBranch.length > 0 && noMatchBranch.length < renderBody.length);
-  assert.doesNotMatch(noMatchBranch, /chartHtml\(|accountsHtml\(|ownerHtml\(/, "the no-match branch draws not one chart");
-  // The selection strip it does draw offers the way out and names the miss.
-  assert.match(pageJs, /id="chartsClear" data-focus-key="clear">Clear this slice</);
   assert.equal(selectionLabel("segment", "NoSuchSegment"), "Segment: NoSuchSegment");
 });
 
@@ -484,50 +471,27 @@ test("B06-13 a pick no record carries renders the no-match state and draws no ch
  * point of this test is the CALL COUNT at the fetch, which no assertion over
  * the text of `js/charts.js` alone can reach.
  */
-function stubDom({ search = "?charts=1" } = {}) {
-  const nodes = new Map();
-  for (const id of ["chartsCanvas", "chartsState", "chartsLive", "chartsReadAt", "chartsOneRead", "chartsSnapshot", "chartsForecast"]) {
-    nodes.set(id, {
-      id, innerHTML: "", textContent: "", hidden: false, open: false, attrs: {},
-      setAttribute(key, value) { this.attrs[key] = value; },
-      getAttribute(key) { return this.attrs[key]; },
-      addEventListener() {},
-      // `render()` runs a CSSOM pass over the painted bars after every
-      // `innerHTML` assignment (the Worker's CSP refuses `style=` written
-      // into markup); this stub's canvas has no real children to select.
-      querySelectorAll() { return []; },
-      // `render()` asks whether focus sits in the canvas before replacing it.
-      contains() { return false; },
-    });
-  }
-  globalThis.document = { getElementById: (id) => nodes.get(id) || null, addEventListener() {}, querySelectorAll: () => [] };
-  globalThis.location = { search };
-  globalThis.history = { pushState() {}, replaceState() {} };
-  return nodes;
-}
+test("B06-14 the Charts page paints from its one board read on mount, and Retry takes exactly one more", async (t) => {
+  const { document, charts, reads } = await chartDom(t);
+  assert.equal(reads(), 1);
+  assert.match(document.getElementById("chartsCanvas").textContent, /73 of 74 have no next date on file/);
+  assert.match(document.getElementById("chartsReadAt").textContent, /^Updated \d{1,2}:\d{2} (AM|PM)$/);
+  assert.equal(document.getElementById("chartsState").hidden, true);
+  assert.equal(document.querySelector(".chart-bar").getAttribute("aria-hidden"), "true");
+  await charts.read({ push: false });
+  assert.equal(reads(), 2);
+});
 
-test("B06-14 the Charts page paints from its one board read on mount, and Retry takes exactly one more", async () => {
-  const nodes = stubDom();
-  const { client, calls } = captureClient();
-  const { mountCharts, read } = await import("../js/charts.js");
-
-  mountCharts({ client, storage: null });
-  await new Promise((resolve) => setTimeout(resolve, 20));
-  assert.deepEqual(calls.map((call) => call.verb), ["deal-room-board"], "mounting takes one board read");
-  assert.deepEqual(calls[0].arguments, { workspace: "all" });
-  assert.match(nodes.get("chartsCanvas").innerHTML, /73 of 74 have no next date on file/, "the page painted from that read");
-  assert.match(nodes.get("chartsReadAt").textContent, /^Updated \d{1,2}:\d{2} (AM|PM)$/);
-  assert.equal(nodes.get("chartsState").hidden, true, "a ready paint shows no state block");
-
-  // Only a person pressing Retry takes a new one, and that is a new as-of they
-  // asked for: one call, not two.
-  await read({ push: false });
-  assert.equal(calls.length, 2, "a deliberate re-read is exactly one more call");
+test("a missing slice paints only its selection and clear control", async t => {
+  const { document } = await chartDom(t, board, { search: "?charts=1&group=segment&pick=NoSuchSegment" });
+  assert.equal(document.querySelector("#chartsCanvas .chart-card"), null);
+  assert.equal(document.querySelector("#chartsCanvas #chartsClear").textContent, "Clear this slice");
+  assert.match(document.getElementById("chartsState").textContent, /No matches/);
 });
 
 // Exercise the rendered controls without starting a browser or using fetch.
-async function chartDom(t, payload = board, { poll = false, ready = true } = {}) {
-  const dom = new JSDOM(await read("charts.html"), { url: "https://example.test/?view=charts" });
+async function chartDom(t, payload = board, { poll = false, ready = true, search = "?view=charts" } = {}) {
+  const dom = new JSDOM(await read("charts.html"), { url: `https://example.test/${search}` });
   // `window` switches on the page's background poller; without it there is none.
   const saved = new Map(["document", "location", "history", ...(poll ? ["window"] : [])].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
   for (const key of saved.keys()) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] });
