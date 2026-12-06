@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { readWithDeadline } from './current-read.mjs';
 
 const PAGE_SIZE = 20;
@@ -9,7 +10,6 @@ const REASONS = {
   unconfirmed_after_dispatch: 'Delivery could not be confirmed after dispatch.',
   delivery_failed: 'Delivery failed.',
 };
-const E = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 const initial = () => ({ status: 'idle', rows: [], more: false, cursor: null, loaded: false, rejectedRows: false });
 const partner = actor => ['joe', 'dell'].includes(actor);
 function pageRows(value, stream, actor) {
@@ -35,40 +35,132 @@ function pageRows(value, stream, actor) {
 }
 
 export function mountReplyOutcomes({ container, client }) {
+  const { el } = domElements(container.ownerDocument);
   const win = container.ownerDocument.defaultView;
   let actor = null, retired = false, disposed = false, epoch = 0;
   let streams = { recent: initial(), pending: initial() };
   function render() {
     if (disposed) return;
-    const focused = container.contains(container.ownerDocument.activeElement) ? container.ownerDocument.activeElement : null;
+    const focused = container.contains(container.ownerDocument.activeElement)
+      ? container.ownerDocument.activeElement
+      : null;
     const focusStream = focused?.dataset.replyRetry || focused?.dataset.replyMore || focused?.dataset.replyRefresh;
-    const focusReply = focused?.closest('[data-reply-outcome]')?.dataset.replyOutcome;
-    const focusHref = focused?.getAttribute('href');
-    container.setAttribute('aria-busy', String(Object.values(streams).some(state => state.status === 'loading')));
+    const focusReply = focused?.closest("[data-reply-outcome]")?.dataset.replyOutcome;
+    const focusHref = focused?.getAttribute("href");
+    container.setAttribute(
+      "aria-busy",
+      String(Object.values(streams).some((state) => state.status === "loading")),
+    );
     const sections = Object.entries(streams).map(([name, state]) => {
-      const rows = name === 'pending' ? state.rows.filter(row => !streams.recent.rows.some(outcome => outcome.id === row.id)) : state.rows;
-      const title = name === 'recent' ? 'recent reply outcomes' : 'pending replies';
-      return `<section aria-label="${name === 'recent' ? 'Recent reply outcomes' : 'Pending replies'}">
-        <h3>${name === 'recent' ? 'Recent outcomes' : 'Pending replies'}</h3>
-        ${state.status === 'loading' ? '<p role="status">Updating sent replies…</p>' : ''}
-        ${state.status === 'error' ? `<p role="status">Could not load ${title}.${state.loaded ? ' Showing the last successful read.' : ''}</p><button type="button" class="home-outline" data-reply-retry="${name}">Retry ${title}</button>` : ''}
-        ${state.rejectedRows && state.status === 'ready' ? `<p role="status">Some ${title} could not be shown. Refresh to try again.</p><button type="button" class="home-outline" data-reply-refresh="${name}">Refresh ${title}</button>` : ''}
-        ${state.loaded && state.status === 'ready' && !state.rejectedRows && !rows.length ? `<p class="home-empty">${state.more ? 'No matching replies on this page. More replies are available.' : name === 'recent' ? 'No recorded reply outcomes.' : 'No replies pending delivery.'}</p>` : ''}
-        ${rows.map(row => `<article class="email-proposal" data-reply-outcome="${E(row.id)}">
-          <h4>${E(row.subject)}</h4>
-          <p>${row.outcome === 'sent' ? 'Sent' : row.outcome === 'failed' ? `Failed · ${E(row.reason)}` : 'Pending · Delivery is not yet confirmed.'}</p>
-          ${row.recordedAt ? `<p>Result recorded <time datetime="${E(row.recordedAt)}">${E(new Date(row.recordedAt).toLocaleString())}</time></p>` : ''}
-          ${row.deal === null ? '' : `<a href="/deals?deal=${encodeURIComponent(row.deal)}">Open deal</a>`}
-        </article>`).join('')}
-        ${state.more && state.status !== 'error' ? `<button type="button" class="home-outline" data-reply-more="${name}"${state.status === 'loading' ? ' disabled' : ''}>Load more ${name === 'recent' ? 'outcomes' : 'pending replies'}</button>` : ''}
-      </section>`;
-    }).join('');
-    container.innerHTML = `<header class="home-panel-head"><h2 tabindex="-1">Sent replies</h2></header>
-      ${retired || !partner(actor) ? '<p role="status">Sign in as a partner to view sent replies.</p>'
-        : `<p>Replies submitted for sending. Sent means your email app sent the reply. It does not confirm recipient delivery or a read receipt.</p>${sections}`}`;
+      const rows =
+        name === "pending"
+          ? state.rows.filter((row) => !streams.recent.rows.some((outcome) => outcome.id === row.id))
+          : state.rows;
+      const title = name === "recent" ? "recent reply outcomes" : "pending replies";
+      const reload = el("button", { type: "button", class: "home-outline" }, "Retry ", title);
+      reload.dataset.replyRetry = name;
+      return el("section", { "aria-label": name === "recent" ? "Recent reply outcomes" : "Pending replies" },
+        "\n        ", el("h3", null, name === "recent" ? "Recent outcomes" : "Pending replies"),
+        "\n        ",
+        state.status === "loading" ? el("p", { role: "status" }, "Updating sent replies…") : "",
+        "\n        ",
+        state.status === "error"
+          ? [
+              el("p", { role: "status" },
+                "Could not load ",
+                title,
+                ".",
+                state.loaded ? " Showing the last successful read." : "",
+              ),
+              reload,
+            ]
+          : "",
+        "\n        ",
+        state.rejectedRows && state.status === "ready"
+          ? [
+              el("p", { role: "status" }, "Some ", title, " could not be shown. Refresh to try again."),
+              el("button", { type: "button", class: "home-outline", "data-reply-refresh": name },
+                "Refresh ",
+                title,
+              ),
+            ]
+          : "",
+        "\n        ",
+        state.loaded && state.status === "ready" && !state.rejectedRows && !rows.length
+          ? el("p", { class: "home-empty" },
+              state.more
+                ? "No matching replies on this page. More replies are available."
+                : name === "recent"
+                  ? "No recorded reply outcomes."
+                  : "No replies pending delivery.",
+            )
+          : "",
+        "\n        ",
+        rows.map((row) =>
+          el("article", { class: "email-proposal", "data-reply-outcome": row.id ?? "" },
+            "\n          ", el("h4", null, String(row.subject ?? "")),
+            "\n          ", el("p", null,
+              row.outcome === "sent"
+                ? "Sent"
+                : row.outcome === "failed"
+                  ? `Failed · ${row.reason ?? ""}`
+                  : "Pending · Delivery is not yet confirmed.",
+            ),
+            "\n          ",
+            row.recordedAt
+              ? el("p", null,
+                  "Result recorded ",
+                  el("time", { datetime: row.recordedAt ?? "" },
+                    String(new Date(row.recordedAt).toLocaleString() ?? ""),
+                  ),
+                )
+              : "",
+            "\n          ",
+            row.deal === null ? "" : el("a", { href: `/deals?deal=${encodeURIComponent(row.deal)}` }, "Open deal"),
+            "\n        ",
+          ),
+        ),
+        "\n        ",
+        state.more && state.status !== "error"
+          ? el("button", {
+                type: "button",
+                class: "home-outline",
+                "data-reply-more": name,
+                disabled: state.status === "loading" ? "" : null,
+              },
+              "Load more ",
+              name === "recent" ? "outcomes" : "pending replies",
+            )
+          : "",
+        "\n      ",
+      );
+    });
+    container.replaceChildren(
+      ...childNodes([
+        el("header", { class: "home-panel-head" }, el("h2", { tabindex: "-1" }, "Sent replies")),
+        "\n      ",
+        retired || !partner(actor)
+          ? el("p", { role: "status" }, "Sign in as a partner to view sent replies.")
+          : [
+              el("p", null,
+                "Replies submitted for sending. Sent means your email app sent the reply. It does not confirm recipient delivery or a read receipt.",
+              ),
+              sections,
+            ],
+      ]),
+    );
     if (focused) {
-      const replyLink = focusReply && [...container.querySelectorAll('[data-reply-outcome]')].find(node => node.dataset.replyOutcome === focusReply)?.querySelector('a');
-      (replyLink?.getAttribute('href') === focusHref ? replyLink : container.querySelector(`[data-reply-retry="${focusStream}"], [data-reply-more="${focusStream}"], [data-reply-refresh="${focusStream}"]`) || container.querySelector('h2'))?.focus();
+      const replyLink =
+        focusReply &&
+        [...container.querySelectorAll("[data-reply-outcome]")]
+          .find((node) => node.dataset.replyOutcome === focusReply)
+          ?.querySelector("a");
+      (replyLink?.getAttribute("href") === focusHref
+        ? replyLink
+        : container.querySelector(
+            `[data-reply-retry="${focusStream}"], [data-reply-more="${focusStream}"], [data-reply-refresh="${focusStream}"]`,
+          ) || container.querySelector("h2")
+      )?.focus();
     }
   }
   function retire() {

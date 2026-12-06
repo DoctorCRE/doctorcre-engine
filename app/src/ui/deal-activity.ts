@@ -12,6 +12,38 @@ import type { EmailThread } from "./home/email-thread.ts";
 import { mapConversationParagraphs, sourceExcerptText } from "./home/source-excerpt.ts";
 import { filedSendOutcomeHtml } from "./send-outcome.ts";
 
+type Child = Node | string | number | null | undefined | Child[];
+
+function childNodes(...children: Child[]): (Node | string)[] {
+  const nodes: (Node | string)[] = [];
+  for (const child of children) {
+    if (Array.isArray(child)) {
+      for (const node of childNodes(...child)) append(node);
+    } else if (child != null && child !== "") append(child);
+  }
+  return nodes;
+
+  function append(node: Node | string | number) {
+    const last = nodes.at(-1);
+    if (typeof node === "object") nodes.push(node);
+    else if (typeof last === "string") nodes[nodes.length - 1] = last + node;
+    else nodes.push(String(node));
+  }
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attributes: Record<string, string | number | null> | null,
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [name, value] of Object.entries(attributes ?? {})) {
+    if (value != null) node.setAttribute(name, String(value));
+  }
+  node.append(...childNodes(...children));
+  return node;
+}
+
 export type ActivityPorts = {
   businessDay: (when: Date) => string;
   compareInstants: (left: string, right: string) => number;
@@ -576,46 +608,65 @@ type ExactActivity = z.infer<typeof findSource>;
 type FindRead = (path: string, signal: AbortSignal) => Promise<unknown>;
 type FindPorts = Pick<ActivityPorts, "escapeText" | "sourceTime">;
 
-function exactActivityHtml(
+function exactActivityNodes(
   source: ExactActivity,
   hit: ActivityHit,
   messages: z.infer<typeof findThread>["thread"],
-  { escapeText: esc, sourceTime }: FindPorts,
+  { sourceTime }: FindPorts,
 ) {
   const field = source.fields.find(({ field }) => field === hit.match.field);
   let focused = false;
-  const textHtml = (text: string, isTarget: boolean) => {
-    if (!isTarget || field?.revision !== hit.match.revision || field.text !== text) return esc(text);
+  const matchText = (text: string, isTarget: boolean) => {
+    if (!isTarget || field?.revision !== hit.match.revision || field.text !== text) return String(text ?? "");
     // The engine counts Unicode code points. String.slice counts UTF-16 code units.
     const chars = Array.from(text);
     const { offset, length } = hit.match;
-    if (offset + length > chars.length) return esc(text);
+    if (offset + length > chars.length) return String(text ?? "");
     focused = true;
-    return (
-      esc(chars.slice(0, offset).join("")) +
-      `<mark tabindex="-1">${esc(chars.slice(offset, offset + length).join(""))}</mark>` +
-      esc(chars.slice(offset + length).join(""))
-    );
+    return [
+      [
+        String(chars.slice(0, offset).join("") ?? ""),
+        el("mark", { tabindex: "-1" }, String(chars.slice(offset, offset + length).join("") ?? "")),
+      ],
+      String(chars.slice(offset + length).join("") ?? ""),
+    ];
   };
-  const changed = () => (focused ? "" : '<p role="status" tabindex="-1">This match changed since you searched.</p>');
-  const heading = `<h3>${findLabel[source.kind]} · ${esc(sourceTime(source.happened_at))}</h3>`;
+  const changed = () =>
+    focused ? "" : el("p", { role: "status", tabindex: "-1" }, "This match changed since you searched.");
+  const heading = el("h3", null, findLabel[source.kind], " · ", String(sourceTime(source.happened_at) ?? ""));
   if (source.kind !== "email") {
-    const summary = textHtml(source.fields.find(({ field }) => field === "summary")?.text ?? "", true);
-    return `${heading}${changed()}<p>${summary}</p>`;
+    const summary = matchText(source.fields.find(({ field }) => field === "summary")?.text ?? "", true);
+    return [heading, changed(), el("p", null, summary)];
   }
-  const thread = messages
-    .map((message) => {
-      const target = message.activity_id === source.activity_id;
-      const body = textHtml(message.body, target && hit.match.field === "message");
-      const earlier = message.folded
-        ? `<details${target && hit.match.field === "earlier_text" ? " open" : ""}><summary>Show earlier text</summary><p>${textHtml(message.folded, target && hit.match.field === "earlier_text")}</p></details>`
-        : "";
-      return `<article class="activity-message"><h4>
-          From ${esc(message.sender_name || "an unknown sender")} · <time datetime="${esc(message.happened_at)}">${esc(sourceTime(message.happened_at))}</time>
-          </h4>${target ? changed() : ""}<p>${body}</p>${earlier}</article>`;
-    })
-    .join("");
-  return heading + thread;
+  const thread = messages.map((message) => {
+    const target = message.activity_id === source.activity_id;
+    const body = matchText(message.body, target && hit.match.field === "message");
+    const earlier = message.folded
+      ? el(
+          "details",
+          { open: target && hit.match.field === "earlier_text" ? "" : null },
+          el("summary", null, "Show earlier text"),
+          el("p", null, matchText(message.folded, target && hit.match.field === "earlier_text")),
+        )
+      : "";
+    return el(
+      "article",
+      { class: "activity-message" },
+      el(
+        "h4",
+        null,
+        "\n          From ",
+        (message.sender_name || "an unknown sender") ?? "",
+        " · ",
+        el("time", { datetime: String(message.happened_at ?? "") }, String(sourceTime(message.happened_at) ?? "")),
+        "\n          ",
+      ),
+      target ? changed() : "",
+      el("p", null, body),
+      earlier,
+    );
+  });
+  return [heading, ...thread];
 }
 
 export function openActivityFind({
@@ -632,23 +683,63 @@ export function openActivityFind({
   const dialog = document.createElement("dialog");
   dialog.className = "dialog activity-find";
   dialog.setAttribute("aria-labelledby", "activityFindTitle");
-  dialog.innerHTML = `<header>
-    <div><h2 id="activityFindTitle">Find in Activity</h2><button class="btn btn-quiet" type="button" data-find-back hidden>Back to results</button></div>
-    <button class="btn btn-quiet" type="button" data-find-close>Close Find</button>
-    </header>
-    <div class="dialog-body">
-      <div data-find-search>
-        <form class="activity-find-form">
-          <label for="activityFindQuery">Search emails, notes and calls</label>
-          <input id="activityFindQuery" type="search" name="query" maxlength="120" required autofocus>
-          <button class="btn" type="submit">Find</button>
-        </form>
-        <p role="status" data-find-status></p>
-        <ol class="activity-find-results"></ol>
-        <button class="btn btn-quiet" type="button" data-find-more hidden>More matches</button>
-      </div>
-      <div class="activity-find-source" hidden></div>
-    </div>`;
+  dialog.replaceChildren(
+    ...childNodes([
+      el(
+        "header",
+        null,
+        "\n    ",
+        el(
+          "div",
+          null,
+          el("h2", { id: "activityFindTitle" }, "Find in Activity"),
+          el("button", { class: "btn btn-quiet", type: "button", "data-find-back": "", hidden: "" }, "Back to results"),
+        ),
+        "\n    ",
+        el("button", { class: "btn btn-quiet", type: "button", "data-find-close": "" }, "Close Find"),
+        "\n    ",
+      ),
+      "\n    ",
+      el(
+        "div",
+        { class: "dialog-body" },
+        "\n      ",
+        el(
+          "div",
+          { "data-find-search": "" },
+          "\n        ",
+          el(
+            "form",
+            { class: "activity-find-form" },
+            "\n          ",
+            el("label", { for: "activityFindQuery" }, "Search emails, notes and calls"),
+            "\n          ",
+            el("input", {
+              id: "activityFindQuery",
+              type: "search",
+              name: "query",
+              maxlength: "120",
+              required: "",
+              autofocus: "",
+            }),
+            "\n          ",
+            el("button", { class: "btn", type: "submit" }, "Find"),
+            "\n        ",
+          ),
+          "\n        ",
+          el("p", { role: "status", "data-find-status": "" }),
+          "\n        ",
+          el("ol", { class: "activity-find-results" }),
+          "\n        ",
+          el("button", { class: "btn btn-quiet", type: "button", "data-find-more": "", hidden: "" }, "More matches"),
+          "\n      ",
+        ),
+        "\n      ",
+        el("div", { class: "activity-find-source", hidden: "" }),
+        "\n    ",
+      ),
+    ]),
+  );
   const search = dialog.querySelector<HTMLElement>("[data-find-search]");
   const form = dialog.querySelector("form");
   const query = dialog.querySelector("input");
@@ -665,7 +756,6 @@ export function openActivityFind({
   let openedFrom: HTMLButtonElement | undefined;
   let resultsTop = 0;
 
-  const esc = ports.escapeText;
   async function run<T>(operation: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, fail: () => void) {
     pending?.abort();
     const request = new AbortController();
@@ -691,7 +781,7 @@ export function openActivityFind({
       more.hidden = cursor === null;
     }
     back.focus();
-    current.innerHTML = '<p role="status">Opening the Activity item…</p>';
+    current.replaceChildren(...childNodes(el("p", { role: "status" }, "Opening the Activity item…")));
     const id = encodeURIComponent(hit.activity_id);
     void run(
       async (signal) => {
@@ -702,16 +792,16 @@ export function openActivityFind({
           source.kind === "email" ? findThread.parse(await read(`${base}/emails/${id}`, signal)).thread : [];
         if (source.kind === "email" && !messages.some(({ activity_id }) => activity_id === source.activity_id))
           throw new Error("Email unavailable");
-        return exactActivityHtml(source, hit, messages, ports);
+        return exactActivityNodes(source, hit, messages, ports);
       },
-      (html) => {
-        current.innerHTML = html;
+      (children) => {
+        current.replaceChildren(...childNodes(children));
         const target = current.querySelector<HTMLElement>('mark, [role="status"]');
         target?.focus({ preventScroll: true });
         target?.scrollIntoView({ block: "center" });
       },
       () => {
-        current.innerHTML = '<p role="status">Couldn’t open this Activity item.</p>';
+        current.replaceChildren(...childNodes(el("p", { role: "status" }, "Couldn’t open this Activity item.")));
       },
     );
   };
@@ -729,7 +819,23 @@ export function openActivityFind({
         const firstNew = results.childElementCount;
         for (const hit of page.matches) {
           const row = document.createElement("li");
-          row.innerHTML = `<button class="activity-open" type="button"><span class="activity-meta">${findLabel[hit.kind]} · ${esc(ports.sourceTime(hit.happened_at))}${hit.match.occurrence > 1 ? ` · Match ${hit.match.occurrence}` : ""}</span><span>${esc(hit.excerpt)}</span></button>`;
+          row.replaceChildren(
+            ...childNodes(
+              el(
+                "button",
+                { class: "activity-open", type: "button" },
+                el(
+                  "span",
+                  { class: "activity-meta" },
+                  findLabel[hit.kind],
+                  " · ",
+                  String(ports.sourceTime(hit.happened_at) ?? ""),
+                  hit.match.occurrence > 1 ? ` · Match ${hit.match.occurrence}` : "",
+                ),
+                el("span", null, String(hit.excerpt ?? "")),
+              ),
+            ),
+          );
           const button = row.querySelector("button");
           button?.addEventListener("click", () => openHit(hit, button));
           results.append(row);

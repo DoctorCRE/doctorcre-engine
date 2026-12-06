@@ -2,13 +2,41 @@
 // did, and the only surface that offers the reconcile for an unanswered one.
 //
 // Everything decided lives in command-feedback.mjs. This is the adapter: it
-// keeps the per-operation summaries a page maintains, renders the kernel's HTML
-// into a root element, and turns a click into one of three callbacks. It
+// keeps the per-operation summaries a page maintains, renders receipt views, and turns a click into one of three callbacks. It
 // re-renders only when the rendered signature changes, so a dock that is
 // already correct is left alone and a focused button keeps its focus.
 //
+import { domElements } from "./navigation.js";
 import { commandDockHtml, commandReceiptView } from './command-feedback.mjs';
 import { showToast } from './toast.js';
+
+function dockAction(view) {
+  if (view.reload) return ["reload", "Reload deal", "btn-quiet"];
+  if (view.state === "refused" && view.canDispatch !== false) return ["dispatch", "Try again", "btn-quiet"];
+  if (view.state === "unknown") return ["reconcile", "Check outcome", "btn-secondary"];
+  return null;
+}
+
+function receipt(el, view) {
+  const attributes = { "data-op": view.operationKey };
+  const action = dockAction(view);
+  return el("div", { class: "receipt", role: "status", "data-state": view.state, ...attributes },
+    el("span", { class: "receipt-badge" }, view.label),
+    el("div", null, el("b", null, view.summary), el("small", null, view.detail)),
+    el("div", null,
+      action
+        ? el("button", {
+              type: "button",
+              class: `btn ${action[2]}`,
+              ...attributes,
+              "data-event": action[0],
+            },
+            action[1],
+          )
+        : null,
+    ),
+  );
+}
 
 /**
  * How many entries the dock keeps before it starts forgetting.
@@ -55,10 +83,12 @@ export function createCommandDock({ root, onDispatch = null, onReconcile = null,
 
   function render() {
     if (!root) return '';
-    const html = commandDockHtml(views());
+    const current = views();
+    const html = commandDockHtml(current);
     if (html !== signature) {
       signature = html;
-      root.innerHTML = html;
+      const { el } = domElements(root.ownerDocument);
+      root.replaceChildren(...current.slice(-4).map((view) => receipt(el, view)));
     }
     present();
     for (const button of root.querySelectorAll('button[data-op][data-event]')) button.hidden = !actionable(button.dataset.op);

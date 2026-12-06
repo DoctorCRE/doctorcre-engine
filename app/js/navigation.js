@@ -1,6 +1,45 @@
 import { navigationItems, sectionForRoute, routeKey, actionLinkRoute } from "./routes.js";
 export { navigationItems };
 
+export function domChildren(...children) {
+  const nodes = [];
+  for (const child of children.flat(Infinity)) {
+    if (child == null || child === false || child === "") continue;
+    const last = nodes.length - 1;
+    if (typeof child === "object") nodes.push(child);
+    else if (typeof nodes[last] === "string") nodes[last] += child;
+    else nodes.push(String(child));
+  }
+  return nodes;
+}
+
+export function domElements(doc) {
+  function make(namespace, tag, attributes, children) {
+    const owner = doc ?? document;
+    const node = namespace ? owner.createElementNS(namespace, tag) : owner.createElement(tag);
+    for (const [name, value] of Object.entries(attributes ?? {})) {
+      if (value != null) node.setAttribute(name, String(value));
+    }
+    node.append(...domChildren(children));
+    return node;
+  }
+  return {
+    el: (tag, attrs, ...children) => make(null, tag, attrs, children),
+    svg: (tag, attrs, ...children) => make("http://www.w3.org/2000/svg", tag, attrs, children),
+  };
+}
+
+const paintedChildren = new WeakMap();
+
+export function paintChangedChildren(host, children) {
+  const fragment = host.ownerDocument.createDocumentFragment();
+  fragment.append(...domChildren(children));
+  if (fragment.isEqualNode(paintedChildren.get(host) ?? null)) return false;
+  paintedChildren.set(host, fragment.cloneNode(true));
+  host.replaceChildren(fragment);
+  return true;
+}
+
 export function activeDestination(pathname) {
   return sectionForRoute[routeKey(actionLinkRoute(pathname))] || pathname;
 }
@@ -27,62 +66,202 @@ const calendarDigits = [
   "m3 2.5h-3v-2.5h3v5h-3",
 ];
 
-function icon(path, content = "") {
-  return `<svg class="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/>${content}</svg>`;
+function icon(svg, path, content = null) {
+  return svg("svg", { class: "app-shell-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+    svg("path", { d: path }),
+    content,
+  );
 }
 
-function link({ label, href }, current) {
+function link({ el, svg, text = String }, { label, href }, current) {
   const active = href === current;
-  const badge = label === "Updates" ? '<span class="nav-badge" id="navUnreadBadge" hidden></span>' : "";
-  const calendarDay = href === "/calendar" ? '<path class="app-shell-calendar-day" data-calendar-day="" d=""/>' : "";
-  return `<a data-app-nav-item aria-label="${label}" title="${label}" href="${href}"${active ? ' aria-current="page"' : ""}>${icon(destinationIcons[href], calendarDay)}<span class="app-shell-nav-label">${label}</span>${badge}</a>`;
+  const badge = label === "Updates" ? el("span", { class: "nav-badge", id: "navUnreadBadge", hidden: "" }) : "";
+  const calendarDay =
+    href === "/calendar" ? svg("path", { class: "app-shell-calendar-day", "data-calendar-day": "", d: "" }) : "";
+  return el("a", {
+      "data-app-nav-item": "",
+      "aria-label": label,
+      title: label,
+      href: href,
+      "aria-current": active ? "page" : null,
+    },
+    icon(svg, destinationIcons[href] ?? "undefined", calendarDay),
+    el("span", { class: "app-shell-nav-label" }, text(label)),
+    badge,
+  );
 }
 
-export function appShellMarkup(pathname, search = "", items = navigationItems) {
+function appShell({ el, svg, text }, pathname, items) {
   const current = activeDestination(pathname);
-  const primary = items.filter(item => !item.secondary).map((item) => link(item, current)).join("");
-  const secondary = items.filter(item => item.secondary);
-  const more = secondary.map(item => link(item, current)).join("");
-  const moreActive = secondary.some(item => item.href === current);
-  return `<header class="app-shell-header" aria-label="Workspace rail">
-    <a class="app-shell-brand" href="/" aria-label="DoctorCRE Home">
-      <svg viewBox="0 0 42 42" role="img" aria-label="Work flows from leads through deals to delivery">
-        <path class="app-shell-flow" d="M7 21h9l6-9h9M16 21l6 9h9"/>
-        <circle cx="7" cy="21" r="3"/><circle cx="22" cy="12" r="3"/><circle cx="31" cy="12" r="3"/><circle cx="22" cy="30" r="3"/><circle cx="31" cy="30" r="3"/>
-      </svg><span class="app-shell-brand-name">Doctor<span class="app-shell-brand-accent">CRE</span></span>
-    </a>
-    <div class="app-shell-menu">
-      <nav class="app-shell-navigation" aria-label="Primary navigation">${primary}<div class="app-shell-more"><button type="button" class="app-shell-more-toggle${moreActive ? " app-shell-more-current" : ""}" aria-expanded="false" aria-label="More" title="More">${icon("M5 12h.01M12 12h.01M19 12h.01")}<span class="app-shell-nav-label">More</span></button><div class="app-shell-more-list" hidden>${more}</div></div></nav>
-    </div>
-    <a class="app-shell-search" href="/search" aria-label="Search" title="Search"${pathname === "/search" ? ' aria-current="page"' : ""}>${icon("M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21")}</a>
-    <div class="app-shell-controls" aria-label="Workspace controls">
-      <a href="/doc-chats" id="askDocLink" data-ask-doc class="app-shell-control app-shell-ask-doc" hidden${pathname === "/doc-chats" ? ' aria-current="page"' : ""}>Ask Doc</a>
-      <button class="app-shell-control" type="button" data-pref="theme" data-on="dark" data-off="light" aria-pressed="true" aria-label="Dark mode" title="Dark mode">${icon("M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5z")}</button>
-      <button class="app-shell-control" id="callModeButton" type="button" aria-label="Call mode" title="Call mode" aria-haspopup="dialog" hidden><span aria-hidden="true">☎</span></button>
-      <button class="app-shell-control" id="colorAssistButton" type="button" aria-pressed="false" aria-label="Color assist" title="Color assist">${icon("M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m-6-5 6-6m-4 9 4-4M4 12l8-8")}</button>
-      <div class="app-shell-account"><button class="app-shell-avatar" id="selfAvatar" type="button" aria-label="Account and settings" aria-expanded="false" aria-controls="accountMenu">…</button>
-        <div class="app-shell-account-menu" id="accountMenu" hidden>
-          <strong id="accountWorkspace">Workspace</strong>
-          <div class="app-shell-account-group" role="group" aria-label="Account"><h3>Account</h3>
-          <button type="button" id="accountProfile">Profile</button>
-          <button type="button" id="accountHelp" aria-haspopup="dialog">How DoctorCRE works</button>
-          <a href="/settings"${pathname === "/settings" ? ' aria-current="page"' : ""}>Settings</a>
-          <a href="/settings#app-status">Status</a>
-          </div>
-          <div id="accountWorkspaceControls" class="app-shell-workspace-group" role="group" aria-label="Workspace" hidden><h3>Workspace</h3></div>
-          <div class="app-shell-call-availability">
-            <span id="callModeAvailability" role="status">Call recorder not connected</span>
-            <button type="button" id="callModeRetry" aria-describedby="callModeAvailability">Check call recorder status</button>
-          </div>
-          <button type="button" id="accountSignOut">Sign out</button>
-          <p id="accountStatus" role="status"></p>
-        </div>
-      </div>
-    </div>
-  </header>`;
+  const primary = items.filter((item) => !item.secondary).map((item) => link({ el, svg, text }, item, current));
+  const secondary = items.filter((item) => item.secondary);
+  const more = secondary.map((item) => link({ el, svg, text }, item, current));
+  const moreActive = secondary.some((item) => item.href === current);
+  return el("header", { class: "app-shell-header", "aria-label": "Workspace rail" },
+    "\n    ", el("a", { class: "app-shell-brand", href: "/", "aria-label": "DoctorCRE Home" },
+      "\n      ", svg("svg", { viewBox: "0 0 42 42", role: "img", "aria-label": "Work flows from leads through deals to delivery" },
+        "\n        ", svg("path", { class: "app-shell-flow", d: "M7 21h9l6-9h9M16 21l6 9h9" }),
+        "\n        ", svg("circle", { cx: "7", cy: "21", r: "3" }),
+        svg("circle", { cx: "22", cy: "12", r: "3" }),
+        svg("circle", { cx: "31", cy: "12", r: "3" }),
+        svg("circle", { cx: "22", cy: "30", r: "3" }),
+        svg("circle", { cx: "31", cy: "30", r: "3" }),
+        "\n      ",
+      ),
+      el("span", { class: "app-shell-brand-name" },
+        "Doctor",
+        el("span", { class: "app-shell-brand-accent" }, "CRE"),
+      ),
+      "\n    ",
+    ),
+    "\n    ", el("div", { class: "app-shell-menu" },
+      "\n      ", el("nav", { class: "app-shell-navigation", "aria-label": "Primary navigation" },
+        primary,
+        el("div", { class: "app-shell-more" },
+          el("button", {
+              type: "button",
+              class: `app-shell-more-toggle${moreActive ? " app-shell-more-current" : ""}`,
+              "aria-expanded": "false",
+              "aria-label": "More",
+              title: "More",
+            },
+            icon(svg, "M5 12h.01M12 12h.01M19 12h.01"),
+            el("span", { class: "app-shell-nav-label" }, "More"),
+          ),
+          el("div", { class: "app-shell-more-list", hidden: "" }, more),
+        ),
+      ),
+      "\n    ",
+    ),
+    "\n    ", el("a", {
+        class: "app-shell-search",
+        href: "/search",
+        "aria-label": "Search",
+        title: "Search",
+        "aria-current": pathname === "/search" ? "page" : null,
+      },
+      icon(svg, "M16 10a6 6 0 1 1-12 0 6 6 0 0 1 12 0zm-1.5 4.5L21 21"),
+    ),
+    "\n    ", el("div", { class: "app-shell-controls", "aria-label": "Workspace controls" },
+      "\n      ", el("a", {
+          href: "/doc-chats",
+          id: "askDocLink",
+          "data-ask-doc": "",
+          class: "app-shell-control app-shell-ask-doc",
+          hidden: "",
+          "aria-current": pathname === "/doc-chats" ? "page" : null,
+        },
+        "Ask Doc",
+      ),
+      "\n      ", el("button", {
+          class: "app-shell-control",
+          type: "button",
+          "data-pref": "theme",
+          "data-on": "dark",
+          "data-off": "light",
+          "aria-pressed": "true",
+          "aria-label": "Dark mode",
+          title: "Dark mode",
+        },
+        icon(svg, "M20 15.5A8.5 8.5 0 0 1 8.5 4 8.5 8.5 0 1 0 20 15.5z"),
+      ),
+      "\n      ", el("button", {
+          class: "app-shell-control",
+          id: "callModeButton",
+          type: "button",
+          "aria-label": "Call mode",
+          title: "Call mode",
+          "aria-haspopup": "dialog",
+          hidden: "",
+        },
+        el("span", { "aria-hidden": "true" }, "☎"),
+      ),
+      "\n      ", el("button", {
+          class: "app-shell-control",
+          id: "colorAssistButton",
+          type: "button",
+          "aria-pressed": "false",
+          "aria-label": "Color assist",
+          title: "Color assist",
+        },
+        icon(svg, "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0zM12 3v18m-6-5 6-6m-4 9 4-4M4 12l8-8"),
+      ),
+      "\n      ", el("div", { class: "app-shell-account" },
+        el("button", {
+            class: "app-shell-avatar",
+            id: "selfAvatar",
+            type: "button",
+            "aria-label": "Account and settings",
+            "aria-expanded": "false",
+            "aria-controls": "accountMenu",
+          },
+          "…",
+        ),
+        "\n        ", el("div", { class: "app-shell-account-menu", id: "accountMenu", hidden: "" },
+          "\n          ", el("strong", { id: "accountWorkspace" }, "Workspace"),
+          "\n          ", el("div", { class: "app-shell-account-group", role: "group", "aria-label": "Account" },
+            el("h3", null, "Account"),
+            "\n          ", el("button", { type: "button", id: "accountProfile" }, "Profile"),
+            "\n          ", el("button", { type: "button", id: "accountHelp", "aria-haspopup": "dialog" }, "How DoctorCRE works"),
+            "\n          ", el("a", { href: "/settings", "aria-current": pathname === "/settings" ? "page" : null }, "Settings"),
+            "\n          ", el("a", { href: "/settings#app-status" }, "Status"),
+            "\n          ",
+          ),
+          "\n          ", el("div", {
+              id: "accountWorkspaceControls",
+              class: "app-shell-workspace-group",
+              role: "group",
+              "aria-label": "Workspace",
+              hidden: "",
+            },
+            el("h3", null, "Workspace"),
+          ),
+          "\n          ", el("div", { class: "app-shell-call-availability" },
+            "\n            ", el("span", { id: "callModeAvailability", role: "status" }, "Call recorder not connected"),
+            "\n            ", el("button", { type: "button", id: "callModeRetry", "aria-describedby": "callModeAvailability" },
+              "Check call recorder status",
+            ),
+            "\n          ",
+          ),
+          "\n          ", el("button", { type: "button", id: "accountSignOut" }, "Sign out"),
+          "\n          ", el("p", { id: "accountStatus", role: "status" }),
+          "\n        ",
+        ),
+        "\n      ",
+      ),
+      "\n    ",
+    ),
+    "\n  ",
+  );
 }
 
-export function mountNavigation(root = document, pathname = root.defaultView?.location.pathname || "/", { location = root.defaultView?.location || globalThis.location } = {}) {
+// The Worker uses this renderer for first paint, before there is a browser document.
+const escapeMarkup = (value) =>
+  String(value).replace(
+    /[&<>"']/g,
+    (char) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[char],
+  );
+
+function markupElement(tag, attributes, ...children) {
+  const attrs = Object.entries(attributes ?? {})
+    .filter(([, value]) => value != null)
+    .map(([name, value]) => (value === "" ? ` ${name}` : ` ${name}="${escapeMarkup(value)}"`))
+    .join("");
+  return `<${tag}${attrs}>${children.flat(Infinity).join("")}</${tag}>`;
+}
+
+export function appShellMarkup(pathname, _search = "", items = navigationItems) {
+  return appShell({ el: markupElement, svg: markupElement, text: escapeMarkup }, pathname, items);
+}
+
+export function mountNavigation(root = document, pathname = root.defaultView?.location.pathname || "/") {
   const host = root.getElementById("appShell");
   if (!host) return;
   const fontStylesheet = root.querySelector('link[data-font-stylesheet][rel="preload"][as="style"]');
@@ -92,7 +271,7 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
     else root.defaultView.addEventListener("load", activate, { once: true });
   }
   if (!root.documentElement.hasAttribute("data-first-paint") || !host.firstElementChild) {
-    host.innerHTML = appShellMarkup(pathname, location?.search || "");
+    host.replaceChildren(appShell(domElements(root), pathname, navigationItems));
   }
   const today = String(new Date().getDate());
   const digits = [...today].map((digit, index) => `M${today.length === 1 ? 10.5 : 8 + index * 5} 13.2${calendarDigits[Number(digit)]}`).join(" ");

@@ -73,5 +73,5 @@ test('navigation has one public module; the app shell exports only app mounting'
   const shell = await import('../js/app-shell.js');
   assert.deepEqual(Object.keys(shell).sort(), ['mountAppShell', 'partnerIdentity']);
   const navigation = await import('../js/navigation.js');
-  assert.deepEqual(Object.keys(navigation).sort(), ['activeDestination', 'appShellMarkup', 'mountNavigation', 'navigationItems']);
+  assert.deepEqual(Object.keys(navigation).sort(), ['activeDestination', 'appShellMarkup', 'domChildren', 'domElements', 'mountNavigation', 'navigationItems', 'paintChangedChildren']);
 });

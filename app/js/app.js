@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { mountDealRoomForm } from './ui-deal-room-forms.generated.js';
 import { mountDealDate } from './ui-deal-overview-side.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
@@ -22,8 +23,8 @@ import { TOUCH_LAYOUT } from './touch-layout.js';
 import { createPostCallClient } from './post-call-review-client.js';
 import { createCallMode, CALL_MODE_URL, CALL_MODE_HEADER } from './call-mode.js';
 import {
-  REVERTIBLE_FIELDS, escapeText, parkingReasonLabel, ingestChangeEvents, receiptViews,
-  receiptListHtml, receiptsSignature, receiptsAnnouncement, createFeedProgress, observeChangeBatch,
+  REVERTIBLE_FIELDS, parkingReasonLabel, ingestChangeEvents, receiptViews,
+  receiptsSignature, receiptsAnnouncement, createFeedProgress, observeChangeBatch,
   performUndo, fieldLabel, readableValue,
 } from './change-receipts.mjs';
 import {
@@ -33,11 +34,12 @@ import {
   cellKey, performFieldWrite, unresolvedFieldWrites, fieldWriteMessage, nextCellBase, prepareAutomaticPhaseUndo,
 } from './field-write-reconciliation.mjs';
 import { beginCommand, settleCommand, classifyCommandOutcome, commandMessage, pendingCommand, performCommand } from './command-feedback.mjs';
-import { renderAccountCards } from './account-cards.js';
+import { todayMove } from "./today-moves.mjs";
 import { updatedLabel } from './auto-refresh.mjs';
 import { mountVisibilityPoll } from './visibility-poll.mjs';
 import { createRetainedCommands } from './retained-commands.mjs';
 
+const { el } = domElements();
 const state = {
   client: null, selfActor: null, deals: new Map(), accounts: [], closedDeals: null, accountView: 'open',
   // Every displayed value comes from a board snapshot this coordinator applied;
@@ -86,7 +88,6 @@ const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
 const today = () => new Date(new Date().toDateString());
 const engineToday = () => state.boardFromEngine ? businessDay() : undefined;
-const esc = escapeText;
 const actorName = (slug) => ACTOR_LABEL[slug] || slug || 'Unassigned';
 const account = () => state.accounts.find((item) => item.account_client_id === state.accountId) || null;
 const automaticPhase = prepareAutomaticPhaseUndo({
@@ -428,14 +429,135 @@ function accountPriority(deals) {
   return { overdue, next: ordered[0] };
 }
 
+function accountPulse(item, count, overdue) {
+  if (overdue > 0) return "overdue";
+  if (Number(item.attention_deals) > 0 || Number(item.stale_deals) > 0) return "attention";
+  return count > 0 ? "healthy" : "dormant";
+}
+
+const accountMetric = (label, count, alert = false) =>
+  el("div", { class: alert ? "is-alert" : null }, el("b", null, count), el("span", null, label));
+
+function engineAccountCard(item, attrs, name, owner, count, overdue) {
+  return [
+    "\n      ", el(
+      "button",
+      attrs,
+      "\n        ", el("header", null,
+        el("h2", null, name),
+        el("span", { class: "account-owner", title: "Account owner" }, owner),
+      ),
+      "\n        ", el("div", { class: "account-metrics" },
+        "\n          ",
+        accountMetric("Open deals", count),
+        "\n          ",
+        accountMetric("Deals late", overdue, overdue > 0),
+        "\n          ",
+        accountMetric("Parked deals", Number(item.parked_deals || 0)),
+        "\n        ",
+      ),
+      "\n        ", el("p", { class: "account-summary" }, el("span", { class: "account-open" }, "Open account")),
+      "\n      ",
+    ),
+  ];
+}
+
+function portfolioNextAction(next, count, overdue, dateLabel) {
+  if (!next?.next_step) {
+    const summary = overdue ? `${overdue} overdue dates` : count ? `${count} active deals` : "No active deals";
+    return el("p", { class: "account-next-action" }, el("strong", null, summary));
+  }
+  return el("div", { class: "account-next-action" },
+    el("span", { class: overdue ? "is-alert" : null }, overdue ? "Oldest overdue action" : "Next step"),
+    el("strong", null, next.next_step),
+    el("span", null, next.name, next.next_date ? ` · ${dateLabel(next.next_date)}` : ""),
+  );
+}
+
+function portfolioCard(item, attrs, name, owner, count, overdue, { relative, dateLabel }) {
+  return [
+    "\n    ", el(
+      "button",
+      attrs,
+      "\n      ", el("header", null,
+        el("div", null,
+          el("h2", null, name),
+          el("p", { class: "account-ref" }, item.account_client_ref || "National account"),
+        ),
+        "\n        ", el("span", { class: "account-owner", title: `Owned by ${owner}` },
+          { dell: "D", joe: "J" }[item.account_owner] || "?",
+        ),
+      ),
+      "\n      ",
+      portfolioNextAction(item.next_action, count, overdue, dateLabel),
+      "\n      ", el("div", { class: "account-metrics" },
+        accountMetric("Active work", count),
+        "\n        ",
+        accountMetric("Attention", Number(item.attention_deals || 0)),
+        "\n        ",
+        accountMetric("Overdue", overdue, overdue > 0),
+        "\n        ",
+        accountMetric("Gone quiet", Number(item.stale_deals || 0)),
+      ),
+      "\n      ", el("div", { class: "account-flow-labels", "aria-label": "Account structure" },
+        ["Account", "Sub-clients", "Market deals"].map((label) => el("span", null, label)),
+      ),
+      "\n      ", el("p", { class: "account-summary" },
+        `${Number(item.parked_deals || 0)} parked · Last account review: ${relative(item.last_review_at) ?? ""} · `,
+        el("span", { class: "account-open" }, "Open account"),
+      ),
+      "\n    ",
+    ),
+  ];
+}
+
+function accountCards(accounts, helpers) {
+  if (!accounts.length)
+    return el("div", { class: "empty" }, "No national accounts yet. Add the first portfolio when it is won.");
+  return accounts.map((item) => {
+    const name = item.account_name || "National account";
+    const count = Number(item.open_deals || 0);
+    const overdue = Number(item.overdue_deals || 0);
+    const owner = helpers.actorName(item.account_owner) ?? "";
+    const attrs = {
+      type: "button",
+      class: "account-card",
+      "data-account": item.account_client_id ?? "",
+      "data-pulse": accountPulse(item, count, overdue),
+    };
+    return helpers.engine
+      ? engineAccountCard(item, attrs, name, owner, count, overdue)
+      : portfolioCard(item, attrs, name, owner, count, overdue, helpers);
+  });
+}
+
 function renderAccounts() {
   const grid = $('#accountGrid');
   // A few accounts read better as rows; four or more keep the cards.
   grid.toggleAttribute('data-rows', state.accounts.length > 0 && state.accounts.length < 4);
-  grid.innerHTML = renderAccountCards(state.accounts.map(item => ({ ...item, next_action: accountPriority(
-    [...state.deals.values()].filter(deal => deal.account_client_id === item.account_client_id
-      && (deal.operating_state || 'active') === 'active' && !deal.invoiced_on)
-  ).next })), { esc, relative, actorName, dateLabel: value => dateLabel(value, engineToday()), engine:state.nextDealSaves });
+  grid.replaceChildren(
+    ...childNodes(
+      accountCards(
+        state.accounts.map((item) => ({
+          ...item,
+          next_action: accountPriority(
+            [...state.deals.values()].filter(
+              (deal) =>
+                deal.account_client_id === item.account_client_id &&
+                (deal.operating_state || "active") === "active" &&
+                !deal.invoiced_on,
+            ),
+          ).next,
+        })),
+        {
+          relative,
+          actorName,
+          dateLabel: (value) => dateLabel(value, engineToday()),
+          engine: state.nextDealSaves,
+        },
+      ),
+    ),
+  );
 }
 
 /**
@@ -468,29 +590,56 @@ function pendingWritesNode() {
   return node;
 }
 
+function resendFieldButton(cell, caption, description = null) {
+  const button = el("button", { type: "button", class: "park-button", "aria-label": description }, caption);
+  button.dataset.retryWrite = cell ?? "";
+  return button;
+}
+
 function renderPendingWrites() {
   const node = pendingWritesNode();
   if (!node) return;
   const pending = unresolvedFieldWrites(state.fieldWrites);
   node.hidden = pending.length === 0;
-  const signature = JSON.stringify(pending.map((entry) => [entry.cell, state.deals.get(entry.deal)?.name || '']));
+  const signature = JSON.stringify(pending.map((entry) => [entry.cell, state.deals.get(entry.deal)?.name || ""]));
   if (signature === state.pendingSignature) return;
   state.pendingSignature = signature;
-  if (!pending.length) { node.innerHTML = ''; return; }
-  node.innerHTML = `<b>Unconfirmed changes · ${pending.length}</b>`
-    + pending.map((entry) => {
-      // The record as this board actually knows it. A deal the last snapshot did
-      // not return is not given a borrowed name: the cell is still nameable and
-      // the operation is still re-sendable, and Open record still reaches it,
-      // because a detail read asks the record layer by id.
-      const deal = state.deals.get(entry.deal);
-      const name = deal?.name || 'a record this board is not showing right now';
-      return `<span>${esc(fieldLabel(entry.field))} on ${esc(name)} — not confirmed
-        <button type="button" class="park-button" data-retry-write="${esc(entry.cell)}"
-          aria-label="Send the unconfirmed ${esc(fieldLabel(entry.field))} change on ${esc(name)} again">Send again</button>
-        <button type="button" class="park-button" data-open-deal="${esc(entry.deal)}"
-          aria-label="Open ${esc(name)} and check what it holds">Open record</button></span>`;
-    }).join('');
+  if (!pending.length) {
+    node.replaceChildren();
+    return;
+  }
+  node.replaceChildren(
+    ...childNodes([
+      el("b", null, "Unconfirmed changes · ", pending.length),
+      pending.map((entry) => {
+        // The record as this board actually knows it. A deal the last snapshot did
+        // not return is not given a borrowed name: the cell is still nameable and
+        // the operation is still re-sendable, and Open record still reaches it,
+        // because a detail read asks the record layer by id.
+        const deal = state.deals.get(entry.deal);
+        const name = deal?.name || "a record this board is not showing right now";
+        return el("span", null,
+          String(fieldLabel(entry.field) ?? ""),
+          " on ",
+          String(name ?? ""),
+          " — not confirmed\n        ",
+          resendFieldButton(
+            entry.cell,
+            "Send again",
+            `Send the unconfirmed ${fieldLabel(entry.field)} change on ${name} again`,
+          ),
+          "\n        ", el("button", {
+              type: "button",
+              class: "park-button",
+              "data-open-deal": entry.deal ?? "",
+              "aria-label": `Open ${name ?? ""} and check what it holds`,
+            },
+            "Open record",
+          ),
+        );
+      }),
+    ]),
+  );
 }
 
 let boardRows;
@@ -526,52 +675,101 @@ function renderBoardOnly() {
   $('#tableFrame table').hidden = emptySearch;
   $('.sticky-table-header').hidden = emptySearch;
   $('#emptyState').hidden = deals.length > 0;
-  $('#emptyState').innerHTML = emptySearch
-    ? `<strong>No deals match “${esc(state.query)}”</strong><p>Try another name, market, or next step.</p><button type="button" class="secondary" data-clear-search>Clear search</button>`
-    : state.filter === 'parked' ? 'No parked deals.' : 'No active work matches this filter.';
+  $("#emptyState").replaceChildren(
+    ...childNodes(
+      emptySearch
+        ? [
+            el("strong", null, "No deals match “", String(state.query ?? ""), "”"),
+            el("p", null, "Try another name, market, or next step."),
+            el("button", { type: "button", class: "secondary", "data-clear-search": "" }, "Clear search"),
+          ]
+        : state.filter === "parked"
+          ? "No parked deals."
+          : "No active work matches this filter.",
+    ),
+  );
+}
+
+function accountStats(deals) {
+  const { overdue, next } = accountPriority(deals);
+  if (!next) return [];
+  const closing = deals.filter((deal) => deal.phase === "Closing").length;
+  const late = el("span", { class: overdue.length ? "is-alert" : null },
+    `${overdue.length} ${state.nextDealSaves ? "late" : "overdue dates"}`,
+  );
+  const counts = state.nextDealSaves
+    ? [`${deals.length} open deals · `, late, ` · ${closing} closing`]
+    : [`${deals.length} active work · `, late, ` · ${closing} at closing`];
+  return [
+    "\n      ", el("span", { class: overdue.length ? "next-action-label is-alert" : "next-action-label" },
+      overdue.length ? "Next overdue action" : "Next step",
+    ),
+    "\n      ", el("button", { type: "button", class: "next-account-action", "data-open-deal": next.id },
+      "\n        ", el("strong", null, next.next_step || "Set the next step"),
+      "\n        ", el("span", null, next.name, " · ", dateLabel(next.next_date, engineToday())),
+      "\n        ", el("span", { class: "next-action-open" }, "Open deal →"),
+      "\n      ",
+    ),
+    "\n      ", el("p", { class: "account-urgency" }, counts),
+  ];
 }
 
 function renderStats(deals, accountDetail) {
-  $('#stats').classList.toggle('account-priority', accountDetail);
+  const stats = $("#stats");
+  stats.classList.toggle("account-priority", accountDetail);
   if (accountDetail) {
-    const { overdue, next } = accountPriority(deals);
-    const closing = deals.filter(deal => deal.phase === 'Closing').length;
-    const late = `<span${overdue.length ? ' class="is-alert"' : ''}>${overdue.length} ${state.nextDealSaves ? 'late' : 'overdue dates'}</span>`;
-    const counts = state.nextDealSaves
-      ? `${deals.length} open deals · ${late} · ${closing} closing`
-      : `${deals.length} active work · ${late} · ${closing} at closing`;
-    $('#stats').innerHTML = next ? `
-      <span class="next-action-label${overdue.length ? ' is-alert' : ''}">${overdue.length ? 'Next overdue action' : 'Next step'}</span>
-      <button type="button" class="next-account-action" data-open-deal="${esc(next.id)}">
-        <strong>${esc(next.next_step || 'Set the next step')}</strong>
-        <span>${esc(next.name)} · ${esc(dateLabel(next.next_date, engineToday()))}</span>
-        <span class="next-action-open">Open deal →</span>
-      </button>
-      <p class="account-urgency">${counts}</p>` : '';
+    stats.replaceChildren(...accountStats(deals));
     return;
   }
-  if (state.filter === 'parked') {
-    $('#stats').innerHTML = `
-      <div class="stat"><strong>${deals.length}</strong><span>Parked records</span></div>
-      <div class="stat"><strong>${deals.filter((deal) => deal.parking_reason === 'prospect_never_active').length}</strong><span>Never activated</span></div>
-      <div class="stat"><strong>${deals.filter((deal) => deal.parking_reason === 'client_paused').length}</strong><span>Client paused</span></div>
-      <div class="stat"><strong>${deals.filter((deal) => deal.parking_reason === 'other').length}</strong><span>Other reason</span></div>`;
+  const stat = (label, count, risk = false) => [
+    state.filter === "parked" ? "\n      " : "\n    ",
+    el("div", { class: risk ? "stat risk" : "stat" }, el("strong", null, count), el("span", null, label)),
+  ];
+  if (state.filter === "parked") {
+    const reason = (value) => deals.filter((deal) => deal.parking_reason === value).length;
+    stats.replaceChildren(
+      ...[
+        stat("Parked records", deals.length),
+        stat("Never activated", reason("prospect_never_active")),
+        stat("Client paused", reason("client_paused")),
+        stat("Other reason", reason("other")),
+      ].flat(),
+    );
     return;
   }
   const overdue = deals.filter((deal) => (daysFromNow(deal.next_date, engineToday()) ?? 0) < 0).length;
   const clarity = deals.filter((deal) => !deal.next_step || isStale(deal)).length;
-  $('#stats').innerHTML = `
-    <div class="stat"><strong>${deals.length}</strong><span>Active work</span></div>
-    <div class="stat"><strong>${deals.filter((deal) => deal.phase === 'Closing').length}</strong><span>At closing</span></div>
-    <div class="stat${overdue ? ' risk' : ''}"><strong>${overdue}</strong><span>Overdue dates</span></div>
-    <div class="stat"><strong>${clarity}</strong><span>Need clarity</span></div>`;
+  stats.replaceChildren(
+    ...[
+      stat("Active work", deals.length),
+      stat("At closing", deals.filter((deal) => deal.phase === "Closing").length),
+      stat("Overdue dates", overdue, overdue),
+      stat("Need clarity", clarity),
+    ].flat(),
+  );
 }
 
 function renderFocus(deals) {
-  if (state.filter === 'parked' || (state.accountId && !state.query)) { $('#focusStrip').innerHTML = ''; return; }
+  if (state.filter === "parked" || (state.accountId && !state.query)) {
+    $("#focusStrip").replaceChildren();
+    return;
+  }
   const items = deals.filter((deal) => priority(deal) > 0).slice(0, 4);
-  $('#focusStrip').innerHTML = items.length ? '<span class="focus-label">Focus first</span>' + items.map((deal) => `
-    <button type="button" class="focus-item" data-open-deal="${esc(deal.id)}"><b>${esc(deal.name)}</b><span>${esc(reasonFor(deal))}</span></button>`).join('') : '';
+  $("#focusStrip").replaceChildren(
+    ...childNodes(
+      items.length
+        ? [
+            el("span", { class: "focus-label" }, "Focus first"),
+            items.map((deal) => [
+              "\n    ", el("button", { type: "button", class: "focus-item", "data-open-deal": deal.id ?? "" },
+                el("b", null, String(deal.name ?? "")),
+                el("span", null, String(reasonFor(deal) ?? "")),
+              ),
+            ]),
+          ]
+        : "",
+    ),
+  );
 }
 
 
@@ -643,14 +841,37 @@ function screenStatusNode() {
   if (node.parentElement !== host) host.prepend(node);
   return node;
 }
+function screenActionButton(key, pending) {
+  const button = el("button", { type: "button" }, pending ? "Check outcome" : "Retry");
+  button.dataset.screenRetry = key;
+  return button;
+}
+
 function renderScreenActions() {
   const node = screenStatusNode();
   node.hidden = !screenActions.size;
-  node.innerHTML = [...screenActions.entries()].map(([key,entry]) => {
-    const pending = pendingCommand(screenCommands,key);
-    const busy = pending?.status === 'pending';
-    return `<div data-screen-outcome="${esc(key)}" role="status"><p>${esc(entry.label)}: ${busy ? 'Saving…' : esc(entry.message || 'Outcome unknown. Check the original request before changing it.')}</p>${entry.denied ? '<a href="/auth/login">Sign in</a>' : busy ? '' : `<button type="button" data-screen-retry="${esc(key)}">${pending ? 'Check outcome' : 'Retry'}</button>`}</div>`;
-  }).join('');
+  node.replaceChildren(
+    ...childNodes(
+      [...screenActions.entries()].map(([key, entry]) => {
+        const pending = pendingCommand(screenCommands, key);
+        const busy = pending?.status === "pending";
+        return el("div", { "data-screen-outcome": key ?? "", role: "status" },
+          el("p", null,
+            String(entry.label ?? ""),
+            ": ",
+            busy
+              ? "Saving…"
+              : String((entry.message || "Outcome unknown. Check the original request before changing it.") ?? ""),
+          ),
+          entry.denied
+            ? el("a", { href: "/auth/login" }, "Sign in")
+            : busy
+              ? null
+              : screenActionButton(key, pending),
+        );
+      }),
+    ),
+  );
   renderAgendaView();
 }
 function refuseScreenAccess() {
@@ -772,8 +993,33 @@ function renderReceipts() {
   const announcement = opened ? receiptsAnnouncement(state.receiptAnnounced, views) : '';
   if (opened) state.receiptAnnounced = views.map((view) => view.event_id);
   $('#receiptsLive').textContent = announcement;
-  list.innerHTML = receiptListHtml(views.map(view => ({...view, can_undo:false})));
+  list.replaceChildren(...views.map(receiptRow));
   if (keep) focusReceipt(keep);
+}
+
+function receiptRow(view) {
+  return el("li", { class: view.superseded ? "receipt superseded" : "receipt", "data-receipt": view.event_id, tabindex: "-1" },
+    "\n    ", el("p", { class: "receipt-line" },
+      el("button", { type: "button", class: "receipt-deal", "data-open-deal": view.deal_id }, view.deal_name),
+      el("span", { class: "receipt-action" }, todayMove(view).action),
+    ),
+    "\n    ", el("p", { class: "receipt-meta" },
+      el("span", { class: "receipt-actor" },
+        { joe: "Joe", dell: "Dell", doc: "Doc" }[view.actor] || "Team member",
+      ),
+      el("span", { "aria-hidden": "true" }, "·"),
+      el("time", { class: "receipt-time", datetime: view.recorded_at || "" }, view.time_label),
+      view.badge ? el("span", { class: `receipt-badge ${view.undo_status ?? ""}` }, view.badge) : null,
+    ),
+    "\n    ",
+    view.undo_status === "pending"
+      ? el("div", { class: "receipt-actions" },
+          el("button", { type: "button", class: "receipt-undo", disabled: "" }, "Undoing…"),
+        )
+      : null,
+    view.message ? el("p", { class: `receipt-message ${view.message_tone || ""}` }, view.message) : null,
+    "\n  ",
+  );
 }
 
 /**
@@ -952,9 +1198,12 @@ function showDealDialogNotice(message, retryCell = null) {
     notice.setAttribute('tabindex', '-1');
     host.prepend(notice);
   }
-  notice.innerHTML = `<b>${esc(message)}</b>${retryCell
-    ? `<button type="button" class="park-button" data-retry-write="${esc(retryCell)}">Send this change again</button>`
-    : ''}`;
+  notice.replaceChildren(
+    ...childNodes([
+      el("b", null, String(message ?? "")),
+      retryCell ? resendFieldButton(retryCell, "Send this change again") : null,
+    ]),
+  );
   ($('[data-retry-write]', notice) || notice).focus({ preventScroll: true });
   return true;
 }
@@ -1085,13 +1334,25 @@ function openForm({ context='Deal Room', title, submit='Save', form, national, o
   $('#dialogSubmit').textContent = submit;
   $('#dialogSubmit').classList.replace('secondary', 'primary');
   formView?.dispose();
-  if (typeof form === 'string') {
-    $('#dialogBody').innerHTML = national
-      ? `${national.name ? `<p>Check creation outcome for ${esc(national.name)} before starting another record.</p>` : ''}
-        <fieldset id="nationalCreationFields"${national.disabled ? ' disabled' : ''}>${form}</fieldset>`
-      : form;
+  if (Array.isArray(form)) {
+    $("#dialogBody").replaceChildren(
+      ...childNodes(
+        national
+          ? [
+              national.name
+                ? el("p", null,
+                    "Check creation outcome for ",
+                    String(national.name ?? ""),
+                    " before starting another record.",
+                  )
+                : "",
+              "\n        ", el("fieldset", { id: "nationalCreationFields", disabled: national.disabled ? "" : null }, form),
+            ]
+          : form,
+      ),
+    );
     formView = null;
-  } else formView = mountDealRoomForm($('#dialogBody'), form, national);
+  } else formView = mountDealRoomForm($("#dialogBody"), form, national);
   if (form?.kind === 'park') bindNoteBullets($('#parkingNote'));
   $('#formError').hidden = true;
   let draft = null;
@@ -1324,61 +1585,103 @@ function nationalCreationForm({operationKey, context, title, submit, form, reque
       delete state.nationalConfirmations[key];
       confirmation = null;
       renderCandidates();
-      $('#nationalCreationFields').disabled = false;
-      $('#dialogSubmit').textContent = submit;
-      $('#formError').hidden = true;
+      $("#nationalCreationFields").disabled = false;
+      $("#dialogSubmit").textContent = submit;
+      $("#formError").hidden = true;
     };
     const pending = state.nationalCreations[key];
     const held = Boolean(pending);
     if (formView) {
-      formView.candidates(confirmation ? {...confirmation, held, onEdit} : null);
+      formView.candidates(confirmation ? { ...confirmation, held, onEdit } : null);
       return;
     }
-    const separateButton = $('#dialogSubmit');
-    separateButton.classList.toggle('primary', !confirmation || held);
-    separateButton.classList.toggle('secondary', !!confirmation && !held);
-    $('#nationalCandidates')?.remove();
+    const separateButton = $("#dialogSubmit");
+    separateButton.classList.toggle("primary", !confirmation || held);
+    separateButton.classList.toggle("secondary", !!confirmation && !held);
+    $("#nationalCandidates")?.remove();
     if (!confirmation) return;
     const candidateRows = confirmation.candidates.map((candidate, index) => {
-      const {id, name, is_national_account, unavailable} = candidate;
+      const { id, name, is_national_account, unavailable } = candidate;
       const description = `nationalCompanyName${index}`;
       const details = nameMatchDetails(candidate);
-      const status = pending?.request.company_id === id ? 'Checking creation outcome.'
-        : unavailable ? 'This company is no longer available.' : '';
-      const disabled = held || unavailable ? ' disabled' : '';
-      return `<li><span id="${description}">${esc([name, details].filter(Boolean).join(' · '))}</span>
-        ${status ? `<small role="status">${status}</small>` : ''}
-        ${is_national_account === true
-          ? `<button class="secondary" type="button" data-open-candidate="${esc(id)}" aria-describedby="${description}"${disabled}>Open account</button>`
-          : `<button class="primary" type="submit" name="company_id" value="${esc(id)}" aria-describedby="${description}" formnovalidate${disabled}>
-            Make this company a national account</button>`}
-      </li>`;
+      const status =
+        pending?.request.company_id === id
+          ? "Checking creation outcome."
+          : unavailable
+            ? "This company is no longer available."
+            : "";
+      const disabled = { disabled: held || unavailable ? "" : null };
+      return el("li", null,
+        el("span", { id: description }, String([name, details].filter(Boolean).join(" · ") ?? "")),
+        "\n        ",
+        status ? el("small", { role: "status" }, status) : "",
+        "\n        ",
+        is_national_account === true
+          ? el("button", {
+                class: "secondary",
+                type: "button",
+                "data-open-candidate": id ?? "",
+                "aria-describedby": description,
+                ...disabled,
+              },
+              "Open account",
+            )
+          : el("button", {
+                class: "primary",
+                type: "submit",
+                name: "company_id",
+                value: id ?? "",
+                "aria-describedby": description,
+                formnovalidate: "",
+                ...disabled,
+              },
+              "\n            Make this company a national account",
+            ),
+        "\n      ",
+      );
     });
-    $('#dialogBody').insertAdjacentHTML('beforeend', `<div id="nationalCandidates">
-      <p>${esc(confirmation.hint)}</p>
-      <ul class="national-company-choices">${candidateRows.join('')}</ul>
-      <div class="field"><label><input type="checkbox" name="confirm_separate" required${pending?.request.force_new ? ' checked' : ''}${held ? ' disabled' : ''}>
-        This is a separate company.</label></div>
-      <button type="button" class="text-button" id="nationalEditDetails"${held ? ' disabled' : ''}>Edit account details</button>
-    </div>`);
-    $('#nationalCandidates').onclick = async event => {
-      const button = event.target.closest('[data-open-candidate]');
+    $("#dialogBody").append(
+      ...childNodes(
+        el("div", { id: "nationalCandidates" },
+          "\n      ", el("p", null, String(confirmation.hint ?? "")),
+          "\n      ", el("ul", { class: "national-company-choices" }, candidateRows),
+          "\n      ", el("div", { class: "field" },
+            el("label", null,
+              el("input", {
+                type: "checkbox",
+                name: "confirm_separate",
+                required: "",
+                checked: pending?.request.force_new ? "" : null,
+                disabled: held ? "" : null,
+              }),
+              "\n        This is a separate company.",
+            ),
+          ),
+          "\n      ", el("button", { type: "button", class: "text-button", id: "nationalEditDetails", disabled: held ? "" : null },
+            "Edit account details",
+          ),
+          "\n    ",
+        ),
+      ),
+    );
+    $("#nationalCandidates").onclick = async (event) => {
+      const button = event.target.closest("[data-open-candidate]");
       if (!button || button.disabled) return;
       const id = button.dataset.openCandidate;
-      const hasAccount = () => state.accounts.some(item => item.account_client_id === id);
+      const hasAccount = () => state.accounts.some((item) => item.account_client_id === id);
       if (!hasAccount()) await loadHome().catch(() => {});
-      if (!button.isConnected || !$('#formDialog').open || state.nationalCreations[key]) return;
+      if (!button.isConnected || !$("#formDialog").open || state.nationalCreations[key]) return;
       if (!hasAccount()) {
-        $('#formError').textContent = 'This account could not be opened. Try again.';
-        $('#formError').hidden = false;
+        $("#formError").textContent = "This account could not be opened. Try again.";
+        $("#formError").hidden = false;
         return;
       }
       delete state.nationalConfirmations[key];
-      $('#formDialog').close();
+      $("#formDialog").close();
       openNationalAccount(id);
-      $('#accountBack').focus();
+      $("#accountBack").focus();
     };
-    $('#nationalEditDetails').onclick = onEdit;
+    $("#nationalEditDetails").onclick = onEdit;
   };
   openForm({context, title, submit:held ? 'Check creation outcome' : confirmation ? `Create ${separate}` : submit,
     form, national:{ name:held ? held.request.name || held.request.deal_name : null, disabled:Boolean(held || confirmation) },
@@ -1467,12 +1770,20 @@ function nationalCreationForm({operationKey, context, title, submit, form, reque
 }
 
 function marketAgentPicker(optional = false) {
-  return `<div class="field"><label for="agentSearch">Search people</label>
-    <input id="agentSearch" maxlength="100">
-    <button id="agentFind" type="button" class="btn">Find people</button>
-    <small id="agentSearchStatus" role="status"></small></div>
-    <div class="field"><label for="agentPerson">Market agent${optional ? ' (optional)' : ''}</label>
-    <select id="agentPerson" name="agent_party_id"${optional ? '' : ' required'}><option value="">${optional ? 'No market agent' : 'Choose a person'}</option></select></div>`;
+  return [
+    el("div", { class: "field" },
+      el("label", { for: "agentSearch" }, "Search people"),
+      "\n    ", el("input", { id: "agentSearch", maxlength: "100" }),
+      "\n    ", el("button", { id: "agentFind", type: "button", class: "btn" }, "Find people"),
+      "\n    ", el("small", { id: "agentSearchStatus", role: "status" }),
+    ),
+    "\n    ", el("div", { class: "field" },
+      el("label", { for: "agentPerson" }, "Market agent", optional ? " (optional)" : ""),
+      "\n    ", el("select", { id: "agentPerson", name: "agent_party_id", required: optional ? null : "" },
+        el("option", { value: "" }, optional ? "No market agent" : "Choose a person"),
+      ),
+    ),
+  ];
 }
 
 function wireMarketAgentPicker() {
@@ -1508,8 +1819,9 @@ function marketAgentForm(dealId) {
   const operationKey = `market-agent:${dealId}`;
   const deal = state.deals.get(dealId);
   const next = state.nextDealSaves;
-  const form = next ? `<p>Current agent: ${esc(deal.market_agent || 'Unassigned')}</p>${marketAgentPicker()}`
-    : { kind:'market-agent', agent:deal.market_agent || '', market:deal.market || '' };
+  const form = next
+    ? [el("p", null, "Current agent: ", String((deal.market_agent || "Unassigned") ?? "")), marketAgentPicker()]
+    : { kind: "market-agent", agent: deal.market_agent || "", market: deal.market || "" };
   openForm({ operationKey, draftKey:next ? null : operationKey,
     title:`${next ? 'Market agent' : 'Market assignment'} — ${deal.name}`, submit:next ? 'Save market agent' : 'Save assignment', form,
     onSubmit:async (data) => {
@@ -1538,16 +1850,31 @@ function marketAgentForm(dealId) {
 }
 
 function accountOwnerField(id, owner) {
-  return `<div class="field"><label for="${id}">Account owner</label><select id="${id}" name="owner">
-    ${['joe','dell'].map(partner => `<option value="${partner}"${owner === partner ? ' selected' : ''}>${actorName(partner)}</option>`).join('')}
-  </select></div>`;
+  return el("div", { class: "field" },
+    el("label", { for: id }, "Account owner"),
+    el("select", { id: id, name: "owner" },
+      "\n    ",
+      ["joe", "dell"].map((partner) =>
+        el("option", { value: partner, selected: owner === partner ? "" : null }, actorName(partner)),
+      ),
+      "\n  ",
+    ),
+  );
 }
 
 function addAccountForm() {
   const engine = state.nextDealSaves === true;
   const owners = [state.selfActor, state.selfActor === 'joe' ? 'dell' : 'joe'].map(value => [value,actorName(value)]);
-  const form = engine ? `<div class="field"><label for="accountName">Company name</label><input id="accountName" name="name" required></div>
-    ${accountOwnerField('accountOwner',state.selfActor)}` : {kind:'account', owners};
+  const form = engine
+    ? [
+        el("div", { class: "field" },
+          el("label", { for: "accountName" }, "Company name"),
+          el("input", { id: "accountName", name: "name", required: "" }),
+        ),
+        "\n    ",
+        accountOwnerField("accountOwner", state.selfActor),
+      ]
+    : { kind: "account", owners };
   nationalCreationForm({ operationKey:'account', context:'National accounts', title:'Add national account', submit:'Create account', form,
     separate:engine ? 'separate company' : 'separate brand', chooseCompany:engine,
     request:data => ({
@@ -1559,21 +1886,50 @@ function addAccountForm() {
 
 function engineMarketDealForm(selected) {
   const accountId = selected.account_client_id;
-  const form = `<div class="field"><label for="marketDealName">Deal name</label><input id="marketDealName" name="name" required></div>
-    <div class="field"><label for="marketChoice">Market</label>
-      <select id="marketChoice" name="market_id" required><option value="">Choose a market</option></select>
-      <small id="marketChoicesStatus" role="status"></small>
-      <button id="marketChoicesReload" type="button" class="btn" hidden>Reload choices</button></div>
-    <div class="field"><label for="marketLocationMode">Location</label><select id="marketLocationMode" name="location_mode">
-      <option value="existing">Existing location</option><option value="new">New location</option></select></div>
-    <div class="field" id="existingMarketLocation"><label for="marketLocation">Existing location</label>
-      <select id="marketLocation" name="client_id" required><option value="">Choose a location</option></select></div>
-    <fieldset id="newMarketLocation" hidden disabled>
-      <div class="field"><label for="marketLocationKind">Location type</label><select id="marketLocationKind" name="location_kind" required>
-        <option value="">Choose a type</option><option value="person">Person</option><option value="company">Company</option></select></div>
-      <div class="field"><label for="marketLocationName">Name</label><input id="marketLocationName" name="location_name" required></div>
-    </fieldset>
-    ${marketAgentPicker(true)}`;
+  const form = [
+    el("div", { class: "field" },
+      el("label", { for: "marketDealName" }, "Deal name"),
+      el("input", { id: "marketDealName", name: "name", required: "" }),
+    ),
+    "\n    ", el("div", { class: "field" },
+      el("label", { for: "marketChoice" }, "Market"),
+      "\n      ", el("select", { id: "marketChoice", name: "market_id", required: "" },
+        el("option", { value: "" }, "Choose a market"),
+      ),
+      "\n      ", el("small", { id: "marketChoicesStatus", role: "status" }),
+      "\n      ", el("button", { id: "marketChoicesReload", type: "button", class: "btn", hidden: "" }, "Reload choices"),
+    ),
+    "\n    ", el("div", { class: "field" },
+      el("label", { for: "marketLocationMode" }, "Location"),
+      el("select", { id: "marketLocationMode", name: "location_mode" },
+        "\n      ", el("option", { value: "existing" }, "Existing location"),
+        el("option", { value: "new" }, "New location"),
+      ),
+    ),
+    "\n    ", el("div", { class: "field", id: "existingMarketLocation" },
+      el("label", { for: "marketLocation" }, "Existing location"),
+      "\n      ", el("select", { id: "marketLocation", name: "client_id", required: "" },
+        el("option", { value: "" }, "Choose a location"),
+      ),
+    ),
+    "\n    ", el("fieldset", { id: "newMarketLocation", hidden: "", disabled: "" },
+      "\n      ", el("div", { class: "field" },
+        el("label", { for: "marketLocationKind" }, "Location type"),
+        el("select", { id: "marketLocationKind", name: "location_kind", required: "" },
+          "\n        ", el("option", { value: "" }, "Choose a type"),
+          el("option", { value: "person" }, "Person"),
+          el("option", { value: "company" }, "Company"),
+        ),
+      ),
+      "\n      ", el("div", { class: "field" },
+        el("label", { for: "marketLocationName" }, "Name"),
+        el("input", { id: "marketLocationName", name: "location_name", required: "" }),
+      ),
+      "\n    ",
+    ),
+    "\n    ",
+    marketAgentPicker(true),
+  ];
   const owner = state.selfActor;
   nationalCreationForm({ operationKey:`market:${accountId}`, accountId, context:selected.account_name, title:'Add market deal',
     submit:'Create market deal', form, request:data => {
@@ -1632,8 +1988,9 @@ function accountOwnerForm() {
   const selected = account();
   const operationKey = `national-owner:${selected.account_client_id}`;
   const engine = state.nextDealSaves === true;
-  const form = engine ? accountOwnerField('newAccountOwner',selected.account_owner)
-    : {kind:'account-owner', owner:selected.account_owner};
+  const form = engine
+    ? [accountOwnerField("newAccountOwner", selected.account_owner)]
+    : { kind: "account-owner", owner: selected.account_owner };
   openForm({ operationKey, draftKey:operationKey, context:selected.account_name, title:'Change account owner', submit:'Save owner', form,
     onSubmit:async (data) => {
       let request = state.commands?.pending(operationKey);
@@ -1911,12 +2268,22 @@ async function boot() {
     return state.boardSync.requestRefresh('periodic');
   } });
   if (linkedDeal && state.deals.has(linkedDeal)) {
-    try { await openDeal(linkedDeal); }
-    catch (error) {
-      $('#dealDetail').innerHTML = '<header><h2>Deal details unavailable.</h2><button type="button" class="icon-button" data-close-deal aria-label="Close details">×</button></header>';
-      $('#dealDialog').dataset.dealId = linkedDeal;
-      $('#dealDialog').showModal();
-      console.error('Linked deal details unavailable', error);
+    try {
+      await openDeal(linkedDeal);
+    } catch (error) {
+      $("#dealDetail").replaceChildren(
+        ...childNodes(
+          el("header", null,
+            el("h2", null, "Deal details unavailable."),
+            el("button", { type: "button", class: "icon-button", "data-close-deal": "", "aria-label": "Close details" },
+              "×",
+            ),
+          ),
+        ),
+      );
+      $("#dealDialog").dataset.dealId = linkedDeal;
+      $("#dealDialog").showModal();
+      console.error("Linked deal details unavailable", error);
     }
   }
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(()=>{});
@@ -1930,7 +2297,9 @@ async function boot() {
 if (typeof document !== 'undefined' && document.getElementById('rows')) {
   boot().catch((error) => {
     console.error(error);
-    document.body.insertAdjacentHTML('afterbegin', `<div class="offline">Deal Room could not start: ${esc(error.message)}</div>`);
+    document.body.prepend(
+      ...childNodes(el("div", { class: "offline" }, "Deal Room could not start: ", String(error.message ?? ""))),
+    );
   });
 }
 

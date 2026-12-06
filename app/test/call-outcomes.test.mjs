@@ -4,7 +4,7 @@ import { mkdir, readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { componentDocument, chromium, settles } from './browser-harness.mjs';
 import { ownedFixtureServer } from './fixture-probe.ts';
-import { callChangeText, callOutcomesHtml, mountCallOutcomes, undoRefusal } from '../js/call-outcomes.js';
+import { callChangeText, callOutcomeCards, mountCallOutcomes, undoRefusal } from '../js/call-outcomes.js';
 
 let sharedServer;
 const fixtureServer = () => (sharedServer ??= ownedFixtureServer());
@@ -39,18 +39,27 @@ const synthetic = () => [{
   open_cards: [{ candidate_id: 'card-1', resolver: 'resolve-post-call-candidate', kind: 'email_draft', deal_id: 'deal-a' }],
 }];
 
+function callOutcomeDom(calls) {
+  const dom = new JSDOM();
+  const { document } = dom.window;
+  document.body.replaceChildren(...callOutcomeCards(document, calls));
+  return dom;
+}
+
 test('each applied change says what changed, quotes the call, and opens the guide', () => {
   assert.equal(callChangeText(synthetic()[0].applied[0]), 'Phase moved to Negotiation, started Oct 20');
   assert.equal(callChangeText(synthetic()[0].applied[1]), 'Next step: Schedule the second walkthrough · due Nov 3');
   // Phase words match the board's, not a second vocabulary.
   assert.equal(callChangeText({ kind: 'phase_move', payload: { value: 'due_diligence' } }), 'Phase moved to Diligence');
   assert.equal(callChangeText({ kind: 'phase_move', payload: { value: 'pending' } }), 'Phase moved to On Deck');
-  const html = callOutcomesHtml(synthetic());
+  const dom = callOutcomeDom(synthetic());
+  const html = dom.window.document.body.innerHTML;
   assert.match(html, /Applied from the Oct 26 pipeline call/);
   assert.match(html, /<q>Bayside moves to negotiation<\/q>/);
   assert.doesNotMatch(html, /data-call-undo|data-call-reviewed|Looks right/);
   assert.match(html, /Review call/);
   assert.match(html, /1 item from this call still needs Joe or Dell to decide/);
+  dom.window.close();
 });
 
 test('Undo refusals explain the next action', () => {
@@ -787,10 +796,10 @@ for (const scenario of [
 
 test('same-day call reviews have distinct recorded Chicago times', () => {
   const call = synthetic()[0];
-  const dom = new JSDOM(callOutcomesHtml([
+  const dom = callOutcomeDom([
     { ...call, started_at: '2026-10-26T14:00:00Z' },
     { ...call, session_id: 'session-2', started_at: '2026-10-26T20:00:00Z' },
-  ]));
+  ]);
   const titles = [...dom.window.document.querySelectorAll('h4')].map(node => node.textContent);
   assert.notEqual(titles[0], titles[1]);
   assert.match(titles[0], /9:00 AM/);
@@ -801,7 +810,7 @@ test('same-day call reviews have distinct recorded Chicago times', () => {
 
 test('identical start times still distinguish separate call reviews', () => {
   const call = { ...synthetic()[0], started_at: '2026-10-26T14:00:00Z' };
-  const dom = new JSDOM(callOutcomesHtml([call, { ...call, session_id: 'second-session' }]));
+  const dom = callOutcomeDom([call, { ...call, session_id: 'second-session' }]);
   const titles = [...dom.window.document.querySelectorAll('h4')].map(node => node.textContent);
   assert.notEqual(titles[0], titles[1]);
   dom.window.close();
@@ -816,11 +825,17 @@ test(`Home source calls at ${width} in ${theme}`, async () => {
     await callDocument(page, server.origin);
     await page.evaluate(async ({ calls, theme }) => {
       document.documentElement.dataset.theme = theme;
-      const { callOutcomesHtml } = await import('/js/call-outcomes.js');
+      const { callOutcomeCards } = await import('/js/call-outcomes.js');
       const { mountHomeCallTasks, readHomeCallFollowups } = await import('/js/home-call-tasks.js');
       const area = document.createElement('main');
       area.style.cssText = 'max-width:960px;margin:24px auto;padding:16px';
-      area.innerHTML = `<h1>Home</h1><div>${callOutcomesHtml(calls)}</div><section id="source-tasks"></section>`;
+      const heading = document.createElement('h1');
+      heading.textContent = 'Home';
+      const outcomes = document.createElement('div');
+      outcomes.append(...callOutcomeCards(document, calls));
+      const sourceTasks = document.createElement('section');
+      sourceTasks.id = 'source-tasks';
+      area.append(heading, outcomes, sourceTasks);
       document.body.replaceChildren(area);
       const rows = calls.map((call, index) => ({
         id: `demo-card-${index}`, session_id: call.session_id, kind: 'assigned_action',
