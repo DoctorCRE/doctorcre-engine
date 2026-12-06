@@ -1,6 +1,19 @@
 import type { Browser } from "@e2e-dev/web";
+import { expect as browserExpect, chromium, type Locator, type Page } from "@playwright/test";
 import { expect, type JsonValue } from "e2e";
+import { CHROMIUM_SAFETY_ARGS } from "../../scripts/chromium-safety-args.mjs";
+import { FIXTURE_NOW, freezeClock } from "../../scripts/fixture-clock.ts";
 import { examplePlaybook } from "../../test/fixtures/deal-playbook.synthetic.ts";
+import {
+  fullPortalId,
+  fullPortalRoom,
+  fullRequests,
+  fullSharing,
+  fullThread,
+  fullTours,
+} from "../fixtures/deal-client-portal-spatial.ts";
+import { richDocumentsId, richDocumentsRoom } from "../fixtures/deal-documents-spatial.ts";
+import { populatedTours as auditPopulatedTours } from "../fixtures/deal-tours-spatial.ts";
 import {
   activePlanId,
   activePlanRoom,
@@ -1812,3 +1825,284 @@ test("B4 a new Ask Doc chat shows one line under the top bar and the composer at
   expect(place.line, JSON.stringify(place)).toBeLessThanOrEqual(160);
   expect(place.composer, JSON.stringify(place)).toBeGreaterThanOrEqual(place.fold - 120);
 });
+
+const keyboardSpec = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 };
+const narrowPhone = { width: 320, height: 568 };
+const turnedPhone = { width: 740, height: 390 };
+const touchSizes = [narrowPhone, { width: 390, height: 844 }, turnedPhone, { width: 844, height: 390 }];
+const desktop = { width: 1440, height: 900 };
+const rooms = new Map([
+  [fullPlanId, fullPlanRoom],
+  [richDocumentsId, richDocumentsRoom],
+  [populatedDealId, populatedDealRoom],
+  [fullActivityId, fullActivityRoom],
+  [fullPortalId, fullPortalRoom],
+]);
+const portal = `/api/engine/deals/${fullPortalId}/client-portal`;
+const reads = new Map<string, unknown>([
+  [`/api/engine/deals/${populatedDealId}/tours`, auditPopulatedTours],
+  [`${portal}/sharing/state`, fullSharing],
+  [`${portal}/messages/thread`, fullThread],
+  [`${portal}/requests/list`, fullRequests],
+  [`${portal}/tours/list`, fullTours],
+]);
+
+const dealsTest = test.extend<{
+  openDeals(options: {
+    viewport: { width: number; height: number };
+    touch?: boolean;
+    tab?: string;
+    id?: string;
+  }): Promise<Page>;
+}>({
+  openDeals: async ({ app, browser }, use) => {
+    const origin = app.baseUrl;
+    if (!origin) throw new Error("Deals need the fixture server.");
+    const { cookie } = await seed(app, browser, "realistic");
+    const board = withBusyBoard(await (await fetch(new URL("/data/board-seed.json", origin))).json());
+    await browser.route("**/*", (route) =>
+      new URL(route.request.url).origin === new URL(origin).origin ? route.continue() : route.abort(),
+    );
+    await app.open("/robots.txt");
+    const dark = await browser.evaluate(() => matchMedia("(prefers-color-scheme: dark)").matches);
+    const chromiumBrowser = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
+    try {
+      await use(async ({ viewport, touch = false, tab, id = populatedDealId }) => {
+        const page = await chromiumBrowser.newPage({
+          viewport,
+          hasTouch: touch,
+          isMobile: touch,
+          serviceWorkers: "block",
+          reducedMotion: "reduce",
+          colorScheme: dark ? "dark" : "light",
+        });
+        await page.context().addCookies([cookie]);
+        await page.addInitScript(`(${freezeClock})(${JSON.stringify(FIXTURE_NOW)})`);
+        await page.addInitScript(() => {
+          localStorage.setItem(
+            "doctorcre.visual-preferences",
+            JSON.stringify({ theme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" }),
+          );
+          const mark = () => document.documentElement?.setAttribute("data-deal-tours-from-engine", "");
+          mark();
+          new MutationObserver(mark).observe(document, { childList: true });
+        });
+        await page.route("**/*", async (route) => {
+          const url = new URL(route.request().url());
+          if (url.origin !== new URL(origin).origin) return route.abort();
+          if (url.pathname === "/data/board-seed.json") return route.fulfill({ json: board });
+          if (url.pathname === "/mcp") {
+            const call = route.request().postDataJSON();
+            const room = call.params?.name === "get-deal-room" && rooms.get(call.params.arguments.deal);
+            if (room)
+              return route.fulfill({
+                json: {
+                  jsonrpc: "2.0",
+                  id: call.id,
+                  result: { content: [{ type: "text", text: JSON.stringify(room) }] },
+                },
+              });
+          }
+          const read = reads.get(url.pathname);
+          return read === undefined ? route.continue() : route.fulfill({ json: read });
+        });
+        await page.goto(new URL(tab ? `/deals?deal=${id}&tab=${tab}&mode=live` : "/deals", origin).href);
+        return page;
+      });
+    } finally {
+      await chromiumBrowser.close();
+    }
+  },
+});
+
+async function reverseTabFromUnderHeader(page: Page, target: Locator, headers: string, scroller?: string) {
+  await target.focus();
+  await page.keyboard.press("Tab");
+  await target.evaluate(
+    (node, { headers, scroller }) => {
+      const owner = scroller ? node.closest(scroller) : document.scrollingElement;
+      if (!owner) throw new Error("The focus target needs a scroll owner.");
+      const top = scroller ? owner.getBoundingClientRect().top : 0;
+      const sticky = [...document.querySelectorAll(headers)].filter(
+        (header) => getComputedStyle(header).position === "sticky",
+      );
+      const covered = Math.max(top, ...sticky.map((header) => header.getBoundingClientRect().bottom));
+      owner.scrollBy({ top: node.getBoundingClientRect().top - covered + 8, behavior: "instant" });
+    },
+    { headers, scroller },
+  );
+  await page.keyboard.press("Shift+Tab");
+  await browserExpect(target).toBeFocused();
+}
+
+async function expectClearOfHeaders(target: Locator, selectors: string) {
+  const { top, edges, viewport } = await target.evaluate((node, query) => {
+    const headers = [...document.querySelectorAll(query)].filter(
+      (header) => getComputedStyle(header).position === "sticky",
+    );
+    return {
+      top: node.getBoundingClientRect().top,
+      edges: headers.map((header) => header.getBoundingClientRect().bottom),
+      viewport: `${innerWidth}×${innerHeight}`,
+    };
+  }, selectors);
+  browserExpect(edges, viewport).not.toHaveLength(0);
+  browserExpect(top, `focused target clears sticky chrome at ${viewport}`).toBeGreaterThanOrEqual(
+    Math.max(...edges) - 1,
+  );
+}
+
+dealsTest(
+  "Deals keyboard audit: Deals keeps Closing cards clear of the sticky phase heading",
+  keyboardSpec,
+  async ({ browser, openDeals }) => {
+    if (await isPhone(browser)) return;
+    for (const viewport of [turnedPhone, desktop]) {
+      const touch = viewport.width < 1024;
+      const page = await openDeals({ viewport, touch });
+      const lane = '#kanban > [data-column="closing"]';
+      const card = page.locator(`${lane} .card-open`).nth(2);
+      await browserExpect(card).toBeVisible();
+      await reverseTabFromUnderHeader(page, card, `${lane} > h3`, touch ? undefined : lane);
+      await expectClearOfHeaders(card, `${lane} > h3`);
+      if (!touch) browserExpect(await page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBe(0);
+      await page.close();
+    }
+  },
+);
+
+dealsTest(
+  "Deals keyboard audit: Deal Overview date shortcuts have a full touch target",
+  keyboardSpec,
+  async ({ browser, openDeals }) => {
+    if (!(await isPhone(browser))) return;
+    const page = await openDeals({ viewport: narrowPhone, touch: true, tab: "overview" });
+    const shortcuts = page.locator("#workspace-overview .critical-date h3 > button");
+    await browserExpect(shortcuts.first()).toBeVisible();
+    for (const shortcut of await shortcuts.all())
+      browserExpect(await shortcut.evaluate((node) => node.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
+  },
+);
+
+for (const [tab, id, selector, index, label = tab] of [
+  ["plan", fullPlanId, "#workspace-plan .deal-plan-item > button", 20],
+  ["documents", richDocumentsId, "#deal-document-upload select", 0],
+  ["tours", populatedDealId, "#dealToursContent .tour-plan > summary", 8],
+  ["client-portal", fullPortalId, '#workspace-client-portal input[name="suite"]', 3],
+  [
+    "client-portal",
+    fullPortalId,
+    "#workspace-client-portal deal-client-portal-sharing button[data-stop]",
+    2,
+    "client-portal sharing",
+  ],
+] as const) {
+  dealsTest(
+    `Deals keyboard audit: Deal ${label} reveals focused controls below sticky headers on touch`,
+    keyboardSpec,
+    async ({ browser, openDeals }) => {
+      if (!(await isPhone(browser))) return;
+      for (const viewport of touchSizes) {
+        const page = await openDeals({ viewport, touch: true, tab, id });
+        const target = page.locator(selector).nth(index);
+        await browserExpect(target).toBeVisible();
+        const headers = "#appTopbar, #recordPanel > .workspace-header";
+        await reverseTabFromUnderHeader(page, target, headers);
+        await expectClearOfHeaders(target, headers);
+        await page.close();
+      }
+    },
+  );
+}
+
+async function focusRing(target: Locator) {
+  return target.evaluate((node) => {
+    const style = getComputedStyle(node);
+    return [node.matches(":focus-visible"), style.outlineWidth, style.outlineOffset];
+  });
+}
+
+async function edgeContrast(target: Locator, edge: "borderTopColor" | "outlineColor") {
+  return target.evaluate((node, property) => {
+    const style = getComputedStyle(node);
+    const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!canvas) throw new Error("A canvas is needed to resolve computed colors to sRGB.");
+    const luminance = (color: string) => {
+      canvas.clearRect(0, 0, 1, 1);
+      canvas.fillStyle = color;
+      canvas.fillRect(0, 0, 1, 1);
+      const [r = 0, g = 0, b = 0] = canvas.getImageData(0, 0, 1, 1).data;
+      const linear = (value: number) => {
+        const channel = value / 255;
+        return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+    };
+    const colors = [luminance(style[property]), luminance(style.backgroundColor)];
+    return (Math.max(...colors) + 0.05) / (Math.min(...colors) + 0.05);
+  }, edge);
+}
+
+dealsTest(
+  "Deals keyboard audit: Deal Activity draws keyboard focus inside a clipped activity row",
+  keyboardSpec,
+  async ({ browser, openDeals }) => {
+    if (await isPhone(browser)) return;
+    const page = await openDeals({ viewport: desktop, tab: "activity", id: fullActivityId });
+    const row = page.locator("#workspace-activity .activity-row .activity-open").nth(1);
+    await browserExpect(row).toBeVisible();
+    await row.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await browserExpect(row).toBeFocused();
+    browserExpect(await focusRing(row)).toEqual([true, "2px", "-2px"]);
+  },
+);
+
+dealsTest(
+  "Deals keyboard audit: Deal Documents keeps offer focus inside the row and the upload edge visible",
+  keyboardSpec,
+  async ({ browser, openDeals }) => {
+    const touch = await isPhone(browser);
+    const page = await openDeals({
+      viewport: touch ? narrowPhone : desktop,
+      touch,
+      tab: "documents",
+      id: richDocumentsId,
+    });
+    const tryTerms = page.locator("#dealOfferRounds .offer-try-btn").first();
+    await browserExpect(tryTerms).toBeVisible();
+    await tryTerms.focus();
+    await page.keyboard.press("Shift+Tab");
+    await page.keyboard.press("Tab");
+    await browserExpect(tryTerms).toBeFocused();
+    const drop = page.locator("#deal-document-upload .deal-file-drop");
+    for (const assist of ["off", "on"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.colorAssist = value;
+      }, assist);
+      browserExpect(await edgeContrast(drop, "borderTopColor")).toBeGreaterThanOrEqual(3);
+    }
+    browserExpect(await focusRing(tryTerms)).toEqual([true, "2px", "-2px"]);
+  },
+);
+
+dealsTest(
+  "Deals keyboard audit: Deal Tours shows a 3:1 inset focus ring around the past tours scrollport",
+  keyboardSpec,
+  async ({ browser, openDeals }) => {
+    if (await isPhone(browser)) return;
+    const page = await openDeals({ viewport: desktop, tab: "tours" });
+    const past = page.locator("#dealToursContent .deal-past-tours");
+    await browserExpect(past).toBeVisible();
+    browserExpect(await past.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(0);
+    await past.focus();
+    for (const assist of ["off", "on"]) {
+      await page.evaluate((value) => {
+        document.documentElement.dataset.colorAssist = value;
+      }, assist);
+      browserExpect(await edgeContrast(past, "outlineColor"), `Color Assist ${assist}`).toBeGreaterThanOrEqual(3);
+    }
+    browserExpect(await focusRing(past)).toEqual([true, "2px", "-2px"]);
+  },
+);

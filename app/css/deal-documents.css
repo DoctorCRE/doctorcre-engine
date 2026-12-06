@@ -259,6 +259,10 @@
   padding: 0;
 }
 
+#workspace-documents :is(.offer-doc-btn, .offer-try-btn):focus-visible {
+  outline-offset: calc(-1 * var(--focus-width));
+}
+
 .offer-doc-btn {
   justify-self: start;
   max-width: 100%;
@@ -960,6 +964,7 @@
 
 /* A turned phone is too short for a pinned deal header: it scrolls away so the files and the drop zone have the room. */
 @media (width < 1024px) and (height <= 500px) {
+  :root:has(#workspace-documents:not([hidden])) { --deal-header-clearance: 0px; }
   #recordPanel:has(#workspace-documents:not([hidden])) > .workspace-header {
     position: static;
   }
