@@ -137,7 +137,10 @@ export function mountAppLayout(root, host, pathname) {
       const savedToday = win.localStorage.getItem(todayKey);
       if (savedToday !== null) today = savedToday !== 'closed';
     }
-  } catch {}
+  } catch (error) {
+    if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
+      console.warn('Could not read layout preferences', { name: error?.name });
+  }
   const sidebarToggle = layout.querySelector('#appSidebarToggle'), todayToggle = layout.querySelector('#appTodayToggle');
   const todayPanel = layout.querySelector('#appToday');
   sidebarToggle.hidden = engineToday;
@@ -183,8 +186,15 @@ export function mountAppLayout(root, host, pathname) {
   const toggle = region => {
     if (region === 'today' && !genericToday) return;
     if (phone.matches) { if (drawer === region) closeDrawer(); else openRegion(region); return; }
-    else if (region === 'sidebar') { sidebar = !sidebar; try { win.localStorage.setItem(`doctorcre:sidebar:${pageKey}`, sidebar ? 'open' : 'closed'); } catch {} }
-    else { today = !today; try { win.localStorage.setItem(todayKey, today ? 'open' : 'closed'); } catch {} }
+    const isSidebar = region === 'sidebar';
+    if (isSidebar) sidebar = !sidebar;
+    else today = !today;
+    try {
+      win.localStorage.setItem(isSidebar ? `doctorcre:sidebar:${pageKey}` : todayKey, (isSidebar ? sidebar : today) ? 'open' : 'closed');
+    } catch (error) {
+      if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
+        console.warn('Could not save layout preferences', { name: error?.name });
+    }
     paint();
     if (region === 'sidebar' && !sidebar) sidebarToggle.focus();
     if (region === 'today' && !today) todayToggle.focus();

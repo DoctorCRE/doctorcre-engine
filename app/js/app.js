@@ -1565,7 +1565,10 @@ function nationalResearchEvidence(data) {
   const sources = [], field_evidence = {};
   for (const field of ['name','company','phone','specialty','market']) {
     let url;
-    try { url = new URL(String(data.get(`research_${field}`) || '').trim()); } catch { /* actionable error below */ }
+    try { url = new URL(String(data.get(`research_${field}`) || '').trim()); }
+    catch (error) {
+      if (!(error instanceof TypeError)) console.warn('Could not parse the research source URL', { name: error?.name });
+    }
     if (url?.protocol !== 'https:') throw new Error(`Research evidence needs an HTTPS source for ${field}. Review and link that source before creating the record.`);
     let index = sources.findIndex(source => source.url === url.href);
     if (index < 0) { index = sources.length; sources.push({url:url.href, observed_at:observed.toISOString()}); }
@@ -1669,7 +1672,10 @@ function nationalCreationForm({operationKey, context, title, submit, form, reque
       if (!button || button.disabled) return;
       const id = button.dataset.openCandidate;
       const hasAccount = () => state.accounts.some((item) => item.account_client_id === id);
-      if (!hasAccount()) await loadHome().catch(() => {});
+      if (!hasAccount()) await loadHome().catch(error => {
+        if (!state.accessDenied && error?.name !== 'AbortError')
+          console.warn('Could not refresh the board to open an account', { name: error?.name });
+      });
       if (!button.isConnected || !$("#formDialog").open || state.nationalCreations[key]) return;
       if (!hasAccount()) {
         $("#formError").textContent = "This account could not be opened. Try again.";
@@ -2286,7 +2292,11 @@ async function boot() {
       console.error("Linked deal details unavailable", error);
     }
   }
-  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('/sw.js').catch(()=>{});
+  if ('serviceWorker' in navigator && location.protocol === 'https:') {
+    void navigator.serviceWorker.register('/sw.js').catch(error => {
+      if (error?.name !== 'AbortError') console.warn('Could not register the app service worker', { name: error?.name });
+    });
+  }
 }
 
 /**

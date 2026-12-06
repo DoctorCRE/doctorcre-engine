@@ -435,8 +435,9 @@ function open(id) {
   view.conversation = { state: "pending" };
   try {
     globalThis.history?.pushState?.({ id }, "", `/doc-chats?id=${id}`);
-  } catch {
-    // A host that refuses history keeps the page; only the address bar lags.
+  } catch (error) {
+    if (error?.name !== "SecurityError")
+      console.warn("Could not update the conversation address", { name: error?.name });
   }
   load();
 }

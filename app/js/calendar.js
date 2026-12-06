@@ -833,6 +833,13 @@ function announceDay(day) {
   announce(`${formatCalendarDate(day)}: ${itemCount([...late, ...rows])}.${incomplete}`);
 }
 
+function refreshSelectedDeal(dealId) {
+  void client.getDeal(dealId).catch(error => {
+    if (error?.name !== "AbortError" && ![401, 403].includes(error?.status))
+      console.warn("Could not read the selected Calendar deal", { name: error?.name });
+  });
+}
+
 /** Every control that opens a day comes here. Opening replaces history unless the period moves. */
 function openDay(day, { entry = null } = {}) {
   view.opener = focusAddress(document.activeElement);
@@ -840,7 +847,7 @@ function openDay(day, { entry = null } = {}) {
   if (day !== UNDATED) view.cursor = day;
   const currentEntry = view.result?.entries?.find(row => row.key === entry);
   selectDocRecord(currentEntry?.deal_id ? "deal" : null, currentEntry?.deal_id);
-  if (currentEntry?.deal_id) void client.getDeal(currentEntry.deal_id).catch(() => {});
+  if (currentEntry?.deal_id) refreshSelectedDeal(currentEntry.deal_id);
   const shown = inPeriod(day);
   go({ ...view.state, day, anchor: shown ? view.state.anchor : day }, { push: !shown });
   if (entry) $("dayPanel").querySelector('[data-focus="true"] a[data-entry]')?.focus();
@@ -1015,7 +1022,7 @@ async function load() {
   view.result = result;
   if (result.status === "unauthorized") view.stepNotice = null;
   const selected = pageDocContext?.snapshot().selected;
-  if(selected?.kind === "deal" && result.status === "ready") void client.getDeal(selected.id).catch(() => {});
+  if (selected?.kind === "deal" && result.status === "ready") refreshSelectedDeal(selected.id);
   if (["ready", "partial"].includes(result.status) && !meetingsFailed) view.updatedAt = new Date().toISOString();
   view.painted = null;
   render();

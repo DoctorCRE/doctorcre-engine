@@ -559,7 +559,12 @@ export function createCallMode(deps) {
     const generation = state.callGeneration;
     const source = receipt.source_session_id;
     const review = receipt.local_session === session && typeof source === 'string' && UUID.test(source)
-      ? await deps.postCallClient.getCaptureReview(source).catch(() => null) : null;
+      ? await deps.postCallClient.getCaptureReview(source).catch(error => {
+        if (!disposed && generation === state.callGeneration && state.postCall.session === session &&
+            error?.name !== 'AbortError' && ![401, 403, 404].includes(error?.status))
+          console.warn('Could not read the call capture review', { name: error?.name });
+        return null;
+      }) : null;
     if (disposed || generation !== state.callGeneration || state.postCall.session !== session) return;
     const scopedReview = review?.activity_id === activityId && Array.isArray(review.effects) ? review : null;
     const scope = JSON.stringify([activityId, dealIds, scopedReview?.effects]);

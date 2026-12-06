@@ -600,22 +600,24 @@ const answers = (query) => ({
 const idle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** Mount the real Search page markup in jsdom with a stub client. */
-async function mountSearchPage(t, { storage = mapStorage(), localStorageThrows = false } = {}) {
+async function mountSearchPage(t, { storage = mapStorage(), storageError } = {}) {
   const html = await readFile(new URL("../search.html", import.meta.url), "utf8");
   const dom = new JSDOM(html, { url: "https://app.doctorcre.com/search" });
-  const keys = ["document", "window", "history", "location"];
+  const keys = ["document", "window", "history", "location", ...(storageError ? ["localStorage"] : [])];
   const saved = Object.fromEntries(keys.map((key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)]));
-  for (const key of keys) Object.defineProperty(globalThis, key, { value: dom.window[key], configurable: true, writable: true });
-  if (localStorageThrows) Object.defineProperty(globalThis, "localStorage", { get() { throw new Error("storage blocked"); }, configurable: true });
+  for (const key of keys) {
+    Object.defineProperty(globalThis, key, key === "localStorage"
+      ? { get() { throw storageError; }, configurable: true }
+      : { value: dom.window[key], configurable: true, writable: true });
+  }
   t.after(() => {
     for (const key of keys) saved[key] ? Object.defineProperty(globalThis, key, saved[key]) : delete globalThis[key];
-    if (localStorageThrows) delete globalThis.localStorage;
     dom.window.close();
   });
   const sent = [];
   const client = { selfActor: "joe", find: async (args) => { sent.push(args.query ?? args); return answers(String(args.query ?? "")); } };
   const { mountSearch } = await import("../js/search.js");
-  const mounted = mountSearch(localStorageThrows ? { client } : { client, storage });
+  const mounted = mountSearch(storageError ? { client } : { client, storage });
   await idle();
   const document = dom.window.document;
   const search = async (query) => {
@@ -703,11 +705,18 @@ test("chips still work for the session when storage throws on every call", async
   assert.deepEqual(page.sent, ["alpha"]);
 });
 
-test("chips still work when reading localStorage itself throws", async (t) => {
-  const page = await mountSearchPage(t, { localStorageThrows: true });
-  await page.search("alpha");
-  assert.deepEqual(page.chips(), ["alpha"]);
-});
+for (const [storageError, warnings] of [
+  [new DOMException("Synthetic storage refusal", "SecurityError"), []],
+  [new TypeError("Synthetic storage details"), [["Could not access Search storage", { name: "TypeError" }]]],
+]) {
+  test(`Search chips still work after a localStorage ${storageError.name}`, async (t) => {
+    const warn = t.mock.method(console, "warn", () => {});
+    const page = await mountSearchPage(t, { storageError });
+    await page.search("alpha");
+    assert.deepEqual(page.chips(), ["alpha"]);
+    assert.deepEqual(warn.mock.calls.map(call => call.arguments), warnings);
+  });
+}
 
 test("chips still work when storage silently drops what was written", async (t) => {
   const dropping = { getItem: () => null, setItem() {}, removeItem() {} };

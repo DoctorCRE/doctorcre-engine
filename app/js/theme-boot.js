@@ -63,8 +63,9 @@
       const today = genericToday ? localStorage.getItem(`doctorcre:today:${page}`) : null;
       if (today !== null && today !== "closed") root.dataset.firstToday = "open";
     }
-  } catch {
-    // Private browsing can deny storage; the dark first paint is still usable.
+  } catch (error) {
+    if (!["SecurityError", "QuotaExceededError", "SyntaxError"].includes(error?.name))
+      console.warn("Could not read first paint preferences", { name: error?.name });
   }
   root.dataset.theme = theme;
   if (assist) root.dataset.colorAssist = "on";

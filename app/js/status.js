@@ -32,7 +32,9 @@ let client = null;
 function storage() {
   try {
     return globalThis.localStorage || null;
-  } catch {
+  } catch (error) {
+    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not access status storage", { name: error?.name });
     return null;
   }
 }

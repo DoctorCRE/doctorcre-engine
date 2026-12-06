@@ -92,17 +92,22 @@ export function readSnapshot(storage) {
       .filter((row) => row && typeof row === "object" && row.id === APP_READ_ID)
       .map((row) => Object.fromEntries(SNAPSHOT_READ_KEYS.map((key) => [key, row[key] ?? null])));
     return { schema: parsed.schema, saved_at: parsed.saved_at, reads };
-  } catch {
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not read the saved status snapshot", { name: error?.name });
     return null;
   }
 }
 
 /** Returns whether the write landed; a refusing store is not an error here. */
 export function writeSnapshot(storage, snapshot) {
+  if (!storage) return false;
   try {
     storage.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
     return true;
-  } catch {
+  } catch (error) {
+    if (error?.name !== "SecurityError" && error?.name !== "QuotaExceededError")
+      console.warn("Could not save the status snapshot", { name: error?.name });
     return false;
   }
 }

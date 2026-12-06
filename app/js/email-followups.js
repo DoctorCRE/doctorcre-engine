@@ -74,7 +74,11 @@ export function mountEmailFollowups({ container, client, deal, linkedEmailId, on
   const win = container.ownerDocument.defaultView;
   const session = privateSession();
   let storage = null;
-  try { storage = win.localStorage; } catch { /* The editor still works without device storage. */ }
+  try { storage = win.localStorage; }
+  catch (error) {
+    if (error?.name !== 'SecurityError' && error?.name !== 'QuotaExceededError')
+      console.warn('Could not access follow-up draft storage', { name: error?.name });
+  }
   const deviceDrafts = () => actionModule.createReplyDeviceDrafts(storage, client.selfActor || '');
   const persistDraft = (id, state) => {
     const saved = deviceDrafts().save(id, state);

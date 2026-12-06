@@ -1,6 +1,20 @@
 import { sessionFetch } from './private-session.js';
 import { readWithDeadline } from './current-read.mjs';
 
+async function readHttpFailure(response, status) {
+  let body = '', payload;
+  try {
+    if (response.text) {
+      body = await response.text();
+      payload = JSON.parse(body);
+    } else payload = await response.json();
+  } catch (error) {
+    if (!(error instanceof SyntaxError) && error?.name !== 'AbortError')
+      console.warn('Could not read the MCP error response', { status });
+  }
+  return { kind: 'unconfirmed', reason: 'http', status, body: body.slice(0, 500), payload };
+}
+
 // Transport facts only. Success and authoritative business refusal belong to
 // the domain client, which knows the command and its versioned contract.
 export function createMcpRequests({ fetchImpl = sessionFetch, headers = {}, typedContent = true, clock = globalThis } = {}) {
@@ -18,16 +32,7 @@ export function createMcpRequests({ fetchImpl = sessionFetch, headers = {}, type
       } catch (cause) { return { kind: 'unconfirmed', reason: 'network', cause }; }
       const status = response.status;
       if (status === 401 || status === 403) return { kind: 'authorization', status };
-      if (!response.ok) {
-        let body = '', payload;
-        try {
-          if (response.text) {
-            body = await response.text();
-            try { payload = JSON.parse(body); } catch { /* diagnostic text */ }
-          } else payload = await response.json();
-        } catch { /* a diagnostic cannot confirm the request */ }
-        return { kind: 'unconfirmed', reason: 'http', status, body: body.slice(0, 500), payload };
-      }
+      if (!response.ok) return readHttpFailure(response, status);
       let envelope;
       try { envelope = await response.json(); }
       catch (cause) { return { kind: 'unconfirmed', reason: 'envelope', status, cause }; }
