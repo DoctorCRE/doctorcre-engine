@@ -7,6 +7,8 @@ import { businessDay } from "../../js/business-date.js";
 import { createCurrentRead, fetchRead } from "../../js/live-client.js";
 import { Accounts } from "./marketing-accounts.tsx";
 import { accountsFor, signInNotice } from "./marketing-accounts-model.ts";
+import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
+import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
 import { resolveQueueView } from "./marketing-calendar-model.ts";
 import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
@@ -349,6 +351,7 @@ const tabs = [
   { id: "scorecard", label: "Scorecard" },
   { id: "brain", label: "Brain & voice" },
   { id: "accounts", label: "Accounts" },
+  { id: "ads", label: "Paid ads" },
 ] as const;
 type Tab = (typeof tabs)[number]["id"];
 const resolveTab = (value: string | null): Tab => tabs.find((tab) => tab.id === value)?.id ?? "queue";
@@ -451,6 +454,11 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const [accountsRead, reloadAccounts] = useRead(
     opened.has("accounts") ? "/api/engine/marketing/accounts" : null,
     accountsSchema,
+  );
+  const [ads, reloadAds] = useRead(opened.has("ads") ? adsPath : null, adsSchema);
+  const [paid, reloadPaid] = useRead(
+    opened.has("scorecard") ? `${adsPath}/scorecard?month=${today.slice(0, 7)}` : null,
+    paidScorecardSchema,
   );
   // The sign-in callback's result is read once; the canonical rule then drops it from the address.
   const [accountsNotice, setAccountsNotice] = useState(() => signInNotice(params.get("sign_in")));
@@ -634,6 +642,8 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             brain={brain}
             queue={selectedQueue}
             allPartners={allPartners}
+            paid={paid}
+            reloadPaid={reloadPaid}
             reload={() => {
               void reloadQueue();
               void reloadWeek();
@@ -655,6 +665,17 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             reload={reloadAccounts}
           />
         );
+      case "ads":
+        return (
+          <PaidAdsTab
+            read={ads}
+            api={api}
+            reload={async () => {
+              void reloadPaid();
+              await reloadAds();
+            }}
+          />
+        );
     }
   }
 
@@ -674,7 +695,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
             view={view}
             choose={(selection) => setParams({ partner: selection })}
           />
-          {tab !== "accounts" && weekControl}
+          {tab !== "accounts" && tab !== "ads" && weekControl}
         </div>
         {syncs.state === "ready" && partners && <SyncNotice syncs={syncs.data} partners={partners} view={view} />}
         {renderTab()}

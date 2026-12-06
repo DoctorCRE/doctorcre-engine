@@ -167,6 +167,33 @@
 .marketing-confirm { display: grid; gap: var(--space-2); margin-block-start: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-1); }
 .marketing-notice + .marketing-accounts { margin-block-start: var(--space-3); }
 
+.marketing-ads, .marketing-ad-box, .marketing-ad-form fieldset { display: grid; align-content: start; gap: var(--space-3); min-inline-size: 0; }
+.marketing-ad-cards, .marketing-ad-fields { display: grid; align-items: start; gap: var(--space-3); grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+.marketing-ad-cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); }
+.marketing-ad-box { padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-2); }
+.marketing-ad-box :is(h2, h3, p, ul) { margin: 0; }
+.marketing-ad-box h3 { color: var(--fg); font-size: var(--font-size-2); }
+.marketing-ad-box .marketing-facts { grid-template-columns: minmax(0, max-content) minmax(0, 1fr); }
+.marketing-ad-box .marketing-notice { padding: var(--space-2); }
+.marketing-ads fieldset.marketing-confirm { margin-inline: 0; min-inline-size: 0; border: 0; }
+.marketing-ad-lines { display: grid; gap: var(--space-1); }
+.marketing-ad-form fieldset { padding: 0; margin: 0; border: 0; }
+.marketing-ad-form legend { padding: 0; margin-block-end: var(--space-2); font-weight: var(--font-weight-strong); }
+.marketing-ad-form :is(.marketing-ad-fields, fieldset) > label:not(.marketing-ad-check) { display: grid; gap: var(--space-1); min-inline-size: 0; }
+.marketing-ad-form fieldset.marketing-actions { display: flex; }
+.marketing-ad-form .marketing-ad-fields > :is(label, button) { align-self: end; }
+.marketing-ad-form .marketing-ad-fields > label > :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
+.marketing-ad-form .marketing-ad-check { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--fg); }
+.marketing-ad-check input { margin: 0; accent-color: var(--accent-ink); }
+.marketing-ad-form :disabled :is(input, select), .marketing-ad-form :is(input, select):disabled { color: var(--fg); opacity: 1; -webkit-text-fill-color: currentColor; }
+.marketing-ad-form button:disabled, .marketing-ads .btn:disabled { opacity: 1; color: var(--fg-muted); background: var(--surface-1); border-color: var(--marketing-edge); }
+.marketing-ad-meter { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-1) var(--space-2); }
+.marketing-ad-meter meter { flex-basis: 100%; block-size: 0.75rem; accent-color: var(--accent-ink); }
+.marketing-ad-meter meter::-webkit-meter-bar { border-color: var(--marketing-edge); background: var(--surface-1); }
+.marketing-ad-meter meter::-webkit-meter-optimum-value { background: var(--accent-ink); }
+.marketing-score-paid { min-inline-size: 0; }
+.marketing-score-paid .marketing-ad-fields { margin-block-end: var(--space-2); }
+
 /*
  * Computer: Marketing is one flush surface under the tabs, like Home, the Deals board and a deal's tabs, and the page
  * never scrolls. The partner bar, Mine's cells or the team snapshot and each tab's tools keep their rows; the work
@@ -189,7 +216,7 @@
   .marketing-toolbar { padding-block: var(--space-1); }
   .marketing-syncs { flex-wrap: wrap; }
   .marketing-snapshot { max-block-size: 38%; }
-  .marketing-panel > :is(.marketing-board, .marketing-linkedin, .marketing-gallery, .marketing-scorecard, .marketing-brain, .marketing-accounts, .marketing-state) { flex: 1; min-block-size: 0; }
+  .marketing-panel > :is(.marketing-board, .marketing-linkedin, .marketing-gallery, .marketing-scorecard, .marketing-brain, .marketing-accounts, .marketing-ads, .marketing-state) { flex: 1; min-block-size: 0; }
   .marketing-linkedin { display: flex; flex-direction: column; }
   .marketing-linkedin > .marketing-pane { flex: 1; }
 
@@ -252,6 +279,11 @@
   }
   .marketing-scorecard > section { padding-block-end: var(--space-2); background: var(--surface-1); }
   .marketing-score-week { grid-area: week; }
+  .marketing-scorecard:has(> .marketing-score-paid) {
+    grid-template-rows: minmax(0, 1fr) auto minmax(0, 1fr);
+    grid-template-areas: "week paid paid" "totals posts averages" "cold posts averages";
+  }
+  .marketing-score-paid { grid-area: paid; }
   .marketing-score-totals { grid-area: totals; }
   .marketing-score-cold { grid-area: cold; }
   .marketing-score-posts { grid-area: posts; }
@@ -317,6 +349,7 @@
 @keyframes marketing-sheet { from { transform: translateX(2rem); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .marketing-workspace { animation: none; } }
 @media (width < 1024px) and (pointer: coarse) {
+  .marketing-ad-form .marketing-ad-check { min-block-size: 44px; }
   .marketing :is(button, input, select, summary, .marketing-filter, .marketing-thumbs button) { min-block-size: 44px; }
   .marketing :is(.marketing-filter, .marketing-thumbs button) { min-inline-size: 44px; }
   .marketing a:not(.btn) { display: inline-flex; align-items: center; min-block-size: 44px; }
