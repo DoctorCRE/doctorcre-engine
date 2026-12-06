@@ -45,11 +45,11 @@ async function serviceWorker() {
   const handlers = {}, stored = new Map([['/auth/session', new Response('{"actor":"previous"}')]]);
   let online = true;
   const cache = { addAll: async () => {}, put: async (request,response) => stored.set(new URL(request.url).pathname,response), match: async path => stored.get(path) };
-  const context = { URL, Response, caches: { open: async () => cache, match: async request => stored.get(typeof request === 'string' ? request : new URL(request.url).pathname), keys: async () => [], delete: async () => true },
+  const context = { URL, Response, AbortSignal, caches: { open: async () => cache, match: async request => stored.get(typeof request === 'string' ? request : new URL(request.url).pathname), keys: async () => [], delete: async () => true },
     fetch: async () => { if (!online) throw Error('offline'); return new Response('{"actor":"A"}', {headers:{'cache-control':'no-store'}}); },
     self: { location:{origin:'https://app.doctorcre.com'}, addEventListener:(name,fn) => {handlers[name]=fn;}, skipWaiting() {}, clients:{claim:async()=>{}} } };
   vm.runInNewContext(await readFile(new URL('../public-shell/sw.js',import.meta.url),'utf8'),context);
-  return { stored, offline() {online=false;}, async fetch(path) { let result; handlers.fetch({request:{url:`https://app.doctorcre.com${path}`,method:'GET',mode:'cors'}, respondWith(value) {result=value;}}); return result; } };
+  return { stored, offline() {online=false;}, async fetch(path) { let result; handlers.fetch({request:new Request(`https://app.doctorcre.com${path}`), respondWith(value) {result=value;}}); return result; } };
 }
 
 test('F08: authenticated auth responses bypass offline cache, even when an older cache contains them', async () => {

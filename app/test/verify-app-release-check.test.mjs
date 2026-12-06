@@ -23,21 +23,40 @@ test('release readback waits for the exact deployed source and environment', asy
       if (reply instanceof Error) throw reply;
       return Response.json(reply);
     },
+    random: () => 0.5,
     pause: async milliseconds => pauses.push(milliseconds),
   });
   assert.deepEqual(result, { source_commit: sha, environment: 'staging', provider_version_id: 'synthetic-version' });
-  assert.deepEqual(pauses, [5000, 5000]);
+  assert.deepEqual(pauses, [750, 1500]);
 });
 
 test('release readback refuses wrong source, wrong environment and malformed responses after the bounded reads', async () => {
   for (const reply of [{ ...identity, source_commit: 'f'.repeat(40) }, { ...identity, environment: 'production' }, {}]) {
     let reads = 0;
+    const pauses = [];
     await assert.rejects(verifyAppRelease('https://staging.example/app-release', sha, 'staging', {
       fetchRelease: async () => { reads++; return Response.json(reply); },
-      pause: async () => {},
+      pause: async ms => pauses.push(ms),
+      random: () => 0.5,
     }), /did not serve the expected staging source/);
     assert.equal(reads, 12);
+    assert.deepEqual(pauses, [750, 1500, 3000, ...Array(8).fill(6000)]);
   }
+});
+
+test('release readback honors Retry-After and stops on a permanent refusal', async () => {
+  const replies = [
+    new Response(null, { status: 429, headers: { 'retry-after': '3' } }),
+    new Response(null, { status: 403 }),
+  ];
+  const pauses = [];
+  await assert.rejects(verifyAppRelease('https://app.example.test/app-release', sha, 'production', {
+    fetchRelease: async () => replies.shift(),
+    pause: async milliseconds => pauses.push(milliseconds),
+    random: () => 0,
+  }), /HTTP 403/);
+  assert.deepEqual(pauses, [3000]);
+  assert.equal(replies.length, 0);
 });
 
 const run = promisify(execFile);
@@ -117,7 +136,7 @@ test('staging probe reports Access authorization failures immediately', async t 
 
 test('staging probe rejects an HTTP release response with the wrong SHA', async t => {
   const { url } = await serveRelease(t, [[releasePath, releaseResponse({ ...identity, source_commit: 'f'.repeat(40) })]]);
-  await assert.rejects(verifyAppRelease(url, sha, 'staging', { pause: async () => {} }),
+  await assert.rejects(verifyAppRelease(url, sha, 'staging', { pause: async () => {}, random: () => 0.5 }),
     /did not serve the expected staging source/);
 });
 
@@ -445,6 +464,7 @@ test('release verification requires the exact version and verifies status and a 
   await assert.rejects(verifyAppRelease(`${origin}/app-release`, sha, 'staging', {
     fetchRelease: async () => { reads++; return Response.json(release); },
     pause: async () => {},
+    random: () => 0.5,
     providerVersion: another,
   }), /did not serve the expected/);
   assert.equal(reads, 12);

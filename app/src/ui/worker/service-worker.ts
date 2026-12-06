@@ -43,7 +43,7 @@ self.addEventListener("message", (event) => {
 });
 async function networkOnly(request: Request) {
   try {
-    return await fetch(request);
+    return await fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(60_000)]) });
   } catch {
     const path = new URL(request.url).pathname;
     if (request.mode === "navigate" && !/^\/(?:auth|api)\//.test(path) && path !== "/mcp")
@@ -56,7 +56,7 @@ async function networkOnly(request: Request) {
 }
 async function shell(request: Request) {
   try {
-    const response = await fetch(request);
+    const response = await fetch(request, { signal: AbortSignal.any([request.signal, AbortSignal.timeout(10_000)]) });
     if (cacheable(response)) await (await caches.open(SHELL_CACHE)).put(request, response.clone());
     return response;
   } catch {

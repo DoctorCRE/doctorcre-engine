@@ -3,32 +3,60 @@ import { setTimeout } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { resolve } from 'node:path';
 
-export async function verifyAppRelease(url, sourceCommit, environment, { fetchRelease = fetch, pause = setTimeout, headers, providerVersion } = {}) {
+function addJitter(delay, random) {
+  return delay * (0.5 + random() * 0.5);
+}
+
+function retryAfterMs(header) {
+  if (!header) return 0;
+  return /^\d+$/.test(header) ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now()) || 0;
+}
+
+async function readRelease(url, fetchRelease, headers) {
+  let status;
+  let retryAfter = 0;
+  try {
+    const response = await fetchRelease(url, {
+      cache: 'no-store',
+      signal: AbortSignal.timeout(10_000),
+      headers,
+      redirect: 'manual',
+    });
+    status = response.status;
+    if (response.ok) return { status, release: await response.json(), retryAfter };
+    retryAfter = retryAfterMs(response.headers.get('retry-after'));
+    await response.body?.cancel();
+  } catch (error) {
+    return { status, retryAfter, error };
+  }
+  return { status, retryAfter };
+}
+
+export async function verifyAppRelease(url, sourceCommit, environment, {
+  fetchRelease = fetch, pause = setTimeout, random = Math.random, headers, providerVersion,
+} = {}) {
   if (!/^[0-9a-f]{40}$/.test(sourceCommit) || !['staging', 'production'].includes(environment)) {
     throw new Error('release verification requires a full source SHA and staging or production environment');
   }
   const staging = environment === 'staging';
+  let cause;
   for (let attempt = 0; attempt < 12; attempt++) {
-    let status;
-    let release;
-    try {
-      const response = await fetchRelease(url, {
-        cache: 'no-store',
-        signal: AbortSignal.timeout(10_000),
-        headers,
-        redirect: 'manual',
-      });
-      status = response.status;
-      if (response.ok) release = await response.json();
-    } catch {}
+    const { status, release, retryAfter, error } = await readRelease(url, fetchRelease, headers);
+    cause = error;
     if (staging && [301, 302, 303, 307, 308, 401, 403].includes(status)) throw new Error('Access refused the probe');
+    if (status >= 400 && status < 500 && status !== 408 && status !== 429) {
+      throw new Error(`Release endpoint refused the probe (HTTP ${status})`);
+    }
     if (release?.service === 'doctorcre-app' && release.source_commit === sourceCommit && release.environment === environment &&
         (providerVersion === undefined || release.provider_version_id === providerVersion)) {
       return Object.fromEntries(['source_commit', 'environment', 'provider_version_id'].map(key => [key, release[key]]));
     }
-    if (attempt < 11) await pause(5000);
+    if (attempt === 11) break;
+    if (retryAfter > 15_000) throw new Error('Release endpoint asked to retry beyond the verification window');
+    const delay = Math.max(retryAfter, addJitter(Math.min(8_000, 1000 * 2 ** attempt), random));
+    await pause(delay);
   }
-  throw new Error(`release endpoint did not serve the expected ${environment} source ${sourceCommit} after 12 reads`);
+  throw new Error(`release endpoint did not serve the expected ${environment} source ${sourceCommit} after 12 reads`, { cause });
 }
 
 export async function verifyAppPages(base, { headers, environment, fetchPage = fetch }) {

@@ -159,6 +159,7 @@ test("Standing jobs saves, pauses and runs the exact schedule and chat at deskto
         state: "queued",
       };
       let jobs: unknown[] = [];
+      let refusedPage = false;
       const changes: unknown[] = [];
       const manualRuns: unknown[] = [];
       const page = await settingsFixture(t, width, async (request) => {
@@ -167,6 +168,10 @@ test("Standing jobs saves, pauses and runs the exact schedule and chat at deskto
           case "/api/engine/doc/link":
             return Response.json({ status: "not_set_up", backend: null });
           case "/api/engine/doc/conversations":
+            if (searchParams.get("before") === resultChatId && !refusedPage) {
+              refusedPage = true;
+              return Response.json({}, { status: 503 });
+            }
             return Response.json(
               searchParams.get("before") === resultChatId
                 ? { conversations: [{ id: chatId, title: "Example planning", created_at: at }], next_before: null }
@@ -228,7 +233,11 @@ test("Standing jobs saves, pauses and runs the exact schedule and chat at deskto
       await jobsSection.getByLabel("Time (Central)").fill("09:00");
       await jobsSection.getByLabel("Deliver to").selectOption("existing_chat");
       await jobsSection.getByRole("button", { name: "More chats" }).click();
-      await jobsSection.getByLabel("Choose a chat").selectOption(chatId);
+      const picker = jobsSection.getByLabel("Choose a chat");
+      await expect(picker.locator("option", { hasText: "Example notes" })).toHaveCount(1);
+      await jobsSection.getByRole("button", { name: "Retry loading chats" }).click();
+      await picker.selectOption(chatId);
+      await expect(picker.locator("option", { hasText: "Example notes" })).toHaveCount(1);
       await jobsSection.getByRole("button", { name: "Save job" }).click();
       await expect(jobsSection.getByText("2 missed runs skipped")).toBeVisible();
       await expect(jobsSection.getByRole("link", { name: "Open last result" })).toHaveAttribute(

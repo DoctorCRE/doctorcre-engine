@@ -83,6 +83,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     if (!response.ok) {
       const error = new Error(payload?.error || "request_failed"); error.status = response.status; error.payload = payload;
       if ([401, 403].includes(response.status)) invalidateTourSession();
+      error.retryAfter = response.headers?.get("retry-after");
       throw error;
     }
     if (typeof payload?.csrf_token === "string") {
@@ -923,6 +924,29 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     renderCreate();
   }
   let tourLoadSeq = 0;
+  async function readTourDetail(tourId) {
+    const path = `/api/tours/detail?tour_id=${encodeURIComponent(tourId)}`;
+    // eslint-disable-next-line no-restricted-syntax -- Two retries max per Tour detail read while its session is current.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        return await request(path);
+      } catch (error) {
+        const status = error.status;
+        const header = error.retryAfter;
+        // A local request deadline has already used the Tour loading window.
+        if (state.sessionInvalidated || !(status === 408 || status === 429 || status >= 500 ||
+          error instanceof TypeError)) throw error;
+        const retryAfter = /^\d+$/.test(header ?? "") ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now()) || 0;
+        if (retryAfter > 5_000) throw error;
+        const delay = Math.max(retryAfter, 200 * 2 ** attempt * (0.5 + Math.random() * 0.5));
+        await new Promise(resolve => {
+          // eslint-disable-next-line no-restricted-syntax -- Two waits max per Tour detail request, each at most five seconds.
+          window.setTimeout(resolve, delay);
+        });
+      }
+    }
+    return request(path);
+  }
   async function loadTour(tourId, { requireComposerDetail = false, throwOnFailure = false, keepEditorVisible = false } = {}) {
     if (state.sessionInvalidated) return false;
     if (state.cheatDirty && state.cheatDraftTourId !== tourId) { status("Save the current sheet before switching Tours."); return; }
@@ -932,12 +956,13 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
     if (navigationBusy || composer?.busy) return;
     if (composer?.tourId !== tourId && (composer?.dirty || composer?.plan || composer?.busy)) { status("Save or reconcile the current route before switching Tours."); return; }
     navigationBusy = true; if (composer) renderComposer(); renderCreate();
+    const reload = () => void loadTour(tourId, { requireComposerDetail });
     try {
       const seq = ++tourLoadSeq; status("Loading tour…");
       $("#tour-recovery").hidden = true;
       if (!keepEditorVisible) $("#tour-panel").hidden = true;
       $("#empty-state").hidden = true;
-      const tour = await observeDocRead("tourDetail", [tourId], () => request(`/api/tours/detail?tour_id=${encodeURIComponent(tourId)}`));
+      const tour = await observeDocRead("tourDetail", [tourId], () => readTourDetail(tourId));
       if (tour?.id !== tourId || !Array.isArray(tour.stops)) throw new Error("read_invalid");
       if (!embedded && id(tour.deal_id)) { window.location.replace(workspaceUrl(tour.deal_id, tour.id)); return; }
       if (dealContext && tour.deal_id !== dealContext) throw new Error('tour_not_available');
@@ -978,7 +1003,7 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       const recovery = $("#tour-recovery"); recovery.replaceChildren(); recovery.hidden = false;
       const control = document.createElement(denied ? "a" : "button");
       if (denied) { control.href = "/auth/login"; control.dataset.tourSignin = ""; control.textContent = "Sign in"; }
-      else { control.type = "button"; control.dataset.tourRetry = ""; control.textContent = "Retry Tour detail"; control.onclick = () => void loadTour(tourId,{requireComposerDetail}); }
+      else { control.type = "button"; control.dataset.tourRetry = ""; control.textContent = "Retry Tour detail"; control.onclick = reload; }
       recovery.append(control);
       if (throwOnFailure) throw error;
       return false;

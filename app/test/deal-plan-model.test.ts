@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { forwardLinks, range, workSpan } from "../src/ui/deal-plan-model.ts";
+import { chartRow, forwardLinks, phaseBar, range, workSpan } from "../src/ui/deal-plan-model.ts";
 import type { TimelineGroup, TimelineLink, TimelineRow } from "../src/ui/timeline.tsx";
 
 const today = "2026-12-03";
@@ -91,4 +91,34 @@ test("a Plan link back from a recorded item to one recorded before it is dropped
     { kind: "workflow", from: "late", to: "late-missing" },
   ];
   assert.deepEqual(forwardLinks(links, rows), links.slice(1));
+});
+
+test("phase bars use recorded starts and hide projected phases in recorded history", () => {
+  const projected = {
+    phase: "closing",
+    from_on: null,
+    to_on: null,
+    expected_from_on: "2026-12-05",
+    expected_to_on: "2026-12-15",
+  } as const;
+  const recorded = { ...projected, from_on: "2026-12-01", expected_from_on: null };
+  assert.equal(phaseBar(projected, today, true), undefined);
+  assert.deepEqual(phaseBar(projected, today, false), { phase: "closing", start: "2026-12-05", end: "2026-12-15" });
+  assert.deepEqual(phaseBar(recorded, today, true), { phase: "closing", start: "2026-12-01", end: today });
+});
+
+test("an undated completed step uses its old due date when the completion date is absent", () => {
+  const step = {
+    kind: "step",
+    id: "step:demo",
+    phase: "closing",
+    owner: "joe",
+    from_on: "2026-12-01",
+    to_on: "2026-12-02",
+    done_on: null,
+  } as const;
+  const done = chartRow({ ...step, state: "done" }, "closing", today, new Map(), new Set());
+  assert.partialDeepStrictEqual(done, { state: "done", end: "2026-12-02" });
+  const open = chartRow({ ...step, state: "late" }, "closing", today, new Map(), new Set());
+  assert.partialDeepStrictEqual(open, { state: "open", due: "2026-12-02" });
 });

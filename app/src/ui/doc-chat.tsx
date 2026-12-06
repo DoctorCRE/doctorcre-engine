@@ -702,7 +702,11 @@ type AskAttempt = { ask: Ask; files?: readonly File[] };
 
 type Session = {
   verify(options: { fresh: boolean; waitForBudget?: boolean }): Promise<{ actor: { slug: string } }>;
-  fetch(path: string, init: RequestInit, options: { boundRead: boolean; waitForBudget: boolean }): Promise<Response>;
+  fetch(
+    path: string,
+    init: RequestInit & { signal: AbortSignal },
+    options: { boundRead: boolean; waitForBudget: boolean },
+  ): Promise<Response>;
 };
 
 type TextDraft = { read(): string; write(text: string): void };
@@ -1021,23 +1025,31 @@ class InvalidDocResponse extends Error {}
 class DocRequestFailed extends Error {
   readonly status: number;
   readonly payload: unknown;
+  readonly retryAfterMs: number;
 
-  constructor(status: number, payload: unknown) {
+  constructor(status: number, payload: unknown, retryAfter = "") {
     super(`Doc request failed with status ${status}`);
     this.status = status;
     this.payload = payload;
+    this.retryAfterMs = /^\d+$/.test(retryAfter)
+      ? Number(retryAfter) * 1_000
+      : Math.max(0, Date.parse(retryAfter) - Date.now()) || 0;
   }
 }
 
-function transientLiveRead(error: unknown) {
-  if (error instanceof DocRequestFailed) return error.status === 408 || error.status === 429 || error.status >= 500;
-  return (
+function liveReadDelay(error: unknown): number | undefined {
+  if (error instanceof DocRequestFailed) {
+    if (error.status === 408 || error.status === 429 || error.status >= 500) return error.retryAfterMs;
+    return;
+  }
+  if (
     error instanceof InvalidDocResponse ||
     error instanceof SyntaxError ||
     error instanceof TypeError ||
     (error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError")) ||
     (error instanceof Error && "code" in error && error.code === "request_budget_exhausted")
-  );
+  )
+    return 0;
 }
 
 function questionFileRefusal(files: readonly File[]) {
@@ -1095,7 +1107,13 @@ async function docFetch<T>(
   if (!boundRead || unavailable) await session.verify({ fresh: true, waitForBudget });
   signal?.throwIfAborted();
   if (unavailable) throw new ConversationUnavailable();
-  if (!response.ok) throw new DocRequestFailed(response.status, await response.json().catch(() => null));
+  if (!response.ok) {
+    throw new DocRequestFailed(
+      response.status,
+      await response.json().catch(() => null),
+      response.headers.get("retry-after") ?? "",
+    );
+  }
   const result = schema.safeParse(await response.json());
   if (!result.success) throw new InvalidDocResponse("Invalid Doc response");
   return result.data;
@@ -1105,7 +1123,8 @@ async function documentRequest(path: string, init: RequestInit) {
   const { privateSession } = await sessionModule();
   const session = privateSession();
   if (!session) throw Error(statusText.signIn);
-  return session.fetch(path, init, { boundRead: false, waitForBudget: true });
+  const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(init.signal ? [init.signal] : [])]);
+  return session.fetch(path, { ...init, signal }, { boundRead: false, waitForBudget: true });
 }
 
 async function readFiledText(
@@ -5343,15 +5362,12 @@ function DocChat() {
         showUnavailable();
         return;
       }
-      return transientLiveRead(error);
+      return liveReadDelay(error);
     }
   });
   const readLiveChatMarks = useEffectEvent(async (signal: AbortSignal) => {
     const ids = recent.filter((chat) => chat.id !== id && chat.state === "working").map((chat) => chat.id);
-    // eslint-disable-next-line no-restricted-syntax -- Reads only loaded chat IDs, up to 30 at a time.
-    for (let offset = 0; offset < ids.length && !signal.aborted; offset += 30) {
-      if (document.hidden) return true;
-      const batch = ids.slice(offset, offset + 30);
+    async function readBatch(batch: string[]) {
       const params = new URLSearchParams({ ids: batch.join(",") });
       try {
         const { conversations } = await docFetch(`/conversations?${params}`, conversationList, {
@@ -5362,8 +5378,14 @@ function DocChat() {
         const updates = new Map(conversations.map((chat) => [chat.id, chat]));
         setRecent((chats) => chats.map((chat) => updates.get(chat.id) ?? chat));
       } catch (error) {
-        if (transientLiveRead(error)) return true;
+        return liveReadDelay(error);
       }
+    }
+    // eslint-disable-next-line no-restricted-syntax -- Reads only loaded chat IDs, up to 30 at a time.
+    for (let offset = 0; offset < ids.length && !signal.aborted; offset += 30) {
+      if (document.hidden) return 0;
+      const retryAfter = await readBatch(ids.slice(offset, offset + 30));
+      if (retryAfter !== undefined) return retryAfter;
     }
   });
 
@@ -5373,7 +5395,8 @@ function DocChat() {
     let pending = false;
     let reading = false;
     let readTimer: number | undefined;
-    let delay = 1_000;
+    let failures = 0;
+    let retryNotBefore = 0;
     const canRead = () => !signal.aborted && !document.hidden && navigator.onLine && canReadLive();
 
     function clearReadTimer() {
@@ -5386,8 +5409,31 @@ function DocChat() {
       return read();
     }
 
+    function scheduleRead(delay: number) {
+      // eslint-disable-next-line no-restricted-syntax -- At most three automatic retries per failed invalidation. Hidden, offline and unmount clear the timer.
+      readTimer = window.setTimeout(wake, delay);
+    }
+
+    function retryRead(retryAfter: number) {
+      if (pending) failures = 0;
+      pending = failures < 3 && retryAfter <= 30_000;
+      if (!pending) {
+        failures = 0;
+        return;
+      }
+      retryNotBefore = Date.now() + retryAfter;
+      const backoff = 1_000 * 2 ** failures * (0.5 + Math.random() * 0.5);
+      failures++;
+      if (canRead()) scheduleRead(Math.max(backoff, retryAfter));
+    }
+
     async function read() {
       if (reading || !pending || readTimer !== undefined || !canRead()) return;
+      const remaining = retryNotBefore - Date.now();
+      if (remaining > 0) {
+        scheduleRead(remaining);
+        return;
+      }
       reading = true;
       try {
         // eslint-disable-next-line no-restricted-syntax -- Each pass consumes a pending notice or a snapshot superseded by a local write, until unmount.
@@ -5395,20 +5441,14 @@ function DocChat() {
           pending = false;
           const turnSave = saveGeneration.current;
           const childSave = childGeneration.current;
-          const [turnFailed, marksFailed] = await Promise.all([
-            readLiveConversation(signal),
-            readLiveChatMarks(signal),
-          ]);
-          if (turnFailed || marksFailed) {
-            pending = true;
-            if (canRead()) {
-              // eslint-disable-next-line no-restricted-syntax -- One timer for the failed invalidation only, capped at 30 seconds and cleared when hidden or unmounted.
-              readTimer = window.setTimeout(wake, delay);
-              delay = Math.min(delay * 2, 30_000);
-            }
+          const [turnRetry, marksRetry] = await Promise.all([readLiveConversation(signal), readLiveChatMarks(signal)]);
+          if (turnRetry !== undefined || marksRetry !== undefined) {
+            // eslint-disable-next-line no-restricted-syntax -- Three automatic retries max per notice while Ask Doc is visible.
+            retryRead(Math.max(turnRetry ?? 0, marksRetry ?? 0));
             break;
           }
-          delay = 1_000;
+          failures = 0;
+          retryNotBefore = 0;
           // A local write may have superseded the snapshot while the read was in flight.
           pending ||= turnSave !== saveGeneration.current || childSave !== childGeneration.current;
         }

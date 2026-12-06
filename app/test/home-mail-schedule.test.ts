@@ -98,6 +98,18 @@ test("deriveScheduleState distinguishes none, waiting, releasing, dispatched, an
   );
 });
 
+test("a failed release remains dispatched unless the Engine requires another review", () => {
+  const release = { scheduled_for: "2099-07-06T13:00:00.000Z", outcome: "failed" };
+  assert.deepEqual(deriveScheduleState(parseReplyRelease(release)), {
+    kind: "dispatched",
+    scheduledFor: release.scheduled_for,
+  });
+  assert.deepEqual(deriveScheduleState(parseReplyRelease({ ...release, review_required_at: release.scheduled_for })), {
+    kind: "none",
+  });
+  assert.equal(parseReplyRelease({ ...release, outcome: "unknown" }), null);
+});
+
 test("buildSchedulePreviewPath validates choices and local_time", () => {
   assert.equal(
     buildSchedulePreviewPath(draftId, "tomorrow"),

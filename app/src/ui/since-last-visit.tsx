@@ -415,7 +415,7 @@ export function safeVisitUrl(url: string | null): string | null {
 }
 
 function defaultRequest(path: string, init: RequestInit): Promise<Response> {
-  return fetch(path, { credentials: "same-origin", ...init });
+  return fetch(path, { credentials: "same-origin", ...init, signal: init.signal ?? AbortSignal.timeout(15_000) });
 }
 
 type ControllerConfig = {
@@ -505,7 +505,7 @@ export function createSinceLastVisitController(
         snapshot_receipt: ack.snapshotReceipt,
         snapshot_change_id: ack.snapshotChangeId,
       }),
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
     });
     if (disposed || currentGen !== generation) return false;
     if (response.status === 401) {
@@ -578,7 +578,10 @@ export function createSinceLastVisitController(
       let snapshot: RecordVisitSnapshot;
       try {
         const path = buildVisitRequestUrl(recordKind, recordId, limit);
-        const response = await config.request(path, { method: "GET", signal });
+        const response = await config.request(path, {
+          method: "GET",
+          signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+        });
         if (disposed || currentGen !== generation || !isVisibleNow()) return;
         if (response.status === 401) {
           clearHighlights();
