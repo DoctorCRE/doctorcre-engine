@@ -933,8 +933,9 @@ import { cheatSheetText, itinerarySheetText, formatTourDate, tourDisplayName, to
       } catch (error) {
         const status = error.status;
         const header = error.retryAfter;
+        // A local request deadline has already used the Tour loading window.
         if (state.sessionInvalidated || !(status === 408 || status === 429 || status >= 500 ||
-          error instanceof TypeError || error.message === "request_timeout")) throw error;
+          error instanceof TypeError)) throw error;
         const retryAfter = /^\d+$/.test(header ?? "") ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now()) || 0;
         if (retryAfter > 5_000) throw error;
         const delay = Math.max(retryAfter, 200 * 2 ** attempt * (0.5 + Math.random() * 0.5));

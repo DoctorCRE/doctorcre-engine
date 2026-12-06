@@ -33,9 +33,9 @@ for (const failure of ["503", "timeout", "malformed"]) test(`automatic itinerary
   };
   const scope = `sha256:${createHash("sha256").update("synthetic-csrf").digest("hex")}`;
   const { dom, doc } = await open(store, { "doctorcre-itinerary-tour-v1": JSON.stringify({ scope, tour_id: tourId }) }, `?tour=${tourId}`);
-  const attempts = failure === "malformed" ? 1 : 3;
+  const attempts = failure === "503" ? 3 : 1;
   assert.equal(reads, attempts);
-  assert.deepEqual(store.retryDelays, failure === "malformed" ? [] : [150, 300]);
+  assert.deepEqual(store.retryDelays, failure === "503" ? [150, 300] : []);
   assert.match(doc.querySelector("#status").textContent, /Tour detail unavailable/i);
   assert.ok(doc.querySelector("[data-tour-retry]"));
   assert.equal(doc.querySelector("#create-tour").disabled, false);
