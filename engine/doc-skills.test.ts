@@ -2055,6 +2055,7 @@ test("Doc website reviews exact structured content and keeps the last good porta
 			},
 			async get(key: string) {
 				await watch(key);
+				await rendezvous?.(key);
 				const bytes = objects.get(key);
 				return bytes ? { body: new Response(Buffer.from(bytes)).body } : null;
 			},
@@ -2063,6 +2064,37 @@ test("Doc website reviews exact structured content and keeps the last good porta
 				for (const key of keys) objects.delete(key);
 			},
 		},
+	};
+	let rendezvous: ((key: string) => Promise<void>) | undefined;
+	// Holds each publish after its revision read until all of them have read it.
+	const overlap = async (
+		publishes: { turn: { id: string }; proposal: { sha256: string } }[],
+		approve: (sha256: string) => object,
+	) => {
+		const keys = publishes.map(
+			({ turn, proposal }) => `doc-skills/${turn.id}/${proposal.sha256}`,
+		);
+		const all = Promise.withResolvers<void>();
+		let arrived = 0;
+		rendezvous = async (key) => {
+			if (!keys.includes(key)) return;
+			if (++arrived === keys.length) all.resolve();
+			await all.promise;
+		};
+		try {
+			return await Promise.all(
+				publishes.map(async ({ turn, proposal }) => {
+					const response = await docClientRequest(
+						"joe",
+						connectionString,
+						bindings,
+					)(`/turns/${turn.id}/confirmation`, approve(proposal.sha256));
+					return response.status;
+				}),
+			);
+		} finally {
+			rendezvous = undefined;
+		}
 	};
 	const photoKeys = () =>
 		[...objects.keys()].filter((object) =>
@@ -2268,6 +2300,58 @@ test("Doc website reviews exact structured content and keeps the last good porta
 	const replaced = await second.confirm(replace, 200);
 	assert.deepEqual(replaced.result, saved.result);
 	assert.deepEqual(await released(), [{ revision: 2, name: "New example" }]);
+
+	const samePhoto = [];
+	for (const name of ["Racing example A", "Racing example B"])
+		samePhoto.push(
+			await stage({
+				kind: "website_revision",
+				slug,
+				properties: [{ ...properties[0], name }],
+			}),
+		);
+	assert.deepEqual(
+		(await overlap(samePhoto, approvalFor)).sort(),
+		[200, 409],
+		"two publishes of one revision commit once",
+	);
+	const {
+		rows: [winner],
+	} = await db.query<{ photo_url: string }>(
+		`select photo.photo_url from portal_release r
+		join deal_client_website_photo_approval photo
+			on (photo.slug, photo.revision) = (r.website_slug, r.website_revision)
+		where r.deal_id = $1 and r.kind = 'website_revision' and r.withdrawn_at is null`,
+		[deal],
+	);
+	assert.ok(winner);
+	assert.ok(
+		objects.has(winner.photo_url.slice(1)),
+		"the losing publish keeps the winning release's photo",
+	);
+	assert.deepEqual(
+		photoKeys().filter((key) => key.startsWith(`website-assets/${slug}/3/`)),
+		[winner.photo_url.slice(1)],
+	);
+
+	const photoFree = [];
+	for (const name of ["Plain example A", "Plain example B"])
+		photoFree.push(
+			await stage({
+				kind: "website_revision",
+				slug,
+				properties: [{ ...properties[0], name, photo: undefined }],
+			}),
+		);
+	assert.deepEqual(
+		(await overlap(photoFree, approvalFor)).sort(),
+		[200, 409],
+		"a stale photo-free publish does not replace the newer release",
+	);
+	assert.deepEqual(
+		(await released()).map(({ revision }) => revision),
+		[4],
+	);
 });
 
 test("both record skills file the edited D-D3 email only on the exact named record", async () => {

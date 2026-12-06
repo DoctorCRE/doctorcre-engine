@@ -19,6 +19,7 @@ import {
 	openDocSkillArtifact,
 	readDocSkillBytes,
 	skillEdits,
+	storeDocSkillFile,
 } from "./doc-skill-results.ts";
 import { openXmlPackage, openXmlPart } from "./doc-workbook.ts";
 import { nextTransaction, setNextReadViewer } from "./next-connection.ts";
@@ -370,9 +371,16 @@ test("Word drafting gates the read, coalesces split runs, injects clauses, and d
 		const [artifact] = await Promise.allSettled([
 			readDocSkillBytes(bindings, turnId, target.sha256),
 		]);
+		const stored = await storeDocSkillFile(
+			connectionString,
+			{ user: "joe" },
+			artifact,
+			turnId,
+			target,
+		);
 		return nextTransaction(connectionString, "save", async (tx) => {
 			await setNextReadViewer(tx, owner);
-			return fileDocTemplateArtifact(tx, artifact, turnId, target);
+			return fileDocTemplateArtifact(tx, artifact, stored, turnId, target);
 		});
 	};
 	const changed = (error: unknown) =>
@@ -535,14 +543,29 @@ test("Excel drafting returns a formula refusal without staging and serves the su
 	const [invalidArtifact] = await Promise.allSettled([
 		readDocSkillBytes(bindings, invalidTurn, sha256),
 	]);
+	const invalidEdits = {
+		kind: "document_template" as const,
+		deal_id: dealId,
+		sha256,
+	};
+	const invalidStore = await storeDocSkillFile(
+		connectionString,
+		{ user: "joe" },
+		invalidArtifact,
+		invalidTurn,
+		invalidEdits,
+	);
+	assert.equal(invalidStore, undefined);
 	await assert.rejects(
 		nextTransaction(connectionString, "save", async (tx) => {
 			await setNextReadViewer(tx, owner);
-			return fileDocTemplateArtifact(tx, invalidArtifact, invalidTurn, {
-				kind: "document_template",
-				deal_id: dealId,
-				sha256,
-			});
+			return fileDocTemplateArtifact(
+				tx,
+				invalidArtifact,
+				invalidStore,
+				invalidTurn,
+				invalidEdits,
+			);
 		}),
 		(error: unknown) =>
 			error instanceof SaveRefusal && error.refusal.error === "target_changed",
@@ -1051,6 +1074,45 @@ test("an expired blocked Deal filing can obtain a fresh review and save both des
 	assert.equal(
 		(await sendMac({ kind: "authorize_local", ...fresh.ids })).status,
 		200,
+	);
+});
+
+test("Deal filing writes the template to R2 only after approval and outside the save", async () => {
+	const { turn, deal_id, sha256, partner, bindings, files } =
+		await localTemplateFixture();
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const open: number[] = [];
+	const observe =
+		<A extends [string, ...unknown[]], R>(call: (...args: A) => Promise<R>) =>
+		async (...args: A) => {
+			if (args[0].startsWith("sha256/"))
+				open.push((await openTransactions()) ?? -1);
+			return call(...args);
+		};
+	bucket.head = observe(bucket.head.bind(bucket));
+	bucket.put = observe(bucket.put.bind(bucket));
+	const path = `/turns/${turn}/confirmation`;
+	const edits = { kind: "document_template", deal_id, sha256 };
+	const wrong = await partner(path, {
+		idempotency_key: randomUUID(),
+		edits: { ...edits, deal_id: randomUUID() },
+	});
+	assert.equal(wrong.status, 409);
+	assert.equal((await wrong.json<{ error: string }>()).error, "target_changed");
+	const stranger = await docClientRequest(
+		"dell",
+		connectionString,
+		bindings,
+	)(path, { idempotency_key: randomUUID(), edits });
+	assert.equal(stranger.status, 404);
+	assert.deepEqual(open, [], "a refused filing touches no stored file");
+	const saved = await partner(path, { idempotency_key: randomUUID(), edits });
+	assert.equal(saved.status, 200, await saved.clone().text());
+	assert.ok(files.has(`sha256/${sha256}`));
+	assert.deepEqual(
+		open,
+		[0, 0, 0],
+		"the filing stores and checks the file with no transaction open",
 	);
 });
 
