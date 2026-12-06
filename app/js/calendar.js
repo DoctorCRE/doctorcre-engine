@@ -327,6 +327,7 @@ function dayList(rows) {
           " ",
           [typeLabel(entry), owner].filter(Boolean).join(" · "),
         ),
+        "\n      ",
         el("h3", null, entryLabelNodes(entry)),
         "\n      ",
         entry.why ? el("p", null, entry.why) : "",
