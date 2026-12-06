@@ -119,7 +119,7 @@ export function createCallMode(deps) {
     const detail = $('#callModeDetail');
     if (detail) detail.hidden = true;
   }
-  const fetchImpl = deps.fetchImpl || ((...args) => fetch(...args));
+  const fetchImpl = deps.fetchImpl || ((url, init) => fetch(url, { ...init, signal: init.signal }));
   const now = deps.now || (() => Date.now());
   const toast = deps.toast || (() => {});
   const dealName = deps.dealName || (() => undefined);

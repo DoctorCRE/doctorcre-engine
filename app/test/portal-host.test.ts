@@ -249,21 +249,99 @@ test("an HTML message post can retry a 503 with the same text and idempotency ke
   assert.deepEqual(await json.json(), { error: "portal_unavailable" });
 });
 
+test("malformed browser message posts never reach the portal binding", async () => {
+  const path = "/deals/00000000-0000-4000-8000-0000000000d1/messages";
+  const { env, calls } = environment();
+  const draft = {
+    body: "Example message",
+    csrf: "fixture-csrf",
+    idempotency_key: "00000000-0000-4000-8000-0000000000e1",
+  };
+  const duplicated = new URLSearchParams(draft);
+  duplicated.append("body", "A second body");
+  const unsupported = new FormData();
+  unsupported.set("body", new Blob(["A file"]), "message.txt");
+  for (const body of [
+    new URLSearchParams({ ...draft, body: " " }),
+    new URLSearchParams({ ...draft, idempotency_key: "invalid" }),
+    new URLSearchParams({ ...draft, csrf: "" }),
+    duplicated,
+    unsupported,
+    "invalid form data",
+  ]) {
+    const response = await handleDoctorcreRequest(
+      request(path, { method: "POST", headers: { accept: "text/html" }, body }),
+      env,
+    );
+    assert.equal(response.status, 400);
+    const html = await response.text();
+    assert.match(html, /Return to Messages/);
+    assert.doesNotMatch(html, /<form|Example message/);
+  }
+  assert.deepEqual(calls.portal, []);
+});
+
+test("a stalled service binding or asset read aborts and returns a secured 503", async (t) => {
+  const { env } = environment();
+  const deadlines: { controller: AbortController; ms: number }[] = [];
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    const controller = new AbortController();
+    deadlines.push({ controller, ms });
+    return controller.signal;
+  });
+  const stalled = (request: Request) =>
+    new Promise<Response>((_, reject) => {
+      request.signal.addEventListener("abort", () => reject(request.signal.reason), { once: true });
+    });
+  env.CLIENT_PORTAL.fetch = stalled;
+  env.ASSETS.fetch = stalled;
+  const id = "00000000-0000-4000-8000-0000000000d1";
+  for (const [path, method, timeoutMs] of [
+    ["/sign-in", "GET", 15_000],
+    ["/css/portal.css", "GET", 15_000],
+    [`/files/${id}`, "GET", 180_000],
+    [`/deals/${id}/requests/${id}/upload`, "POST", 180_000],
+  ] as const) {
+    const pending = handleDoctorcreRequest(request(path, { method }), env);
+    const deadline = deadlines.pop();
+    assert.ok(deadline);
+    assert.equal(deadline.ms, timeoutMs);
+    deadline.controller.abort(new DOMException("Timed out", "TimeoutError"));
+    const response = await pending;
+    assert.equal(response.status, 503);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await response.json(), { error: "portal_unavailable" });
+  }
+});
+
 test("verification retry refreshes the nonce and keeps the typed email after a script failure or expiry", async (t) => {
   const { env } = environment();
   const browser = { headers: { accept: "text/html" } };
   const response = await handleDoctorcreRequest(request("/sign-in", browser), env);
   const { window } = new JSDOM(await response.text(), { url: `${portal}/sign-in` });
   const challenges: TurnstileOptions[] = [];
+  const signInDeadline = new AbortController();
+  const originalTimeout = AbortSignal.timeout;
+  t.mock.method(AbortSignal, "timeout", (ms: number) => (ms === 15_000 ? signInDeadline.signal : originalTimeout(ms)));
   for (const [name, value] of Object.entries({
     window,
     document: window.document,
     HTMLElement: window.HTMLElement,
     HTMLFormElement: window.HTMLFormElement,
     HTMLInputElement: window.HTMLInputElement,
+    FormData: window.FormData,
     location: window.location,
     matchMedia: () => ({ matches: false }),
-    fetch: async () => Response.json({ nonce: "fresh-nonce" }),
+    fetch: async (_url: string, init: RequestInit) => {
+      if (init.method === "POST") {
+        assert.equal(init.signal, signInDeadline.signal);
+        return new Promise<Response>((_, reject) => {
+          signInDeadline.signal.addEventListener("abort", () => reject(signInDeadline.signal.reason), { once: true });
+        });
+      }
+      assert.ok(init.signal instanceof AbortSignal);
+      return Response.json({ nonce: "fresh-nonce" });
+    },
   })) {
     const original = Object.getOwnPropertyDescriptor(globalThis, name);
     Object.defineProperty(globalThis, name, { value, configurable: true });
@@ -304,6 +382,11 @@ test("verification retry refreshes the nonce and keeps the typed email after a s
   assert.equal(address.value, "contact@example.test");
   challengeOptions.callback();
   assert.equal(submit.disabled, false);
+  submit.click();
+  signInDeadline.abort(new DOMException("Timed out", "TimeoutError"));
+  await new Promise(setImmediate);
+  assert.equal(retry.hidden, false);
+  assert.equal(address.value, "contact@example.test");
   challengeOptions["expired-callback"]();
   assert.equal(submit.disabled, true);
   assert.equal(retry.hidden, false);

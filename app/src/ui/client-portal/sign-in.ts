@@ -76,7 +76,10 @@ function bindSignIn() {
     status.textContent = "";
     try {
       if (refresh) {
-        const response = await fetch(location.href, { headers: { accept: "application/json" } });
+        const response = await fetch(location.href, {
+          headers: { accept: "application/json" },
+          signal: AbortSignal.timeout(10_000),
+        });
         if (!response.ok) return unavailable();
         const data: unknown = await response.json();
         if (typeof data !== "object" || data === null || !("nonce" in data) || typeof data.nonce !== "string")
@@ -115,7 +118,12 @@ function bindSignIn() {
       if (typeof value === "string") body.append(name, value);
     }
     try {
-      const response = await fetch(form.action, { method: "POST", body, headers: { accept: "application/json" } });
+      const response = await fetch(form.action, {
+        method: "POST",
+        body,
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(15_000),
+      });
       if (response.status === 429) return unavailable("Too many sign-in requests. Wait a minute, then try again.");
       if (response.status !== 202) return unavailable();
       const data: unknown = await response.json();

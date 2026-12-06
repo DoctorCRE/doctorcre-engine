@@ -281,6 +281,41 @@ test("formatTermValue distinguishes zero from unknown on every typed field", () 
   assert.equal(formatTermValue("commencement", r1), "2026-07-01");
 });
 
+test("offer estimates retain exact decimal totals, partial terms and commission", () => {
+  const terms = {
+    rent_per_sf_yr: 0.1,
+    nnn_per_sf_yr: 0.2,
+    term_months: 12,
+    ti_per_sf: 0,
+    free_rent_months: 0,
+    escalation_pct: 0,
+    square_feet: 1,
+    commission_rate_pct: 15,
+  };
+  const flat = computeOfferEstimates(terms);
+  assert.equal(flat.totalLeaseValue.value, 0.3);
+  assert.equal(flat.estimatedCommission.value, 0.015);
+
+  const stepped = computeOfferEstimates({
+    ...terms,
+    rent_per_sf_yr: 0.12,
+    term_months: 13,
+    free_rent_months: 12.5,
+    escalation_pct: 20,
+    square_feet: 250,
+  });
+  assert.equal(stepped.scheduledBaseRentPerSf.value, 0.132);
+  assert.equal(stepped.freeRentValue.value, 31.5);
+  assert.equal(stepped.netBaseRentTotal.value, 1.5);
+  assert.deepEqual(
+    formatEstimateValue(
+      computeOfferEstimates({ ...terms, rent_per_sf_yr: 10.075 }).averageBaseRentPerSfYr,
+      "rate_sf_yr",
+    ),
+    "$10.08/SF/yr",
+  );
+});
+
 test("computeOfferEstimates computes deterministic worked examples and preserves unknown when inputs are blank (Q18)", () => {
   // Worked example 1: 0% escalation, 5-year term, 2,000 SF, 4% commission.
   const flat = computeOfferEstimates({
