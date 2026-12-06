@@ -327,6 +327,30 @@ test("first-visible baseline sends POST ack with exact receipt and surfaces zero
   controller.dispose();
 });
 
+test("an expired visit read shows the existing retry state", async (t) => {
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, "timeout", (ms: number) => {
+    assert.equal(ms, 15_000);
+    return deadline.signal;
+  });
+  let requestSignal: AbortSignal | null | undefined;
+  const controller = createSinceLastVisitController({
+    recordKind: "client",
+    recordId: CLIENT_ID,
+    request: async (_path, { signal }) => {
+      requestSignal = signal;
+      assert.ok(signal);
+      return new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+    },
+  });
+  t.after(() => controller.dispose());
+  assert.equal(controller.getState().status, "loading");
+  deadline.abort(new DOMException("Elapsed", "TimeoutError"));
+  await controller.whenSettled();
+  assert.equal(requestSignal?.aborted, true);
+  assert.equal(controller.getState().status, "error");
+});
+
 test("switching records aborts stale fetch and never acknowledges record A against B", async () => {
   const signals: AbortSignal[] = [];
   const posts: { path: string; body: unknown }[] = [];

@@ -561,6 +561,7 @@ function tourRow(
   row.ontoggle = () => {
     if (row.open) void load();
   };
+  const reload = () => void load();
   let busy = false;
   const cancellationKeys = new Map<number, string>();
   async function load() {
@@ -611,10 +612,7 @@ function tourRow(
       }
       body.append(Object.assign(element("div", ...controls), { className: "deal-tour-actions" }), status);
     } catch {
-      body.replaceChildren(
-        "Could not load the tour. ",
-        action("Reload tour", () => void load()),
-      );
+      body.replaceChildren("Could not load the tour. ", action("Reload tour", reload));
     } finally {
       busy = false;
     }
@@ -639,6 +637,55 @@ function pastTours(tours: z.infer<typeof plans>["past_tours"]) {
 }
 
 type Request = (path: string, init?: RequestInit) => Promise<Response>;
+
+function waitForTourRead(delay: number, signal: AbortSignal) {
+  signal.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    function abort() {
+      window.clearTimeout(timer);
+      reject(signal.reason);
+    }
+    // eslint-disable-next-line no-restricted-syntax -- Two waits max per Tour read, cleared when the panel closes.
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, delay);
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+function tourReadDelay({ status, headers }: Response): number | null {
+  if (status !== 408 && status !== 429 && status < 500) return null;
+  const header = headers.get("retry-after") ?? "";
+  const delay = /^\d+$/.test(header) ? Number(header) * 1000 : Math.max(0, Date.parse(header) - Date.now()) || 0;
+  return delay <= 5_000 ? delay : null;
+}
+
+async function requestTourRead(request: Request, path: string, lifetime: AbortSignal) {
+  const get = () => {
+    lifetime.throwIfAborted();
+    return request(path, { signal: AbortSignal.any([lifetime, AbortSignal.timeout(15_000)]) });
+  };
+  // eslint-disable-next-line no-restricted-syntax -- Two retries max per Tour list or detail read, until disposal.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    let response: Response | undefined;
+    try {
+      response = await get();
+    } catch (error) {
+      lifetime.throwIfAborted();
+      if (!(error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError"))) throw error;
+    }
+    let retryAfter = 0;
+    if (response) {
+      const delay = tourReadDelay(response);
+      if (delay === null) return response;
+      retryAfter = delay;
+      await response.body?.cancel();
+    }
+    await waitForTourRead(Math.max(retryAfter, 200 * 2 ** attempt * (0.5 + Math.random() * 0.5)), lifetime);
+  }
+  return get();
+}
 
 /** How many planned and past tours a deal has, so an empty Tours tab can fold into Overview. */
 export async function dealTourCount(dealId: string, request: Request) {
@@ -686,8 +733,14 @@ export function mountDealTourPlans(
   }
   const read: Read = async (schema, endpoint, init) => {
     lifetime.signal.throwIfAborted();
-    const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(15000)]);
-    const response = await options.request(endpoint, { ...init, signal });
+    const tourDetail = endpoint.startsWith(`${path}/`) && !endpoint.slice(path.length + 1).includes("/");
+    const response =
+      !init && (endpoint === path || tourDetail)
+        ? await requestTourRead(options.request, endpoint, lifetime.signal)
+        : await options.request(endpoint, {
+            ...init,
+            signal: AbortSignal.any([lifetime.signal, AbortSignal.timeout(15_000)]),
+          });
     const payload: unknown = await response.json();
     if (!response.ok) throw payload;
     return schema.parse(payload);
@@ -727,6 +780,7 @@ export function mountDealTourPlans(
   async function load(saved?: string, changed = false) {
     heading.textContent = "Planned tours";
     const loading = element("p", "Loading tours…");
+    const reload = () => void load(saved, changed);
     show("loading");
     body.replaceChildren(loading);
     try {
@@ -750,10 +804,7 @@ export function mountDealTourPlans(
       if (!loading.isConnected) return;
       const message = changed ? "Tour updated. Reload tours to see the change." : "Could not load tours.";
       show("unavailable");
-      body.replaceChildren(
-        element("p", message),
-        action("Reload tours", () => void load(saved, changed)),
-      );
+      body.replaceChildren(element("p", message), action("Reload tours", reload));
     }
   }
   void load(options.initialTourId ?? undefined);

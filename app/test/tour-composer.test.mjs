@@ -20,6 +20,7 @@ for (const failure of ["503", "timeout", "malformed"]) test(`automatic itinerary
   store.tours.set(tourId, { id: tourId, name: "Synthetic restored Tour", routes: [{ id: uuid(), route_version: 1, accepted: false, stops: [] }] });
   const normalFetch = store.fetch; let reads = 0, fail = true;
   store.fastTimeout = failure === "timeout";
+  store.retryDelays = [];
   store.fetch = async (path, options) => {
     if (path.startsWith("/api/tours/detail")) {
       ++reads;
@@ -32,12 +33,14 @@ for (const failure of ["503", "timeout", "malformed"]) test(`automatic itinerary
   };
   const scope = `sha256:${createHash("sha256").update("synthetic-csrf").digest("hex")}`;
   const { dom, doc } = await open(store, { "doctorcre-itinerary-tour-v1": JSON.stringify({ scope, tour_id: tourId }) }, `?tour=${tourId}`);
-  assert.equal(reads, 1);
+  const attempts = failure === "malformed" ? 1 : 3;
+  assert.equal(reads, attempts);
+  assert.deepEqual(store.retryDelays, failure === "malformed" ? [] : [150, 300]);
   assert.match(doc.querySelector("#status").textContent, /Tour detail unavailable/i);
   assert.ok(doc.querySelector("[data-tour-retry]"));
   assert.equal(doc.querySelector("#create-tour").disabled, false);
   fail = false; doc.querySelector(".tour-button").click(); await settle();
-  assert.equal(reads, 2); assert.match(doc.querySelector("#status").textContent, /Tour ready/);
+  assert.equal(reads, attempts + 1); assert.match(doc.querySelector("#status").textContent, /Tour ready/);
   dom.window.close();
 });
 test("composer sends the contracted fields for each authenticated assembly route", async () => {
@@ -60,7 +63,11 @@ function domain() {
     if (body) assert.equal(options.headers["x-carr-csrf"], "synthetic-csrf");
     if (path === "/api/tours/library") return response({ tours: [...tours.values()].map(t => ({ id: t.id, name: t.name, status: "draft", deal_id: t.deal_id || fixtureDeal })) });
     if (path.startsWith("/api/tours/detail")) {
-      if (fault?.path === "/api/tours/detail") { const status = fault.kind === "missing" ? 404 : 503; fault = null; return response(null, status); }
+      if (fault?.path === "/api/tours/detail") {
+        const status = fault.kind === "missing" ? 404 : 503;
+        if (--fault.remaining === 0) fault = null;
+        return response(null, status);
+      }
       const tour = tours.get(new URL(path, "https://example.test").searchParams.get("tour_id"));
       if (!tour) return response(null, 404);
       const latest = tour.routes[0], accepted = tour.routes.find(r => r.accepted);
@@ -122,11 +129,22 @@ function domain() {
     if (fault?.path === path && fault.kind === "lost") { fault = null; throw new Error("response lost"); }
     return response(result);
   };
-  return { tours, calls, transitions, fetch, fail(path, kind) { fault = { path, kind }; } };
+  return { tours, calls, transitions, fetch, fail(path, kind, remaining = 1) { fault = { path, kind, remaining }; } };
 }
 async function open(store, storage = {}, query = "") {
   const dom = openDom(html, { url: `https://app.doctorcre.com/tours${query}`, runScripts: "outside-only", pretendToBeVisual: true }); dom.window.TextEncoder = TextEncoder; dom.window.fetch = store.fetch;
-  if (store.fastTimeout) { const timeout = dom.window.setTimeout.bind(dom.window); dom.window.setTimeout = (fn, delay) => timeout(fn, delay === 15000 ? 0 : delay); }
+  if (store.fastTimeout || store.retryDelays) {
+    const timeout = dom.window.setTimeout.bind(dom.window);
+    dom.window.Math.random = () => 0.5;
+    dom.window.setTimeout = (fn, delay) => {
+      if (store.retryDelays && [150, 300].includes(delay)) {
+        store.retryDelays.push(delay);
+        queueMicrotask(fn);
+        return 0;
+      }
+      return timeout(fn, store.fastTimeout && delay === 15000 ? 0 : delay);
+    };
+  }
   for (const [key, value] of Object.entries(storage)) dom.window.sessionStorage.setItem(key, value);
   const deal = new URLSearchParams(query).get("deal") || fixtureDeal;
   dom.reconfigure({url: `https://app.doctorcre.com/tours/route-editor.html?deal=${deal}&${query.replace(/^\?/, "")}`});
@@ -712,9 +730,11 @@ test("autosave does not poll while Tour navigation is busy", async t => {
 });
 
 test("autosave keeps a dirty sheet through a failed same-Tour read and retry", async () => {
-  const store = domain(), { dom, doc } = await open(store); await create(doc);
+  const store = domain();
+  store.retryDelays = [];
+  const { dom, doc } = await open(store); await create(doc);
   fill(doc, "#cheat-content", "Notes waiting for autosave");
-  store.fail("/api/tours/detail", "unavailable");
+  store.fail("/api/tours/detail", "unavailable", 3);
   doc.querySelector(".tour-button").click(); await settle();
   assert.match(doc.querySelector("#status").textContent, /Tour detail unavailable/i);
   await new Promise(resolve => setTimeout(resolve, 1200)); await settle();
@@ -730,13 +750,15 @@ test("autosave keeps a dirty sheet through a failed same-Tour read and retry", a
 });
 
 for (const recovery of ["same-Tour refresh", "delayed failed-read retry"]) test(`autosave keeps the draft's original revision across ${recovery}`, async () => {
-  const store = domain(), { dom, doc } = await open(store); await create(doc);
+  const store = domain();
+  store.retryDelays = [];
+  const { dom, doc } = await open(store); await create(doc);
   const tour = [...store.tours.values()][0];
   tour.cheat_sheet = { revision_number: 3, content: { notes: "Original notes" } };
   doc.querySelector(".tour-button").click(); await settle();
   fill(doc, "#cheat-content", "My revision-three draft");
   tour.cheat_sheet = { revision_number: 4, content: { notes: "Partner's newer notes" } };
-  if (recovery === "delayed failed-read retry") store.fail("/api/tours/detail", "unavailable");
+  if (recovery === "delayed failed-read retry") store.fail("/api/tours/detail", "unavailable", 3);
   doc.querySelector(".tour-button").click(); await settle();
   if (recovery === "delayed failed-read retry") {
     await new Promise(resolve => setTimeout(resolve, 1200)); await settle();
@@ -1015,7 +1037,9 @@ test("S2 a failed or malformed conflict read preserves the draft and blocks revi
 });
 
 test("S2 confirmed sheet with a failed refresh still reports the confirmed save", async () => {
-  const store = domain(), { dom, doc } = await open(store); await create(doc);
+  const store = domain();
+  store.retryDelays = [];
+  const { dom, doc } = await open(store); await create(doc);
   fill(doc, "#cheat-content", "Confirmed notes");
   const path = "/api/tours/cheat-sheet/autosave", normal = store.fetch;
   let committed = false;
