@@ -52,35 +52,31 @@ for (const [state, network] of states)
       await browser.setViewport(viewport);
       await open(app, browser);
       const size = `${state} ${viewport.width}x${viewport.height}`;
-      const list = await surfaceFit(browser);
-      expectFits(list, `${size} list`);
+      const list = await expectFits(browser, `${size} list`);
       expect(list.panes, size).toEqual(["list", "network", "intros"]);
       if (state === "full") {
         // Every pane outgrows its frame: each scrolls itself and shows its fold.
         expect(list.scrolling, size).toContain("#networkNodes");
         await browser.locator('#networkOwner [data-owner="dell"]').click();
         await expect(browser.locator("#networkCount")).toHaveText("45");
-        const owned = await surfaceFit(browser);
-        expectFits(owned, `${size} owner`);
+        const owned = await expectFits(browser, `${size} owner`);
         expect(owned.toolbar, `${size}: the toolbar stays put when an owner is chosen`).toEqual(list.toolbar);
         await browser.locator("#networkNodes [data-node]").first().click();
         await expect(browser.locator(".relationship-dialog")).toBeVisible();
-        const opened = await surfaceFit(browser);
-        expectFits(opened, `${size} dialog`);
+        const opened = await expectFits(browser, `${size} dialog`);
         expect(opened.dialogInside, size).toBe(true);
         await browser.keyboard.press("Escape");
         await expect(browser.locator(".relationship-dialog")).toBeHidden();
         await browser.locator("#referralsTab").click();
         await expect(browser.locator("#networkReferrals .relationship-referral").first()).toBeVisible();
-        const referrals = await surfaceFit(browser);
-        expectFits(referrals, `${size} referrals`);
+        const referrals = await expectFits(browser, `${size} referrals`);
         expect(referrals.panes, size).toEqual(["referrals"]);
         expect(referrals.toolbar, `${size}: the toolbar stays put across views`).toEqual(list.toolbar);
         await browser.locator("#graphTab").click();
         read.failing = true;
         await browser.locator("#networkRefresh").click();
         await expect(browser.locator("#networkNotice button")).toBeVisible();
-        expectFits(await surfaceFit(browser), `${size} outage`);
+        await expectFits(browser, `${size} outage`);
         read.failing = false;
       }
     }
@@ -333,7 +329,6 @@ function underTabBar(browser: Browser) {
   });
 }
 
-type Fit = Awaited<ReturnType<typeof surfaceFit>>;
 /** The computer layout's geometry: scroll, the shell's inset, the toolbar, the panes' shared seam and their folds. */
 function surfaceFit(browser: Browser) {
   return browser.evaluate(() => {
@@ -418,7 +413,19 @@ function surfaceFit(browser: Browser) {
     };
   });
 }
-function expectFits(fit: Fit, report: string) {
+async function expectFits(browser: Browser, report: string) {
+  let fit = await surfaceFit(browser);
+  if (fit.folds.length) {
+    await expect
+      .poll(
+        async () => {
+          fit = await surfaceFit(browser);
+          return fit.folds;
+        },
+        { message: `${report}: pane fold cues` },
+      )
+      .toEqual([]);
+  }
   const all = `${report}: ${JSON.stringify(fit)}`;
   expect(fit.page, all).toBeLessThanOrEqual(0);
   expect(fit.sideways, all).toBeLessThanOrEqual(0);
@@ -433,6 +440,7 @@ function expectFits(fit: Fit, report: string) {
   expect(fit.folds, all).toEqual([]);
   expect(fit.gradients, all).toEqual([]);
   expect(fit.clipped, all).toEqual([]);
+  return fit;
 }
 
 /** Text at 4.5:1; field, button, chip and primary edges, chosen marks and folds at 3:1, against what they sit on. */
