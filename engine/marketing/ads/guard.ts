@@ -9,6 +9,7 @@ import {
 	readInsights,
 	setStatus,
 } from "./meta-ads.ts";
+import { moveAd, settleControl } from "./transitions.ts";
 
 const pageSize = 20;
 const endGraceMs = 24 * 60 * 60_000;
@@ -141,12 +142,7 @@ export function supersedePending(
 	tx: Transaction<DB>,
 	ad_ids: readonly string[],
 ) {
-	return tx
-		.updateTable("ad_control")
-		.set({ outcome: "superseded", settled_at: sql`now()` })
-		.where("ad_id", "in", ad_ids)
-		.where("outcome", "=", "pending")
-		.execute();
+	return settleControl(tx, "superseded").where("ad_id", "in", ad_ids).execute();
 }
 
 export type PendingControl = {
@@ -248,15 +244,12 @@ export async function sendControls(
 					conflict.columns(["ad_id", "step"]).doNothing(),
 				)
 				.execute();
-		const settled = await tx
-			.updateTable("ad_control")
-			.set({ outcome: "applied", settled_at: sql`now()` })
+		const settled = await settleControl(tx, "applied")
 			.where(
 				"id",
 				"in",
 				applied.map(({ id }) => id),
 			)
-			.where("outcome", "=", "pending")
 			.returning("id")
 			.execute();
 		for (const { id } of settled) outcomes.set(id, "applied");
@@ -271,13 +264,12 @@ async function recordGuardControl(
 	guard_reason: GuardReason,
 ): Promise<PendingControl | undefined> {
 	return nextTransaction(connection, "save", async (tx) => {
-		const moved = await tx
-			.updateTable("ad")
-			.set(
-				action === "stop"
-					? { status: "stopped", reason: guard_reason, final_at: sql`now()` }
-					: { status: "paused" },
-			)
+		const moved = await moveAd(
+			tx,
+			action === "stop"
+				? { status: "stopped", reason: guard_reason, final_at: sql`now()` }
+				: { status: "paused" },
+		)
 			.where("id", "=", ad_id)
 			.where("status", "in", action === "stop" ? ["live", "paused"] : ["live"])
 			.executeTakeFirst();
@@ -294,9 +286,7 @@ async function recordGuardControl(
 
 function endAd(connection: string, ad_id: string) {
 	return nextTransaction(connection, "save", async (tx) => {
-		const ended = await tx
-			.updateTable("ad")
-			.set({ status: "ended", final_at: sql`now()` })
+		const ended = await moveAd(tx, { status: "ended", final_at: sql`now()` })
 			.where("id", "=", ad_id)
 			.where("status", "in", ["live", "paused"])
 			.executeTakeFirst();
@@ -375,6 +365,28 @@ function guardPage(connection: string, at: Date, after: string | undefined) {
 	});
 }
 
+async function runGuardRow(
+	connection: string,
+	row: FigureRow,
+	at: Date,
+	metaStatuses: ReadonlyMap<string, string>,
+) {
+	try {
+		return await guardDecision(
+			connection,
+			row,
+			at,
+			metaStatuses.get(row.id) ?? null,
+		);
+	} catch (error) {
+		console.warn("Ad guard failed:", {
+			ad_id: row.id,
+			error: failureKind(error),
+		});
+		return undefined;
+	}
+}
+
 export async function runGuard(
 	env: PaidAdsBindings,
 	at: Date,
@@ -389,20 +401,8 @@ export async function runGuard(
 		const { ids, rows } = await guardPage(connection, at, after);
 		const controls: PendingControl[] = [];
 		for (const row of rows) {
-			try {
-				const control = await guardDecision(
-					connection,
-					row,
-					at,
-					metaStatuses.get(row.id) ?? null,
-				);
-				if (control) controls.push(control);
-			} catch (error) {
-				console.warn("Ad guard failed:", {
-					ad_id: row.id,
-					error: failureKind(error),
-				});
-			}
+			const control = await runGuardRow(connection, row, at, metaStatuses);
+			if (control) controls.push(control);
 		}
 		await sendControls(connection, access, controls);
 		if (ids.length < pageSize) return;
@@ -418,15 +418,29 @@ type ReadingAd = {
 	until: string;
 };
 
+const centralDayFormat = new Intl.DateTimeFormat("en-CA", {
+	timeZone: "America/Chicago",
+	year: "numeric",
+	month: "2-digit",
+	day: "2-digit",
+});
+
+function centralDay(value: string | Date) {
+	return centralDayFormat.format(
+		typeof value === "string" ? new Date(value) : value,
+	);
+}
+
 function readingPage(connection: string, at: Date, after: string | undefined) {
 	const now = at.toISOString();
-	return nextTransaction(connection, "job", (tx) => {
+	const until = centralDay(at);
+	return nextTransaction(connection, "job", async (tx) => {
 		const page = tx
 			.selectFrom("ad as a")
-			.innerJoin("ad_handoff as activated", (join) =>
+			.innerJoin("ad_handoff", (join) =>
 				join
-					.onRef("activated.ad_id", "=", "a.id")
-					.on("activated.step", "=", "activated"),
+					.onRef("ad_handoff.ad_id", "=", "a.id")
+					.on("ad_handoff.step", "=", "activated"),
 			)
 			.innerJoin("ad_handoff as campaign", (join) =>
 				join
@@ -440,12 +454,7 @@ function readingPage(connection: string, at: Date, after: string | undefined) {
 				"a.id",
 				"campaign.external_id as campaign_id",
 				"meta_ad.external_id as meta_ad_id",
-				sql<string>`(activated.recorded_at at time zone 'America/Chicago')::date::text`.as(
-					"since",
-				),
-				sql<string>`(${now}::timestamptz at time zone 'America/Chicago')::date::text`.as(
-					"until",
-				),
+				"ad_handoff.recorded_at",
 			])
 			.where((eb) =>
 				eb.or([
@@ -459,7 +468,17 @@ function readingPage(connection: string, at: Date, after: string | undefined) {
 			)
 			.orderBy("a.id")
 			.limit(pageSize);
-		return (after ? page.where("a.id", ">", after) : page).execute();
+		const rows = await (after
+			? page.where("a.id", ">", after)
+			: page
+		).execute();
+		return rows.map(({ id, campaign_id, meta_ad_id, recorded_at }) => ({
+			id,
+			campaign_id,
+			meta_ad_id,
+			since: centralDay(recorded_at),
+			until,
+		}));
 	});
 }
 
@@ -497,6 +516,23 @@ async function readAd(
 	);
 }
 
+async function readOneAd(
+	connection: string,
+	access: MetaAdsAccess,
+	ad: ReadingAd,
+	at: Date,
+	metaStatuses: Map<string, string>,
+) {
+	try {
+		await readAd(connection, access, ad, at, metaStatuses);
+	} catch (error) {
+		console.warn("Ad spend reading failed:", {
+			ad_id: ad.id,
+			error: failureKind(error),
+		});
+	}
+}
+
 // Returns each read ad's Meta effective status for the guard pass in the same run.
 export async function readSpend(
 	env: PaidAdsBindings,
@@ -510,16 +546,8 @@ export async function readSpend(
 	let after: string | undefined;
 	for (;;) {
 		const page = await readingPage(connection, at, after);
-		for (const ad of page) {
-			try {
-				await readAd(connection, access, ad, at, metaStatuses);
-			} catch (error) {
-				console.warn("Ad spend reading failed:", {
-					ad_id: ad.id,
-					error: failureKind(error),
-				});
-			}
-		}
+		for (const ad of page)
+			await readOneAd(connection, access, ad, at, metaStatuses);
 		if (page.length < pageSize) return metaStatuses;
 		after = page.at(-1)?.id;
 	}

@@ -20,6 +20,7 @@ import {
 	setStatus,
 	uploadImage,
 } from "./meta-ads.ts";
+import { moveAd, settleControl } from "./transitions.ts";
 
 const steps = [
 	"campaign",
@@ -229,6 +230,86 @@ function handoff(ad: LaunchAd, step: Step) {
 	return id;
 }
 
+async function uploadAdImage(
+	ad: LaunchAd,
+	env: PaidAdsBindings,
+	access: MetaAdsAccess,
+): Promise<StepResult> {
+	const file = ad.image_document
+		? await env.POST_MEDIA?.get(ad.image_document)
+		: null;
+	if (!file) throw new Error("Post media unavailable");
+	const bytes = new Uint8Array(await file.arrayBuffer());
+	const uploaded = await uploadImage(access, {
+		bytes_base64: bytes.toBase64(),
+	});
+	return uploaded.outcome === "ok"
+		? { kind: "done", step: "image", external_id: uploaded.value }
+		: unfinished(uploaded);
+}
+
+async function createAdCreative(
+	ad: LaunchAd,
+	env: PaidAdsBindings,
+	access: MetaAdsAccess,
+): Promise<StepResult> {
+	const { page_id } = ad;
+	if (!page_id) throw new Error("Facebook Page ID unavailable");
+	const instagram = ad.version.placements.includes("instagram")
+		? await readInstagramAccount(access, { page_id })
+		: ({ outcome: "ok", value: null } as const);
+	if (instagram.outcome !== "ok") return unfinished(instagram);
+	const created = await createObject(access, {
+		edge: "adcreatives",
+		body: creativeBody({
+			ad_id: ad.id,
+			page_id,
+			instagram_user_id: instagram.value,
+			message: ad.message,
+			headline: ad.version.headline,
+			call_to_action: ad.version.call_to_action,
+			link: trackedLink(env, ad.code),
+			image_hash: ad.done.image ?? null,
+		}),
+	});
+	return created.outcome === "ok"
+		? { kind: "done", step: "creative", external_id: created.value }
+		: unfinished(created);
+}
+
+async function verifyAd(
+	ad: LaunchAd,
+	access: MetaAdsAccess,
+): Promise<StepResult> {
+	const campaign_id = handoff(ad, "campaign");
+	const read = await readBack(access, {
+		campaign_id,
+		ad_set_id: handoff(ad, "ad_set"),
+		ad_id: handoff(ad, "ad"),
+	});
+	if (read.outcome !== "ok") return unfinished(read);
+	return matchesApproval({ approved: ad.version, read: read.value }).length
+		? { kind: "fail", reason: "meta_mismatch" }
+		: { kind: "done", step: "verified", external_id: campaign_id };
+}
+
+async function activateAd(
+	ad: LaunchAd,
+	access: MetaAdsAccess,
+): Promise<StepResult> {
+	const campaign_id = handoff(ad, "campaign");
+	// The campaign goes last, so nothing delivers until every child is active.
+	for (const object_id of [
+		handoff(ad, "ad"),
+		handoff(ad, "ad_set"),
+		campaign_id,
+	]) {
+		const activated = await setStatus(access, { object_id, status: "ACTIVE" });
+		if (activated.outcome !== "ok") return unfinished(activated);
+	}
+	return { kind: "done", step: "activated", external_id: campaign_id };
+}
+
 async function runStep(
 	action: StepAction,
 	ad: LaunchAd,
@@ -258,44 +339,10 @@ async function runStep(
 					version: ad.version,
 				}),
 			);
-		case "upload:image": {
-			const file = ad.image_document
-				? await env.POST_MEDIA?.get(ad.image_document)
-				: null;
-			if (!file) throw new Error("Post media unavailable");
-			const bytes = new Uint8Array(await file.arrayBuffer());
-			const uploaded = await uploadImage(access, {
-				bytes_base64: bytes.toBase64(),
-			});
-			return uploaded.outcome === "ok"
-				? { kind: "done", step: "image", external_id: uploaded.value }
-				: unfinished(uploaded);
-		}
-		case "create:creative": {
-			const { page_id } = ad;
-			if (!page_id) throw new Error("Facebook Page ID unavailable");
-			const instagram = ad.version.placements.includes("instagram")
-				? await readInstagramAccount(access, { page_id })
-				: ({ outcome: "ok", value: null } as const);
-			if (instagram.outcome !== "ok") return unfinished(instagram);
-			const link = trackedLink(env, ad.code);
-			const created = await createObject(access, {
-				edge: "adcreatives",
-				body: creativeBody({
-					ad_id: ad.id,
-					page_id,
-					instagram_user_id: instagram.value,
-					message: ad.message,
-					headline: ad.version.headline,
-					call_to_action: ad.version.call_to_action,
-					link,
-					image_hash: ad.done.image ?? null,
-				}),
-			});
-			return created.outcome === "ok"
-				? { kind: "done", step: "creative", external_id: created.value }
-				: unfinished(created);
-		}
+		case "upload:image":
+			return uploadAdImage(ad, env, access);
+		case "create:creative":
+			return createAdCreative(ad, env, access);
 		case "create:ad":
 			return findOrCreate(
 				access,
@@ -307,47 +354,21 @@ async function runStep(
 					creative_id: handoff(ad, "creative"),
 				}),
 			);
-		case "verify": {
-			const campaign_id = handoff(ad, "campaign");
-			const read = await readBack(access, {
-				campaign_id,
-				ad_set_id: handoff(ad, "ad_set"),
-				ad_id: handoff(ad, "ad"),
-			});
-			if (read.outcome !== "ok") return unfinished(read);
-			return matchesApproval({ approved: ad.version, read: read.value }).length
-				? { kind: "fail", reason: "meta_mismatch" }
-				: { kind: "done", step: "verified", external_id: campaign_id };
-		}
-		case "activate": {
-			const campaign_id = handoff(ad, "campaign");
-			// The campaign goes last, so nothing delivers until every child is active.
-			for (const object_id of [
-				handoff(ad, "ad"),
-				handoff(ad, "ad_set"),
-				campaign_id,
-			]) {
-				const activated = await setStatus(access, {
-					object_id,
-					status: "ACTIVE",
-				});
-				if (activated.outcome !== "ok") return unfinished(activated);
-			}
-			return { kind: "done", step: "activated", external_id: campaign_id };
-		}
+		case "verify":
+			return verifyAd(ad, access);
+		case "activate":
+			return activateAd(ad, access);
 	}
 }
 
 // The claim time is the run's own clock, which launchStep compares; the lease is the database's.
 function claim(connection: string, id: string, at: Date) {
 	return nextTransaction(connection, "save", (tx) =>
-		tx
-			.updateTable("ad")
-			.set({
-				status: "launching",
-				launch_claimed_at: sql`coalesce(launch_claimed_at, ${at.toISOString()}::timestamptz)`,
-				launch_claimed_until: sql`now() + interval '2 minutes'`,
-			})
+		moveAd(tx, {
+			status: "launching",
+			launch_claimed_at: sql`coalesce(launch_claimed_at, ${at.toISOString()}::timestamptz)`,
+			launch_claimed_until: sql`now() + interval '2 minutes'`,
+		})
 			.where("id", "=", id)
 			.where("status", "in", ["approved", "launching"])
 			.where((eb) =>
@@ -380,9 +401,7 @@ function recordHandoff(
 
 function goLive(connection: string, id: string) {
 	return nextTransaction(connection, "save", (tx) =>
-		tx
-			.updateTable("ad")
-			.set({ status: "live", launch_claimed_until: null })
+		moveAd(tx, { status: "live", launch_claimed_until: null })
 			.where("id", "=", id)
 			.where("status", "=", "launching")
 			.execute(),
@@ -407,25 +426,68 @@ async function finish(
 	}
 	await nextTransaction(connection, "save", async (tx) => {
 		if (archive) await recordHandoff(tx, ad.id, "archived", campaign);
-		const moved = await tx
-			.updateTable("ad")
-			.set({ ...end, final_at: sql`now()`, launch_claimed_until: null })
+		const moved = await moveAd(tx, {
+			...end,
+			final_at: sql`now()`,
+			launch_claimed_until: null,
+		})
 			.where("id", "=", ad.id)
 			.where("status", "in", ["approved", "launching"])
 			.executeTakeFirst();
 		if (!moved.numUpdatedRows) return;
-		await tx
-			.updateTable("ad_control")
-			.set({ outcome: "applied", settled_at: sql`now()` })
+		await settleControl(tx, "applied")
 			.where("ad_id", "=", ad.id)
 			.where("action", "=", "stop")
-			.where("outcome", "=", "pending")
 			.execute();
 	});
 }
 
 const readAd = (connection: string, id: string) =>
 	nextTransaction(connection, "job", (tx) => readLaunchAd(tx, id));
+
+async function advanceLaunch(
+	connection: string,
+	env: PaidAdsBindings,
+	access: MetaAdsAccess,
+	ad: LaunchAd,
+	at: Date,
+	deadline: number,
+): Promise<boolean> {
+	const action = decide(ad, at);
+	if (action === "skip" || action === "claim") return false;
+	if (action === "live") {
+		await goLive(connection, ad.id);
+		return false;
+	}
+	if (action === "stop") {
+		await finish(connection, access, ad, {
+			status: "stopped",
+			reason: ad.stop_reason ?? "partner_stop",
+		});
+		return false;
+	}
+	if (action === "fail:flight_passed" || action === "fail:launch_unconfirmed") {
+		await finish(connection, access, ad, {
+			status: "failed",
+			reason: action.slice("fail:".length),
+		});
+		return false;
+	}
+	if (Date.now() > deadline) return false;
+	const result = await runStep(action, ad, env, access);
+	if (result.kind === "retry") return false;
+	if (result.kind === "fail") {
+		await finish(connection, access, ad, {
+			status: "failed",
+			reason: result.reason,
+		});
+		return false;
+	}
+	await nextTransaction(connection, "save", (tx) =>
+		recordHandoff(tx, ad.id, result.step, result.external_id),
+	);
+	return true;
+}
 
 async function launchAd(
 	connection: string,
@@ -442,30 +504,8 @@ async function launchAd(
 	for (;;) {
 		const ad = await readAd(connection, id);
 		if (!ad) return;
-		const action = decide(ad, at);
-		if (action === "skip" || action === "claim") return;
-		if (action === "live") return goLive(connection, id);
-		if (action === "stop")
-			return finish(connection, access, ad, {
-				status: "stopped",
-				reason: ad.stop_reason ?? "partner_stop",
-			});
-		if (action === "fail:flight_passed" || action === "fail:launch_unconfirmed")
-			return finish(connection, access, ad, {
-				status: "failed",
-				reason: action.slice("fail:".length),
-			});
-		if (Date.now() > deadline) return;
-		const result = await runStep(action, ad, env, access);
-		if (result.kind === "retry") return;
-		if (result.kind === "fail")
-			return finish(connection, access, ad, {
-				status: "failed",
-				reason: result.reason,
-			});
-		await nextTransaction(connection, "save", (tx) =>
-			recordHandoff(tx, id, result.step, result.external_id),
-		);
+		const more = await advanceLaunch(connection, env, access, ad, at, deadline);
+		if (!more) return;
 	}
 }
 
@@ -495,6 +535,23 @@ function candidatePage(
 	});
 }
 
+async function launchOneAd(
+	connection: string,
+	env: PaidAdsBindings,
+	access: MetaAdsAccess,
+	id: string,
+	now: Date,
+) {
+	try {
+		await launchAd(connection, env, access, id, now);
+	} catch (error) {
+		console.warn("Ad launch failed:", {
+			ad_id: id,
+			error: failureKind(error),
+		});
+	}
+}
+
 export async function runAdLauncher(
 	env: PaidAdsBindings,
 	at?: Date,
@@ -507,16 +564,8 @@ export async function runAdLauncher(
 	let after: { created_at: string; id: string } | undefined;
 	for (;;) {
 		const candidates = await candidatePage(connection, after);
-		for (const { id } of candidates) {
-			try {
-				await launchAd(connection, env, access, id, now);
-			} catch (error) {
-				console.warn("Ad launch failed:", {
-					ad_id: id,
-					error: failureKind(error),
-				});
-			}
-		}
+		for (const { id } of candidates)
+			await launchOneAd(connection, env, access, id, now);
 		if (candidates.length < pageSize) return;
 		after = candidates.at(-1);
 	}

@@ -360,8 +360,26 @@ test("ad links match the post, controls have one pending ask, and Engine grants 
 		const control = `insert into ad_control (ad_id, action, requested_by_user_id)
 			values ('${ad}', 'pause', '${partner}')`;
 		await db.query(
-			`${draft(ad)}; ${version(ad)}; set local role engine; ${control}`,
+			`${draft(ad)}; ${version(ad)}; ${version(ad, { number: 2 })}; ${approval(ad, 2)};
+			insert into ad_handoff (ad_id, step, external_id) values ('${ad}', 'campaign', 'camp-1');
+			set local role engine; ${control}`,
 		);
+		const checked = await db.query<{
+			previous_version: number | null;
+			created_at: string;
+			by_account_partner: boolean;
+			recorded_at: string;
+		}>(`
+			select v.previous_version, v.created_at, a.by_account_partner, h.recorded_at
+			from ad_version v
+			join ad_approval a on a.ad_id = v.ad_id and a.version = v.version
+			join ad_handoff h on h.ad_id = v.ad_id and h.step = 'campaign'
+			where v.ad_id = '${ad}' and v.version = 2
+		`);
+		assert.equal(checked.rows[0]?.previous_version, 1);
+		assert.ok(checked.rows[0]?.created_at);
+		assert.equal(checked.rows[0]?.by_account_partner, true);
+		assert.ok(checked.rows[0]?.recorded_at);
 		await refuses(link("ads0002", otherPost), "tracked_link_ad_promotes_post");
 		await db.query(link("ads0001", post));
 		await refuses(link("ads0002", post), "tracked_link_one_per_ad");

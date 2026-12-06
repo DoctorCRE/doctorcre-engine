@@ -105,8 +105,9 @@ create table ad_spend_reading (
 );
 
 alter table tracked_link add column ad_id uuid,
-	add constraint tracked_link_ad_promotes_post foreign key (ad_id, post_id) references ad (id, post_id);
-create unique index tracked_link_one_per_ad on tracked_link (ad_id) where ad_id is not null;
+	add constraint tracked_link_ad_promotes_post foreign key (ad_id, post_id) references ad (id, post_id) not valid,
+	add constraint tracked_link_one_per_ad unique (ad_id);
+alter table tracked_link validate constraint tracked_link_ad_promotes_post;
 
 create function ad_status_moves() returns trigger
 language plpgsql as $$

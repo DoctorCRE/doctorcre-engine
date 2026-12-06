@@ -18,6 +18,7 @@ import {
 } from "./guard.ts";
 import { metaAccess } from "./launcher.ts";
 import { type MetaAdsAccess, setStatus } from "./meta-ads.ts";
+import { moveAd, settleControl } from "./transitions.ts";
 
 type ControlsEnv = NextSaveEnv & {
 	Bindings: { META_ADS_TOKEN?: string; META_AD_ACCOUNT_ID?: string };
@@ -184,17 +185,16 @@ async function pauseOrStop(
 			requireStatus(ad, allowed[action]);
 			await supersedePending(tx, [ad_id]);
 			const control = await askControl(tx, ad_id, action);
-			await tx
-				.updateTable("ad")
-				.set(
-					action === "pause"
-						? { status: "paused" }
-						: {
-								status: "stopped",
-								reason: "partner_stop",
-								final_at: sql`now()`,
-							},
-				)
+			await moveAd(
+				tx,
+				action === "pause"
+					? { status: "paused" }
+					: {
+							status: "stopped",
+							reason: "partner_stop",
+							final_at: sql`now()`,
+						},
+			)
 				.where("id", "=", ad_id)
 				.execute();
 			const controls: PendingControl[] = [{ id: control.id, ad_id, action }];
@@ -268,11 +268,8 @@ async function resumeAtMeta(
 		: undefined;
 	if (activated?.outcome === "ok") {
 		const live = await nextTransaction(connection, "save", async (tx) => {
-			const applied = await tx
-				.updateTable("ad_control")
-				.set({ outcome: "applied", settled_at: sql`now()` })
+			const applied = await settleControl(tx, "applied")
 				.where("id", "=", control_id)
-				.where("outcome", "=", "pending")
 				.executeTakeFirst();
 			// A replay of the same request may have applied it first.
 			if (!applied.numUpdatedRows)
@@ -285,9 +282,7 @@ async function resumeAtMeta(
 							.executeTakeFirstOrThrow()
 					).outcome === "applied"
 				);
-			await tx
-				.updateTable("ad")
-				.set({ status: "live" })
+			await moveAd(tx, { status: "live" })
 				.where("id", "=", ad_id)
 				.where("status", "=", "paused")
 				.execute();
@@ -301,12 +296,7 @@ async function resumeAtMeta(
 			? await setStatus(access, { object_id: campaign, status: "PAUSED" })
 			: undefined;
 	await nextTransaction(connection, "save", async (tx) => {
-		await tx
-			.updateTable("ad_control")
-			.set({ outcome: "refused", settled_at: sql`now()` })
-			.where("id", "=", control_id)
-			.where("outcome", "=", "pending")
-			.execute();
+		await settleControl(tx, "refused").where("id", "=", control_id).execute();
 		if (!paused || paused.outcome === "ok" || !state.requested_by_user_id)
 			return;
 		// The guard resends a pending pause every minute until Meta confirms it.
@@ -381,13 +371,11 @@ export const adControls = new Hono<ControlsEnv>()
 		const saved = await answered(
 			c,
 			runNextSave(admitted.connectionString, save, async (tx) => {
-				const stopped = await tx
-					.updateTable("ad")
-					.set({
-						status: "stopped",
-						reason: "partner_stop_all",
-						final_at: sql`now()`,
-					})
+				const stopped = await moveAd(tx, {
+					status: "stopped",
+					reason: "partner_stop_all",
+					final_at: sql`now()`,
+				})
 					.where("status", "in", allowed.stop)
 					.returning("id")
 					.execute();

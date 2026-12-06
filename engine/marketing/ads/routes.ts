@@ -17,6 +17,7 @@ import {
 	adVersionInput,
 	checkAdVersion,
 } from "./rules.ts";
+import { moveAd } from "./transitions.ts";
 
 type PaidAdsEnv = NextSaveEnv & {
 	Variables: {
@@ -435,9 +436,7 @@ function approveAd(c: Context<PaidAdsEnv>, id: string) {
 					.insertInto("ad_approval")
 					.values({ ad_id: ad.id, version, approved_by_user_id: ACTING_USER })
 					.execute();
-				await db
-					.updateTable("ad")
-					.set({ status: "approved" })
+				await moveAd(db, { status: "approved" })
 					.where("id", "=", ad.id)
 					.execute();
 				return { ad_id: ad.id, status: "approved", version };
@@ -468,9 +467,7 @@ function discardAd(c: Context<PaidAdsEnv>, id: string) {
 					.where("step", "=", "campaign")
 					.executeTakeFirst();
 				if (campaign) throw new AdRefusal("ad_not_discardable");
-				await db
-					.updateTable("ad")
-					.set({ status: "discarded", final_at: sql<string>`now()` })
+				await moveAd(db, { status: "discarded", final_at: sql<string>`now()` })
 					.where("id", "=", ad.id)
 					.execute();
 				return { ad_id: ad.id, status: "discarded" };

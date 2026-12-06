@@ -25,17 +25,18 @@
 | tracked_link_code_post_id_key     | UNIQUE      | UNIQUE (code, post_id)                                  |
 | tracked_link_destination_check    | CHECK       | CHECK ((destination ~ '^https://[^[:space:]]+$'::text)) |
 | tracked_link_destination_not_null | n           | NOT NULL destination                                    |
+| tracked_link_one_per_ad           | UNIQUE      | UNIQUE (ad_id)                                          |
 | tracked_link_pkey                 | PRIMARY KEY | PRIMARY KEY (code)                                      |
 | tracked_link_post_id_fkey         | FOREIGN KEY | FOREIGN KEY (post_id) REFERENCES post(id)               |
 | tracked_link_post_id_not_null     | n           | NOT NULL post_id                                        |
 
 ## Indexes
 
-| Name                          | Definition                                                                                                     |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| tracked_link_code_post_id_key | CREATE UNIQUE INDEX tracked_link_code_post_id_key ON next.tracked_link USING btree (code, post_id)             |
-| tracked_link_one_per_ad       | CREATE UNIQUE INDEX tracked_link_one_per_ad ON next.tracked_link USING btree (ad_id) WHERE (ad_id IS NOT NULL) |
-| tracked_link_pkey             | CREATE UNIQUE INDEX tracked_link_pkey ON next.tracked_link USING btree (code)                                  |
+| Name                          | Definition                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| tracked_link_code_post_id_key | CREATE UNIQUE INDEX tracked_link_code_post_id_key ON next.tracked_link USING btree (code, post_id) |
+| tracked_link_one_per_ad       | CREATE UNIQUE INDEX tracked_link_one_per_ad ON next.tracked_link USING btree (ad_id)               |
+| tracked_link_pkey             | CREATE UNIQUE INDEX tracked_link_pkey ON next.tracked_link USING btree (code)                      |
 
 ---
 
