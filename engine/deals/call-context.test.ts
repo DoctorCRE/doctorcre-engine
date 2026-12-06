@@ -3,11 +3,12 @@ import { after, before, test } from "node:test";
 import { z } from "zod";
 import { readSchema } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
+import { countDriverCalls } from "../test-driver-calls.ts";
 import worker from "../worker.ts";
 
 const id = (n: number) =>
 	`00000000-0000-4000-8000-${n.toString(16).padStart(12, "0")}`;
-const { db, setup, cleanup, request } = doorTest();
+const { db, setup, cleanup, request, writerUrl } = doorTest();
 const callCapture = { job: "call_capture", for_user: "joe" };
 
 before(async () => {
@@ -311,9 +312,16 @@ test("native capture refuses another claim and validates every recipient against
 	);
 });
 
-test("concurrent upload and filing retries save one call and one proposal per effect", async () => {
+test("concurrent capture retries save one call and record all effect outcomes in one batch", async (t) => {
 	const session = nativeCall(id(902));
-	assert.equal((await session.claim()).status, 201);
+	const claims = await Promise.all([session.claim(), session.claim()]);
+	assert.deepEqual(claims.map(({ status }) => status).sort(), [200, 201]);
+	assert.deepEqual(claims[0]?.body, claims[1]?.body);
+	assert.equal(
+		(await session.call("", { started_at: startedAt, deal_ids: [id(10)] }))
+			.status,
+		409,
+	);
 	const candidates = [
 		{
 			kind: "next_step",
@@ -369,7 +377,10 @@ test("concurrent upload and filing retries save one call and one proposal per ef
 		);
 	}
 
-	const filings = await Promise.all([session.file(), session.file()]);
+	const { result: filings, calls } = await countDriverCalls(t, writerUrl, () =>
+		Promise.all([session.file(), session.file()]),
+	);
+	assert.ok(calls <= 38, `Filing and its replay sent ${calls} driver calls`);
 	assert.deepEqual(filings.map((result) => result.status).sort(), [200, 201]);
 	const report = z
 		.object({ activity_id: z.uuid(), about: z.unknown() })
@@ -395,6 +406,17 @@ test("concurrent upload and filing retries save one call and one proposal per ef
 		[report.activity_id],
 	);
 	assert.equal(activity.rowCount, 1);
+	assert.deepEqual(
+		report.effects,
+		rows.rows.toReversed().map(({ id: proposal_id, deal_id }, i) => ({
+			effect_key: ["note", "step"][i],
+			deal_id,
+			kind: ["log_call", "next_step"][i],
+			proposal_id,
+			applied: null,
+			refusal: null,
+		})),
+	);
 	for (const [index, decision] of ["accept", "dismiss"].entries()) {
 		const proposal = rows.rows[index];
 		const response = await request(
@@ -526,8 +548,17 @@ test("plain phase and next-step changes go on the call and can be undone once", 
 		});
 	assert.equal((await undo("move", "dell")).status, 404);
 	for (const effect of ["move", "step"]) {
-		assert.equal((await undo(effect, "joe")).status, 200);
-		assert.equal((await undo(effect, "joe")).status, 200);
+		const replies = await Promise.all([
+			undo(effect, "joe"),
+			undo(effect, "joe"),
+		]);
+		for (const response of replies) {
+			assert.equal(response.status, 200);
+			assert.deepEqual(await response.json(), {
+				effect_key: effect,
+				status: "undone",
+			});
+		}
 	}
 	assert.deepEqual((await session.call()).body.undone_effects, [
 		"move",

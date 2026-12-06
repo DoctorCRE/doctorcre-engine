@@ -26,7 +26,12 @@ import {
 import { asText, inJsonbOrder, type Reader } from "../reader.ts";
 import { searchableLead } from "../search/records.ts";
 import { UUID } from "../uuid.ts";
-import { readLeadBoard, readNextLeadBoard } from "./board.ts";
+import {
+	type NextLeadBoardRow,
+	nextLeadBoardRows,
+	nextLeadWorkspace,
+	readLeadBoard,
+} from "./board.ts";
 
 export type HistoryCursors = {
 	correspondence: LeadCorrespondenceCursor | null;
@@ -97,11 +102,16 @@ export function historyCursors(
 		: { correspondence: parsed, stageHistory };
 }
 
+type OpenedLead = {
+	id: string;
+	fields: LeadDetailFields;
+	doc_jobs_installed: boolean;
+};
+
 // Each page fetches one row past 100 to tell whether an older page exists.
 // The old detail also re-sent `est_lease_event` and `segment` from `lead`,
 // the same values the board row already carries.
 const detailFields = (
-	db: Reader | Transaction<NextDB>,
 	sources: {
 		lead: RawBuilder<unknown>;
 		correspondence: RawBuilder<unknown>;
@@ -123,11 +133,7 @@ const detailFields = (
 		? sql`(occurred_at, mutation_order) < (select occurred_at, mutation_order
 			from stage_history where mutation_order = ${stageHistory}::bigint)`
 		: sql`mutation_order < ${stageHistory}::bigint`;
-	return sql<{
-		id: string;
-		fields: LeadDetailFields;
-		doc_jobs_installed: boolean;
-	}>`with opened_lead as materialized (${sources.lead}),
+	return sql<OpenedLead>`with opened_lead as materialized (${sources.lead}),
 	correspondence as materialized (
 		${sources.correspondence}
 	), correspondence_tail as materialized (
@@ -162,7 +168,7 @@ const detailFields = (
 			'next_cursor', case when (select count(*) > 100 from stage_tail) then
 				(select e.mutation_order::text from stage_page e order by ${stageAscending} limit 1) end)
 	) as fields, ${sources.docJobsInstalled} as doc_jobs_installed
-	from opened_lead l`.execute(db);
+	from opened_lead l`;
 };
 
 const legacyDetail = (leadId: string) => ({
@@ -174,21 +180,11 @@ const legacyDetail = (leadId: string) => ({
 	stages: sql`select * from v_lead_workspace_stage_history where lead_id = ${leadId}::uuid`,
 });
 
-const nextDetail = (leadId: string, exact: boolean) => ({
+const nextDetail = {
 	sourceEmail: sql`select activity_id from lead_email_attention where party_id = l.id`,
 	docJobsInstalled: sql<boolean>`to_regclass('next.doc_child_job') is not null`,
-	lead: sql`select r.party_id as id,
-		(select concat(number, ' x' || extension) from party_phone
-			where party_id = r.party_id and is_primary) as phone,
-		(select address from party_email where party_id = r.party_id and is_primary) as email,
-		null::text as notes
-	from party_role r where r.role = 'lead' and r.party_id = ${
-		exact
-			? sql`${leadId}::uuid`
-			: sql`coalesce(
-		(select party_id from outside_id where source = 'old_system_lead' and value = ${leadId}),
-		${leadId}::uuid)`
-	}`,
+	lead: sql`select (b.contact->>'party_id')::uuid as id, b.contact->>'phone' as phone,
+		b.contact->>'email' as email, null::text as notes`,
 	correspondence: sql`select a.id, a.kind, a.happened_at as occurred_at, a.reached as connected,
 		coalesce(es.text, a.summary, e.subject) as summary, e.body as detail, a.changed_by_job as source
 	from opened_lead l join activity_about link on link.party_id = l.id
@@ -218,7 +214,7 @@ const nextDetail = (leadId: string, exact: boolean) => ({
 		case when prior_stage = 'nurture' then 'nurture_drip' else prior_stage end as prior_stage,
 		case when stage = 'nurture' then 'nurture_drip' else stage end as stage
 	from entries`,
-});
+};
 
 // The old detail merged the board row and the detail fields as one jsonb
 // object, then appended the advice, the label and the research summary.
@@ -250,7 +246,9 @@ export async function readLeadDetail(
 ) {
 	// The id cast runs first, so a malformed id is refused before any board
 	// limit, as in the old single statement.
-	const [opened] = (await detailFields(db, legacyDetail(leadId), cursors)).rows;
+	const [opened] = (
+		await detailFields(legacyDetail(leadId), cursors).execute(db)
+	).rows;
 	const board = await readLeadBoard(db);
 	if ("error" in board) return board;
 	const lead = board.leads.find((l) => l.id === opened?.id);
@@ -319,15 +317,19 @@ export async function readNextLeadDetail(
 	cursors: HistoryCursors,
 	{ exact = false } = {},
 ) {
-	const [opened] = (
-		await detailFields(
-			db,
-			nextDetail(leadId.toLowerCase(), exact),
-			cursors,
-			"occurred_at",
-		)
-	).rows;
-	const board = await readNextLeadBoard(db, { partyId: opened?.id ?? null });
+	const normalized = leadId.toLowerCase();
+	const partyId = exact
+		? sql`${normalized}::uuid`
+		: sql`coalesce(
+			(select party_id from outside_id where source = 'old_system_lead' and value = ${normalized}),
+			${normalized}::uuid)`;
+	const { rows } = await sql<NextLeadBoardRow & OpenedLead>`
+		with lead_board as materialized (${nextLeadBoardRows(partyId)})
+		select b.*, opened.* from lead_board b
+		cross join lateral (${detailFields(nextDetail, cursors, "occurred_at")}) opened
+		limit 1`.execute(db);
+	const [opened] = rows;
+	const board = await nextLeadWorkspace(db, rows);
 	if ("error" in board) return board;
 	const [lead] = board.leads;
 	if (!opened || !lead)
