@@ -596,6 +596,14 @@ test("an overlapping resume replay that times out never pauses an ad already mov
 	});
 	await withControls(async (db, env) => {
 		const ad = await insertAd(db, 320, "paused");
+		let firstAtMeta!: () => void;
+		const firstStarted = new Promise<void>((resolve) => {
+			firstAtMeta = resolve;
+		});
+		let secondAtMeta!: () => void;
+		const secondStarted = new Promise<void>((resolve) => {
+			secondAtMeta = resolve;
+		});
 		let releaseSecond!: () => void;
 		const secondReady = new Promise<void>((resolve) => {
 			releaseSecond = resolve;
@@ -610,8 +618,13 @@ test("an overlapping resume replay that times out never pauses an ad already mov
 				const body = init?.body ? JSON.parse(String(init.body)) : undefined;
 				sent.push({ url, body });
 				seen += 1;
-				if (seen === 1) return Response.json({ success: true });
+				if (seen === 1) {
+					firstAtMeta();
+					await secondStarted;
+					return Response.json({ success: true });
+				}
 				if (seen === 2) {
+					secondAtMeta();
 					await secondReady;
 					throw new Error("timed out");
 				}
@@ -621,6 +634,7 @@ test("an overlapping resume replay that times out never pauses an ad already mov
 
 		const body = { idempotency_key: key(320), action: "resume" };
 		const first = call(`/${ad}/control`, body, env);
+		await firstStarted;
 		const second = call(`/${ad}/control`, body, env);
 		await answer(await first, 200, { ad_id: ad, status: "live" });
 		releaseSecond();
@@ -644,9 +658,13 @@ test("an overlapping resume replay cannot move an ad live after a timed-out resu
 	});
 	await withControls(async (db, env) => {
 		const ad = await insertAd(db, 321, "paused");
-		let bothActiveStarted!: () => void;
-		const bothActive = new Promise<void>((resolve) => {
-			bothActiveStarted = resolve;
+		let firstAtMeta!: () => void;
+		const firstStarted = new Promise<void>((resolve) => {
+			firstAtMeta = resolve;
+		});
+		let secondAtMeta!: () => void;
+		const secondStarted = new Promise<void>((resolve) => {
+			secondAtMeta = resolve;
 		});
 		let pauseInFlight!: () => void;
 		const pauseStarted = new Promise<void>((resolve) => {
@@ -668,9 +686,12 @@ test("an overlapping resume replay cannot move an ad live after a timed-out resu
 				if ((body as { status?: string } | undefined)?.status === "ACTIVE") {
 					activeCalls += 1;
 					const callNumber = activeCalls;
-					if (callNumber === 2) bothActiveStarted();
-					await bothActive;
-					if (callNumber === 1) throw new Error("timed out");
+					if (callNumber === 1) {
+						firstAtMeta();
+						await secondStarted;
+						throw new Error("timed out");
+					}
+					secondAtMeta();
 					// Wait until the timed-out request has started sending PAUSED.
 					await pauseStarted;
 					return Response.json({ success: true });
@@ -692,6 +713,7 @@ test("an overlapping resume replay cannot move an ad live after a timed-out resu
 
 		const body = { idempotency_key: key(321), action: "resume" };
 		const first = call(`/${ad}/control`, body, env);
+		await firstStarted;
 		const second = call(`/${ad}/control`, body, env);
 		// Second completes while first's PAUSED is still in flight; it must see refused and undo.
 		await answer(await second, 502, { error: "meta_unconfirmed" });
