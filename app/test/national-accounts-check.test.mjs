@@ -22,7 +22,7 @@ test('account boot leaves theme to <html> and never toggles a body theme class',
   const css = await readFile(new URL('../css/app.css', import.meta.url), 'utf8');
   assert.doesNotMatch(css, /body\.(night|color-assist)/, 'app.css reads theme from <html>, not body aliases');
   assert.match(css, /:root\[data-color-assist="on"\]/);
-  assert.match(app, /renderAccountCards\(state.accounts/);
+  assert.match(app, /accountCards\(\s*state\.accounts/);
 });
 
 const portfolioFixture = {

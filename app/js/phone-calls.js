@@ -1,3 +1,4 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { watchPresence } from './visibility-poll.mjs';
 import { openPhoneCallAudio, PHONE_CALL_AUDIO_TOUR as tour_id } from '../tours/day-store.js';
 import { createDayRecorder } from '../tours/day-recorder.js';
@@ -6,9 +7,9 @@ import { createLiveClient } from './live-client.js';
 import { callChangeText, dayLabel, undoRefusal } from './call-outcomes.js';
 import { dealsSaveToEngine, resolveDealroomBoot } from './boot-mode.js';
 
+const { el } = domElements();
 const $ = id => document.getElementById(id);
 const engineSaves = dealsSaveToEngine();
-const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const notice = message => { if (!disposed) $('phoneNotice').textContent = message; };
 const api = createPhoneCallClient();
 let store, recorder, scope, client, disposed = false, busy = false, currentId = null;
@@ -88,10 +89,49 @@ async function metadata(audio, started_at, consent_announced_at, seconds) {
   const digest = await crypto.subtle.digest('SHA-256', await audio.arrayBuffer());
   return { sha256: [...new Uint8Array(digest)].map(b => b.toString(16).padStart(2, '0')).join(''), byte_count: audio.size, duration_seconds, mime_type, started_at, consent_announced_at };
 }
+const pendingLabels = {
+  recording: "Recording",
+  failed: "Failed",
+  queued: "Uploaded — waiting for the Studio",
+  expired: "Transfer again",
+  transferred: "Transferred",
+};
+const needsReview = status => ["held_review", "needs_attention"].includes(status);
+const showPending = row => row.audio?.size || row.status === "recording" || row.status === "transferred" || needsReview(row.status);
+
+function localRecording(row, held) {
+  if (!row.audio?.size) return null;
+  const caption = row.status === "queued" ? "Check status" : row.status === "expired" ? "Transfer again" : "Transfer recording";
+  return [
+    el("audio", { controls: "", src: "", "data-audio": row.id ?? "" }),
+    el("p", { class: "phone-meta" }, "Saved on this device"),
+    held ? null : el("button", { "data-transfer": row.id ?? "", disabled: row.status === "recording" || busy ? "" : null }, caption),
+  ];
+}
+
+function pendingRecording(row) {
+  const held = needsReview(row.status);
+  const badge = row.id === transferringId ? "Transferring…" : pendingLabels[row.status] || labels[row.status] || "Pending transfer";
+  const reason = statusReason({ state: row.status, reason: row.reason, open_questions: row.open_questions });
+  const stopped = stopMessage(row);
+  return el("article", { class: "phone-row" },
+    el("strong", null, row.name || "Microphone recording"),
+    el("span", { class: "phone-badge" }, String(badge)),
+    held || row.status === "transferred" ? el("a", { href: `/calls?session=${encodeURIComponent(row.session_id ?? "")}` }, "Review call") : null,
+    reason ? el("p", null, reason) : null,
+    stopped ? el("p", null, stopped) : null,
+    row.interrupted && !stopped ? el("p", null,
+      "Recording interrupted. Review the saved audio before transferring. Start a new recording to continue.",
+    ) : null,
+    held ? el("button", { "data-status": row.id ?? "", disabled: busy ? "" : null }, "Check status") : null,
+    localRecording(row, held),
+  );
+}
+
 async function pending() {
   const rows = await recorder.recover(await store.list(scope, tour_id));
   if (disposed) return;
-  $('phonePending').innerHTML = rows.filter(r => r.audio?.size || r.status === 'recording' || r.status === 'transferred' || ['held_review', 'needs_attention'].includes(r.status)).map(r => `<article class="phone-row"><strong>${esc(r.name || 'Microphone recording')}</strong><span class="phone-badge">${r.id === transferringId ? 'Transferring…' : r.status === 'recording' ? 'Recording' : r.status === 'failed' ? 'Failed' : r.status === 'queued' ? 'Uploaded — waiting for the Studio' : r.status === 'expired' ? 'Transfer again' : r.status === 'transferred' ? 'Transferred' : labels[r.status] || 'Pending transfer'}</span>${['transferred', 'held_review', 'needs_attention'].includes(r.status) ? `<a href="/calls?session=${esc(r.session_id)}">Review call</a>` : ''}${statusReason({ state: r.status, reason: r.reason, open_questions: r.open_questions }) ? `<p>${esc(statusReason({ state: r.status, reason: r.reason, open_questions: r.open_questions }))}</p>` : ''}${stopMessage(r) ? `<p>${esc(stopMessage(r))}</p>` : ''}${r.interrupted && !stopMessage(r) ? '<p>Recording interrupted. Review the saved audio before transferring. Start a new recording to continue.</p>' : ''}${['held_review', 'needs_attention'].includes(r.status) ? `<button data-status="${esc(r.id)}" ${busy ? 'disabled' : ''}>Check status</button>` : ''}${r.audio?.size ? `<audio controls src="" data-audio="${esc(r.id)}"></audio><p class="phone-meta">Saved on this device</p>${['held_review', 'needs_attention'].includes(r.status) ? '' : `<button data-transfer="${esc(r.id)}" ${r.status === 'recording' || busy ? 'disabled' : ''}>${r.status === 'queued' ? 'Check status' : r.status === 'expired' ? 'Transfer again' : 'Transfer recording'}</button>`}` : ''}</article>`).join('');
+  $('phonePending').replaceChildren(...rows.filter(showPending).map(pendingRecording));
   for (const player of $('phonePending').querySelectorAll('audio')) {
     const url = URL.createObjectURL(rows.find(r => r.id === player.dataset.audio).audio);
     player.src = url; player.onloadeddata = () => URL.revokeObjectURL(url);
@@ -152,55 +192,168 @@ function review(id, { fresh = false } = {}) {
 }
 
 async function readReview(id) {
-  if (!sessionId(id)) throw new Error('Enter a valid call session ID.');
+  if (!sessionId(id)) throw new Error("Enter a valid call session ID.");
   const generation = ++reviewGeneration;
   const result = await api.report(id);
   if (disposed || generation !== reviewGeneration) return;
   const sameCall = currentId === id;
   currentId = id;
-  $('phoneCalls').classList.add('has-review');
-  const url = new URL(location.href); url.searchParams.set('session', id); history.replaceState(null, '', url);
+  $("phoneCalls").classList.add("has-review");
+  const url = new URL(location.href);
+  url.searchParams.set("session", id);
+  history.replaceState(null, "", url);
   if (!sameCall) {
-    $('phoneSession').value = id;
-    $('phoneOpen').hidden = true;
+    $("phoneSession").value = id;
+    $("phoneOpen").hidden = true;
   }
   if (!sameCall || !result.report) {
     guide?.dispose();
     guide = null;
-    $('phoneOutcomes')?.remove();
+    $("phoneOutcomes")?.remove();
   }
   renderReviewQuestions(id, result.review_questions, sameCall);
-  const summary = $('phoneReviewSummary');
-  const details = sameCall ? summary.querySelector('details') : null;
+  const summary = $("phoneReviewSummary");
+  const details = sameCall ? summary.querySelector("details") : null;
   const expanded = details?.open;
-  const restoreFocus = details?.querySelector('summary') === document.activeElement;
-  $('phoneReviewStatus').innerHTML = `${result.report ? '' : `<span class="phone-badge">${esc(Object.hasOwn(labels, result.state) ? labels[result.state] : 'Status unavailable')}</span>`}${statusReason(result) ? `<p>${esc(statusReason(result))}</p>` : ''}<p><a href="${esc(url.pathname + url.search)}">Review link for another authorized device</a></p>`;
-  summary.innerHTML = `${result.report ? `<details${expanded ? ' open' : ''}><summary>Call summary and notes</summary><h3>Summary</h3><p>${esc(result.report.summary)}</p>${result.report.decisions.length ? `<h3>Decisions</h3><ul>${result.report.decisions.map(s => `<li>${esc(s)}</li>`).join('')}</ul>` : ''}<p class="phone-hint">Speaker attribution may be ambiguous in a single track.${engineSaves ? '' : ' Check who said what in the review above.'}</p><h3>Assigned actions</h3>${(result.actions || []).map(r => `<div class="phone-row"><strong>${esc(r.action)}</strong><p>${esc(({ joe: 'Joe', dell: 'Dell' })[r.assignee] || r.assignee)} · ${esc(r.due_on || 'No due date')}</p></div>`).join('') || '<p>No assigned actions.</p>'}${engineSaves ? '' : `<h3>Deal changes</h3>${(result.deal_updates || []).map(r => `<div class="phone-row"><p>${esc(r.payload?.text || r.payload?.summary || r.payload?.value || r.kind)}</p></div>`).join('') || '<p>No deal changes.</p>'}`}<h3>Open questions</h3><ul>${result.report.open_questions.map(s => `<li>${esc(s)}</li>`).join('')}</ul></details>` : statusReason(result) ? '' : '<p>The call service is waiting for transfer or processing. Refresh to check again.</p>'}${result.report ? '' : '<button id="phoneRefresh">Refresh review</button>'}<button id="phoneAnother">Open another call</button>`;
-  if (restoreFocus) summary.querySelector('summary')?.focus({ preventScroll: true });
+  const restoreFocus = details?.querySelector("summary") === document.activeElement;
+  $("phoneReviewStatus").replaceChildren(
+    ...childNodes([
+      result.report
+        ? ""
+        : el("span", { class: "phone-badge" },
+            String((Object.hasOwn(labels, result.state) ? labels[result.state] : "Status unavailable") ?? ""),
+          ),
+      statusReason(result) ? el("p", null, String(statusReason(result) ?? "")) : "",
+      el("p", null,
+        el("a", { href: url.pathname + url.search ?? "" }, "Review link for another authorized device"),
+      ),
+    ]),
+  );
+  summary.replaceChildren(
+    ...childNodes([
+      result.report
+        ? el("details", { open: expanded ? "" : null },
+            el("summary", null, "Call summary and notes"),
+            el("h3", null, "Summary"),
+            el("p", null, String(result.report.summary ?? "")),
+            result.report.decisions.length
+              ? [
+                  el("h3", null, "Decisions"),
+                  el("ul", null,
+                    result.report.decisions.map((s) => el("li", null, String(s ?? ""))),
+                  ),
+                ]
+              : "",
+            el("p", { class: "phone-hint" },
+              "Speaker attribution may be ambiguous in a single track.",
+              engineSaves ? "" : " Check who said what in the review above.",
+            ),
+            el("h3", null, "Assigned actions"),
+            result.actions?.length
+              ? result.actions.map((r) =>
+                  el("div", { class: "phone-row" },
+                    el("strong", null, String(r.action ?? "")),
+                    el("p", null,
+                      String(({ joe: "Joe", dell: "Dell" }[r.assignee] || r.assignee) ?? ""),
+                      " · ",
+                      String((r.due_on || "No due date") ?? ""),
+                    ),
+                  ),
+                )
+              : el("p", null, "No assigned actions."),
+            engineSaves
+              ? ""
+              : [
+                  el("h3", null, "Deal changes"),
+                  result.deal_updates?.length
+                    ? result.deal_updates.map((r) =>
+                        el("div", { class: "phone-row" },
+                          el("p", null,
+                            String((r.payload?.text || r.payload?.summary || r.payload?.value || r.kind) ?? ""),
+                          ),
+                        ),
+                      )
+                    : el("p", null, "No deal changes."),
+                ],
+            el("h3", null, "Open questions"),
+            el("ul", null,
+              result.report.open_questions.map((s) => el("li", null, String(s ?? ""))),
+            ),
+          )
+        : statusReason(result)
+          ? ""
+          : el("p", null, "The call service is waiting for transfer or processing. Refresh to check again."),
+      result.report ? "" : el("button", { id: "phoneRefresh" }, "Refresh review"),
+      el("button", { id: "phoneAnother" }, "Open another call"),
+    ]),
+  );
+  if (restoreFocus) summary.querySelector("summary")?.focus({ preventScroll: true });
   if (result.report && !engineSaves) {
     try {
       if (!guide) {
-        const { mountCallReview } = await import('./ui-call.generated.js');
+        const { mountCallReview } = await import("./ui-call.generated.js");
         if (disposed || generation !== reviewGeneration) return;
-        const outcomes = document.createElement('div');
-        outcomes.id = 'phoneOutcomes';
+        const outcomes = document.createElement("div");
+        outcomes.id = "phoneOutcomes";
         summary.before(outcomes);
-        guide = mountCallReview(outcomes, { sessionId: id, client: () => client,
-          describe: callChangeText, dateLabel: dayLabel, undoRefusal });
+        guide = mountCallReview(outcomes, {
+          sessionId: id,
+          client: () => client,
+          describe: callChangeText,
+          dateLabel: dayLabel,
+          undoRefusal,
+        });
       }
       await guide.refresh();
-    } catch { if (!disposed && generation === reviewGeneration) notice('Applied changes could not be checked. Refresh review to retry.'); }
+    } catch {
+      if (!disposed && generation === reviewGeneration)
+        notice("Applied changes could not be checked. Refresh review to retry.");
+    }
   }
 }
 
 function renderReviewQuestions(id, questions, sameCall) {
-  const panel = $('phoneReviewQuestions');
+  const panel = $("phoneReviewQuestions");
   const previousAnswers = sameCall
-    ? new Map(Array.from(panel.querySelectorAll('[data-question]'), form => [form.dataset.question, form.elements.answer]))
+    ? new Map(
+        Array.from(panel.querySelectorAll("[data-question]"), (form) => [
+          form.dataset.question,
+          form.elements.answer,
+        ]),
+      )
     : new Map();
   const focused = document.activeElement;
-  panel.innerHTML = Array.isArray(questions) && questions.length ? `<section id="phoneQuestions"><h3>Questions to answer</h3>${questions.map(q => `<form class="phone-row" data-question="${esc(q.id)}"><p>${esc(q.question)}</p><label>Answer <textarea name="answer" maxlength="1000" required ${answering.has(id + ':' + q.id) ? 'disabled' : ''} ${answers.has(id + ':' + q.id) ? 'readonly' : ''}>${esc(answers.get(id + ':' + q.id)?.answer || '')}</textarea></label><button type="submit" ${answering.has(id + ':' + q.id) ? 'disabled' : ''}>Submit answer</button><p role="status"></p></form>`).join('')}</section>` : '';
-  for (const form of panel.querySelectorAll('[data-question]')) {
+  panel.replaceChildren(
+    ...childNodes(
+      Array.isArray(questions) && questions.length
+        ? el("section", { id: "phoneQuestions" },
+            el("h3", null, "Questions to answer"),
+            questions.map((q) =>
+              el("form", { class: "phone-row", "data-question": q.id ?? "" },
+                el("p", null, String(q.question ?? "")),
+                el("label", null,
+                  "Answer ",
+                  el("textarea", {
+                      name: "answer",
+                      maxlength: "1000",
+                      required: "",
+                      disabled: answering.has(id + ":" + q.id) ? "" : null,
+                      readonly: answers.has(id + ":" + q.id) ? "" : null,
+                    },
+                    String((answers.get(id + ":" + q.id)?.answer || "") ?? ""),
+                  ),
+                ),
+                el("button", { type: "submit", disabled: answering.has(id + ":" + q.id) ? "" : null },
+                  "Submit answer",
+                ),
+                el("p", { role: "status" }),
+              ),
+            ),
+          )
+        : "",
+    ),
+  );
+  for (const form of panel.querySelectorAll("[data-question]")) {
     const previous = previousAnswers.get(form.dataset.question);
     const field = form.elements.answer;
     if (!previous || field.disabled || field.readOnly) continue;

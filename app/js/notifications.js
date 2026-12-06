@@ -1,3 +1,4 @@
+import { domElements, paintChangedChildren } from "./navigation.js";
 import { fetchRead } from "./current-read.mjs";
 import { createPageBudget } from './read-budget.mjs';
 import { createCommandDock } from "./command-dock.js";
@@ -18,12 +19,11 @@ import {
 } from "./notifications-model.js";
 import { uuidv4 } from "./uuid.js";
 
+const { el, svg } = domElements();
 const $ = (id) => document.getElementById(id);
 /** Updates shows the feed and Settings the preference form; both read preferences. */
 const updatesPage = Boolean($("feedList"));
-const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-}[char]));
+
 
 /** The second line of a feed state: what fills this space, or what to do next. */
 const FEED_HINT = {
@@ -144,70 +144,162 @@ const asOf = (read) => {
 
 /* -------------------------------------------------------------------- painting */
 
-function recordDetailsHtml(details, path = null) {
-  const rows = [["Actor", details.actor], ["Record type", details.subjectType], ["Reference", details.subjectRef], ["Action", details.verb], ["Route", path]]
-    .filter(([, value]) => value);
+function recordDetails(details, path = null) {
+  const rows = [
+    ["Actor", details.actor],
+    ["Record type", details.subjectType],
+    ["Reference", details.subjectRef],
+    ["Action", details.verb],
+    ["Route", path],
+  ].filter(([, value]) => value);
   if (!rows.length) return "";
-  return `<details class="record-details"><summary>Details</summary><dl>${rows.map(([label, value]) =>
-    `<dt>${label}</dt><dd class="mono">${escapeHtml(value)}</dd>`).join("")}</dl></details>`;
+  return el("details", { class: "record-details" },
+    el("summary", null, "Details"),
+    el("dl", null,
+      rows.map(([label, value]) => [el("dt", null, label), el("dd", { class: "mono" }, String(value ?? ""))]),
+    ),
+  );
 }
 
-const UNREAD_DOT = '<span class="unread-dot"><span class="sr-only">Unread</span></span>';
-const CHECK_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+const unreadDot = () => el("span", { class: "unread-dot" }, el("span", { class: "sr-only" }, "Unread"));
+const checkIcon = () =>
+  svg("svg", { viewBox: "0 0 24 24", "aria-hidden": "true", focusable: "false" },
+    svg("path", { d: "M5 12.5l4.5 4.5L19 7.5" }),
+  );
 
 /** Each day's rows sit under one quiet heading, so a row's clock never needs its date. */
-const byDayHtml = (rows, rowsHtml) => groupByDay(rows, savedZone())
-  .map(({ day, rows: dayRows }) => `<li class="day-head">${escapeHtml(day)}</li>${rowsHtml(dayRows)}`).join("");
+const rowsByDay = (rows, renderRows) =>
+  groupByDay(rows, savedZone()).map(({ day, rows: dayRows }) => [
+    el("li", { class: "day-head" }, String(day ?? "")),
+    renderRows(dayRows),
+  ]);
 
 /** Rows a partner opened stay open across refreshes. */
 const openRows = new Set();
 
 /** A compact row: its title opens it, and everything in `more` stays folded until then. */
-function rowHtml({ key, source, chip = "", lead = "", title, detail, meta = "", actions = "", more = "", attrs = "" }) {
+function updateRow({
+  key,
+  source,
+  chip = "",
+  lead = "",
+  title,
+  detail,
+  meta = "",
+  actions = "",
+  more = "",
+  attrs = {},
+}) {
   const open = openRows.has(key);
   const panel = `more-${key.replace(/[^\w-]/g, "_")}`;
-  return `<li class="update-row" data-row="${escapeHtml(key)}"${source ? ` data-source-kind="${source}"` : ""}${open ? " data-open" : ""} ${attrs}>
-    ${chip}
-    <h3 class="row-title">${lead}<button type="button" class="row-toggle" ${source ? 'aria-haspopup="dialog"' : `aria-expanded="${open}" aria-controls="${escapeHtml(panel)}"`}>${escapeHtml(title)}</button></h3>
-    <span class="row-meta">${meta}</span>
-    <p class="note-subject">${escapeHtml(detail)}</p>
-    <div class="row-act">${actions}</div>
-    <div class="row-more" id="${escapeHtml(panel)}"${open ? "" : " hidden"}>${more}</div>
-  </li>`;
+  return el("li", {
+      class: "update-row",
+      "data-row": key ?? "",
+      "data-source-kind": source ? source : null,
+      "data-open": open ? "" : null,
+      ...attrs,
+    },
+    "\n    ",
+    chip,
+    "\n    ", el("h3", { class: "row-title" },
+      lead,
+      el("button", {
+          type: "button",
+          class: "row-toggle",
+          ...(source ? { "aria-haspopup": "dialog" } : { "aria-expanded": open, "aria-controls": panel ?? "" }),
+        },
+        String(title ?? ""),
+      ),
+    ),
+    "\n    ", el("span", { class: "row-meta" }, meta),
+    "\n    ", el("p", { class: "note-subject" }, String(detail ?? "")),
+    "\n    ", el("div", { class: "row-act" }, actions),
+    "\n    ", el("div", { class: "row-more", id: panel ?? "", hidden: open ? null : "" }, more),
+    "\n  ",
+  );
 }
 
-function cardHtml(card) {
-  const delivery = card.delivery.length ? `<ul class="note-delivery">${card.delivery
-    .map((row) => `<li data-channel="${escapeHtml(row.channel)}" data-delivery="${escapeHtml(row.state)}">${escapeHtml(row.phrase)}</li>`)
-    .join("")}</ul>` : "";
+function deliveryList(delivery) {
+  if (!delivery.length) return null;
+  return el("ul", { class: "note-delivery" },
+    delivery.map((row) =>
+      el("li", { "data-channel": row.channel ?? "", "data-delivery": row.state ?? "" }, row.phrase),
+    ),
+  );
+}
+
+function notificationLink(card, beside, unread) {
+  if (!card.link.path || !card.link.href) return null;
+  const target = beside
+    ? { "data-open-beside": "", "aria-haspopup": "dialog" }
+    : { target: "_blank", rel: "noopener" };
+  const openUnread = unread && card.canMarkRead && card.kind !== "partner_ask";
+  return el("span", { class: "note-link", "data-link": "routed" },
+    el("a", { href: card.link.href, ...target, "data-open-unread": openUnread ? card.id : null }, card.link.label),
+  );
+}
+
+function readMark(card, unread) {
+  const attrs = { class: "read-mark", "data-read": "true" };
+  if (card.reading) return unread || !card.readClock ? null : el("span", attrs, "Read at ", card.readClock);
+  return card.read ? el("span", attrs, "Acknowledged", card.readClock ? ` at ${card.readClock}` : "") : null;
+}
+
+function notificationAction(card, unread) {
+  if (!card.reading) {
+    return card.read ? null : el("button", { class: "btn", type: "button", "data-ack": card.id }, "Acknowledge");
+  }
+  return unread && card.canMarkRead
+    ? el("button", {
+          class: "btn icon-act",
+          type: "button",
+          "data-mark-read": card.id,
+          "aria-label": "Mark read",
+          title: "Mark read",
+        },
+        checkIcon(),
+      )
+    : null;
+}
+
+function notificationRow(card) {
   const unread = card.reading?.kind === "unread";
   const routed = card.link.path && card.link.href;
   const beside = scopedUpdates && routed && recordPanel?.canOpen(card.kind, card.id, routed) ? card.kind : null;
-  const linkTarget = beside ? 'data-open-beside aria-haspopup="dialog"' : 'target="_blank" rel="noopener"';
-  const link = routed
-    ? `<span class="note-link" data-link="routed"><a href="${escapeHtml(card.link.href)}" ${linkTarget}${unread && card.canMarkRead && card.kind !== "partner_ask" ? ` data-open-unread="${escapeHtml(card.id)}"` : ""}>${escapeHtml(card.link.label)}</a></span>`
-    : "";
-  const unrouted = card.link.path && !routed ? `<p class="note-link" data-link="unrouted">${escapeHtml(card.link.sentence)}</p>` : "";
-  const quiet = card.quietSuppressed
-    ? `<span class="quiet-mark" data-quiet="suppressed" title="${escapeHtml(QUIET_SUPPRESSED_MARK)}"><span class="sr-only">${escapeHtml(QUIET_SUPPRESSED_MARK)}</span></span>`
-    : "";
-  const readMark = card.reading
-    ? unread || !card.readClock ? "" : `<span class="read-mark" data-read="true">Read at ${escapeHtml(card.readClock)}</span>`
-    : card.read ? `<span class="read-mark" data-read="true">Acknowledged${card.readClock ? ` at ${escapeHtml(card.readClock)}` : ""}</span>` : "";
   const unreadRow = unread || (!card.reading && !card.read);
-  const button = card.reading
-    ? unread && card.canMarkRead ? `<button class="btn icon-act" type="button" data-mark-read="${escapeHtml(card.id)}" aria-label="Mark read" title="Mark read">${CHECK_ICON}</button>` : ""
-    : card.read ? "" : `<button class="btn" type="button" data-ack="${escapeHtml(card.id)}">Acknowledge</button>`;
-  return rowHtml({
+  const priority = card.severity === "failure" ? "overdue" : "deadline";
+  const quiet = card.quietSuppressed
+    ? el("span", {
+          class: "quiet-mark",
+          "data-quiet": "suppressed",
+          title: QUIET_SUPPRESSED_MARK,
+        },
+        el("span", { class: "sr-only" }, QUIET_SUPPRESSED_MARK),
+      )
+    : null;
+  return updateRow({
     key: card.id,
     source: beside,
-    attrs: `${card.reading ? "" : `data-priority="${card.severity === "failure" ? "overdue" : "deadline"}" `}data-notification="${escapeHtml(card.id)}"${card.kind === "partner_ask" ? ' data-update-kind="partner_ask"' : ""}${unreadRow ? " data-unread" : ""}`,
-    chip: card.severityLabel ? `<span class="severity-chip" data-severity="${escapeHtml(card.severity || "")}">${escapeHtml(card.severityLabel)}</span>` : "",
+    attrs: {
+      "data-priority": card.reading ? null : priority,
+      "data-notification": card.id,
+      "data-update-kind": card.kind === "partner_ask" ? "partner_ask" : null,
+      "data-unread": unreadRow ? "" : null,
+    },
+    chip: card.severityLabel
+      ? el("span", { class: "severity-chip", "data-severity": card.severity || "" }, card.severityLabel)
+      : null,
     title: card.reason,
     detail: card.subject,
-    meta: `${unreadRow ? UNREAD_DOT : ""}${quiet}<span class="row-clock">${escapeHtml(card.clock)}</span>`,
-    actions: `${link}${button}${readMark}`,
-    more: `${delivery}${unrouted}${card.reading ? "" : recordDetailsHtml(card.details, card.link.path)}`,
+    meta: [unreadRow ? unreadDot() : null, quiet, el("span", { class: "row-clock" }, card.clock)],
+    actions: [notificationLink(card, beside, unread), notificationAction(card, unread), readMark(card, unread)],
+    more: [
+      deliveryList(card.delivery),
+      card.link.path && !routed
+        ? el("p", { class: "note-link", "data-link": "unrouted" }, card.link.sentence)
+        : null,
+      card.reading ? null : recordDetails(card.details, card.link.path),
+    ],
   });
 }
 
@@ -224,16 +316,12 @@ function toggleRow(row) {
  * Repaints a list and keeps keyboard focus on the row it was in, or on the row
  * that took its place when that row left the list.
  */
-const paintedLists = new WeakMap();
-
-function paintList(list, html) {
+function paintList(list, children) {
   const rowsOf = () => [...list.querySelectorAll(".update-row[data-row]")];
   const row = document.activeElement?.closest(".update-row[data-row]");
   const index = row ? rowsOf().indexOf(row) : -1;
-  if (paintedLists.get(list) === html) return;
-  paintedLists.set(list, html);
   const scroll = list.scrollTop;
-  list.innerHTML = html;
+  if (!paintChangedChildren(list, children)) return;
   list.scrollTop = scroll;
   if (index < 0) return;
   const rows = rowsOf();
@@ -281,15 +369,29 @@ function currentFeedState() {
   });
 }
 
-function filingHtml(row) {
-  return rowHtml({
+function filingRow(row) {
+  return updateRow({
     key: row.change_id,
     source: row.open_url && recordPanel?.canOpen("filing", row.change_id, row.open_url) ? "filing" : null,
     title: row.subject || "Email filing",
     detail: [row.deal_name, row.sender_name].filter(Boolean).join(" · "),
-    meta: `<span class="row-clock">${escapeHtml(meetingTime(row.filed_at, savedZone()))}</span>`,
-    actions: `${row.open_url ? `<span class="note-link"><a href="${escapeHtml(row.open_url)}">Open filing review</a></span>` : ""}
-      ${row.checked_at ? '<span class="read-mark">Checked</span>' : `<button class="btn" type="button" data-filing-check="${row.change_id}"${checkingFilings.has(row.change_id) ? " disabled" : ""}>Check</button>`}`,
+    meta: el("span", { class: "row-clock" }, String(meetingTime(row.filed_at, savedZone()) ?? "")),
+    actions: [
+      row.open_url
+        ? el("span", { class: "note-link" }, el("a", { href: row.open_url ?? "" }, "Open filing review"))
+        : "",
+      "\n      ",
+      row.checked_at
+        ? el("span", { class: "read-mark" }, "Checked")
+        : el("button", {
+              class: "btn",
+              type: "button",
+              "data-filing-check": row.change_id,
+              disabled: checkingFilings.has(row.change_id) ? "" : null,
+            },
+            "Check",
+          ),
+    ],
   });
 }
 
@@ -317,12 +419,24 @@ function renderFeed() {
   $("unreadLine").textContent = unread;
   announceFeed(state.sentence || unread);
   if (payload?.filings) {
-    paintList($("feedList"), byDayHtml(payload.filings.map(row => ({ ...row, at: row.filed_at })), rows => rows.map(filingHtml).join("")));
+    paintList(
+      $("feedList"),
+      rowsByDay(
+        payload.filings.map((row) => ({ ...row, at: row.filed_at })),
+        (rows) => rows.map(filingRow),
+      ),
+    );
   } else if (payload?.changes) {
-    paintList($("feedList"), byDayHtml(changeRows(payload.changes, savedZone()), rows => rows.map(row => changeHtml([row], true)).join("")));
+    paintList(
+      $("feedList"),
+      rowsByDay(changeRows(payload.changes, savedZone()), (rows) => rows.map((row) => changeRow([row], true))),
+    );
   } else {
     const cards = unreadCards(notificationCards(payload, undefined, savedZone()), view.unreadOnly);
-    paintList($("feedList"), byDayHtml(cards, rows => rows.map(cardHtml).join("")));
+    paintList(
+      $("feedList"),
+      rowsByDay(cards, (rows) => rows.map(notificationRow)),
+    );
   }
   $("unreadOnly").hidden = !personalFeed() && !attentionTier(view.tab);
   $("unreadOnly").setAttribute("aria-pressed", String(view.unreadOnly));
@@ -383,40 +497,53 @@ function renderPreference() {
   $("sweepTimes").value = model.sweepTimes?.join(", ") ?? "";
 }
 
-const recordName = (row, className = "") => row.link?.href
-  ? `<a class="${className}" href="${escapeHtml(row.link.href)}">${escapeHtml(row.subject)}</a>`
-  : `<span class="${className}">${escapeHtml(row.subject)}</span>`;
+const recordName = (row, className = "") =>
+  row.link?.href
+    ? el("a", { class: className, href: row.link.href ?? "" }, String(row.subject ?? ""))
+    : el("span", { class: className }, String(row.subject ?? ""));
 
 /** One change led by its record and action, or a run of the same change folded into one row that lists its records. */
-function changeHtml(group, beside = false) {
+function changeRow(group, beside = false) {
   const [row] = group;
   const many = group.length > 1;
-  return rowHtml({
+  return updateRow({
     key: `activity:${group.at(-1).id}`,
-    source: beside && row.link?.href && recordPanel?.canOpen("partner_change", row.id, row.link.href) ? "partner_change" : null,
-    attrs: 'data-priority="ordinary"',
-    lead: many ? "" : `${recordName(row, "row-lead")}<span class="row-sep"> · </span>`,
+    source:
+      beside && row.link?.href && recordPanel?.canOpen("partner_change", row.id, row.link.href)
+        ? "partner_change"
+        : null,
+    attrs: { "data-priority": "ordinary" },
+    lead: many ? "" : [recordName(row, "row-lead"), el("span", { class: "row-sep" }, " · ")],
     title: many ? `${group.length} records · ${row.verb}` : row.verb,
     detail: row.actor,
-    meta: `<span class="row-clock">${escapeHtml(row.clock ?? "")}</span>`,
+    meta: el("span", { class: "row-clock" }, String(row.clock ?? "" ?? "")),
     more: many
-      ? `<ul class="fold-list">${group.map((one) =>
-        `<li>${recordName(one)}<span class="row-clock">${escapeHtml(one.clock)}</span>${recordDetailsHtml(one.details)}</li>`).join("")}</ul>`
-      : recordDetailsHtml(row.details),
+      ? el("ul", { class: "fold-list" },
+          group.map((one) =>
+            el("li", null,
+              recordName(one),
+              el("span", { class: "row-clock" }, String(one.clock ?? "")),
+              recordDetails(one.details),
+            ),
+          ),
+        )
+      : recordDetails(row.details),
   });
 }
 
 /** A run of the assistant's work is one line that opens, in place, to each of its changes as its own row. */
-function activityGroupHtml(group) {
+function activityGroupRow(group) {
   const line = assistantRunLine(group);
-  if (!line) return changeHtml(group);
-  return rowHtml({
+  if (!line) return changeRow(group);
+  return updateRow({
     key: `activity:run:${group.at(-1).id}`,
-    attrs: 'data-priority="ordinary"',
+    attrs: { "data-priority": "ordinary" },
     title: line,
     detail: groupRecords(group),
-    meta: `<span class="row-clock">${escapeHtml(group[0].clock ?? "")}</span>`,
-    more: `<ul class="run-list">${group.map((row) => changeHtml([row])).join("")}</ul>`,
+    meta: el("span", { class: "row-clock" }, String(group[0].clock ?? "" ?? "")),
+    more: el("ul", { class: "run-list" },
+      group.map((row) => changeRow([row])),
+    ),
   });
 }
 
@@ -446,8 +573,14 @@ function renderActivity() {
   more.disabled = read.loadingMore === true;
   more.textContent = read.moreFailed === "invalid_fields" ? "Reload activity" : read.moreFailed ? "Retry" : "Show more";
   $("activityMoreState").textContent = read.moreFailed ? "Couldn't load more" : "";
-  paintList($("activityList"), byDayHtml(rows, (dayRows) => foldChanges(dayRows).map(activityGroupHtml).join(""))
-    || (payload ? `<li class="update-row empty-row"><h3 class="row-title">No recent activity</h3></li>` : ""));
+  paintList(
+    $("activityList"),
+    rows.length
+      ? rowsByDay(rows, (dayRows) => foldChanges(dayRows).map(activityGroupRow))
+      : payload
+        ? el("li", { class: "update-row empty-row" }, el("h3", { class: "row-title" }, "No recent activity"))
+        : "",
+  );
   renderEmpty();
 }
 

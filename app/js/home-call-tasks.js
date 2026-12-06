@@ -1,11 +1,21 @@
+import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
 import { mountLocalTicker } from './visibility-poll.mjs';
-import { workCard } from './work-card.js';
 import { toDay } from './calendar-model.js';
 import { relativeAge, sourceTime } from './email-source-line.js';
 
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const record = value => value && typeof value === 'object' && !Array.isArray(value);
-const E = value => String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
+export function homeWorkCard(el, { title, meta, status, body, actions, className, attributes }) {
+  const content = childNodes(body);
+  return el("article", { class: `work-card work-card--stack ${className}`, ...attributes },
+    el("h3", { class: "work-card-title" }, title),
+    el("div", { class: "work-card-meta" }, meta),
+    status ? el("span", { class: "work-card-status" }, status) : null,
+    content.length ? el("div", { class: "work-card-body" }, content) : null,
+    actions ? el("div", { class: "work-card-actions" }, actions) : null,
+  );
+}
+
 const owners = new Map([['joe', 'Joe'], ['dell', 'Dell']]);
 const ownerLabel = owner => owners.get(owner);
 const malformed = () => Object.assign(new Error('Call follow-ups unavailable'), { code: 'malformed_response' });
@@ -42,7 +52,14 @@ export async function readHomeCallFollowups(client, { signal } = {}) {
 }
 
 export function mountHomeCallTasks({ document, client, host, onChanged, openReport }) {
-  let view = {}, actor = null, generation = 0, disposed = false, notice = '', noticeFresh = false, painted = '', openingDraft = null;
+  const { el } = domElements(document);
+  let view = {},
+    actor = null,
+    generation = 0,
+    disposed = false,
+    notice = "",
+    noticeFresh = false,
+    openingDraft = null;
   const decisions = new Map();
   const lifetime = new AbortController();
   let commands;
@@ -52,6 +69,102 @@ export function mountHomeCallTasks({ document, client, host, onChanged, openRepo
     for (const [id, decision] of decisions) if (decision.state === 'uncertain' || decision.state === 'submitting') tasks.set(id, decision.task);
     return [...tasks.values()].filter(task => view.scope !== 'mine' || task.owner === actor);
   };
+  function taskSource(task) {
+    if (!task.sourceCallStartedAt) return el("p", { class: "home-call-source" }, "Source call unavailable");
+    const time = sourceTime(task.sourceCallStartedAt);
+    return el("p", { class: "home-call-source", "data-source-call": task.sourceCallLabelKey },
+      `From the pipeline call · ${time}, `,
+      el("time", { datetime: task.sourceCallStartedAt, title: time }, relativeAge(task.sourceCallStartedAt)),
+    );
+  }
+
+  function taskTitle(task) {
+    return el("a", {
+        class: task.contactName ? "home-call-contact" : null,
+        href: `/deals?deal=${encodeURIComponent(task.dealId)}`,
+      },
+      task.contactName ? el("span", null, `${task.contactName} · ${task.dealName}`) : task.dealName,
+    );
+  }
+
+  const evidence = (task) =>
+    task.evidence ? el("details", null, el("summary", null, "What was said"), el("p", null, task.evidence)) : null;
+
+  function draftCard(task, flags) {
+    flags.push(!admitted() || openingDraft !== null);
+    return homeWorkCard(el, {
+      className: "home-call-task",
+      attributes: { "data-call-draft": task.candidateId },
+      title: taskTitle(task),
+      meta: taskSource(task),
+      status: "Needs reply",
+      body: [
+        el("p", null, task.subject),
+        el("span", null, "To ", task.recipientRef),
+        el("p", null, "Draft only. Review and send in Outlook."),
+        evidence(task),
+      ],
+      actions: el("div", { class: "home-call-task-controls" },
+        el("button", {
+            type: "button",
+            class: "home-outline",
+            "data-call-draft-id": task.candidateId,
+            "data-call-task-key": `${task.candidateId}:review`,
+          },
+          "Review draft",
+        ),
+      ),
+    });
+  }
+
+  function taskControls(task, decision, flags) {
+    const disabled = !admitted() || ["submitting", "resolved"].includes(decision?.state);
+    const uncertain = decision?.state === "uncertain";
+    const date = task.dueOn
+      ? new Date(`${task.dueOn}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric" })
+      : "No due date";
+    const due = task.dueOn ? ["Due ", el("time", { datetime: task.dueOn }, date)] : date;
+    const button = (accept, label) => {
+      flags.push(disabled || (uncertain && decision.accept !== accept));
+      return el("button", {
+          type: "button",
+          class: "home-outline",
+          "data-call-task-id": task.candidateId,
+          "data-call-task-accept": accept,
+          "data-call-task-key": `${task.candidateId}:${accept}`,
+        },
+        uncertain && decision.accept === accept ? "Check task outcome" : label,
+      );
+    };
+    return el("div", { class: "home-call-task-controls" },
+      el("span", null, due),
+      button(true, `Add ${ownerLabel(task.owner)} task`),
+      button(false, "Skip"),
+    );
+  }
+
+  function assignedTaskCard(task, flags) {
+    const decision = decisions.get(task.candidateId);
+    const uncertain = decision?.state === "uncertain";
+    return homeWorkCard(el, {
+      className: "home-call-task",
+      attributes: { "data-call-task": task.candidateId },
+      title: taskTitle(task),
+      meta: taskSource(task),
+      status: uncertain ? "Unconfirmed" : "",
+      body: [
+        el("p", null, task.description),
+        evidence(task),
+        uncertain
+          ? el("p", { class: "home-call-task-error", role: "alert" },
+              "Task outcome is unconfirmed. Check the original decision before changing it.",
+            )
+          : null,
+      ],
+      actions: taskControls(task, decision, flags),
+    });
+  }
+
   const render = () => {
     if (disposed) return;
     const expanded = new Set([...host.querySelectorAll('details[open]')].map(node => node.closest('article')?.dataset.callTask || node.closest('article')?.dataset.callDraft));
@@ -60,26 +173,23 @@ export function mountHomeCallTasks({ document, client, host, onChanged, openRepo
     const unavailable = view.read?.state === 'error' || view.scope === 'mine' && !actor;
     host.hidden = false;
     host.setAttribute('aria-busy', String(Boolean(view.busy)));
-    const source = task => task.sourceCallStartedAt
-      ? `<p class="home-call-source" data-source-call="${E(task.sourceCallLabelKey)}">From the pipeline call · ${E(sourceTime(task.sourceCallStartedAt))}, <time datetime="${E(task.sourceCallStartedAt)}" title="${E(sourceTime(task.sourceCallStartedAt))}">${E(relativeAge(task.sourceCallStartedAt))}</time></p>`
-      : '<p class="home-call-source">Source call unavailable</p>';
-    const title = task => `<a ${task.contactName ? 'class="home-call-contact" ' : ''}href="/deals?deal=${encodeURIComponent(task.dealId)}">${task.contactName ? `<span>${E(`${task.contactName} · ${task.dealName}`)}</span>` : E(task.dealName)}</a>`;
-    const markup = `<header class="home-panel-head"><h2>Call follow-ups to review</h2></header>${notice ? `<p class="home-call-task-notice" role="status">${E(notice)}</p>` : ''}${unavailable ? '<p class="home-empty" role="status">Call follow-ups unavailable. Refresh Home to try again.</p>' : ''}${view.busy && !tasks.length ? '<div class="home-followup-skeleton" role="status">Loading call follow-ups…</div>' : !tasks.length && !unavailable ? '<p class="home-empty">No call follow-ups</p>' : ''}${tasks.map(task => {
-      if (task.kind === 'email_draft') {
-        const disabled = !admitted() || openingDraft !== null;
-      return workCard({ className: 'home-call-task', attributes: `data-call-draft="${E(task.candidateId)}"`,
-        title: title(task), meta: source(task), status: 'Needs reply',
-        body: `<p>${E(task.subject)}</p><span>To ${E(task.recipientRef)}</span><p>Draft only. Review and send in Outlook.</p>${task.evidence ? `<details><summary>What was said</summary><p>${E(task.evidence)}</p></details>` : ''}`, actions: `<div class="home-call-task-controls"><button type="button" class="home-outline" data-call-draft-id="${E(task.candidateId)}" data-call-task-key="${E(task.candidateId)}:review"${(flags.push(disabled), '')}>Review draft</button></div>` });
-      }
-      const decision = decisions.get(task.candidateId);
-      const disabled = !admitted() || ['submitting', 'resolved'].includes(decision?.state);
-      const uncertain = decision?.state === 'uncertain';
-      const date = task.dueOn ? new Date(`${task.dueOn}T12:00:00`).toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) : 'No due date';
-      return workCard({ className: 'home-call-task', attributes: `data-call-task="${E(task.candidateId)}"`,
-        title: title(task), meta: source(task), status: uncertain ? 'Unconfirmed' : '',
-        body: `<p>${E(task.description)}</p>${task.evidence ? `<details><summary>What was said</summary><p>${E(task.evidence)}</p></details>` : ''}${uncertain ? '<p class="home-call-task-error" role="alert">Task outcome is unconfirmed. Check the original decision before changing it.</p>' : ''}`, actions: `<div class="home-call-task-controls"><span>${task.dueOn ? `Due <time datetime="${E(task.dueOn)}">${E(date)}</time>` : date}</span><button type="button" class="home-outline" data-call-task-id="${E(task.candidateId)}" data-call-task-accept="true" data-call-task-key="${E(task.candidateId)}:true"${(flags.push(disabled || uncertain && !decision.accept), '')}>${uncertain && decision.accept ? 'Check task outcome' : `Add ${ownerLabel(task.owner)} task`}</button><button type="button" class="home-outline" data-call-task-id="${E(task.candidateId)}" data-call-task-accept="false" data-call-task-key="${E(task.candidateId)}:false"${(flags.push(disabled || uncertain && decision.accept), '')}>${uncertain && !decision.accept ? 'Check task outcome' : 'Skip'}</button></div>` });
-    }).join('')}`;
-    if (markup !== painted) { host.innerHTML = markup; painted = markup; }
+    const empty =
+      view.busy && !tasks.length
+        ? el("div", { class: "home-followup-skeleton", role: "status" }, "Loading call follow-ups…")
+        : !tasks.length && !unavailable
+          ? el("p", { class: "home-empty" }, "No call follow-ups")
+          : null;
+    paintChangedChildren(host, [
+      el("header", { class: "home-panel-head" }, el("h2", null, "Call follow-ups to review")),
+      notice ? el("p", { class: "home-call-task-notice", role: "status" }, notice) : null,
+      unavailable
+        ? el("p", { class: "home-empty", role: "status" },
+            "Call follow-ups unavailable. Refresh Home to try again.",
+          )
+        : null,
+      empty,
+      tasks.map((task) => (task.kind === "email_draft" ? draftCard(task, flags) : assignedTaskCard(task, flags))),
+    ]);
     for (const node of host.querySelectorAll('article')) if (expanded.has(node.dataset.callTask || node.dataset.callDraft) && node.querySelector('details')) node.querySelector('details').open = true;
     host.querySelectorAll('[data-call-task-key]').forEach((node, index) => {
       if (flags[index]) node.setAttribute('aria-disabled', 'true'); else node.removeAttribute('aria-disabled');
@@ -145,7 +255,15 @@ export function mountHomeCallTasks({ document, client, host, onChanged, openRepo
       node.title = sourceTime(node.dateTime);
     }
   } });
-  const retire = () => { minute.dispose(); lifetime.abort(); disposed = true; generation++; decisions.clear(); host.replaceChildren(); painted = ''; host.hidden = true; };
+  const retire = () => {
+    minute.dispose();
+    lifetime.abort();
+    disposed = true;
+    generation++;
+    decisions.clear();
+    host.replaceChildren();
+    host.hidden = true;
+  };
   host.addEventListener('click', decide);
   document.defaultView?.addEventListener('doctorcre-session-invalidated', retire);
   return {

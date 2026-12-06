@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { JSDOM } from 'jsdom';
 import { localDeals } from '../js/deal-review-model.js';
 import { autoHtml, automaticPhaseReceipt, renderEndedDealList, renderPhaseReceipt } from '../js/deal-items.js';
 import { urgencyOrder, automaticMove, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
@@ -71,7 +72,6 @@ test('automatic receipts show their source to partners', () => {
 
 test('automatic receipts keep their captions and offer Undo only when allowed', async () => {
   const { automaticPhaseReceipt, renderPhaseReceipt, renderInvoiceClose, renderEndedDealList } = await import('../js/deal-items.js');
-  const { JSDOM } = await import('jsdom');
   const deal = { id: 'demo', name: 'Example', seen: 4, phase_change: { source: 'copied', automatic: true, event_id: 'event', prior_phase: 'legal', phase: 'closed', evidence_date: '2026-11-17', undoable: false } };
   const html = renderPhaseReceipt(deal, automaticPhaseReceipt(deal, null, { showEngineMoves: true }), '');
   assert.match(html, /Closed automatically/);
@@ -86,9 +86,10 @@ test('automatic receipts keep their captions and offer Undo only when allowed', 
 });
 
 test('Lost deals says when its loss reason was not recorded', () => {
-  const nodes = { '#closedSearch': { value: '' }, '#closedCount': {}, '#closedDealsList': {} };
-  const view = { querySelector: key => nodes[key] };
+  const view = new JSDOM('<input id="closedSearch"><div id="closedCount"></div><div id="closedDealsList"></div>').window.document;
   const rows = [{ id: 'sample-lost', name: 'Sample Lost Deal', outcome: 'lost', lost_reason: null }];
   renderEndedDealList(view, { rows, dealTypeLabel: () => '', lost: true });
-  assert.match(nodes['#closedDealsList'].innerHTML, /<dt>Reason for loss<\/dt><dd>Not recorded before this system<\/dd>/);
+  assert.equal(view.querySelector('#closedDealsList dt:nth-of-type(1)')?.textContent, 'Client');
+  const reason = [...view.querySelectorAll('#closedDealsList dt')].find(term => term.textContent === 'Reason for loss');
+  assert.equal(reason?.nextElementSibling?.textContent, 'Not recorded before this system');
 });

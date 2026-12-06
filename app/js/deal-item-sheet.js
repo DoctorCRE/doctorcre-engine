@@ -1,13 +1,25 @@
+import { domElements, domChildren as childNodes } from "./navigation.js";
 import { renderDealItemDetail } from './deal-items.js';
 import { isClosedDeal } from './deal-review-model.js';
 import { privateSession } from './private-session.js';
 
 export function mountDealItemSheet({ document, read, send, refresh, pending = () => null, today = () => '',
   textDraft = (deal, item) => privateSession()?.textDraft('deal-item', deal, item) }) {
+  const { el } = domElements(document);
   const dialog = document.createElement('dialog');
   dialog.className = 'dialog deal-item-sheet';
   dialog.setAttribute('aria-labelledby', 'dealItemTitle');
-  dialog.innerHTML = '<header><h2 id="dealItemTitle"></h2><button class="btn icon-btn" type="button" aria-label="Close item" data-close-item>×</button></header><div class="dialog-body" data-item-body></div>';
+  dialog.replaceChildren(
+    ...childNodes([
+      el("header", null,
+        el("h2", { id: "dealItemTitle" }),
+        el("button", { class: "btn icon-btn", type: "button", "aria-label": "Close item", "data-close-item": "" },
+          "×",
+        ),
+      ),
+      el("div", { class: "dialog-body", "data-item-body": "" }),
+    ]),
+  );
   document.body.append(dialog);
   const body = dialog.querySelector('[data-item-body]');
   let selected = null, sequence = 0, trigger = null;
@@ -41,7 +53,7 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
   }
   function paint(item, message, day) {
     dialog.querySelector('h2').textContent = item.title;
-    body.innerHTML = renderDealItemDetail(item,{today:day});
+    body.replaceChildren(...renderDealItemDetail(document, item, { today: day }));
     selected.text ??= draftFor(selected)?.read() ?? '';
     body.querySelector('textarea').value = selected.text;
     body.querySelector('[data-item-status]').textContent = message;
@@ -63,7 +75,9 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
       paint(item, message, detail.deal && isClosedDeal(detail.deal) ? '' : today());
     } catch {
       if (same(selection) && ticket === sequence) {
-        body.innerHTML = '<p role="status">Item unavailable.</p><button type="button" class="btn" data-retry-item>Retry</button>';
+        const reload = el("button", { type: "button", class: "btn" }, "Retry");
+        reload.dataset.retryItem = "";
+        body.replaceChildren(el("p", { role: "status" }, "Item unavailable."), reload);
       }
     }
   }
@@ -115,7 +129,7 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
     if (event.target.closest('[data-close-item]')) dialog.close();
     if (event.target.closest('[data-complete-item]')) save();
     if (event.target.closest('[data-retry-item]')) {
-      body.innerHTML = '<p role="status">Updating…</p>';
+      body.replaceChildren(...childNodes(el("p", { role: "status" }, "Updating…")));
       load(selected);
     }
   });
@@ -129,7 +143,7 @@ export function mountDealItemSheet({ document, read, send, refresh, pending = ()
   return { open(deal, item, element = null) {
     selected = { deal, item }; trigger = element;
     body.removeAttribute('aria-busy');
-    body.innerHTML = '<p role="status">Updating…</p>';
+    body.replaceChildren(...childNodes(el("p", { role: "status" }, "Updating…")));
     dialog.querySelector('h2').textContent = 'Deal item';
     if (!dialog.open) dialog.showModal();
     load(selected);

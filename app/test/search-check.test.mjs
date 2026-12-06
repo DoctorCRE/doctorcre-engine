@@ -724,3 +724,16 @@ test("chips return from storage on the next visit", async (t) => {
   const second = await mountSearchPage(t, { storage });
   assert.deepEqual(second.chips(), ["alpha"]);
 });
+
+test("search highlights matching text without parsing record names or queries as markup", async t => {
+  const page = await mountSearchPage(t);
+  const payload = "<strong>sample</strong><script>sample</script>";
+  await page.search(payload);
+  const title = page.document.querySelector("#searchResults h3");
+  const match = title.querySelector("mark");
+  assert.equal(match.firstChild.nodeType, page.dom.window.Node.TEXT_NODE);
+  assert.equal(match.firstChild.textContent, payload);
+  assert.equal(match.childElementCount, 0);
+  assert.equal(title.querySelector("strong, script"), null);
+  assert.equal(page.document.querySelector("#recentSearches .chip").textContent, payload);
+});

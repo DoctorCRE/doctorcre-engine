@@ -1,8 +1,19 @@
+import { JSDOM } from "jsdom";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
 import { openDom } from "./jsdom-harness.mjs";
-import { propertyPanelView, propertyFactDetail, renderPropertyPanel } from "../tours/property-panel.js";
+import { mountPropertyPanel, propertyPanelView, propertyFactDetail as factDetail, renderPropertyPanel as panelNodes } from "../tours/property-panel.js";
+
+function renderPropertyNodes(build) {
+  const dom = new JSDOM();
+  const { document } = dom.window;
+  document.body.replaceChildren(...[build(document)].flat(Infinity).filter(value => value != null && value !== false));
+  const html = document.body.innerHTML;
+  dom.window.close();
+  return html;
+}
+const renderPropertyPanel = evidence => renderPropertyNodes(doc => panelNodes(doc, evidence));
+const propertyFactDetail = item => renderPropertyNodes(doc => factDetail(doc, item));
 
 const source = { locator: "https://county.example.invalid/parcel/17", evidence_class: "direct_source", retrieved_at: "2026-09-20T12:00:00Z" };
 const reviewed = (value, overrides = {}) => ({ status: "reviewed", value, as_of: "2026-09-21T12:00:00Z",
@@ -17,16 +28,14 @@ const evidence = { schema: "tour-property-evidence.v1", property_id: "10000000-0
     special_authority: unknown, parcel: reviewed("17-3S-29-0000-001", { geometry_precision: "parcel_reference" }),
     site_address: reviewed("101 Example Way"), building: reviewed("Clinic Plaza") } };
 
-const panelSource = await readFile(new URL("../tours/property-panel.js", import.meta.url), "utf8");
 const otherProperty = "10000000-0000-4000-8000-000000000002";
 const tour = { stops: [{ property_id: evidence.property_id, name: "Clinic Plaza" },
   { property_id: otherProperty, name: "Second property" }] };
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 function openPanel(request) {
   const dom = openDom('<section id="property-evidence"></section>', { runScripts: "outside-only" });
-  dom.window.eval(`${panelSource.replace(/^export /gm, "")}\nwindow.mount = mountPropertyPanel;`);
   const root = dom.window.document.getElementById("property-evidence");
-  return { window: dom.window, root, mount: (value = tour) => dom.window.mount({ tour: value, request }),
+  return { window: dom.window, root, mount: (value = tour) => mountPropertyPanel({ tour: value, request, document: dom.window.document }),
     change(selector, value) { const input = root.querySelector(selector); input.value = value;
       input.dispatchEvent(new dom.window.Event("change")); } };
 }
@@ -183,13 +192,27 @@ test("conflict is visible without choosing a governing county", () => {
   assert.match(detail, /https:\/\/county\.example\.invalid\/parcel\/17/);
 });
 
-test("source labels and values are escaped before entering the panel", () => {
-  const hostile = { ...evidence, facts: { ...evidence.facts, building: reviewed('<img src=x onerror=alert(1)>',
-    { source: { ...source, locator: 'javascript:alert(1)' } }) } };
-  const html = renderPropertyPanel(hostile);
-  assert.doesNotMatch(html, /<img/);
-  assert.match(html, /&lt;img/);
-  assert.doesNotMatch(html, /href="javascript:/);
+test("property evidence and dialog details render markup-like values as text", async () => {
+  const value = "<strong>sample</strong><script>sample</script>";
+  const hostile = { ...evidence, facts: { ...evidence.facts, building: reviewed(value,
+    { source: { ...source, locator: "invalid:synthetic" } }) } };
+  const panel = openPanel(async () => hostile);
+  panel.mount();
+  await settle();
+  const button = panel.root.querySelector('[data-evidence-field="building"]');
+  const fact = button.querySelector('strong');
+  assert.equal(fact.firstChild.nodeType, 3);
+  assert.equal(fact.firstChild.textContent, value);
+  assert.equal(fact.childElementCount, 0);
+  const svg = panel.root.querySelector('.property-layer-diagram');
+  assert.equal(svg.querySelector('path').namespaceURI, svg.namespaceURI);
+  const layer = svg.querySelector('[data-layer="building"]');
+  assert.deepEqual([...layer.children].map(node => node.localName), ["rect", "circle", "text", "text"]);
+  panel.root.querySelector("dialog").showModal = function() { this.open = true; };
+  button.click();
+  const detail = panel.root.querySelector('.property-dialog-content');
+  assert.equal(detail.querySelector('strong').textContent, value);
+  assert.equal(detail.querySelector('script, a[href^="invalid:"]'), null);
 });
 
 test("long site names fit the diagram while the fact card keeps the full value", () => {

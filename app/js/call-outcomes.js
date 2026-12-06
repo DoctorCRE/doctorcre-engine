@@ -1,9 +1,9 @@
+import { domElements } from "./navigation.js";
 import { sourceTime } from './email-source-line.js';
 import { callChangeText, dayLabel } from './call-change-words.js';
 
 export { callChangeText, dayLabel };
 
-const esc = value => String(value ?? '').replace(/[&<>"']/gu, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 
 // Refusals are answers for a partner, never developer text, and never retried.
 const UNDO_REFUSALS = {
@@ -18,42 +18,78 @@ export function undoRefusal(error) {
   return UNDO_REFUSALS[error?.payload?.error] || 'The change could not be undone. Open the deal to check it.';
 }
 
-export function callOutcomesHtml(calls) {
-  return calls.map(call => {
+export function callOutcomeCards(document, calls) {
+  const { el } = domElements(document);
+  return calls.map((call) => {
     const applied = Array.isArray(call.applied) ? call.applied : [];
     const open = Array.isArray(call.open_cards) ? call.open_cards.length : 0;
-    const time = call.started_at ? sourceTime(call.started_at) : '';
-    const matching = calls.filter(other => other.call_date === call.call_date
-      && (other.started_at ? sourceTime(other.started_at) : '') === time)
-      .map(other => other.session_id).sort();
-    const title = `Applied from the ${dayLabel(call.call_date)} pipeline call${time ? ` · ${time}` : ''}${matching.length > 1 ? ` · call ${matching.indexOf(call.session_id) + 1}` : ''}`;
-    const rows = applied.map(change => {
+    const time = call.started_at ? sourceTime(call.started_at) : "";
+    const matching = calls
+      .filter(
+        (other) =>
+          other.call_date === call.call_date && (other.started_at ? sourceTime(other.started_at) : "") === time,
+      )
+      .map((other) => other.session_id)
+      .sort();
+    const title = `Applied from the ${dayLabel(call.call_date)} pipeline call${time ? ` · ${time}` : ""}${matching.length > 1 ? ` · call ${matching.indexOf(call.session_id) + 1}` : ""}`;
+    const rows = applied.map((change) => {
       const undone = Boolean(change.undone_at);
-      return `<li class="call-outcome-change${undone ? ' undone' : ''}">
-        <div><b>${esc(change.deal_name || 'Deal')}</b><span>${esc(callChangeText(change))}</span>
-        <q>${esc(change.evidence_quote)}</q></div>
-        ${undone ? '<span class="call-outcome-badge">Undone</span>' : ''}
-      </li>`;
-    }).join('');
-    return `<section class="call-outcome" data-call-session="${esc(call.session_id)}" aria-label="${esc(title)}">
-      <header><h4>${esc(title)}</h4>
-      <button type="button" class="call-outcome-action primary-action" data-call-open-review>Review call</button></header>
-      ${rows ? `<ul>${rows}</ul>` : '<p class="call-outcome-note">Nothing was applied automatically.</p>'}
-      ${open ? `<p class="call-outcome-note"><button type="button" class="call-outcome-link" data-call-open-cards>${open} item${open === 1 ? '' : 's'} from this call still need${open === 1 ? 's' : ''} Joe or Dell to decide</button></p>` : ''}
-    </section>`;
-  }).join('');
+      return el("li", { class: `call-outcome-change${undone ? " undone" : ""}` },
+        "\n        ", el("div", null,
+          el("b", null, String((change.deal_name || "Deal") ?? "")),
+          el("span", null, String(callChangeText(change) ?? "")),
+          "\n        ", el("q", null, String(change.evidence_quote ?? "")),
+        ),
+        "\n        ",
+        undone ? el("span", { class: "call-outcome-badge" }, "Undone") : "",
+        "\n      ",
+      );
+    });
+    return el("section", { class: "call-outcome", "data-call-session": call.session_id ?? "", "aria-label": title ?? "" },
+      "\n      ", el("header", null,
+        el("h4", null, String(title ?? "")),
+        "\n      ", el("button", { type: "button", class: "call-outcome-action primary-action", "data-call-open-review": "" },
+          "Review call",
+        ),
+      ),
+      "\n      ",
+      rows ? el("ul", null, rows) : el("p", { class: "call-outcome-note" }, "Nothing was applied automatically."),
+      "\n      ",
+      open
+        ? el("p", { class: "call-outcome-note" },
+            el("button", { type: "button", class: "call-outcome-link", "data-call-open-cards": "" },
+              open,
+              " item",
+              open === 1 ? "" : "s",
+              " from this call still need",
+              open === 1 ? "s" : "",
+              " Joe or Dell to decide",
+            ),
+          )
+        : "",
+      "\n    ",
+    );
+  });
 }
 
-const UNCHECKED = `<p class="call-outcome-note" role="status">Couldn't check for changes from the pipeline call.
-  <button type="button" class="call-outcome-action" data-call-recheck>Check again</button></p>`;
+const uncheckedNotice = (el) =>
+  el("p", { class: "call-outcome-note", role: "status" },
+    "Couldn't check for changes from the pipeline call.\n  ",
+    el("button", { type: "button", class: "call-outcome-action", "data-call-recheck": "" }, "Check again"),
+  );
 
 export function mountCallOutcomes({ container, client, openReview }) {
+  const { el } = domElements(container.ownerDocument);
   let calls = [];
   let unchecked = false, disposed = false;
   const paint = () => {
     if (disposed) return;
-    if (unchecked) { container.innerHTML = UNCHECKED; container.hidden = false; return; }
-    container.innerHTML = callOutcomesHtml(calls);
+    if (unchecked) {
+      container.replaceChildren(uncheckedNotice(el));
+      container.hidden = false;
+      return;
+    }
+    container.replaceChildren(...callOutcomeCards(container.ownerDocument, calls));
     container.hidden = calls.length === 0;
   };
   async function refresh() {
@@ -85,7 +121,7 @@ export function mountCallOutcomes({ container, client, openReview }) {
   }
   container.addEventListener('click', click);
   return { refresh, click, dispose() {
-    disposed = true; calls = []; container.innerHTML = ''; container.hidden = true;
+    disposed = true; calls = []; container.replaceChildren(); container.hidden = true;
     container.removeEventListener('click', click);
   } };
 }
