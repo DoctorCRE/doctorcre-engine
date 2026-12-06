@@ -335,6 +335,24 @@ for (const [theme, assist] of [
       await expect(browser.locator("#recordPanel .client-deal").first()).toBeVisible();
       await settled(browser);
       measured.card = await clientsContrast(browser);
+      if (!phone) {
+        for (const selector of ["#scopeSwitch button", "#tableFilters > button"]) {
+          await browser.locator(selector).first().focus();
+          await browser.keyboard.press("Tab");
+          await browser.keyboard.press("Shift+Tab");
+          const focus = await browser.evaluate((selector) => {
+            const target = document.activeElement;
+            if (!(target instanceof HTMLElement)) return null;
+            const style = getComputedStyle(target);
+            return {
+              visible: target.matches(`${selector}:focus-visible`),
+              offset: style.outlineOffset,
+              width: style.outlineWidth,
+            };
+          }, selector);
+          expect(focus, selector).toEqual({ visible: true, offset: "-2px", width: "2px" });
+        }
+      }
       for (const [state, { text, marks }] of Object.entries(measured)) {
         expect(text, `text under 4.5:1 in the ${state}`).toEqual([]);
         expect(marks, `edges, fields, chosen marks and fold cues under 3:1 in the ${state}`).toEqual([]);

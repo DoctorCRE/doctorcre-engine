@@ -385,6 +385,7 @@ body[data-directory="clients"] #applyFilters { display: none; }
 .app-layout-tabs .result-heading { display: flex; align-items: center; margin: 0; }
 .app-layout-tabs .scope-switch { flex: none; padding: 0; border: 0; background: none; }
 .app-layout-tabs .scope-option { min-width: 0; }
+body:is([data-directory="clients"], [data-directory="vendors"]) .app-layout :is(.app-layout-tabs :is(button, a, input), #vendorTerritories > button, #tableFilters > button):focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 .app-layout-main:has(.business-shell) { padding-top: var(--space-2); }
 /* Vendor rows share the list's columns, and each fact has its own, so facts line up row to row. Beside an open card or in a narrower window the table drops Category and Location (the card names them) and clips a long Territory on one line, so every row stays one line in either layout; the phone's stacked rows are for phone widths only. */
 @container (min-width: 36rem) {

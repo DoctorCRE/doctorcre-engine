@@ -148,7 +148,22 @@ for (const [theme, assist] of [
         [theme, assist] as const,
       );
       await settled(browser);
+      await browser.locator("#vendorTerritories > button").first().focus();
+      await browser.keyboard.press("Tab");
+      await browser.keyboard.press("Shift+Tab");
+      const territoryFocus = await browser.evaluate(() => {
+        const target = document.activeElement;
+        if (!(target instanceof HTMLElement)) return null;
+        const style = getComputedStyle(target);
+        return {
+          visible: target.matches("#vendorTerritories > button:focus-visible"),
+          offset: style.outlineOffset,
+          width: style.outlineWidth,
+        };
+      });
+      expect(territoryFocus).toEqual({ visible: true, offset: "-2px", width: "2px" });
       const list = await categoryContrast(browser);
+      expect(list.measured).toEqual(expect.arrayContaining(["focused control ring"]));
       await browser.locator("#tableFilters [data-quiet-filter]").click();
       await expect(browser.locator('#tableFilters [data-quiet-filter][aria-pressed="true"]')).toBeVisible();
       await settled(browser);
