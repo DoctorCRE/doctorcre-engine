@@ -220,6 +220,12 @@ function fieldColours(browser: Browser) {
     const probe = document.createElement("div");
     probe.id = "contrast-probe";
     probe.innerHTML = `<div class="field"><input placeholder="Add a note"><textarea placeholder="Add a note"></textarea><select><option>One</option></select></div><input placeholder="Add a note">`;
+    const reviews = document.createElement("div");
+    reviews.id = "appMeetingReviews";
+    const meetingDeal = document.createElement("select");
+    meetingDeal.dataset.reviewDeal = "example";
+    reviews.append(meetingDeal);
+    probe.append(reviews);
     document.body.append(probe);
     const surfaces = ["--surface-1", "--surface-2", "--surface-3"].map((name) => {
       probe.style.backgroundColor = `var(${name})`;
@@ -233,6 +239,10 @@ function fieldColours(browser: Browser) {
       borders: [...probe.querySelectorAll(".field > *")].map((node) => getComputedStyle(node).borderTopColor),
       placeholders: placeholders.map((style) => style.color),
       placeholderOpacity: placeholders.map((style) => style.opacity),
+      meetingDeal: (() => {
+        const style = getComputedStyle(meetingDeal);
+        return { border: style.borderTopColor, background: style.backgroundColor };
+      })(),
     };
   });
 }
@@ -252,6 +262,7 @@ test(
         for (const ink of found.placeholders) expect(contrast(ink, surface), label).toBeGreaterThanOrEqual(4.5);
       }
       expect(found.placeholderOpacity, label).toEqual(["1", "1", "1"]);
+      expect(contrast(found.meetingDeal.border, found.meetingDeal.background), label).toBeGreaterThanOrEqual(3);
     }
   },
 );
