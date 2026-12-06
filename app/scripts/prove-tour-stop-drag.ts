@@ -186,7 +186,8 @@ export async function prove(options: {
   } finally {
     clearTimeout(timer);
     controller.abort();
-    await closeProofResource("Tour stop drag proof browser cleanup failed", acquisition);
+    const [acquired] = acquisition ? await Promise.allSettled([acquisition]) : [];
+    if (acquired?.status === "fulfilled") await acquired.value.close();
   }
 }
 
