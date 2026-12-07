@@ -266,6 +266,7 @@ function gatedResponse(gate, response) {
 function secure(response, path, portalOrigin = null) {
   const headers = new Headers(response.headers);
   const capture = path === "/tours/day.html";
+  const microphone = capture || path === "/marketing.html";
   const tourEditor = path === '/tours/route-editor.html';
   // This hash must match the inline script in workspace.html byte for byte.
   const scriptSource = path === '/workspace.html'
@@ -286,7 +287,7 @@ function secure(response, path, portalOrigin = null) {
   headers.set("x-content-type-options", "nosniff");
   headers.set("x-frame-options", tourEditor ? "SAMEORIGIN" : "DENY");
   headers.set("referrer-policy", portalOrigin ? "strict-origin" : "same-origin");
-  headers.set("permissions-policy", `camera=(), geolocation=(), microphone=${capture ? "(self)" : "()"}, payment=(), usb=()`);
+  headers.set("permissions-policy", `camera=(), geolocation=(), microphone=${microphone ? "(self)" : "()"}, payment=(), usb=()`);
   headers.set("cross-origin-opener-policy", "same-origin");
   headers.set("cross-origin-resource-policy", "same-origin");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
@@ -1223,7 +1224,9 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
     const writeMethod = selection ? 'POST' : documentWriteMethod;
     const standingJob = /^\/api\/engine\/doc\/standing-jobs\/([^/]+)$/.exec(pathname);
     const standingJobDelete = standingJob && isUuid(standingJob[1]);
-    const allowed = writeMethod ? [writeMethod] : ['GET', 'HEAD', 'POST', ...(standingJobDelete ? ['DELETE'] : [])];
+    const visualRevision = /^\/api\/engine\/marketing\/posts\/([^/]+)\/visual-revision\/\d+$/.exec(pathname);
+    const visualRevisionDelete = visualRevision && isUuid(visualRevision[1]);
+    const allowed = writeMethod ? [writeMethod] : ['GET', 'HEAD', 'POST', ...(standingJobDelete || visualRevisionDelete ? ['DELETE'] : [])];
     if (!allowed.includes(request.method)) {
       const response = json({ error: 'method_not_allowed' }, 405);
       response.headers.set('allow', allowed.join(', '));

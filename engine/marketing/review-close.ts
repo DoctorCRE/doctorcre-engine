@@ -14,13 +14,27 @@ export async function runReviewClose(env: WriterEnv["Bindings"], at: Date) {
 
 	await nextTransaction(connection, "save", async (tx) => {
 		await stampNextSave(tx, { job: "review_close" });
-		const { rows } = await sql<{ id: string; status: "drafted" | "scheduled" }>`
-			select p.id, p.status
+		const { rows: locked } = await sql<{ id: string }>`
+			select p.id
 			from post p
 			where p.scheduled_at <= now() + interval '1 hour' and (
 				p.status = 'drafted' or (p.status = 'scheduled' and ${noPartnerResponse})
-			)
-			order by p.id for update
+			) and p.paused_at is null
+				and not exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')
+			order by p.id limit 500 for update
+		`.execute(tx);
+		const ids = locked.map((p) => p.id);
+		if (!ids.length) return;
+		// Re-check against a fresh READ COMMITTED snapshot after row locks clear concurrent pauses or redraw requests.
+		const { rows } = await sql<{ id: string; status: "drafted" | "scheduled" }>`
+			select p.id, p.status
+			from post p
+			where p.id = any(${ids}::uuid[])
+				and p.scheduled_at <= now() + interval '1 hour' and (
+					p.status = 'drafted' or (p.status = 'scheduled' and ${noPartnerResponse})
+				) and p.paused_at is null
+				and not exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')
+			order by p.id
 		`.execute(tx);
 		const drafted = rows.filter((p) => p.status === "drafted").map((p) => p.id);
 		if (drafted.length)

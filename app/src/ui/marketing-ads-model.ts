@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 
+// Zod probes dynamic code support when constructing object schemas.
+z.config({ jitless: true });
+
 const money = z.int().nonnegative();
 const ceiling = money.positive().nullable();
 const placeFields = { key: z.string(), name: z.string() };

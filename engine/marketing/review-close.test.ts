@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { copyTest } from "../test-copy.ts";
+import { blockedBy } from "../test-lock.ts";
 import { runReviewClose } from "./review-close.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -50,4 +52,75 @@ test("the close sweep records one no-response and cancels a draft still missing 
 		},
 		{ status: "scheduled", reason: null, outcome: null, changed_by_job: null },
 	]);
+});
+
+test("the close sweep spares a draft whose redraw request commits while the sweep waits on its lock", async () => {
+	const userId = randomUUID();
+	const docId = randomUUID();
+	const postId = randomUUID();
+	await db.query("set engine.job = 'intake'");
+	await db.query(
+		"insert into party (id, kind, name) values ($1, 'person', 'Example Partner')",
+		[userId],
+	);
+	await db.query(
+		"insert into app_user (id, slug, is_account_partner) values ($1, 'example_race', true)",
+		[userId],
+	);
+	const {
+		rows: [account],
+	} = await db.query<{ id: string }>(
+		"insert into social_account (owner_party_id, platform, handle) values ($1, 'instagram', 'example-race-handle') returning id",
+		[userId],
+	);
+	assert.ok(account);
+	await db.query(
+		"insert into document (id, name, content_type, r2_key) values ($1, 'slide.jpg', 'image/jpeg', $2)",
+		[docId, docId],
+	);
+	await db.query(
+		`insert into post (id, social_account_id, platform, format, scheduled_at, status, approval_reasons, external_publisher)
+		values ($1, $2, 'instagram', 'photo', now() + interval '20 minutes', 'drafted', array['quality_warning'], 'blotato')`,
+		[postId, account.id],
+	);
+	await db.query(
+		"insert into post_text (post_id, version, body) values ($1, 1, 'Check the lease.')",
+		[postId],
+	);
+	await db.query(
+		"insert into post_media (post_id, format, position, document_id, content_type) values ($1, 'photo', 1, $2, 'image/jpeg')",
+		[postId, docId],
+	);
+
+	const env = { DATABASE_WRITER: { connectionString } };
+	const at = new Date("2027-01-17T12:00Z");
+	await db.query("begin");
+	try {
+		await db.query(
+			"select set_config('engine.job', '', true), set_config('engine.user_id', $1, true)",
+			[userId],
+		);
+		await db.query("select from post where id = $1 for update", [postId]);
+		const sweep = runReviewClose(env, at);
+		const waiter = await blockedBy(db, sweep);
+		assert.ok(waiter, "review-close should wait on the locked draft");
+		await db.query(
+			`insert into post_visual_revision (post_id, position, document_id, note, requested_by_user_id)
+			values ($1, 1, $2, 'Swap the chart', $3)`,
+			[postId, docId, userId],
+		);
+		await db.query("commit");
+		await sweep;
+	} catch (error) {
+		await db.query("rollback").catch(() => undefined);
+		throw error;
+	}
+
+	const {
+		rows: [row],
+	} = await db.query<{ status: string; reason: string | null }>(
+		"select status, reason from post where id = $1",
+		[postId],
+	);
+	assert.deepEqual(row, { status: "drafted", reason: null });
 });

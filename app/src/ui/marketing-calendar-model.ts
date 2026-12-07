@@ -1,5 +1,37 @@
+import { centralInstant, centralToday } from "./central-time.ts";
+import type { QueuePost } from "./marketing.tsx";
+
 export type QueueView = { mode: "calendar"; canonical: null } | { mode: "list"; canonical: "list" };
 export type DiffRun = { kind: "same" | "added" | "removed"; text: string };
+export type QueueFocus = "all" | "review" | "held" | "approved";
+type QueueState = { status: string } & Partial<Pick<QueuePost, "paused_at" | "approved_latest" | "visual_revisions">>;
+
+export const openRevisions = (post: QueueState) =>
+  post.visual_revisions?.filter(({ status }) => status === "open") ?? [];
+
+export function postFocus(post: QueueState): Exclude<QueueFocus, "all"> | undefined {
+  if (openRevisions(post).length || post.paused_at) return "held";
+  if (post.status === "drafted") return "review";
+  if (post.status === "scheduled" && post.approved_latest) return "approved";
+}
+
+export const byScheduledTime = (a: QueuePost, b: QueuePost) =>
+  Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) || a.id.localeCompare(b.id);
+
+export function queueShortcut(event: KeyboardEvent): string | undefined {
+  if (
+    event.defaultPrevented ||
+    event.repeat ||
+    event.altKey ||
+    event.ctrlKey ||
+    event.metaKey ||
+    event.shiftKey ||
+    !matchMedia("(min-width: 1024px) and (pointer: fine)").matches ||
+    (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable], dialog"))
+  )
+    return;
+  return event.key.toLowerCase();
+}
 
 export function resolveQueueView({ selection }: { selection: string | null }): QueueView {
   return selection === "list" ? { mode: "list", canonical: "list" } : { mode: "calendar", canonical: null };
@@ -16,6 +48,41 @@ function addDays(day: string, days: number) {
   const date = new Date(`${day}T00:00:00Z`);
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
+}
+
+const centralDateTime = new Intl.DateTimeFormat("sv-SE", {
+  timeZone: "America/Chicago",
+  dateStyle: "short",
+  timeStyle: "short",
+});
+export const scheduleInput = (instant: string) => centralDateTime.format(new Date(instant)).replace(" ", "T");
+
+export function schedulePresets({ now, post, posts }: { now: Date; post: QueuePost; posts: QueuePost[] }) {
+  const today = centralToday(now);
+  const morning = (days: number) => `${addDays(today, days)}T08:30`;
+  const occupied = new Set(
+    posts
+      .filter(
+        (row) =>
+          row.id !== post.id &&
+          row.social_account_id === post.social_account_id &&
+          row.status !== "cancelled" &&
+          row.status !== "failed",
+      )
+      .map((row) => scheduleInput(row.scheduled_at)),
+  );
+  const scheduled = post.status === "scheduled";
+  const minAt = now.getTime() + (scheduled ? 0 : 60 * 60_000);
+  const nextOpenSlot = Array.from({ length: occupied.size + 2 }, (_, days) => morning(days)).find(
+    (slot) => !occupied.has(slot) && Date.parse(centralInstant(slot)) > minAt,
+  );
+  return [
+    scheduled
+      ? { label: "Next run (+15 min)", at: new Date(now.getTime() + 15 * 60_000).toISOString() }
+      : { label: "In 90 min", at: new Date(now.getTime() + 90 * 60_000).toISOString() },
+    { label: "Tomorrow 8:30 AM", at: centralInstant(morning(1)) },
+    ...(nextOpenSlot ? [{ label: "Next open slot", at: centralInstant(nextOpenSlot) }] : []),
+  ];
 }
 
 export function calendarDays({

@@ -613,6 +613,7 @@ const STAMPED = [
 	"post_text",
 	"post_media",
 	"post_review",
+	"post_visual_revision",
 	"measurement",
 	"deal_todo_progress",
 	"deal_town_history",
@@ -1766,7 +1767,7 @@ const RULES: Record<string, Case[]> = {
 			["update post_text set body = 'Example'", notGranted("post_text")],
 			["delete from post_text", notGranted("post_text")],
 		],
-	"a post's media fit its format, in order, are the files' own type, and never change":
+	"a post's media fit its format, in order, are the files' own type, and change only by a new file":
 		[
 			[
 				newMedium({ post_id: post(5), format: "text" }),
@@ -3021,7 +3022,25 @@ const CHANGEABLE: Record<string, string[]> = {
 	social_account: ["handle", "platform_account_id"],
 	idea: ["angle", "hook", "pillar"],
 	design_template: ["is_approved", "name"],
-	post: ["platform_post_id", "published_at", "reason", "status"],
+	post: [
+		"paused_at",
+		"platform_post_id",
+		"published_at",
+		"reason",
+		"scheduled_at",
+		"status",
+	],
+	post_media: ["content_type", "document_id"],
+	post_visual_revision: [
+		"annotations",
+		"document_id",
+		"note",
+		"replaced_document_id",
+		"requested_at",
+		"requested_by_user_id",
+		"resolved_at",
+		"status",
+	],
 };
 // Columns the engine leaves to their default when it adds a row.
 const STAMP_COLUMNS = [
@@ -3255,6 +3274,8 @@ const REMOVABLE = [
 	"knowledge_source",
 	"knowledge_supersession",
 	"playbook_step",
+	"post_handoff",
+	"post_visual_revision",
 ];
 
 // Each case runs in a transaction it rolls back, so a broken rule leaves nothing behind.

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import type { Page, Request, Route } from "playwright";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import type { QueuePost, VisualRevision } from "../src/ui/marketing.tsx";
 import type { Ad, AdVersion, PaidAds, PaidScorecard } from "../src/ui/marketing-ads-model.ts";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer } from "./fixture-probe.ts";
@@ -12,7 +15,7 @@ const metrics = ["clicks", "comments", "follows", "reactions", "shares", "views"
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const previewPath = `/api/engine/marketing/media/${id(11)}`;
 const previewPng = Buffer.from(
-  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jN1sAAAAASUVORK5CYII=",
+  "iVBORw0KGgoAAAANSUhEUgAAAPAAAAEsCAAAAADYtWGuAAABQElEQVR42u3bgQAAAAjEwPyFEgsgjq+bwQGs+lkFDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAx8BDzPAgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGvgL2PAADAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA2eCPQ/AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMCZYM8DMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDBwJtjzAAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMHNkCFNiclx3BoOMAAAAASUVORK5CYII=",
   "base64",
 );
 const pdfPath = `/api/engine/marketing/media/${id(12)}`;
@@ -99,29 +102,38 @@ const socialAccounts = [
     true,
   ),
 ];
-const post = (sequence: number, parts: Record<string, unknown>) => ({
-  id: id(sequence),
-  social_account_id: id(90),
-  account_handle: "example-dental-co",
-  owner: ownerA,
-  platform: "linkedin",
-  format: "photo_set",
-  scheduled_at: "2026-12-03T15:00:00+00:00",
-  published_at: null,
-  status: "scheduled",
-  reason: null,
-  approval_mode: "auto_window",
-  approval_reasons: [],
-  rotation_override_note: null,
-  external_publisher: "blotato",
-  can_review: true,
-  text: { version: 1, body: `Example post ${sequence} for Example Metro practices.` },
-  media: [],
-  template: null,
-  idea: null,
-  quality_checks: [check("compliance_firewall", "passed"), check("ai_writing_detector", "passed", 0.2)],
-  ...parts,
+const media = (sequence: number, position = 1): QueuePost["media"][number] => ({
+  position,
+  document_id: id(sequence),
+  media_type: "image/png",
+  filename: `example-slide-${position}.png`,
 });
+const post = (sequence: number, parts: Record<string, unknown>) => {
+  const media: QueuePost["media"] = [];
+  return {
+    id: id(sequence),
+    social_account_id: id(90),
+    account_handle: "example-dental-co",
+    owner: ownerA,
+    platform: "linkedin",
+    format: "photo_set",
+    scheduled_at: "2026-12-03T15:00:00+00:00",
+    published_at: null,
+    status: "scheduled",
+    reason: null,
+    approval_mode: "auto_window",
+    approval_reasons: [],
+    rotation_override_note: null,
+    external_publisher: "blotato",
+    can_review: true,
+    text: { version: 1, body: `Example post ${sequence} for Example Metro practices.` },
+    media,
+    template: null,
+    idea: null,
+    quality_checks: [check("compliance_firewall", "passed"), check("ai_writing_detector", "passed", 0.2)],
+    ...parts,
+  };
+};
 const readings = (value: (metric: string) => number | null, source: string | null, reason: string | null = null) =>
   metrics.map((metric) => ({
     metric,
@@ -441,7 +453,7 @@ const paidResults = {
 };
 
 type Engine = {
-  posts: ReturnType<typeof post>[];
+  posts: (ReturnType<typeof post> & Partial<Pick<QueuePost, "paused_at" | "approved_latest" | "visual_revisions">>)[];
   linkedin: ReturnType<typeof linkedInPost>[];
   syncs: ReturnType<typeof sync>[];
   brief: typeof brief;
@@ -675,7 +687,7 @@ async function answer(engine: Engine, route: Route) {
     }
     return route.fulfill({ status: 404, json: { error: "not_found" } });
   }
-  const body: Record<string, unknown> = request.postDataJSON();
+  const body: Record<string, unknown> = request.postData() ? request.postDataJSON() : {};
   engine.writes.push({ path: url.pathname, body, csrf: request.headers()["x-carr-csrf"] });
   if (url.pathname === adsPath || url.pathname.startsWith(`${adsPath}/`))
     return answerAds(engine, route, url.pathname, body);
@@ -687,21 +699,76 @@ async function answer(engine: Engine, route: Route) {
     disconnected.connection = connection("not_connected");
     return route.fulfill({ json: { disconnected: true } });
   }
-  const [, action] = /\/posts\/[^/]+\/([a-z0-9-]+)$/.exec(url.pathname) ?? [];
+  const [, action, position] = /\/posts\/[^/]+\/([a-z0-9-]+)(?:\/(\d+))?$/.exec(url.pathname) ?? [];
   const target = engine.posts.find((row) => url.pathname.includes(row.id));
+  if (target && (action === "approval" || (action === "text" && body.approve))) {
+    const refused = target.paused_at
+      ? "post_paused"
+      : target.visual_revisions?.some(({ status }) => status === "open")
+        ? "visual_revision_open"
+        : null;
+    if (refused) return route.fulfill({ status: 409, json: { error: refused } });
+  }
   if (target && action === "approval") {
+    assert.equal(body.text_version, target.text.version);
     target.status = "scheduled";
+    target.approved_latest = true;
     return route.fulfill({ json: { id: target.id, status: "scheduled", text_version: body.text_version } });
   }
   if (target && action === "text") {
     if (body.base_version !== target.text.version)
       return route.fulfill({ status: 409, json: { error: "version_conflict" } });
     target.text = { version: target.text.version + 1, body: String(body.body) };
-    if (target.approval_mode === "explicit_required") target.status = "drafted";
+    target.approved_latest = body.approve === true;
+    if (target.approved_latest) target.status = "scheduled";
+    else if (target.approval_mode === "explicit_required") target.status = "drafted";
     return route.fulfill({
       status: 201,
       json: { id: target.id, status: target.status, text_version: target.text.version, body: body.body },
     });
+  }
+  if (target && action === "pause") {
+    assert.equal(typeof body.paused, "boolean");
+    target.paused_at = body.paused ? now.toISOString() : null;
+    if (body.paused) {
+      target.status = "drafted";
+      target.approved_latest = false;
+    }
+    return route.fulfill({ json: { id: target.id, status: target.status, paused_at: target.paused_at } });
+  }
+  if (target && action === "schedule") {
+    const scheduled = new Date(String(body.scheduled_at));
+    if (scheduled <= now) return route.fulfill({ status: 422, json: { error: "past_schedule" } });
+    target.scheduled_at = scheduled.toISOString();
+    return route.fulfill({ json: { scheduled_at: target.scheduled_at } });
+  }
+  if (target && action === "visual-revision") {
+    if (!uuid.test(String(body.idempotency_key)))
+      return route.fulfill({ status: 400, json: { error: "invalid_review" } });
+    if (request.method() === "DELETE") {
+      target.visual_revisions =
+        target.visual_revisions?.filter((revision) => revision.position !== Number(position)) ?? [];
+      return route.fulfill({ json: { id: target.id, position: Number(position), dismissed: true } });
+    }
+    const image = target.media.find(({ position }) => position === body.position);
+    assert.ok(image);
+    assert.ok(Array.isArray(body.annotations));
+    target.visual_revisions = [
+      {
+        id: id(500),
+        position: image.position,
+        document_id: image.document_id,
+        status: "open",
+        note: typeof body.note === "string" ? body.note : null,
+        annotations: body.annotations,
+        requested_at: now.toISOString(),
+        replaced_document_id: null,
+        resolved_at: null,
+      },
+    ];
+    target.status = "drafted";
+    target.approved_latest = false;
+    return route.fulfill({ json: { id: target.id, status: target.status, revision: target.visual_revisions[0] } });
   }
   if (action === "day-7-readings") {
     engine.linkedin = engine.linkedin.filter((row) => !url.pathname.includes(row.post_id));
@@ -725,6 +792,18 @@ const viewports = [
 
 type Layout = { name: string; viewport: { width: number; height: number }; hasTouch: boolean };
 
+async function marketingWorker() {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      PARTNER_SIGN_IN: "engine",
+      WORKSPACE_COMMAND_CENTER_READ_ENABLED: "true",
+      PARTNER_APP: { fetch: () => Promise.resolve(new Response()) },
+    },
+  });
+  return { url: server.origin, stop: () => server.close() };
+}
+
 async function openMarketing(
   t: TestContext,
   layout: Layout,
@@ -732,8 +811,9 @@ async function openMarketing(
   query = "view=list",
   refusals: string[] = [],
   theme: "light" | "dark" = "light",
+  worker = false,
 ) {
-  const server = await ownedServer();
+  const server = worker ? await marketingWorker() : await ownedServer();
   t.after(() => server.stop());
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -760,6 +840,14 @@ async function openMarketing(
     const { pathname } = new URL(request.url());
     if (pathname.startsWith("/api/")) apiPaths.push(pathname);
   });
+  if (worker) {
+    await page.exposeFunction("reportMarketingCsp", (directive: string) => problems.push(`CSP: ${directive}`));
+    await page.addInitScript(() => {
+      document.addEventListener("securitypolicyviolation", (event) => {
+        Reflect.get(window, "reportMarketingCsp")(event.effectiveDirective);
+      });
+    });
+  }
   await page.clock.setFixedTime(now);
   await page.addInitScript((theme) => {
     // Playwright runs init scripts in every frame, including sandboxed previews that have no storage.
@@ -779,7 +867,14 @@ async function openMarketing(
       "only Marketing and Knowledge Engine requests",
     );
   });
-  await page.goto(`${server.url}/marketing?mode=live&${query}`);
+  const response = await page.goto(`${server.url}/marketing?mode=live&${query}`);
+  if (worker) {
+    assert.equal(response?.status(), 200);
+    const csp = response?.headers()["content-security-policy"] ?? "";
+    assert.match(csp, /script-src 'self'/);
+    assert.doesNotMatch(csp, /'unsafe-eval'|'unsafe-inline'/);
+    assert.match(response?.headers()["permissions-policy"] ?? "", /microphone=\(self\)/);
+  }
   return page;
 }
 
@@ -792,11 +887,11 @@ const queueRow = (page: Page, text: RegExp) =>
 const detail = (page: Page) => page.getByRole("article", { name: "Post detail" });
 
 for (const layout of viewports) {
-  test(`approving a drafted post moves it to auto-publish on ${layout.name}`, async (t) => {
+  test(`approving a drafted post marks it approved on ${layout.name}`, async (t) => {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
     await queueRow(page, /Example post 1 for/).click();
-    await detail(page).getByText("Needs approval: new template", { exact: true }).waitFor();
+    await detail(page).getByText("Needs approval", { exact: true }).waitFor();
     const preview = detail(page).getByRole("img", { name: "Slide 1", exact: true });
     await preview.waitFor();
     assert.equal(await preview.getAttribute("src"), previewPath);
@@ -804,12 +899,13 @@ for (const layout of viewports) {
       if (!(image instanceof HTMLImageElement)) throw new Error("Expected an image");
       return image.decode();
     });
+    await detail(page).getByText("All checks passed", { exact: true }).click();
     await detail(page).getByText("Firewall: passed", { exact: true }).waitFor();
     await detail(page).getByText("AI writing: passed 20", { exact: true }).waitFor();
     await detail(page).getByText("Visual check: passed", { exact: true }).waitFor();
     await detail(page).getByText("An earlier idea: Shorter hook", { exact: true }).waitFor();
     await detail(page).getByRole("button", { name: "Approve", exact: true }).click();
-    await detail(page).getByText("Auto-publishes in 24h", { exact: true }).waitFor();
+    await detail(page).getByText("Approved · 9:00 AM", { exact: true }).waitFor();
     assert.equal(engine.writes.length, 1);
     assert.equal(engine.writes[0]?.path, `/api/engine/marketing/posts/${id(1)}/approval`);
     assert.equal(engine.writes[0]?.body.text_version, 1);
@@ -862,11 +958,11 @@ for (const layout of viewports) {
     const engine = freshEngine();
     const page = await openMarketing(t, layout, engine);
     await queueRow(page, /Instagram/).click();
-    await detail(page).getByText("Auto-publishes in 51h", { exact: true }).waitFor();
+    await detail(page).getByText("Scheduled · 12:00 PM", { exact: true }).waitFor();
     await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
     await detail(page).getByLabel("Caption").fill("Example approved video caption, shorter.");
-    await detail(page).getByRole("button", { name: "Save text", exact: true }).click();
-    await detail(page).getByText("Needs approval: video", { exact: true }).waitFor();
+    await detail(page).getByRole("button", { name: "Save draft", exact: true }).click();
+    await detail(page).getByText("Needs approval", { exact: true }).waitFor();
     assert.deepEqual(
       { ...engine.writes[0]?.body, idempotency_key: "key" },
       { idempotency_key: "key", base_version: 2, body: "Example approved video caption, shorter." },
@@ -884,12 +980,12 @@ for (const layout of viewports) {
     const changed = engine.posts[1];
     assert.ok(changed);
     changed.text = { version: 3, body: "Example caption from the other partner." };
-    await detail(page).getByRole("button", { name: "Save text", exact: true }).click();
+    await detail(page).getByRole("button", { name: "Save draft", exact: true }).click();
     await detail(page)
       .getByText(/This post changed while you were editing/)
       .waitFor();
     assert.equal(await detail(page).getByLabel("Caption").inputValue(), typed);
-    await detail(page).getByRole("button", { name: "Save text", exact: true }).click();
+    await detail(page).getByRole("button", { name: "Save draft", exact: true }).click();
     await detail(page).getByText("Text saved.", { exact: true }).waitFor();
     assert.deepEqual(
       engine.writes.map(({ body }) => body.base_version),
@@ -1157,7 +1253,7 @@ const lowContrast = (page: Page) =>
         if (element && text) measure(element, text);
       }
       for (const input of root.querySelectorAll<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(
-        ":is(.marketing-brain-form, .marketing-ad-form) :is(input, select, textarea)",
+        ":is(.marketing-brain-form, .marketing-ad-form, .marketing-editor, .marketing-annotator) :is(input, select, textarea)",
       ))
         if (input.value) measure(input, input.value);
     }
@@ -1230,7 +1326,7 @@ for (const layout of viewports) {
     assert.equal(await page.getByRole("region", { name: "Team snapshot" }).count(), 0);
 
     await cell(page, "Awaiting your approval").click();
-    await page.getByRole("button", { name: "Needs approval", exact: true, pressed: true }).waitFor();
+    await page.getByRole("button", { name: "Needs review (2)", exact: true, pressed: true }).waitFor();
     await card(page, /Example post 6 for/).waitFor();
     assert.equal(await card(page, /Example post [257] for/).count(), 0);
 
@@ -1305,7 +1401,7 @@ for (const layout of viewports) {
     const today = calendar(page).locator('[aria-current="date"]');
     assert.equal(await today.getAttribute("aria-label"), "Wed, Dec 2");
     const carousel = card(page, /Example post 6 for/);
-    const thumbnail = carousel.getByRole("img", { name: "Slide 1 of 3", exact: true });
+    const thumbnail = carousel.locator("img.marketing-thumb");
     assert.equal(await thumbnail.getAttribute("loading"), "lazy");
     await card(page, /Example post 7 for/)
       .getByText("PDF", { exact: true })
@@ -1334,6 +1430,7 @@ for (const layout of viewports) {
 
     const findings = panel.getByText("Combined text tokens 12-48", { exact: true });
     assert.equal(await findings.isVisible(), false);
+    await panel.getByText(/checks? flagged/).click();
     await panel.getByText("AI writing: flagged 62", { exact: true }).click();
     await findings.waitFor();
     await panel.getByText("Score 62% · Threshold 50% · 64 words", { exact: true }).waitFor();
@@ -1531,6 +1628,9 @@ for (const width of [1440, 1280, 390])
       await strip(page).waitFor();
       await checkpoint("Mine calendar");
       await card(page, /Example post 6 for/).click();
+      await workspace(page)
+        .getByText(/checks? flagged/)
+        .click();
       await workspace(page).getByText("AI writing: flagged 62").click();
       await checkpoint("review workspace");
       await page.keyboard.press("Escape");
@@ -1609,19 +1709,19 @@ for (const layout of viewports)
     assert.equal(await workspace(page).count(), 0, "List opens nothing until a row is chosen");
 
     await cell(page, "Awaiting your approval").click();
-    await page.getByRole("button", { name: "Needs approval", exact: true, pressed: true }).waitFor();
+    await page.getByRole("button", { name: "Needs review (2)", exact: true, pressed: true }).waitFor();
     assert.equal(await queueRow(page, /Example post 5 for/).count(), 0);
     await cell(page, "Next auto-publish").click();
     assert.equal(param(page, "post"), id(5));
     await workspace(page).getByText("LinkedIn · example-company").waitFor();
     await page.keyboard.press("Escape");
     await workspace(page).waitFor({ state: "detached" });
-    await page.getByRole("button", { name: "Needs approval", exact: true }).click();
+    await page.getByRole("toolbar", { name: "Queue focus" }).getByRole("button", { name: "All", exact: true }).click();
 
     await queueRow(page, /Example post 1 for/).click();
     assert.equal(param(page, "post"), id(1));
     const panel = workspace(page);
-    await panel.getByText("Needs approval: new template", { exact: true }).waitFor();
+    await panel.getByText("Needs approval", { exact: true }).waitFor();
     assert.equal(
       await panel.evaluate((element) => getComputedStyle(element).position),
       layout.viewport.width >= 1024 ? "relative" : "fixed",
@@ -1652,12 +1752,12 @@ test("a company post is read only in its owner view and reviewable in Mine", asy
   );
   const page = await openMarketing(t, viewports[0], engine, `partner=${company.id}&post=${id(8)}`);
   const panel = workspace(page);
-  await panel.getByText("Needs approval: video", { exact: true }).waitFor();
+  await panel.getByText("Needs approval", { exact: true }).waitFor();
   assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Close"]);
   await queueRow(page, /Example post 5 for/)
     .or(card(page, /Example post 5 for/))
     .click();
-  await panel.getByText(/Auto-publishes in/).waitFor();
+  await panel.getByText(/Scheduled · /).waitFor();
   assert.deepEqual(await panel.getByRole("button").allTextContents(), ["Close"]);
 
   await partnerButton(page, "Mine").click();
@@ -1674,6 +1774,7 @@ test("a short AI writing check keeps its threshold and word count", async (t) =>
     }),
   );
   const page = await openMarketing(t, viewports[0], engine, `post=${id(9)}`);
+  await workspace(page).getByText("All checks passed", { exact: true }).click();
   const row = workspace(page).getByRole("listitem").filter({ hasText: "AI writing: too short to score" });
   await row.getByText("AI writing: too short to score", { exact: true }).click();
   await row.getByText("Threshold 50% · 32 words", { exact: true }).waitFor();
@@ -2034,6 +2135,9 @@ for (const viewport of [
     await expectTargets("Mine calendar");
     await card(page, /Example post 6 for/).click();
     await workspace(page).getByText("Slide 1 of 3", { exact: true }).waitFor();
+    await workspace(page)
+      .getByText(/checks? flagged/)
+      .click();
     await workspace(page).getByText("AI writing: flagged 62").click();
     await expectTargets("open carousel post");
     await workspace(page).getByRole("button", { name: "Edit text", exact: true }).click();
@@ -2426,3 +2530,356 @@ for (const theme of ["light", "dark"] as const)
     await page.getByText("Inquiries: 1,000 new leads, 0 already known, 0 to review", { exact: true }).waitFor();
     await checkLayout();
   });
+
+const queueFocus = (page: Page, name: string) =>
+  page.getByRole("toolbar", { name: "Queue focus" }).getByRole("button", { name, exact: true });
+
+function imageRevision(parts: Partial<VisualRevision> = {}): VisualRevision {
+  return {
+    id: id(499),
+    position: 1,
+    document_id: id(11),
+    status: "open",
+    note: "Move the headline away from the edge.",
+    annotations: [{ kind: "pin", id: id(498), x: 0.3, y: 0.4, comment: "More space here." }],
+    replaced_document_id: null,
+    requested_at: now.toISOString(),
+    resolved_at: null,
+    ...parts,
+  };
+}
+
+test("Save & Approve writes the edited X caption once and opens the next pending post", async (t) => {
+  const engine = freshEngine();
+  engine.posts = [
+    post(1, { status: "drafted", platform: "x", scheduled_at: "2026-12-03T15:00:00Z" }),
+    post(2, { status: "drafted", scheduled_at: "2026-12-03T16:00:00Z" }),
+  ];
+  const page = await openMarketing(t, viewports[0], engine);
+  await queueFocus(page, "Needs review (2)").click();
+  await queueRow(page, /Example post 1 for/).click();
+  await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+  const caption = detail(page).getByLabel("Caption", { exact: true });
+  const save = detail(page).getByRole("button", { name: "Save & Approve", exact: true });
+  await caption.fill("x".repeat(281));
+  await detail(page).getByText("281 / 280 characters").waitFor();
+  assert.ok(await save.isDisabled());
+  await caption.fill("Updated synthetic caption for X.");
+  await page.keyboard.press("End");
+  await page.keyboard.type(" japk");
+  assert.equal(await caption.inputValue(), "Updated synthetic caption for X. japk");
+  assert.equal(param(page, "post"), id(1));
+  assert.equal(engine.writes.length, 0);
+  await save.click();
+  await detail(page).getByText("Draft saved and approved. Next post needs review.", { exact: true }).waitFor();
+  assert.equal(param(page, "post"), id(2));
+  assert.equal(engine.writes.length, 1);
+  assert.equal(engine.writes[0]?.path, `/api/engine/marketing/posts/${id(1)}/text`);
+  assert.deepEqual(
+    { ...engine.writes[0]?.body, idempotency_key: "key" },
+    { idempotency_key: "key", base_version: 1, body: "Updated synthetic caption for X. japk", approve: true },
+  );
+  await queueFocus(page, "Approved (1)").click();
+  const approved = queueRow(page, /Updated synthetic caption/).getByText("Approved · 9:00 AM", { exact: true });
+  await approved.waitFor();
+  assert.equal(await approved.locator("svg").count(), 1);
+});
+
+test("pause and resume use the selected post, and schedule presets save in Central time", async (t) => {
+  const engine = freshEngine();
+  engine.posts = [
+    post(1, { approved_latest: true, scheduled_at: "2026-12-02T17:00:00Z" }),
+    post(2, { status: "drafted", scheduled_at: "2026-12-02T18:00:00Z" }),
+    post(3, { scheduled_at: "2026-12-03T14:30:00Z" }),
+  ];
+  const page = await openMarketing(t, viewports[0], engine);
+  await queueFocus(page, "Needs review (1)").waitFor();
+  await page.keyboard.press("j");
+  await detail(page)
+    .getByText(/Example post 1 for/)
+    .waitFor();
+  await page.keyboard.press("j");
+  await detail(page)
+    .getByText(/Example post 2 for/)
+    .waitFor();
+  await page.keyboard.press("k");
+  await detail(page)
+    .getByText(/Example post 1 for/)
+    .waitFor();
+  await page.keyboard.press("p");
+  await detail(page).getByText("Post paused. Next post needs review.").waitFor();
+  assert.equal(param(page, "post"), id(2));
+  assert.equal(engine.writes[0]?.body.paused, true);
+  assert.equal(engine.posts[0]?.status, "drafted");
+  await queueFocus(page, "Revisions & Paused (1)").click();
+  await queueRow(page, /Example post 1 for/).click();
+  assert.ok(await detail(page).getByRole("button", { name: "Approve", exact: true }).isDisabled());
+  await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+  assert.ok(await detail(page).getByRole("button", { name: "Save & Approve", exact: true }).isDisabled());
+  await detail(page).getByText("Resume this post before approving.").waitFor();
+  await detail(page).getByRole("button", { name: "Resume", exact: true }).click();
+  await detail(page).getByText("Post resumed.").waitFor();
+  assert.equal(engine.writes[1]?.body.paused, false);
+  await detail(page).getByRole("button", { name: "Discard edits", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Next open slot", exact: true }).click();
+  await detail(page).getByText("Time changed to Fri, Dec 4 at 8:30 AM Central.").waitFor();
+  await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
+  await detail(page).getByRole("button", { name: "In 90 min", exact: true }).click();
+  await detail(page).getByText("Time changed to Wed, Dec 2 at 10:30 AM Central.").waitFor();
+  await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Tomorrow 8:30 AM", exact: true }).click();
+  await detail(page).getByText("Time changed to Thu, Dec 3 at 8:30 AM Central.").waitFor();
+  assert.deepEqual(
+    engine.writes.slice(2).map(({ body }) => body.scheduled_at),
+    ["2026-12-04T14:30:00.000Z", "2026-12-02T16:30:00.000Z", "2026-12-03T14:30:00.000Z"],
+  );
+  await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
+  const manual = detail(page).getByLabel("Publish time (Central)");
+  await manual.fill("2026-12-01T08:30");
+  await detail(page).getByRole("button", { name: "Save time", exact: true }).click();
+  await detail(page).getByText("Pick a future date and time.").waitFor();
+  assert.equal(engine.writes.length, 5);
+  await manual.fill("2026-12-05T13:05");
+  await detail(page).getByRole("button", { name: "Save time", exact: true }).click();
+  await detail(page).getByText("Time changed to Sat, Dec 5 at 1:05 PM Central.").waitFor();
+  assert.equal(engine.writes[5]?.body.scheduled_at, "2026-12-05T19:05:00.000Z");
+  await page.keyboard.press("a");
+  await detail(page).getByText("Approved. Next post needs review.").waitFor();
+  assert.equal(param(page, "post"), id(2));
+  await queueFocus(page, "Approved (1)").click();
+  await queueRow(page, /Example post 1 for/).click();
+  await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Next run (+15 min)", exact: true }).click();
+  await detail(page).getByText("Time changed to Wed, Dec 2 at 9:15 AM Central.").waitFor();
+  assert.equal(engine.writes.at(-1)?.body.scheduled_at, "2026-12-02T15:15:00.000Z");
+});
+
+test("an approval refusal refreshes a post paused by another reviewer", async (t) => {
+  const engine = freshEngine();
+  const path = `/api/engine/marketing/posts/${id(1)}/approval`;
+  const page = await openMarketing(t, viewports[0], engine, `view=list&post=${id(1)}`, [`409 ${path}`], "light", true);
+  const approval = detail(page).getByRole("button", { name: "Approve", exact: true });
+  await approval.waitFor();
+  const first = engine.posts[0];
+  assert.ok(first);
+  first.paused_at = now.toISOString();
+  await approval.click();
+  await detail(page).getByRole("status").getByText("Resume this post before approving.").waitFor();
+  assert.ok(await approval.isDisabled());
+});
+
+test("the image annotator saves normalized pins, boxes and paths, then dismisses the revision", async (t) => {
+  const engine = freshEngine();
+  engine.posts = [
+    post(1, { status: "drafted", media: [media(11, 2)] }),
+    post(2, { status: "drafted", scheduled_at: "2026-12-03T16:00:00Z" }),
+  ];
+  const page = await openMarketing(t, viewports[0], engine);
+  await page.evaluate(() => {
+    Reflect.deleteProperty(window, "SpeechRecognition");
+    Reflect.deleteProperty(window, "webkitSpeechRecognition");
+  });
+  await queueRow(page, /Example post 1 for/).click();
+  await detail(page).getByRole("button", { name: "Annotate this image", exact: true }).click();
+  const annotator = page.getByRole("dialog", { name: "Annotate image" });
+  const surface = annotator.getByRole("img", { name: "Annotation surface" });
+  await annotator.getByRole("img", { name: "Image to revise" }).evaluate(async (image) => {
+    if (image instanceof HTMLImageElement) await image.decode();
+  });
+  await surface.scrollIntoViewIfNeeded();
+  const bounds = await surface.boundingBox();
+  assert.ok(bounds);
+  const move = (x: number, y: number, steps = 1) =>
+    page.mouse.move(bounds.x + bounds.width * x, bounds.y + bounds.height * y, { steps });
+  await move(0.25, 0.3);
+  await page.mouse.down();
+  await page.mouse.up();
+  await annotator.getByText("Add a comment for each mark.").waitFor();
+  assert.ok(await annotator.getByRole("button", { name: "Submit visual revision" }).isDisabled());
+  await annotator.getByLabel("1. Pin comment").fill("Raise the headline.");
+  assert.deepEqual(await annotator.locator(".marketing-mark-number").allTextContents(), ["1"]);
+  assert.equal(await annotator.getByRole("button", { name: /Dictate/ }).count(), 0);
+  await annotator.getByRole("button", { name: "Box", exact: true }).click();
+  await move(0.7, 0.8);
+  await page.mouse.down();
+  await move(0.4, 0.45, 4);
+  await page.mouse.up();
+  await annotator.getByLabel("2. Box comment").fill("Use the same background here.");
+  await annotator.getByRole("button", { name: "Draw", exact: true }).click();
+  await move(0.15, 0.2);
+  await page.mouse.down();
+  await move(0.3, 0.45, 5);
+  await move(0.6, 0.55, 5);
+  await page.mouse.up();
+  await annotator.getByLabel("3. Draw comment").fill("Follow this margin.");
+  await annotator.getByLabel("Revision note").fill("Match the slide spacing.");
+  await annotator.getByRole("button", { name: "Submit visual revision" }).click();
+  await detail(page).getByText("Image revision requested. Next post needs review.").waitFor();
+  assert.equal(param(page, "post"), id(2));
+  assert.equal(engine.writes[0]?.body.position, 2);
+  assert.equal(engine.writes[0]?.body.note, "Match the slide spacing.");
+  const [pin, box, path] = engine.posts[0]?.visual_revisions?.[0]?.annotations ?? [];
+  assert.ok(pin?.kind === "pin" && box?.kind === "box" && path?.kind === "path");
+  const near = (actual: number, expected: number) =>
+    assert.ok(Math.abs(actual - expected) < 0.015, `${actual} ≈ ${expected}`);
+  near(pin.x, 0.25);
+  near(pin.y, 0.3);
+  near(box.x, 0.4);
+  near(box.y, 0.45);
+  near(box.width, 0.3);
+  near(box.height, 0.35);
+  assert.ok(path.points.length >= 3);
+  assert.equal(path.comment, "Follow this margin.");
+  await queueFocus(page, "Revisions & Paused (1)").click();
+  const row = queueRow(page, /Example post 1 for/);
+  await row.getByText("Visual revision (1)", { exact: true }).waitFor();
+  await row.click();
+  assert.ok(await detail(page).getByRole("button", { name: "Approve", exact: true }).isDisabled());
+  await detail(page).getByRole("button", { name: "Edit text", exact: true }).click();
+  assert.ok(await detail(page).getByRole("button", { name: "Save & Approve", exact: true }).isDisabled());
+  await detail(page).getByText("Finish or dismiss the open image revision before approving.").waitFor();
+  await detail(page).getByRole("button", { name: "View revision", exact: true }).click();
+  assert.equal(await annotator.getByLabel("1. Pin comment").inputValue(), "Raise the headline.");
+  await annotator.getByRole("button", { name: "Delete mark 2" }).click();
+  await annotator.getByLabel("2. Draw comment").waitFor();
+  await annotator.getByRole("button", { name: "Dismiss revision" }).click();
+  await detail(page).getByText("Image revision dismissed.", { exact: true }).waitFor();
+  assert.equal(engine.writes[1]?.path, `/api/engine/marketing/posts/${id(1)}/visual-revision/2`);
+  assert.equal(engine.writes[1]?.csrf, "synthetic");
+  assert.match(String(engine.writes[1]?.body.idempotency_key), uuid);
+  assert.ok(await detail(page).getByRole("button", { name: "Save & Approve", exact: true }).isEnabled());
+});
+
+test("dictation and annotation work under the Worker CSP, and Escape only closes the annotator", async (t) => {
+  const engine = freshEngine();
+  const page = await openMarketing(t, viewports[0], engine, `view=list&post=${id(1)}`, [], "light", true);
+  await page.evaluate(() => {
+    class SyntheticSpeechRecognition {
+      onresult: ((event: { results: { transcript: string }[][] }) => void) | null = null;
+      onend: (() => void) | null = null;
+      start() {
+        queueMicrotask(() => {
+          this.onresult?.({ results: [[{ transcript: "Increase the margin." }]] });
+          this.onend?.();
+        });
+      }
+      abort() {}
+    }
+    Reflect.defineProperty(window, "SpeechRecognition", { value: SyntheticSpeechRecognition });
+  });
+  await detail(page).getByRole("button", { name: "Annotate image", exact: true }).click();
+  const annotator = page.getByRole("dialog", { name: "Annotate image" });
+  await annotator.getByRole("img", { name: "Annotation surface" }).click();
+  const mark = annotator.getByLabel("1. Pin comment");
+  await mark.fill("Layout note.");
+  await annotator.getByRole("button", { name: "Dictate comment for mark 1" }).click();
+  assert.equal(await mark.inputValue(), "Layout note. Increase the margin.");
+  await page.keyboard.press("Escape");
+  await annotator.waitFor({ state: "detached" });
+  assert.equal(param(page, "post"), id(1));
+  assert.equal(engine.writes.length, 0);
+});
+
+test("compare shows v1 and its pins beside the current revision controls", async (t) => {
+  const engine = freshEngine();
+  engine.posts = [
+    post(1, {
+      media: [media(22), media(33, 2)],
+      visual_revisions: [
+        imageRevision({ status: "resolved", replaced_document_id: id(22), resolved_at: now.toISOString() }),
+      ],
+    }),
+  ];
+  const page = await openMarketing(t, viewports[0], engine, `view=list&post=${id(1)}`);
+  const button = (name: string) => detail(page).getByRole("button", { name, exact: true });
+  await button("Compare v1 / v2").click();
+  const after = detail(page).getByRole("img", { name: "Slide 1 of 2, after", exact: true });
+  assert.match((await after.getAttribute("src")) ?? "", new RegExp(id(22)));
+  await button("Before (v1)").click();
+  const before = detail(page).getByRole("img", { name: "Slide 1 of 2, before", exact: true });
+  assert.equal(await before.getAttribute("src"), previewPath);
+  assert.equal(await detail(page).locator(".marketing-mark-number").count(), 0);
+  await button("Show v1 pins").click();
+  await detail(page)
+    .getByRole("list", { name: "Original annotations" })
+    .getByText(/More space here/)
+    .waitFor();
+  assert.deepEqual(await detail(page).locator(".marketing-mark-number").allTextContents(), ["1"]);
+  await button("After (v2)").click();
+  await after.waitFor();
+  assert.equal(await detail(page).locator(".marketing-mark-number").count(), 0);
+  await button("Next").click();
+  await detail(page).getByRole("img", { name: "Slide 2 of 2", exact: true }).waitFor();
+  assert.equal(await button("Compare v1 / v2").count(), 0);
+});
+
+for (const theme of ["light", "dark"] as const)
+  for (const layout of [{ ...viewports[0], viewport: { width: 1440, height: 900 } }, viewports[1]])
+    test(`editorial Queue and annotator fit ${layout.viewport.width}px in ${theme} at 4.5:1 contrast`, async (t) => {
+      const engine = freshEngine();
+      engine.posts = [
+        post(1, { status: "drafted", media: [media(11)] }),
+        post(2, { status: "scheduled", approved_latest: true, media: [media(22)] }),
+        post(4, { status: "drafted", paused_at: now.toISOString(), platform: "instagram" }),
+        post(5, { status: "scheduled", visual_revisions: [imageRevision()], media: [media(11)] }),
+        post(6, { status: "scheduled" }),
+      ];
+      const page = await openMarketing(t, layout, engine, "view=list", [], theme);
+      await queueFocus(page, "All").waitFor();
+      const list = page.getByRole("navigation", { name: "Posts" });
+      await list.getByText("Needs approval", { exact: true }).waitFor();
+      await list.getByText("Paused", { exact: true }).waitFor();
+      await list.getByText("Visual revision (1)", { exact: true }).waitFor();
+      const approved = list.getByText("Approved · 9:00 AM", { exact: true });
+      await approved.waitFor();
+      assert.equal(await approved.locator("svg").count(), 1);
+      assert.match((await approved.getAttribute("class")) ?? "", /is-ok/);
+      const scheduled = list.getByText("Scheduled · 9:00 AM", { exact: true });
+      await scheduled.waitFor();
+      assert.equal(await scheduled.locator("svg").count(), 0);
+      const thumb = await queueRow(page, /Example post 1 for/)
+        .locator(".marketing-thumb")
+        .boundingBox();
+      assert.equal(thumb?.width, 56);
+      assert.equal(thumb?.height, 70);
+      assert.ok(await noOverflow(page));
+      assert.deepEqual(await lowContrast(page), []);
+
+      const filter = page.getByRole("toolbar", { name: "Queue filters" });
+      await filter.getByRole("button", { name: "Instagram", exact: true }).click();
+      await queueFocus(page, "Revisions & Paused (1)").click();
+      await queueRow(page, /Example post 4 for/).waitFor();
+      assert.equal(await list.getByRole("button").count(), 1);
+      await filter.getByRole("button", { name: "All", exact: true }).click();
+      await queueFocus(page, "Revisions & Paused (2)").waitFor();
+      await queueFocus(page, "Approved (1)").click();
+      assert.equal(await list.getByRole("button").count(), 1);
+      await queueFocus(page, "Needs review (1)").click();
+      assert.equal(await list.getByRole("button").count(), 1);
+
+      await page.getByRole("button", { name: "Calendar", exact: true }).click();
+      await queueFocus(page, "All").click();
+      await calendar(page).getByText("Approved · 9:00 AM", { exact: true }).waitFor();
+      await calendar(page).getByText("Paused", { exact: true }).waitFor();
+      await calendar(page).getByText("Visual revision (1)", { exact: true }).waitFor();
+      await card(page, /Example post 5 for/).click();
+      await detail(page).getByText("Visual revision (1)", { exact: true }).waitFor();
+      assert.ok(
+        await workspace(page).evaluate((element) => {
+          const pane = element.getBoundingClientRect();
+          const bar = element.querySelector(".marketing-review-actions")?.getBoundingClientRect();
+          return bar && bar.bottom <= pane.bottom + 1 && bar.top >= pane.top;
+        }),
+        "review actions are in view before scrolling",
+      );
+
+      assert.ok(await noOverflow(page));
+      assert.deepEqual(await lowContrast(page), []);
+      await detail(page).getByRole("button", { name: "View revision", exact: true }).click();
+      const annotator = page.getByRole("dialog", { name: "Annotate image" });
+      await annotator.getByLabel("1. Pin comment").waitFor();
+      assert.ok(await annotator.evaluate((element) => element.scrollWidth <= element.clientWidth));
+      assert.ok(await noOverflow(page));
+      assert.deepEqual(await lowContrast(page), []);
+    });

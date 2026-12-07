@@ -313,6 +313,7 @@ viewpoints:
       - next.post_quality_check
       - next.post_review
       - next.post_text
+      - next.post_visual_revision
       - next.rotation_rule
   - id: social-accounts
     name: Social accounts

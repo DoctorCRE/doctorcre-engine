@@ -114,6 +114,49 @@ async function readPosts(
 		.select((eb) => [
 			asText(eb.ref("p.scheduled_at")).$notNull().as("scheduled_at"),
 			asText(eb.ref("p.published_at")).as("published_at"),
+			asText(eb.ref("p.paused_at")).as("paused_at"),
+			sql<boolean>`p.status = 'scheduled' and p.paused_at is null
+				and exists (select from post_review r where r.post_id = p.id
+					and r.outcome = 'approved' and r.text_version = latest_text.version)
+				and not exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')`.as(
+				"approved_latest",
+			),
+			jsonArrayFrom(
+				eb
+					.selectFrom("post_visual_revision as v")
+					.select([
+						"v.id",
+						"v.position",
+						"v.document_id",
+						"v.status",
+						"v.note",
+						"v.annotations",
+						"v.replaced_document_id",
+						"v.requested_at",
+						"v.resolved_at",
+					])
+					.whereRef("v.post_id", "=", "p.id")
+					// Every open request, and the latest resolved one on each slide.
+					.where((eb) =>
+						eb.or([
+							eb("v.status", "=", "open"),
+							eb.not(
+								eb.exists(
+									eb
+										.selectFrom("post_visual_revision as later")
+										.whereRef("later.post_id", "=", "v.post_id")
+										.whereRef("later.position", "=", "v.position")
+										.where("later.status", "=", "resolved")
+										.where(
+											sql<boolean>`(later.resolved_at, later.id) > (v.resolved_at, v.id)`,
+										),
+								),
+							),
+						]),
+					)
+					.orderBy("v.requested_at", "desc")
+					.orderBy("v.id"),
+			).as("visual_revisions"),
 			jsonArrayFrom(
 				eb
 					.selectFrom("post_media as m")
@@ -379,11 +422,27 @@ partnerMarketingQueue.get("/marketing/media/:documentId", async (c) => {
 		c.get("partner").slug,
 		(db) =>
 			db
-				.selectFrom("post_media as m")
-				.innerJoin("document as d", "d.id", "m.document_id")
-				.select(["d.r2_key", "m.content_type"])
-				.where("m.document_id", "=", id)
+				.selectFrom("document as d")
+				.select("d.r2_key")
+				.select((eb) => eb.ref("d.content_type").$notNull().as("content_type"))
+				.where("d.id", "=", id)
 				.where("d.r2_bucket", "=", "post_media")
+				.where("d.content_type", "is not", null)
+				// A slide replaced after a redraw request stays viewable beside its replacement.
+				.where((eb) =>
+					eb.or([
+						eb.exists(
+							eb
+								.selectFrom("post_media as m")
+								.whereRef("m.document_id", "=", "d.id"),
+						),
+						eb.exists(
+							eb
+								.selectFrom("post_visual_revision as r")
+								.whereRef("r.document_id", "=", "d.id"),
+						),
+					]),
+				)
 				.where(sql<boolean>`knowledge_partner() is not null`)
 				.executeTakeFirst(),
 	);

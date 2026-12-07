@@ -260,9 +260,9 @@ for (const [theme, assist] of [
       await check("the Mine calendar");
       await openPost(browser);
       await check("the open drafted post");
-      await browser.locator(".marketing-workspace summary").nth(2).click();
-      // A drafted post's actions are Approve, Edit text and Cancel post.
-      await browser.locator(".marketing-workspace .marketing-actions .btn:nth-child(2)").click();
+      await browser.locator(".marketing-quality > summary").click();
+      await browser.locator(".marketing-checks summary").nth(2).click();
+      await browser.locator(".marketing-caption .btn").click();
       await browser.locator("#marketing-caption").fill("Demo post 7, shorter.");
       await expect(browser.locator(".marketing-diff ins").first()).toBeVisible();
       await check("the open post being edited");

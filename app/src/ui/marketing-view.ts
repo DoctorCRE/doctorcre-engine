@@ -1,3 +1,5 @@
+import { postFocus } from "./marketing-calendar-model.ts";
+
 type Owner = { id: string; slug: string | null; name: string };
 type Partner = Owner & { is_self: boolean };
 type Sync = {
@@ -7,7 +9,11 @@ type Sync = {
   outcome: string;
   owner: Owner | null;
 };
-type Post = { social_account_id: string; owner: { id: string }; status: string; scheduled_at: string };
+type Post = Parameters<typeof postFocus>[0] & {
+  social_account_id: string;
+  owner: { id: string };
+  scheduled_at: string;
+};
 type Account = { id: string; owner: { id: string } };
 type Day7Post = { owner: { id: string }; day_7_complete: boolean; has_hand_entry: boolean };
 type Day7Account = { id: string; best: { engagement_per_view: number } };
@@ -82,6 +88,7 @@ function nextAutoPublish<T extends Post>(posts: T[], now: string): T | null {
   for (const post of posts)
     if (
       post.status === "scheduled" &&
+      postFocus(post) !== "held" &&
       isAfter(post.scheduled_at, now) &&
       (!next || Date.parse(post.scheduled_at) < Date.parse(next.scheduled_at))
     )
@@ -100,7 +107,7 @@ function coverage(posts: Post[], accounts: Account[]) {
 /** The Mine status strip: posts and accounts are already the Mine-filtered queue, shared company accounts included. */
 export function mineStatus<T extends Post>({ posts, accounts, now }: { posts: T[]; accounts: Account[]; now: string }) {
   return {
-    awaiting_approval: posts.filter((post) => post.status === "drafted").length,
+    awaiting_approval: posts.filter((post) => postFocus(post) === "review").length,
     next_auto_publish: nextAutoPublish(posts, now),
     ...coverage(posts, accounts),
   };
@@ -140,8 +147,8 @@ export function teamSnapshot({
       owner_id: partner.id,
       name: partner.name,
       is_self: partner.is_self,
-      awaiting_approval: count("drafted"),
-      scheduled: count("scheduled"),
+      awaiting_approval: owned.filter((post) => postFocus(post) === "review").length,
+      scheduled: owned.filter((post) => post.status === "scheduled" && postFocus(post) !== "held").length,
       published: count("published"),
       next_auto_publish_at: nextAutoPublish(owned, now)?.scheduled_at ?? null,
       ...coverage(owned, ownedAccounts),
