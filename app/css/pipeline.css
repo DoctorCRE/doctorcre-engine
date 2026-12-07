@@ -23,7 +23,6 @@
 .hero { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-3); }
 .hero h1 { font-size: var(--font-size-4); }
 .hero-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-.row-wrap { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 .field-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: var(--space-3); margin-top: var(--space-3); }
 #boardChips .chip { min-width: var(--touch); }
 /* What an eyebrow used to say, as a quiet line under the dialog heading. */
@@ -32,16 +31,6 @@
 /* ------------------------------------------------------ board and panel */
 /* The phase grid uses the page width; record details open in a modal. */
 .pipeline-layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-3); align-items: start; margin-top: var(--space-3); }
-.pipeline-layout .side-panel:not([hidden]) { display: grid; }
-.pipeline-layout:has(.side-panel[hidden]) { grid-template-columns: minmax(0, 1fr); }
-
-.card-move { margin-top: var(--space-2); min-height: var(--touch); }
-.move-targets { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: var(--space-2); }
-.move-target { min-height: var(--touch); text-align: left; }
-
-/* A partner's open lease on this record's phase. It says who, and nothing about
-   what they intend to do. */
-.presence-chip { margin: 0; color: var(--status-info-ink); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 
 /* ------------------------------------------------------ unconfirmed writes */
 /* A write that was never answered belongs to the page, not to a column: it stays
@@ -50,7 +39,6 @@
 .pending-bar span { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 
 /* ------------------------------------------------------ dialog additions */
-.check-option { display: flex; gap: var(--space-2); align-items: center; min-height: var(--touch); font-size: var(--font-size-1); }
 .field-hint.error { color: var(--status-danger-ink); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 
 /* ------------------------------------------------------ Recent changes in Today */
@@ -222,7 +210,6 @@
 .kanban-column > h3 button { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--touch); padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .kanban-column > h3 button:hover > span { text-decoration: underline; text-underline-offset: 3px; }
 .work-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; font-variant-numeric: tabular-nums; }
-.kanban-lane-label { display: none; }
 .next-line { white-space: normal; overflow-wrap: anywhere; margin: 0; font-size: var(--font-size-1); color: var(--fg-muted); }
 .auto-move button { justify-self: start; padding: 0 var(--space-2); min-height: var(--touch); }
 .kanban-card.work-card--tile .card-open { display: flex; align-items: center; width: 100%; padding: 0; text-align: left; overflow-wrap: anywhere; hyphens: auto; }
@@ -438,12 +425,9 @@
 @media (hover: hover) {
   .deal-list .deal-row:hover { background: var(--surface-2); }
 }
-.detail-grid { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: var(--space-5); }
-.detail-grid section { min-width: 0; }
 .detail-controls { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
 .detail-controls label { display: grid; gap: var(--space-2); }
 .detail-controls select, .detail-controls input, .detail-controls textarea { width: 100%; min-height: var(--touch); }
-.detail-next { line-height: var(--line-height-body); white-space: pre-wrap; overflow-wrap: anywhere; }
 .deal-note, .workspace-note { padding: var(--space-3) 0; border-bottom: var(--hairline-width) solid var(--hairline); }
 .deal-note p { margin: var(--space-2) 0; line-height: var(--line-height-body); }
 .deal-note time { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
@@ -451,7 +435,7 @@
 .deal-note summary { cursor: pointer; color: var(--fg-muted); min-height: var(--touch); }
 .note-original { white-space: pre-wrap; overflow-wrap: anywhere; }
 .park-control { color: var(--status-danger-ink); background: transparent; border: 0; margin-top: var(--space-4); }
-@media(max-width:650px) { .kanban-column:not(:has(.kanban-card)) { min-height: 0; } .detail-grid { grid-template-columns: 1fr; } .detail-controls { grid-template-columns: 1fr; } }
+@media(max-width:650px) { .kanban-column:not(:has(.kanban-card)) { min-height: 0; } .detail-controls { grid-template-columns: 1fr; } }
 @media(prefers-reduced-motion:reduce) { .kanban-card, .kanban-card:hover, .kanban-card[data-lifted="true"] { transition: none; transform: none; } }
 :root[data-motion="reduced"] :is(.kanban-card, .kanban-card:hover, .kanban-card[data-lifted="true"]) { transition: none; transform: none; }
 
@@ -460,8 +444,6 @@
 .deal-detail :is(select,input,textarea):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .detail-controls { margin-bottom: var(--space-4); align-items: start; }
 .detail-controls label { color: var(--fg-muted); font-size: var(--font-size-1); }
-#detailNextForm label:first-child { grid-column: 1/-1; }
-#detailNextForm button { align-self: end; }
 .park-options summary { cursor: pointer; min-width: var(--touch); min-height: var(--touch); }
 #detailParkForm { display: grid; gap: var(--space-3); }
 #detailParkForm label { display: grid; gap: var(--space-2); }
@@ -526,7 +508,6 @@
 .deal-vendor-details p { display:grid; grid-template-columns:4em minmax(0,1fr); align-items:center; column-gap:var(--space-2); margin:0; }
 .deal-vendor-details p + p { margin-top:var(--space-2); }
 .deal-vendor-details a { display:block; box-sizing:border-box; min-height: var(--touch); min-width: var(--touch); overflow-wrap:anywhere; text-decoration:none; border:1px solid currentColor; border-radius:var(--radius-2); padding:var(--space-1) var(--space-2); }
-.deal-detail .detail-grid { grid-template-columns:minmax(0,1fr); }
 .deal-updates { margin-bottom:var(--space-4); }
 .deal-updates .deal-note p { line-height:var(--line-height-body); }
 
@@ -557,10 +538,6 @@
 .client-portal-link { display: inline-block; min-height: var(--touch); padding: var(--space-2) 0; font-size: var(--font-size-1); }
 button.client-portal-link { border: 0; background: none; color: var(--accent-ink); text-decoration: underline; text-underline-offset: 0.15em; cursor: pointer; }
 button.client-portal-link:disabled { cursor: wait; }
-.client-portal-form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); margin: var(--space-3) 0; }
-.client-portal-form label { flex: 1 0 100%; }
-.client-portal-form input { flex: 1 1 14rem; min-width: 0; min-height: var(--touch); }
-.client-portal-form p { flex: 1 0 100%; margin: 0; }
 #detailUpdateDateHint { margin-top: calc(-1 * var(--space-1)); color: var(--status-danger); }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
