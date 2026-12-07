@@ -501,7 +501,6 @@ dialog::backdrop { background: var(--scrim); }
 .lead-timing details { margin-top: var(--space-2); }
 .lead-timing dd { min-width: 0; margin-inline-start: 0; }
 .lead-timing li + li { margin-top: var(--space-4); }
-.lead-reachability { overflow-wrap: anywhere; font-size: var(--font-size-1); }
 
 .skip:not(:focus) { clip-path: inset(50%); }
 .skip:focus { min-width: var(--touch); min-height: var(--touch); align-content: center; }

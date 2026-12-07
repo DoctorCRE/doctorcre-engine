@@ -84,7 +84,6 @@
 .updates-history > summary::before { content:"▸"; flex:none; }
 .updates-history[open] > summary::before { content:"▾"; }
 .updates-history > summary span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.next-step-gap { color:var(--fg-muted); }
 @media(max-width:600px) {
  .phase-rail { grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:var(--space-3); }
  .phase-rail li { padding:var(--space-3) var(--space-1) 0; min-width:0; }
