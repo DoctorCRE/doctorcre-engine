@@ -117,7 +117,6 @@ body[data-directory="vendors"] .record-row .rel-shape { margin-inline-end: var(-
 .record-empty .action { margin-top: var(--space-2); }
 .pager { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .pager .action { margin-top: 0; }
-.pager-position { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 .action.disabled { opacity: .45; cursor: not-allowed; }
 #scrollSentinel { height: 2px; margin-top: var(--space-6); }
 
@@ -166,7 +165,6 @@ body.record-open { overflow: hidden; }
 .vendor-contacts .record-field { grid-template-columns: minmax(0, 1fr); gap: 0; }
 .vendor-contacts dd, .vendor-contacts .observed { overflow-wrap: anywhere; }
 .record-tone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
-.record-owner { margin: 0; font-size: var(--font-size-1); }
 .record-note { margin: 0; color: var(--fg-muted); font-size: var(--font-size-2); line-height: var(--line-height-body); }
 .detail-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5) var(--space-6); }
 .record-section h3 { margin: 0 0 var(--space-2); color: var(--fg); font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
@@ -237,7 +235,6 @@ body.record-open { overflow: hidden; }
   .row-facts { gap: var(--space-1) var(--space-4); }
   .row-foot { flex-direction: row; flex-wrap: wrap; align-items: center; text-align: left; }
   .pager { flex-direction: column; align-items: stretch; }
-  .pager-position { order: -1; text-align: center; }
   .record-panel, .record-panel.open { inset: 0; max-height: none; padding: 0 var(--space-4) calc(var(--tabbar-height) + var(--space-6)); border: 0; border-radius: 0; }
   .record-panel-head { min-height: var(--tabbar-height); margin: 0 calc(var(--space-4) * -1) var(--space-4); padding: 0 var(--space-1) 0 var(--space-4); }
   .record-panel-title { flex-direction: column; align-items: stretch; gap: 2px; }
