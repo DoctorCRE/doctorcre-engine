@@ -340,6 +340,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-layout-center { display: flex; flex-direction: column; height: 100dvh; }
   .app-layout-topbar, .app-layout-tabbar, .app-layout-tools { flex: none; }
   .app-layout-tabbar { position: static; }
+  /* The Today read can finish while a partner is scrolling the main region. */
+  .app-freshness:has(> #appSyncTime) { display: flex; min-block-size: calc(1lh + 2 * var(--space-1)); }
   /* Sticky offsets start inside a scroller's padding; --scroll-edge pins flush to its top edge instead. */
   .app-layout-main { --tabbar-height: 0px; --scroll-edge: calc(0px - var(--pad)); position: relative; flex: 1; min-height: 0; overflow: auto; }
 }

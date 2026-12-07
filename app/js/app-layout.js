@@ -20,7 +20,7 @@ function hasGenericToday(pathname, search, hasCalendarPanel) {
   return !DRAWN_NO_TODAY_PATHS.has(pathname) && !pathname.startsWith('/doc/conversations/');
 }
 
-function createAppLayout(root, title = '') {
+function createAppLayout(root, title = '', genericToday) {
   const todayContent = `<section class="calendar-panel" aria-label="Meetings"><h3>Meetings</h3><div id="appScheduleSlot" role="status" aria-busy="true">${waiting}</div><div id="appMeetingReviews" hidden></div></section>
       <section aria-labelledby="appRemindersTitle"><h3 id="appRemindersTitle">Dated reminders</h3><div id="appTodayOwners" hidden></div><div id="appTodayLate" hidden><h4>Late</h4><div id="appTodayNeeds"></div></div><div id="appTodayNext" role="status" aria-busy="true">${waiting}</div></section>
       <button type="button" id="appTodayRetry" class="app-layout-item" hidden>Retry Today</button>`;
@@ -28,7 +28,7 @@ function createAppLayout(root, title = '') {
   layout.id = 'appLayout';
   layout.className = 'app-layout';
   layout.innerHTML = `<aside id="appSidebar" class="app-layout-sidebar"><div class="app-layout-sidebar-head"><h2></h2><button type="button" data-layout-close="sidebar" aria-label="Close workspace">‹</button></div></aside>
-    <div class="app-layout-center"><div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><button type="button" id="appSidebarToggle" aria-label="Workspace sidebar" aria-controls="appSidebar" aria-expanded="false" title="Workspace sidebar">☷</button><span class="app-layout-title"></span><button type="button" id="appTodayToggle" aria-label="Today sidebar" aria-controls="appToday" aria-expanded="true" title="Today">◷</button></div><div class="app-layout-tabbar" role="navigation" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div></div><div id="appToolsSlot" class="app-layout-tools"></div><div id="appMainSlot" class="app-layout-main"></div><footer class="app-freshness"><time id="appSyncTime" hidden></time></footer></div>
+    <div class="app-layout-center"><div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><button type="button" id="appSidebarToggle" aria-label="Workspace sidebar" aria-controls="appSidebar" aria-expanded="false" title="Workspace sidebar">☷</button><span class="app-layout-title"></span><button type="button" id="appTodayToggle" aria-label="Today sidebar" aria-controls="appToday" aria-expanded="true" title="Today">◷</button></div><div class="app-layout-tabbar" role="navigation" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div></div><div id="appToolsSlot" class="app-layout-tools"></div><div id="appMainSlot" class="app-layout-main"></div><footer class="app-freshness">${genericToday ? '<time id="appSyncTime" hidden></time>' : ''}</footer></div>
     <aside id="appToday" class="app-layout-today" aria-labelledby="appTodayTitle"><div class="app-layout-sidebar-head"><h2 id="appTodayTitle">Today</h2><button type="button" data-layout-close="today" aria-label="Close Today">›</button></div><p id="appConnection" role="status" hidden></p>${todayContent}</aside>
     <button class="app-layout-scrim" id="appDrawerScrim" type="button" aria-label="Close sidebar" hidden></button>`;
   layout.querySelector('#appSidebar').setAttribute('aria-label', `${title} workspace`);
@@ -48,7 +48,7 @@ export function mountAppLayout(root, host, pathname) {
   if (!genericToday) delete root.documentElement.dataset.firstToday;
   const title = pathname === '/' ? 'Home' : pathname === '/vendors' ? 'Vendors' : pathname === '/clients' ? 'Clients' : pathname === '/deals' ? 'Local Deals' : root.title.split('·')[0].trim() || root.querySelector('main h1, .page-kicker')?.textContent.trim();
   const engineToday = root.documentElement.hasAttribute('data-home-today-from-engine');
-  const layout = createAppLayout(root, title);
+  const layout = createAppLayout(root, title, genericToday);
   host.after(layout);
   const skip = root.querySelector('.skip');
   if (skip) host.querySelector('header')?.prepend(skip);
