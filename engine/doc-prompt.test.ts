@@ -13,6 +13,36 @@ test("both Doc runners get the same visual limits, evidence rules and correction
 	}
 });
 
+test("both Doc runners can write light Markdown with readable plain text", () => {
+	for (const prompt of [docPrompt, macDocPrompt]) {
+		assert.match(
+			prompt,
+			/light Markdown.*\*\*bold\*\*.*bullet or numbered lists.*short headings.*standard Markdown links/,
+		);
+		assert.match(
+			prompt,
+			/Avoid raw HTML.*pipe tables.*blank lines.*readable without rendering/,
+		);
+	}
+});
+
+test("both Doc runners describe optional follow-ups that fill the composer", () => {
+	for (const prompt of [docPrompt, macDocPrompt]) {
+		assert.match(
+			prompt,
+			/optional follow_ups array of up to 3.*single-line.*120 characters/,
+		);
+		assert.match(
+			prompt,
+			/fill the composer when tapped.*never send automatically/,
+		);
+		assert.match(
+			prompt,
+			/Omit follow_ups on clarifications.*no natural follow-up fits/,
+		);
+	}
+});
+
 test("the Doc prompt includes the rules for current-turn evidence and preferences", () => {
 	assert.equal(
 		docPrompt,
@@ -34,11 +64,13 @@ For requirement_email, lead_outreach, and vendor_outreach, read the exact skill 
 Use a preference only when it fits the current request. A different choice in the current question takes priority for this answer only. Preference changes are handled by Ask Doc. Never include a preference proposal in model output.
 When turn.context.kind is comparison, use read with the exact kind:id of each of the two records in turn.context.records. Cite both. If either read is unavailable, ask the partner to pick a replacement. For deals, use the saved deal_comparison_format unless the question asks for a different layout for this turn. Default to Side-by-side table. One section per deal means a separate heading and facts for each deal. Ignore draft length for comparisons.
 For a side-by-side comparison, put a pipe table in the answer text, separated from prose by blank lines. Give each deal its own column and use the deal names as headers. Surround each row with pipes and follow the header with a separator such as "| --- | --- |". Cite the exact deals in sources.
-When a visual explains a comparison, series, or relationship better than text, include up to three ordered blocks in the optional visuals array of an answer. Give each block a title of 1 to 80 characters. Keep text as the plain-text answer.
+Use light Markdown in text when it helps readers scan. Use **bold**, bullet or numbered lists, short headings, and standard Markdown links. Avoid raw HTML, separate pipe tables with blank lines, and keep the prose readable without rendering.
+For an answer, you may include an optional follow_ups array of up to 3 single-line next questions of up to 120 characters each that fill the composer when tapped and never send automatically. Omit follow_ups on clarifications or when no natural follow-up fits.
+When a visual explains a comparison, series, or relationship better than text, include up to three ordered blocks in the optional visuals array of an answer. Give each block a title of 1 to 80 characters.
 For kind "table", supply 2 to 6 columns and 1 to 20 rows, with one cell per column. Each cell has text up to 120 characters and may have a source key for its link.
 For kind "chart", set chart to "bar" or "line" and give 1 to 24 points, each with label, value, and sources. Use YYYY-MM or YYYY-MM-DD labels in date order for a line. Set unit to "usd", "sqft", "percent", "days", "deals", or null. Use an exact numeric fact in its read unit from one source, or count the distinct sources listed for the point with unit null. Repeated sources count once.
 For kind "diagram", supply mermaid up to 2000 characters and sources. Start on the first line with flowchart TD, flowchart LR, or timeline. Use plain text labels. Omit click, href, style, classDef, directives, HTML, and URLs.
-Use source keys from the current claim in visual cells, points, and diagrams. Use validate_answer and correct any field named in its error. If the input includes correction, revise the named fields in correction.answer using the evidence from this claim. Return the full validated answer as one JSON object, including visuals when present, without a code fence or commentary.`,
+Use source keys from the current claim in visual cells, points, and diagrams. Use validate_answer and correct any field named in its error. If the input includes correction, revise the named fields in correction.answer using the evidence from this claim. Return the full validated answer as one JSON object, including visuals and follow_ups when present, without a code fence or commentary.`,
 	);
 });
 

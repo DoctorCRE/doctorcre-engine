@@ -336,25 +336,46 @@ const knowledgeProposalTool = legacyProposalTool.extend({
 		.shape,
 	kind: z.enum([...proposal.shape.kind.options, "knowledge_draft"]),
 });
-const answer = z.strictObject({
-	kind: z.enum(["answer", "clarification", "refusal"]),
-	text,
-	sources: z.array(z.unknown()).max(40),
-	proposal: z.unknown().optional(),
-	artifact: z.unknown().optional(),
-	stops: z
-		.array(
-			z.strictObject({
-				kind: tourStopKind,
-				text,
-				sources: z.array(z.unknown()).length(1),
-			}),
-		)
-		.length(tourStopKind.options.length)
-		.optional(),
-	visuals: z.unknown().optional(),
-	caveats: z.unknown().optional(),
-});
+const answer = z
+	.strictObject({
+		kind: z.enum(["answer", "clarification", "refusal"]),
+		text,
+		sources: z.array(z.unknown()).max(40),
+		proposal: z.unknown().optional(),
+		artifact: z.unknown().optional(),
+		stops: z
+			.array(
+				z.strictObject({
+					kind: tourStopKind,
+					text,
+					sources: z.array(z.unknown()).length(1),
+				}),
+			)
+			.length(tourStopKind.options.length)
+			.optional(),
+		visuals: z.unknown().optional(),
+		caveats: z.unknown().optional(),
+		follow_ups: z
+			.array(
+				z
+					.string()
+					.refine((question) => !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(question), {
+						message: "Use a single line without control characters",
+					})
+					.trim()
+					.min(1)
+					.max(120),
+			)
+			.max(3)
+			.optional(),
+	})
+	.refine(
+		({ kind, follow_ups }) => kind === "answer" || follow_ups === undefined,
+		{
+			path: ["follow_ups"],
+			message: "Only answers may include follow_ups",
+		},
+	);
 
 type DraftSource = Omit<Source, "ref"> & {
 	ref: { kind: "reply_draft"; id: string };
@@ -945,8 +966,16 @@ export function validateDocAnswer(
 			proposal: null,
 		};
 	}
-	const { kind, text, sources, proposal, artifact, stops, visuals } =
-		answer.parse(payload);
+	const {
+		kind,
+		text,
+		sources,
+		proposal,
+		artifact,
+		stops,
+		visuals,
+		follow_ups,
+	} = answer.parse(payload);
 	if (kind === "answer" && state.continuity) {
 		const { required_refs, stale_refs } = state.continuity;
 		const needed = new Set(required_refs.length ? required_refs : stale_refs);
@@ -1105,6 +1134,12 @@ export function validateDocAnswer(
 	}
 	const caveats =
 		kind === "answer" ? requiredCaveats(text, allKeys, state) : [];
+	const uniqueFollowUps = follow_ups?.filter(
+		(question, index, questions) =>
+			questions.findIndex(
+				(candidate) => candidate.toLowerCase() === question.toLowerCase(),
+			) === index,
+	);
 	return {
 		kind,
 		text,
@@ -1120,6 +1155,7 @@ export function validateDocAnswer(
 		}),
 		...(savedStops && { stops: savedStops }),
 		...(validatedVisuals !== undefined && { visuals: validatedVisuals }),
+		...(uniqueFollowUps?.length && { follow_ups: uniqueFollowUps }),
 	};
 }
 
