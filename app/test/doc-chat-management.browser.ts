@@ -423,8 +423,12 @@ const edit = (id: string, fields: Partial<Chat>) => (chats: Chat[]) => {
   for (const chat of chats) if (chat.id === id) Object.assign(chat, fields);
 };
 
-const reread = (id: string) => (response: { url: () => string }) =>
-  new URL(response.url()).searchParams.get("ids") === id;
+const reread = (id: string, query: string | null) => (response: { url: () => string }) => {
+  const { pathname, searchParams } = new URL(response.url());
+  return (
+    pathname === "/api/engine/doc/conversations" && searchParams.get("ids") === id && searchParams.get("q") === query
+  );
+};
 
 test("Undo waits for a slow Archive to finish, so the chat ends restored on the Engine", async (t) => {
   const { page, chats, changes, applied, arrived, hold, errors } = await docPage(t);
@@ -464,11 +468,12 @@ test("A search started while Older chats loads keeps only matching chats when th
 
 test("Renaming the open chat from the header during a search keeps chats that do not match out of the results", async (t) => {
   const { page, errors } = await docPage(t);
-  await page.getByRole("searchbox", { name: "Search chats" }).fill("clinic");
+  const query = "clinic";
+  await page.getByRole("searchbox", { name: "Search chats" }).fill(query);
   await expect.poll(() => names(page)).toEqual(["Which example clinics are open?"]);
   const name = page.getByRole("textbox", { name: "Chat name" });
 
-  const renamed = page.waitForResponse(reread(lease));
+  const renamed = page.waitForResponse(reread(lease, query));
   await page.locator("#docTitle").getByRole("button", { name: "Summarize the example lease." }).click();
   await name.fill("Example lease");
   await name.press("Enter");
@@ -476,12 +481,12 @@ test("Renaming the open chat from the header during a search keeps chats that do
   await expect(page.locator("#docTitle")).toContainText("Example lease");
   assert.deepEqual(await names(page), ["Which example clinics are open?"], "the open chat does not match the search");
 
-  const matching = page.waitForResponse(reread(lease));
+  const matching = page.waitForResponse(reread(lease, query));
   await page.locator("#docTitle").getByRole("button", { name: "Example lease" }).click();
   await name.fill("Example clinic lease");
   await name.press("Enter");
-  await settled(page, matching);
-  assert.deepEqual(await names(page), ["Example clinic lease", "Which example clinics are open?"]);
+  await matching;
+  await expect.poll(() => names(page)).toEqual(["Example clinic lease", "Which example clinics are open?"]);
   assert.deepEqual(errors, []);
 });
 
@@ -499,7 +504,7 @@ for (const [where, options] of [
 test("A saved Archive whose reread fails stays archived with Undo", async (t) => {
   const { page, chats, failRereads, errors } = await docPage(t);
   failRereads();
-  const failed = page.waitForResponse(reread(rent));
+  const failed = page.waitForResponse(reread(rent, null));
   await rowAction(page, "What is the example rent?", "Archive chat");
   await settled(page, failed);
   assert.notEqual(chats.find((chat) => chat.id === rent)?.archived_at, null, "the Engine saved the archive");
@@ -625,14 +630,15 @@ test("A refused rename after the partner moves to a search keeps the row out of 
 });
 
 test("A search read from before a rename never brings back the old name", async (t) => {
+  const query = "orchid";
   const { page, searches, errors, releaseSearch } = await docPage(t, {
-    heldSearch: "orchid",
+    heldSearch: query,
     seed: edit(rent, { custom_title: "Orchid rent" }),
   });
-  const first = page.waitForRequest((request) => new URL(request.url()).searchParams.get("q") === "orchid");
-  await page.getByRole("searchbox", { name: "Search chats" }).fill("orchid");
-  await expect.poll(() => searches).toEqual(["orchid"]);
-  const renamed = page.waitForResponse(reread(rent));
+  const first = page.waitForRequest((request) => new URL(request.url()).searchParams.get("q") === query);
+  await page.getByRole("searchbox", { name: "Search chats" }).fill(query);
+  await expect.poll(() => searches).toEqual([query]);
+  const renamed = page.waitForResponse(reread(rent, query));
   await rowAction(page, "Orchid rent", "Rename chat");
   const name = page.getByRole("textbox", { name: "Chat name" });
   await name.fill("Violet rent");
