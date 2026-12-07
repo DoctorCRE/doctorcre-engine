@@ -4,20 +4,24 @@ import test from "node:test";
 
 const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
 
-test("production binds the portal and share hosts to their named services", () => {
+test("production binds the portal, inquiry and share hosts to their named services", () => {
   assert.equal(config.name, "doctorcre-app");
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
   assert.deepEqual(config.routes, [
+    { pattern: "portal.doctorcre.com", custom_domain: true },
     { pattern: "client.doctorcre.com", custom_domain: true },
+    { pattern: "go.doctorcre.com", custom_domain: true },
     { pattern: "share.doctorcre.com/*", zone_name: "doctorcre.com" },
   ]);
-  assert.equal(config.vars.CLIENT_PORTAL_ORIGIN, "https://client.doctorcre.com");
+  assert.equal(config.vars.CLIENT_PORTAL_ORIGIN, "https://portal.doctorcre.com");
+  assert.equal(config.vars.MARKETING_INQUIRY_ORIGIN, "https://go.doctorcre.com");
   assert.equal(config.vars.CLIENT_WEBSITE_ORIGIN, "https://share.doctorcre.com");
   assert.deepEqual(config.services, [
     { binding: "ENGINE", service: "doctorcre-engine" },
     { binding: "PARTNER_APP", service: "doctorcre-engine", entrypoint: "PartnerApp" },
     { binding: "CLIENT_PORTAL", service: "doctorcre-engine", entrypoint: "ClientPortal" },
+    { binding: "MARKETING_INQUIRY", service: "doctorcre-engine", entrypoint: "MarketingInquiry" },
     { binding: "LEGACY_SHARE", service: "carr-share" },
   ]);
   assert.deepEqual(config.kv_namespaces, [{ binding: "ENGINE_ROUTING", id: "1b69f9569abb4f33b22356bd621349d4" }]);
@@ -29,12 +33,18 @@ test("staging points only to staging services", () => {
   const staging = config.env.staging;
   assert.equal(staging.name, "doctorcre-app-staging");
   assert.equal(staging.workers_dev, true);
-  assert.deepEqual(staging.routes, [{ pattern: "client-staging.doctorcre.com", custom_domain: true }]);
-  assert.equal(staging.vars.CLIENT_PORTAL_ORIGIN, "https://client-staging.doctorcre.com");
+  assert.deepEqual(staging.routes, [
+    { pattern: "portal-staging.doctorcre.com", custom_domain: true },
+    { pattern: "client-staging.doctorcre.com", custom_domain: true },
+    { pattern: "go-staging.doctorcre.com", custom_domain: true },
+  ]);
+  assert.equal(staging.vars.CLIENT_PORTAL_ORIGIN, "https://portal-staging.doctorcre.com");
+  assert.equal(staging.vars.MARKETING_INQUIRY_ORIGIN, "https://go-staging.doctorcre.com");
   assert.deepEqual(staging.services, [
     { binding: "ENGINE", service: "doctorcre-engine-staging" },
     { binding: "PARTNER_APP", service: "doctorcre-engine-staging", entrypoint: "PartnerApp" },
     { binding: "CLIENT_PORTAL", service: "doctorcre-engine-staging", entrypoint: "ClientPortal" },
+    { binding: "MARKETING_INQUIRY", service: "doctorcre-engine-staging", entrypoint: "MarketingInquiry" },
     { binding: "LEGACY_SHARE", service: "carr-share-staging" },
   ]);
   assert.deepEqual(staging.kv_namespaces.map(({ binding }) => binding), ["ENGINE_ROUTING"]);

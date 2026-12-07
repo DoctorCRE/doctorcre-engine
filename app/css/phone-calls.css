@@ -11,7 +11,7 @@
 #phoneCalls input:not([type=checkbox]), #phoneQuestions textarea { width: 100%; min-width: 0; background: var(--ground); color: var(--fg); border: 1px solid var(--hairline-strong); border-radius: var(--radius-2); padding: 12px; box-sizing: border-box; font: inherit; }
 #phoneCalls button, #phoneCalls a { min-height: var(--touch); }
 #phoneCalls button:not(.call-review *) { border: 1px solid var(--hairline-strong); border-radius: var(--radius-2); padding: 11px 16px; background: var(--surface-1); color: var(--fg); font: inherit; cursor: pointer; margin: 6px 4px 6px 0; }
-#phoneSave, #phoneCalls .phone-primary { background: var(--accent); color: var(--ground); }
+#phoneSave { background: var(--accent); color: var(--ground); }
 #phoneCalls button:disabled { opacity: .5; cursor: default; }
 #phoneCalls a { color: var(--accent); overflow-wrap: anywhere; display: inline-flex; align-items: center; }
 .phone-inline { display: flex; gap: 8px; }

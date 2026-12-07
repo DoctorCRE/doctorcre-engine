@@ -11,6 +11,7 @@ import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
 import { parseOpportunityTiming, renderTiming } from './ui-lead-opportunity-timing.generated.js';
 import { parseReachability } from './ui-lead-reachability.generated.js';
 import { mountLeadResearch } from './ui-lead-research.generated.js';
+import { mountLeadInquiries } from './ui-lead-inquiries.generated.js';
 import { mountLeadGuidance } from './ui-lead.generated.js';
 import { createPageBudget } from './read-budget.mjs';
 import { workCardNode } from './work-card.js';
@@ -310,6 +311,14 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     refresh() { void readDetail(state.detailId, { open: false }); },
   };
   const leadById = id => state.board?.leads.find(lead => lead.id === id && eligibleLead(lead));
+  const inquiries = mountLeadInquiries({
+    trigger: $("showInquiries"),
+    leadDialog: $("leadDetail"),
+    request: sessionFetch,
+    leadId: partyId => state.board?.leads.find(lead => lead.party_id === partyId && eligibleLead(lead))?.id,
+    openLead: (id, trigger) => { void readDetail(id, { trigger, viewMode: "beside", updateUrl: true }); },
+    refreshLeads: () => { void refresh(); },
+  });
   const canEditLead = lead => hasLeadVersion(lead) && hasLeadVersion(leadById(lead.id));
   const reviewComplete = (lead, target, undoEventId) => (undoEventId ? lead.stage : normalizedStage(lead)) === target;
   const reviewAnswer = (actor, id, target, undoEventId) => privateTextDraft(win, actor, "lead-review", id, target, undoEventId);
@@ -409,7 +418,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       )],
       meta: ownerName(lead.owner),
       status: followUp(lead)?.days_overdue > 0 ? "Follow-up late" : "",
-      body: [badge, editable ? "" : el("p", null, readOnlyMessage)],
+      body: [badge, inquiries.card(lead), editable ? "" : el("p", null, readOnlyMessage)],
       actions: [outreachAction ? el("div", { "class": "lead-card-outreach" }, outreachAction) : "", el("div", { "class": "lead-card-tools" }, cardActions)] });
   }
   function focusIdentity(node) {
@@ -676,6 +685,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     }
   }
   function clearPrivateView() {
+    inquiries.clear();
     reopenLastRecord?.clear();
     clearSelection();
     clearPrivateTextDrafts(win, state.actor);
@@ -822,6 +832,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     });
     state.connectionFeedback = null;
     state.readFailed = false; state.board = { ...next, leads };
+    void inquiries.refresh();
     for (const lead of leads) engagement.confirm({ client_id: lead.prospect_client_id,
       status: lead.prospect_engagement_status, version: lead.prospect_client_version }, state.actor);
     reconcilePendingLead(leads);
@@ -1199,7 +1210,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       el("p", null, "Mark active to return this prospect to the deal board."),
       el("label", null, "Reason", el("input", { "name": "reason", "maxlength": "1000", "required": "" })),
       el("button", { "type": "submit" }, "Mark active"),
-    ) : "", "\n      ", leadHistoryPanels(detail)]));
+    ) : "", "\n      ", inquiries.detail(detail), leadHistoryPanels(detail)]));
     mountDetailNotes(detail, stepHost);
     mountDetailGuidance(detail, becameDeal, selectedKind, selectedAttention);
     bindDetailControls(detail);
@@ -1295,6 +1306,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   }
 
   function showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage }) {
+    inquiries.close();
     const replacingBeside = $("leadDetail").open && detailMode === "beside" && viewMode === "beside";
     if (updateUrl && (viewMode === "beside" || viewMode === "page")) {
       setLeadUrl(id, viewMode, { replace: replacingBeside });
@@ -1997,6 +2009,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     }
   }, { once: true });
   function suspendPrivateView() {
+    inquiries.clear();
     emailAcknowledgements.clear();
     outreachKeys.clear(); outreach = null;
     clearQuiet();
@@ -2034,6 +2047,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   // eslint-disable-next-line no-restricted-syntax -- Hidden-state events only clear lead identity, document context, and drag state; they perform no HTTP reads.
   doc.addEventListener("visibilitychange", resume);
   auto.refresh();
-  return { state, refresh, openReview, readDetail, dispose() { if (disposed) return; disposed = true; invalidatePrivateView(); disposeLeadSinceLastVisit(); reopenLastRecord?.dispose(); unbindQuickMenu(); boardResize?.disconnect(); liveRefresh.dispose(); auto.dispose(); phoneLeads?.removeEventListener("change", onPhoneChange); doc.removeEventListener("keydown", onNonModalEscape); win.removeEventListener("popstate", onPopstate); win.removeEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit); win.removeEventListener("doctorcre-session-invalidated", invalidatePrivateView); state.map?.dispose(); win.removeEventListener("pagehide", retireDetail); doc.removeEventListener("visibilitychange", resume); } };
+  return { state, refresh, openReview, readDetail, dispose() { if (disposed) return; disposed = true; invalidatePrivateView(); inquiries.dispose(); disposeLeadSinceLastVisit(); reopenLastRecord?.dispose(); unbindQuickMenu(); boardResize?.disconnect(); liveRefresh.dispose(); auto.dispose(); phoneLeads?.removeEventListener("change", onPhoneChange); doc.removeEventListener("keydown", onNonModalEscape); win.removeEventListener("popstate", onPopstate); win.removeEventListener("doctorcre-session-invalidated", disposeLeadSinceLastVisit); win.removeEventListener("doctorcre-session-invalidated", invalidatePrivateView); state.map?.dispose(); win.removeEventListener("pagehide", retireDetail); doc.removeEventListener("visibilitychange", resume); } };
 }
 if (typeof document !== "undefined" && document.getElementById("leadBoard")) mountLeadsWorkspace();

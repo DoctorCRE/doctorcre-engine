@@ -5,6 +5,7 @@ import {createFixtureClient} from '../js/fixture-client.js';
 import {createLiveClient} from '../js/live-client.js';
 import {agendaSnapshot, dealSnapshot, readHomeDashboard} from '../js/home-dashboard-model.js';
 
+const now = () => Date.parse('2026-10-01T15:00:00Z');
 const fixture = async () => createFixtureClient({seedUrl: `data:application/json;base64,${Buffer.from(await readFile(new URL('../data/board-seed.json', import.meta.url))).toString('base64')}`});
 
 test('Home model preserves legacy fixture agenda membership for team and mine without opening records', async () => {
@@ -12,7 +13,7 @@ test('Home model preserves legacy fixture agenda membership for team and mine wi
   const board = await client.getBoard();
   const details = new Map(await Promise.all(board.deals.map(async d => [d.id, await client.getDeal(d.id)])));
   client.getDeal = async () => assert.fail('Home must not open complete records');
-  const result = await readHomeDashboard(client);
+  const result = await readHomeDashboard(client, { now });
   assert.equal(result.reads.board.state, 'read');
   for (const scope of ['team', 'mine']) assert.deepEqual(
     agendaSnapshot(result.board, result.details, {scope, today: '2026-10-01'}),
@@ -28,7 +29,7 @@ test('Home uses the agenda contract on initial load and refresh and keeps full d
     return new Response(JSON.stringify({result:{content:[{type:'text',text:JSON.stringify(payload)}]}}));
   }});
   const client = {...fixtureClient, getHomeAgenda: options => live.getHomeAgenda(options), getDeal: () => assert.fail('eager detail')};
-  for (let i = 0; i < 2; i++) assert.equal((await readHomeDashboard(client)).reads.board.state, 'read');
+  for (let i = 0; i < 2; i++) assert.equal((await readHomeDashboard(client, { now })).reads.board.state, 'read');
   assert.deepEqual(calls, ['read-home-agenda', 'read-home-agenda']);
   assert.equal((await fixtureClient.getDeal(payload.deals[0].id)).deal.id, payload.deals[0].id);
 });
@@ -58,7 +59,7 @@ test('agenda holds resume on their date and preserve owner, parked, closed, nati
 
 test('Home agenda remains available to Doc through the same authorized read', async () => {
   const {createDocContext} = await import('../js/doc-context-model.js');
-  const context = createDocContext({page:'home'});
+  const context = createDocContext({ page: 'home', now });
   const payload = await (await fixture()).getHomeAgenda();
   assert.equal(context.finish(context.begin('getHomeAgenda'), payload), true);
   assert.equal(context.snapshot().records.some(row => row.id === payload.deals[0].id), true);

@@ -2612,6 +2612,7 @@ const CHANGEABLE: Record<string, string[]> = {
 	ad_control: ["outcome", "settled_at"],
 	claude_proposal: ["status"],
 	corporate_vendor: ["promoted_party_id"],
+	marketing_inquiry: ["party_id"],
 	knowledge_revision: [
 		"age_band",
 		"amount",
@@ -4930,6 +4931,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"email_template_trigger",
 				"email_template_variant",
 				"invoice_mailbox",
+				"inquiry_offer",
 				"imported_automatic_phase_move",
 				"imported_change",
 				"imported_deal_board",

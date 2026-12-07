@@ -25,7 +25,7 @@ export function portalCookie(
 	return `${name}=${value}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=${sameSite}`;
 }
 
-function readCookie(request: Request, name: string) {
+export function readCookie(request: Request, name: string) {
 	const prefix = `${name}=`;
 	return request.headers
 		.get("cookie")

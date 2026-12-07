@@ -216,8 +216,26 @@ export async function linkFacts(
 			from email e
 			join email_mailbox m on m.activity_id = e.activity_id and m.user_id = ${ACTING_USER}
 			join activity a on a.id = e.activity_id
-			join activity_about link on link.activity_id = e.activity_id
-			where e.conversation_id = ${mail.conversation_id} and link.deal_id is not null
+			join lateral (
+				select direct.deal_id from activity_about direct
+				where direct.activity_id = e.activity_id and direct.deal_id is not null
+				union
+				select dp.deal_id from activity_about about
+				join deal_party dp on dp.party_id = about.party_id and dp.role = 'client'
+				where about.activity_id = e.activity_id
+					and not exists (
+						select from deal_party other_dp
+						where other_dp.party_id = dp.party_id and other_dp.role = 'client'
+							and other_dp.deal_id <> dp.deal_id
+					)
+					and not exists (
+						select from activity_about other_ab
+						where other_ab.activity_id = e.activity_id and other_ab.deal_id is not null
+							and other_ab.deal_id <> dp.deal_id
+					)
+					and not ${partnerUnlinked(sql.ref("e.activity_id"), sql`jsonb_build_object('deal_id', dp.deal_id)`)}
+			) link on true
+			where e.conversation_id = ${mail.conversation_id}
 				and e.activity_id is distinct from ${activity_id}::uuid
 				and a.happened_at <= ${happened_at}::timestamptz
 				and ${day(sql.ref("a.happened_at"))} between ${mail.occurred_on}::date - 180 and ${mail.occurred_on}::date

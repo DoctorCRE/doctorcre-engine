@@ -41,7 +41,7 @@ The source pin is `beee0fdb5483b2fec52ddc4cdeb60ab0e474bdec` from `origin/main`.
 | `LiveDoor` entrypoint                              | Due timers, replies and phone push for the live channel.                                                       |
 | Doc publish confirm                                | Approves exact website content and publishes through the optional website publisher.                           |
 | `GET /api/engine/deals/:deal/tours` and tour saves | Partner tour plans and stops with revision checks.                                                             |
-| `client.doctorcre.com`                             | Not mounted. No route, binding, cookie or entrypoint exists.                                                   |
+| Dedicated Client Portal host                       | Not mounted. No route, binding, cookie or entrypoint exists.                                                   |
 
 ## Executable source inventory
 

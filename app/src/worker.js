@@ -10,6 +10,10 @@ import {
 
 const APP_ROUTES = new Map(Object.entries(routeContract.routes));
 const REDIRECTS = new Map(Object.entries(routeContract.redirects || {}));
+const PORTAL_BOOKMARK_ORIGINS = new Map([
+  ['client.doctorcre.com', 'https://portal.doctorcre.com'],
+  ['client-staging.doctorcre.com', 'https://portal-staging.doctorcre.com'],
+]);
 const DEAL_ROOM_BOOKMARKS = new Set([
   '/', '/index.html', '/deals', '/leads', '/leads.html', '/workspace', '/workspace.html',
   '/system-work.html', '/room.html', '/queue.html', '/auth/login', '/auth/reauth',
@@ -1308,8 +1312,28 @@ self.addEventListener('activate', event => event.waitUntil((async () => {
 
 export async function handleDoctorcreRequest(request, env) {
   const url = new URL(request.url);
+  const bookmarkOrigin = PORTAL_BOOKMARK_ORIGINS.get(url.hostname);
+  if (bookmarkOrigin) {
+    if (request.method !== 'GET' && request.method !== 'HEAD') {
+      const response = json({ error: 'method_not_allowed' }, 405);
+      response.headers.set('allow', 'GET, HEAD');
+      return response;
+    }
+    return new Response(null, {
+      status: 308,
+      headers: {
+        'location': `${bookmarkOrigin}${url.pathname}${url.search}`,
+        'cache-control': 'no-store',
+        'referrer-policy': 'no-referrer',
+      },
+    });
+  }
   const portal = URL.parse(env?.CLIENT_PORTAL_ORIGIN ?? '');
   if (url.origin === env?.CLIENT_PORTAL_ORIGIN) return handlePortalHost(request, env);
+  if (url.origin === env?.MARKETING_INQUIRY_ORIGIN) {
+    return env.MARKETING_INQUIRY?.fetch(request) ??
+      new Response("This page isn't available right now.", { status: 503, headers: { 'cache-control': 'no-store' } });
+  }
   if (url.hostname === portal?.hostname) return json({ error: 'not_found' }, 404);
   let response;
   try {

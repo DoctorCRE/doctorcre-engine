@@ -353,3 +353,114 @@ test("stage history pages by event time and breaks ties by descending audit ID",
 	);
 	assert.equal(record(tail.stage_history_page).has_more, false);
 });
+
+async function seedLeadInquiries() {
+	const [older, latest, account, post, organicPost, idea, ad] = Array.from(
+		{ length: 7 },
+		() => randomUUID(),
+	);
+	const offer = "lease_timeline_audit";
+	const receivedAt = "2027-01-12T15:04:00+00:00";
+	await db.query(`
+		begin;
+		set local engine.user_id = '${partner}';
+		insert into social_account (id, platform, owner_party_id, handle)
+		values ('${account}', 'facebook', '${partner}', 'example-facebook');
+		insert into idea (id, angle, hook, pillar, is_exploration)
+		values ('${idea}', 'Harbor City lease planning', 'Example hook', 'Example pillar', true);
+		insert into post (id, social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id, idea_id)
+		values ('${post}', '${account}', 'facebook', 'text', '2027-01-01', 'published', '2027-01-01', 'example-post', null),
+			('${organicPost}', '${account}', 'facebook', 'text', '2027-01-02', 'published', '2027-01-02', 'example-organic', '${idea}');
+		insert into ad (id, post_id, name, created_by_user_id)
+		values ('${ad}', '${post}', 'Harbor City dental suites', '${partner}');
+		insert into tracked_link (code, post_id, destination, offer, ad_id) values
+			('aud0001', '${organicPost}', 'https://go.example.test/inquire/aud0001', '${offer}', null),
+			('aud0002', '${post}', 'https://go.example.test/inquire/aud0002', '${offer}', '${ad}');
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, practice_name, city, outcome, party_id) values
+			('${older}', '2027-01-11T15:04:00Z', 'aud0001', '${organicPost}', '${offer}', 'Example Prospect', 'lead@example.test', 'Oak Dental', 'Harbor City', 'known_contact', '${copied}'),
+			('${latest}', '${receivedAt}', 'aud0002', '${post}', '${offer}', 'Example Prospect', 'lead@example.test', 'Oak Dental', 'Harbor City', 'known_contact', '${copied}');
+		insert into marketing_inquiry_seen (inquiry_id, seen_by_user_id) values ('${latest}', '${partner}');
+		commit;
+	`);
+	return { older, latest, post, organicPost, ad, offer, receivedAt };
+}
+
+test("the board and detail show the latest inquiry and track older unseen inquiries", async () => {
+	const { older, latest, post, organicPost, ad, offer, receivedAt } =
+		await seedLeadInquiries();
+	const offerLabel = "Lease timeline audit";
+	const board = await read("", "next");
+	const row = board.leads.find(({ id }) => id === legacyId);
+	const untouched = board.leads.find(({ id }) => id === fresh);
+	const summary = {
+		id: latest,
+		received_at: receivedAt,
+		offer_label: offerLabel,
+		paid: true,
+		seen: true,
+	};
+	assert.deepEqual(row?.inquiry, summary);
+	assert.equal(row?.new_inquiry, true);
+	assert.equal(untouched?.inquiry, null);
+	assert.equal(untouched?.new_inquiry, false);
+
+	const detail = record((await read(`&lead_id=${legacyId}`, "next")).detail);
+	assert.deepEqual(detail.inquiry, summary);
+	assert.equal(detail.new_inquiry, true);
+	const fields = {
+		offer: { slug: offer, label: offerLabel },
+		outcome: "known_contact",
+		party: { party_id: copied, name: "Example Copied Lead" },
+		name: "Example Prospect",
+		email: "lead@example.test",
+		practice_name: "Oak Dental",
+		city: "Harbor City",
+		phone: null,
+		timing: null,
+		note: null,
+	};
+	assert.deepEqual(detail.inquiries, [
+		{
+			...fields,
+			id: latest,
+			seen: true,
+			received_at: receivedAt,
+			source: {
+				post_id: post,
+				post_name: null,
+				platform: "facebook",
+				ad_id: ad,
+				ad_name: "Harbor City dental suites",
+			},
+		},
+		{
+			...fields,
+			id: older,
+			seen: false,
+			received_at: "2027-01-11T15:04:00+00:00",
+			source: {
+				post_id: organicPost,
+				post_name: "Harbor City lease planning",
+				platform: "facebook",
+				ad_id: null,
+				ad_name: null,
+			},
+		},
+	]);
+	await db.query(
+		"insert into marketing_inquiry_seen (inquiry_id, seen_by_user_id) values ($1, $2)",
+		[older, partner],
+	);
+	const seen = record((await read(`&lead_id=${legacyId}`, "next")).detail);
+	assert.equal(seen.new_inquiry, false);
+	assert.deepEqual(seen.inquiry, summary);
+	assert.ok(Array.isArray(seen.inquiries));
+	assert.deepEqual(
+		seen.inquiries.map((inquiry: unknown) => record(inquiry).seen),
+		[true, true],
+	);
+	assert.deepEqual(
+		record((await read(`&lead_id=${fresh}`, "next")).detail).inquiries,
+		[],
+	);
+});

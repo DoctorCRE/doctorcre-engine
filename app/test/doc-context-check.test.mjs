@@ -4,12 +4,15 @@ import { createDocContext, docAnswer, docPage, DOC_CONTEXT_TTL_MS, normalizeDocR
 import { observeDocClient, observeDocRead } from '../js/doc-context.js';
 import { docEvaluationSet, unsupportedDocPages } from './fixtures/doc-context-evaluations.mjs';
 
+const docClock = () => Date.parse('2026-10-01T15:00:00Z');
+
 for (const item of docEvaluationSet) test(`Doc accuracy: ${item.page} — ${item.prompt}`, () => {
-  let now = Date.now();
+  let now = Date.parse('2026-10-01T15:00:00.000Z');
   const context = createDocContext({ page:item.page, now:()=>now });
   assert.equal(context.finish(context.begin(item.method,item.args),item.payload),true);
   context.select(item.kind,item.recordId);
   const snapshot = context.snapshot();
+  assert.equal(snapshot.observedAt, '2026-10-01T15:00:00.000Z');
   assert.equal(snapshot.active?.id,item.recordId);
   assert.equal(docAnswer(snapshot,item).value,item.answer);
   assert.equal(docAnswer(snapshot,{...item,question:'Name'}).value,item.recordName);
@@ -20,14 +23,14 @@ for (const item of docEvaluationSet) test(`Doc accuracy: ${item.page} — ${item
 });
 
 test('Doc context uses the active page and starts unavailable without records',()=>{
- for(const page of unsupportedDocPages) assert.equal(createDocContext({page}).snapshot().ready,false);
+ for(const page of unsupportedDocPages) assert.equal(createDocContext({page, now: docClock }).snapshot().ready,false);
  assert.equal(docPage({pathname:'/vendors'}),'vendors');
  assert.equal(docPage({pathname:'/',search:'?view=charts'}),'charts');
  assert.equal(docPage({pathname:'/tours/route-editor.html'}),'tours');
 });
 
 const deal=(id='demo-a',version=1)=>({id,name:'Demo Practice',owner:'demo-partner',version});
-const context=()=>{const c=createDocContext({page:'deals'});c.finish(c.begin('getBoard'),{deals:[deal()]});return c;};
+const context=()=>{const c=createDocContext({page:'deals', now: docClock });c.finish(c.begin('getBoard'),{deals:[deal()]});return c;};
 
 test('newer read, navigation, filter changes, sign-out, malformed success and unsupported reads fail closed',()=>{
  const c=context(),old=c.begin('getBoard'),latest=c.begin('getBoard');
@@ -82,7 +85,7 @@ test('Calendar selection uses the recorded deal ID', async () => {
 });
 
 test('versioned Leads workspace and detail preserve canonical identity and original correspondence', () => {
- const c=createDocContext({page:'leads'});
+ const c=createDocContext({page:'leads', now: docClock });
  const lead={id:'example-lead',doctor_name:'Dr. Example',base_version:3,stage:'new',owner:'example-partner'};
  assert.equal(c.finish(c.begin('getWorkspace'),{schema_version:'lead-workspace.v1',leads:[lead]}),true);
  c.select('lead',lead.id);
@@ -96,7 +99,7 @@ test('versioned Leads workspace and detail preserve canonical identity and origi
 });
 
 test('Home Doc context accepts business records and excludes system queues', () => {
- const c=createDocContext({page:'home'});
+ const c=createDocContext({page:'home', now: docClock });
  assert.equal(c.finish(c.begin('getHomeAgenda'),{deals:[deal()]}),true);
  assert.equal(c.finish(c.begin('getLeadBoard'),{leads:[]}),true);
  for(const method of ['incidentBoard','currentWorkItem','currentWorkRequests']) assert.equal(c.begin(method),null,method);

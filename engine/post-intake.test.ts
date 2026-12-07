@@ -1024,3 +1024,97 @@ test("intake mints HTTPS links with the deployed writer binding and replaces eac
 		await client.end();
 	}
 });
+
+test("intake validates offers and mints a link to its inquiry page", async () => {
+	const offer = "lease_timeline_audit";
+	const origin = "https://go.example.test";
+	const payload = {
+		...photoPost(92, []),
+		format: "text",
+		scheduled_at: "2027-04-27T15:00:00Z",
+		text: "Request {{audit}} or read {{guide}}.",
+	};
+	const request = (link: object, inquiryOrigin?: string) =>
+		intake.request(
+			"/posts",
+			{
+				method: "POST",
+				body: JSON.stringify({
+					...payload,
+					links: [
+						{ placeholder: "{{audit}}", ...link },
+						{
+							placeholder: "{{guide}}",
+							destination: "https://www.example.test/guide",
+						},
+					],
+				}),
+			},
+			{ ...env(), MARKETING_INQUIRY_ORIGIN: inquiryOrigin },
+		);
+	const ownerUrl = new URL(target);
+	ownerUrl.searchParams.set("options", "-c search_path=next");
+	const owner = new pg.Client({ connectionString: ownerUrl.href });
+	await owner.connect();
+	try {
+		await owner.query(
+			"update inquiry_offer set active = false where slug = 'lease_math_review'",
+		);
+	} finally {
+		await owner.end();
+	}
+	for (const [link, inquiryOrigin, expected] of [
+		[{ offer: "missing_offer" }, origin, [422, "unknown_offer"]],
+		[{ offer: "lease_math_review" }, origin, [422, "unknown_offer"]],
+		[{ offer }, undefined, [503, "inquiry_origin_unavailable"]],
+		[{ offer }, "http://go.example.test", [503, "inquiry_origin_unavailable"]],
+		[
+			{ offer },
+			"https://go.example.test/another-page",
+			[503, "inquiry_origin_unavailable"],
+		],
+		[{ offer, destination: origin }, origin, [400, "invalid_post"]],
+		[{}, origin, [400, "invalid_post"]],
+	] as const) {
+		assert.deepEqual(
+			await refusal(await request(link, inquiryOrigin)),
+			expected,
+		);
+		assert.equal((await read(`/posts/${payload.id}`)).status, 404);
+	}
+	const response = await request({ offer }, origin);
+	assert.equal(response.status, 201);
+	const saved = z
+		.looseObject({ text: z.object({ body: z.string() }) })
+		.parse(await response.json());
+	const client = new pg.Client({ connectionString: target.href });
+	await client.connect();
+	try {
+		const { rows } = await client.query<{
+			code: string;
+			destination: string;
+			offer: string | null;
+		}>(
+			"select code, destination, offer from tracked_link where post_id = $1 order by offer nulls last",
+			[payload.id],
+		);
+		const [audit, guide] = rows;
+		assert.equal(rows.length, 2);
+		assert.ok(audit && guide);
+		assert.deepEqual(audit, {
+			code: audit.code,
+			offer,
+			destination: `${origin}/inquire/${audit.code}`,
+		});
+		assert.deepEqual(guide, {
+			code: guide.code,
+			offer: null,
+			destination: "https://www.example.test/guide",
+		});
+		assert.match(audit.code, /^[a-z0-9]{7}$/);
+		assert.ok(saved.text.body.includes(`/go/${audit.code}`));
+		assert.ok(saved.text.body.includes(`/go/${guide.code}`));
+	} finally {
+		await client.end();
+	}
+});

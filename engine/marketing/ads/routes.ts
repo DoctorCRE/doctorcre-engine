@@ -11,6 +11,12 @@ import { ACTING_USER, type NextSave, runNextSave } from "../../next-save.ts";
 import { DATABASE_UNAVAILABLE } from "../../reader.ts";
 import { SaveRefusal } from "../../save.ts";
 import { isUuid } from "../../uuid.ts";
+import {
+	externalLinkTarget,
+	InquiryLinkRefusal,
+	offerLinkTarget,
+	prepareAdLink,
+} from "../links.ts";
 import { costPerLead, metaDailyBudget } from "./money.ts";
 import {
 	type AdVersionInput,
@@ -28,6 +34,7 @@ type PaidAdsEnv = NextSaveEnv & {
 		META_ADS_TOKEN?: string;
 		META_AD_ACCOUNT_ID?: string;
 		OWN_CLAUDE_RESOURCE?: string;
+		MARKETING_INQUIRY_ORIGIN?: string;
 	};
 };
 
@@ -36,13 +43,16 @@ const uuid = z
 	.refine(isUuid)
 	.transform((id) => id.toLowerCase());
 const key = { idempotency_key: uuid };
-const draftBody = z.strictObject({
+const draftFields = {
 	...key,
 	post_id: uuid,
 	name: z.string().max(80).regex(/\S/),
-	destination: z.url().regex(/^https:\/\/\S+$/),
 	version: adVersionInput,
-});
+};
+const draftBody = z.union([
+	z.strictObject({ ...draftFields, ...externalLinkTarget }),
+	z.strictObject({ ...draftFields, ...offerLinkTarget }),
+]);
 const versionBody = z.strictObject({ ...key, version: adVersionInput });
 const approvalBody = z.strictObject({
 	...key,
@@ -174,6 +184,8 @@ async function saveAd<Request extends JsonObject>(
 }
 
 function saveRefusal(c: Context<PaidAdsEnv>, error: unknown) {
+	if (error instanceof InquiryLinkRefusal)
+		return c.json({ error: error.error }, error.status);
 	if (error instanceof AdRefusal) {
 		const { error: code, codes } = error;
 		return c.json(
@@ -303,8 +315,9 @@ const linkUrl = (host: string, code: string) => `https://${host}/go/${code}`;
 
 async function writeDraft(
 	db: Transaction<DB>,
-	{ post_id, name, destination, version }: z.infer<typeof draftBody>,
+	{ post_id, name, version, ...target }: z.infer<typeof draftBody>,
 	host: string,
+	inquiryOrigin: string | undefined,
 ) {
 	const post = await readPost(db, post_id);
 	if (!post) throw new AdRefusal("not_found");
@@ -315,6 +328,7 @@ async function writeDraft(
 	)
 		throw new AdRefusal("post_not_promotable");
 	requireAdRules(version, post.format);
+	const link = await prepareAdLink(db, target, inquiryOrigin);
 
 	const { id } = await db
 		.insertInto("ad")
@@ -328,18 +342,14 @@ async function writeDraft(
 		number: 1,
 		version,
 	});
-	const bytes = crypto.getRandomValues(new Uint8Array(5));
-	const code = (bytes.reduce((value, byte) => value * 256 + byte, 0) % 36 ** 7)
-		.toString(36)
-		.padStart(7, "0");
 	await db
 		.insertInto("tracked_link")
-		.values({ code, post_id, ad_id: id, destination })
+		.values({ ...link, post_id, ad_id: id })
 		.execute();
 	return {
 		ad_id: id,
 		version: 1,
-		tracked_link: linkUrl(host, code),
+		tracked_link: linkUrl(host, link.code),
 	};
 }
 
@@ -362,7 +372,7 @@ function draftAd(c: Context<PaidAdsEnv>) {
 		},
 		(connectionString, save, request) =>
 			runNextSave(connectionString, save, (db) =>
-				writeDraft(db, request, host),
+				writeDraft(db, request, host, c.env.MARKETING_INQUIRY_ORIGIN),
 			),
 	);
 }
@@ -609,18 +619,35 @@ function withCostPerLead<T extends Results>(row: T) {
 	return { ...row, cost_per_lead_cents: costPerLead(row) };
 }
 
-async function readScorecard(db: Transaction<DB>, month: string) {
-	const firstDay = month.startsWith("0000")
-		? `0001-${month.slice(5)}-01 BC`
-		: `${month}-01`;
-	const {
-		rows: [scorecard],
-	} = await sql<{
-		ceiling_cents: string | null;
-		paid: Results;
-		organic: { human_clicks: number; leads: number };
-		ads: (Results & { ad_id: string; name: string; status: string })[];
-	}>`
+type InquiryCounts = {
+	new_lead: number;
+	known_contact: number;
+	needs_review: number;
+};
+
+const scorecardInquiries = sql`
+	select paid, jsonb_build_object(
+		'new_lead', new_lead, 'known_contact', known_contact, 'needs_review', needs_review
+	) as totals
+	from (
+		select count(*) filter (where i.outcome = 'new_lead') as new_lead,
+			count(*) filter (where i.outcome = 'known_contact') as known_contact,
+			count(*) filter (where i.outcome = 'needs_review') as needs_review, c.paid
+		from (values (true), (false)) c(paid)
+		left join (
+			select l.ad_id is not null as paid, i.outcome
+			from marketing_inquiry i join tracked_link l on l.code = i.link_code cross join bounds b
+			where i.received_at >= b.starts_at and i.received_at < b.ends_at
+		) i using (paid)
+		group by c.paid
+	) counts`;
+
+const scorecardRows = (firstDay: string) => sql<{
+	ceiling_cents: string | null;
+	paid: Results & { inquiries: InquiryCounts };
+	organic: { human_clicks: number; leads: number; inquiries: InquiryCounts };
+	ads: (Results & { ad_id: string; name: string; status: string })[];
+}>`
 		with days as (
 			select ${firstDay}::date as first_day, (${firstDay}::date + interval '1 month')::date as next_month
 		), bounds as (
@@ -628,7 +655,7 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 				first_day::timestamp at time zone 'America/Chicago' as starts_at,
 				next_month::timestamp at time zone 'America/Chicago' as ends_at
 			from days
-		), readings as (
+		), inquiries as (${scorecardInquiries}), readings as (
 			select distinct on (r.ad_id, r.day) r.ad_id, r.spend_cents, r.impressions, r.link_clicks
 			from ad_spend_reading r cross join bounds b
 			where r.day >= b.first_day and r.day < b.next_month
@@ -665,15 +692,25 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 				'impressions', (select coalesce(sum(impressions), 0) from spend),
 				'link_clicks', (select coalesce(sum(link_clicks), 0) from spend),
 				'human_clicks', (select coalesce(sum(human_clicks), 0) from clicks where ad_id is not null),
-				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is not null)
+				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is not null),
+				'inquiries', (select totals from inquiries where paid)
 			) as paid,
 			jsonb_build_object(
 				'human_clicks', (select coalesce(sum(human_clicks), 0) from clicks where ad_id is null),
-				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is null)
+				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is null),
+				'inquiries', (select totals from inquiries where not paid)
 			) as organic,
 			(select coalesce(jsonb_agg(shown_ads order by spend_cents desc, name, ad_id), '[]') from shown_ads) as ads
 		from bounds b left join ad_spend_ceiling ceiling on ceiling.month = b.first_day
-	`.execute(db);
+	`;
+
+async function readScorecard(db: Transaction<DB>, month: string) {
+	const firstDay = month.startsWith("0000")
+		? `0001-${month.slice(5)}-01 BC`
+		: `${month}-01`;
+	const {
+		rows: [scorecard],
+	} = await scorecardRows(firstDay).execute(db);
 	if (!scorecard) throw new Error("Paid ads scorecard is missing");
 	return {
 		month,

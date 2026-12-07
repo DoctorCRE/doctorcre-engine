@@ -44,6 +44,7 @@ import worker, {
 
 export { ClientPortal } from "./client-portal/entrypoint.ts";
 export { LiveChannel } from "./live/channel.ts";
+export { MarketingInquiry } from "./marketing/inquiries/entrypoint.ts";
 
 export default Object.assign(worker, {
 	scheduled(

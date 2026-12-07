@@ -269,12 +269,7 @@ export const centralMonthDay = (instant: string) => monthDayFormat.format(new Da
 export const dateLabel = (day: string, today: string) => (day === today ? "Today" : centralDay(`${day}T12:00:00Z`));
 export const percent = (share: number) => `${(share * 100).toFixed(1)}%`;
 
-export const platformLabels: Record<string, string> = {
-  linkedin: "LinkedIn",
-  instagram: "Instagram",
-  facebook: "Facebook",
-  x: "X",
-};
+export { platformLabels } from "./marketing-ads-model.ts";
 
 function mondayOf(day: string) {
   const date = new Date(`${day}T00:00:00Z`);
