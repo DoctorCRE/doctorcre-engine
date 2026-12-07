@@ -7,6 +7,7 @@ import { activityState } from '../js/record-activity-model.js';
 import { prepareDealDetail } from '../js/local-deals-model.js';
 import { sourceTime } from '../js/email-source-line.js';
 import { activityGroupLabel, activityItems, renderDealActivity as activityView } from '../src/ui/deal-activity.ts';
+import { chartRow, prerequisiteParents, range } from '../src/ui/deal-plan-model.ts';
 import { foldEmailBody } from '../src/ui/home/email-signature.ts';
 import { businessDay } from '../js/business-date.js';
 import { compareInstants, escapeText } from '../js/change-receipts.mjs';
@@ -483,13 +484,13 @@ test('one activity list keeps each thing once and leaves next steps on Overview'
   ]);
 });
 
-test('an empty engine read says nothing is recorded and a failed correspondence read does not', () => {
+test('an empty engine read says there are no emails and a failed correspondence read does not', () => {
   const empty = renderDealActivity({ email_follow_ups: [], correspondence: [], thread: [] }, { now: activityNow, ports: activityPorts });
   const failed = renderDealActivity({ email_follow_ups: [], thread: [] }, { now: activityNow, ports: activityPorts });
-  assert.match(empty.html, /Nothing recorded yet\./);
+  assert.match(empty.html, /No emails\./);
   assert.doesNotMatch(empty.html, /Dated events|Correspondence/);
   assert.match(failed.html, /Emails and meetings unavailable\./);
-  assert.doesNotMatch(failed.html, /Nothing recorded yet\./);
+  assert.doesNotMatch(failed.html, /No emails\./);
   const waiting = renderDealActivity({
     email_follow_ups: [{ kind: 'file_to_deal' }, { kind: 'file_to_deal' }], correspondence: [], thread: [],
   }, { now: activityNow, ports: activityPorts });
@@ -536,7 +537,7 @@ test('refreshing Activity keeps an empty chosen filter and shows its empty line'
   assert.equal(rendered.filter, 'documents');
   const doc = new JSDOM(rendered.html).window.document;
   assert.equal(doc.querySelector('[data-activity-filter="documents"]').getAttribute('aria-pressed'), 'true');
-  assert.equal(doc.querySelector('[data-activity-filter="all"]').getAttribute('aria-pressed'), 'false');
+  assert.equal(doc.querySelector('[data-activity-filter="all"]'), null);
   assert.ok([...doc.querySelectorAll('[data-activity-group]')].every(group => group.hidden));
   const empty = doc.querySelector('.activity-empty');
   assert.equal(empty.hidden, false);
@@ -551,5 +552,93 @@ test('refreshing Activity keeps an empty chosen filter and shows its empty line'
   assert.equal(emailsDoc.querySelector('.activity-empty').hidden, true);
 
   const fallback = renderDealActivity(detail, { now: activityNow, filter: 'unknown', ports: activityPorts });
-  assert.equal(fallback.filter, 'all');
+  assert.equal(fallback.filter, 'emails');
+});
+
+test('Activity routes note records and note events to Notes', () => {
+  const when = '2026-11-17T20:00:00Z';
+  const detail = {
+    correspondence: [],
+    activities: ['note', 'internal_note', 'call_note'].map(kind => ({ id: kind, kind, occurred_at: when, summary: kind })),
+    history: [
+      { id: 'field', field: 'notes', new_value: 'Field note', recorded_at: when },
+      { id: 'verb', verb: 'add_note', new_value: 'Added note', recorded_at: when },
+      { id: 'activity', verb: 'log-activity', new_value: { kind: 'note', summary: 'Logged note' }, recorded_at: when },
+      { id: 'move', field: 'phase', verb: 'move-phase', new_value: 'legal', recorded_at: when },
+    ],
+    imported_deal_history: [
+      { id: 'imported-note', imported: true, verb: 'add-note', new_value: 'Imported note', recorded_at: when },
+      { id: 'imported-move', imported: true, verb: 'move-phase', field: 'phase', new_value: { phase: 'legal' }, recorded_at: when },
+    ],
+  };
+  const items = activityItems(detail, { now: activityNow, ports: activityPorts });
+  assert.deepEqual(items.filter(item => item.filter === 'changes').map(item => item.id).sort(), ['imported-move', 'move']);
+  assert.deepEqual(items.filter(item => item.filter === 'notes').map(item => item.title).sort(), [
+    'Added note', 'Field note', 'Imported note', 'Logged note', 'call_note', 'internal_note', 'note',
+  ]);
+});
+
+test('opening a call follows its linked note or its own full notes', () => {
+  const when = '2026-11-17T20:00:00Z';
+  const detail = {
+    correspondence: [{ kind: 'meeting', activity_id: 'meeting', title: 'Suite visit', happened_at: when }],
+    thread: [{ id: 'minutes', activity_id: 'meeting', text: 'Visit notes\nFull meeting minutes', created_at: when }],
+    activities: [{ id: 'call', kind: 'call', summary: 'Broker call', detail: 'Discussed the full lease terms', occurred_at: when }],
+  };
+  const render = (options = {}) => activityView(activityDocument, detail, { now: activityNow, ports: activityPorts, ...options });
+  const calls = render({ filter: 'calls' });
+  for (const [id, key, body] of [
+    ['meeting', 'notes:minutes', 'Full meeting minutes'],
+    ['call', 'notes:call', 'Discussed the full lease terms'],
+  ]) {
+    const row = calls.element.querySelector(`[data-activity-kind="calls"] [data-activity-open="note-for:calls:${id}"]`);
+    assert.ok(row, id);
+    assert.equal(row.querySelector('time').dateTime, when);
+    const opened = render({ filter: 'calls', open: row.dataset.activityOpen });
+    assert.equal(opened.filter, 'notes');
+    assert.equal(opened.open, key);
+    assert.match(opened.element.querySelector('.activity-pane').textContent, new RegExp(body));
+    assert.ok(opened.element.querySelector(`[data-activity-kind="notes"]:not([hidden]) [data-activity-open="${key}"][aria-current]`));
+  }
+});
+
+test('Plan preparation inherits a same-phase milestone check without borrowing a proof or date', () => {
+  const today = '2026-11-18';
+  const todo = (id, label, phase = 'negotiation', settlement) => ({
+    id, label, phase, settlement, kind: 'todo', state: 'not_recorded', typical_days: null,
+  });
+  const proof = { source_kind: 'offer_round', source_id: 'synthetic-proof', occurred_on: null };
+  for (const state of ['partner_checked', 'proved_on_day', 'proved_day_unknown']) {
+    const open = todo('offer_strategy', 'Offer strategy');
+    const checked = todo('comparison_prep', 'Prepare the terms comparison', 'negotiation', { state: 'partner_checked' });
+    const conflict = todo('offer_prep', 'Prepare the offer', 'negotiation', { state: 'conflict', sources: [proof] });
+    const parent = todo('loi_submission', 'RFP / LOI submission', 'negotiation', { state, source: proof });
+    const unrelated = todo('survey', 'Market survey', 'site_selection');
+    const lastOfPhase = todo('tour_prep', 'Prepare the tour', 'site_selection');
+    const parents = prerequisiteParents([unrelated, lastOfPhase, open, checked, conflict, parent]);
+    const display = row => chartRow(row, row.phase, today, new Map(), new Set(), parents.get(row.id));
+    assert.equal(parents.has(lastOfPhase.id), false);
+    assert.equal(display(unrelated).state, 'unrecorded');
+    assert.equal(display(open).parentId, parent.id);
+    assert.equal(display(open).note, 'Included with RFP / LOI submission');
+    assert.equal(display(open).state, 'checked');
+    assert.equal(display(open).end, undefined);
+    assert.equal(display(checked).when, 'Checked');
+    assert.equal(display(checked).note, undefined);
+    assert.equal(display(conflict).when, 'Proof conflict');
+    assert.equal(display(conflict).proofConflict, true);
+  }
+});
+
+test('Plan scale expands to a chosen critical date while leaving later milestones outside the window', () => {
+  const today = '2026-11-18';
+  const revealed = '2030-07-01';
+  const later = '2030-09-01';
+  const groups = [{
+    id: 'closing', name: 'Closing', startsFolded: false,
+    rows: [revealed, later].map(day => ({ kind: 'date', day, id: day, name: day, phase: 'closing', state: 'confirmed' })),
+  }];
+  assert.ok(range(groups, today, 180).to < revealed);
+  const expanded = range(groups, today, 180, revealed);
+  assert.ok(expanded.to > revealed && expanded.to < later);
 });

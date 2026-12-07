@@ -6,6 +6,7 @@ import {
   type RefObject,
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useMemo,
@@ -51,7 +52,7 @@ interface TimelineRowBase {
   note?: string;
 }
 
-export type TimelineTodo = TimelineRowBase & { proofConflict?: boolean } & (
+export type TimelineTodo = TimelineRowBase & { proofConflict?: boolean; parentId?: string } & (
     | { kind: "todo"; state: "done"; start: string; end: string }
     | {
         kind: "todo";
@@ -73,6 +74,7 @@ export type TimelineTodo = TimelineRowBase & { proofConflict?: boolean } & (
     | { kind: "todo"; state: "stale"; start: string }
     | { kind: "todo"; state: "unrecorded" }
     | { kind: "todo"; state: "waiting" }
+    | { kind: "todo"; state: "checked" }
   );
 
 export type TimelineStep = TimelineRowBase & { kind: "step"; owner: TimelinePartner; start: string } & (
@@ -132,7 +134,14 @@ type TimelineViewProps = TimelineProps & {
   toolsHost?: HTMLElement | undefined;
   board?: boolean;
   reveal?:
-    | { group: string; row?: string | undefined; day: string; focus?: boolean; fallbackIndex?: number }
+    | {
+        group: string;
+        row?: string | undefined;
+        day: string;
+        focus?: boolean;
+        fallbackIndex?: number;
+        fit?: "item" | "milestone";
+      }
     | undefined;
   onOpen?: (id: string) => void;
   // The days of the deal's work: the chart opens at the finest zoom that shows them whole.
@@ -332,7 +341,7 @@ export function RowGlyph({ row, owner = true }: { row: TimelineRow; owner?: bool
   const inner =
     row.kind === "date" ? (
       <i className="timeline-glyph-diamond" data-phase={row.phase} data-state={row.state} />
-    ) : row.state === "done" ? (
+    ) : row.state === "done" || row.state === "checked" ? (
       <CheckIcon size={14} className="timeline-glyph-check" />
     ) : (
       <i
@@ -382,7 +391,7 @@ function rowMeta(row: TimelineRow, now: number): RowMeta {
       lateDays: 0,
     };
   }
-  if (row.state === "unrecorded" || row.state === "waiting") {
+  if (row.state === "unrecorded" || row.state === "waiting" || row.state === "checked") {
     const when = row.when ?? (row.state === "unrecorded" ? "not recorded" : "no date yet");
     return { when, tone: "default", quiet: true, lateDays: 0 };
   }
@@ -492,7 +501,7 @@ function barSpec(
       step: true,
     };
   }
-  if (row.state === "unrecorded" || row.state === "waiting") return null;
+  if (row.state === "unrecorded" || row.state === "waiting" || row.state === "checked") return null;
   const startDay = dayOf(row.start);
   if (row.state === "stale") {
     const width = Math.max((now - startDay + 0.5) * px, MIN_BAR_WIDTH);
@@ -755,7 +764,7 @@ function noteForRow(
       tone: "soon",
     };
   }
-  if (row.state === "unrecorded" || row.state === "waiting")
+  if (row.state === "unrecorded" || row.state === "waiting" || row.state === "checked")
     return { title: row.name, dates: meta.when ?? "", source: row.note ?? "", tone: "default" };
   const startDay = dayOf(row.start);
   const endDay = dayOf(row.end);
@@ -970,7 +979,8 @@ export function Timeline({
   const pill = useRef<HTMLSpanElement>(null);
   const probe = useRef<HTMLSpanElement>(null);
   const tipRef = useRef<HTMLDivElement>(null);
-  const focusedReveal = useRef<TimelineViewProps["reveal"]>(undefined);
+  const handledReveal = useRef<TimelineViewProps["reveal"]>(undefined);
+  const isRevealing = useEffectEvent(() => reveal && reveal !== handledReveal.current);
   // The chart frames the work once, when it opens; later reads keep the partner's zoom and place.
   const [opening] = useState(focus);
   const fitted = useRef(!opening);
@@ -1023,12 +1033,13 @@ export function Timeline({
         return;
       }
     }
+    if (isRevealing()) return;
     const [day, at] = view.middle === null ? [now + 0.5, 1 / 3] : [view.middle, 1 / 2];
     scroller.current?.scrollTo({ left: Math.max(0, (day - start) * DAY_WIDTH[view.zoom] - visible * at) });
   }, [view, now, start, opening]);
 
   useLayoutEffect(() => {
-    if (!reveal || reveal === focusedReveal.current || !scroller.current) return;
+    if (!reveal || reveal === handledReveal.current || !scroller.current) return;
     const scroll = scroller.current;
     let parent = groups.find((group) =>
       reveal.row ? group.rows.some((item) => item.id === reveal.row) : group.id === reveal.group,
@@ -1039,7 +1050,7 @@ export function Timeline({
       const visible = groups.flatMap((group) => group.rows.map((row) => ({ group, row })));
       const next = visible[Math.min(reveal.fallbackIndex ?? 0, visible.length - 1)];
       if (!next) {
-        focusedReveal.current = reveal;
+        handledReveal.current = reveal;
         scroll.focus({ preventScroll: true });
         return;
       }
@@ -1049,7 +1060,7 @@ export function Timeline({
       day = (row.kind === "date" ? row.day : "end" in row ? row.end : "due" in row ? row.due : null) ?? day;
     }
     if (!parent) return;
-    if (itemId && (folds[parent.id] ?? parent.startsFolded)) {
+    if ((itemId || reveal.fit) && (folds[parent.id] ?? parent.startsFolded)) {
       setFolds({ ...folds, [parent.id]: false });
       return;
     }
@@ -1057,8 +1068,30 @@ export function Timeline({
       itemId ? item.dataset.row === itemId : item.dataset.group === parent.id,
     );
     if (!row) return;
+    const visible = visibleTrack(scroll, corner.current);
+    const item = parent.rows.find((candidate) => candidate.id === itemId);
+    const end = dayOf(day) + 0.5;
+    const first = reveal.fit === "item" && item && "start" in item ? dayOf(item.start) : end;
+    const span = Math.max(0, end - first);
+    const center = (first + end) / 2;
+    if (reveal.fit) {
+      const fit = span * px > visible * 0.8;
+      const remaining = dayOf(to) - center;
+      const dateZoom = remaining * DAY_WIDTH.week < visible / 2 ? "day" : "week";
+      const nextZoom = fit
+        ? (ZOOMS.find((candidate) => (span + 2) * DAY_WIDTH[candidate] <= visible * 0.8) ?? "month")
+        : reveal.fit === "milestone" && (zoom === "month" || remaining * px < visible / 2)
+          ? dateZoom
+          : zoom;
+      if (nextZoom !== zoom) {
+        setView({ zoom: nextZoom, middle: center });
+        return;
+      }
+    }
+    handledReveal.current = reveal;
     scroll.scrollTo({
-      left: (dayOf(day) - start + 0.5) * px - visibleTrack(scroll, corner.current) / 2,
+      left: (center - start) * px - visible / 2,
+      behavior: reveal.fit && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "instant",
       top:
         scroll.scrollTop +
         row.getBoundingClientRect().top -
@@ -1066,12 +1099,11 @@ export function Timeline({
         (corner.current?.offsetHeight ?? 0),
     });
     if (reveal.focus) {
-      focusedReveal.current = reveal;
       const target =
         row.querySelector<HTMLElement>(".timeline-grip") ?? row.querySelector<HTMLElement>("button.timeline-name");
       (target ?? scroll).focus({ preventScroll: true });
     }
-  }, [reveal, folds, groups, start, px, setFolds]);
+  }, [reveal, folds, groups, start, px, setFolds, zoom, to]);
 
   function changeZoom(next: Zoom) {
     const left = scroller.current?.scrollLeft ?? 0;
@@ -1217,7 +1249,11 @@ export function Timeline({
               );
               return (
                 <Fragment key={group.id}>
-                  <div className="timeline-row timeline-group" data-group={group.id}>
+                  <div
+                    className="timeline-row timeline-group"
+                    data-group={group.id}
+                    data-highlighted={reveal?.fit && !reveal.row && reveal.group === group.id ? "" : undefined}
+                  >
                     {group.href ? (
                       <div className="timeline-label">
                         {group.rows.length > 0 ? (
@@ -1290,6 +1326,8 @@ export function Timeline({
                           id={rowId(uid, row)}
                           className="timeline-row"
                           data-row={row.id}
+                          data-parent={row.kind === "todo" ? row.parentId : undefined}
+                          data-highlighted={reveal?.fit && reveal.row === row.id ? "" : undefined}
                           data-quiet={quiet ? "" : undefined}
                         >
                           <div className="timeline-label">

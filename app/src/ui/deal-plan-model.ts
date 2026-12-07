@@ -154,12 +154,61 @@ function todoCaption(settlement: SettledStep | undefined, date?: string) {
   }
 }
 
+function todoComplete(row: Todo) {
+  switch (row.settlement?.state) {
+    case "partner_checked":
+    case "proved_on_day":
+    case "proved_day_unknown":
+      return true;
+    case "partner_skipped":
+    case "conflict":
+      return false;
+    default:
+      return row.state === "finished";
+  }
+}
+
+const isTour = (row: Todo) =>
+  /^(?:tour|tours|tour notes|tours and tour notes)$/i.test(
+    row.settlement?.todo_key?.replaceAll("_", " ") ?? row.id.replaceAll("_", " "),
+  ) || /^tours?(?: and tour notes)?$/i.test(row.label);
+
+function preparation(row: Todo) {
+  const key = row.settlement?.todo_key ?? row.id;
+  const words = key.replace(/[_-]/g, " ");
+  const tourPrep = /^(?:pick|select|preview|map|plan|confirm|schedule)\b.*\btour\b/i;
+  if (tourPrep.test(words) || tourPrep.test(row.label)) return "tour";
+  if (key === "offer_strategy") return "offer";
+  const prep = /\b(?:prep|preparation|prework)\b|^prepare\b/i;
+  if (prep.test(words) || prep.test(row.label)) return "prep";
+  return null;
+}
+
+// Arrows omit steps without dates. The phase's workflow order still places preparation before its milestone.
+export function prerequisiteParents(todos: readonly Todo[]) {
+  const parents = new Map<string, Todo>();
+  let milestone: Todo | undefined;
+  for (const row of [...todos].reverse()) {
+    const prep = preparation(row);
+    if (!prep) {
+      milestone = row;
+    } else if (
+      milestone?.phase === row.phase &&
+      (prep === "prep" || (prep === "tour" ? isTour(milestone) : milestone.id === "loi_submission"))
+    ) {
+      parents.set(row.id, milestone);
+    }
+  }
+  return parents;
+}
+
 export function chartRow(
   row: PlanRow,
   phase: TimelinePhase,
   today: string,
   steps: Map<string, SourceStep>,
   risk: Set<string>,
+  parent?: Todo,
 ): TimelineRow | null {
   if (row.kind === "critical_date")
     return {
@@ -199,6 +248,7 @@ export function chartRow(
     id: row.id,
     name: row.label,
     phase,
+    ...(parent && { parentId: parent.id }),
     ...(caption && { when: caption }),
     ...(row.settlement?.state === "conflict" && { proofConflict: true }),
   };
@@ -211,6 +261,10 @@ export function chartRow(
       end: row.to_on,
       when: todoCaption(row.settlement, dayText(row.to_on, today)),
     };
+  if (todoComplete(row)) return { ...base, state: "checked", when: caption ?? "Checked" };
+  if (parent && todoComplete(parent) && (!row.settlement || row.settlement.state === "open")) {
+    return { ...base, state: "checked", when: "Checked", note: `Included with ${parent.label}` };
+  }
   if (row.state === "current" && row.from_on) {
     return {
       ...base,
@@ -276,7 +330,7 @@ const barsOf = (group: TimelineGroup) => group.bars ?? (group.bar ? [group.bar] 
  * The chart's first and last day. With a horizon, a critical date more than that many days past the work
  * stays off the scale: a lease end years out would otherwise stretch the chart across empty years.
  */
-export function range(groups: TimelineGroup[], today: string, horizon?: number) {
+export function range(groups: TimelineGroup[], today: string, horizon?: number, revealedDay?: string) {
   const from = [dateAfter(today, -21)];
   const to: string[] = [];
   const dates: string[] = [];
@@ -299,6 +353,10 @@ export function range(groups: TimelineGroup[], today: string, horizon?: number) 
   // The horizon counts from the last work, not from the room the chart keeps after today.
   const limit = horizon === undefined ? null : dateAfter(to.at(-1) ?? today, horizon);
   to.push(dateAfter(today, 100), ...dates.filter((day) => limit === null || day <= limit));
+  if (revealedDay) {
+    from.push(revealedDay);
+    to.push(revealedDay);
+  }
   from.sort();
   to.sort();
   // A deal's own chart leaves room after its last mark for that mark's name.

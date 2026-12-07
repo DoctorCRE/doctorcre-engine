@@ -1351,10 +1351,11 @@ for (const [state, path, prepare] of activityStates)
     for (const viewport of computerSizes) {
       await browser.setViewport(viewport);
       await app.open(path);
-      await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+      if (state !== "full") await browser.locator('#workspace-activity [data-activity-filter="notes"]').click();
+      await expect(browser.locator("#workspace-activity .activity-row:not([hidden])").first()).toBeVisible();
       await settled(browser);
       const list = await activityFit(browser);
-      await browser.locator("#workspace-activity .activity-row .activity-open").first().click();
+      await browser.locator("#workspace-activity .activity-row:not([hidden]) .activity-open").first().click();
       await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
       await settled(browser);
       const open = await activityFit(browser);
@@ -1386,9 +1387,10 @@ test("B3 Deal Activity keeps every opened item inside a computer screen", {
   ]) {
     await browser.setViewport(viewport);
     await app.open(activityPath(fullActivityId));
-    await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+    await expect(browser.locator("#workspace-activity .activity-row:not([hidden])").first()).toBeVisible();
     const fits: Record<string, ActivityFit> = {};
     const open = async (kind: string, name: string, row: "first" | "last" = "first") => {
+      await browser.locator(`#workspace-activity [data-activity-filter="${kind}"]`).click();
       await browser.locator(`#workspace-activity [data-activity-kind="${kind}"] .activity-open`)[row]().click();
       await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
       await settled(browser);
@@ -1443,7 +1445,7 @@ for (const [theme, assist] of [
     const phone = await isPhone(browser);
     if (!phone) await browser.setViewport({ width: 1440, height: 900 });
     await app.open(activityPath(fullActivityId));
-    await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+    await expect(browser.locator("#workspace-activity .activity-row:not([hidden])").first()).toBeVisible();
     await browser.evaluate(
       ([theme, assist]) => {
         document.documentElement.dataset.theme = theme;
@@ -1455,6 +1457,7 @@ for (const [theme, assist] of [
     await settled(browser);
     // A phone shows the list or the opened item, so each is measured as it shows.
     const list = await activityContrast(browser);
+    await browser.locator('#workspace-activity [data-activity-filter="calls"]').click();
     await browser.locator('#workspace-activity [data-activity-kind="calls"] .activity-open').last().click();
     await browser.locator("#workspace-activity .activity-pane [data-attribution-id]").click();
     await expect(
@@ -1466,6 +1469,7 @@ for (const [theme, assist] of [
       await browser.locator("#workspace-activity [data-activity-close]").click();
       await expect(browser.locator("#workspace-activity .activity-list")).toBeVisible();
     }
+    await browser.locator('#workspace-activity [data-activity-filter="emails"]').click();
     await browser.locator('#workspace-activity [data-activity-kind="emails"] .activity-open').first().click();
     await expect(browser.locator("#workspace-activity .activity-message").first()).toBeVisible();
     await selectQuote(browser);
@@ -1515,7 +1519,7 @@ test("B3 Deal Activity reads top to bottom on a phone and a small touch screen",
   ]) {
     await browser.setViewport(viewport);
     await app.open(activityPath(fullActivityId));
-    await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+    await expect(browser.locator("#workspace-activity .activity-row:not([hidden])").first()).toBeVisible();
     await settled(browser);
     const phone = await activityPhone(browser);
     const report = `${viewport.width}x${viewport.height}: ${JSON.stringify(phone)}`;
@@ -1526,6 +1530,7 @@ test("B3 Deal Activity reads top to bottom on a phone and a small touch screen",
     // The last row clears a docked note box and the bottom menu.
     expect(phone.lastCovered, report).toBe(false);
     // The oldest call sits far down the list, so opening it moves the page.
+    await browser.locator('#workspace-activity [data-activity-filter="calls"]').click();
     const row = browser.locator('#workspace-activity [data-activity-kind="calls"] .activity-open').last();
     await row.click();
     await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
@@ -1534,9 +1539,15 @@ test("B3 Deal Activity reads top to bottom on a phone and a small touch screen",
     expect(opened.sideways, `${report} opened`).toBeLessThanOrEqual(0);
     expect(opened.clipped, `${report} opened`).toEqual([]);
     expect(opened.paneBelowHeader, `${report} opened`).toBe(true);
+    const noteKey = await browser.evaluate(
+      () =>
+        document
+          .querySelector('#workspace-activity .activity-open[aria-current="true"]')
+          ?.getAttribute("data-activity-open") ?? "",
+    );
     await browser.locator("#workspace-activity [data-activity-close]").click();
     await expect(browser.locator("#workspace-activity .activity-list")).toBeVisible();
-    await expect(row).toBeFocused();
+    await expect(browser.locator(`#workspace-activity [data-activity-open="${noteKey}"]`)).toBeFocused();
     expect((await activityPhone(browser)).focusedInView, `${report} back`).toBe(true);
   }
 });
@@ -1550,7 +1561,7 @@ test("B3 Deal Activity keeps the chosen filter in view when an item opens and cl
   await stubFullActivity(app, browser);
   await browser.setViewport(phone ? { width: 390, height: 844 } : { width: 1024, height: 768 });
   await app.open(activityPath(fullActivityId));
-  await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
+  await expect(browser.locator("#workspace-activity .activity-row:not([hidden])").first()).toBeVisible();
   const chip = browser.locator('#workspace-activity .chip-bar [data-activity-filter="changes"]');
   await chip.click();
   await expect(chip).toHaveAttribute("aria-pressed", "true");
@@ -1581,8 +1592,9 @@ test("B3 Deal Activity returns focus to a row in clear view", {
   await stubFullActivity(app, browser);
   await browser.setViewport(phone ? { width: 320, height: 568 } : { width: 1280, height: 720 });
   await app.open(activityPath(fullActivityId));
-  await expect(browser.locator("#workspace-activity .activity-row").first()).toBeVisible();
-  const row = browser.locator("#workspace-activity .activity-row .activity-open").nth(phone ? 3 : 0);
+  await expect(browser.locator("#workspace-activity .activity-row:not([hidden])").first()).toBeVisible();
+  await browser.locator('#workspace-activity [data-activity-filter="notes"]').click();
+  const row = browser.locator('#workspace-activity [data-activity-kind="notes"] .activity-open').nth(phone ? 3 : 0);
   await row.click();
   await expect(browser.locator("#workspace-activity .activity-pane")).toBeVisible();
   if (phone) await browser.locator("#workspace-activity [data-activity-close]").click();
