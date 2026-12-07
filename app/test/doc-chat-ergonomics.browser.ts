@@ -470,7 +470,7 @@ test("An answer finishing in a hidden tab counts in the title and notifies witho
   await expect(page.getByText("Example Clinic pays $20 a foot.")).toBeVisible();
 });
 
-function workerOnlyNotices() {
+function workerOnlyNotices(registered: boolean) {
   const shown: unknown[] = [];
   Object.defineProperty(globalThis, "__workerNotices", { value: shown });
   class PhoneNotification {
@@ -486,43 +486,52 @@ function workerOnlyNotices() {
     },
   };
   const container = {
-    getRegistration: async () => registration,
-    register: async () => registration,
-    ready: Promise.resolve(registration),
+    getRegistration: async () => (registered ? registration : undefined),
+    register: async (url: string, options: object) => {
+      shown.push({ registered: url, ...options });
+      registered = true;
+      return {};
+    },
+    get ready() {
+      return registered ? Promise.resolve(registration) : new Promise(() => {});
+    },
     addEventListener() {},
   };
   Object.defineProperty(Navigator.prototype, "serviceWorker", { configurable: true, get: () => container });
 }
 
-test("A phone that shows notices only from its service worker gets the same generic notice for this chat", async (t) => {
-  let done = false;
-  const pending = working(3, "What is the example rent?");
-  const finished = answered(3, "What is the example rent?", "Example Clinic pays $20 a foot.");
-  const { page, errors } = await docPage(t, { turns: () => [...baseTurns, done ? finished : pending] });
-  await page.addInitScript(hiddenTabAndNotices);
-  await page.addInitScript(workerOnlyNotices);
-  await page.clock.install();
-  await page.reload();
-  await expect(page.getByText("What is the example rent?")).toBeVisible();
-  const title = await page.title();
-  await page.evaluate(() => Reflect.get(globalThis, "__setHidden")(true));
-  done = true;
-  await page.clock.fastForward(20_000);
-  await expect(page).toHaveTitle(`(1) ${title}`);
-  await expect
-    .poll(() => page.evaluate(() => JSON.stringify(Reflect.get(globalThis, "__workerNotices"))))
-    .toBe(
-      JSON.stringify([
-        {
-          title: "Answer ready",
-          body: "Ask Doc",
-          tag: "doc-answer-ready",
-          data: { destination: `/doc-chats?chat=${chatId}` },
-        },
-      ]),
-    );
-  assert.deepEqual(errors, []);
-});
+for (const registered of [true, false]) {
+  test(`A phone that shows notices only from its service worker gets the same generic notice for this chat (${registered ? "registered" : "not yet registered"})`, async (t) => {
+    let done = false;
+    const pending = working(3, "What is the example rent?");
+    const finished = answered(3, "What is the example rent?", "Example Clinic pays $20 a foot.");
+    const { page, errors } = await docPage(t, { turns: () => [...baseTurns, done ? finished : pending] });
+    await page.addInitScript(hiddenTabAndNotices);
+    await page.addInitScript(workerOnlyNotices, registered);
+    await page.clock.install();
+    await page.reload();
+    await expect(page.getByText("What is the example rent?")).toBeVisible();
+    const title = await page.title();
+    await page.evaluate(() => Reflect.get(globalThis, "__setHidden")(true));
+    done = true;
+    await page.clock.fastForward(20_000);
+    await expect(page).toHaveTitle(`(1) ${title}`);
+    await expect
+      .poll(() => page.evaluate(() => JSON.stringify(Reflect.get(globalThis, "__workerNotices"))))
+      .toBe(
+        JSON.stringify([
+          ...(registered ? [] : [{ registered: "/sw.js", scope: "/" }]),
+          {
+            title: "Answer ready",
+            body: "Ask Doc",
+            tag: "doc-answer-ready",
+            data: { destination: `/doc-chats?chat=${chatId}` },
+          },
+        ]),
+      );
+    assert.deepEqual(errors, []);
+  });
+}
 
 test("A hidden-tab read still running when the tab shows again is cancelled", async (t) => {
   const pending = working(3, "What is the example rent?");

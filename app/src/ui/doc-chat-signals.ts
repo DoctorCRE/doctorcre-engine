@@ -19,8 +19,12 @@ const notice = { title: "Answer ready", options: { body: "Ask Doc", tag: "doc-an
 
 // Phone browsers show notices only from a service worker; its click opens this chat.
 async function showWorkerNotice(chat: string) {
-  const registration = await navigator.serviceWorker?.getRegistration();
-  await registration?.showNotification(notice.title, {
+  const worker = navigator.serviceWorker;
+  if (!worker) return;
+  // Ask Doc opened directly may come before Settings ever registered the worker.
+  if (!(await worker.getRegistration("/"))) await worker.register("/sw.js", { scope: "/" });
+  const registration = await worker.ready;
+  await registration.showNotification(notice.title, {
     ...notice.options,
     data: { destination: `/doc-chats?chat=${encodeURIComponent(chat)}` },
   });
