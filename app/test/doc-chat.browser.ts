@@ -2030,7 +2030,7 @@ for (const existing of [true, false]) {
     const saved = page.locator(".doc-chat__turns li").filter({ hasText: "Opened your saved draft." });
     await expect(saved.getByText("Opened your saved draft. Doc’s new wording wasn’t used.")).toBeVisible();
     await expect(saved.getByRole("link", { name: "Open reply review" })).toHaveAttribute("href", draftHref);
-    await expect(saved.locator("svg")).toHaveCount(0);
+    await expect(saved.locator(".doc-chat__saved svg")).toHaveCount(0);
     await expect(page).toHaveURL(chatUrl);
   });
 }

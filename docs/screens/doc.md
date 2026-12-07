@@ -10,11 +10,13 @@ Keep the question, answer and composer available as the partner reads the conver
 
 Ask Doc is one flush surface, like Home and a deal's tabs: the chats, the conversation and any lead jobs sit side by side on hairline seams under one heading line, and the page never scrolls. Each pane scrolls itself and a solid line marks what is hidden past its edge. A wide table, written in an answer or drawn as a visual, slides sideways rather than breaking words.
 
+Typing or pasting outside a field goes into the composer, and `/` focuses it. A file pasted there waits with the question; only the filing control files a document on a record. ⌘/Ctrl+Shift+O starts a new chat and ⌘/Ctrl+Shift+S moves between the chats and the composer; the buttons' tooltips name these keys.
+
 ## On a phone
 
 Keep chat and record context reachable without losing a drafted question. Preserve the draft when the partner leaves the composer to inspect a record or resumes the current chat.
 
-Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line.
+Lead jobs fold to one line above the composer, with how many need an answer, so the conversation keeps the screen; the partner opens them when needed, and opened they never cover the toolbar or the last strip of the conversation. On a touch screen a dense chart slides sideways so each bar stays a full tap target. On a turned phone the composer's tools share the text's line. ⌘/Ctrl+Shift+S opens and closes the chats drawer.
 
 ## A new chat
 
@@ -26,6 +28,10 @@ An empty chat shows “What do you need?” at the top and the composer at the b
 
 Answer from exact authorized sources. Distinguish current facts, suggested work, approved guidance and historical lessons. If the records disagree or several people or deals match, show the ambiguity or ask what the partner meant. A missing answer deserves a plain statement about what is missing. Use a table, chart or diagram when it explains the evidence and keep the text readable.
 
+Copy answer sits beside the Doc label and Copy table above each table; a table pastes into Outlook or Word as a real table. Selecting answer text offers Ask about this, which quotes it into the composer without sending. A photo or scan shows as a thumbnail before sending and opens larger.
+
+When the partner reads back while an answer arrives, or a new answer lands out of view, Jump to latest returns to it. An answer that finishes in a hidden tab adds a count to the tab title and, once the partner allows it after their first question, a notice that says only “Answer ready”; the notice never shows the chat title, question or answer. ⌘/Ctrl+F opens Find in chat in the toolbar row, with a match count and Enter and Shift+Enter to step.
+
 ## Use brokerage knowledge and company templates
 
 Use applicable current approved guidance for the task. A historical lesson remains evidence with its date and source. Show an exact preview of company-template output when the partner needs to assess it. Fill slots from exact known inputs and ask for missing values. Never publish private source documents with the preview. [Knowledge](knowledge.md)
@@ -36,7 +42,7 @@ A partner can draft a shared revision and separately approve the exact version t
 
 ## Recall or revise a question
 
-Changing an earlier question can create a new branch while keeping the already completed branch available. A follow-up can build on prior answers under the same read permissions. Preserve unsent draft text when the partner changes context temporarily.
+Changing an earlier question can create a new branch while keeping the already completed branch available. A follow-up can build on prior answers under the same read permissions. Preserve unsent draft text when the partner changes context temporarily. ArrowUp and ArrowDown step through the chat's earlier questions and back to the unsent draft.
 
 ## Share a read-only copy
 
