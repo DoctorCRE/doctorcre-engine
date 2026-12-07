@@ -235,26 +235,36 @@ export function directoryNodes(snapshot) {
   );
 }
 
-export function focusedNetwork(snapshot, focus, limit = 12) {
-  const nodesById = new Map(snapshot.nodes.map((node) => [node.id, node]));
-  const selected = nodesById.get(focus);
-  if (!snapshot.edges.length) {
-    const ordered = selected ? [selected, ...snapshot.nodes.filter((node) => node !== selected)] : snapshot.nodes;
-    return { nodes: ordered.slice(0, limit), edges: [], connected: 0, total: ordered.length };
-  }
-
+function indexCanvasConnections(edges) {
   const connections = new Map();
-  for (const edge of snapshot.edges) {
+  for (const edge of edges) {
     const ids = participants(edge);
     const time = relationshipTime(edge);
     for (const id of ids) {
       if (!connections.has(id)) connections.set(id, { neighbors: new Set(), time: -Infinity });
       const entry = connections.get(id);
       entry.time = Math.max(entry.time, time);
-      for (const other of ids) if (id !== other) entry.neighbors.add(other);
+      for (const other of ids.filter((other) => id !== other)) entry.neighbors.add(other);
     }
   }
-  const suggested = suggestedNodes(snapshot);
+  return connections;
+}
+
+function collectCluster(hub, connections, compareHubs, seen) {
+  const members = [hub];
+  seen.add(hub);
+  for (const id of members) {
+    const neighbors = connections.get(id)?.neighbors ?? [];
+    for (const neighbor of [...neighbors].sort(compareHubs)) {
+      if (seen.has(neighbor)) continue;
+      seen.add(neighbor);
+      members.push(neighbor);
+    }
+  }
+  return members;
+}
+
+function orderedCanvasIds(connections, nodesById, suggested, selected) {
   const degree = (id) => connections.get(id)?.neighbors.size ?? 0;
   const time = (id) => connections.get(id)?.time ?? -Infinity;
   const compareHubs = (a, b) =>
@@ -266,35 +276,41 @@ export function focusedNetwork(snapshot, focus, limit = 12) {
   const clusters = [];
   for (const hub of selected ? [selected.id, ...hubs] : hubs) {
     if (seen.has(hub)) continue;
-    const members = [hub];
-    seen.add(hub);
-    for (const id of members) {
-      const neighbors = connections.get(id)?.neighbors ?? [];
-      for (const neighbor of [...neighbors].sort(compareHubs)) {
-        if (seen.has(neighbor)) continue;
-        seen.add(neighbor);
-        members.push(neighbor);
-      }
-    }
-    clusters.push(members);
+    clusters.push(collectCluster(hub, connections, compareHubs, seen));
   }
   const [first, ...others] = clusters;
   others.sort((a, b) =>
     b.length - a.length || degree(b[0]) - degree(a[0]) || time(b[0]) - time(a[0]) ||
     compareHubs(a[0], b[0]),
   );
-  const ordered = [first, ...others].flat();
+  return [first, ...others].flat();
+}
+
+function selectCanvasPage({ ordered, nodesById, edges, focus, limit }) {
   const visible = new Set(ordered.slice(0, limit));
-  const edges = snapshot.edges.filter((edge) => participants(edge).every((id) => visible.has(id)));
+  const visibleEdges = edges.filter((edge) => participants(edge).every((id) => visible.has(id)));
   // A page can end mid-cluster or mid-introduction. Wait for the whole link before drawing its records.
-  const linked = new Set(edges.flatMap(participants));
+  const linked = new Set(visibleEdges.flatMap(participants));
   const nodes = [...visible].filter((id) => linked.has(id) || id === focus).map((id) => nodesById.get(id));
   return {
     nodes,
-    edges,
+    edges: visibleEdges,
     connected: linked.size,
     total: ordered.length,
   };
+}
+
+export function focusedNetwork(snapshot, focus, limit = 12) {
+  const nodesById = new Map(snapshot.nodes.map((node) => [node.id, node]));
+  const selected = nodesById.get(focus);
+  if (!snapshot.edges.length) {
+    const ordered = selected ? [selected, ...snapshot.nodes.filter((node) => node !== selected)] : snapshot.nodes;
+    return { nodes: ordered.slice(0, limit), edges: [], connected: 0, total: ordered.length };
+  }
+
+  const connections = indexCanvasConnections(snapshot.edges);
+  const ordered = orderedCanvasIds(connections, nodesById, suggestedNodes(snapshot), selected);
+  return selectCanvasPage({ ordered, nodesById, edges: snapshot.edges, focus, limit });
 }
 export function shortSummary(text) {
   const value = String(text || "")

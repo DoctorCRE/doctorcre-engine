@@ -29,6 +29,26 @@ import { mountRelationshipDialog, preserveRelationshipFocus } from "./relationsh
 const DIRECTORY_PAGE = 50;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
+function canvasSummary({ connected, edges, nodes }) {
+  if (!connected) return nodes.length ? "No relationships among these records" : "";
+  return `Showing ${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`;
+}
+
+function hasMoreCanvasRecords(view, graph) {
+  return view.edges.length > 0 && graph.nodes.length < graph.total;
+}
+
+function canvasPositions({ nodes, cols, width, positions }) {
+  const left = (width - cols * 200 + 40) / 2;
+  return new Map(nodes.map((node, index) => {
+    const row = Math.floor(index / cols);
+    // Turn at the end of each row so neighbors on either side of the turn still sit together.
+    const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
+    const x = left + column * 200, y = 35 + row * 125;
+    return [node.id, positions.get(`${cols}:${node.id}`) || { x, y }];
+  }));
+}
+
 export function mountRelationshipNetwork({
   document,
   window,
@@ -167,18 +187,9 @@ export function mountRelationshipNetwork({
     // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
     const cols = networkColumns(),
       height = Math.max(155, Math.ceil(graph.nodes.length / cols) * 125 + 30),
-      width = Math.max(cols * 200 + 20, $("networkCanvas").clientWidth),
-      left = (width - cols * 200 + 40) / 2;
+      width = Math.max(cols * 200 + 20, $("networkCanvas").clientWidth);
     drawnWidth = $("networkCanvas").clientWidth;
-    const visiblePositions = new Map(
-      graph.nodes.map((n, i) => {
-        const row = Math.floor(i / cols);
-        // Turn at the end of each row so neighbors on either side of the turn still sit together.
-        const column = row % 2 === 0 ? i % cols : cols - 1 - i % cols;
-        const x = left + column * 200, y = 35 + row * 125;
-        return [n.id, positions.get(`${cols}:${n.id}`) || { x, y }];
-      }),
-    );
+    const visiblePositions = canvasPositions({ nodes: graph.nodes, cols, width, positions });
     const lines = graph.edges
       .map((e) => {
         const a = visiblePositions.get(e.from),
@@ -241,12 +252,9 @@ export function mountRelationshipNetwork({
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
         )
       : empty("No matching relationships"));
-    const { connected, edges } = graph;
-    $("networkSummary").textContent = connected
-      ? `Showing ${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`
-      : graph.nodes.length ? "No relationships among these records" : "";
+    $("networkSummary").textContent = canvasSummary(graph);
     $("networkCount").textContent = `${view.nodes.length}`;
-    $("networkMore").hidden = !view.edges.length || graph.nodes.length >= graph.total;
+    $("networkMore").hidden = !hasMoreCanvasRecords(view, graph);
     $("networkMoreNodes").hidden = view.nodes.length <= listed;
     const cards = view.nodes.slice(0, listed).map((n) => {
       const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
