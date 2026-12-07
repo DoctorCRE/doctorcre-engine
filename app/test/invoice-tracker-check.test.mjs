@@ -98,3 +98,21 @@ test('reversed payment chronology refuses the snapshot while genuine same-day pa
  assert.equal(validInvoiceTracker(data),false);
  assert.equal(projectInvoices(data,{today}),null);
 });
+
+test('split pending is shown only for an installment with a pending Engine allocation', () => {
+ const data = payload();
+ const [payment, ready] = data.entries;
+ const awaiting = data.entries.find(row => !row.commission_id);
+ const pending = { invoiced_on: null, schedule: 'unknown', received: 'none', allocation: 'pending', allocation_label: 'split pending' };
+ data.invoice_status_by_deal = {
+   [payment.deal_id]: pending,
+   [ready.deal_id]: { ...pending, schedule: 'complete', allocation: 'ready', allocation_label: null },
+   [awaiting.deal_id]: pending,
+ };
+ const byDeal = new Map(projectInvoices(data, { today }).map(row => [row.deal_id, row]));
+ assert.equal(byDeal.get(payment.deal_id).splitPending, true);
+ assert.equal(byDeal.get(ready.deal_id).splitPending, false);
+ assert.equal(byDeal.get(awaiting.deal_id).splitPending, false);
+ delete data.invoice_status_by_deal;
+ assert.equal(projectInvoices(data, { today }).some(row => row.splitPending), false);
+});

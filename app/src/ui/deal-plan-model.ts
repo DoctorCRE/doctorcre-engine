@@ -23,7 +23,23 @@ type PhaseSpan = { phase: TimelinePhase; to_on: string | null; expected_to_on: s
   | { from_on: string; expected_from_on: null }
   | { from_on: null; expected_from_on: string | null }
 );
-type Todo = { kind: "todo"; id: string; phase: TimelinePhase; label: string; typical_days: number | null } & (
+export type ProofRecord = { source_kind: string; source_id: string; occurred_on: string | null };
+type SettledStep = { todo_key: string } & (
+  | { state: "open" }
+  | { state: "partner_skipped"; by: string | null; skip_reason: string | null }
+  | { state: "partner_checked"; by: string | null }
+  | { state: "proved_on_day" | "proved_day_unknown"; source: ProofRecord; corroborating: ProofRecord[] }
+  | { state: "conflict"; sources: ProofRecord[] }
+);
+
+type Todo = {
+  kind: "todo";
+  id: string;
+  phase: TimelinePhase;
+  label: string;
+  typical_days: number | null;
+  settlement?: SettledStep;
+} & (
   | { state: "finished"; from_on: string | null; to_on: string | null }
   | { state: "current"; from_on: string | null; expected_to_on: string | null; day: number | null }
   | { state: "expected"; expected_from_on: string | null; expected_to_on: string | null }
@@ -101,6 +117,43 @@ export const dayText = (day: string, today: string) => shortDate(dayOf(day), yea
 export const dateAfter = (day: string, offset: number) =>
   new Date((dayOf(day) + offset) * 86400000).toISOString().slice(0, 10);
 
+const proofKinds = new Map([
+  ["call_report", "Call report"],
+  ["current_lease", "Current lease"],
+  ["commission_payment", "Commission payment"],
+  ["tour_plan", "Tour route"],
+  ["tour_activity", "Completed tour"],
+  ["introduction", "Confirmed introduction"],
+  ["offer_round", "Accepted offer round"],
+]);
+
+export function proofRecordLabel({ source_kind, source_id, occurred_on }: ProofRecord, today: string) {
+  const kind =
+    source_kind === "deal_invoice"
+      ? source_id.startsWith("imported:")
+        ? "Imported invoice date"
+        : "Installment invoice"
+      : (proofKinds.get(source_kind) ?? "Deal record");
+  return `${kind} · ${occurred_on ? dayText(occurred_on, today) : "No date recorded"}`;
+}
+
+function todoCaption(settlement: SettledStep | undefined, date?: string) {
+  switch (settlement?.state) {
+    case "conflict":
+      return "Proof conflict";
+    case "proved_on_day":
+      return date ? `Proved · ${date}` : "Proved";
+    case "proved_day_unknown":
+      return "Proved · No date";
+    case "partner_checked":
+      return date ? `Checked · ${date}` : "Checked";
+    case "partner_skipped":
+      return "Skipped";
+    default:
+      return date;
+  }
+}
+
 export function chartRow(
   row: PlanRow,
   phase: TimelinePhase,
@@ -140,10 +193,24 @@ export function chartRow(
       ? { ...base, state: "open", due: row.to_on, when: dayText(row.to_on, today) }
       : { ...base, state: "undated" };
   }
-  const base = { kind: "todo" as const, id: row.id, name: row.label, phase };
+  const caption = todoCaption(row.settlement);
+  const base = {
+    kind: "todo" as const,
+    id: row.id,
+    name: row.label,
+    phase,
+    ...(caption && { when: caption }),
+    ...(row.settlement?.state === "conflict" && { proofConflict: true }),
+  };
   if (row.state === "skipped") return { ...base, state: "unrecorded", when: "Skipped" };
   if (row.state === "finished" && row.to_on)
-    return { ...base, state: "done", start: row.from_on ?? row.to_on, end: row.to_on, when: dayText(row.to_on, today) };
+    return {
+      ...base,
+      state: "done",
+      start: row.from_on ?? row.to_on,
+      end: row.to_on,
+      when: todoCaption(row.settlement, dayText(row.to_on, today)),
+    };
   if (row.state === "current" && row.from_on) {
     return {
       ...base,
@@ -151,7 +218,7 @@ export function chartRow(
       start: row.from_on,
       end: row.expected_to_on ?? today,
       progress: row.day && row.typical_days ? `day ${row.day} of ${row.typical_days}` : undefined,
-      when: row.expected_to_on ? `exp. ${dayText(row.expected_to_on, today)}` : undefined,
+      when: todoCaption(row.settlement, row.expected_to_on ? `exp. ${dayText(row.expected_to_on, today)}` : undefined),
       atRisk: risk.has(row.id),
     };
   }
@@ -161,7 +228,7 @@ export function chartRow(
       state: "expected",
       start: row.expected_from_on ?? row.expected_to_on,
       end: row.expected_to_on,
-      when: `exp. ${dayText(row.expected_to_on, today)}`,
+      when: todoCaption(row.settlement, `exp. ${dayText(row.expected_to_on, today)}`),
       length: row.typical_days ? `${row.typical_days}d` : undefined,
       atRisk: risk.has(row.id),
     };

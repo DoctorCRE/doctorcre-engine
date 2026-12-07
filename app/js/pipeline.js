@@ -5,6 +5,8 @@ import { createSharedNote, sharedNotesOn } from './leads-workspace-app.js';
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from './ui-page-placeholders.generated.js';
 import { mountDealPlan, signingCaption } from './ui-deal-plan.generated.js';
+import { mountCommissionInstallment } from './ui-commission-installment.generated.js';
+import { invoiceInstallmentVersion, projectInvoices, SPLIT_PENDING } from './invoice-tracker-model.js';
 import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from './offline-tour-session.js';
 import { createDayStore } from '../tours/day-store.js';
 import { emailConversation, redactEmailAddresses, suggestionEmail } from './ui-deal-suggestion-email.generated.js';
@@ -2232,6 +2234,7 @@ function selectWorkspaceTab(id) {
   if (id === 'overview') {
     void dealCatchUpPanel?.refresh();
     void heldInvoicePanel?.refresh();
+    refreshDealInstallments();
   }
   if (['overview', 'client-portal', 'tours'].includes(id)) void dealSkillsPanel?.refresh();
   if (id === 'plan') renderPlan(state.panelDetail);
@@ -2287,10 +2290,61 @@ function workspaceEventsHtml(detail, nextItem) {
       )),
   ), events.length ? '' : el("p", null, "No dated events recorded.")];
 }
-let dealToursPanel, dealDocumentsPanel, heldInvoicePanel;
+let dealToursPanel, dealDocumentsPanel, heldInvoicePanel, dealInstallmentPanel;
 let checklistPanel, dealCatchUpPanel, dealSkillsPanel, dealFieldHistoryPanel, dealSinceLastVisitPanel;
+function refreshDealInstallments() {
+  if (state.panelDetail?.invoice?.payments?.length) void dealInstallmentPanel?.refresh();
+}
+function mountDealInvoiceInstallments(host, { client, deal, today, canSave, onSaved }) {
+  const document = host.ownerDocument;
+  const status = document.createElement('p');
+  status.className = 'deal-invoice-allocation';
+  status.hidden = true;
+  const formHost = document.createElement('div');
+  host.replaceChildren(status, formHost);
+  let rows = [];
+  let read;
+  let disposed = false;
+
+  async function refresh() {
+    if (disposed) return;
+    read?.abort();
+    const controller = new AbortController();
+    read = controller;
+    try {
+      const data = await client.getInvoiceTracker({ signal: controller.signal });
+      if (controller.signal.aborted) return;
+      const projected = projectInvoices(data, { today: today() });
+      if (!projected) throw Error('Invalid invoice tracker read');
+      rows = projected.filter(row => row.deal_id === deal);
+      status.textContent = rows.some(row => row.splitPending) ? SPLIT_PENDING : '';
+      status.hidden = !status.textContent;
+    } catch {
+      if (controller.signal.aborted) return;
+      console.warn('Deal installment details could not be read.');
+      if (!status.textContent) {
+        status.textContent = 'Installment details unavailable.';
+        status.hidden = false;
+      }
+    }
+  }
+
+  if (canSave) mountCommissionInstallment(formHost, {
+    client, deal, today,
+    baseVersion: () => invoiceInstallmentVersion(rows, deal),
+    onSaved: () => {
+      if (disposed) return;
+      void refresh();
+      onSaved();
+    },
+    onConflict: () => void refresh(),
+  });
+  return { refresh, dispose() { disposed = true; read?.abort(); } };
+}
+
 function disposeOverviewPanels() {
   heldInvoicePanel?.dispose(); heldInvoicePanel = null;
+  dealInstallmentPanel?.dispose(); dealInstallmentPanel = null;
   checklistPanel?.dispose(); checklistPanel = null;
   dealCatchUpPanel?.dispose(); dealCatchUpPanel = null;
   dealSkillsPanel?.dispose(); dealSkillsPanel = null;
@@ -3258,7 +3312,8 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
           el("div", { "id": "dealSkills" }),
         ) : '',
         "\n        ",
-        el("div", { "data-detail-read": "invoice" }, dealInvoiceSection(document, detail.invoice, dateCaption)),
+        el("div", { "data-detail-read": "invoice" }, dealInvoiceSection(document, detail.invoice, dateCaption,
+          Boolean(engineMode && state.client.getInvoiceTracker))),
         "\n        ",
         engineMode ? el("div", { "id": "dealHeldInvoices" }) : '',
         "\n        ",
@@ -3690,6 +3745,12 @@ async function readPanel(id) {
         if (!current) continue;
         if (fresh.dataset.detailRead === 'checklist') { checklistPanel?.update(detail); continue; }
         if (fresh.dataset.detailRead === 'suggested') { patchSuggestions(current, fresh); continue; }
+        if (fresh.dataset.detailRead === 'invoice' && current.querySelector('#dealInstallment')) {
+          const summary = current.querySelector('[data-invoice-summary]');
+          const next = fresh.querySelector('[data-invoice-summary]');
+          if (summary && next && !sameChildren(summary, next)) summary.replaceWith(next);
+          if (next) continue;
+        }
         if (fresh.dataset.detailRead === 'path' && current.querySelector('.deal-path-ask')) continue;
         if (['board-controls', 'add-critical-date'].includes(fresh.dataset.detailRead) && current.dataset.available === fresh.dataset.available) continue;
         if (fresh.dataset.detailRead === 'overview-note' && current.dataset.canNote === fresh.dataset.canNote) continue;
@@ -3746,7 +3807,10 @@ async function readPanel(id) {
       void dealDocumentsPanel?.refresh();
       void dealCatchUpPanel?.refresh();
       void dealSkillsPanel?.refresh();
-      if (workspaceTab === 'overview') void heldInvoicePanel?.refresh();
+      if (workspaceTab === 'overview') {
+        void heldInvoicePanel?.refresh();
+        refreshDealInstallments();
+      }
       readProposalAsks(detail);
       if ($('panelEvidenceSection')?.open) await refreshEvidence(detail, id, seq);
     }
@@ -3869,6 +3933,14 @@ function paintPanel(detail) {
   enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
   mountPanelClientCopy(detail);
   mountChecklist(detail);
+  const installment = $('dealInstallment');
+  if (installment) {
+    dealInstallmentPanel = mountDealInvoiceInstallments(installment, {
+      client: state.client, deal: detail.deal.id, today: businessDay,
+      canSave: detail.next_deal_saves && state.client.recordCommissionInstallment,
+      onSaved: () => void refreshPanel({ fresh: true }),
+    });
+  }
   const heldInvoices = $('dealHeldInvoices');
   if (heldInvoices && state.client.getHeldInvoices) {
     const client = state.client;

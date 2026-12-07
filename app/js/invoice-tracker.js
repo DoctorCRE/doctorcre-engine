@@ -4,11 +4,12 @@ import { createClient } from './client.js';
 import { invoiceReturnPath, resolveDealroomBoot } from './boot-mode.js';
 import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from './auto-refresh.mjs';
 import { mountLiveRefresh as subscribeLive } from './ui-live-channel.generated.js';
+import { mountCommissionInstallment } from './ui-commission-installment.generated.js';
 import { readInvoicePayment } from './ui-record-contracts.generated.js';
 import { localToday, isCalendarDay } from './calendar-model.js';
 import { partnerName } from './visual-system.js';
 import { uuidv4 } from './uuid.js';
-import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate } from './invoice-tracker-model.js';
+import { AGES, projectInvoices, validInvoiceTracker, isInvoiceBaseVersion, invoiceSummary, invoiceMoney, invoiceDate, invoiceInstallmentVersion, SPLIT_PENDING } from './invoice-tracker-model.js';
 const ownerLabel = owner => partnerName(owner) || 'Unassigned';
 const missingAmounts = count => count ? ` · ${count} without a recorded amount` : '';
 const statusLabel=row=>row.status==='paid'?'Paid':row.status==='awaiting'?'Awaiting invoice':row.overdue?'Overdue':'Unpaid';
@@ -29,6 +30,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   const $=id=>document.getElementById(id);
   let rows=null,status='all',age=null,selected=null,opener=null,disposed=false;
   let snapshot=null, readSequence=0;
+  let installmentDeal = null;
+  let savedInstallment = null;
   let invoiceStates = new Map();
   const preparingPayments=new Set();
   let paymentStore=null;
@@ -153,7 +156,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
         'data-invoice-key': row.key, 'data-invoice': row.key,
         ...(row.key === selected ? { 'aria-current': 'true' } : {}),
       }, '\n        ', element('span', {}, element('strong', { title: row.name }, row.name),
-        element('span', { class: 'invoice-sub' }, ownerLabel(row.owner))),
+        element('span', { class: 'invoice-sub' }, ...(row.splitPending
+          ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), ownerLabel(row.owner))),
       '\n        ', element('span', { class: 'row-date' }, row.invoiceDay ? invoiceDate(row.invoiceDay) : ''),
       '\n        ', element('span', { class: 'row-money' }, row.amount === null ? '' : invoiceMoney(row.amount)),
       '\n        ', element('span', { class: 'invoice-state' }, statusLabel(row)),
@@ -194,7 +198,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       '\n        ', ...(amount ? [fact(commissionLabel, amount)] : []),
       '\n        ', fact('Status', statusLabel(row), { class: 'invoice-status-value' }),
       '\n        ', ...(row.age === null ? [] : [fact(row.status === 'paid' ? 'Days to payment' : 'Days outstanding', row.age)]),
-      '\n      '));
+      '\n      '), ...(row.splitPending ? [element('p', { class: 'invoice-split' }, SPLIT_PENDING)] : []));
     paint($('invoiceTimeline'), ...[['Closed', row.closed_on], ['Invoiced', row.invoiceDay], ['Paid', row.received_on]]
       .map(([label, day]) => element('div', { class: day ? 'invoice-milestone done' : 'invoice-milestone' },
         element('strong', {}, label), ...(day ? [element('time', { datetime: day }, invoiceDate(day))] : []))));
@@ -211,6 +215,27 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     $('markInvoicePaid').textContent=intent && !sending?'Retry payment':'Mark paid';
     if(intent){$('invoicePaymentNotice').hidden=false;$('invoicePaymentNotice').textContent=sending?'Confirming payment…':'Payment confirmation pending.';}
     else $('invoicePaymentNotice').hidden=true;
+    renderInstallment(row.deal_id);
+  }
+  function renderInstallment(deal) {
+    const writable = client.recordCommissionInstallment && snapshot?.invoice_status_by_deal?.[deal];
+    const current = writable ? deal : null;
+    if (current === installmentDeal) return;
+    installmentDeal = current;
+    const host = $('invoiceInstallment');
+    if (!current) {
+      host.replaceChildren();
+      return;
+    }
+    mountCommissionInstallment(host, {
+      client, deal, today,
+      baseVersion: () => invoiceInstallmentVersion(rows ?? [], deal),
+      onSaved: id => {
+        savedInstallment = { deal, id };
+        void auto.revalidate();
+      },
+      onConflict: () => void auto.revalidate(),
+    });
   }
   // A computer keeps the table beside the drawer; a phone or small touch screen gives the drawer the screen.
   const beside=window.matchMedia?.('(min-width: 1024px)');
@@ -228,6 +253,8 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   function returnFocus(){
     if(!selected)return;
     const key=selected;selected=null;
+    installmentDeal = null;
+    $('invoiceInstallment').replaceChildren();
     render();
     focusVisible(rowButton(key) || opener);
   }
@@ -258,7 +285,9 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       if (disposed || signal?.aborted) return;
       if (!validInvoiceTracker(next)) throw new Error('Invalid invoice snapshot');
       loadPayments(next.actor);
+      const selectedDeal = rows?.find(row => row.key === selected)?.deal_id;
       applyRead(next, sequence);
+      selectSavedInstallment(selectedDeal);
       $('invoiceNotice').hidden = true;
       const owner=$('invoiceOwner').value;const owners=[...new Set([...rows.map(row=>row.owner),owner].filter(Boolean))].sort();
       const options = [element('option', { value: '' }, 'Everyone'),
@@ -274,6 +303,12 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       if(signedOut){snapshot=null;rows=null;invoiceStates.clear();paymentStore=null;closeDetail();render();}
       else if(!rows){$('invoiceRows').replaceChildren(paragraph('Invoices unavailable'));$('invoiceRows').setAttribute('aria-busy','false');}
     }
+  }
+  function selectSavedInstallment(deal) {
+    const installment = savedInstallment;
+    if (!installment || !rows.some(row => row.key === installment.id)) return;
+    savedInstallment = null;
+    if (installment.deal === deal && !rows.some(row => row.key === selected)) selected = installment.id;
   }
   const liveRefresh = mountLiveRefresh({ document, subscribe: subscribeLive, keys: ['invoices'], refresh });
   const auto = mountAutoRefresh({ document, window, refresh: liveRefresh.refresh, periodic: false });

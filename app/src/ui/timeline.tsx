@@ -51,8 +51,7 @@ interface TimelineRowBase {
   note?: string;
 }
 
-export type TimelineTodo = TimelineRowBase &
-  (
+export type TimelineTodo = TimelineRowBase & { proofConflict?: boolean } & (
     | { kind: "todo"; state: "done"; start: string; end: string }
     | {
         kind: "todo";
@@ -1315,7 +1314,10 @@ export function Timeline({
                               </span>
                             )}
                             {when && (
-                              <span className="timeline-when" data-tone={optTone(tone)}>
+                              <span
+                                className="timeline-when"
+                                data-tone={optTone(row.kind === "todo" && row.proofConflict ? "soon" : tone)}
+                              >
                                 {when}
                               </span>
                             )}

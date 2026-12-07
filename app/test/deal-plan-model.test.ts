@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chartRow, forwardLinks, phaseBar, range, workSpan } from "../src/ui/deal-plan-model.ts";
+import { chartRow, forwardLinks, phaseBar, range, rowDay, workSpan } from "../src/ui/deal-plan-model.ts";
 import type { TimelineGroup, TimelineLink, TimelineRow } from "../src/ui/timeline.tsx";
 
 const today = "2026-12-03";
@@ -121,4 +121,32 @@ test("an undated completed step uses its old due date when the completion date i
   assert.partialDeepStrictEqual(done, { state: "done", end: "2026-12-02" });
   const open = chartRow({ ...step, state: "late" }, "closing", today, new Map(), new Set());
   assert.partialDeepStrictEqual(open, { state: "open", due: "2026-12-02" });
+});
+
+test("a conflict is flagged independently of the forecast date", () => {
+  const conflict = chartRow(
+    {
+      kind: "todo",
+      id: "invoice_recorded",
+      label: "Invoice recorded",
+      phase: "closed",
+      typical_days: null,
+      state: "not_recorded",
+      settlement: {
+        todo_key: "invoice_recorded",
+        state: "conflict",
+        sources: [
+          { source_kind: "deal_invoice", source_id: "imported:example", occurred_on: "2026-11-01" },
+          { source_kind: "deal_invoice", source_id: "example-payment", occurred_on: "2026-11-02" },
+        ],
+      },
+    },
+    "closed",
+    today,
+    new Map(),
+    new Set(),
+  );
+  assert.equal(conflict?.when, "Proof conflict");
+  assert.ok(conflict);
+  assert.equal(rowDay(conflict), null);
 });

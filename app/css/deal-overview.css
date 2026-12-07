@@ -16,6 +16,7 @@
 .deal-invoice-marks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: var(--space-1) 0 0; }
 .deal-invoice-marks dt { color: var(--fg-quiet); font-size: var(--font-size-1); }
 .deal-invoice-marks dd { margin: 0; }
+.deal-invoice .deal-invoice-allocation { margin-block-start: var(--space-1); color: var(--status-warn-ink); font-size: var(--font-size-1); }
 .deal-overview-details .deal-park-line { margin-top: 0; }
 .deal-tour-stops { display: grid; gap: var(--space-3); list-style: none; margin: var(--space-2) 0 0; padding: 0; }
 .deal-tour-stop { border-block-start: var(--hairline-width) solid var(--hairline); padding-block-start: var(--space-2); overflow-wrap: anywhere; }
