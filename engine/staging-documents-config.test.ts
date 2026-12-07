@@ -7,6 +7,14 @@ const buckets = z.array(
 	z.object({ binding: z.string(), bucket_name: z.string().min(1) }),
 );
 
+test("staging has no scheduled triggers", () => {
+	const staging = unstable_readConfig({
+		config: "wrangler.jsonc",
+		env: "staging",
+	});
+	assert.deepEqual(staging.triggers.crons, []);
+});
+
 test("staging deal documents use a separate bucket from production", () => {
 	const production = buckets
 		.parse(unstable_readConfig({ config: "wrangler.jsonc" }).r2_buckets)
