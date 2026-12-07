@@ -75,7 +75,7 @@ async function requestDraft(
 				Authorization: `Bearer ${apiKey}`,
 				"Content-Type": "application/json",
 			},
-			redirect: "error",
+			redirect: "manual",
 			signal: AbortSignal.timeout(timeout),
 			body: JSON.stringify({
 				model,
@@ -92,6 +92,7 @@ async function requestDraft(
 		if (!response.ok) {
 			const failure = errorBody.safeParse(data).data?.error;
 			if (
+				response.status >= 400 &&
 				failure &&
 				(exhausted.has(failure.code) || exhausted.has(failure.type))
 			)
