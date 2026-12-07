@@ -6,7 +6,6 @@ import type { NoticeInput } from "./live/core.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
 import { nextPartnerRead } from "./next-connection.ts";
 import { isArguments } from "./save-door.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
 
@@ -21,15 +20,14 @@ const seenAt = "2026-01-10 15:05:00+00";
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${a}', 'person', 'Example A'), ('${b}', 'person', 'Example B'),
 			('${outsider}', 'person', 'Example Outsider');
-		insert into app_user (id, slug) values
-			('${a}', 'partner_a'), ('${b}', 'partner_b'), ('${outsider}', 'example');
+		insert into app_user (id, slug, is_account_partner) values
+			('${a}', 'partner_a', true), ('${b}', 'partner_b', true), ('${outsider}', 'example', default);
 		insert into party_email (party_id, address, label) values
 			('${a}', 'a@example.test', 'work'), ('${a}', 'alias-a@example.test', 'work'),
 			('${b}', 'b@example.test', 'work');

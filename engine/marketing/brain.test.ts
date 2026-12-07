@@ -3,7 +3,6 @@ import { after, before, describe, test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { DatabaseEnv } from "../reader.ts";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApi } from "../worker.ts";
 
@@ -287,7 +286,6 @@ describe("brain on the partner door", () => {
 
 	before(async () => {
 		await setup();
-		await useFixturePartners(db);
 		await db.query(`
 			begin;
 			set local engine.job = 'intake';
@@ -300,8 +298,8 @@ describe("brain on the partner door", () => {
 			insert into role (slug, label) values ('vendor', 'Vendor') on conflict do nothing;
 			insert into party_role (party_id, role) values ('${id(6)}', 'vendor');
 			insert into vendor_loan_program (party_id, loan_program) values ('${id(6)}', 'Example Program');
-			insert into app_user (id, slug) values
-				('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b'), ('${id(3)}', 'example_staff');
+			insert into app_user (id, slug, is_account_partner) values
+				('${id(1)}', 'partner_a', true), ('${id(2)}', 'partner_b', true), ('${id(3)}', 'example_staff', default);
 			insert into social_account (id, platform, handle, owner_party_id) values
 				('${id(4)}', 'linkedin', 'example-partner-a', '${id(1)}'),
 				('${id(5)}', 'facebook', 'example-partner-b', '${id(2)}');

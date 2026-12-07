@@ -12,7 +12,6 @@ import {
 } from "../../scripts/approve-knowledge-batch.ts";
 import { loadCampaignBook } from "../../scripts/load-campaign-book.ts";
 import { loadMarketingKnowledge } from "../../scripts/load-marketing-knowledge.ts";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const door = doorTest();
@@ -31,15 +30,14 @@ const campaignManifestFile = fixturePath("campaign-book.json");
 
 before(async () => {
 	await door.setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'partner_a'),
 			('${partnerB}', 'person', 'partner_b');
-		insert into app_user (id, slug) values
-			('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values
+			('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into market (id, name) values ('${market}', 'Example Metro');
 		insert into practice_stage (slug, label) values ('example_planning', 'Example planning');
 		commit;

@@ -67,9 +67,9 @@ before(async () => {
 			insert into party (id, kind, name) values
 				('${joe}', 'person', 'Alex Example'),
 				('${dell}', 'person', 'Blair Example');
-			insert into app_user (id, slug) values
-				('${joe}', 'joe'),
-				('${dell}', 'dell');
+			insert into app_user (id, slug, is_account_partner) values
+				('${joe}', 'joe', true),
+				('${dell}', 'dell', true);
 			insert into deal (id, name, owner_user_id) values
 				('${deal}', 'Example Dental', '${joe}');
 			insert into next_step (id, deal_id, what, item_title, source_ref, owner_party_id, due_on) values

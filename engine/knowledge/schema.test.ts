@@ -20,7 +20,7 @@ before(async () => {
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${JOE}', 'person', 'Example Partner One'), ('${DELL}', 'person', 'Example Partner Two');
-		insert into app_user (id, slug) values ('${JOE}', 'joe'), ('${DELL}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${JOE}', 'joe', true), ('${DELL}', 'dell', true);
 		commit;
 	`);
 	await seedWorkflows();

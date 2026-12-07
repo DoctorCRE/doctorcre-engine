@@ -113,10 +113,10 @@ async function mountWorkers(t: TestContext) {
 			`insert into party (id, kind, name) values ($1, 'person', $2)`,
 			[id, display],
 		);
-		await db.query("insert into app_user (id, slug) values ($1, $2)", [
-			id,
-			slug,
-		]);
+		await db.query(
+			"insert into app_user (id, slug, is_account_partner) values ($1, $2, true)",
+			[id, slug],
+		);
 		await db.query(
 			`insert into doctorcre_auth."user"
 			 (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")

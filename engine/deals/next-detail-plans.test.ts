@@ -84,7 +84,7 @@ before(async () => {
 			('${dell}', 'person', 'Example Dell', null),
 			('${client}', 'company', 'Example Client', 'referral'),
 			('${listingAgent}', 'company', 'Example Owner Co', null);
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into property (id, address) values ('${property}', '100 Example Ave');
 		insert into deal (id, name, kind, owner_user_id) values

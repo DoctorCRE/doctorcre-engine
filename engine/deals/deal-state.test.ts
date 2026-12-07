@@ -29,7 +29,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values ('${joe}', 'person', 'Example Joe', null),
 			('${client}', 'company', 'Example client', 'referral');
 		insert into party_role (party_id, role) values ('${client}', 'client');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		set local engine.user_id = '${joe}';
 		insert into phase (slug, label) values ('research', 'Research'), ('legal', 'Legal'),
 			('closed', 'Closed'), ('dead', 'Lost'), ('invoiced', 'Invoiced') on conflict do nothing;

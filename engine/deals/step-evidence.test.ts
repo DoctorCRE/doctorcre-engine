@@ -301,7 +301,7 @@ test("an imported invoice conflicts with later installments only while unlinked"
 	await db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Broker');
-		insert into app_user (id, slug) values ('${owner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
 		insert into deal (id, name, owner_user_id) values
 			('${linkedDeal}', 'Example linked invoice', '${owner}'),
 			('${unlinkedDeal}', 'Example unlinked invoice', '${owner}');

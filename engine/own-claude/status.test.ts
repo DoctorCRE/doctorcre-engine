@@ -48,7 +48,7 @@ test("Claude reads its proposal and receipt through MCP", async (t) => {
 		create role ${authRole} login in role engine_partner_auth;
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Example Joe', null), ('${dell}', 'person', 'Example Dell', null);
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('client', 'Client');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values ('${client}', 'company', 'Example Client', 'referral');

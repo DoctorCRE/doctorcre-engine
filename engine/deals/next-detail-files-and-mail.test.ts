@@ -4,7 +4,6 @@ import { after, before, test } from "node:test";
 import { sql } from "kysely";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
 
@@ -24,7 +23,6 @@ const casey = { user: "partner_b" };
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
@@ -33,7 +31,7 @@ before(async () => {
 			('${listingPartyId}', 'company', 'Example Owner LLC');
 		insert into party (id, kind, name, how_found)
 			values ('${id(3)}', 'company', 'Example Clinic', 'inbound');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true), ('${id(2)}', 'partner_b', true);
 		insert into role (slug, label) values ('client', 'Client'), ('listing_agent', 'Listing agent');
 		insert into party_role (party_id, role) values ('${id(3)}', 'client');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');

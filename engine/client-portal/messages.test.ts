@@ -5,7 +5,7 @@ import {
 	partnerThread,
 	sendPartnerMessage,
 } from "../deals/client-portal/messages.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import type { PortalViewer } from "./home.ts";
 import {
 	type NoticeBindings,
@@ -50,14 +50,13 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	];
 	await db.query(await readSchema("partner-auth.sql"));
 	await db.query(await readSchema("add-partner-push-devices.sql"));
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example Broker'), ('${contactA}', 'person', 'Example Contact A'),
 			('${contactB}', 'person', 'Example Contact B');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role) values

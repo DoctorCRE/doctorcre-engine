@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { after, before, type TestContext, test } from "node:test";
 import { readReleasedAttention } from "./attention-sweeps.ts";
 import { nextPartnerRead } from "./next-connection.ts";
-import { copyTest, readSchema, useFixturePartners } from "./test-copy.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup } = copyTest();
@@ -22,7 +22,6 @@ const token = "A".repeat(43);
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 });
 after(cleanup);
 
@@ -30,7 +29,7 @@ const seed = `
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${a}', 'person', 'Example A'), ('${b}', 'person', 'Example B'), ('${outsider}', 'person', 'Example C');
-		insert into app_user (id, slug) values ('${a}', 'partner_a'), ('${b}', 'partner_b'), ('${outsider}', 'example');
+		insert into app_user (id, slug, is_account_partner) values ('${a}', 'partner_a', true), ('${b}', 'partner_b', true), ('${outsider}', 'example', default);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${a}');
 		insert into user_preference (user_id, time_zone) values ('${a}', 'America/Chicago');
 		set local engine.user_id = '${a}';
@@ -537,7 +536,6 @@ async function preparePreUpgrade() {
 	await db.query("drop schema next cascade");
 	await db.query("create schema next");
 	await db.query(schema.slice(0, section));
-	await useFixturePartners(db);
 	// PostgreSQL requires the template to have no connected sessions.
 	await db.end();
 	return migration;

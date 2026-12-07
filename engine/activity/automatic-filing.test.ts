@@ -4,7 +4,6 @@ import { after, before, test } from "node:test";
 import { docLinkOwnerTransaction } from "../doc-link.ts";
 import { claimDocWork, finishDocJudgment } from "../doc-queue.ts";
 import { isArguments } from "../save-door.ts";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
@@ -25,7 +24,6 @@ const partner = { user: "partner_a" };
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
@@ -36,7 +34,7 @@ before(async () => {
 			('${movingContact}', 'person', 'Moving Contact'),
 			('${formerContact}', 'person', 'Former Vendor Contact'),
 			('${vendor}', 'company', 'Example Vendor'), ('${otherVendor}', 'company', 'Second Vendor');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into role (slug, label) values ('vendor', 'Vendor');
 		insert into party_role (party_id, role) values ('${vendor}', 'vendor'), ('${otherVendor}', 'vendor');
 		insert into party_company (person_id, company_id) values

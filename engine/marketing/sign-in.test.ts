@@ -9,7 +9,7 @@ import {
 import { type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import type { SessionEnv } from "../session.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { partnerApi } from "../worker.ts";
 
 const partnerA = {
@@ -176,15 +176,14 @@ async function fixture(t: TestContext) {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
 	t.after(cleanup);
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'intake';
 		insert into party (id, kind, name) values
 			('${partnerA.id}', 'person', '${partnerA.name}'),
 			('${partnerB.id}', 'person', '${partnerB.name}'),
 			('${company.id}', 'company', '${company.name}');
-		insert into app_user (id, slug) values
-			('${partnerA.id}', '${partnerA.slug}'), ('${partnerB.id}', '${partnerB.slug}');
+		insert into app_user (id, slug, is_account_partner) values
+			('${partnerA.id}', '${partnerA.slug}', true), ('${partnerB.id}', '${partnerB.slug}', true);
 		insert into social_account (id, platform, handle, owner_party_id, platform_account_id, engine_publishes_from) values
 			('${instagram}', 'instagram', 'example_brokerage', '${company.id}', '17840000000000001', '${instagramCutover}'),
 			('${linkedinB}', 'linkedin', 'example-partner-b', '${partnerB.id}', 'example-member-b', null),

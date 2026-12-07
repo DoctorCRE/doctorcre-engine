@@ -16,7 +16,7 @@ before(async () => {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Alex Example'), ('${other}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${owner}', '${alex.user}'), ('${other}', '${blair.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', '${alex.user}', true), ('${other}', '${blair.user}', true);
 		commit;`);
 });
 after(cleanup);

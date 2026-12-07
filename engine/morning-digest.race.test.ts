@@ -5,7 +5,6 @@ import {
 	type MorningDigestPushSender,
 	runMorningDigest,
 } from "./morning-digest.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const due = "2026-08-10T12:30:00Z";
@@ -14,12 +13,11 @@ async function digestFixture(t: TestContext) {
 	const door = doorTest();
 	await door.setup();
 	t.after(door.cleanup);
-	await useFixturePartners(door.db);
 	const owner = randomUUID();
 	await door.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner A');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		select set_config('engine.user_id', '${owner}', true);
 		insert into user_preference (user_id, time_zone, push_to_device) values ('${owner}', 'America/Chicago', true);
 		commit;`);

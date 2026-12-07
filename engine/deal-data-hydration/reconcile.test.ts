@@ -20,7 +20,7 @@ import {
 	prepareHydration,
 } from "../../scripts/deal-data-hydration.ts";
 import type { DB } from "../next-database.d.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 
 if (import.meta.main)
 	test("source identity excludes the revision and encodes RFC 3986 path segments", () => {
@@ -100,7 +100,7 @@ export async function seedHydration(
 	await connection.query(`begin; set local engine.job = 'old_system';
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values ('${owner}', 'person', 'Sample Partner', null), ('${client}', 'company', 'Sample Practice', 'referral');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into role (slug, label) values ('client', 'Client');
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into phase (slug, label) values ('research', 'Research');
@@ -385,7 +385,6 @@ export async function portfolioFixture(
 		failing: parked,
 		outside,
 	} = await seedHydration(fixture.db, [portfolioIds.open, portfolioIds.parked]);
-	await useFixturePartners(fixture.db);
 	await fixture.db.query(`begin;
 		select set_config('engine.user_id', '${owner}', true);
 		update deal set parking_reason = 'client_paused' where id = '${parked}';

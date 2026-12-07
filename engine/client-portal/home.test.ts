@@ -7,7 +7,7 @@ import {
 	releaseItem,
 	withdrawRelease,
 } from "../deals/client-portal/sharing.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import type { PortalViewer } from "./home.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import {
@@ -66,13 +66,12 @@ test("CP4 deal home shows only what a partner shared, live or pinned", async (t)
 		randomUUID(),
 	];
 	await db.query(await readSchema("partner-auth.sql"));
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into phase (slug, label) values ('touring', 'Touring'), ('closed', 'Closed');
 		insert into document_kind (slug, label) values ('fixture', 'Example file');

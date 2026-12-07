@@ -44,8 +44,8 @@ before(async () => {
 			('${BLAIR}', 'person', 'Blair Example'), ('${CLIENT}', 'company', 'Example Clinic'),
 			('${CADENCE_CLIENT}', 'company', 'Example Practice'),
 			('${coverJoe}', 'person', 'Example Joe'), ('${coverDell}', 'person', 'Example Dell');
-		insert into app_user (id, slug) values ('${ALEX}', 'alex'), ('${BLAIR}', 'blair'),
-			('${coverJoe}', 'joe'), ('${coverDell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${ALEX}', 'alex', default), ('${BLAIR}', 'blair', default),
+			('${coverJoe}', 'joe', true), ('${coverDell}', 'dell', true);
 		insert into deal (id, name, owner_user_id) values ('${DEAL}', 'Example Deal', '${ALEX}'),
 			('${REPLACEMENT_DEAL}', 'Example Replacement Deal', '${ALEX}');
 		insert into property (id, address) values ('${PROPERTY}', 'Example Property');

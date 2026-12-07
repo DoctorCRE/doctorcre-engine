@@ -54,7 +54,7 @@ before(async () => {
 	await db.query(`
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example One');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Lease', '${joe}');
 		set local engine.job = ''; set local engine.user_id = '${joe}';
 		insert into activity (id, kind, happened_at, summary) values ('${call}', 'call', '2025-01-02', 'Example call');
@@ -215,7 +215,7 @@ test("the watch migration delivers a save blocked inside the old audit trigger",
 		set local engine.job = 'old_system';
 		insert into job (slug, label) values ('cadence', 'Example nightly job');
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joe}');
 		commit;
 	`);

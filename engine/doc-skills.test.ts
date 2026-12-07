@@ -1142,7 +1142,7 @@ test("Doc vendor and deal tour migrations preserve saved sessions and match fres
 		const [partner, deal, chat] = [randomUUID(), randomUUID(), randomUUID()];
 		await prior.db.query(`begin; set local engine.job = 'old_system';
 			insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
-			insert into app_user (id, slug) values ('${partner}', 'joe');
+			insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true);
 			insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${partner}');
 			insert into doc_conversation (id, owner_user_id) values ('${chat}', '${partner}');
 			insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash, question, state, answer)

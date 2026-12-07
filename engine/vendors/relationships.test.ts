@@ -70,7 +70,7 @@ before(async () => {
 			('${friend}', 'person', 'Example Friend'), ('${exFriend}', 'person', 'Example Former Friend'),
 			('${contact}', 'person', 'Example Contact');
 		update party set how_found = 'referral' where id in (${clients.map((id) => `'${id}'`)});
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell'), ('${helper}', 'helper');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true), ('${helper}', 'helper', default);
 		insert into party_role (party_id, role, owner_user_id) values
 			('${lender}', 'vendor', '${dell}'), ('${lender}', 'lender', null),
 			('${otherLender}', 'vendor', null), ('${otherLender}', 'lender', null),

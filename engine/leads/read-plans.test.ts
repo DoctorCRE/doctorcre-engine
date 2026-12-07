@@ -27,7 +27,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${partner}', 'person', 'Example Partner'),
 			('${otherPartner}', 'person', 'Example Other Partner');
-		insert into app_user (id, slug) values ('${partner}', 'dell'), ('${otherPartner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'dell', true), ('${otherPartner}', 'joe', true);
 		set local engine.job = '';
 		set local engine.user_id = '${partner}';
 		insert into how_found (slug, label) values ('referral', 'Referral');

@@ -18,7 +18,7 @@ before(async () => {
 			('${BRAND}', 'company', 'Example Established Brand'),
 			('${SAME_OWNER_BRAND}', 'company', 'Example Second Brand'),
 			('${MATCHING_COMPANY}', 'company', '${matchingName}');
-		insert into app_user (id, slug) values ('${JOE}', 'joe'), ('${DELL}', 'dell'), ('${OTHER}', 'example');
+		insert into app_user (id, slug, is_account_partner) values ('${JOE}', 'joe', true), ('${DELL}', 'dell', true), ('${OTHER}', 'example', default);
 		update party set city = 'Example City' where id = '${MATCHING_COMPANY}';
 		insert into role (slug, label) values ('landlord', 'Landlord');
 		with added as (
@@ -255,9 +255,12 @@ test("the door and the database reject an app user outside Joe and Dell", async 
 			refusal,
 		)
 		.finally(() => db.query("rollback"));
+	await db.query(
+		`update app_user set slug = 'example_renamed' where id = '${JOE}'`,
+	);
 	await assert.rejects(
 		db.query(
-			`update app_user set slug = 'example_renamed' where id = '${JOE}'`,
+			`update app_user set is_account_partner = false where id = '${JOE}'`,
 		),
 		refusal,
 	);

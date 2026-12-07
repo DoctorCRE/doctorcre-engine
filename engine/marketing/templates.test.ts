@@ -3,7 +3,6 @@ import { after, before, describe, test } from "node:test";
 import { Hono } from "hono";
 import { z } from "zod";
 import type { DatabaseEnv } from "../reader.ts";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { partnerApi } from "../worker.ts";
 
@@ -59,7 +58,6 @@ describe("template routes on the partner door", () => {
 
 	before(async () => {
 		await setup();
-		await useFixturePartners(db);
 		await db.query(`
 			begin;
 			set local engine.job = 'intake';
@@ -68,8 +66,8 @@ describe("template routes on the partner door", () => {
 				('${id(2)}', 'person', 'Example Partner B'),
 				('${id(3)}', 'company', 'Example Company'),
 				('${id(4)}', 'person', 'Example Staff');
-			insert into app_user (id, slug) values
-				('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b'), ('${id(4)}', 'example_staff');
+			insert into app_user (id, slug, is_account_partner) values
+				('${id(1)}', 'partner_a', true), ('${id(2)}', 'partner_b', true), ('${id(4)}', 'example_staff', default);
 			insert into social_account (id, platform, handle, owner_party_id, engine_publishes_from) values
 				('${id(5)}', 'linkedin', 'example-partner-a', '${id(1)}', '-infinity'),
 				('${id(6)}', 'facebook', 'example-partner-b', '${id(2)}', '-infinity'),

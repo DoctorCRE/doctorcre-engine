@@ -4,7 +4,6 @@ import { after, before, test } from "node:test";
 import { replacedStepReason } from "./home-inbox-review.ts";
 import { replacedNextStepReason } from "./next-steps.ts";
 import { replacedDraftReason } from "./reply-drafts.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save } = doorTest();
@@ -17,10 +16,9 @@ const [alex, blair, deal, call] = [
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example'), ('${blair}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${alex}', 'partner_a'), ('${blair}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'partner_a', true), ('${blair}', 'partner_b', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${alex}');
 		insert into activity (id, kind, happened_at) values ('${call}', 'call', '2026-01-02T12:00:00Z');
 		insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');

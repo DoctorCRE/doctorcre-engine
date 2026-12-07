@@ -253,7 +253,7 @@ const TERMS = [
 // Only the owner adds users.
 const USERS = `insert into party (id, kind, name) values
 	('${USER}', 'person', 'Jordan Example'), ('${TEAMMATE}', 'person', 'Riley Example');
-insert into app_user (id, slug) values ('${USER}', 'joe'), ('${TEAMMATE}', 'dell')`;
+insert into app_user (id, slug, is_account_partner) values ('${USER}', 'joe', true), ('${TEAMMATE}', 'dell', true)`;
 const asUser = (user: string) =>
 	`select set_config('engine.user_id', '${user}', true), set_config('engine.job', '', true)`;
 const asJob = (job: string, forUser = "") =>

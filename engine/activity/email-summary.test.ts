@@ -31,7 +31,7 @@ before(async () => {
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${partner}', 'person', 'Example Partner'), ('${other}', 'person', 'Other Partner');
-		insert into app_user (id, slug) values ('${partner}', 'joe'), ('${other}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true), ('${other}', 'dell', true);
 		insert into activity (id, kind, happened_at) values
 			${[fresh, copied, unavailable, refused, future, precise].map((id) => `('${id}', 'email', '2026-01-01')`).join(",")};
 		insert into email (activity_id, message_id, sender, subject, body)

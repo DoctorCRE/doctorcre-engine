@@ -35,7 +35,7 @@ before(async () => {
 			('${client}', 'company', 'Example Client', 'referral'),
 			('${clientOnDeal}', 'company', 'Example Deal Client', 'referral'),
 			('${onDeal}', 'person', 'Example Contact', 'referral');
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into outside_id (source, value, party_id) values ('old_system', '${randomUUID()}', '${copied}');
 		insert into party_role (party_id, role, stage, owner_user_id) values
 			('${earlierLead}', 'lead', 'qualified', '${dellId}'), ('${client}', 'client', null, null),
