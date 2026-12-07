@@ -11,6 +11,7 @@ export type InquiryBindings = {
 	INQUIRY_TURNSTILE_SECRET: string;
 	INQUIRY_FORM_SECRET: string;
 	INQUIRY_SUBMIT_LIMIT: Pick<RateLimit, "limit">;
+	MARKETING_INQUIRY_DISCLOSURE?: string | undefined;
 	DATABASE?: { connectionString: string } | undefined;
 	DATABASE_WRITER?: { connectionString: string } | undefined;
 };
@@ -37,15 +38,13 @@ export const pageText = {
 	notPerson: "We couldn't confirm you're a person. Try again.",
 	notSaved: "We couldn't save this. Try again in a few minutes.",
 	fixFields: "Check the fields marked below and send again.",
-	thanks: "Thanks. A DoctorCRE partner will be in touch.",
-	consent:
-		"By sending this you agree that DoctorCRE may contact you about your request.",
+	thanks: "Thanks. Your advisor will be in touch.",
+	consent: "By sending this you agree to be contacted about your request.",
 };
 
 const styles = `*{box-sizing:border-box}
 body{margin:0;background:#f7f5f0;color:#1d2a33;font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
 main{max-width:30rem;margin:0 auto;padding:24px 16px 40px}
-.mark{margin:0 0 24px;font-weight:700;letter-spacing:.02em;color:#0f4c5c}
 h1{font-size:1.5rem;line-height:1.25;margin:0 0 8px}
 .ask{margin:0 0 24px}
 .field{margin:0 0 16px}
@@ -62,7 +61,8 @@ textarea{min-height:96px;resize:vertical}
 .trap{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
 .cf-turnstile{margin:0 0 16px;min-height:65px}
 button{width:100%;min-height:48px;border:0;border-radius:8px;background:#0f4c5c;color:#fff;font:inherit;font-weight:700;cursor:pointer}
-.consent{margin:12px 0 0;color:#4a5963;font-size:.875rem}`;
+.consent{margin:12px 0 0;color:#4a5963;font-size:.875rem}
+.disclosure{margin:32px 0 0;padding:16px 0 0;border-top:1px solid #d6d1c6;color:#4a5963;font-size:.8125rem}`;
 
 function securityHeaders(styleNonce = randomToken(16)) {
 	return new Headers({
@@ -73,15 +73,24 @@ function securityHeaders(styleNonce = randomToken(16)) {
 	});
 }
 
+type PageExtras = { disclosure?: string | undefined; cookie?: string };
+
+// The licensed brokerage's required line; DoctorCRE itself is not a brokerage.
+const disclosureOf = (env: InquiryBindings) =>
+	env.MARKETING_INQUIRY_DISCLOSURE?.trim() || undefined;
+
 async function page(
 	status: number,
 	title: string,
 	body: Markup,
-	cookie?: string,
+	{ disclosure, cookie }: PageExtras = {},
 ) {
 	const styleNonce = randomToken(16);
+	const footer = disclosure
+		? html`<footer class="disclosure">${disclosure}</footer>`
+		: "";
 	const document =
-		await html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style nonce="${styleNonce}">${raw(styles)}</style></head><body><main><p class="mark">DoctorCRE</p>${body}</main></body></html>`;
+		await html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style nonce="${styleNonce}">${raw(styles)}</style></head><body><main>${body}${footer}</main></body></html>`;
 	const headers = securityHeaders(styleNonce);
 	headers.set("Content-Type", "text/html; charset=utf-8");
 	if (cookie) headers.append("Set-Cookie", cookie);
@@ -159,8 +168,9 @@ export const refillForm = (
 ) =>
 	page(
 		status,
-		view.offer?.label ?? "DoctorCRE",
+		view.offer?.label ?? "Send your request",
 		formBody(view, nonce, env.INQUIRY_TURNSTILE_SITE_KEY),
+		{ disclosure: disclosureOf(env) },
 	);
 
 export async function freshForm(
@@ -171,9 +181,9 @@ export async function freshForm(
 	const { form, cookie } = await issueForm(env.INQUIRY_FORM_SECRET, view.code);
 	return page(
 		status,
-		view.offer?.label ?? "DoctorCRE",
+		view.offer?.label ?? "Send your request",
 		formBody(view, form.nonce, env.INQUIRY_TURNSTILE_SITE_KEY),
-		cookie,
+		{ disclosure: disclosureOf(env), cookie },
 	);
 }
 
@@ -204,5 +214,6 @@ export async function showThanks(env: InquiryBindings, code: string) {
 		200,
 		offer.label,
 		html`<h1>${offer.label}</h1><p>${pageText.thanks}</p>`,
+		{ disclosure: disclosureOf(env) },
 	);
 }
