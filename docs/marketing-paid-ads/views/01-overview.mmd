@@ -1,0 +1,37 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	n1(["Partner picks a published Facebook post"])
+	n2["Draft: audience, schedule, daily and total caps"]
+	n3{{"Partner approves this exact version?"}}
+	n4(["Stays a draft; nothing reaches Meta"])
+	n5{{"Room under the month's ceiling?"}}
+	n6(["Refused; the partner sees which month is full"])
+	n7["Built at Meta, switched off"]
+	n8{{"Meta's copy matches the approval?"}}
+	n9(["Did not launch; nothing spent"])
+	n10["Switched on; Meta starts on the approved date"]
+	n11["Running; spend checked every 15 minutes"]
+	n12(["Stopped or ended, with the reason"])
+	n13["Scorecard: spend, clicks, leads, cost per lead"]
+	n1 -->|Promote| n2
+	n2 -->|Ready| n3
+	n3 -->|Not yet| n4
+	n3 -->|Approved| n5
+	n5 -->|No| n6
+	n5 -->|Yes| n7
+	n7 -->|Read back| n8
+	n8 -->|No| n9
+	n8 -->|Yes| n10
+	n10 -->|Start date| n11
+	n11 -->|A cap, a stop or the end| n12
+	n11 -.->|Clicks and leads| n13
+	class n1,n4,n6,n9,n12 terminal
+	class n2,n11 stage
+	class n10,n13 step
+	class n7 worker
+	class n3,n5,n8 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

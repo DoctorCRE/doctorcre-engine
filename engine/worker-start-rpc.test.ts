@@ -50,11 +50,12 @@ test("GET /health reports when ClientWebsiteAccess served the first request", as
 	});
 });
 
-test("scheduled waits for review close and runs both publishers when either rejects", async (t) => {
+test("scheduled waits for review close and runs both publishers and paid ads when any rejects", async (t) => {
 	const publisherModules = new Set([
 		"./marketing/review-close.ts",
 		"./marketing/bridge.ts",
 		"./marketing/direct-publisher.ts",
+		"./marketing/ads/guard.ts",
 	]);
 	const entry = new URL("./worker-entry.ts?marketing-cron", import.meta.url);
 	const stubs = `data:text/javascript,${encodeURIComponent(`
@@ -62,6 +63,7 @@ test("scheduled waits for review close and runs both publishers when either reje
 		export const runReviewClose = (...args) => jobs.reviewClose(...args);
 		export const runPublisher = () => jobs.blotato();
 		export const runDirectPublisher = () => jobs.direct();
+		export const runPaidAds = (...args) => jobs.paidAds(...args);
 	`)}`;
 	const hooks = registerHooks({
 		resolve(specifier, context, nextResolve) {
@@ -80,6 +82,7 @@ test("scheduled waits for review close and runs both publishers when either reje
 			reviewClose: (env: object, scheduledAt: Date) => Promise<void>;
 			blotato: () => Promise<void>;
 			direct: () => Promise<void>;
+			paidAds: (env: object, scheduledAt: Date) => Promise<void>;
 		};
 	} = await import(stubs);
 	const { default: app }: typeof import("./worker-entry.ts") = await import(
@@ -92,6 +95,10 @@ test("scheduled waits for review close and runs both publishers when either reje
 		warn.mock.resetCalls();
 		const close = Promise.withResolvers<void>();
 		const calls: string[] = [];
+		jobs.paidAds = async (_, at) => {
+			assert.equal(at.getTime(), scheduledTime);
+			throw new Error("Example paid ads failure");
+		};
 		jobs.reviewClose = async (_, at) => {
 			assert.equal(at.getTime(), scheduledTime);
 			calls.push("review close started");
@@ -116,12 +123,13 @@ test("scheduled waits for review close and runs both publishers when either reje
 		]);
 		assert.deepEqual(calls.slice(2).sort(), ["blotato", "direct"]);
 		assert.deepEqual(
-			warn.mock.calls.map(({ arguments: args }) => args[0]),
+			warn.mock.calls.map(({ arguments: args }) => args[0]).sort(),
 			[
 				failing === "blotato"
 					? "Marketing publisher failed:"
 					: "Direct publisher failed:",
-			],
+				"Paid ads failed:",
+			].sort(),
 		);
 	}
 });

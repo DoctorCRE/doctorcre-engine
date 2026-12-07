@@ -72,6 +72,8 @@ flowchart LR
   center --- n1
   n2["Marketing posts (area)"]
   center --- n2
+  n3["Paid ads (area)"]
+  center --- n3
 ```
 
 ### Link click
@@ -185,15 +187,17 @@ flowchart LR
   center["Post text"]
   n0["Marketing posts (area)"]
   center --- n0
-  n1["Post handoff"]
+  n1["Paid ads (area)"]
   center --- n1
-  n2["Post quality check"]
+  n2["Post handoff"]
   center --- n2
-  n3["Post review"]
+  n3["Post quality check"]
   center --- n3
+  n4["Post review"]
+  center --- n4
   center --- center
-  n5["Users and jobs (area)"]
-  center --- n5
+  n6["Users and jobs (area)"]
+  center --- n6
 ```
 
 ### Rotation rule
@@ -213,6 +217,7 @@ flowchart LR
 
 | From table and columns                                                          | To table and columns                                              |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
+| [ad_version](next.ad_version.md) (`post_id`, `text_version`)                    | [post_text](next.post_text.md) (`post_id`, `version`)             |
 | [idea_scope](next.idea_scope.md) (`idea_id`)                                    | [idea](next.idea.md) (`id`)                                       |
 | [idea_scope](next.idea_scope.md) (`market_id`)                                  | [market](next.market.md) (`id`)                                   |
 | [idea_scope](next.idea_scope.md) (`practice_stage`)                             | [practice_stage](next.practice_stage.md) (`slug`)                 |
@@ -237,13 +242,14 @@ flowchart LR
 | [post_text](next.post_text.md) (`changed_by_job`)                               | [job](next.job.md) (`slug`)                                       |
 | [post_text](next.post_text.md) (`post_id`)                                      | [post](next.post.md) (`id`)                                       |
 | [post_text](next.post_text.md) (`post_id`, `previous_version`)                  | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| [tracked_link](next.tracked_link.md) (`ad_id`, `post_id`)                       | [ad](next.ad.md) (`id`, `post_id`)                                |
 | [tracked_link](next.tracked_link.md) (`post_id`)                                | [post](next.post.md) (`id`)                                       |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (4) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Clients](viewpoint-clients.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (4) · [Paid ads](viewpoint-paid-ads.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 

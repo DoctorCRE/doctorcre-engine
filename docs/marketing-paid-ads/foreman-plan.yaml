@@ -1,0 +1,26 @@
+base: "52f11aeec96885b4807ff1bac42483871e3c798d"
+brief: "docs/marketing-paid-ads/README.md"
+drawing: "docs/marketing-paid-ads/flows.md"
+glossary: "docs/marketing-paid-ads/glossary.md"
+decisions: "docs/marketing-paid-ads/decisions.md"
+projection: "docs/marketing-paid-ads/verification.md"
+keep_or_drop: "docs/marketing-paid-ads/current-state.md"
+slices: "docs/marketing-paid-ads/slices.yaml"
+fixture: "docs/marketing-paid-ads/replay-fixture.json"
+starting_state: "docs/marketing-paid-ads/replay-starting-state.json"
+lanes:
+  - id: "schema-api"
+    slices:
+      - "Database holds approved ad versions, whole-cent caps and the monthly spend ceiling"
+      - "Partners draft, edit, approve and discard Meta ads and read paid results beside organic ones"
+  - id: "meta-adapter"
+    slices:
+      - "Meta ads adapter builds paused campaigns, verifies them against the approval and reads spend in whole cents"
+  - id: "app-ads"
+    slices:
+      - "Partners draft, approve and control paid ads and see cost per lead in Marketing"
+  - id: "spend-control"
+    slices:
+      - "The Engine launches approved ads, guards every cap and applies partner pause, resume and stop"
+integration:
+  projection_check: "repository_check"

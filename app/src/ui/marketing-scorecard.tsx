@@ -8,23 +8,110 @@ import {
   type Read,
   type Week,
 } from "./marketing.tsx";
+import { adBadge, capMeter, dollars, type PaidScorecard } from "./marketing-ads-model.ts";
 
 const platformCounts = (counts: Record<string, number>) =>
   Object.entries(counts)
     .map(([platform, posts]) => `${platformLabels[platform] ?? words(platform)} ${posts}`)
     .join(" · ");
 
+const count = new Intl.NumberFormat("en-US");
+const costPerLead = (cents: number | null) => (cents === null ? "No leads yet" : dollars(cents));
+
+function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
+  return (
+    <>
+      <dt>Impressions</dt>
+      <dd>{count.format(results.impressions)}</dd>
+      <dt>Link clicks</dt>
+      <dd>{count.format(results.link_clicks)}</dd>
+      <dt>Human clicks</dt>
+      <dd>{count.format(results.human_clicks)}</dd>
+      <dt>Leads</dt>
+      <dd>{count.format(results.leads)}</dd>
+      <dt>Cost per lead</dt>
+      <dd>{costPerLead(results.cost_per_lead_cents)}</dd>
+    </>
+  );
+}
+
+function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () => Promise<unknown> }) {
+  if (read.state === "loading") return null;
+  if (read.state === "failed")
+    return (
+      <section className="marketing-pane marketing-score-paid" aria-label="Paid ads this month">
+        <h2>Paid ads this month</h2>
+        <p role="status">
+          Paid ad results are unavailable.{" "}
+          <button className="btn" type="button" onClick={() => void reload()}>
+            Try again
+          </button>
+        </p>
+      </section>
+    );
+  const { paid, organic, ads, ceiling_cents } = read.data;
+  if (!ads.length && ceiling_cents === null) return null;
+  const spend =
+    ceiling_cents === null
+      ? `${dollars(paid.spend_cents)} · No ceiling set`
+      : capMeter({ spent_cents: paid.spend_cents, cap_cents: ceiling_cents }).label;
+  return (
+    <section className="marketing-pane marketing-score-paid" aria-label="Paid ads this month">
+      <h2>Paid ads this month</h2>
+      <div className="marketing-ad-fields">
+        <div>
+          <h3>Paid</h3>
+          <dl className="marketing-facts">
+            <dt>Spend</dt>
+            <dd>{spend}</dd>
+            <PaidNumbers results={paid} />
+          </dl>
+        </div>
+        <div>
+          <h3>Organic</h3>
+          <dl className="marketing-facts">
+            <dt>Human clicks</dt>
+            <dd>{count.format(organic.human_clicks)}</dd>
+            <dt>Leads</dt>
+            <dd>{count.format(organic.leads)}</dd>
+          </dl>
+        </div>
+      </div>
+      {ads.length > 0 && (
+        <ul className="marketing-rows" aria-label="Ad results">
+          {ads.map((ad) => (
+            <li key={ad.ad_id}>
+              <span className="marketing-row-title">
+                {ad.name} · {adBadge({ status: ad.status, pending_control: null }).label}
+              </span>
+              <dl className="marketing-facts">
+                <dt>Spend</dt>
+                <dd>{dollars(ad.spend_cents)}</dd>
+                <PaidNumbers results={ad} />
+              </dl>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function Scorecard({
   brief,
   brain,
   queue,
   allPartners,
+  paid,
+  reloadPaid,
   reload,
 }: {
   brief: Read<Week>;
   brain: Read<MarketingBrain>;
   queue: Read<MarketingQueue>;
   allPartners: boolean;
+  paid: Read<PaidScorecard>;
+  reloadPaid: () => Promise<unknown>;
   reload: () => void;
 }) {
   if (brief.state === "loading" || brain.state === "loading" || queue.state === "loading")
@@ -78,6 +165,7 @@ export function Scorecard({
           <dd>{bestFormat ? words(bestFormat) : "Not enough day-7 numbers"}</dd>
         </dl>
       </section>
+      <PaidSection read={paid} reload={reloadPaid} />
       <section className="marketing-pane marketing-score-posts" aria-label="Top and bottom posts">
         <h2>Top and bottom posts</h2>
         {accounts.length === 0 ? (

@@ -1,0 +1,741 @@
+import { type Context, Hono } from "hono";
+import { createMiddleware } from "hono/factory";
+import { sql, type Transaction } from "kysely";
+import pg from "pg";
+import { z } from "zod";
+import type { JsonObject } from "../../database.d.ts";
+import { nextPartnerRead } from "../../next-connection.ts";
+import type { DB } from "../../next-database.d.ts";
+import type { NextSaveEnv } from "../../next-door.ts";
+import { ACTING_USER, type NextSave, runNextSave } from "../../next-save.ts";
+import { DATABASE_UNAVAILABLE } from "../../reader.ts";
+import { SaveRefusal } from "../../save.ts";
+import { isUuid } from "../../uuid.ts";
+import { costPerLead, metaDailyBudget } from "./money.ts";
+import {
+	type AdVersionInput,
+	adVersionInput,
+	checkAdVersion,
+} from "./rules.ts";
+import { moveAd } from "./transitions.ts";
+
+type PaidAdsEnv = NextSaveEnv & {
+	Variables: {
+		paidAdsAccess: { connectionString: string; stamp: { user: string } };
+		scorecardMonth: string;
+	};
+	Bindings: {
+		META_ADS_TOKEN?: string;
+		META_AD_ACCOUNT_ID?: string;
+		OWN_CLAUDE_RESOURCE?: string;
+	};
+};
+
+const uuid = z
+	.string()
+	.refine(isUuid)
+	.transform((id) => id.toLowerCase());
+const key = { idempotency_key: uuid };
+const draftBody = z.strictObject({
+	...key,
+	post_id: uuid,
+	name: z.string().max(80).regex(/\S/),
+	destination: z.url().regex(/^https:\/\/\S+$/),
+	version: adVersionInput,
+});
+const versionBody = z.strictObject({ ...key, version: adVersionInput });
+const approvalBody = z.strictObject({
+	...key,
+	version: z.int().min(1).max(32767),
+});
+const discardBody = z.strictObject(key);
+
+type WriteRefusal =
+	| "not_found"
+	| "post_not_promotable"
+	| "ad_not_draft"
+	| "not_account_partner"
+	| "stale_version"
+	| "ad_not_discardable"
+	| "ad_rules";
+
+const writeStatus = {
+	not_found: 404,
+	post_not_promotable: 422,
+	ad_not_draft: 422,
+	not_account_partner: 403,
+	stale_version: 409,
+	ad_not_discardable: 422,
+	ad_rules: 422,
+} as const;
+
+class AdRefusal extends Error {
+	constructor(error: WriteRefusal, codes?: string[]) {
+		super(error);
+		this.error = error;
+		this.codes = codes;
+	}
+	readonly error: WriteRefusal;
+	readonly codes: string[] | undefined;
+}
+
+const monthInput = z.string().regex(/^[0-9]{4}-(0[1-9]|1[0-2])$/);
+
+function withPartnerAuth(
+	binding: "DATABASE" | "DATABASE_WRITER",
+	scorecard = false,
+) {
+	return createMiddleware<PaidAdsEnv>(async (c, next) => {
+		const id = c.req.param("id");
+		if (id !== undefined && !isUuid(id))
+			return c.json({ error: "not_found" }, 404);
+		if (scorecard) {
+			const month = monthInput.safeParse(c.req.query("month"));
+			if (!month.success) return c.json({ error: "invalid_month" }, 400);
+			c.set("scorecardMonth", month.data);
+		}
+		const database = c.env?.[binding];
+		if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
+		const user = c.get("stamp")?.user;
+		if (!user) return c.json({ error: "unauthenticated" }, 422);
+		c.set("paidAdsAccess", {
+			connectionString: database.connectionString,
+			stamp: { user },
+		});
+		await next();
+	});
+}
+
+async function readBody(c: Context<PaidAdsEnv>): Promise<unknown> {
+	const json = await c.req.text();
+	try {
+		return JSON.parse(
+			json,
+			(name, value: unknown, context?: { source?: string }) => {
+				// JSON.parse would otherwise turn a fractional or exponent token into an integer.
+				if (
+					(name === "daily_cap_cents" || name === "lifetime_cap_cents") &&
+					typeof value === "number" &&
+					context?.source !== undefined &&
+					!/^\d+$/.test(context.source)
+				)
+					return undefined;
+				return value;
+			},
+		);
+	} catch (error) {
+		if (!(error instanceof SyntaxError)) throw error;
+		return undefined;
+	}
+}
+
+async function saveAd<Request extends JsonObject>(
+	c: Context<PaidAdsEnv>,
+	{
+		id,
+		verb,
+		body,
+		invalid,
+		status,
+	}: {
+		id?: string;
+		verb: string;
+		body: z.ZodType<Request>;
+		invalid: "invalid_ad" | "invalid_approval";
+		status: 200 | 201;
+	},
+	save: (
+		connectionString: string,
+		save: NextSave,
+		request: Request,
+	) => Promise<JsonObject>,
+) {
+	const parsed = body.safeParse(await readBody(c));
+	if (!parsed.success) return c.json({ error: invalid }, 400);
+	const access = c.get("paidAdsAccess");
+	try {
+		const { replayed: _replayed, ...saved } = await save(
+			access.connectionString,
+			{
+				stamp: access.stamp,
+				verb,
+				args: {
+					...parsed.data,
+					...(id === undefined ? {} : { ad_id: id.toLowerCase() }),
+				},
+				partnerReceipt: true,
+			},
+			parsed.data,
+		);
+		return c.json(saved, status);
+	} catch (error) {
+		return saveRefusal(c, error);
+	}
+}
+
+function saveRefusal(c: Context<PaidAdsEnv>, error: unknown) {
+	if (error instanceof AdRefusal) {
+		const { error: code, codes } = error;
+		return c.json(
+			codes ? { error: code, codes } : { error: code },
+			writeStatus[code],
+		);
+	}
+	if (error instanceof SaveRefusal) {
+		if (error.refusal.error === "actor_not_provisioned")
+			return c.json({ error: "unauthenticated" }, 422);
+		return c.json({ error: error.refusal.error }, error.refusal.status);
+	}
+	if (error instanceof pg.DatabaseError) {
+		switch (error.constraint) {
+			case "ad_version_while_draft":
+				return c.json({ error: "ad_not_draft" }, 422);
+			case "ad_approval_by_account_partner":
+				return c.json({ error: "not_account_partner" }, 403);
+			case "ad_approval_latest_version":
+				return c.json({ error: "stale_version" }, 409);
+			case "ad_approval_starts_ahead":
+				return c.json({ error: "ad_rules", codes: ["starts_in_past"] }, 422);
+			case "ad_approval_needs_ceiling":
+			case "ad_approval_within_ceiling": {
+				const months = z
+					.array(z.string())
+					.parse(JSON.parse(error.detail ?? "[]"));
+				return c.json(
+					{
+						error:
+							error.constraint === "ad_approval_needs_ceiling"
+								? "no_monthly_ceiling"
+								: "over_monthly_ceiling",
+						months,
+					},
+					422,
+				);
+			}
+		}
+	}
+	throw error;
+}
+
+function requireAdRules(version: unknown, format: string) {
+	const codes = checkAdVersion({ version, format, now: new Date() });
+	if (codes.length) throw new AdRefusal("ad_rules", codes);
+}
+
+function lockAd(db: Transaction<DB>, id: string) {
+	return db
+		.selectFrom("ad")
+		.select(["id", "status", "post_id"])
+		.where("id", "=", id)
+		.forNoKeyUpdate()
+		.executeTakeFirst();
+}
+
+function latestAdVersion(db: Transaction<DB>, adId: string) {
+	return db
+		.selectFrom("ad_version")
+		.select([
+			"version",
+			"headline",
+			"call_to_action",
+			"special_ad_category",
+			"audience",
+			"placements",
+			"starts_at",
+			"ends_at",
+			"daily_cap_cents",
+			"lifetime_cap_cents",
+		])
+		.where("ad_id", "=", adId)
+		.orderBy("version", "desc")
+		.limit(1)
+		.executeTakeFirstOrThrow();
+}
+
+function readPost(db: Transaction<DB>, postId: string) {
+	return db
+		.selectFrom("post as p")
+		.innerJoin("social_account as a", "a.id", "p.social_account_id")
+		.select(["p.status", "a.platform", "p.format"])
+		.select((eb) =>
+			eb
+				.selectFrom("post_text")
+				.select("version")
+				.whereRef("post_id", "=", "p.id")
+				.orderBy("version", "desc")
+				.limit(1)
+				.as("text_version"),
+		)
+		.where("p.id", "=", postId)
+		.executeTakeFirst();
+}
+
+function saveVersion(
+	db: Transaction<DB>,
+	{
+		adId,
+		postId,
+		textVersion,
+		number,
+		version,
+	}: {
+		adId: string;
+		postId: string;
+		textVersion: number;
+		number: number;
+		version: AdVersionInput;
+	},
+) {
+	return db
+		.insertInto("ad_version")
+		.values({
+			...version,
+			ad_id: adId,
+			version: number,
+			post_id: postId,
+			text_version: textVersion,
+			created_by_user_id: ACTING_USER,
+		})
+		.execute();
+}
+
+const linkUrl = (host: string, code: string) => `https://${host}/go/${code}`;
+
+async function writeDraft(
+	db: Transaction<DB>,
+	{ post_id, name, destination, version }: z.infer<typeof draftBody>,
+	host: string,
+) {
+	const post = await readPost(db, post_id);
+	if (!post) throw new AdRefusal("not_found");
+	if (
+		post.status !== "published" ||
+		post.platform !== "facebook" ||
+		post.text_version === null
+	)
+		throw new AdRefusal("post_not_promotable");
+	requireAdRules(version, post.format);
+
+	const { id } = await db
+		.insertInto("ad")
+		.values({ post_id, name, created_by_user_id: ACTING_USER })
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	await saveVersion(db, {
+		adId: id,
+		postId: post_id,
+		textVersion: post.text_version,
+		number: 1,
+		version,
+	});
+	const bytes = crypto.getRandomValues(new Uint8Array(5));
+	const code = (bytes.reduce((value, byte) => value * 256 + byte, 0) % 36 ** 7)
+		.toString(36)
+		.padStart(7, "0");
+	await db
+		.insertInto("tracked_link")
+		.values({ code, post_id, ad_id: id, destination })
+		.execute();
+	return {
+		ad_id: id,
+		version: 1,
+		tracked_link: linkUrl(host, code),
+	};
+}
+
+function linkHost(c: Context<PaidAdsEnv>) {
+	const own = c.env.OWN_CLAUDE_RESOURCE
+		? URL.parse(c.env.OWN_CLAUDE_RESOURCE)
+		: null;
+	return own ? own.host : new URL(c.req.url).host;
+}
+
+function draftAd(c: Context<PaidAdsEnv>) {
+	const host = linkHost(c);
+	return saveAd(
+		c,
+		{
+			verb: "marketing.ad.draft",
+			body: draftBody,
+			invalid: "invalid_ad",
+			status: 201,
+		},
+		(connectionString, save, request) =>
+			runNextSave(connectionString, save, (db) =>
+				writeDraft(db, request, host),
+			),
+	);
+}
+
+function editAd(c: Context<PaidAdsEnv>, id: string) {
+	return saveAd(
+		c,
+		{
+			id,
+			verb: "marketing.ad.version",
+			body: versionBody,
+			invalid: "invalid_ad",
+			status: 201,
+		},
+		(connectionString, save, { version }) =>
+			runNextSave(connectionString, save, async (db) => {
+				const ad = await lockAd(db, id);
+				if (!ad) throw new AdRefusal("not_found");
+				if (ad.status !== "draft") throw new AdRefusal("ad_not_draft");
+
+				const post = await readPost(db, ad.post_id);
+				if (!post || post.text_version === null)
+					throw new AdRefusal("not_found");
+				requireAdRules(version, post.format);
+				const latest = await latestAdVersion(db, ad.id);
+				const number = latest.version + 1;
+				await saveVersion(db, {
+					adId: ad.id,
+					postId: ad.post_id,
+					textVersion: post.text_version,
+					number,
+					version,
+				});
+				return { ad_id: ad.id, version: number };
+			}),
+	);
+}
+
+function approveAd(c: Context<PaidAdsEnv>, id: string) {
+	return saveAd(
+		c,
+		{
+			id,
+			verb: "marketing.ad.approval",
+			body: approvalBody,
+			invalid: "invalid_approval",
+			status: 200,
+		},
+		(connectionString, save, { version }) =>
+			runNextSave(connectionString, save, async (db) => {
+				const ad = await lockAd(db, id);
+				if (!ad) throw new AdRefusal("not_found");
+				const partner = await db
+					.selectFrom("app_user")
+					.select("is_account_partner")
+					.where("id", "=", ACTING_USER)
+					.executeTakeFirstOrThrow();
+				if (!partner.is_account_partner)
+					throw new AdRefusal("not_account_partner");
+				if (ad.status !== "draft") throw new AdRefusal("ad_not_draft");
+				const { version: latestNumber, ...latest } = await latestAdVersion(
+					db,
+					ad.id,
+				);
+				if (latestNumber !== version) throw new AdRefusal("stale_version");
+				const post = await db
+					.selectFrom("post")
+					.select("format")
+					.where("id", "=", ad.post_id)
+					.executeTakeFirstOrThrow();
+				requireAdRules(
+					{
+						...latest,
+						starts_at: new Date(latest.starts_at).toISOString(),
+						ends_at: new Date(latest.ends_at).toISOString(),
+						daily_cap_cents: Number(latest.daily_cap_cents),
+						lifetime_cap_cents: Number(latest.lifetime_cap_cents),
+					},
+					post.format,
+				);
+				await db
+					.insertInto("ad_approval")
+					.values({ ad_id: ad.id, version, approved_by_user_id: ACTING_USER })
+					.execute();
+				await moveAd(db, { status: "approved" })
+					.where("id", "=", ad.id)
+					.execute();
+				return { ad_id: ad.id, status: "approved", version };
+			}),
+	);
+}
+
+function discardAd(c: Context<PaidAdsEnv>, id: string) {
+	return saveAd(
+		c,
+		{
+			id,
+			verb: "marketing.ad.discard",
+			body: discardBody,
+			invalid: "invalid_ad",
+			status: 200,
+		},
+		(connectionString, save) =>
+			runNextSave(connectionString, save, async (db) => {
+				const ad = await lockAd(db, id);
+				if (!ad) throw new AdRefusal("not_found");
+				if (ad.status !== "draft" && ad.status !== "approved")
+					throw new AdRefusal("ad_not_discardable");
+				const campaign = await db
+					.selectFrom("ad_handoff")
+					.select("step")
+					.where("ad_id", "=", ad.id)
+					.where("step", "=", "campaign")
+					.executeTakeFirst();
+				if (campaign) throw new AdRefusal("ad_not_discardable");
+				await moveAd(db, { status: "discarded", final_at: sql<string>`now()` })
+					.where("id", "=", ad.id)
+					.execute();
+				return { ad_id: ad.id, status: "discarded" };
+			}),
+	);
+}
+
+type ListedAd = {
+	id: string;
+	name: string;
+	status: string;
+	reason: string | null;
+	post: { id: string; social_account_id: string; handle: string };
+	code: string;
+	latest_version: number;
+	approved: {
+		version: number;
+		by: { slug: string; name: string };
+		at: string;
+	} | null;
+	version: AdVersionInput;
+	spend: { today_cents: number; total_cents: number };
+	pending_control: {
+		action: string;
+		requested_at: string;
+		by: "partner" | "guard";
+	} | null;
+};
+
+async function readAds(db: Transaction<DB>, viewer: string) {
+	const {
+		rows: [list],
+	} = await sql<{
+		month: {
+			month: string;
+			ceiling_cents: number | null;
+			committed_cents: number;
+			spent_cents: number;
+		};
+		can_approve: boolean;
+		ads: ListedAd[];
+		promotable_posts: {
+			id: string;
+			handle: string;
+			format: string;
+			published_at: string;
+			text: string;
+		}[];
+	}>`
+		with today as (
+			select (now() at time zone 'America/Chicago')::date as day
+		), calendar as (
+			select day, date_trunc('month', day::timestamp)::date as first_day,
+				(date_trunc('month', day::timestamp) + interval '1 month')::date as next_month from today
+		), latest_month_readings as (
+			select distinct on (r.ad_id, r.day) r.spend_cents
+			from ad_spend_reading r cross join calendar c
+			where r.day >= c.first_day and r.day < c.next_month
+			order by r.ad_id, r.day, r.read_at desc
+		), shown_ads as (
+			select id, name, status, reason, post_id, created_at from ad
+			where status <> 'discarded' order by created_at desc, id limit 100
+		), ad_cards as (
+			select a.created_at, a.id, jsonb_build_object(
+				'id', a.id, 'name', a.name, 'status', a.status, 'reason', a.reason,
+				'post', jsonb_build_object('id', p.id, 'social_account_id', s.id, 'handle', s.handle),
+				'code', l.code, 'latest_version', latest.version,
+				'approved', case when ap.ad_id is not null then jsonb_build_object(
+					'version', ap.version, 'by', jsonb_build_object('slug', u.slug, 'name', person.name),
+					'at', ap.approved_at) end,
+				'version', jsonb_build_object(
+					'headline', v.headline, 'call_to_action', v.call_to_action, 'special_ad_category', v.special_ad_category,
+					'audience', v.audience, 'placements', v.placements, 'starts_at', v.starts_at, 'ends_at', v.ends_at,
+					'daily_cap_cents', v.daily_cap_cents, 'lifetime_cap_cents', v.lifetime_cap_cents),
+				'spend', jsonb_build_object('today_cents', spend.today_cents, 'total_cents', spend.total_cents),
+				'pending_control', case when ctrl.id is not null then jsonb_build_object(
+					'action', ctrl.action, 'requested_at', ctrl.requested_at,
+					'by', case when ctrl.requested_by_user_id is null then 'guard' else 'partner' end) end
+			) as card
+			from shown_ads a join post p on p.id = a.post_id
+			join social_account s on s.id = p.social_account_id
+			join tracked_link l on l.ad_id = a.id
+			left join ad_approval ap on ap.ad_id = a.id
+			left join app_user u on u.id = ap.approved_by_user_id
+			left join party person on person.id = u.id
+			join lateral (select version from ad_version where ad_id = a.id order by version desc limit 1) latest on true
+			join ad_version v on (v.ad_id, v.version) = (a.id, coalesce(ap.version, latest.version))
+			left join ad_control ctrl on ctrl.ad_id = a.id and ctrl.outcome = 'pending'
+			cross join calendar c
+			cross join lateral (
+				select coalesce(sum(r.spend_cents) filter (where r.day = c.day), 0) as today_cents,
+					coalesce(sum(r.spend_cents), 0) as total_cents
+				from (select distinct on (day) day, spend_cents from ad_spend_reading
+					where ad_id = a.id order by day, read_at desc) r
+			) spend
+		), promotable as (
+			select p.id, s.handle, p.format, p.published_at, t.body as text
+			from post p join social_account s on s.id = p.social_account_id
+			join lateral (select body from post_text where post_id = p.id order by version desc limit 1) t on true
+			where s.platform = 'facebook' and p.status = 'published'
+				and p.published_at between now() - interval '60 days' and now()
+			order by p.published_at desc, p.id limit 50
+		)
+		select jsonb_build_object(
+			'month', to_char(c.first_day, 'YYYY-MM'),
+			'ceiling_cents', ceiling.ceiling_cents,
+			'committed_cents', ad_month_commitment(c.first_day),
+			'spent_cents', (select coalesce(sum(spend_cents), 0) from latest_month_readings)
+		) as month,
+		(select is_account_partner from app_user where id = ${viewer}) as can_approve,
+		(select coalesce(jsonb_agg(card order by created_at desc, id), '[]') from ad_cards) as ads,
+		(select coalesce(jsonb_agg(promotable order by published_at desc, id), '[]') from promotable) as promotable_posts
+		from calendar c left join ad_spend_ceiling ceiling on ceiling.month = c.first_day
+	`.execute(db);
+	if (!list) throw new Error("Paid ads list is missing");
+	return list;
+}
+
+type Results = {
+	spend_cents: number;
+	impressions: number;
+	link_clicks: number;
+	human_clicks: number;
+	leads: number;
+};
+
+function withCostPerLead<T extends Results>(row: T) {
+	return { ...row, cost_per_lead_cents: costPerLead(row) };
+}
+
+async function readScorecard(db: Transaction<DB>, month: string) {
+	const firstDay = month.startsWith("0000")
+		? `0001-${month.slice(5)}-01 BC`
+		: `${month}-01`;
+	const {
+		rows: [scorecard],
+	} = await sql<{
+		ceiling_cents: string | null;
+		paid: Results;
+		organic: { human_clicks: number; leads: number };
+		ads: (Results & { ad_id: string; name: string; status: string })[];
+	}>`
+		with days as (
+			select ${firstDay}::date as first_day, (${firstDay}::date + interval '1 month')::date as next_month
+		), bounds as (
+			select first_day, next_month,
+				first_day::timestamp at time zone 'America/Chicago' as starts_at,
+				next_month::timestamp at time zone 'America/Chicago' as ends_at
+			from days
+		), readings as (
+			select distinct on (r.ad_id, r.day) r.ad_id, r.spend_cents, r.impressions, r.link_clicks
+			from ad_spend_reading r cross join bounds b
+			where r.day >= b.first_day and r.day < b.next_month
+			order by r.ad_id, r.day, r.read_at desc
+		), spend as (
+			select ad_id, sum(spend_cents) as spend_cents, sum(impressions) as impressions, sum(link_clicks) as link_clicks
+			from readings group by ad_id
+		), clicks as (
+			select l.ad_id, count(*) filter (where not c.is_bot) as human_clicks
+			from link_click c join tracked_link l using (code) cross join bounds b
+			where c.clicked_at >= b.starts_at and c.clicked_at < b.ends_at
+			group by l.ad_id
+		), leads as (
+			select l.ad_id, count(*) as leads
+			from marketing_attribution m join party p on p.id = m.party_id
+			left join tracked_link l on l.code = m.link_code cross join bounds b
+			where p.created_at >= b.starts_at and p.created_at < b.ends_at
+			group by l.ad_id
+		), shown_ads as (
+			select a.id as ad_id, a.name, a.status,
+				coalesce(s.spend_cents, 0) as spend_cents, coalesce(s.impressions, 0) as impressions,
+				coalesce(s.link_clicks, 0) as link_clicks, coalesce(c.human_clicks, 0) as human_clicks,
+				coalesce(l.leads, 0) as leads
+			from (select ad_id from spend union select ad_id from clicks where ad_id is not null) shown
+			join ad a on a.id = shown.ad_id
+			left join spend s on s.ad_id = a.id
+			left join clicks c on c.ad_id = a.id
+			left join leads l on l.ad_id = a.id
+			order by spend_cents desc, a.name, a.id limit 200
+		)
+		select ceiling.ceiling_cents,
+			jsonb_build_object(
+				'spend_cents', (select coalesce(sum(spend_cents), 0) from spend),
+				'impressions', (select coalesce(sum(impressions), 0) from spend),
+				'link_clicks', (select coalesce(sum(link_clicks), 0) from spend),
+				'human_clicks', (select coalesce(sum(human_clicks), 0) from clicks where ad_id is not null),
+				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is not null)
+			) as paid,
+			jsonb_build_object(
+				'human_clicks', (select coalesce(sum(human_clicks), 0) from clicks where ad_id is null),
+				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is null)
+			) as organic,
+			(select coalesce(jsonb_agg(shown_ads order by spend_cents desc, name, ad_id), '[]') from shown_ads) as ads
+		from bounds b left join ad_spend_ceiling ceiling on ceiling.month = b.first_day
+	`.execute(db);
+	if (!scorecard) throw new Error("Paid ads scorecard is missing");
+	return {
+		month,
+		ceiling_cents:
+			scorecard.ceiling_cents === null ? null : Number(scorecard.ceiling_cents),
+		paid: withCostPerLead(scorecard.paid),
+		organic: scorecard.organic,
+		ads: scorecard.ads.map(withCostPerLead),
+	};
+}
+
+async function readForPartner<T extends object>(
+	c: Context<PaidAdsEnv>,
+	read: (db: Transaction<DB>, viewer: string) => Promise<T>,
+) {
+	const { connectionString, stamp } = c.get("paidAdsAccess");
+	const result = await nextPartnerRead(
+		connectionString,
+		stamp.user,
+		(db, viewer) => (viewer ? read(db, viewer) : Promise.resolve(null)),
+	);
+	return result === null
+		? c.json({ error: "unauthenticated" }, 422)
+		: c.json(result);
+}
+
+export const paidAds = new Hono<PaidAdsEnv>()
+	.get("/marketing/ads", withPartnerAuth("DATABASE"), (c) =>
+		readForPartner(c, async (db, viewer) => {
+			const list = await readAds(db, viewer);
+			const host = linkHost(c);
+			return {
+				...list,
+				ads_connection:
+					c.env.META_ADS_TOKEN && c.env.META_AD_ACCOUNT_ID
+						? "ready"
+						: "missing",
+				ads: list.ads.map(({ code, version, ...ad }) => ({
+					...ad,
+					tracked_link: linkUrl(host, code),
+					version: {
+						...version,
+						meta_daily_budget_cents: metaDailyBudget(version),
+					},
+				})),
+			};
+		}),
+	)
+	.get("/marketing/ads/scorecard", withPartnerAuth("DATABASE", true), (c) =>
+		readForPartner(c, (db) => readScorecard(db, c.get("scorecardMonth"))),
+	)
+	.post("/marketing/ads", withPartnerAuth("DATABASE_WRITER"), draftAd)
+	.post(
+		"/marketing/ads/:id/versions",
+		withPartnerAuth("DATABASE_WRITER"),
+		(c) => editAd(c, c.req.param("id")),
+	)
+	.post(
+		"/marketing/ads/:id/approval",
+		withPartnerAuth("DATABASE_WRITER"),
+		(c) => approveAd(c, c.req.param("id")),
+	)
+	.post("/marketing/ads/:id/discard", withPartnerAuth("DATABASE_WRITER"), (c) =>
+		discardAd(c, c.req.param("id")),
+	);

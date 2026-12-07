@@ -1,0 +1,66 @@
+{
+	"now": "2027-01-08T15:00:00Z",
+	"partners": [
+		{
+			"id": "00000000-0000-4000-8000-000000000091",
+			"slug": "partner_a",
+			"name": "Example Partner A",
+			"is_self": true,
+			"is_account_partner": true
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000092",
+			"slug": "partner_b",
+			"name": "Example Partner B",
+			"is_self": false,
+			"is_account_partner": true
+		}
+	],
+	"accounts": [
+		{
+			"id": "00000000-0000-4000-8000-000000000105",
+			"platform": "facebook",
+			"handle": "Example Partner A page",
+			"owner_party_id": "00000000-0000-4000-8000-000000000091",
+			"platform_account_id": "900000000000010"
+		}
+	],
+	"post_id": "00000000-0000-4000-8000-000000000201",
+	"post_text": "Two new dental suites near Harbor City.",
+	"ad_id": "00000000-0000-4000-8000-000000000301",
+	"version": {
+		"headline": "Dental suites near Harbor City",
+		"call_to_action": "LEARN_MORE",
+		"audience": {
+			"places": [
+				{
+					"kind": "city",
+					"key": "2400001",
+					"name": "Harbor City",
+					"radius_miles": 25
+				}
+			],
+			"age_min": 30,
+			"age_max": 65,
+			"interests": [
+				{
+					"id": "6003000000001",
+					"name": "Dentistry"
+				}
+			]
+		},
+		"placements": ["facebook", "instagram"],
+		"starts_at": "2027-01-11T14:00:00Z",
+		"ends_at": "2027-01-25T14:00:00Z",
+		"daily_cap_cents": 5000,
+		"lifetime_cap_cents": 50000
+	},
+	"page_id": "900000000000010",
+	"instagram_user_id": "17840000000000002",
+	"campaign_id": "120000000000000001",
+	"ad_set_id": "120000000000000002",
+	"creative_id": "120000000000000003",
+	"image_hash": "0123456789abcdef0123456789abcdef",
+	"tracked_link": "https://engine.example.test/go/ad7k2q9",
+	"month_ceiling_cents": 100000
+}

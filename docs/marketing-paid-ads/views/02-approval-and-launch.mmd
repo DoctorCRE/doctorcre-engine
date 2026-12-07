@@ -1,0 +1,39 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	a1(["Partner opens a draft"])
+	a2["Card in plain words: who, where, when, caps"]
+	a3{{"Approved by an account partner?"}}
+	a4(["Only an account partner can approve"])
+	a5{{"Still the newest version?"}}
+	a6(["Refused: read the newer edit first"])
+	a7{{"Every month it touches has room?"}}
+	a8(["Refused: the month is full or has no ceiling"])
+	a9["Approved and locked; nothing sent yet"]
+	a10["Campaign, ad set and ad made at Meta, all off"]
+	a11{{"Budget, schedule, audience and caps match?"}}
+	a12["Switched on, smallest piece first"]
+	a13(["Meta reviews it and starts on the approved date"])
+	a14(["Archived; nothing spent"])
+	a1 -->|Reads| a2
+	a2 -->|Approve| a3
+	a3 -->|No| a4
+	a3 -->|Yes| a5
+	a5 -->|No| a6
+	a5 -->|Yes| a7
+	a7 -->|No| a8
+	a7 -->|Yes| a9
+	a9 -->|Within a minute| a10
+	a10 -->|Read back| a11
+	a11 -->|No| a14
+	a11 -->|Yes| a12
+	a12 -->|Done| a13
+	class a1,a4,a6,a8,a13,a14 terminal
+	class a2,a9 stage
+	class a12 step
+	class a10 worker
+	class a3,a5,a7,a11 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

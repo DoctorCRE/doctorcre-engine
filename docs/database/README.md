@@ -643,6 +643,8 @@ config:
 ---
 flowchart LR
   a-marketing-posts["Marketing posts"]
+  a-paid-ads["Paid ads"]
+  a-marketing-posts ---|1| a-paid-ads
   a-marketing-categories["Marketing categories"]
   a-marketing-posts ---|3| a-marketing-categories
   a-marketing-review["Marketing review"]
@@ -652,9 +654,30 @@ flowchart LR
   a-users-jobs["Users and jobs"]
   a-marketing-posts ---|6| a-users-jobs
   click a-marketing-posts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-posts.md"
+  click a-paid-ads href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-paid-ads.md"
   click a-marketing-categories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-categories.md"
   click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-social-accounts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-social-accounts.md"
+  click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
+```
+
+### Paid ads
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  a-paid-ads["Paid ads"]
+  a-marketing-review["Marketing review"]
+  a-paid-ads ---|2| a-marketing-review
+  a-users-jobs["Users and jobs"]
+  a-paid-ads ---|4| a-users-jobs
+  click a-paid-ads href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-paid-ads.md"
+  click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 

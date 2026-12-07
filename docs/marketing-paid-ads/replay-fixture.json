@@ -1,0 +1,1072 @@
+{
+	"issue": "DoctorCRE/doctorcre-engine#2251",
+	"replay": ".claude/skills/verify-engine/replay.py",
+	"image": "foreman-doctorcre-replay:1",
+	"timeout_seconds": 120,
+	"observations": [
+		"rules.ok",
+		"rules.fractional_cents",
+		"rules.daily_over_lifetime",
+		"rules.instagram_text",
+		"rules.starts_in_past",
+		"rules.flight_too_long",
+		"money.cpl_even",
+		"money.cpl_half_up",
+		"money.cpl_no_leads",
+		"meta.daily_budget",
+		"meta.daily_budget_floor",
+		"meta.amount_cents",
+		"meta.amount_tenths",
+		"meta.amount_whole",
+		"meta.amount_three_places",
+		"meta.amount_exponent",
+		"meta.campaign_body",
+		"meta.ad_set_body",
+		"meta.creative_body",
+		"meta.ad_body",
+		"meta.readback_ok",
+		"meta.readback_budget",
+		"meta.readback_widened",
+		"meta.outcome_ok",
+		"meta.outcome_rate_limited",
+		"meta.outcome_refused",
+		"meta.outcome_token",
+		"meta.outcome_no_answer",
+		"meta.insights_url",
+		"launch.claim",
+		"launch.first_step",
+		"launch.image_next",
+		"launch.text_skips_image",
+		"launch.verify",
+		"launch.activate",
+		"launch.live",
+		"launch.stop_requested",
+		"launch.stuck",
+		"launch.flight_passed",
+		"launch.skip_live",
+		"guard.none",
+		"guard.retry_stop",
+		"guard.disapproved",
+		"guard.no_ceiling",
+		"guard.monthly_ceiling",
+		"guard.lifetime_cap",
+		"guard.daily_cap",
+		"guard.paused_daily",
+		"guard.end",
+		"guard.skip_stopped",
+		"ads.list_unavailable",
+		"ads.approval_bad_id",
+		"ads.scorecard_bad_month",
+		"controls.bad_id",
+		"controls.bad_action",
+		"controls.unavailable",
+		"controls.stop_all_unavailable",
+		"done.final"
+	],
+	"events": [
+		{
+			"stage": "rules",
+			"step": "ok",
+			"kind": "call",
+			"module": "engine/marketing/ads/rules.ts",
+			"export": "checkAdVersion",
+			"inputs": {
+				"version": {
+					"$state": "version"
+				},
+				"format": "photo",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "fractional_cents",
+			"kind": "call",
+			"module": "engine/marketing/ads/rules.ts",
+			"export": "checkAdVersion",
+			"inputs": {
+				"version": {
+					"headline": "Dental suites near Harbor City",
+					"call_to_action": "LEARN_MORE",
+					"audience": {
+						"places": [
+							{
+								"kind": "city",
+								"key": "2400001",
+								"name": "Harbor City",
+								"radius_miles": 25
+							}
+						],
+						"age_min": 30,
+						"age_max": 65,
+						"interests": [
+							{
+								"id": "6003000000001",
+								"name": "Dentistry"
+							}
+						]
+					},
+					"placements": ["facebook", "instagram"],
+					"starts_at": "2027-01-11T14:00:00Z",
+					"ends_at": "2027-01-25T14:00:00Z",
+					"daily_cap_cents": 5000.5,
+					"lifetime_cap_cents": 50000
+				},
+				"format": "photo",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "daily_over_lifetime",
+			"kind": "call",
+			"module": "engine/marketing/ads/rules.ts",
+			"export": "checkAdVersion",
+			"inputs": {
+				"version": {
+					"headline": "Dental suites near Harbor City",
+					"call_to_action": "LEARN_MORE",
+					"audience": {
+						"places": [
+							{
+								"kind": "city",
+								"key": "2400001",
+								"name": "Harbor City",
+								"radius_miles": 25
+							}
+						],
+						"age_min": 30,
+						"age_max": 65,
+						"interests": [
+							{
+								"id": "6003000000001",
+								"name": "Dentistry"
+							}
+						]
+					},
+					"placements": ["facebook", "instagram"],
+					"starts_at": "2027-01-11T14:00:00Z",
+					"ends_at": "2027-01-25T14:00:00Z",
+					"daily_cap_cents": 60000,
+					"lifetime_cap_cents": 50000
+				},
+				"format": "photo",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "instagram_text",
+			"kind": "call",
+			"module": "engine/marketing/ads/rules.ts",
+			"export": "checkAdVersion",
+			"inputs": {
+				"version": {
+					"$state": "version"
+				},
+				"format": "text",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "starts_in_past",
+			"kind": "call",
+			"module": "engine/marketing/ads/rules.ts",
+			"export": "checkAdVersion",
+			"inputs": {
+				"version": {
+					"$state": "version"
+				},
+				"format": "photo",
+				"now": "2027-01-11T14:00:00Z"
+			}
+		},
+		{
+			"stage": "rules",
+			"step": "flight_too_long",
+			"kind": "call",
+			"module": "engine/marketing/ads/rules.ts",
+			"export": "checkAdVersion",
+			"inputs": {
+				"version": {
+					"headline": "Dental suites near Harbor City",
+					"call_to_action": "LEARN_MORE",
+					"audience": {
+						"places": [
+							{
+								"kind": "city",
+								"key": "2400001",
+								"name": "Harbor City",
+								"radius_miles": 25
+							}
+						],
+						"age_min": 30,
+						"age_max": 65,
+						"interests": [
+							{
+								"id": "6003000000001",
+								"name": "Dentistry"
+							}
+						]
+					},
+					"placements": ["facebook", "instagram"],
+					"starts_at": "2027-01-11T14:00:00Z",
+					"ends_at": "2027-04-12T14:00:00Z",
+					"daily_cap_cents": 5000,
+					"lifetime_cap_cents": 50000
+				},
+				"format": "photo",
+				"now": {
+					"$state": "now"
+				}
+			}
+		},
+		{
+			"stage": "money",
+			"step": "cpl_even",
+			"kind": "call",
+			"module": "engine/marketing/ads/money.ts",
+			"export": "costPerLead",
+			"inputs": {
+				"spend_cents": 15000,
+				"leads": 4
+			}
+		},
+		{
+			"stage": "money",
+			"step": "cpl_half_up",
+			"kind": "call",
+			"module": "engine/marketing/ads/money.ts",
+			"export": "costPerLead",
+			"inputs": {
+				"spend_cents": 15001,
+				"leads": 2
+			}
+		},
+		{
+			"stage": "money",
+			"step": "cpl_no_leads",
+			"kind": "call",
+			"module": "engine/marketing/ads/money.ts",
+			"export": "costPerLead",
+			"inputs": {
+				"spend_cents": 15000,
+				"leads": 0
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "daily_budget",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "metaDailyBudget",
+			"inputs": {
+				"daily_cap_cents": 5000
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "daily_budget_floor",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "metaDailyBudget",
+			"inputs": {
+				"daily_cap_cents": 1000
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "amount_cents",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "centsFromAmount",
+			"inputs": {
+				"amount": "12.34"
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "amount_tenths",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "centsFromAmount",
+			"inputs": {
+				"amount": "0.5"
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "amount_whole",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "centsFromAmount",
+			"inputs": {
+				"amount": "7"
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "amount_three_places",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "centsFromAmount",
+			"inputs": {
+				"amount": "1.234"
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "amount_exponent",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "centsFromAmount",
+			"inputs": {
+				"amount": "1e3"
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "campaign_body",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "campaignBody",
+			"inputs": {
+				"ad_id": {
+					"$state": "ad_id"
+				},
+				"lifetime_cap_cents": 50000
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "ad_set_body",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "adSetBody",
+			"inputs": {
+				"ad_id": {
+					"$state": "ad_id"
+				},
+				"campaign_id": {
+					"$state": "campaign_id"
+				},
+				"version": {
+					"$state": "version"
+				}
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "creative_body",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "creativeBody",
+			"inputs": {
+				"ad_id": {
+					"$state": "ad_id"
+				},
+				"page_id": {
+					"$state": "page_id"
+				},
+				"instagram_user_id": {
+					"$state": "instagram_user_id"
+				},
+				"message": {
+					"$state": "post_text"
+				},
+				"headline": "Dental suites near Harbor City",
+				"call_to_action": "LEARN_MORE",
+				"link": {
+					"$state": "tracked_link"
+				},
+				"image_hash": {
+					"$state": "image_hash"
+				}
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "ad_body",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "adBody",
+			"inputs": {
+				"ad_id": {
+					"$state": "ad_id"
+				},
+				"ad_set_id": {
+					"$state": "ad_set_id"
+				},
+				"creative_id": {
+					"$state": "creative_id"
+				}
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "readback_ok",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "matchesApproval",
+			"inputs": {
+				"approved": {
+					"$state": "version"
+				},
+				"read": {
+					"spend_cap": "50000",
+					"objective": "OUTCOME_TRAFFIC",
+					"special_ad_categories": [],
+					"daily_budget": "2857",
+					"start_time": "2027-01-11T08:00:00-06:00",
+					"end_time": "2027-01-25T08:00:00-06:00",
+					"age_min": 30,
+					"age_max": 65,
+					"publisher_platforms": ["instagram", "facebook"],
+					"advantage_audience": 0,
+					"statuses": ["PAUSED", "PAUSED", "PAUSED"]
+				}
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "readback_budget",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "matchesApproval",
+			"inputs": {
+				"approved": {
+					"$state": "version"
+				},
+				"read": {
+					"spend_cap": "50000",
+					"objective": "OUTCOME_TRAFFIC",
+					"special_ad_categories": [],
+					"daily_budget": "5000",
+					"start_time": "2027-01-11T08:00:00-06:00",
+					"end_time": "2027-01-25T08:00:00-06:00",
+					"age_min": 30,
+					"age_max": 65,
+					"publisher_platforms": ["instagram", "facebook"],
+					"advantage_audience": 0,
+					"statuses": ["PAUSED", "PAUSED", "PAUSED"]
+				}
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "readback_widened",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "matchesApproval",
+			"inputs": {
+				"approved": {
+					"$state": "version"
+				},
+				"read": {
+					"spend_cap": "50000",
+					"objective": "OUTCOME_TRAFFIC",
+					"special_ad_categories": [],
+					"daily_budget": "2857",
+					"start_time": "2027-01-11T08:00:00-06:00",
+					"end_time": "2027-01-25T08:00:00-06:00",
+					"age_min": 30,
+					"age_max": 65,
+					"publisher_platforms": ["instagram", "facebook"],
+					"advantage_audience": 1,
+					"statuses": ["PAUSED", "ACTIVE", "PAUSED"]
+				}
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "outcome_ok",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "metaOutcome",
+			"inputs": {
+				"status": 200,
+				"error_code": null
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "outcome_rate_limited",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "metaOutcome",
+			"inputs": {
+				"status": 400,
+				"error_code": 17
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "outcome_refused",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "metaOutcome",
+			"inputs": {
+				"status": 400,
+				"error_code": 100
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "outcome_token",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "metaOutcome",
+			"inputs": {
+				"status": 401,
+				"error_code": 190
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "outcome_no_answer",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "metaOutcome",
+			"inputs": {
+				"status": null,
+				"error_code": null
+			}
+		},
+		{
+			"stage": "meta",
+			"step": "insights_url",
+			"kind": "call",
+			"module": "engine/marketing/ads/meta-ads.ts",
+			"export": "insightsUrl",
+			"inputs": {
+				"campaign_id": {
+					"$state": "campaign_id"
+				},
+				"since": "2027-01-11",
+				"until": "2027-01-20"
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "claim",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "approved",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": null,
+				"stop_requested": false,
+				"has_image": true,
+				"done": []
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "first_step",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": true,
+				"done": []
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "image_next",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": true,
+				"done": ["campaign", "ad_set"]
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "text_skips_image",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": false,
+				"done": ["campaign", "ad_set"]
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "verify",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": true,
+				"done": ["campaign", "ad_set", "image", "creative", "ad"]
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "activate",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": true,
+				"done": ["campaign", "ad_set", "image", "creative", "ad", "verified"]
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "live",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": true,
+				"done": [
+					"campaign",
+					"ad_set",
+					"image",
+					"creative",
+					"ad",
+					"verified",
+					"activated"
+				]
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "stop_requested",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": true,
+				"has_image": true,
+				"done": ["campaign"]
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "stuck",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "launching",
+				"now": "2027-01-08T16:01:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": true,
+				"done": ["campaign", "ad_set"]
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "flight_passed",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "approved",
+				"now": "2027-01-25T14:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": null,
+				"stop_requested": false,
+				"has_image": true,
+				"done": []
+			}
+		},
+		{
+			"stage": "launch",
+			"step": "skip_live",
+			"kind": "call",
+			"module": "engine/marketing/ads/launcher.ts",
+			"export": "launchStep",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-08T15:05:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"claimed_at": "2027-01-08T15:01:00Z",
+				"stop_requested": false,
+				"has_image": true,
+				"done": []
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "none",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "retry_stop",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "paused",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": "stop"
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "disapproved",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "DISAPPROVED",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "no_ceiling",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": null,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "monthly_ceiling",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 100000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "lifetime_cap",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 50000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 50000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "daily_cap",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 5000,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "paused_daily",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "paused",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 5000,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "end",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "live",
+				"now": "2027-01-26T14:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "guard",
+			"step": "skip_stopped",
+			"kind": "call",
+			"module": "engine/marketing/ads/guard.ts",
+			"export": "guardAction",
+			"inputs": {
+				"status": "stopped",
+				"now": "2027-01-20T15:00:00Z",
+				"ends_at": "2027-01-25T14:00:00Z",
+				"lifetime_cap_cents": 50000,
+				"daily_cap_cents": 5000,
+				"spend_total_cents": 21000,
+				"spend_today_cents": 1800,
+				"month_spend_cents": 21000,
+				"month_ceiling_cents": 100000,
+				"meta_status": "ACTIVE",
+				"pending_control": null
+			}
+		},
+		{
+			"stage": "ads",
+			"step": "list_unavailable",
+			"kind": "http",
+			"module": "engine/marketing/ads/routes.ts",
+			"export": "paidAds",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/ads",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "ads",
+			"step": "approval_bad_id",
+			"kind": "http",
+			"module": "engine/marketing/ads/routes.ts",
+			"export": "paidAds",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/ads/not-an-ad/approval",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json"
+				},
+				"body": {
+					"idempotency_key": "00000000-0000-4000-8000-000000000401",
+					"version": 1
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "ads",
+			"step": "scorecard_bad_month",
+			"kind": "http",
+			"module": "engine/marketing/ads/routes.ts",
+			"export": "paidAds",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/ads/scorecard?month=2027-13",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "controls",
+			"step": "bad_id",
+			"kind": "http",
+			"module": "engine/marketing/ads/controls.ts",
+			"export": "adControls",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/ads/not-an-ad/control",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json"
+				},
+				"body": {
+					"idempotency_key": "00000000-0000-4000-8000-000000000401",
+					"action": "stop"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "controls",
+			"step": "bad_action",
+			"kind": "http",
+			"module": "engine/marketing/ads/controls.ts",
+			"export": "adControls",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/ads/00000000-0000-4000-8000-000000000301/control",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json"
+				},
+				"body": {
+					"idempotency_key": "00000000-0000-4000-8000-000000000401",
+					"action": "boost"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "controls",
+			"step": "unavailable",
+			"kind": "http",
+			"module": "engine/marketing/ads/controls.ts",
+			"export": "adControls",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/ads/00000000-0000-4000-8000-000000000301/control",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json"
+				},
+				"body": {
+					"idempotency_key": "00000000-0000-4000-8000-000000000401",
+					"action": "stop"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "controls",
+			"step": "stop_all_unavailable",
+			"kind": "http",
+			"module": "engine/marketing/ads/controls.ts",
+			"export": "adControls",
+			"inputs": {
+				"url": "https://engine.example.test/marketing/ads/stop-all",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json"
+				},
+				"body": {
+					"idempotency_key": "00000000-0000-4000-8000-000000000401"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "done",
+			"step": "final",
+			"kind": "state",
+			"inputs": {
+				"now": {
+					"$state": "now"
+				}
+			},
+			"next_step": null
+		}
+	]
+}

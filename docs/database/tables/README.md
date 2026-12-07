@@ -24,6 +24,7 @@
 | [Doc](viewpoint-doc.md)                                     | Tables in this area and their foreign keys, including links to other areas. |
 | [Invoices](viewpoint-invoices.md)                           | Tables in this area and their foreign keys, including links to other areas. |
 | [Marketing posts](viewpoint-marketing-posts.md)             | Tables in this area and their foreign keys, including links to other areas. |
+| [Paid ads](viewpoint-paid-ads.md)                           | Ad versions, approvals, delivery controls and spend.                        |
 | [Marketing categories](viewpoint-marketing-categories.md)   | Tables in this area and their foreign keys, including links to other areas. |
 | [Marketing review](viewpoint-marketing-review.md)           | Tables in this area and their foreign keys, including links to other areas. |
 | [Social accounts](viewpoint-social-accounts.md)             | Tables in this area and their foreign keys, including links to other areas. |
@@ -42,6 +43,13 @@
 | [next.activity](next.activity.md)                                                             | 13      |         | BASE TABLE |
 | [next.activity_about](next.activity_about.md)                                                 | 9       |         | BASE TABLE |
 | [next.activity_document_citation](next.activity_document_citation.md)                         | 16      |         | BASE TABLE |
+| [next.ad](next.ad.md)                                                                         | 11      |         | BASE TABLE |
+| [next.ad_approval](next.ad_approval.md)                                                       | 5       |         | BASE TABLE |
+| [next.ad_control](next.ad_control.md)                                                         | 8       |         | BASE TABLE |
+| [next.ad_handoff](next.ad_handoff.md)                                                         | 4       |         | BASE TABLE |
+| [next.ad_spend_ceiling](next.ad_spend_ceiling.md)                                             | 2       |         | BASE TABLE |
+| [next.ad_spend_reading](next.ad_spend_reading.md)                                             | 6       |         | BASE TABLE |
+| [next.ad_version](next.ad_version.md)                                                         | 16      |         | BASE TABLE |
 | [next.app_user](next.app_user.md)                                                             | 5       |         | BASE TABLE |
 | [next.attention_interrupt_delivery](next.attention_interrupt_delivery.md)                     | 5       |         | BASE TABLE |
 | [next.attention_release_assignment](next.attention_release_assignment.md)                     | 6       |         | BASE TABLE |
@@ -299,7 +307,7 @@
 | [next.todo](next.todo.md)                                                                     | 6       |         | BASE TABLE |
 | [next.tour_plan](next.tour_plan.md)                                                           | 14      |         | BASE TABLE |
 | [next.tour_stop](next.tour_stop.md)                                                           | 9       |         | BASE TABLE |
-| [next.tracked_link](next.tracked_link.md)                                                     | 3       |         | BASE TABLE |
+| [next.tracked_link](next.tracked_link.md)                                                     | 4       |         | BASE TABLE |
 | [next.typical_length](next.typical_length.md)                                                 | 7       |         | BASE TABLE |
 | [next.updates_filing_check](next.updates_filing_check.md)                                     | 3       |         | BASE TABLE |
 | [next.user_preference](next.user_preference.md)                                               | 11      |         | BASE TABLE |
@@ -329,6 +337,14 @@
 | Name                                             | ReturnType          | Arguments                                                                                                                                                                                                                   | Type     |
 | ------------------------------------------------ | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
 | next.activity_entry                              | jsonb               | a activity                                                                                                                                                                                                                  | FUNCTION |
+| next.ad_approval_latest_version                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.ad_approval_starts_ahead                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.ad_approval_within_ceiling                  | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.ad_approved_has_approval                    | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.ad_month_commitment                         | numeric             | first_day date                                                                                                                                                                                                              | FUNCTION |
+| next.ad_never_changes                            | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.ad_status_moves                             | trigger             |                                                                                                                                                                                                                             | FUNCTION |
+| next.ad_version_while_draft                      | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.admit_doc_skill_push                        | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.apply_lead_stage_move                       | trigger             |                                                                                                                                                                                                                             | FUNCTION |
 | next.attention_proposal_holder                   | uuid                | p proposal                                                                                                                                                                                                                  | FUNCTION |
