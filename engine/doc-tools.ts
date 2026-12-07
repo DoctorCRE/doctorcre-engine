@@ -1640,17 +1640,31 @@ export function registerDocTools(
 			);
 		if (Object.keys(state.sources).length) state.returned_record = true;
 		state[pool] = used + 1;
+		const continuity = state.continuity;
 		const before = optional
 			? {
-					...state,
 					sources: { ...state.sources },
+					observed_knowledge: state.observed_knowledge,
 					numeric_facts: state.numeric_facts && { ...state.numeric_facts },
+					returned_record: state.returned_record,
+					step: state.step,
 					knowledge_pages: state.knowledge_pages && {
 						...state.knowledge_pages,
 					},
+					ontology_observed: state.ontology_observed?.slice(),
+					ontology_citations: state.ontology_citations && {
+						...state.ontology_citations,
+					},
+					continuity: continuity && {
+						...continuity,
+						evidence: {
+							...continuity.evidence,
+							verified: continuity.evidence.verified.slice(),
+						},
+					},
 				}
 			: undefined;
-		const evidence = state.continuity?.evidence;
+		const evidence = continuity?.evidence;
 		const observed: DocObservation[] = [];
 		const verified: DocObservation[] = [];
 		const related = new Map<string, DocObservation[]>();
@@ -1700,22 +1714,9 @@ export function registerDocTools(
 				return result;
 			})
 			.catch(() => {
-				if (evidence) evidence.incomplete = true;
-				if (before) {
-					state.sources = before.sources;
-					if (before.observed_knowledge)
-						state.observed_knowledge = before.observed_knowledge;
-					else delete state.observed_knowledge;
-					if (before.numeric_facts) state.numeric_facts = before.numeric_facts;
-					else delete state.numeric_facts;
-					if (before.returned_record)
-						state.returned_record = before.returned_record;
-					else delete state.returned_record;
-					if (before.knowledge_pages)
-						state.knowledge_pages = before.knowledge_pages;
-					else delete state.knowledge_pages;
-					return toolResult({ status: "unavailable" });
-				}
+				if (before) Object.assign(state, before);
+				if (state.continuity) state.continuity.evidence.incomplete = true;
+				if (before) return toolResult({ status: "unavailable" });
 				state.failed = true;
 				throw new Error("A Doc read failed");
 			});
@@ -2188,17 +2189,20 @@ export function registerDocTools(
 			inputSchema: z.strictObject({ key: z.string(), scope: openDealsScope }),
 		},
 		({ key, scope }) =>
-			read(async (db) => {
-				const result = await readDocMetric(
-					db,
-					state.ontology_publication?.metric,
-					key,
-					scope,
-				);
-				if (!result) return { status: "unavailable" };
-				recordOntology([result.evidence]);
-				return result.metric;
-			}),
+			read(
+				async (db) => {
+					const result = await readDocMetric(
+						db,
+						state.ontology_publication?.metric,
+						key,
+						scope,
+					);
+					if (!result) return { status: "unavailable" };
+					recordOntology([result.evidence]);
+					return result.metric;
+				},
+				{ optional: true },
+			),
 	);
 	server.registerTool(
 		"read",
@@ -2210,47 +2214,54 @@ export function registerDocTools(
 				paths: z.array(pathKey).min(1).optional(),
 			}),
 		},
-		({ source, paths }) =>
-			read(async (db, evidence) => {
+		({ source, paths }) => {
+			if (paths)
+				return read(
+					async (db, evidence) => {
+						const [kind, id] = source.split(":");
+						if (
+							(kind !== "deal" && kind !== "client") ||
+							!isUuid(id) ||
+							source !== `${kind}:${id}` ||
+							(!Object.hasOwn(state.sources, source) &&
+								!(kind === "deal" && deal === id) &&
+								!state.comparison?.some(
+									(pick) => pick.kind === kind && pick.id === id,
+								))
+						)
+							return { status: "unavailable" };
+						const members = state.ontology_publication?.paths.filter(
+							(member) =>
+								member.read_key === "read" &&
+								member.source === kind &&
+								paths.includes(member.key),
+						);
+						if (!members || members.length !== new Set(paths).size)
+							return { status: "unavailable" };
+						const record = await readDocRecordPick(db, { kind, id });
+						const result =
+							record &&
+							(await readDocPaths(db, kind, id, record.label, members));
+						if (!record || !result) return { status: "unavailable" };
+						const facts = await readRecord(db, record, evidence);
+						if (!facts) return { status: "unavailable" };
+						state.step = `Looking up ${record.label}`;
+						await captureRecordFacts(db, record, facts, evidence);
+						recordOntology(result.evidence);
+						return {
+							...evidence.remember(record),
+							...facts,
+							...result.facts,
+							...(await dealDiscrepancyFacts(db, record, evidence)),
+							path_evidence: result.evidence.map(
+								({ definition }) => definition,
+							),
+						};
+					},
+					{ optional: true },
+				);
+			return read(async (db, evidence) => {
 				const { remember, bind, observe, incomplete } = evidence;
-				if (paths) {
-					const [kind, id] = source.split(":");
-					if (
-						(kind !== "deal" && kind !== "client") ||
-						!isUuid(id) ||
-						source !== `${kind}:${id}` ||
-						(!Object.hasOwn(state.sources, source) &&
-							!(kind === "deal" && deal === id) &&
-							!state.comparison?.some(
-								(pick) => pick.kind === kind && pick.id === id,
-							))
-					)
-						return { status: "unavailable" };
-					const members = state.ontology_publication?.paths.filter(
-						(member) =>
-							member.read_key === "read" &&
-							member.source === kind &&
-							paths.includes(member.key),
-					);
-					if (!members || members.length !== new Set(paths).size)
-						return { status: "unavailable" };
-					const record = await readDocRecordPick(db, { kind, id });
-					const result =
-						record && (await readDocPaths(db, kind, id, record.label, members));
-					if (!record || !result) return { status: "unavailable" };
-					const facts = await readRecord(db, record, evidence);
-					if (!facts) return { status: "unavailable" };
-					state.step = `Looking up ${record.label}`;
-					await captureRecordFacts(db, record, facts, evidence);
-					recordOntology(result.evidence);
-					return {
-						...remember(record),
-						...facts,
-						...result.facts,
-						...(await dealDiscrepancyFacts(db, record, evidence)),
-						path_evidence: result.evidence.map(({ definition }) => definition),
-					};
-				}
 				const tourDeal = tour ?? tourAsk;
 				if (tourDeal && source === `deal:${tourDeal.id}`) {
 					const record = await readDocRecordPick(db, tourDeal);
@@ -2389,7 +2400,8 @@ export function registerDocTools(
 						};
 				}
 				return facts;
-			}),
+			});
+		},
 	);
 	server.registerTool(
 		"attention_summary",

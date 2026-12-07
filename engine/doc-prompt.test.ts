@@ -108,6 +108,20 @@ test("Doc keeps deal follow-ups within four combined reads", () => {
 	);
 });
 
+test("Doc retries unavailable ontology reads and explains when the records cannot answer", () => {
+	const prompt = withDocPublication("Base prompt", {
+		release_key: "fixture-map",
+	});
+	assert.match(
+		prompt,
+		/read with paths or read_metric misses or returns unavailable[^\n]*look again with a corrected path, record, or scope while read slots remain[^\n]*unsuccessful reads toward the four-call record limit/,
+	);
+	assert.match(
+		prompt,
+		/published map cannot answer[^\n]*read limit[^\n]*"I can't answer that from our records"[^\n]*without guessing[^\n]*Cite every verified read you used/,
+	);
+});
+
 test("paired map arms keep identical role and scope instructions", () => {
 	const publication = { release_key: "fixture-map" };
 	for (const prompt of [docPrompt, macDocPrompt]) {
