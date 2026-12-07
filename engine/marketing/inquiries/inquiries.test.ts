@@ -65,10 +65,22 @@ const env: InquiryBindings = {
 };
 
 // A token names the proof Turnstile answers with: `ok`, `fail` or `wrong-action`, then the nonce.
+// Like Cloudflare Siteverify, a redeemed token only succeeds again under the same idempotency_key.
+const redeemedTokens = new Map<string, string>();
 const siteverify = mock.fn(
 	async (_url: Parameters<typeof fetch>[0], init?: RequestInit) => {
-		const token = new URLSearchParams(String(init?.body)).get("response");
-		const [kind, nonce] = (token ?? "").split(":");
+		const params = new URLSearchParams(String(init?.body));
+		const token = params.get("response") ?? "";
+		const key = params.get("idempotency_key") ?? "";
+		const priorKey = redeemedTokens.get(token);
+		if (priorKey && priorKey !== key) {
+			return Response.json({
+				success: false,
+				"error-codes": ["timeout-or-duplicate"],
+			});
+		}
+		if (token && key) redeemedTokens.set(token, key);
+		const [kind, nonce] = token.split(":");
 		return Response.json({
 			success: kind !== "fail",
 			hostname: "go.example.test",
@@ -614,15 +626,30 @@ test("R-13 a submit from another origin is refused before every gate", async () 
 	);
 });
 
-test("R-14 the sixth submit from one address in a minute is refused before Turnstile", async () => {
+test("R-14 the sixth submit from one address in a minute is refused before reading the body or calling Turnstile", async () => {
 	const form = await openForm();
 	const ip = "192.0.2.250";
 	for (let n = 0; n < 5; n++)
 		await post(form, prospect, { ip, nonce: "stale-nonce-stale-nonce" });
-	const result = await refused(() => post(form, prospect, { ip }));
+	const sixth = new Request(`${origin}/inquire/${form.code}`, {
+		method: "POST",
+		headers: {
+			origin,
+			"content-type": "application/x-www-form-urlencoded",
+			cookie: form.cookie,
+			"cf-connecting-ip": ip,
+		},
+		body: new URLSearchParams({
+			nonce: form.nonce,
+			"cf-turnstile-response": `ok:${form.nonce}`,
+			website: "",
+			...prospect,
+		}),
+	});
+	const result = await refused(() => routeInquiry(sixth, env, siteverify));
 	assert.equal(result.response.status, 429);
+	assert.equal(sixth.bodyUsed, false);
 	assert.ok(result.body.includes(shown(pageText.tooMany)));
-	assert.ok(result.body.includes(`value="${prospect.name}"`));
 	assert.deepEqual([result.verifications, result.databaseReads], [0, 0]);
 	assert.ok(limiter.keys.every((key) => /^[0-9a-f]{64}$/.test(key)));
 });

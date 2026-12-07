@@ -1,7 +1,7 @@
 import type { z } from "zod";
 import { keyedDigest, readForm } from "../../client-portal/session.ts";
 import { verifyTurnstile } from "../../client-portal/turnstile.ts";
-import { type InquiryForm, nonceShape, openForm } from "./form-cookie.ts";
+import { type InquiryForm, openForm } from "./form-cookie.ts";
 import { type InquiryField, inquiryInput } from "./input.ts";
 import {
 	type FieldTexts,
@@ -55,13 +55,12 @@ async function isLimited(env: InquiryBindings, ip: string) {
 	return !(await env.INQUIRY_SUBMIT_LIMIT.limit({ key })).success;
 }
 
-// The cookie has not been opened yet, so the page reuses the posted nonce.
-function limited(env: InquiryBindings, posted: Posted) {
-	const nonce = posted.form?.get("nonce");
+// Rate-limited requests are rejected before the request body is read.
+function limited(env: InquiryBindings, code: string) {
 	return refillForm(
 		env,
-		{ code: posted.code, values: posted.values, notice: pageText.tooMany },
-		typeof nonce === "string" && nonceShape.test(nonce) ? nonce : "",
+		{ code, values: {}, notice: pageText.tooMany },
+		"",
 		429,
 	);
 }
@@ -82,6 +81,7 @@ async function isPerson(
 			hostname: new URL(env.MARKETING_INQUIRY_ORIGIN).hostname,
 			nonce: sealed.nonce,
 			action: "marketing_inquiry",
+			idempotencyKey: sealed.submission_id,
 		},
 		siteverify,
 	);
@@ -138,9 +138,9 @@ export async function submitInquiry(
 	if (request.headers.get("origin") !== env.MARKETING_INQUIRY_ORIGIN)
 		return plainPage(403, pageText.wrongPlace);
 	const ip = request.headers.get("cf-connecting-ip") ?? "";
+	if (await isLimited(env, ip)) return limited(env, code);
 	const form = await readForm(request);
 	const posted: Posted = { code, ip, form, values: typedValues(form) };
-	if (await isLimited(env, ip)) return limited(env, posted);
 	const sealed = await openForm(request, env.INQUIRY_FORM_SECRET);
 	const view = { code, values: posted.values };
 	if (!sealed || sealed.code !== code || sealed.nonce !== form?.get("nonce"))

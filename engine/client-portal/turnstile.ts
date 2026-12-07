@@ -18,6 +18,7 @@ export async function verifyTurnstile(
 		hostname: string;
 		nonce: string;
 		action?: string;
+		idempotencyKey?: string;
 	},
 	send = fetch,
 ): Promise<boolean> {
@@ -31,7 +32,7 @@ export async function verifyTurnstile(
 					secret: input.secret,
 					response: input.token,
 					remoteip: input.ip,
-					idempotency_key: crypto.randomUUID(),
+					idempotency_key: input.idempotencyKey ?? crypto.randomUUID(),
 				}),
 			},
 		);

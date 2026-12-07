@@ -25,8 +25,12 @@ function siteverify(answer: Response) {
 test("Turnstile checks success, hostname, action and cdata with a five-second deadline", async (t) => {
 	const timeout = t.mock.method(AbortSignal, "timeout");
 	const send = t.mock.fn(siteverify(Response.json(proof)));
+	const idempotencyKey = "00000000-0000-4000-8000-000000000777";
 	assert.equal(
-		await verifyTurnstile({ ...input, action: "marketing_inquiry" }, send),
+		await verifyTurnstile(
+			{ ...input, action: "marketing_inquiry", idempotencyKey },
+			send,
+		),
 		true,
 	);
 	assert.deepEqual(
@@ -40,8 +44,13 @@ test("Turnstile checks success, hostname, action and cdata with a five-second de
 	);
 	const body = new URLSearchParams(String(init?.body));
 	assert.deepEqual(
-		[body.get("secret"), body.get("response"), body.get("remoteip")],
-		["fixture-secret", "fixture-token", "192.0.2.41"],
+		[
+			body.get("secret"),
+			body.get("response"),
+			body.get("remoteip"),
+			body.get("idempotency_key"),
+		],
+		["fixture-secret", "fixture-token", "192.0.2.41", idempotencyKey],
 	);
 	assert.equal(init?.signal, timeout.mock.calls[0]?.result);
 });

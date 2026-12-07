@@ -10,7 +10,7 @@ const cookieName = "__Host-inquiry_form";
 const formSeconds = 1800;
 const audience = "inquiry_form";
 
-export const nonceShape = /^[A-Za-z0-9_-]{22}$/;
+const nonceShape = /^[A-Za-z0-9_-]{22}$/;
 const sealed = z.object({
 	nonce: z.string().regex(nonceShape),
 	submission_id: z.uuid({ version: "v4" }),
