@@ -37,6 +37,9 @@ export type StateStore = {
 const activeIncident = (state: MonitorState) =>
 	state.incidents.find((incident) => incident.phase !== "closed");
 
+const canRecover = ({ ok, reason }: Check) =>
+	ok === true || (ok === null && reason === "skipped_cadence_interval");
+
 function observe(
 	previous: MonitorState | undefined,
 	slot: number,
@@ -69,7 +72,7 @@ function observe(
 		checks,
 		streak,
 		incidents: (previous?.incidents ?? []).map((incident) => {
-			if (incident.phase === "open" && !failed.length && !skipped.length)
+			if (incident.phase === "open" && checks.every(canRecover))
 				return { ...incident, phase: "recovering", recovered_at: checkedAt };
 			if (incident.phase === "recovering" && failed.length) {
 				const { recovered_at: _, ...outage } = incident;
@@ -136,7 +139,7 @@ async function deliver(
 		);
 		return;
 	}
-	if (state.checks.some((check) => check.ok !== true)) return;
+	if (!state.checks.every(canRecover)) return;
 	await ping(
 		config,
 		fetcher,
@@ -175,7 +178,13 @@ export async function runMinute(
 
 	let state = previous;
 	if (!state || slot > state.slot) {
-		const checks = await sample(config, fetcher, scheduledTime);
+		const recheckJobs =
+			!previous ||
+			previous.streak?.failing.includes("engine-jobs") === true ||
+			activeIncident(previous)?.checks.some(
+				({ name, ok }) => name === "engine-jobs" && ok !== true,
+			) === true;
+		const checks = await sample(config, fetcher, scheduledTime, recheckJobs);
 		state = observe(state, slot, checks, now());
 		// Save the observation before either Healthchecks transition can fire.
 		await store.put("uptime", state);

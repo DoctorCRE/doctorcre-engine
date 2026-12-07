@@ -38,19 +38,8 @@ export async function setDealWatch(
 	`.execute(tx);
 }
 
-export async function evaluateDealWatches(
-	tx: Transaction<DB>,
-	options: {
-		userId: string;
-		origin: string;
-		keyVersion: string;
-		now: Date;
-	},
-) {
-	const { userId, origin, keyVersion, now } = options;
-	await lockWatches(tx, userId);
-	await setNextReadViewer(tx, userId);
-	const { rows } = await sql<{ deal_id: string; update_id: string }>`
+export function evaluateDealWatchQuery(userId: string, now: Date) {
+	return sql<{ deal_id: string; update_id: string }>`
 		with position as materialized (
 			select snapshot, material_floor, catch_up_after
 			from deal_watch_cursor where user_id = ${userId}::uuid
@@ -83,7 +72,9 @@ export async function evaluateDealWatches(
 				when 'critical_date' then coalesce(cd.deal_id, case when cd.kind = 'option_notice' then l.deal_id end)
 				when 'proposal' then case when ${visibleProposalDetail(userId)} then p.deal_id end
 				else l.deal_id end as watched_deal
-			from candidate_ids ids join change c using (id) join fields f using (table_name)
+			from candidate_ids ids
+			cross join lateral (select * from change c0 where c0.id = ids.id offset 0) c
+			join fields f using (table_name)
 			left join next_step ns on c.table_name = 'next_step' and ns.id = (c.record ->> 'id')::uuid
 			left join critical_date cd on c.table_name = 'critical_date' and cd.id = (c.record ->> 'id')::uuid
 			left join proposal p on c.table_name = 'proposal' and p.kind = 'next_step_done' and p.id = (c.record ->> 'id')::uuid
@@ -138,7 +129,22 @@ export async function evaluateDealWatches(
 			on conflict (user_id) do update set snapshot = excluded.snapshot, catch_up_after = null
 		)
 		select deal_id, id as update_id from updates
-	`.execute(tx);
+	`;
+}
+
+export async function evaluateDealWatches(
+	tx: Transaction<DB>,
+	options: {
+		userId: string;
+		origin: string;
+		keyVersion: string;
+		now: Date;
+	},
+) {
+	const { userId, origin, keyVersion, now } = options;
+	await lockWatches(tx, userId);
+	await setNextReadViewer(tx, userId);
+	const { rows } = await evaluateDealWatchQuery(userId, now).execute(tx);
 	for (const { update_id } of rows) {
 		await admitPhonePush(
 			tx,

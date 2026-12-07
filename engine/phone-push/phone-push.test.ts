@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createECDH, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { sql } from "kysely";
-import { nextTransaction } from "../next-connection.ts";
+import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
 import { readSchema } from "../test-copy.ts";
 import { workingDocTurn } from "../test-doc-skill-update.ts";
@@ -15,7 +15,11 @@ import {
 	drainPhonePush,
 } from "./outbox.ts";
 import { phonePushRoutes } from "./routes.ts";
-import { evaluateDealWatches, setDealWatch } from "./watches.ts";
+import {
+	evaluateDealWatches,
+	evaluateDealWatchQuery,
+	setDealWatch,
+} from "./watches.ts";
 import {
 	isSubscriptionKey,
 	phonePushConfig,
@@ -620,5 +624,112 @@ test("push keeps an accepted status when response cleanup fails", async (t) => {
 	assert.doesNotMatch(
 		JSON.stringify(log.mock.calls[0]?.arguments),
 		/synthetic private/,
+	);
+});
+
+test("deal watch candidates use primary-key lookups and cover late commits and catch-up history", async () => {
+	const userId = randomUUID();
+	const lateDeal = randomUUID();
+	const freshDeal = randomUUID();
+	const historicalDeal = randomUUID();
+	const {
+		rows: [clock],
+	} = await db.query<{ floor: Date }>(
+		"select clock_timestamp() + interval '1 second' as floor",
+	);
+	assert.ok(clock);
+	const { floor } = clock;
+	const historyAt = new Date(floor.getTime() + 60_000);
+	await db
+		.query(`
+		begin;
+		set local engine.job = 'old_system';
+		set constraints all immediate;
+		insert into party (id, kind, name) values ('${userId}', 'person', 'Example Watcher');
+		insert into app_user (id, slug, is_account_partner) values ('${userId}', 'watch-fixture', true);
+		insert into deal (id, name, owner_user_id) values
+			('${lateDeal}', 'Example Late Deal', '${principal.appUserId}'),
+			('${freshDeal}', 'Example Fresh Deal', '${principal.appUserId}'),
+			('${historicalDeal}', 'Example Historical Deal', '${principal.appUserId}');
+		alter table change disable trigger stamp_change;
+		insert into change (table_name, record, action, new_value, changed_at, changed_by_user_id)
+		select 'deal', jsonb_build_object('id', '${historicalDeal}'::uuid), 'update',
+			jsonb_build_object('owner_user_id', '${userId}'::uuid),
+			'${floor.toISOString()}'::timestamptz - n * interval '1 minute', '${principal.appUserId}'
+		from generate_series(1, 12000) n;
+		insert into change (table_name, record, action, new_value, changed_at, changed_by_user_id, saved_in)
+		values ('deal', jsonb_build_object('id', '${historicalDeal}'::uuid), 'update',
+			jsonb_build_object('owner_user_id', '${userId}'::uuid), '${historyAt.toISOString()}', '${principal.appUserId}', null);
+		alter table change enable trigger stamp_change;
+		commit;
+		analyze change;
+	`)
+		.catch(async (error: unknown) => {
+			await db.query("rollback");
+			throw error;
+		});
+	const sweep = (now = historyAt) =>
+		nextTransaction(connectionString, "save", (tx) =>
+			evaluateDealWatches(tx, { userId, origin, keyVersion, now }),
+		);
+	const {
+		rows: [history],
+	} = await db.query<{ id: string }>(
+		"select id from change where record = jsonb_build_object('id', $1::uuid) and saved_in is null and changed_at = $2",
+		[historicalDeal, historyAt],
+	);
+	assert.ok(history);
+	assert.equal(await sweep(floor), 0);
+	await db.query(
+		"update deal_watch_cursor set catch_up_after = $2 where user_id = $1",
+		[userId, floor],
+	);
+	try {
+		await db.query(
+			`begin; set local engine.user_id = '${principal.appUserId}'`,
+		);
+		await db.query("update deal set owner_user_id = $2 where id = $1", [
+			lateDeal,
+			userId,
+		]);
+		await nextTransaction(connectionString, "save", async (tx) => {
+			await setNextReadViewer(tx, principal.appUserId);
+			await tx
+				.updateTable("deal")
+				.set({ owner_user_id: userId })
+				.where("id", "=", freshDeal)
+				.execute();
+		});
+		const plan = await nextTransaction(connectionString, "save", async (tx) => {
+			await setNextReadViewer(tx, userId);
+			return sql`explain (format json) ${evaluateDealWatchQuery(userId, historyAt)}`.execute(
+				tx,
+			);
+		});
+		const json = JSON.stringify(plan.rows);
+		assert.match(json, /"Index Name":"change_pkey"/);
+		assert.doesNotMatch(
+			json,
+			/"Node Type":"Seq Scan"[^{}]*"Relation Name":"change","Alias":"c0"/,
+		);
+		assert.equal(await sweep(), 2);
+		await db.query("commit");
+	} finally {
+		await db.query("rollback");
+	}
+	assert.deepEqual([await sweep(), await sweep()], [1, 0]);
+	const { rows } = await db.query<{ deal_id: string; source_key: string }>(
+		"select deal_id, source_key from deal_watch_delivery where user_id = $1",
+		[userId],
+	);
+	assert.deepEqual(
+		rows.map(({ deal_id }) => deal_id).sort(),
+		[lateDeal, freshDeal, historicalDeal].sort(),
+	);
+	assert.ok(
+		rows.some(
+			({ deal_id, source_key }) =>
+				deal_id === historicalDeal && source_key === `engine:${history.id}`,
+		),
 	);
 });
