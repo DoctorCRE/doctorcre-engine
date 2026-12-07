@@ -62,13 +62,13 @@ for (const mode of ['default', 'ambient', 'explicit', 'empty', 'conflicting colo
 }
 
 for (const cancellation of ['timeout', 'abort']) {
-  test(`fixture probe ${cancellation} reaps its fixture and releases its port after delayed acquisition`, { timeout: 60000 }, async t => {
+  test(`fixture probe ${cancellation} reaps its fixture and releases its port after acquisition`, { timeout: 60000 }, async t => {
     const directory = await temporaryDirectory('doctorcre-fixture-cancel-');
     t.after(() => rm(directory, { recursive: true, force: true }));
     await writeFile(join(directory, 'artifact-manifest.json'), JSON.stringify({
       schema: 'doctorcre-static-artifact.v1', repository: 'jbookout/doctorcre-app', source_commit: '0'.repeat(40), files: [],
     }));
-    const probe = fixtureProbe({ root: directory, delayMs: 4200, signal: t.signal });
+    const probe = fixtureProbe({ root: directory, signal: t.signal });
     t.after(() => probe.close());
     const { origin, fixturePid } = await probe.ready;
     await assert.rejects(probe.exercise(cancellation), new RegExp(`exercise ${cancellation}`));

@@ -412,7 +412,7 @@ test("the per-deal reads are bounded: never more than the concurrency limit in f
     async getDeal() {
       inFlight += 1;
       peak = Math.max(peak, inFlight);
-      await new Promise((resolve) => setTimeout(resolve, 2));
+      await new Promise((resolve) => setImmediate(resolve));
       inFlight -= 1;
       return { critical_dates: [] };
     },

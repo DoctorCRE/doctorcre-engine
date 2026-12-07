@@ -1,4 +1,3 @@
-import { setTimeout as delay } from "node:timers/promises";
 import type { Page } from "playwright";
 
 const COMMITTING = "Not attached to an active page";
@@ -15,8 +14,16 @@ export function steadyHistory(page: Page, budgetMs = 30_000): Page {
         try {
           return await send(options);
         } catch (error) {
-          if (!(error instanceof Error && error.message.includes(COMMITTING)) || Date.now() >= deadline) throw error;
-          await delay(25);
+          const remaining = deadline - Date.now();
+          if (!(error instanceof Error && error.message.includes(COMMITTING)) || remaining <= 0) throw error;
+          await page.waitForFunction(
+            () =>
+              new Promise<boolean>((resolve) =>
+                requestAnimationFrame(() => resolve(document.readyState !== "loading")),
+              ),
+            undefined,
+            { timeout: remaining },
+          );
         }
       }
     };

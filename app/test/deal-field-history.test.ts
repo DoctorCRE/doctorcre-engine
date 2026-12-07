@@ -302,7 +302,7 @@ function makeFixtureHistory(): DealScalarFieldHistory {
   };
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
 function setupDom(t: TestContext) {
   const dom = new JSDOM("<main></main>", { url: "http://localhost" });

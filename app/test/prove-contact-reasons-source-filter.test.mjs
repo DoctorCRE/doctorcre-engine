@@ -33,11 +33,13 @@ for(const mode of ['pass','fail']) test(`source proof CLI fixture ${mode}`,async
 for(const mode of ['late launch','stalled evaluation']) test(`deadline cleans ${mode}`,async t=>{
   const origin=await serverFor(t);
   const browsers=[];
+  const disconnected = Promise.withResolvers();
   let release;
   const acquired=new Promise(resolve=>{release=resolve;});
   const engine={launch:async()=>{
     const browser=await chromium.launch({args:[...CHROMIUM_SAFETY_ARGS]});
     browsers.push(browser);
+    browser.once('disconnected', disconnected.resolve);
     if(mode==='late launch') await acquired;
     return browser;
   }};
@@ -45,7 +47,7 @@ for(const mode of ['late launch','stalled evaluation']) test(`deadline cleans ${
   const pending=prove({origin,timeoutMs:1000,engine,observe:page=>page.evaluate(()=>new Promise(()=>{}))});
   await assert.rejects(pending,error=>error.exitCode===78);
   release();
-  await new Promise(resolve=>setTimeout(resolve,200));
+  await disconnected.promise;
   assert.equal(browsers.length,1);
   assert.equal(browsers.filter(browser=>browser.isConnected()).length,0,'zero owned browsers survive');
 });

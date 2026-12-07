@@ -695,6 +695,7 @@ for (const width of [390, 1440]) {
 
 test("Q08: hidden background browser tab sends zero GET or POST /visits until visibilityState becomes visible", async (t) => {
   const page = await openHarness(t);
+  await page.clock.install();
   const requests: string[] = [];
   await page.route(`${origin}/api/engine/records/**`, async (route) => {
     requests.push(route.request().method());
@@ -719,7 +720,7 @@ test("Q08: hidden background browser tab sends zero GET or POST /visits until vi
 
   await mountInPage(page, { recordKind: "deal", recordId: IDS.deal, mode: "overview", visible: true });
 
-  await page.waitForTimeout(150);
+  await page.clock.runFor(150);
   assert.deepEqual(requests, [], "Hidden browser tab must send zero GET or POST /visits requests");
 
   await page.evaluate(() => {

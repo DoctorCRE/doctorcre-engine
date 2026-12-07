@@ -10,7 +10,7 @@ const MINUTE = 60_000;
 const windowOf = (s) => Date.parse(s.valid_until) - Date.parse(s.observed_at);
 
 test("demo relationship map still renders one refresh period after it was read", () => {
-  const now = Date.now();
+  const now = Date.UTC(2026, 9, 22, 12);
   const snapshot = relationshipNetworkFixture(new Date(now).toISOString());
   assert.ok(introductionSuggestions(snapshot, { now: now + MINUTE + 1 }).length > 0);
 });

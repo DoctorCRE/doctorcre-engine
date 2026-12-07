@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { openDom } from './jsdom-harness.mjs';
 import { mountInvoiceTracker } from '../js/invoice-tracker.js';
 import { invoiceTrackerFixture } from '../js/invoice-tracker-fixture.js';
-const tick=()=>new Promise(resolve=>setTimeout(resolve,15));
+const tick=()=>new Promise(resolve=>setImmediate(resolve));
 async function setup(){
  const dom=openDom(await readFile(new URL('../invoices.html',import.meta.url),'utf8'),{url:'https://example.test/invoices',pretendToBeVisual:true}),w=dom.window,d=w.document;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){this.open=false};
