@@ -16,8 +16,15 @@ Give the [weekly LaunchAgent](launchd/com.doctorcre.marketing-weekly.plist) the 
 
 Choose the partner’s installed Doc Link driver in `doc.provider` and `doc.binary`. Supply the slot plan and the following local commands in the [runtime configuration](runtime.ts) as arrays containing an executable followed by any arguments. Each command reads one JSON value from standard input and writes one JSON value to standard output.
 
-- `external_signals` receives an empty object and returns public findings with `title`, `notes`, and an HTTPS `url`.
+- `external_signals` receives an empty object and returns an array of public findings with `title`, `notes`, and an HTTPS `url`. Entries can include `category` and an ISO `published_at` date or datetime.
+- Optional `territory_signals` receives an empty object and returns an array of Territory Radar signals. Supply a corridor, category, stage, confidence, relevance, title, summary, HTTPS source URL, and detection timestamp for each entry. The weekly brief ranks these signals alongside public findings and internal spikes.
 - `visual_critic` receives temporary local media paths and content types. Configure an independent vision model with the approved Campaign Book rubric. Return its provider and a list of actionable findings.
+
+Slots support LinkedIn, Instagram, Facebook, and X. For photos, the studio can generate an editorial chart, corridor map, lease redline, or financial ledger. Photo sets and documents use carousels, and video slots use prepared media. Set a slot's optional `presentation` to choose a format. Generated visuals use 1080 × 1350 JPEGs or a portrait PDF for document slots. Optional `brand_mark` points to a local PNG, JPEG, WebP, or SVG for generated visuals on brokerage platforms.
+
+Personal X captions use a 280-character limit unless the slot sets `long_posts` to true. Set `brand_terms` in the plan or slot to flag brokerage terms in X copy. Generated X visuals omit the brand mark.
+
+Doc sees recent partner caption edits and any visual revision notes supplied in the weekly brief.
 
 For HTML templates, mark slide panels with `data-marketing-slide` and copy fields with `data-marketing-copy`. Existing Campaign Book templates can also use the `main` panel, its direct `section` children, and their headings and paragraphs. Put one draft copy field per line.
 

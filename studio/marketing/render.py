@@ -73,33 +73,45 @@ GEOMETRY = """(selector) => [...document.querySelectorAll(selector)].map((panel)
 
 
 def render(task):
-    source = Path(task["template"])
-    slides = task.get("slides", [""])
-    html = source.read_text() if source.suffix == ".html" else (
-        f"<style>{source.read_text()}</style><main>" +
-        "".join("<section><p data-marketing-copy></p></section>" for _ in slides) +
-        "</main>"
-    )
+    direct = "html" in task
+    width = task.get("width", 1080) if direct else 1080
+    height = task.get("height", 1350) if direct else 1080
+    if direct:
+        html = task["html"]
+    else:
+        source = Path(task["template"])
+        slides = task.get("slides", [""])
+        html = source.read_text() if source.suffix == ".html" else (
+            f"<style>{source.read_text()}</style><main>" +
+            "".join("<section><p data-marketing-copy></p></section>" for _ in slides) +
+            "</main>"
+        )
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=task["browser"])
-        page = browser.new_page(viewport={"width": 1080, "height": 1080})
+        page = browser.new_page(viewport={"width": width, "height": height})
         page.route("**/*", lambda route: route.abort())
         page.set_content(html)
-        selector = next(value for value in (
-            "[data-marketing-slide]", "main > section", "main",
-        ) if page.locator(value).count())
-        if "slides" not in task:
+        selector = "[data-marketing-slide]"
+        if not direct:
+            selector = next(value for value in (
+                selector, "main > section", "main",
+            ) if page.locator(value).count())
+        if not direct and "slides" not in task:
             return page.eval_on_selector_all(selector, """panels => panels.map(panel =>
                 panel.querySelectorAll("[data-marketing-copy]").length ||
                 panel.querySelectorAll("h1,h2,h3,p").length)""")
+        if not page.locator(selector).count():
+            raise ValueError("No marketing slide panels found")
         output = Path(task["output"])
-        page.evaluate(INSTALL_COPY, {"slides": slides, "selector": selector})
+        if not direct:
+            page.evaluate(INSTALL_COPY, {"slides": slides, "selector": selector})
         if task["format"] == "document":
             page.emulate_media(media="print")
         page.evaluate("document.fonts.ready")
         geometry = page.evaluate(GEOMETRY, selector)
         if task["format"] == "document":
-            page.pdf(path=output / "slides.pdf", print_background=True, prefer_css_page_size=True)
+            size = {"width": f"{width}px", "height": f"{height}px"} if direct else {}
+            page.pdf(path=output / "slides.pdf", print_background=True, prefer_css_page_size=True, **size)
         else:
             for index, panel in enumerate(page.locator(selector).all(), start=1):
                 panel.screenshot(path=output / f"slide-{index:03}.jpg", type="jpeg", quality=95)

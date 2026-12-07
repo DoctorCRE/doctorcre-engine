@@ -1,12 +1,25 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
 import { intakeClient } from "./intake.ts";
 import { collectLinkedIn, linkedInSnapshot } from "./linkedin.ts";
-import { linkFindings, writingDetector, writingFindings } from "./quality.ts";
+import {
+	linkFindings,
+	writingDetector,
+	writingFindings,
+	xQualityFindings,
+} from "./quality.ts";
 import { runWeeklyPlan } from "./runtime.ts";
+import {
+	externalSignal,
+	rankFreshSignals,
+	selectPresentationFormat,
+	territorySignal,
+} from "./signals.ts";
 import { draft, slot, weeklyContent } from "./weekly.ts";
 
 const origin = "https://example.invalid";
@@ -797,4 +810,570 @@ test("a weekly roster drafts with isolated knowledge and reports all failed part
 		"?owner=partner_a&week=2027-03-22",
 		"?owner=partner_a&week=2027-03-29",
 	]);
+});
+
+const radarSignal = territorySignal.parse({
+	corridor: "North Corridor",
+	category: "healthcare",
+	stage: "Permitting",
+	confidence: "official",
+	relevance: 80,
+	title: "New practice suites enter permitting",
+	summary: "The permit packet lists 4 practice suites.",
+	source_url: `${origin}/permit-packet`,
+	detected_at: "2026-12-02T12:30:00Z",
+});
+
+test("Territory Radar and external signals enforce their private command contracts", () => {
+	for (const patch of [
+		{ relevance: -1 },
+		{ relevance: 101 },
+		{ confidence: "unknown" },
+		{ detected_at: "2026-12-02" },
+		{ source_url: "http://example.invalid" },
+		{ corridor: " " },
+		{ extra: true },
+	])
+		assert.equal(
+			territorySignal.safeParse({ ...radarSignal, ...patch }).success,
+			false,
+		);
+	assert.equal(
+		territorySignal.safeParse({
+			...radarSignal,
+			detected_at: "2026-12-02T06:30:00-06:00",
+		}).success,
+		true,
+	);
+	const external = {
+		title: "Example report",
+		notes: "Permit count",
+		url: origin,
+	};
+	assert.equal(externalSignal.safeParse(external).success, true);
+	assert.equal(
+		externalSignal.safeParse({
+			...external,
+			category: "retail",
+			published_at: "2026-12-02",
+		}).success,
+		true,
+	);
+	for (const patch of [
+		{ url: "javascript:alert(1)" },
+		{ published_at: "this week" },
+		{ unknown: true },
+	])
+		assert.equal(
+			externalSignal.safeParse({ ...external, ...patch }).success,
+			false,
+		);
+});
+
+test("fresh signal ranking favors official and recent relevant news and summarizes deduplicated corridors", () => {
+	const row = (slug: string, patch: Partial<typeof radarSignal>) => ({
+		...radarSignal,
+		title: slug,
+		source_url: `${origin}/${slug}`,
+		...patch,
+	});
+	const territory = [
+		row("rumor", {
+			confidence: "rumor",
+			relevance: 82,
+			category: "office",
+			stage: "Reported",
+		}),
+		row("old official", { detected_at: "2026-10-01T12:30:00Z" }),
+		radarSignal,
+		row("already covered", { corridor: "Other Corridor" }),
+		row("duplicate source", { corridor: "Other Corridor" }),
+		row("mixed use", {
+			confidence: "reported",
+			category: "mixed_use",
+			relevance: 70,
+			stage: "Planning",
+		}),
+	];
+	const { fresh_signals, corridor_summary } = rankFreshSignals({
+		territory,
+		external: [
+			{
+				title: "New practice suites enter permitting",
+				url: `${origin}/second-copy`,
+				notes: "Reprint",
+			},
+			{
+				title: "Example industry report",
+				url: `${origin}/industry`,
+				notes: "Project data",
+				category: "retail",
+				published_at: "2026-12-02",
+			},
+		],
+		spikes: [spike, spike],
+		recentPosts: [
+			{ idea: { angle: "Already covered!" } },
+			{ text: `Read ${origin}/duplicate%20source/?utm_medium=draft#section.` },
+		],
+		now: instant,
+	});
+	assert.deepEqual(
+		fresh_signals.map((signal) =>
+			"title" in signal ? signal.title : signal.spike_key,
+		),
+		[
+			radarSignal.title,
+			"old official",
+			"mixed use",
+			"rumor",
+			"Example industry report",
+			spike.spike_key,
+		],
+	);
+	assert.deepEqual(corridor_summary, [
+		{
+			corridor: "North Corridor",
+			count: 4,
+			top_category: "healthcare",
+			top_stage: "Permitting",
+			highest_relevance: 82,
+		},
+	]);
+});
+
+test("photo recommendations rotate through all four layouts with and without fresh corridors", () => {
+	assert.equal(
+		slot.safeParse({ ...planned, format: "text", presentation: "chart" })
+			.success,
+		false,
+	);
+	const settings = { platform: "linkedin", hasVideoMedia: false } as const;
+	for (const territory of [false, true]) {
+		const recentFormats: NonNullable<
+			ReturnType<typeof selectPresentationFormat>
+		>[] = [];
+		for (let i = 0; i < 8; i += 1) {
+			const choice = selectPresentationFormat({
+				...settings,
+				recentFormats,
+				format: "photo",
+				hasTerritorySignals: territory,
+			});
+			assert.ok(choice);
+			recentFormats.push(choice);
+		}
+		assert.deepEqual(
+			recentFormats.slice(0, 4),
+			territory
+				? ["corridor_map", "lease_redline", "ledger", "chart"]
+				: ["chart", "corridor_map", "lease_redline", "ledger"],
+		);
+		assert.deepEqual(recentFormats.slice(4), recentFormats.slice(0, 4));
+	}
+	for (const [format, expected] of [
+		["text", undefined],
+		["document", "carousel"],
+		["photo_set", "carousel"],
+		["video", "video"],
+	] as const)
+		assert.equal(
+			selectPresentationFormat({
+				...settings,
+				recentFormats: ["video", "carousel"],
+				format,
+				hasTerritorySignals: true,
+			}),
+			expected,
+		);
+	assert.equal(
+		selectPresentationFormat({
+			...settings,
+			recentFormats: ["carousel", "video"],
+			format: "photo",
+			hasTerritorySignals: true,
+		}),
+		"corridor_map",
+	);
+});
+
+test("X checks weighted length, declared links, em dashes, whole brand words and concrete copy", () => {
+	const caption = "Read the renewal option. ";
+	const limit = caption.padEnd(280, "a");
+	assert.deepEqual(xQualityFindings({ text: limit }), []);
+	assert.match(xQualityFindings({ text: `${limit}a` }).join(), /280/);
+	assert.deepEqual(
+		xQualityFindings({ text: `${limit}a`, longPosts: true }),
+		[],
+	);
+	const placeholder = "{{read-more}}";
+	const withLink = `${caption.padEnd(256, "a")} ${placeholder}`;
+	assert.deepEqual(
+		xQualityFindings({ text: withLink, placeholders: [placeholder] }),
+		[],
+	);
+	assert.match(
+		xQualityFindings({
+			text: `${withLink}a`,
+			placeholders: [placeholder],
+		}).join(),
+		/280/,
+	);
+	assert.deepEqual(
+		xQualityFindings({
+			text: "EXAMPLE BROKERAGE diScusses spaces — keep looking.",
+			brandTerms: ["Example Brokerage"],
+		}),
+		[
+			"X copy contains an em dash",
+			"X copy contains a brand term: Example Brokerage",
+			"X copy needs a concrete figure, timeframe, or operational or lease mechanism",
+		],
+	);
+	for (const text of [
+		"Example Brokerages use a renewal clause.",
+		"Ask about the site plan approval.",
+		"Budget four business days.",
+		"Leave space for 12 chairs.",
+		"Controllable costs rose 2.5%.",
+	])
+		assert.deepEqual(
+			xQualityFindings({ text, brandTerms: ["Example Brokerage"] }),
+			[],
+		);
+	assert.match(
+		xQualityFindings({
+			text: `Make a smart move soon. ${origin}/renewal-90-days`,
+		}).join(),
+		/concrete/,
+	);
+});
+
+test("weekly X photo drafts use fresh radar, partner feedback and cited visuals, then rotate within the run", async () => {
+	const photo = slot.parse({
+		...planned,
+		platform: "x",
+		format: "photo",
+		template: undefined,
+		brand_terms: ["Example Brokerage"],
+	});
+	const second = { ...photo, id: id(74), scheduled_at: "2026-12-05T17:00:00Z" };
+	const saved: ReturnType<typeof body>[] = [];
+	const intake = intakeClient(env, async (input, request) => {
+		switch (new URL(String(input)).pathname) {
+			case "/intake/marketing-week":
+				return Response.json({
+					...brief,
+					posts: [
+						{
+							id: id(70),
+							social_account_id: photo.social_account_id,
+							format: "photo",
+							presentation: "chart",
+						},
+					],
+					rotation: {
+						locks: [
+							{ rule_id: 1, locked: [] },
+							{
+								rule_id: 5,
+								locked: [{ post_id: id(70), hook: "Previously covered" }],
+							},
+						],
+					},
+					lessons: {
+						...brief.lessons,
+						edits: [
+							{
+								before: "Review the lease.",
+								after: "Find the renewal option.",
+							},
+							{ before: 7 },
+						],
+						visual_revisions: [
+							{ status: "open", note: "Label the axis.", position: 1 },
+							{ status: "resolved", note: "Shorten the headline." },
+							{ status: "resolved", note: null },
+						],
+					},
+				});
+			case "/intake/marketing-spikes":
+				return Response.json({ spikes: [spike] });
+			case "/intake/media":
+				return Response.json({ document_id: id(75) });
+			case "/intake/posts": {
+				saved.push(body(request));
+				return Response.json({
+					id: saved.length === 1 ? photo.id : second.id,
+					status: "scheduled",
+					approval_mode: "auto_window",
+				});
+			}
+			default:
+				throw new Error(String(input));
+		}
+	});
+	const visual = {
+		kind: "corridor_map",
+		eyebrow: "Example Metro",
+		headline: "Track permitting progress",
+		source: "Source: development bulletin",
+		takeaway: "Follow public permitting documents.",
+		corridors: [
+			{
+				label: radarSignal.corridor,
+				count: 4,
+				stage: radarSignal.stage,
+				category: radarSignal.category,
+			},
+		],
+	} as const;
+	let attempts = 0;
+	await weeklyContent(
+		intake,
+		{
+			owner: "partner_a",
+			week: "2026-11-30",
+			slots: [photo, second],
+			voice: [],
+			knowledge: [],
+			threshold: 0.5,
+			brand_terms: ["Example Practice"],
+		},
+		{
+			signals: async () => [],
+			territorySignals: async () => [
+				radarSignal,
+				{
+					...radarSignal,
+					title: "Previously covered",
+					source_url: `${origin}/covered`,
+				},
+			],
+			doc: async ({ slot, context, previous }) => {
+				attempts += 1;
+				assert.deepEqual(context.recent_edits, [
+					{ before: "Review the lease.", after: "Find the renewal option." },
+				]);
+				assert.deepEqual(context.visual_revision_notes, [
+					{ note: "Label the axis.", status: "open", position: 1 },
+					{ note: "Shorten the headline.", status: "resolved" },
+				]);
+				assert.deepEqual(slot.brand_terms, [
+					"Example Practice",
+					"Example Brokerage",
+				]);
+				if (slot.id === second.id) {
+					assert.deepEqual(
+						context.fresh_signals.map(({ source_type }) => source_type),
+						["spike"],
+					);
+					assert.equal(context.recommended_presentation, "lease_redline");
+					return draft.parse({
+						...copy,
+						slides: [],
+						caption: {
+							text: "Check the assignment clause before signing.",
+							citations: [],
+						},
+						visual: {
+							kind: "lease_redline",
+							eyebrow: "Lease review",
+							headline: "Check the assignment clause",
+							source: "Source: example lease form",
+							clause_title: "Consent to assignment",
+							trap_wording: "Consent rests solely with the landlord.",
+							revised_wording:
+								"Consent may be withheld only on reasonable grounds.",
+							impact: "A future buyer may need landlord consent.",
+						},
+					});
+				}
+				assert.equal(context.fresh_signals[0]?.source_type, "territory");
+				assert.equal(context.corridor_summary[0]?.count, 1);
+				assert.equal(context.recommended_presentation, "corridor_map");
+				if (!previous)
+					return draft.parse({
+						...copy,
+						slides: [],
+						caption: {
+							text: "EXAMPLE PRACTICE can help — explore options.",
+							citations: [],
+						},
+						visual: {
+							...visual,
+							source: "Example Brokerage development bulletin",
+						},
+					});
+				assert.ok(previous.findings.includes("Slide 1: cite 4"));
+				assert.ok(previous.findings.includes("X copy contains an em dash"));
+				assert.ok(
+					previous.findings.includes(
+						"X copy contains a brand term: Example Practice",
+					),
+				);
+				assert.ok(
+					previous.findings.includes(
+						"X visual copy contains a brand term: Example Brokerage",
+					),
+				);
+				return draft.parse({
+					...copy,
+					idea: { ...copy.idea, angle: radarSignal.title },
+					slides: [],
+					caption: {
+						text: "The permit packet lists 4 practice suites.",
+						citations: [{ number: "4", source: radarSignal.source_url }],
+					},
+					visual: {
+						...visual,
+						citations: [{ number: "4", source: radarSignal.source_url }],
+					},
+				});
+			},
+			render: async (_slot, output) => {
+				assert.ok(output.visual);
+				return {
+					files: [
+						{
+							name: "slide-001.jpg",
+							bytes: new Uint8Array([1]),
+							contentType: "image/jpeg",
+							origin: "template",
+						},
+					],
+					slides: [{ clearance: 38, overflow: false, min_contrast: 5 }],
+				};
+			},
+			detect: async () => [{ start: 0, end: 60, tokens: 62, score: 0.1 }],
+			imageDetect: async () => {
+				throw new Error("Unexpected scan for generated media");
+			},
+			critic: async () => ({ provider: "fixture", findings: [] }),
+		},
+		instant,
+	);
+	assert.equal(attempts, 3);
+	assert.deepEqual(
+		saved.map(({ approval_reasons }) => approval_reasons),
+		[[], []],
+	);
+	assert.equal(
+		saved.every(
+			(post) =>
+				!Object.hasOwn(post, "visual") &&
+				!Object.hasOwn(post, "design_template_id"),
+		),
+		true,
+	);
+});
+
+test("runtime sends radar to Doc and supplies the configured mark to brokerage visuals only", async () => {
+	using temp = mkdtempDisposableSync(join(tmpdir(), "marketing-runtime-test-"));
+	const runner = join(temp.path, "fixture-command");
+	const mark = join(temp.path, "mark.svg");
+	writeFileSync(
+		mark,
+		'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10"/></svg>',
+	);
+	writeFileSync(
+		runner,
+		`#!/usr/bin/env node
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const input = JSON.parse(fs.readFileSync(0, "utf8"));
+const mode = path.basename(process.argv[2] ?? "");
+if (mode === "external" || mode === "territory") {
+	assert.deepEqual(input, {});
+	console.log(JSON.stringify(mode === "territory" ? [${JSON.stringify(radarSignal)}] : []));
+} else if (mode === "critic") {
+	assert.equal(input.files.length, 1);
+	assert.equal(input.files[0].content_type, "image/jpeg");
+	console.log(JSON.stringify({ provider: "example-critic", findings: [] }));
+} else if (mode === "render.py") {
+	const brokerage = input.html.includes("Brokerage comparison");
+	assert.equal(input.html.includes('<img src="data:image/svg+xml;base64,'), brokerage);
+	assert.equal(input.format, "photo");
+	fs.writeFileSync(path.join(input.output, "slide-001.jpg"), Buffer.from([1]));
+	console.log(JSON.stringify([{ clearance: 50, overflow: false, min_contrast: 8 }]));
+} else {
+	assert.equal(input.context.recommended_presentation, "corridor_map");
+	assert.equal(input.context.fresh_signals[0].title, ${JSON.stringify(radarSignal.title)});
+	assert.equal(input.context.corridor_summary[0].corridor, "North Corridor");
+	assert.ok(input.visual_schema.oneOf || input.visual_schema.anyOf);
+	assert.deepEqual(input.slot.brand_terms, ["Example Brokerage"]);
+	const headline = input.slot.platform === "x" ? "Personal comparison" : "Brokerage comparison";
+	const draft = {
+		...(${JSON.stringify(copy)}),
+		caption: { text: "Check the renewal option.", citations: [] },
+		slides: [],
+		visual: {
+			kind: "corridor_map", eyebrow: "Example Metro", headline, source: "Public bulletin",
+			corridors: [{ label: "North Corridor", count: 1, stage: "Permitting", category: "Healthcare" }],
+			takeaway: "Read the permit packet.",
+			citations: [{ number: "1", source: ${JSON.stringify(radarSignal.source_url)} }],
+		},
+	};
+	console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(draft) }));
+}
+`,
+		{ mode: 0o700 },
+	);
+	const platforms = ["linkedin", "instagram", "facebook", "x"];
+	const submitted: ReturnType<typeof body>[] = [];
+	const intake = intakeClient(env, async (input, request) => {
+		switch (new URL(String(input)).pathname) {
+			case "/intake/marketing-week":
+				return Response.json(brief);
+			case "/intake/marketing-spikes":
+				return Response.json({ spikes: [] });
+			case "/intake/media":
+				return Response.json({ document_id: id(80) });
+			case "/intake/posts": {
+				const post = body(request);
+				submitted.push(post);
+				return Response.json({
+					id: post.id,
+					status: "scheduled",
+					approval_mode: "auto_window",
+				});
+			}
+			default:
+				throw new Error(String(input));
+		}
+	});
+	await runWeeklyPlan(
+		intake,
+		{
+			owner: "partner_a",
+			week: "2026-11-30",
+			knowledge: [],
+			slots: platforms.map((platform, index) => ({
+				...planned,
+				id: id(81 + index),
+				social_account_id: id(91 + index),
+				platform,
+				format: "photo",
+				template: undefined,
+			})),
+			chromium: "fixture-browser",
+			python: runner,
+			model_directory: "fixture-model",
+			doc: { provider: "claude", binary: runner },
+			external_signals: [runner, "external"],
+			territory_signals: [runner, "territory"],
+			visual_critic: [runner, "critic"],
+			brand_mark: mark,
+			brand_terms: ["Example Brokerage"],
+		},
+		instant,
+	);
+	assert.deepEqual(
+		submitted.map(({ id: postId, approval_reasons }) => [
+			postId,
+			approval_reasons,
+		]),
+		platforms.map((_, index) => [id(81 + index), []]),
+	);
 });

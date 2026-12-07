@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { brandFirewall } from "../../engine/marketing/brand-firewall.ts";
 import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
+import { xWeightedLength } from "../../engine/marketing/platforms/rules.ts";
 
 export const score = z.number().min(0).max(1);
 const finding = z.string().min(1);
@@ -56,12 +58,56 @@ export const voiceRule = z.strictObject({
 export function stripLinkPlaceholders(
 	text: string,
 	placeholders: readonly string[],
+	replacement = " ",
 ) {
 	if (!placeholders.length) return text;
 	const tokens = placeholders
 		.toSorted((a, b) => b.length - a.length)
 		.map(RegExp.escape);
-	return text.replace(new RegExp(tokens.join("|"), "g"), " ");
+	return text.replace(new RegExp(tokens.join("|"), "g"), replacement);
+}
+
+export function xQualityFindings({
+	text,
+	longPosts,
+	brandTerms = [],
+	placeholders = [],
+}: {
+	text: string;
+	longPosts?: boolean | undefined;
+	brandTerms?: readonly string[] | undefined;
+	placeholders?: readonly string[];
+}) {
+	const length = xWeightedLength(
+		stripLinkPlaceholders(text, placeholders, "x".repeat(23)),
+	);
+	const copy = stripLinkPlaceholders(text, placeholders);
+	const prose = postTextLinks(copy).reduce(
+		(body, link) => body.replaceAll(link, " "),
+		copy,
+	);
+	const figure = /(?<![\p{L}\p{N}_])\p{N}+(?:[,.]\p{N}+)*(?![\p{L}\p{N}_])/u;
+	const timeframe =
+		/\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twelve)[ -](?:business |calendar )?(?:days?|weeks?|months?|quarters?|years?)\b/i;
+	const mechanism =
+		/\b(?:renewal (?:clause|notice|option)|notice (?:deadline|period|window)|rent (?:escalation|abatement|step-up)|(?:cam|operating (?:costs?|expenses?)) (?:cap|reconciliation|audit)|tenant improvement allowance|assignment (?:clause|consent)|use clause|exclusive use|personal guarant(?:y|ee)|(?:permit|buildout) contingency|letter of intent|delivery condition|lease commencement|sublease consent|site plan approval|certificate of occupancy|parking ratio|zoning hearing)\b/i;
+	return [
+		...(!longPosts && length > 280 ? ["X caption exceeds 280 characters"] : []),
+		...(text.includes("—") ? ["X copy contains an em dash"] : []),
+		...brandFirewall({
+			platform: "x",
+			text,
+			brand: { company_terms: brandTerms, x_handles: [] },
+		}).map(
+			(finding) =>
+				`X copy contains a brand term: ${finding.slice("company_term:".length)}`,
+		),
+		...(figure.test(prose) || timeframe.test(prose) || mechanism.test(prose)
+			? []
+			: [
+					"X copy needs a concrete figure, timeframe, or operational or lease mechanism",
+				]),
+	];
 }
 
 export function writingFindings(
@@ -177,13 +223,18 @@ export const geometry = z.object({
 	min_contrast: z.number(),
 });
 
-export function layoutFindings(slides: z.infer<typeof geometry>[]) {
+export function layoutFindings(
+	slides: z.infer<typeof geometry>[],
+	safeZone = 25,
+	preparedSlides = 0,
+) {
 	return slides.flatMap((slide, index) => {
 		const name = `Slide ${index + 1}`;
+		const minimum = index < preparedSlides ? 25 : safeZone;
 		return [
 			...(slide.overflow ? [`${name}: overflow or clipping`] : []),
-			...(slide.clearance < 25
-				? [`${name}: less than 25 px safe-zone clearance`]
+			...(slide.clearance < minimum
+				? [`${name}: less than ${minimum} px safe-zone clearance`]
 				: []),
 			...(slide.min_contrast < 4.5
 				? [`${name}: text contrast below 4.5:1`]
