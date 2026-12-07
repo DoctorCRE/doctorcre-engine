@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { fileURLToPath, URL } from "node:url";
+import { promisify } from "node:util";
 import type { LiveChannelBinding } from "./live/session.ts";
 import { copyTest, readSchema } from "./test-copy.ts";
 import {
@@ -33,7 +36,8 @@ test("chat management migration converges on the fresh catalog and preserves cha
 			select conname, pg_get_constraintdef(oid) from pg_constraint
 			where conrelid in ('doc_conversation'::regclass, 'doc_turn'::regclass)
 			union all
-			select indexname, indexdef from pg_indexes
+			select indexname, concat_ws(':', indexdef, indisvalid)
+			from pg_indexes join pg_index on indexrelid = to_regclass('next.' || indexname)
 			where schemaname = 'next' and tablename in ('doc_conversation', 'doc_turn')
 			union all
 			select tgname, pg_get_triggerdef(oid) from pg_trigger
@@ -68,11 +72,28 @@ test("chat management migration converges on the fresh catalog and preserves cha
 			from doc_conversation c join doc_turn t on t.conversation_id = c.id`);
 	const original = (await chats()).rows;
 	const migration = await readSchema("add-doc-chat-management.sql");
-	for (const _ of [1, 2]) {
+	const apply = async () => {
 		await prior.db.query(migration);
+		await promisify(execFile)("psql", [
+			"-X",
+			"-f",
+			fileURLToPath(
+				new URL(
+					"../schema/add-doc-chat-management-search-indexes.sql",
+					import.meta.url,
+				),
+			),
+			prior.connectionString,
+		]);
 		assert.deepEqual((await catalog()).rows, fresh);
 		assert.deepEqual((await chats()).rows, original);
-	}
+	};
+	await apply();
+	await apply();
+	await prior.db.query(
+		"update pg_index set indisvalid = false where indexrelid = 'doc_turn_answer_text_trgm'::regclass",
+	);
+	await apply();
 	const { rows } = await prior.db.query("select answered_at from doc_turn");
 	assert.deepEqual(rows, [{ answered_at: null }]);
 });

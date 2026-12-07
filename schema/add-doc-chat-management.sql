@@ -25,10 +25,4 @@ revoke all on function stamp_doc_turn_answer() from public;
 create or replace trigger stamp_doc_turn_answer before insert or update of state on doc_turn
 	for each row execute function stamp_doc_turn_answer();
 
-create index if not exists doc_conversation_title_trgm on doc_conversation using gin (title public.gin_trgm_ops);
-create index if not exists doc_turn_question_trgm on doc_turn using gin (question public.gin_trgm_ops)
-	where state <> 'cancelled';
-create index if not exists doc_turn_answer_text_trgm on doc_turn using gin ((answer ->> 'text') public.gin_trgm_ops)
-	where state <> 'cancelled';
-
 commit;
