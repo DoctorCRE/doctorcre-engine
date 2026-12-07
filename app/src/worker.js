@@ -14,10 +14,6 @@ const PORTAL_BOOKMARK_ORIGINS = new Map([
   ['client.doctorcre.com', 'https://portal.doctorcre.com'],
   ['client-staging.doctorcre.com', 'https://portal-staging.doctorcre.com'],
 ]);
-const DEAL_ROOM_BOOKMARKS = new Set([
-  '/', '/index.html', '/deals', '/leads', '/leads.html', '/workspace', '/workspace.html',
-  '/system-work.html', '/room.html', '/queue.html', '/auth/login', '/auth/reauth',
-]);
 const RETIRED_MCP_TOOLS = new Set([
   "engineering-passport", "read-portfolio", "work-request-card", "unfinished-work",
   "current-work-item", "current-work-requests", "decline-work-request", "supersede-work-request",
@@ -1115,11 +1111,6 @@ async function moveOldTours(request, env, url) {
 async function handleRequest(request, env) {
   const url = new URL(request.url);
   const pathname = url.pathname;
-  if (url.origin === 'https://dealroom.doctorcre.com') {
-    if (['GET', 'HEAD'].includes(request.method) && DEAL_ROOM_BOOKMARKS.has(pathname))
-      return noStore(Response.redirect('https://app.doctorcre.com/deals', 302));
-    return json({ error: 'not_found' }, 404);
-  }
   if (pathname === '/share-target' || pathname === '/share-intake.html') {
     if (!['GET', 'HEAD', 'POST'].includes(request.method)) return json({ error: 'method_not_allowed' }, 405);
     return new Response(null, { status: 303, headers: { location: '/deals', 'cache-control': 'no-store' } });
