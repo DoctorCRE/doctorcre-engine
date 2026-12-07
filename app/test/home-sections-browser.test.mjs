@@ -3385,6 +3385,8 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
+  const removedTask = reminders.getByRole('link', { name: tasks[0].title, exact: true });
+  await removedTask.waitFor();
   const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   const draftTitle = inbox.getByRole('link', { name: draft.title });
   await draftTitle.click();
@@ -3400,7 +3402,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   const added = { ...step(32, 'Confirm the site visit'), card_id: 'suite:new' };
   state.items = [added, ...state.items.filter(item => item !== tasks[0]).reverse()];
   await refreshOnReturn(page);
-  await page.locator(`.home-moves-tile [data-inbox-row="${tasks[0].item_id}"]`).waitFor({ state: 'detached' });
+  await removedTask.waitFor({ state: 'detached' });
   assert.equal(state.dashboardReads, reads + 1);
   assert.equal(await message.inputValue(), 'Unsaved edit for the floor plan.');
   assert.equal(await message.evaluate(node => node === document.activeElement), true);
@@ -3416,7 +3418,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   await reminders.getByRole('link', { name: tasks[1].title }).waitFor();
   assert.equal(await reminders.getByRole('link', { name: tasks[1].title }).evaluate(node => node === document.activeElement), true,
     'with Inbox empty, focus moves to the first card on Home');
-  assert.equal(await reminders.getByRole('link', { name: tasks[0].title, exact: true }).count(), 0);
+  assert.equal(await removedTask.count(), 0);
   assert.deepEqual(await reminders.locator('article > .inbox-copy h3 a').allTextContents(),
     (width === 1440 ? [...tasks.slice(1), added] : tasks.slice(1, 6)).map(item => item.title));
   await reminders.locator('.home-tile-title-btn').click();
