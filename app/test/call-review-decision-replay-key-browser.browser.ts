@@ -83,29 +83,43 @@ for (const width of [390, 1440])
               describe: () => "Task",
               undoRefusal: () => "",
             });
+            const findButton = (text: string) =>
+              [...node.querySelectorAll("button")].find((button) => button.textContent === text);
             const button = (text: string) => {
-              const found = [...node.querySelectorAll("button")].find((button) => button.textContent === text);
+              const found = findButton(text);
               if (!found) throw Error(text);
               return found;
             };
-            const wait = async (predicate: () => boolean) => {
-              for (let i = 0; i < 100; i++) {
-                if (predicate()) return;
-                await new Promise((resolve) => setTimeout(resolve, 10));
-              }
-              throw new Error("Call review did not settle");
-            };
+            const wait = (predicate: () => boolean) =>
+              new Promise<void>((resolve, reject) => {
+                const observer = new MutationObserver(check);
+                const timeout = setTimeout(() => {
+                  observer.disconnect();
+                  reject(new Error("Call review did not settle"));
+                }, 1000);
+                function check() {
+                  try {
+                    if (!predicate()) return;
+                    resolve();
+                  } catch (error) {
+                    reject(error);
+                  }
+                  observer.disconnect();
+                  clearTimeout(timeout);
+                }
+                observer.observe(node, { attributes: true, childList: true, characterData: true, subtree: true });
+                check();
+              });
             try {
               await view.refresh();
               button("Approve or fix this item").click();
               button("Approve item").click();
-              await wait(() => writes.length === 1 && !button("Refresh call review").disabled);
               if (scenario === "http") {
-                if (!button("Skip item").disabled || !button("Check outcome"))
-                  throw new Error("Original decision was released");
+                await wait(() => writes.length === 1 && findButton("Check outcome")?.disabled === false);
+                if (!button("Skip item").disabled) throw new Error("Original decision was released");
                 button("Check outcome").click();
               } else if (scenario === "refusal") {
-                if (button("Skip item").disabled) throw new Error("Refusal held the request");
+                await wait(() => writes.length === 1 && findButton("Skip item")?.disabled === false);
                 button("Skip item").click();
               }
               await wait(() => node.textContent.includes("No longer pending"));

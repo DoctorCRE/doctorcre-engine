@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { promisify } from 'node:util';
 import { readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
+import { expect } from 'playwright/test';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 import { buildArtifact } from '../scripts/artifact.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
@@ -41,10 +43,14 @@ test('proof CLI working-tree pass and broken fixture', async t => {
   });
 });
 
-for (const mode of ['stalled evaluation', 'late launch', 'late launch with delayed process exit']) test(`proof deadline closes owned browser after ${mode}`, async t => {
-  let owned, server, descendant, evaluated = false, release;
+for (const mode of ['stalled evaluation', 'late launch', 'late launch with delayed process exit']) test(`proof deadline closes owned browser after ${mode}`, { timeout: 30000 }, async t => {
+  let owned, server, descendant, evaluated = false;
   let ownedPids = [];
-  const delivery = new Promise(resolve => { release = resolve; });
+  const delivery = Promise.withResolvers();
+  const closed = Promise.withResolvers();
+  const deadline = new AbortController();
+  t.mock.method(AbortSignal, 'timeout', () => deadline.signal, { times: 1 });
+  const expire = () => deadline.abort(new DOMException('Controlled proof deadline', 'TimeoutError'));
   const engine = { async launch(options) {
     server = await chromium.launchServer({ ...options, args: [...CHROMIUM_SAFETY_ARGS], timeout: 10000 });
     owned = await chromium.connect(server.wsEndpoint());
@@ -58,26 +64,39 @@ for (const mode of ['stalled evaluation', 'late launch', 'late launch with delay
     for (let index = 0; index < ownedPids.length; index++) {
       ownedPids.push(...processes.filter(([, parent]) => parent === ownedPids[index]).map(([pid]) => pid));
     }
-    if (mode.startsWith('late launch')) await delivery;
+    if (mode.startsWith('late launch')) {
+      expire();
+      await delivery.promise;
+    }
     return {
-      newPage: async () => ({ route: async () => {}, goto: async () => {}, evaluate: () => { evaluated = true; return new Promise(() => {}); } }),
+      newPage: async () => ({ route: async () => {}, goto: async () => {}, evaluate: () => {
+        evaluated = true;
+        expire();
+        return new Promise(() => {});
+      } }),
       close: async () => {
-        await server.close(); await owned.close();
-        if (descendant) setTimeout(() => descendant.stdin.end(), 100);
+        await server.close();
+        await owned.close();
+        closed.resolve();
       },
     };
   } };
   try {
-    await assert.rejects(prove({ origin: 'http://127.0.0.1:1', fixture: true, timeoutMs: mode === 'stalled evaluation' ? 5000 : 100, engine }), error => {
+    await assert.rejects(prove({ origin: 'http://127.0.0.1:1', fixture: true, timeoutMs: 10000, engine }), error => {
       assert.equal(error.exitCode || (error.name === 'TimeoutError' ? 78 : 1), 78); return true;
     });
-    release();
+    delivery.resolve();
+    await closed.promise;
+    if (descendant) {
+      const exited = once(descendant, 'exit');
+      descendant.stdin.end();
+      await exited;
+    }
     const survivingPids = () => ownedPids.filter(pid => {
       try { process.kill(pid, 0); return true; }
       catch (error) { if (error.code === 'ESRCH') return false; throw error; }
     });
-    const deadline = Date.now() + 15000;
-    while ((!owned || owned.isConnected() || (server.process().exitCode === null && server.process().signalCode === null) || survivingPids().length > 0) && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 25));
+    await expect.poll(survivingPids, { timeout: 15000 }).toEqual([]);
     if (mode === 'stalled evaluation') assert.equal(evaluated, true);
     assert.ok(owned, 'a real Chromium handle was acquired');
     assert.equal(owned.isConnected(), false);
@@ -85,5 +104,5 @@ for (const mode of ['stalled evaluation', 'late launch', 'late launch with delay
     assert.deepEqual(survivingPids(), [], 'every recorded owned process exited before the cleanup bound');
     for (const pid of ownedPids) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
     t.diagnostic(`${mode}: exit 78; zero surviving owned browser processes (PID ${server.process().pid})`);
-  } finally { release(); descendant?.kill(); await owned?.close(); await server?.close(); }
+  } finally { delivery.resolve(); descendant?.kill(); await owned?.close(); await server?.close(); }
 });

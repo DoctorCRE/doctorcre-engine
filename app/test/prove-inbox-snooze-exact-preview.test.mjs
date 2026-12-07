@@ -45,16 +45,22 @@ test('CLI broken deployed fixture cannot pass', async t => {
 });
 for (const delayedRelease of [false, true]) test(delayedRelease ? 'release deadline before acquisition launches no browser' : 'late launch closes its acquired browser after deadline with no survivor', { timeout: 20000 }, async t => {
   const deadline = new AbortController();
+  const releaseStarted = Promise.withResolvers();
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  let calls = 0;
+  t.mock.method(AbortSignal, 'timeout', ms => calls++ < (delayedRelease ? 2 : 1) ? deadline.signal : timeout(ms));
   if (delayedRelease) {
     const fetch = globalThis.fetch;
     t.mock.method(globalThis, 'fetch', async (...args) => {
-      if (new URL(String(args[0])).pathname === '/app-release') await new Promise(resolve => setTimeout(resolve, 60));
+      if (new URL(String(args[0])).pathname === '/app-release') {
+        releaseStarted.resolve();
+        return new Promise((_, reject) => {
+          const signal = args[1].signal;
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      }
       return fetch(...args);
     });
-  } else {
-    const timeout = AbortSignal.timeout.bind(AbortSignal);
-    let calls = 0;
-    t.mock.method(AbortSignal, 'timeout', ms => calls++ === 0 ? deadline.signal : timeout(ms));
   }
   const origin = await server(t);
   let browser, pending, launches = 0;
@@ -75,7 +81,12 @@ for (const delayedRelease of [false, true]) test(delayedRelease ? 'release deadl
     return pending;
   } };
   t.after(async () => { deliver(); await pending?.catch(() => {}); await browser?.close(); });
-  await assert.rejects(prove({ origin, timeoutMs: delayedRelease ? 30 : 15000, engine }), error => error.name === 'TimeoutError' || error.exitCode === 78);
+  const proof = assert.rejects(prove({ origin, timeoutMs: 15000, engine }), error => error.name === 'TimeoutError' || error.exitCode === 78);
+  if (delayedRelease) {
+    await releaseStarted.promise;
+    deadline.abort(new DOMException('Controlled release deadline', 'TimeoutError'));
+  }
+  await proof;
   if (!pending) {
     assert.equal(delayedRelease, true, 'late-launch probe must reach acquisition');
     assert.equal(launches, 0);

@@ -9,7 +9,7 @@ const deal = '11111111-1111-4111-8111-111111111111';
 const other = '22222222-2222-4222-8222-222222222222';
 const tour = '33333333-3333-4333-8333-333333333333';
 const row = {id:tour,deal_id:deal,name:'Demo tour',status:'draft'};
-const settle = () => new Promise(resolve => setTimeout(resolve, 40));
+const settle = () => new Promise(resolve => setImmediate(resolve));
 function open(client, navigate = () => {}) {
   const dom = new JSDOM('<div id="view"></div>');
   globalThis.window = dom.window; globalThis.document = dom.window.document;

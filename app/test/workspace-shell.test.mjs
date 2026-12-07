@@ -13,10 +13,11 @@ const workspaceUrl = `data:text/javascript;base64,${workspaceBundle.toString('ba
 const tabs = (id, panels, active = panels[0]) => ({ kind: 'tabs', id, panels, active });
 const initial = () => ({ version: 1, stage: tabs('main', ['deals', 'leads']) });
 
+let workspaceModule = 0;
 async function fixture(t) {
   const dom = new JSDOM('<main id="original"><section id="deals"><input id="draft"><button id="act">Act</button></section><section id="leads">Leads content</section></main><div id="workspace"></div>');
   Object.assign(globalThis, { window: dom.window, document: dom.window.document });
-  const ui = await import(`${workspaceUrl}#workspace=${Math.random()}`);
+  const ui = await import(`${workspaceUrl}#workspace=${++workspaceModule}`);
   let shell;
   t.after(() => { shell?.unmount(); dom.window.close(); delete globalThis.window; delete globalThis.document; });
   const document = dom.window.document;

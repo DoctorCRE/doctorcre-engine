@@ -200,6 +200,7 @@ test("real CDP deadline closes delayed page and preserves the original tab", asy
   const cdpUrl = contextFixture.endpoint;
   const connect = driver.connectOverCDP.bind(driver);
   let delayedTab: import("playwright").Page | undefined;
+  const deadline = new AbortController();
   t.mock.method(driver, "connectOverCDP", async (...args: Parameters<typeof connect>) => {
     const browser = await connect(...args);
     const borrowed = browser.contexts()[0];
@@ -207,13 +208,21 @@ test("real CDP deadline closes delayed page and preserves the original tab", asy
     const newPage = borrowed.newPage.bind(borrowed);
     t.mock.method(borrowed, "newPage", async () => {
       delayedTab = await newPage();
-      await new Promise((resolve) => setTimeout(resolve, 1800));
+      if (!deadline.signal.aborted) {
+        await new Promise<Event>((resolve) => deadline.signal.addEventListener("abort", resolve, { once: true }));
+      }
       return delayedTab;
     });
     return browser;
   });
   const server = await fixture(t);
-  await assert.rejects(prove({ origin: server.origin, expectedCommit: commit, cdpUrl, timeoutMs: 1200 }), {
+  function proofController() {
+    return deadline;
+  }
+  const controller = t.mock.method(globalThis, "AbortController", proofController, { times: 1 });
+  const proof = prove({ origin: server.origin, expectedCommit: commit, cdpUrl, timeoutMs: 3000 });
+  assert.equal(controller.mock.callCount(), 1);
+  await assert.rejects(proof, {
     exitCode: 78,
   });
   assert.ok(delayedTab, "newPage acquired a real tab before its delayed return");

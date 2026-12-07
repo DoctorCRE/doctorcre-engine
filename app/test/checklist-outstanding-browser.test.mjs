@@ -45,6 +45,7 @@ for(const lateAfterAuth of [false,true]) test(`pipeline refresh preserves filter
  const out=temporaryDirectory('checklist-pipeline-',t);await buildArtifact({root:fileURLToPath(new URL('../',import.meta.url)),outDir:out});
  const server=await(await createQaServer({buildRoot:out+'/site'})).start();t.after(()=>server.close());
  const browser=await chromium.launch();t.after(()=>browser.close());const page=await browser.newPage();
+ await page.clock.install();
  await page.request.post(server.origin+'/api/test/seed',{data:{namespace:'checklist-lifetime',viewer:'joe',reset:true}});
  await page.goto(server.origin+'/deals?mode=live');await page.locator('.card-open').first().waitFor();
  await page.evaluate(async snapshot=>{
@@ -60,10 +61,11 @@ for(const lateAfterAuth of [false,true]) test(`pipeline refresh preserves filter
  await page.waitForFunction(()=>!!window.releaseRecovery);
  const status=page.locator('#detailReadStatus');
  assert.equal(await status.textContent(),'Updates temporarily unavailable');assert.equal(await status.isVisible(),true);
- const recovery=page.waitForFunction(()=>document.querySelector('#detailReadStatus')?.textContent==='');
- assert.equal(await Promise.race([recovery.then(()=> 'completed'),new Promise(resolve=>setTimeout(()=>resolve('pending'),200))]),'pending','recovery must stay pending while its response is held');
- assert.equal(await status.textContent(),'Updates temporarily unavailable');assert.equal(await status.isVisible(),true);
- await page.evaluate(()=>window.releaseRecovery());await recovery;
+ await page.clock.runFor(200);
+ assert.equal(await status.textContent(),'Updates temporarily unavailable','recovery must stay pending while its response is held');
+ assert.equal(await status.isVisible(),true);
+ await page.evaluate(()=>window.releaseRecovery());
+ await page.waitForFunction(()=>document.querySelector('#detailReadStatus')?.textContent==='');
  assert.equal(await status.textContent(),'');assert.equal(await status.isHidden(),true);
  assert.equal(await filter.inputValue(),lateAfterAuth?'outstanding':'all');assert.equal(await page.locator('#dealUpdate').inputValue(),'First deal unsaved edit');
  await page.evaluate(()=>window.mode='held');await page.locator('.deal-freshness [data-refresh-detail]').click();await page.waitForFunction(()=>!!window.release);

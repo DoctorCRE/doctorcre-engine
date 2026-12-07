@@ -10,7 +10,7 @@ const review = { key: 'a1b2c3d4e5f60718', title: 'Demo site tour', start: '2026-
 const calendar = { state: 'partial', items: [], notes: [], follow_up_reviews: [review] };
 const deals = [{ id: 'demo-other', name: 'Demo other deal', owner: 'dell' }, { id: 'demo-deal', name: 'Demo deal', owner: 'joe' }];
 const ready = { calendar, deals, actor: 'joe', signedOut: false };
-const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+const settle = () => new Promise(resolve => setImmediate(resolve));
 
 function mount(logActivity = async () => ({ ok: true, activity_id: 'demo-activity' }), answerBoardQuestion = async args => ({ ok: true, answer: { question_id: args.question_id, answer_text: args.answer_text } }), observeStorage = () => {}) {
   const dom = new JSDOM('<a id="homePrimaryAction" href="/deals">Deals</a><section id="reviews" hidden></section>', { url: 'https://fixture.example/' });

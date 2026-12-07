@@ -12,11 +12,13 @@ const runner='scripts/prove-historical-fit-deal-type-filter.mjs';
 const revision=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
 function cli(args, preload) {
   return new Promise((resolve,reject)=>{
-    const child=spawn(process.execPath,[...(preload?['--import',preload]:[]),runner,...args]);
+    const child = spawn(process.execPath, [...(preload ? ['--import', preload] : []), runner, ...args], {
+      timeout: 45000,
+      killSignal: 'SIGKILL',
+    });
     let stdout='',stderr='';
     child.stdout.on('data',data=>{stdout+=data;});child.stderr.on('data',data=>{stderr+=data;});
-    const timer=setTimeout(()=>child.kill('SIGKILL'),45000);
-    child.once('error',reject);child.once('close',code=>{clearTimeout(timer);resolve({code,stdout,stderr});});
+    child.once('error',reject);child.once('close',code=>resolve({code,stdout,stderr}));
   });
 }
 test('proof CLI passes fixtures, rejects contradictions and reports insufficient evidence',async t=>{
