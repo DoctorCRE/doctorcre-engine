@@ -878,6 +878,7 @@ const initialLinkedRecord = !initialId
     linkedRecordRef.safeParse({ kind: "lead", id: params.get("lead") }).data ??
     linkedRecordRef.safeParse({ kind: "vendor", id: params.get("vendor") }).data)
   : undefined;
+const initialDealSkill = dealSkill.safeParse(params.get("skill")).data;
 const initialContext =
   initialDraft ??
   initialInvoice?.deal ??
@@ -886,7 +887,9 @@ const initialContext =
   initialTourAsk ??
   (initialLinkedRecord?.kind === "vendor"
     ? ({ ...initialLinkedRecord, skill: "vendor_outreach" } satisfies z.infer<typeof vendorOutreach>)
-    : initialLinkedRecord);
+    : initialLinkedRecord?.kind === "deal" && initialDealSkill
+      ? { ...initialLinkedRecord, skill: initialDealSkill }
+      : initialLinkedRecord);
 const tourQuestion = initialTourAsk
   ? `Tell me more about the “${tourStopLabels[initialTourAsk.tour_stop]}” stop on this deal.`
   : "";

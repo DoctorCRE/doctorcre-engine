@@ -90,7 +90,7 @@ const stops = [0, 1, 2].map((index) => ({
   property_id: uuid(12700 + index),
   position: index + 1,
   address: `${100 + index * 10} Example Avenue`,
-  planned_start_time: `0${9 + index}:00`,
+  planned_start_time: `${String(9 + index).padStart(2, "0")}:00`,
   suite_label: `Suite ${200 + index}`,
 }));
 export const fullTours: Json = {
@@ -112,10 +112,12 @@ export const fullTours: Json = {
       plan_revision: revision,
       release_id: revision === 2 ? uuid(12950 + index) : null,
       itinerary: {
+        date: day(index + 4),
         time_zone: "America/Chicago",
-        stops: stops.map(({ property_id, suite_label }) => ({
+        stops: stops.map(({ property_id, address, planned_start_time, suite_label }) => ({
           property_id,
-          address: null,
+          address,
+          time: planned_start_time,
           suite: suite_label,
           note: null,
         })),

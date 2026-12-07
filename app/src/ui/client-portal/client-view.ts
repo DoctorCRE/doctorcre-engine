@@ -5,8 +5,8 @@ import { defineSection, fields, list, portalRequest, readSharing, type SharingSt
 type ClientViewState = {
   website: { deal: string; url: string } | null;
   sharing: SharingState | null;
-  requests: { label: string; due: string; state: string }[] | null;
-  tours: { day: string; stops: { address: string; time: string }[] }[] | null;
+  requests: { label: string; due: string; state: string; contact: string }[] | null;
+  tours: { day: string; stops: { address: string; suite: string; time: string }[] }[] | null;
   messages: { author: string; broker: boolean; body: string }[] | null;
 };
 
@@ -25,6 +25,23 @@ const note = (message: string) => el("p", { class: "deal-client-portal-none" }, 
 const rows = (items: HTMLElement[]) => el("ul", { class: "deal-client-portal-list" }, ...items);
 const column = (...sections: HTMLElement[]) => el("div", { class: "deal-client-portal-column" }, ...sections);
 const unavailable = (what: string) => note(`Couldn’t load ${what}. Refresh the deal to try again.`);
+const outbound = (href: string, label: string) =>
+  el(
+    "a",
+    { href, target: "_blank", rel: "noreferrer" },
+    label,
+    el("span", { class: "sr-only" }, " (opens in a new tab)"),
+  );
+const directions = (address: string) => {
+  const destination = encodeURIComponent(address);
+  return el(
+    "span",
+    { class: "deal-client-portal-none" },
+    outbound(`https://www.google.com/maps/dir/?api=1&destination=${destination}`, "Directions"),
+    " · ",
+    outbound(`https://maps.apple.com/?daddr=${destination}`, "Apple Maps"),
+  );
+};
 
 /** The client's portal as the client reads it: the website, what was shared, requested files, tours and messages. */
 export function clientViewNodes(view: ClientViewState) {
@@ -61,9 +78,16 @@ export function clientViewNodes(view: ClientViewState) {
           ? unavailable("what is shared")
           : shared.length
             ? rows(
-                shared.map(({ kind, label, due }) =>
-                  el("li", {}, el("span", {}, `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`)),
-                ),
+                shared.map(({ kind, subject, label, due }) => {
+                  const name = `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`;
+                  return el(
+                    "li",
+                    {},
+                    kind === "document_version"
+                      ? el("a", { href: `/api/engine/documents/${encodeURIComponent(subject)}` }, name)
+                      : el("span", {}, name),
+                  );
+                }),
               )
             : note("Nothing shared yet."),
       ),
@@ -76,7 +100,7 @@ export function clientViewNodes(view: ClientViewState) {
           ? unavailable("document requests")
           : requests.length
             ? rows(
-                requests.map(({ label, due, state }) =>
+                requests.map(({ label, due, state, contact }) =>
                   el(
                     "li",
                     {},
@@ -84,7 +108,7 @@ export function clientViewNodes(view: ClientViewState) {
                     el(
                       "span",
                       { class: "deal-client-portal-none" },
-                      `${due ? `Due ${due} · ` : ""}${requestStatus(state)}`,
+                      `For ${contact} · ${due ? `Due ${due} · ` : ""}${requestStatus(state)}`,
                     ),
                   ),
                 ),
@@ -106,7 +130,14 @@ export function clientViewNodes(view: ClientViewState) {
                     el(
                       "ol",
                       { class: "deal-client-portal-stops" },
-                      ...stops.map(({ address, time }) => el("li", {}, time ? `${time} · ${address}` : address)),
+                      ...stops.map(({ address, suite, time }) =>
+                        el(
+                          "li",
+                          {},
+                          el("span", {}, [time, address, suite].filter(Boolean).join(" · ")),
+                          address ? directions(address) : "",
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -142,19 +173,32 @@ function settled<T>(result: PromiseSettledResult<T>): T | null {
   return result.status === "fulfilled" ? result.value : null;
 }
 
-async function readClientView(deal: string, url: string): Promise<ClientViewState> {
-  const reads = await Promise.allSettled([
-    readSharing(deal),
-    portalRequest(deal, "requests/list"),
-    portalRequest(deal, "tours/list"),
-    portalRequest(deal, "messages/thread"),
-  ]);
-  const [sharing, requests, tours, thread] = [
-    settled(reads[0]),
-    settled(reads[1]),
-    settled(reads[2]),
-    settled(reads[3]),
-  ];
+type ClientViewReads = [sharing: SharingState | null, requests: unknown, tours: unknown, thread: unknown];
+
+/** The latest released revision of each tour is the itinerary the client sees; drafts stay with the partners. */
+function releasedTours(tours: unknown): NonNullable<ClientViewState["tours"]> {
+  return list(fields(tours).tours).flatMap((tour) => {
+    const released = list(tour.revisions).find((revision) => text(revision.release_id));
+    if (!released) return [];
+    const itinerary = fields(released.itinerary);
+    return [
+      {
+        day: text(itinerary.date) || text(tour.planned_on),
+        stops: list(itinerary.stops).map((stop) => ({
+          address: text(stop.address),
+          suite: text(stop.suite),
+          time: text(stop.time),
+        })),
+      },
+    ];
+  });
+}
+
+export function clientViewState(
+  deal: string,
+  url: string,
+  [sharing, requests, tours, thread]: ClientViewReads,
+): ClientViewState {
   return {
     website: /^https:\/\/[^/]/i.test(url) ? { deal, url } : null,
     sharing,
@@ -165,17 +209,9 @@ async function readClientView(deal: string, url: string): Promise<ClientViewStat
             label: text(request.label),
             due: text(request.due_on),
             state: text(request.state),
+            contact: text(request.contact),
           })),
-    tours:
-      tours === null
-        ? null
-        : list(fields(tours).tours).map((tour) => ({
-            day: text(tour.planned_on),
-            stops: list(tour.stops).map((stop) => ({
-              address: text(stop.address),
-              time: text(stop.planned_start_time),
-            })),
-          })),
+    tours: tours === null ? null : releasedTours(tours),
     messages:
       thread === null
         ? null
@@ -185,6 +221,16 @@ async function readClientView(deal: string, url: string): Promise<ClientViewStat
             body: text(message.body),
           })),
   };
+}
+
+async function readClientView(deal: string, url: string): Promise<ClientViewState> {
+  const reads = await Promise.allSettled([
+    readSharing(deal),
+    portalRequest(deal, "requests/list"),
+    portalRequest(deal, "tours/list"),
+    portalRequest(deal, "messages/thread"),
+  ]);
+  return clientViewState(deal, url, [settled(reads[0]), settled(reads[1]), settled(reads[2]), settled(reads[3])]);
 }
 
 function mountClientView(host: HTMLElement, deal: string) {

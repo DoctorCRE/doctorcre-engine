@@ -1799,34 +1799,29 @@ async function openClientWebsiteFrom(website) {
   website.disabled = false;
   if (message && (!onDealPage || state.panelDeal === id)) showToast(message, { error: true });
 }
-// Activity clicks on the deal page; true when one was handled.
 function activityClick(e) {
-  if (e.target.closest('[data-activity-find]')) { showActivityFind(); return true; }
+  if (e.target.closest('[data-activity-find]')) showActivityFind();
   const chip = e.target.closest('[data-activity-filter]');
   if (chip && $('workspace-activity')?.contains(chip)) {
     activityFilter = showActivityFilter($('workspace-activity'), chip.dataset.activityFilter);
-    return true;
   }
   const latest = e.target.closest('[data-latest-activity], [data-all-activity]');
   if (latest) {
     selectWorkspaceTab('activity');
     if (latest.dataset.latestActivity) showActivityItem(latest.dataset.latestActivity);
-    return true;
   }
   const opener = e.target.closest('[data-activity-open]');
-  if (opener) { showActivityItem(opener.dataset.activityOpen); return true; }
-  if (e.target.closest('[data-activity-close]')) { showActivityItem(null); return true; }
+  if (opener) showActivityItem(opener.dataset.activityOpen);
+  if (e.target.closest('[data-activity-close]')) showActivityItem(null);
   const handoff = e.target.closest('[data-proposal-handoff]');
-  if (handoff) { void handoffProposal(handoff); return true; }
-  if (e.target.closest('[data-activity-retry]') && state.panelDetail) { void loadActivityThread(state.panelDetail); return true; }
+  if (handoff) void handoffProposal(handoff);
+  if (e.target.closest('[data-activity-retry]') && state.panelDetail) void loadActivityThread(state.panelDetail);
   if (e.target.closest('[data-activity-full]') && state.panelDetail) {
     activityFullEmails = !activityFullEmails;
     const slot = $('panelBody').querySelector('[data-activity-thread]');
     slot.replaceChildren(fragment(activityThreadHtml(activityThreads.get(threadKey(state.panelDetail, slot.dataset.activityThread)))));
     slot.querySelector('[data-activity-full]')?.focus();
-    return true;
   }
-  return false;
 }
 async function decideSuggestion(suggestion, form, id, proposal, choice) {
   const fresh = deferredSuggestions.get(suggestion.closest('[data-detail-read="suggested"]'));
@@ -2369,6 +2364,16 @@ function mountDealInvoiceInstallments(host, { client, deal, today, canSave, onSa
     onConflict: () => void refresh(),
   });
   return { refresh, dispose() { disposed = true; read?.abort(); } };
+}
+
+function mountDealInstallment(detail) {
+  const installment = $('dealInstallment');
+  dealInstallmentPanel?.dispose();
+  dealInstallmentPanel = installment && mountDealInvoiceInstallments(installment, {
+    client: state.client, deal: detail.deal.id, today: businessDay,
+    canSave: detail.next_deal_saves && state.client.recordCommissionInstallment,
+    onSaved: () => void refreshPanel({ fresh: true }),
+  });
 }
 
 function disposeOverviewPanels() {
@@ -3746,6 +3751,7 @@ async function readPanel(id) {
           } else current.replaceWith(fresh);
           if (fresh.dataset.detailRead === 'client-website' && workspaceTab === 'client-portal') mountClientPortal();
           if (fresh.dataset.detailRead === 'add-critical-date') enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
+          if (fresh.dataset.detailRead === 'invoice') mountDealInstallment(detail);
           if (fresh.dataset.detailRead === 'updates') mountPanelActivityAttribution();
           if (fresh.dataset.detailRead === 'activity') mountActivityPane(detail);
           fresh.scrollLeft = oldScroll;
@@ -3844,14 +3850,7 @@ function paintPanel(detail) {
   enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
   mountPanelClientCopy(detail);
   mountChecklist(detail);
-  const installment = $('dealInstallment');
-  if (installment) {
-    dealInstallmentPanel = mountDealInvoiceInstallments(installment, {
-      client: state.client, deal: detail.deal.id, today: businessDay,
-      canSave: detail.next_deal_saves && state.client.recordCommissionInstallment,
-      onSaved: () => void refreshPanel({ fresh: true }),
-    });
-  }
+  mountDealInstallment(detail);
   const heldInvoices = $('dealHeldInvoices');
   if (heldInvoices && state.client.getHeldInvoices) {
     const client = state.client;
@@ -4510,8 +4509,8 @@ function wire() {
   window.addEventListener('resize', repositionPathList);
   document.addEventListener('scroll', repositionPathList, true);
 
+  document.addEventListener('click', dismissPathPopovers);
   document.addEventListener('click', async (event) => {
-    dismissPathPopovers(event);
     const copyLink = event.target.closest('button[data-copy-client-link]');
     if (copyLink) { copyClientLink(copyLink, navigator.clipboard); return; }
     const website = event.target.closest('[data-open-client-website]');
@@ -4698,10 +4697,10 @@ function wire() {
   }, true);
   showScrollThumbs($('panelBody'), '.activity-list, .activity-pane, .deal-overview-grid > *');
   showScrollThumbs(document.body, '#appMainSlot:has(#workspace-overview:not([hidden]) > .deal-overview-grid)');
+  $('panelBody').addEventListener('click', activityClick);
   $('panelBody').addEventListener('click', async e => {
     const emptyTab = e.target.closest('[data-open-tab]')?.dataset.openTab;
     if (emptyTab) { $(`tab-${emptyTab}`).hidden = false; selectWorkspaceTab(emptyTab); return $(`tab-${emptyTab}`).focus(); }
-    if (activityClick(e)) return;
     const documentText = e.target.closest('[data-open-document-text]');
     if (documentText) return openFiledDocumentText(documentText.dataset.openDocumentText);
     if (e.target.closest('[data-undo-invoice]')) void undoInvoiceClose();

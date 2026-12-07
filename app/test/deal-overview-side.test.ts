@@ -307,9 +307,9 @@ test("Ask Doc to buttons open Ask Doc on the deal with the request typed, and ne
     assert.deepEqual(
       links.map((link) => [link.textContent, link.getAttribute("href")]),
       [
-        ["Build client portal", `/doc-chats?deal=${deal}`],
-        ["Compare LOIs", `/doc-chats?deal=${deal}`],
-        ["Draft email", `/doc-chats?deal=${deal}`],
+        ["Build client portal", `/doc-chats?deal=${deal}&skill=client_website`],
+        ["Compare LOIs", `/doc-chats?deal=${deal}&skill=compare_lois`],
+        ["Draft email", `/doc-chats?deal=${deal}&skill=requirement_email`],
       ],
     );
     window.document.addEventListener("click", (event) => event.preventDefault());

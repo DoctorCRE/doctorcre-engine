@@ -1484,6 +1484,7 @@ async function openDealWithDocSkills(
   clientPortalUrl: string | null = null,
 ) {
   const launches: string[] = [];
+  const turns: unknown[] = [];
   const states = new Map<string, "working" | "waiting_on_you" | "done">();
   const created_at = "2026-11-25T17:00:00Z";
   const { page, origin } = await openDeal(
@@ -1500,6 +1501,10 @@ async function openDealWithDocSkills(
         const { pathname } = new URL(request.url);
         if (pathname === "/api/engine/doc/conversations")
           return Response.json({ conversations: [], next_before: null });
+        if (pathname === "/api/engine/doc/turns" && request.method === "POST") {
+          turns.push(await request.json());
+          return Response.json({ error: "unavailable" }, { status: 503 });
+        }
         for (const [skill, , , title, chat] of skills) {
           if (pathname === `/api/engine/doc/conversations/${chat}`)
             return Response.json({
@@ -1540,7 +1545,7 @@ async function openDealWithDocSkills(
       },
     },
   );
-  return { page, origin, launches, states };
+  return { page, origin, launches, states, turns };
 }
 
 test("Deal Overview types each Doc skill request into Ask Doc and reopens each started chat", async (t) => {
@@ -1569,6 +1574,20 @@ test("Deal Overview types each Doc skill request into Ask Doc and reopens each s
     await page.goto(dealPage);
   }
   assert.deepEqual(launches, [], "no skill starts without Enter");
+});
+
+test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", async (t) => {
+  const { page, turns } = await openDealWithDocSkills(t, docSkillFixtures);
+  const [skill, action, prompt] = docSkillFixtures[2];
+  await page
+    .getByRole("region", { name: "Ask Doc about this deal" })
+    .getByRole("link", { name: action, exact: true })
+    .click({ timeout: 5000 });
+  const question = page.getByLabel("Question for Doc");
+  await expect(question).toHaveValue(prompt);
+  await question.press("Enter");
+  await expect.poll(() => turns.length).toBe(1);
+  assert.partialDeepStrictEqual(turns[0], { question: prompt, context: { kind: "deal", id: dealId, skill } });
 });
 
 for (const [tab, name] of [
@@ -1977,6 +1996,32 @@ for (const width of [360, 1280]) {
     assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
   });
 }
+
+test("an invoice that starts while the deal is open offers Record installment on refresh", async (t) => {
+  const invoice: { trigger: string; triggered_on: string | null; payments: never[] } = {
+    trigger: "lease_signed",
+    triggered_on: null,
+    payments: [],
+  };
+  const { page } = await openDeal(
+    t,
+    1440,
+    900,
+    [],
+    [],
+    { invoice },
+    {},
+    { actor: () => "joe", respond: async () => undefined },
+  );
+  await expect(page.getByRole("heading", { name: "Deal contacts" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toHaveCount(0);
+  invoice.triggered_on = "2026-11-25";
+  await page.evaluate((deal) => {
+    document.dispatchEvent(new CustomEvent("doctorcre:deal-activity-saved", { detail: deal }));
+  }, dealId);
+  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toBeVisible();
+  await expect(page.getByText("Record installment", { exact: true })).toBeVisible();
+});
 
 test("Overview records an installment and shows the Engine's pending split", async (t) => {
   const id = "00000000-0000-4000-8000-000000002141";

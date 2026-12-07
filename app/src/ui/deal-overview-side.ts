@@ -524,7 +524,8 @@ export function mountDealSkills(
   const { signal } = lifetime;
   const live = new URLSearchParams(location.search).get("mode") === "live";
   const chatHref = (chat: string) => `/doc-chats?chat=${chat}${live ? "&mode=live" : ""}`;
-  const askHref = `/doc-chats?deal=${encodeURIComponent(dealId)}${live ? "&mode=live" : ""}`;
+  const askHref = (skill: string) =>
+    `/doc-chats?deal=${encodeURIComponent(dealId)}&skill=${skill}${live ? "&mode=live" : ""}`;
   const skills = dealSkill.options.map((skill) => {
     const path = `/api/engine/doc/skill-sessions/deal/${dealId}/${skill}`;
     const placements = skill === "client_website" ? [hosts.overview, ...hosts.website] : [hosts.overview];
@@ -556,7 +557,7 @@ export function mountDealSkills(
       // An open chat continues where it stopped; otherwise the request waits typed in a new chat.
       const next = chat
         ? el("a", { class: "btn", href: chatHref(chat) }, status ? [action, " · ", status] : action)
-        : el("a", { class: "btn", href: askHref, "data-prefill-skill": skill }, action);
+        : el("a", { class: "btn", href: askHref(skill), "data-prefill-skill": skill }, action);
       const fragment = document.createDocumentFragment();
       fragment.append(next);
       if (fragment.isEqualNode(rendered ?? null)) return;
