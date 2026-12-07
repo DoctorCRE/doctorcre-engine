@@ -46,6 +46,16 @@ export { ClientPortal } from "./client-portal/entrypoint.ts";
 export { LiveChannel } from "./live/channel.ts";
 export { MarketingInquiry } from "./marketing/inquiries/entrypoint.ts";
 
+const chicagoTime = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/Chicago",
+	hour: "numeric",
+	minute: "numeric",
+	hourCycle: "h23",
+});
+
+const warnScheduledFailure = (job: string) => (error: unknown) =>
+	console.warn(`${job} failed:`, failureKind(error));
+
 export default Object.assign(worker, {
 	scheduled(
 		controller: ScheduledController,
@@ -61,62 +71,54 @@ export default Object.assign(worker, {
 	) {
 		controller.noRetry();
 		const scheduledAt = new Date(controller.scheduledTime);
-		const dispatch = () =>
-			Promise.all([
-				dispatchDocBackup(env, true),
+		const parts = chicagoTime.formatToParts(scheduledAt);
+		const hour = Number(parts.find(({ type }) => type === "hour")?.value);
+		const minute = Number(parts.find(({ type }) => type === "minute")?.value);
+		if ((hour >= 1 && hour < 6) || minute % 15 !== 0) return;
+
+		const marketing = async () => {
+			await Promise.all([
 				runReviewClose(env, scheduledAt)
-					.catch((error: unknown) =>
-						console.warn("Marketing review close failed:", failureKind(error)),
-					)
+					.catch(warnScheduledFailure("Marketing review close"))
 					.then(() =>
 						Promise.all([
-							runPublisher(env).catch((error: unknown) =>
-								console.warn("Marketing publisher failed:", failureKind(error)),
+							runPublisher(env).catch(
+								warnScheduledFailure("Marketing publisher"),
 							),
-							runDirectPublisher(env).catch((error: unknown) =>
-								console.warn("Direct publisher failed:", failureKind(error)),
+							runDirectPublisher(env).catch(
+								warnScheduledFailure("Direct publisher"),
 							),
 						]),
 					),
-				runMetaSync(env, scheduledAt).catch((error: unknown) => {
-					console.warn("Meta insights sync failed:", failureKind(error));
-				}),
-				runPaidAds(env, scheduledAt).catch((error: unknown) => {
-					console.warn("Paid ads failed:", failureKind(error));
-				}),
-				reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env),
-				env.DATABASE_WRITER &&
-					dispatchStandingJobs(
-						env.DATABASE_WRITER.connectionString,
-						controller.scheduledTime,
-						env.LIVE_CHANNEL,
-					).catch((error: unknown) => {
-						console.warn(
-							"Doc standing job dispatch failed:",
-							failureKind(error),
-						);
-					}),
-				cleanQuestionFiles(env.DEAL_DOCUMENTS).catch((error: unknown) => {
-					console.warn("Doc question file cleanup failed:", failureKind(error));
-				}),
-				wakePhonePush(env, scheduledAt.getTime()),
-				runContractDateWarnings(env, scheduledAt)
-					.catch((error: unknown) => {
-						console.warn(
-							"Contract date warnings dispatch failed:",
-							failureKind(error),
-						);
-					})
-					.then(() =>
-						runMorningDigest(env, scheduledAt).catch((error: unknown) => {
-							console.warn(
-								"Morning summary dispatch failed:",
-								failureKind(error),
-							);
-						}),
-					),
+				runPaidAds(env, scheduledAt).catch(warnScheduledFailure("Paid ads")),
 			]);
-		return livePublishContext.run(env, dispatch);
+			await runMetaSync(env, scheduledAt).catch(
+				warnScheduledFailure("Meta insights sync"),
+			);
+		};
+		const sweeps = async () => {
+			await dispatchDocBackup(env, true);
+			await reconcileReplyDeadline(env.DATABASE_WRITER?.connectionString, env);
+			if (env.DATABASE_WRITER)
+				await dispatchStandingJobs(
+					env.DATABASE_WRITER.connectionString,
+					controller.scheduledTime,
+					env.LIVE_CHANNEL,
+				).catch(warnScheduledFailure("Doc standing job dispatch"));
+			await cleanQuestionFiles(env.DEAL_DOCUMENTS).catch(
+				warnScheduledFailure("Doc question file cleanup"),
+			);
+			await wakePhonePush(env, scheduledAt.getTime());
+			await runContractDateWarnings(env, scheduledAt).catch(
+				warnScheduledFailure("Contract date warnings dispatch"),
+			);
+			await runMorningDigest(env, scheduledAt).catch(
+				warnScheduledFailure("Morning summary dispatch"),
+			);
+		};
+		return livePublishContext.run(env, () =>
+			Promise.all([marketing(), sweeps()]),
+		);
 	},
 });
 

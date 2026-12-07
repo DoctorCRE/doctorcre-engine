@@ -133,3 +133,61 @@ test("scheduled waits for review close and runs both publishers and paid ads whe
 		);
 	}
 });
+
+test("scheduled observes the Chicago quiet window and quarter-hour cadence", async (t) => {
+	const modules = new Map([
+		["./doc-backup.ts", "dispatchDocBackup"],
+		["./marketing/review-close.ts", "runReviewClose"],
+		["./marketing/bridge.ts", "runPublisher"],
+		["./marketing/direct-publisher.ts", "runDirectPublisher"],
+		["./marketing/meta-sync.ts", "runMetaSync"],
+		["./marketing/ads/guard.ts", "runPaidAds"],
+		["./live/reply-delivery.ts", "reconcileReplyDeadline"],
+		["./doc.ts", "dispatchStandingJobs"],
+		["./doc-attachments.ts", "cleanQuestionFiles"],
+		["./doc-skill-push.ts", "wakePhonePush"],
+		["./deals/date-warnings.ts", "runContractDateWarnings"],
+		["./morning-digest.ts", "runMorningDigest"],
+	]);
+	const entry = new URL("./worker-entry.ts?cron-cadence", import.meta.url);
+	const stubs = `data:text/javascript,${encodeURIComponent(`
+		export const calls = [];
+		${[...modules.values()].map((name) => `export const ${name} = async () => { calls.push("${name}"); };`).join("\n")}
+		export const dispatchClaudeBackup = () => {};
+		export const dispatchDueDocBackup = () => {};
+		export const dueReplyDelivery = () => {};
+	`)}`;
+	const hooks = registerHooks({
+		resolve(specifier, context, nextResolve) {
+			if (specifier === "cloudflare:workers")
+				return { url: workerEntrypointStub, shortCircuit: true };
+			if (context.parentURL === entry.href && modules.has(specifier))
+				return { url: stubs, shortCircuit: true };
+			return nextResolve(specifier, context);
+		},
+	});
+	t.after(() => hooks.deregister());
+	const { calls }: { calls: string[] } = await import(stubs);
+	const { default: app }: typeof import("./worker-entry.ts") = await import(
+		entry.href
+	);
+	const env = { DATABASE_WRITER: { connectionString: "unused" } };
+	for (const [time, runs] of [
+		["2026-01-02T09:00:00Z", false], // 03:00 CST
+		["2026-01-03T00:07:00Z", false], // 18:07 CST
+		["2026-01-02T12:00:00Z", true], // 06:00 CST
+		["2026-07-02T10:45:00Z", false], // 05:45 CDT
+		["2026-07-02T05:00:00Z", true], // 00:00 CDT
+	] as const) {
+		calls.length = 0;
+		await app.scheduled(
+			{ scheduledTime: Date.parse(time), cron: "* * * * *", noRetry() {} },
+			env,
+		);
+		assert.deepEqual(
+			calls.toSorted(),
+			runs ? [...modules.values()].sort() : [],
+			time,
+		);
+	}
+});

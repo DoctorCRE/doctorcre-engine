@@ -967,7 +967,7 @@ commit;`);
 		return import("./worker-entry.ts");
 	}
 
-	for (const recovery of ["approval replay", "minute trigger"] as const) {
+	for (const recovery of ["approval replay", "quarter-hour trigger"] as const) {
 		test(`the ${recovery} recovers a scheduled reply after three failed registrations`, async (t) => {
 			const { default: worker, LiveDoor } = await replyWorker(t);
 			const door = Reflect.construct(LiveDoor, [
@@ -1048,7 +1048,7 @@ commit;`);
 					version: 2,
 				});
 			} else {
-				t.mock.timers.setTime(readyAt + 60_000);
+				t.mock.timers.setTime(start + 15 * 60_000);
 				await worker.scheduled(
 					{
 						cron: "* * * * *",

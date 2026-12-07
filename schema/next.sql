@@ -718,6 +718,7 @@ create constraint trigger deal_plan_date_workflow_todo after update of kind, rea
 
 -- Reads find a party's old ids by party.
 create index outside_id_by_party on outside_id (party_id);
+create index if not exists outside_id_by_deal on outside_id (deal_id, source, value) where deal_id is not null;
 
 create table phase (
 	slug text primary key,
