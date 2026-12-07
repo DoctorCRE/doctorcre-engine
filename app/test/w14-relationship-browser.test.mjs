@@ -736,7 +736,7 @@ for (const width of [1440, 390]) test(`Relationship records open by ID at ${widt
 
 for (const surface of ['graph', 'directory']) for (const [refresh, removed, expected] of [
   ['identical', null, 'demo-build'],
-  ['opener removed', 'party:demo-build', 'demo-won'],
+  ['opener removed', 'party:demo-build', null],
   ['open record removed', 'party:demo-client', 'demo-build'],
   ['no records remain', '*', 'heading'],
 ]) for (const action of ['none', 'Escape', 'close']) test(`Focus follows the ${surface} after ${refresh} and ${action}`, async t => {
@@ -752,6 +752,8 @@ for (const surface of ['graph', 'directory']) for (const [refresh, removed, expe
     await opener.click();
     await dialog.locator('[data-open-node="party:demo-client"]').click();
   }
+  const rows = page.locator(`${scope} [data-node]`);
+  const openerIndex = (await rows.evaluateAll(elements => elements.map(el => el.dataset.node))).indexOf('party:demo-build');
   const dismiss = () => action === 'Escape' ? page.keyboard.press('Escape')
     : dialog.getByRole('button', { name: 'Close relationship' }).click();
   const oldRow = await opener.elementHandle();
@@ -779,7 +781,9 @@ for (const surface of ['graph', 'directory']) for (const [refresh, removed, expe
     const region = surface?.querySelector('#networkCanvas,#networkNodes').id ?? active.tagName.toLowerCase();
     return [region, active.matches('h2') ? 'heading' : active.dataset.node?.split(':').at(-1)];
   });
-  assert.deepEqual(focus, [scope.slice(1), expected], 'Focus stays in the original surface');
+  const replacement = expected ?? (await rows.nth(Math.min(openerIndex, await rows.count() - 1))
+    .getAttribute('data-node')).split(':').at(-1);
+  assert.deepEqual(focus, [scope.slice(1), replacement], 'Focus stays in the original surface');
 });
 
 test('A connection opened inside the drawer becomes the page address', async t => {

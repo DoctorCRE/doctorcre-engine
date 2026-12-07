@@ -45,8 +45,7 @@
         </div>
       </details>
       <div data-layout-slot="status">
-        <time id="networkUpdated">Updating…</time
-        ><button
+        <button
           type="button"
           id="networkRefresh"
           data-layout-refresh
@@ -102,6 +101,7 @@
               ><button id="networkFit" type="button">Fit</button>
             </div>
           </div>
+          <p id="networkSummary"></p>
           <div
             id="networkCanvas"
             class="relationship-canvas"
@@ -131,6 +131,9 @@
         <h2 tabindex="-1">Deals sent</h2>
         <div id="networkReferrals"></div>
       </section>
+      <footer class="relationship-footer">
+        <time id="networkUpdated">Updating…</time>
+      </footer>
     </main>
     <script type="module" src="/js/relationship-network.js"></script>
   </body>

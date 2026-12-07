@@ -1,8 +1,12 @@
-import type { Browser } from "@e2e-dev/web";
+import { type Browser, test as base } from "@e2e-dev/web";
 import { expect, type JsonValue } from "e2e";
 import { emptyNetwork, fullNetwork, lenderId, sparseNetwork } from "../fixtures/relationships-spatial.ts";
 import { isPhone, settled, spatialTest } from "./spatial.ts";
 
+// The shared spatial setup reads the viewport before navigating to Relationships.
+base.beforeEach(async ({ browser }) => {
+  await browser.goto("about:blank");
+});
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
 
@@ -39,6 +43,68 @@ async function open(app: App, browser: Browser, query = "") {
   await expect(browser.locator("#networkNodes :is([data-node], .relationship-empty)").first()).toBeVisible();
   await settled(browser);
 }
+
+test("Relationships puts freshness beneath its panes and keeps Refresh in the toolbar", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  await serve(browser, sparseNetwork);
+  await open(app, browser);
+  await expect(browser.locator("#main footer #networkUpdated")).toHaveText(/^Updated /);
+  await expect(browser.locator("#appToolsSlot #networkRefresh")).toBeVisible();
+  const geometry = await browser.evaluate(() => {
+    const stamp = document.getElementById("networkUpdated");
+    const last = document.querySelector(".relationship-intros");
+    const main = document.getElementById("main");
+    if (!stamp || !last || !main) return null;
+    const bounds = stamp.getBoundingClientRect();
+    const surface = main.getBoundingClientRect();
+    return {
+      belowPanes: bounds.top >= last.getBoundingClientRect().bottom,
+      fits:
+        bounds.width > 0 &&
+        bounds.left >= surface.left &&
+        bounds.right <= surface.right &&
+        bounds.bottom <= surface.bottom,
+    };
+  });
+  expect(geometry).toEqual({ belowPanes: true, fits: true });
+  const page = await contrast(browser);
+  expect(page.text).toEqual([]);
+  expect(page.marks).toEqual([]);
+  if (!(await isPhone(browser))) {
+    expect(page.measured).toContain("relationship edge knows");
+    expect(page.measured).toContain("relationship edge can_introduce");
+  }
+});
+
+test("More connections reveals connected clusters and focuses the first added record", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  await serve(browser, fullNetwork);
+  await open(app, browser);
+  const nodes = () =>
+    browser.evaluate(() =>
+      [...document.querySelectorAll("#networkCanvas [data-node]")].map((node) => node.getAttribute("data-node")),
+    );
+  const before = await nodes();
+  expect(before).toHaveLength(12);
+  const more = browser.locator("#networkMore");
+  await more.focus();
+  await browser.keyboard.press("Enter");
+  const after = await nodes();
+  expect(after).toHaveLength(24);
+  expect(after.slice(0, 12)).toEqual(before);
+  const active = await browser.evaluate(() => document.activeElement?.getAttribute("data-node") ?? null);
+  expect(active).toBe(after[12] ?? "");
+  for (let page = 24; page < 90; page += 12) await more.click();
+  expect(await nodes()).toHaveLength(90);
+  await expect(more).toBeHidden();
+});
 
 for (const [state, network] of states)
   test(`R1 Relationships fills a computer screen without scrolling when ${state}`, {
@@ -523,6 +589,12 @@ function contrast(browser: Browser) {
       ...all("[type='submit']").flatMap((button) => edge("primary edge", button)),
       ...all(".chip").flatMap((chip) => edge("chip edge", chip)),
       ...all("[role='tab'][aria-selected='true']").flatMap((tab) => edge("chosen tab", tab)),
+      ...all(".relationship-edge").map((mark): Mark => {
+        const style = getComputedStyle(mark);
+        const color = channels(style.stroke);
+        color[3] = (color[3] ?? 0) * Number(style.opacity);
+        return [`relationship edge ${mark.getAttribute("data-kind") ?? "introducer"}`, ratio(color, backdrop(mark))];
+      }),
       // A chosen mark is an inset edge or a fill, never an outline, so focus always shows around it.
       ...all(".chip[aria-pressed='true']").map(
         (chip): Mark => [

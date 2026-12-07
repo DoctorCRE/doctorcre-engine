@@ -70,7 +70,14 @@ async function open(t, width=1440, theme='light') {
       reads++;
       if(mode==='fail'||mode==='auth')return route.fulfill({status:mode==='auth'?403:503,json:{error:'unavailable'}});
       const data=structuredClone(recording);data.observed_at=await page.evaluate(()=>new Date().toISOString());data.valid_until=new Date(Date.parse(data.observed_at)+120000).toISOString();
-      if(mode==='many')for(let i=0;i<20;i++)data.nodes.push({...data.nodes[0],id:`party:extra-${i}`,name:`Demo Extra ${i}`});
+      if (mode === 'many') {
+        const lender = data.nodes[0];
+        for (let i = 0; i < 20; i++) {
+          const id = `party:extra-${i}`;
+          data.nodes.push({ ...lender, id, record_id: id, name: `Demo Extra ${i}` });
+          data.edges.push({ id: `example-link-${i}`, from: lender.id, to: id, via: null, kind: 'works_with' });
+        }
+      }
       if(mode==='malformed')data.nodes[0].kind='invented';
       if(mode==='empty')Object.assign(data,{nodes:[],edges:[],suggestions:[],referrals:[]});
       return route.fulfill({json:data});

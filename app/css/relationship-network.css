@@ -86,7 +86,6 @@
 .relationship-filters .chip { border-color: var(--relationship-edge); }
 /* The chosen owner carries an inset edge, not only a tint, and its focus ring still shows around it. */
 .relationship-filters .chip[aria-pressed="true"] { box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
-#networkUpdated { color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
 
 .relationship-tabs { display: flex; gap: var(--space-2); }
 .relationship-tabs button { font-size: var(--font-size-1); background: transparent; border-color: transparent; color: var(--fg-muted); white-space: nowrap; }
@@ -101,17 +100,21 @@
 .relationship-legend [data-kind="deal"] > [aria-hidden] { color: var(--data-3); }
 .relationship-legend [data-kind="lead"] > [aria-hidden] { color: var(--data-4); }
 .relationship-graph-tools { display: flex; gap: var(--space-1); }
+#networkSummary, .relationship-footer { color: var(--fg-muted); font-size: var(--font-size-1); }
+#networkSummary { flex: none; margin: 0; padding: var(--space-2) var(--space-3) 0; }
+#networkSummary:empty { display: none; }
+.relationship-page .relationship-footer { display: block; flex: none; padding: var(--space-1) var(--space-3); }
 .relationship-canvas { min-width: 0; touch-action: pan-y; }
 .relationship-canvas svg { display: block; width: 100%; height: auto; }
 .relationship-node .node-name,
 .relationship-node .node-territory { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/18px var(--font-text); color: var(--fg); }
 .relationship-node .node-territory { color: var(--fg-muted); }
 .relationship-arrow { fill: var(--fg-quiet); }
-.relationship-edge { fill: none; stroke: var(--fg-quiet); stroke-width: 1.5; opacity: 0.6; }
+.relationship-edge { fill: none; stroke: var(--fg-quiet); stroke-width: 1.5; }
 .relationship-edge[data-kind="can_introduce"] { stroke: var(--data-2); stroke-dasharray: 5 6; }
 .relationship-edge[data-kind="referred"],
 .relationship-edge[data-kind="referral"] { stroke: var(--data-3); stroke-width: 2.5; }
-.relationship-edge.active { opacity: 1; stroke: var(--fg); }
+.relationship-edge.active { stroke: var(--fg); }
 
 .relationship-node { cursor: pointer; outline: none; }
 .relationship-node rect {
@@ -242,10 +245,9 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
     display: none;
     flex: none;
     align-self: stretch;
-    width: var(--space-4);
-    margin-inline-start: calc(-1 * var(--space-4));
+    width: var(--hairline-width);
+    margin-inline-start: calc(-1 * var(--hairline-width));
     border-inline-end: var(--hairline-width) solid var(--fg-quiet);
-    background: var(--ground);
   }
   @container scroll-state(scrollable: inline-end) {
     #networkFilters > div::after { display: block; }
@@ -365,7 +367,6 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
   #networkFilters #networkKind { width: 100%; }
   #networkOwner:not([hidden]) { flex-wrap: wrap; }
   .relationship-filters [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-2); }
-  #networkUpdated { display: none; }
   .relationship-graph-panel { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
