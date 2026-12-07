@@ -380,16 +380,22 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 		assert.equal(node(`party:${ended}`), undefined);
 		assert.equal(node(`party:${future}`), undefined);
 	});
-	await t.test("active links, introductions, and deal credits keep contacts visible", () => {
-		for (const party of [linkFrom, linkTo, person, introducer, credited])
-			assert.equal(node(`party:${party}`)?.kind, "contact", party);
-	});
-	await t.test("vendors, clients, leads, and deals can appear without edges", () => {
-		assert.equal(node(`party:${unconnectedVendor}`)?.kind, "vendor");
-		assert.equal(node(`party:${unconnectedClient}`)?.kind, "client");
-		assert.equal(node(`party:${unconnectedLead}`)?.kind, "lead");
-		assert.equal(node(`deal:${unconnectedDeal}`)?.kind, "deal");
-	});
+	await t.test(
+		"active links, introductions, and deal credits keep contacts visible",
+		() => {
+			for (const party of [linkFrom, linkTo, person, introducer, credited])
+				assert.equal(node(`party:${party}`)?.kind, "contact", party);
+		},
+	);
+	await t.test(
+		"vendors, clients, leads, and deals can appear without edges",
+		() => {
+			assert.equal(node(`party:${unconnectedVendor}`)?.kind, "vendor");
+			assert.equal(node(`party:${unconnectedClient}`)?.kind, "client");
+			assert.equal(node(`party:${unconnectedLead}`)?.kind, "lead");
+			assert.equal(node(`deal:${unconnectedDeal}`)?.kind, "deal");
+		},
+	);
 	await t.test(
 		"the graph has valid names and every edge endpoint has a node",
 		() => {
