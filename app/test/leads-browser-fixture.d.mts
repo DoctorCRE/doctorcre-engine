@@ -6,6 +6,7 @@ export function routeLeads(
   options?: {
     getBoard?: typeof workspace;
     actor?: string;
+    engineSignIn?: boolean;
     getReasons?: (args: unknown) => unknown;
     getDetail?: (row: ReturnType<typeof lead> | undefined, args: { correspondence_cursor?: unknown }) => unknown;
   },

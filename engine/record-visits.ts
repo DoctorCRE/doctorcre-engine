@@ -1,6 +1,13 @@
 import { Buffer } from "node:buffer";
 import { Hono } from "hono";
 import { sql, type Transaction } from "kysely";
+import type {
+	AcknowledgeVisitResult,
+	RecordKind,
+	VisitChange as RecordVisitChange,
+	VisitChangeSource,
+	RecordVisitSnapshot as VisitSnapshot,
+} from "../shared/record-visits.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -24,7 +31,13 @@ const MAX_LIVE_SNAPSHOTS = 512;
 const MAX_LIVE_SNAPSHOT_KEYS = 256_000;
 const BIGINT_MAX = 9223372036854775807n;
 
-export type RecordKind = "deal" | "lead" | "client" | "vendor";
+export type {
+	AcknowledgeVisitResult,
+	RecordKind,
+} from "../shared/record-visits.ts";
+
+type VisitChange = RecordVisitChange<JsonValue>;
+export type RecordVisitSnapshot = VisitSnapshot<JsonValue>;
 
 const RECORD_KINDS: readonly RecordKind[] = [
 	"deal",
@@ -39,69 +52,9 @@ function isRecordKind(value: unknown): value is RecordKind {
 	);
 }
 
-type VisitChangeSource = {
-	kind:
-		| "call"
-		| "invoice_email"
-		| "copied"
-		| "next_step"
-		| "critical_date"
-		| "document"
-		| "activity"
-		| "email"
-		| "lead_stage_move";
-	id: string;
-};
-
-type VisitChange = {
-	change_id: string;
-	numeric_change_id: string | null;
-	source_kind: "change" | "imported";
-	table_name: string;
-	action: "insert" | "update" | "delete" | "erase" | "imported";
-	field: string | null;
-	fields: string[];
-	summary: string;
-	prior_known: boolean;
-	prior_value: JsonValue;
-	new_known: boolean;
-	new_value: JsonValue;
-	changed_at: string;
-	who: string | null;
-	job: string | null;
-	source: VisitChangeSource | null;
-	open_url: string | null;
-};
-
-export type RecordVisitSnapshot = {
-	record_kind: RecordKind;
-	record_id: string;
-	baseline: boolean;
-	last_seen_change_id: string;
-	last_seen_at: string | null;
-	baseline_established_at: string | null;
-	snapshot_change_id: string;
-	snapshot_receipt: string;
-	unseen_count: number;
-	has_more: boolean;
-	changed_fields: string[];
-	changes: VisitChange[];
-};
-
 export type AcknowledgeVisitInput = {
 	snapshot_receipt: string;
 	snapshot_change_id?: string | number;
-};
-
-export type AcknowledgeVisitResult = {
-	ok: true;
-	record_kind: RecordKind;
-	record_id: string;
-	baseline_established: boolean;
-	last_seen_change_id: string;
-	last_seen_at: string;
-	baseline_established_at: string;
-	acknowledged_count: number;
 };
 
 // Old-system causes representing automated jobs rather than a partner's own edit (decision 216).

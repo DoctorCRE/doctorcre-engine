@@ -121,6 +121,35 @@ test("Doc skill launches distinguish exact records and skills and keep sessions 
 	);
 });
 
+test("An explicit composer send starts the exact skill session with the partner's question", async () => {
+	const send = client();
+	const deal = await sharedDeal("Example Cedar");
+	const path = `/skill-sessions/deal/${deal.ref.id}/requirement_email` as const;
+	const ask = {
+		idempotency_key: randomUUID(),
+		question: "Draft a note about the example site requirements.",
+		context: { ...deal.ref, skill: "requirement_email" },
+	};
+	assert.equal((await send(path, 200)).conversation_id, null);
+	const [started, replayed] = await Promise.all([
+		send("/turns", 202, ask),
+		send("/turns", 202, ask),
+	]);
+	assert.equal(started.turn.question, ask.question);
+	assert.deepEqual(started.turn.context, ask.context);
+	assert.equal(replayed.turn.id, started.turn.id);
+	assert.equal(
+		(await send(path, 200)).conversation_id,
+		started.conversation_id,
+	);
+	await send("/turns", 409, { ...ask, question: "A changed question." });
+	await send("/turns", 404, {
+		...ask,
+		idempotency_key: randomUUID(),
+		context: { ...ask.context, id: randomUUID() },
+	});
+});
+
 test("Doc skill status follows the exact claim and reruns in the same chat", async () => {
 	const send = client();
 	const deal = await sharedDeal("Example Linden");

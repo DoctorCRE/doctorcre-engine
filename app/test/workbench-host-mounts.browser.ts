@@ -297,7 +297,7 @@ test("Calendar List and Vendors side panels defer Since last visit until visible
           if (url.pathname === "/api/engine/calendar/list") {
             const item = {
               id: STEP_ID,
-              source_kind: "next_step",
+              source_kind: "critical_date",
               owner: "joe",
               title: "Confirm signage dimensions",
               instruction: "Check sign dimensions with landlord",
@@ -309,7 +309,7 @@ test("Calendar List and Vendors side panels defer Since last visit until visible
               group_key: "2026-12-03",
               group_label: "Thu, Dec 3",
               beside: `deal:${DEAL_ID}`,
-              beside_source: `next_step:${STEP_ID}`,
+              beside_source: `critical_date:${STEP_ID}`,
               open_url: `/deals?deal=${DEAL_ID}`,
             };
             return Response.json({

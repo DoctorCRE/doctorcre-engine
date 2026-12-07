@@ -13,12 +13,36 @@ function textNodes(node: Node): Text[] {
   return [...node.childNodes].flatMap(textNodes);
 }
 
-function nodeMatches(node: Text, pattern: RegExp) {
-  return [...node.data.matchAll(pattern)].map((match) => {
-    const range = document.createRange();
-    range.setStart(node, match.index);
-    range.setEnd(node, match.index + match[0].length);
-    return range;
+function textMatches(root: Element, pattern: RegExp) {
+  const runs = new Map<Element, Text[]>();
+  for (const node of textNodes(root)) {
+    const block = node.parentElement?.closest("p, h1, h2, h3, li, th, td") ?? root;
+    const run = runs.get(block) ?? [];
+    run.push(node);
+    runs.set(block, run);
+  }
+  return [...runs.values()].flatMap((nodes) => {
+    let offset = 0;
+    const points = nodes.map((node) => {
+      const start = offset;
+      offset += node.length;
+      return { node, start, end: offset };
+    });
+    return [
+      ...nodes
+        .map((node) => node.data)
+        .join("")
+        .matchAll(pattern),
+    ].flatMap((match) => {
+      const end = match.index + match[0].length;
+      const first = points.find((point) => point.end > match.index);
+      const last = points.find((point) => point.end >= end);
+      if (!first || !last) return [];
+      const range = document.createRange();
+      range.setStart(first.node, match.index - first.start);
+      range.setEnd(last.node, end - last.start);
+      return [range];
+    });
   });
 }
 
@@ -26,7 +50,7 @@ function findRanges(root: ParentNode, query: string): Range[] {
   const needle = query.trim();
   if (!needle) return [];
   const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
-  return [...root.querySelectorAll(searched)].flatMap(textNodes).flatMap((node) => nodeMatches(node, pattern));
+  return [...root.querySelectorAll(searched)].flatMap((element) => textMatches(element, pattern));
 }
 
 const canHighlight = () => typeof Highlight === "function" && "highlights" in CSS;

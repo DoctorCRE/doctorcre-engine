@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { createFixtureClient } from '../js/fixture-client.js';
 import { createLiveClient } from '../js/live-client.js';
+import { relationshipNetworkFixture } from '../js/relationship-network-fixture.js';
 import { agendaSnapshot, dealHref, dealSnapshot, HIDDEN_HOME_WIDGETS, readHomeDashboard, topNewLeads } from '../js/home-dashboard-model.js';
 
 const NOW = Date.parse('2026-10-01T15:00:00Z');
@@ -12,6 +13,24 @@ const board = { schema_version: 'home-agenda.v1', actor: 'joe', deals: [
   { id: 'demo-c', name: 'Demo C', owner: 'joe', attention: true, operating_state: 'parked' },
   { id: 'demo-d', name: 'Demo D', owner: 'joe', attention: true, phase: 'Closed' },
 ] };
+test('Home checks relationship freshness when the feed arrives and stamps successful reads', async () => {
+  const relationships = relationshipNetworkFixture('2026-10-01T14:00:00.000Z');
+  const expiry = Date.parse(relationships.valid_until);
+  const response = Promise.withResolvers();
+  let now = expiry - 1;
+  const client = { getHomeAgenda: async () => board, getRelationshipNetwork: () => response.promise };
+  const read = readHomeDashboard(client, { now: () => now });
+  now = expiry;
+  response.resolve(relationships);
+  const expired = await read;
+  assert.equal(expired.relationships, null);
+  assert.equal(expired.reads.relationships.code, 'invalid_payload');
+  assert.equal(expired.updatedAt, relationships.valid_until);
+
+  const fresh = await readHomeDashboard(client, { now: () => expiry - 1 });
+  assert.equal(fresh.relationships, relationships);
+  assert.equal(fresh.updatedAt, new Date(expiry - 1).toISOString());
+});
 test('Home overdue list matches local board scope; team headline counts retain national accounts', () => {
   const details = new Map(board.deals.map(deal => [deal.id, { critical_dates: [], next_actions: [{ id: `old-${deal.id}`, status: 'open', owner: deal.owner, due_on: '2026-09-30' }] }]));
   const team = dealSnapshot(board, 'team', agendaSnapshot(board, details, { today: '2026-10-01' }));
@@ -64,7 +83,7 @@ test('agenda preserves open dates and tasks, owner scope, future dates, invalid 
   const mine = agendaSnapshot(board, details, { scope: 'mine', today: '2026-10-01' });
   assert.equal(mine.entries.length, 3);
   assert.deepEqual(mine.failed, []);
-  assert.equal(agendaSnapshot(null, details), null);
+  assert.equal(agendaSnapshot(null, details, { today: '2026-10-01' }), null);
 });
 test('held deal tasks stay out of every Home agenda until the hold date', () => {
   const tasks = [
@@ -83,7 +102,9 @@ test('held deal tasks stay out of every Home agenda until the hold date', () => 
   assert.ok(agendaSnapshot(board, details, { today: '2027-01-01' }).entries.some(row => row.key === 'task:held'));
 });
 async function fixtureClient() {
-  return createFixtureClient({ seedUrl: `data:application/json;base64,${Buffer.from(await readFile(new URL('../data/board-seed.json', import.meta.url))).toString('base64')}` });
+  const client = await createFixtureClient({ seedUrl: `data:application/json;base64,${Buffer.from(await readFile(new URL('../data/board-seed.json', import.meta.url))).toString('base64')}` });
+  client.getRelationshipNetwork = async () => relationshipNetworkFixture(new Date(NOW).toISOString());
+  return client;
 }
 test('Home refuses malformed or mixed board and lead reads before publishing success', async t => {
   for (const [name, values] of [
@@ -94,7 +115,7 @@ test('Home refuses malformed or mixed board and lead reads before publishing suc
     client.getHomeAgenda = async () => name === 'board' ? value : board;
     client.getLeadBoard = async () => name === 'leads' ? value : { leads: [] };
     const publications = [];
-    const result = await readHomeDashboard(client, { onUpdate: result => publications.push(result.reads[name].state) });
+    const result = await readHomeDashboard(client, { now: () => NOW, onUpdate: result => publications.push(result.reads[name].state) });
     assert.equal(result.reads[name].state, 'error');
     assert.equal(result.reads[name].code, 'malformed_response');
     assert.equal(result[name], null);
@@ -108,11 +129,11 @@ test('Home accepts verified empty feeds without treating them as malformed', asy
   const client = await fixtureClient();
   client.getHomeAgenda = async () => ({ schema_version: 'home-agenda.v1', actor: 'joe', deals: [] });
   client.getLeadBoard = async () => ({ leads: [] });
-  const result = await readHomeDashboard(client);
+  const result = await readHomeDashboard(client, { now: () => NOW });
   assert.equal(result.reads.board.state, 'read');
   assert.equal(result.reads.leads.state, 'read');
   assert.equal(dealSnapshot(result.board).active, 0);
-  assert.deepEqual(topNewLeads(result.leads), []);
+  assert.deepEqual(topNewLeads(result.leads, { now: NOW }), []);
 });
 
 test('PR124 R2 malformed Home boards never publish a successful read or authoritative counts', async () => {
@@ -125,16 +146,16 @@ test('PR124 R2 malformed Home boards never publish a successful read or authorit
     { ...valid, deals: [...valid.deals, { name: 'Demo missing ID' }] }]) {
     client.getHomeAgenda = async () => invalid;
     const published = [];
-    const result = await readHomeDashboard(client, { onUpdate: result => published.push(result.reads.board.state) });
+    const result = await readHomeDashboard(client, { now: () => NOW, onUpdate: result => published.push(result.reads.board.state) });
     assert.equal(result.reads.board.state, 'error', JSON.stringify(invalid));
     assert.equal(result.board, null);
     assert.equal(dealSnapshot(invalid), null);
-    assert.equal(agendaSnapshot(invalid, new Map()), null);
+    assert.equal(agendaSnapshot(invalid, new Map(), { today: '2026-10-01' }), null);
     assert.ok(!published.includes('read'));
   }
   assert.equal(detailReads, 0, 'malformed identities cannot start detail reads');
   client.getHomeAgenda = async () => ({ ...valid, deals: [] });
-  const empty = await readHomeDashboard(client);
+  const empty = await readHomeDashboard(client, { now: () => NOW });
   assert.equal(empty.reads.board.state, 'read');
   assert.equal(dealSnapshot(empty.board).active, 0, 'validated empty boards retain zero counts');
 });
@@ -147,17 +168,17 @@ test('malformed board identity is unavailable, never a verified empty workload',
         result: { content: [{ type: 'text', text: JSON.stringify(payload) }] },
       })) });
       const client = { ...fixture, getHomeAgenda: options => live.getHomeAgenda(options), getLeadBoard: async () => ({ leads: [] }) };
-      const result = await readHomeDashboard(client);
+      const result = await readHomeDashboard(client, { now: () => NOW });
       assert.equal(result.board, null);
       assert.equal(result.reads.board.state, 'error');
       assert.equal(result.details.size, 0);
       assert.equal(dealSnapshot(payload), null);
-      assert.equal(agendaSnapshot(payload, new Map()), null);
+      assert.equal(agendaSnapshot(payload, new Map(), { today: '2026-10-01' }), null);
       assert.equal(result.reads.leads.state, 'read', 'independent reads remain available');
     });
   }
   const empty = { schema_version: 'home-agenda.v1', actor: 'joe', deals: [] };
-  const result = await readHomeDashboard({ ...fixture, getHomeAgenda: async () => empty, getLeadBoard: async () => ({ leads: [] }) });
+  const result = await readHomeDashboard({ ...fixture, getHomeAgenda: async () => empty, getLeadBoard: async () => ({ leads: [] }) }, { now: () => NOW });
   assert.equal(result.reads.board.state, 'read');
   assert.deepEqual(dealSnapshot(result.board), { active: 0, inMarket: 0, national: 0, flagged: [] });
 });
@@ -166,18 +187,18 @@ test('Home publishes independent ready data with one agenda read and never inven
   const seen = [];
   const client = { getHomeAgenda: async () => { boardReads++; return board; }, getLeadBoard: async () => ({ leads: [] }),
     getDeal: async () => assert.fail('no eager complete records') };
-  const result = await readHomeDashboard(client, { onUpdate: result => seen.push(Boolean(result.board)) });
+  const result = await readHomeDashboard(client, { now: () => NOW, onUpdate: result => seen.push(Boolean(result.board)) });
   assert.equal(boardReads, 1); assert.ok(seen.includes(true));
-  assert.deepEqual(agendaSnapshot(result.board, result.details).failed, ['demo-a', 'demo-b']);
+  assert.deepEqual(agendaSnapshot(result.board, result.details, { today: '2026-10-01' }).failed, ['demo-a', 'demo-b']);
   client.getHomeAgenda = async () => { const error = Error('Signed out'); error.status = 401; throw error; };
-  assert.equal((await readHomeDashboard(client)).unauthorized, true);
+  assert.equal((await readHomeDashboard(client, { now: () => NOW })).unauthorized, true);
   const started = Promise.withResolvers();
   client.getHomeAgenda = ({ signal }) => {
     started.resolve(signal);
     return new Promise(() => {});
   };
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const read = readHomeDashboard(client, { timeoutMs: 10 });
+  const read = readHomeDashboard(client, { now: () => NOW, timeoutMs: 10 });
   const signal = await started.promise;
   t.mock.timers.tick(9);
   assert.equal(signal.aborted, false);
@@ -195,7 +216,7 @@ test('Home rejects incompatible agenda versions, missing actors and duplicate de
   for (const invalid of [{ ...valid, schema_version: 'home-agenda.v2' }, { ...valid, actor: null },
     { ...valid, deals: [valid.deals[0], valid.deals[0]] }]) {
     client.getHomeAgenda = async () => invalid;
-    const result = await readHomeDashboard(client);
+    const result = await readHomeDashboard(client, { now: () => NOW });
     assert.equal(result.reads.board.state, 'error');
     assert.equal(result.board, null);
     assert.equal(result.details.size, 0);
@@ -210,7 +231,7 @@ test('Home reads business feeds without reading Control Room queues', async () =
   for (const method of ['incidentBoard', 'currentWorkItem', 'currentWorkRequests', 'readResourceDashboard', 'scheduleBoard']) {
     client[method] = async () => { systemReads.push(method); throw Error('System data unavailable'); };
   }
-  const result = await readHomeDashboard(client);
+  const result = await readHomeDashboard(client, { now: () => NOW });
   assert.deepEqual(systemReads, []);
   for (const key of ['board', 'leads', 'invoices', 'relationships']) assert.equal(result.reads[key].state, 'read', key);
   assert.equal(result.unauthorized, false);

@@ -93,6 +93,7 @@ import { jobLive, partnerLive } from "./live/routes.ts";
 import { adControls } from "./marketing/ads/controls.ts";
 import { paidAds } from "./marketing/ads/routes.ts";
 import { marketingBrain } from "./marketing/brain.ts";
+import { marketingInquiries } from "./marketing/inquiries/routes.ts";
 import { linkedinSync } from "./marketing/linkedin-sync.ts";
 import {
 	marketingAttributions,
@@ -325,6 +326,7 @@ partnerApi.route("/api/engine", marketingTemplates);
 partnerApi.route("/api/engine", marketingBrain);
 partnerApi.route("/api/engine", marketingReadings);
 partnerApi.route("/api/engine", marketingAttributions);
+partnerApi.route("/api/engine", marketingInquiries);
 partnerApi.route("/api/engine", paidAds);
 partnerApi.route("/api/engine", adControls);
 partnerApi.route("/api/engine/marketing", postReview);

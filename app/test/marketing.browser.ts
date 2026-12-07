@@ -2343,8 +2343,10 @@ test("Scorecard shows paid and organic results for the current Central month bes
   await page.reload();
   await results.getByText("No leads yet", { exact: true }).waitFor();
   await results.getByText("$0.00 of $1,000.00", { exact: true }).waitFor();
+  assert.equal(await results.getByText(/^Inquiries:/).count(), 0);
 
-  engine.paidScorecard.paid = paidResults;
+  engine.paidScorecard.paid = { ...paidResults, inquiries: { new_lead: 4, known_contact: 1, needs_review: 0 } };
+  engine.paidScorecard.organic.inquiries = { new_lead: 3, known_contact: 2, needs_review: 1 };
   engine.paidScorecard.ads = [
     { ...paidResults, ad_id: id(301), name: "Example workspace ad", status: "live" },
     {
@@ -2359,6 +2361,8 @@ test("Scorecard shows paid and organic results for the current Central month bes
   ];
   await page.reload();
   await results.getByText("$150.00 of $1,000.00", { exact: true }).waitFor();
+  await results.getByText("Inquiries: 4 new leads, 1 already known, 0 to review", { exact: true }).waitFor();
+  await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
   for (const number of ["18,200", "240", "190", "4", "$37.50", "210", "3"]) {
     await results.getByText(number, { exact: true }).first().waitFor();
   }
@@ -2374,6 +2378,11 @@ test("Scorecard shows paid and organic results for the current Central month bes
   await page.reload();
   await results.getByText("$150.00 · No ceiling set", { exact: true }).waitFor();
   assert.equal(await rows.count(), 2);
+
+  engine.paidScorecard.ads = [];
+  engine.paidScorecard.paid.inquiries = { new_lead: 0, known_contact: 0, needs_review: 0 };
+  await page.reload();
+  await results.getByText("Inquiries: 3 new leads, 2 already known, 1 to review", { exact: true }).waitFor();
 });
 
 for (const theme of ["light", "dark"] as const)
@@ -2392,6 +2401,8 @@ for (const theme of ["light", "dark"] as const)
       sampleAd(305, "Example failed ad", "failed"),
     ];
     engine.paidScorecard.ceiling_cents = 100000;
+    engine.paidScorecard.paid.inquiries = { new_lead: 1_000, known_contact: 0, needs_review: 0 };
+    engine.paidScorecard.organic.inquiries = { new_lead: 0, known_contact: 1, needs_review: 0 };
     const page = await openMarketing(t, viewports[1], engine, "tab=ads", [], theme);
     const draft = adCard(page, "Example draft");
     const checkLayout = async () => {
@@ -2409,6 +2420,6 @@ for (const theme of ["light", "dark"] as const)
     await form.getByText("Meta daily budget $28.57", { exact: true }).waitFor();
     await checkLayout();
     await page.getByRole("tab", { name: "Scorecard", exact: true }).click();
-    await page.getByRole("region", { name: "Paid ads this month" }).waitFor();
+    await page.getByText("Inquiries: 1,000 new leads, 0 already known, 0 to review", { exact: true }).waitFor();
     await checkLayout();
   });

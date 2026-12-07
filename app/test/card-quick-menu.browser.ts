@@ -495,10 +495,10 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   });
   t.after(() => context.close());
   const page = await context.newPage();
-  await openHome(page, server.origin, "light");
   await page.clock.install();
+  await openHome(page, server.origin, "light");
 
-  // Drifting down cancels the pointer on a pan-y row; the finger then rests past
+  // Panning cancels the pointer on the row; the finger then rests past
   // the settle time and slides left before it lifts.
   const call = homeRow(page, CALL.id);
   await call.scrollIntoViewIfNeeded();
@@ -508,12 +508,25 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   const cdp = await context.newCDPSession(page);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: 340, y: line }] });
   await menuFor(page, CALL.title).waitFor();
+  const pan = await page.evaluateHandle(() => {
+    const state = { ended: false };
+    document.addEventListener(
+      "scrollend",
+      () => {
+        state.ended = true;
+      },
+      { once: true },
+    );
+    return state;
+  });
   for (let drift = 5; drift <= 30; drift += 5)
-    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 340, y: line + drift }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 340, y: line - drift }] });
   await page.clock.fastForward(900);
-  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 230, y: line + 25 }] });
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 230, y: line - 30 }] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await nextPaint(page);
+  // The compositor can keep scrolling after touchend and dismiss the next menu.
+  await page.waitForFunction((state) => state.ended, pan);
+  await pan.dispose();
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0, "the slow slide does not snooze");
 
   // A browser that starts a touch drag cancels the pointer and then fires
@@ -527,10 +540,12 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
     target.dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }));
     target.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true }));
   });
-  await menuFor(page, REVIEW.title).waitFor();
+  const menu = menuFor(page, REVIEW.title);
   await page.clock.fastForward(800);
+  await menu.locator('[role="menuitem"]:focus').waitFor();
   await page.keyboard.press("Escape");
-  assert.equal(await focusedIsTitleOf(page, REVIEW.id), true);
+  await menu.waitFor({ state: "detached" });
+  await row.locator("h3 a:focus").waitFor();
   await page.keyboard.press("Enter");
   await row.locator('h3 a[aria-expanded="true"]').waitFor({ timeout: 2000 });
 

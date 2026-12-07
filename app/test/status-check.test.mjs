@@ -66,6 +66,7 @@ test("the snapshot holds no payload rows", () => {
     [APP_READ_ID]: answered(),
   }, Date.parse(CLOCK));
   assert.equal(snapshot.saved_at, CLOCK);
+  assert.equal(snapshotFromReads({}, 0).saved_at, "1970-01-01T00:00:00.000Z");
   assert.equal(snapshot.reads.length, 1);
   for (const row of snapshot.reads) {
     assert.deepEqual(Object.keys(row).sort(), [...SNAPSHOT_READ_KEYS].sort(), `${row.id} carries a key it may not`);

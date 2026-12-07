@@ -66,14 +66,18 @@ config:
 ---
 flowchart LR
   center["Tracked link"]
-  n0["Link click"]
+  n0["Inquiry offer"]
   center --- n0
-  n1["Marketing attribution"]
+  n1["Link click"]
   center --- n1
-  n2["Marketing posts (area)"]
+  n2["Marketing attribution"]
   center --- n2
-  n3["Paid ads (area)"]
+  n3["Marketing inquiry"]
   center --- n3
+  n4["Marketing posts (area)"]
+  center --- n4
+  n5["Paid ads (area)"]
+  center --- n5
 ```
 
 ### Link click
@@ -108,6 +112,57 @@ flowchart LR
   center --- n1
   n2["Tracked link"]
   center --- n2
+```
+
+### Inquiry offer
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Inquiry offer"]
+  n0["Tracked link"]
+  center --- n0
+```
+
+### Marketing inquiry
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Marketing inquiry"]
+  n0["Marketing inquiry seen"]
+  center --- n0
+  n1["People (area)"]
+  center --- n1
+  n2["Tracked link"]
+  center --- n2
+```
+
+### Marketing inquiry seen
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Marketing inquiry seen"]
+  n0["Marketing inquiry"]
+  center --- n0
+  n1["Users and jobs (area)"]
+  center --- n1
 ```
 
 ### Platform metric
@@ -217,39 +272,45 @@ flowchart LR
 
 | From table and columns                                                          | To table and columns                                              |
 | ------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| [ad_version](next.ad_version.md) (`post_id`, `text_version`)                    | [post_text](next.post_text.md) (`post_id`, `version`)             |
 | [idea_scope](next.idea_scope.md) (`idea_id`)                                    | [idea](next.idea.md) (`id`)                                       |
-| [idea_scope](next.idea_scope.md) (`market_id`)                                  | [market](next.market.md) (`id`)                                   |
-| [idea_scope](next.idea_scope.md) (`practice_stage`)                             | [practice_stage](next.practice_stage.md) (`slug`)                 |
 | [idea_scope](next.idea_scope.md) (`practice_type`)                              | [practice_type](next.practice_type.md) (`slug`)                   |
+| [idea_scope](next.idea_scope.md) (`market_id`)                                  | [market](next.market.md) (`id`)                                   |
 | [idea_source](next.idea_source.md) (`idea_id`)                                  | [idea](next.idea.md) (`id`)                                       |
-| [idea_source](next.idea_source.md) (`item_id`)                                  | [knowledge_item](next.knowledge_item.md) (`id`)                   |
+| [post_text](next.post_text.md) (`post_id`)                                      | [post](next.post.md) (`id`)                                       |
+| [post_text](next.post_text.md) (`post_id`, `previous_version`)                  | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| [post_review](next.post_review.md) (`post_id`)                                  | [post](next.post.md) (`id`)                                       |
+| [post_review](next.post_review.md) (`post_id`, `text_version`)                  | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| [post_quality_check](next.post_quality_check.md) (`post_id`, `text_version`)    | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| [measurement](next.measurement.md) (`platform`, `metric`)                       | [platform_metric](next.platform_metric.md) (`platform`, `metric`) |
+| [metric_sync](next.metric_sync.md) (`owner_party_id`)                           | [party](next.party.md) (`id`)                                     |
+| [tracked_link](next.tracked_link.md) (`post_id`)                                | [post](next.post.md) (`id`)                                       |
 | [link_click](next.link_click.md) (`code`)                                       | [tracked_link](next.tracked_link.md) (`code`)                     |
 | [marketing_attribution](next.marketing_attribution.md) (`party_id`)             | [party](next.party.md) (`id`)                                     |
 | [marketing_attribution](next.marketing_attribution.md) (`post_id`)              | [post](next.post.md) (`id`)                                       |
 | [marketing_attribution](next.marketing_attribution.md) (`link_code`, `post_id`) | [tracked_link](next.tracked_link.md) (`code`, `post_id`)          |
-| [measurement](next.measurement.md) (`platform`, `metric`)                       | [platform_metric](next.platform_metric.md) (`platform`, `metric`) |
-| [metric_sync](next.metric_sync.md) (`owner_party_id`)                           | [party](next.party.md) (`id`)                                     |
 | [post_handoff](next.post_handoff.md) (`post_id`, `text_version`)                | [post_text](next.post_text.md) (`post_id`, `version`)             |
-| [post_quality_check](next.post_quality_check.md) (`post_id`, `text_version`)    | [post_text](next.post_text.md) (`post_id`, `version`)             |
-| [post_review](next.post_review.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                               |
-| [post_review](next.post_review.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                               |
-| [post_review](next.post_review.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                       |
-| [post_review](next.post_review.md) (`post_id`)                                  | [post](next.post.md) (`id`)                                       |
-| [post_review](next.post_review.md) (`post_id`, `text_version`)                  | [post_text](next.post_text.md) (`post_id`, `version`)             |
 | [post_text](next.post_text.md) (`changed_by_user_id`)                           | [app_user](next.app_user.md) (`id`)                               |
-| [post_text](next.post_text.md) (`changed_for_user_id`)                          | [app_user](next.app_user.md) (`id`)                               |
 | [post_text](next.post_text.md) (`changed_by_job`)                               | [job](next.job.md) (`slug`)                                       |
-| [post_text](next.post_text.md) (`post_id`)                                      | [post](next.post.md) (`id`)                                       |
-| [post_text](next.post_text.md) (`post_id`, `previous_version`)                  | [post_text](next.post_text.md) (`post_id`, `version`)             |
+| [post_text](next.post_text.md) (`changed_for_user_id`)                          | [app_user](next.app_user.md) (`id`)                               |
+| [post_review](next.post_review.md) (`changed_by_user_id`)                       | [app_user](next.app_user.md) (`id`)                               |
+| [post_review](next.post_review.md) (`changed_by_job`)                           | [job](next.job.md) (`slug`)                                       |
+| [post_review](next.post_review.md) (`changed_for_user_id`)                      | [app_user](next.app_user.md) (`id`)                               |
+| [idea_scope](next.idea_scope.md) (`practice_stage`)                             | [practice_stage](next.practice_stage.md) (`slug`)                 |
+| [idea_source](next.idea_source.md) (`item_id`)                                  | [knowledge_item](next.knowledge_item.md) (`id`)                   |
+| [ad_version](next.ad_version.md) (`post_id`, `text_version`)                    | [post_text](next.post_text.md) (`post_id`, `version`)             |
 | [tracked_link](next.tracked_link.md) (`ad_id`, `post_id`)                       | [ad](next.ad.md) (`id`, `post_id`)                                |
-| [tracked_link](next.tracked_link.md) (`post_id`)                                | [post](next.post.md) (`id`)                                       |
+| [tracked_link](next.tracked_link.md) (`offer`)                                  | [inquiry_offer](next.inquiry_offer.md) (`slug`)                   |
+| [marketing_inquiry](next.marketing_inquiry.md) (`party_id`)                     | [party](next.party.md) (`id`)                                     |
+| [marketing_inquiry](next.marketing_inquiry.md) (`link_code`, `post_id`)         | [tracked_link](next.tracked_link.md) (`code`, `post_id`)          |
+| [marketing_inquiry](next.marketing_inquiry.md) (`link_code`, `offer`)           | [tracked_link](next.tracked_link.md) (`code`, `offer`)            |
+| [marketing_inquiry_seen](next.marketing_inquiry_seen.md) (`inquiry_id`)         | [marketing_inquiry](next.marketing_inquiry.md) (`id`)             |
+| [marketing_inquiry_seen](next.marketing_inquiry_seen.md) (`seen_by_user_id`)    | [app_user](next.app_user.md) (`id`)                               |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (4) · [Paid ads](viewpoint-paid-ads.md) (2) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (6) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
+[Clients](viewpoint-clients.md) (1) · [Knowledge](viewpoint-knowledge.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (2) · [Marketing posts](viewpoint-marketing-posts.md) (4) · [Paid ads](viewpoint-paid-ads.md) (2) · [People](viewpoint-people.md) (3) · [Property](viewpoint-property.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (7) · [Vendors and territories](viewpoint-vendors-territories.md) (1)
 
 ## Tables
 
@@ -259,6 +320,9 @@ Numbers count foreign keys between the two areas.
 - [Tracked link](next.tracked_link.md)
 - [Link click](next.link_click.md)
 - [Marketing attribution](next.marketing_attribution.md)
+- [Inquiry offer](next.inquiry_offer.md)
+- [Marketing inquiry](next.marketing_inquiry.md)
+- [Marketing inquiry seen](next.marketing_inquiry_seen.md)
 - [Platform metric](next.platform_metric.md)
 - [Post handoff](next.post_handoff.md)
 - [Post quality check](next.post_quality_check.md)

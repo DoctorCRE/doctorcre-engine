@@ -51,6 +51,13 @@ const ad = z.object({
   pending_control: z.object({ action: z.enum(["pause", "resume", "stop"]) }).nullable(),
 });
 const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
+export const platformLabels: Record<string, string> = {
+  linkedin: "LinkedIn",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  x: "X",
+};
+
 export const adsSchema = z.object({
   month: z.object({ month, ceiling_cents: ceiling, committed_cents: money, spent_cents: money }),
   ads_connection: z.enum(["ready", "missing"]),
@@ -66,11 +73,16 @@ const results = z.object({
   leads: z.int(),
   cost_per_lead_cents: money.nullable(),
 });
+const inquiryCounts = z.object({
+  new_lead: z.int().nonnegative(),
+  known_contact: z.int().nonnegative(),
+  needs_review: z.int().nonnegative(),
+});
 export const paidScorecardSchema = z.object({
   month,
   ceiling_cents: ceiling,
-  paid: results,
-  organic: results.pick({ human_clicks: true, leads: true }),
+  paid: results.extend({ inquiries: inquiryCounts.optional() }),
+  organic: results.pick({ human_clicks: true, leads: true }).extend({ inquiries: inquiryCounts.optional() }),
   ads: z.array(results.extend({ ad_id: z.string(), name: z.string(), status: adStatus })),
 });
 export type PaidAds = z.infer<typeof adsSchema>;

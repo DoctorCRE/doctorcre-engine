@@ -35,6 +35,15 @@ function PaidNumbers({ results }: { results: PaidScorecard["paid"] }) {
   );
 }
 
+function InquiryTotals({ results }: { results: NonNullable<PaidScorecard["paid"]["inquiries"]> }) {
+  return (
+    <p>
+      Inquiries: {count.format(results.new_lead)} new leads, {count.format(results.known_contact)} already known,{" "}
+      {count.format(results.needs_review)} to review
+    </p>
+  );
+}
+
 function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () => Promise<unknown> }) {
   if (read.state === "loading") return null;
   if (read.state === "failed")
@@ -50,7 +59,10 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
       </section>
     );
   const { paid, organic, ads, ceiling_cents } = read.data;
-  if (!ads.length && ceiling_cents === null) return null;
+  const hasInquiries = [paid.inquiries, organic.inquiries].some(
+    (totals) => totals && Object.values(totals).some(Boolean),
+  );
+  if (!ads.length && ceiling_cents === null && !hasInquiries) return null;
   const spend =
     ceiling_cents === null
       ? `${dollars(paid.spend_cents)} · No ceiling set`
@@ -66,6 +78,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
             <dd>{spend}</dd>
             <PaidNumbers results={paid} />
           </dl>
+          {paid.inquiries && <InquiryTotals results={paid.inquiries} />}
         </div>
         <div>
           <h3>Organic</h3>
@@ -75,6 +88,7 @@ function PaidSection({ read, reload }: { read: Read<PaidScorecard>; reload: () =
             <dt>Leads</dt>
             <dd>{count.format(organic.leads)}</dd>
           </dl>
+          {organic.inquiries && <InquiryTotals results={organic.inquiries} />}
         </div>
       </div>
       {ads.length > 0 && (

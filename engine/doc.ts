@@ -1315,18 +1315,18 @@ async function reserve(
 	tx: DocTransaction,
 	{ key, args, edit, files, knowledgeDraft }: Ask,
 	{
-		skillLaunch = false,
+		skillLaunch,
 		staged,
 		standing = false,
 	}: {
-		skillLaunch?: boolean;
-		staged?: StagedQuestionFiles;
+		skillLaunch?: "button" | "composer";
+		staged?: StagedQuestionFiles | undefined;
 		standing?: boolean;
 	} = {},
 ) {
 	await lockDocQueue(tx, ACTING_USER);
 	const request_hash = sortedHash(
-		skillLaunch
+		skillLaunch === "button"
 			? { context: args.context, conversation_id: args.conversation_id }
 			: edit
 				? { ...args, edit_from: edit.turn_id }
@@ -1387,7 +1387,7 @@ async function reserve(
 			where t.conversation_id = ${conversation_id} and t.owner_user_id = ${ACTING_USER}
 				and t.id = ${prior.id}`.execute(tx);
 		if (!turn) return reject(404, "not_found");
-		if (turn.state !== "failed" || skillLaunch || files)
+		if (turn.state !== "failed" || skillLaunch === "button" || files)
 			return { conversation_id, turn: await projectTurnContext(tx, turn) };
 		if (latest?.id !== turn.id) reject(409, "turn_superseded");
 		const bound = draftContext.safeParse(turn.context).data;
@@ -1606,37 +1606,78 @@ async function skillSessionStatus(
 	);
 }
 
+function lockSkillSession(tx: DocTransaction, { skill, id }: DocSkillContext) {
+	return sql`select pg_advisory_xact_lock(hashtextextended(
+		'doc-skill:' || ${ACTING_USER}::text || ':' || ${skill} || ':' || ${id}, 0))`.execute(
+		tx,
+	);
+}
+
+async function createSkillConversation(
+	tx: DocTransaction,
+	{ kind, id, skill }: DocSkillContext,
+) {
+	const { id: conversation } = await tx
+		.insertInto("doc_conversation")
+		.values({ owner_user_id: ACTING_USER })
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	await sql`insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id, vendor_id)
+		values (${conversation}, ${ACTING_USER}, ${skill},
+			${kind === "deal" ? id : null}, ${kind === "lead" ? id : null},
+			${kind === "vendor" ? id : null})`.execute(tx);
+	return conversation;
+}
+
 async function launchSkill(
 	tx: DocTransaction,
 	context: DocSkillContext,
 	launch: { key: string; rerun: boolean; question?: string },
 ) {
-	const { kind, id, skill } = context;
 	const current = await skillSessionStatus(tx, context);
 	if (current.conversation_id && !launch.rerun) return current;
-
 	const conversation_id =
-		current.conversation_id ??
-		(
-			await tx
-				.insertInto("doc_conversation")
-				.values({ owner_user_id: ACTING_USER })
-				.returning("id")
-				.executeTakeFirstOrThrow()
-		).id;
-	if (!current.conversation_id) {
-		await sql`insert into doc_skill_session (conversation_id, owner_user_id, skill, deal_id, lead_id, vendor_id)
-			values (${conversation_id}, ${ACTING_USER}, ${skill},
-				${kind === "deal" ? id : null}, ${kind === "lead" ? id : null},
-				${kind === "vendor" ? id : null})`.execute(tx);
-	}
-	const question = launch.question ?? `${skillTitles[skill]} for this ${kind}`;
+		current.conversation_id ?? (await createSkillConversation(tx, context));
+	const question =
+		launch.question ?? `${skillTitles[context.skill]} for this ${context.kind}`;
 	await reserve(
 		tx,
 		{ key: launch.key, args: { question, conversation_id, context } },
-		{ skillLaunch: true },
+		{ skillLaunch: "button" },
 	);
 	return skillSessionStatus(tx, context);
+}
+
+async function reserveComposerTurn(
+	tx: DocTransaction,
+	request: Ask,
+	staged?: StagedQuestionFiles,
+) {
+	const skill =
+		!request.args.conversation_id &&
+		docSkillContext.safeParse(request.args.context).data;
+	if (!skill) return reserve(tx, request, { staged });
+
+	await lockSkillSession(tx, skill);
+	if (skill.kind === "vendor") {
+		const vendor = await readVendorOutreach(tx, skill.id);
+		if (!vendor) return reject(404, "not_found");
+		const { readiness, hold_reason } = vendorOutreachReadiness(vendor);
+		if (readiness !== "ready")
+			throw new SaveRefusal(
+				new Refusal(409, "target_changed", { readiness, hold_reason }),
+			);
+	} else if (!(await readDocRecordPick(tx, skill))) {
+		return reject(404, "not_found");
+	}
+	const current = await skillSessionStatus(tx, skill);
+	const conversation_id =
+		current.conversation_id ?? (await createSkillConversation(tx, skill));
+	return reserve(
+		tx,
+		{ ...request, args: { ...request.args, conversation_id } },
+		{ staged, skillLaunch: "composer" },
+	);
 }
 
 async function skillSession(c: Context<DocEnv>, start: boolean) {
@@ -1662,11 +1703,7 @@ async function skillSession(c: Context<DocEnv>, start: boolean) {
 	}
 	return c.json(
 		await transact(c, async (tx) => {
-			if (launch)
-				await sql`select pg_advisory_xact_lock(hashtextextended(
-					'doc-skill:' || ${ACTING_USER}::text || ':' || ${context.skill} || ':' || ${context.id}, 0))`.execute(
-					tx,
-				);
+			if (launch) await lockSkillSession(tx, context);
 			if (context.kind === "vendor") {
 				const vendor = await readVendorOutreach(tx, context.id);
 				if (!vendor) return reject(404, "not_found");
@@ -2480,9 +2517,10 @@ export function docRoutes() {
 					? await withStagedQuestionFiles(
 							bucket ?? reject(503, "database_unavailable"),
 							request.files,
-							(staged) => transact(c, (tx) => reserve(tx, request, { staged })),
+							(staged) =>
+								transact(c, (tx) => reserveComposerTurn(tx, request, staged)),
 						)
-					: await transact(c, (tx) => reserve(tx, request));
+					: await transact(c, (tx) => reserveComposerTurn(tx, request));
 				return reservedTurnResponse(c, result, request.knowledgeDraft);
 			},
 		)

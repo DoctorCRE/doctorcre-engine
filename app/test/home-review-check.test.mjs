@@ -19,11 +19,11 @@ test('R8 timed-out and disposed Home reads abort the live lead transport', async
     return new Promise((_resolve, reject) => init.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true }));
   } });
   const client = { getHomeAgenda: async () => ({ schema_version: 'home-agenda.v1', actor: 'joe', deals: [] }), getLeadBoard: leads.getLeadBoard };
-  for (let i = 0; i < 3; i++) await readHomeDashboard(client, { timeoutMs: 5 });
+  for (let i = 0; i < 3; i++) await readHomeDashboard(client, { now: () => now, timeoutMs: 5 });
   assert.equal(requests.length, 3);
   assert.ok(requests.every(init => init.signal?.aborted));
   const controller = new AbortController();
-  const pending = readHomeDashboard(client, { signal: controller.signal });
+  const pending = readHomeDashboard(client, { now: () => now, signal: controller.signal });
   controller.abort(); await pending;
   assert.equal(requests.at(-1).signal.aborted, true);
 });

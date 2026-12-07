@@ -208,6 +208,7 @@
 @media (prefers-reduced-motion: reduce) { .doc-chat__status .app-shell-icon { animation: none; } }
 /* The typing box is one rounded well in the conversation's column: it grows with the text up to a cap, then scrolls. */
 .doc-chat__composer {
+  position: relative;
   inline-size: 100%;
   max-inline-size: 728px;
   box-sizing: border-box;
@@ -253,6 +254,36 @@
 .doc-chat__record-chip span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .doc-chat__record-chip .app-shell-icon { flex: none; inline-size: var(--space-4); block-size: var(--space-4); }
 .doc-chat__record-chip:hover { background: var(--surface-3); color: var(--fg); }
+.doc-chat__quick-actions {
+  position: absolute;
+  z-index: 2;
+  inset-inline-start: 0;
+  inset-block-end: calc(100% + var(--space-1));
+  inline-size: min(100%, 24rem);
+  max-block-size: 35dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1);
+  border: var(--hairline-width) solid var(--doc-edge);
+  border-radius: var(--radius-2);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-overlay);
+}
+.doc-chat__quick-actions p { margin: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.doc-chat__quick-actions button {
+  inline-size: 100%;
+  min-block-size: var(--touch);
+  padding-inline: var(--space-2);
+  border: 0;
+  border-radius: var(--radius-1);
+  background: transparent;
+  color: var(--fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.doc-chat__quick-actions :is(button:hover, button[aria-selected="true"]) { background: var(--surface-3); }
+
 .has-app-layout dialog.doc-chat__picker {
   width: min(480px, calc(100% - 2 * var(--space-4)));
   box-sizing: border-box;
@@ -381,6 +412,37 @@
 /* Copy sits beside the Doc label and above each table as a quiet icon; "Copied" shows briefly beside it. */
 .doc-chat__speaker-row { display: flex; align-items: center; gap: var(--space-1); font-size: var(--font-size-1); }
 .doc-chat__answer { display: grid; gap: var(--space-2); min-inline-size: 0; }
+.doc-chat__answer > :is(h1, h2, h3, ol, ul) {
+  margin: 0;
+  font-size: inherit;
+  overflow-wrap: anywhere;
+}
+.doc-chat__answer > :is(h1, h2, h3) {
+  margin-block-start: var(--space-2);
+  font-weight: var(--font-weight-strong);
+}
+.doc-chat__answer > :is(ol, ul) { padding-inline-start: var(--space-5); }
+.doc-chat__answer code {
+  border-radius: var(--radius-1);
+  padding-inline: var(--space-1);
+  background: var(--surface-2);
+  font-size: inherit;
+}
+.doc-chat__answer a { text-decoration: underline; }
+.doc-chat__follow-ups { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; padding: 0; border: 0; min-inline-size: 0; }
+.doc-chat__follow-ups .doc-chat__record-chip {
+  border: var(--hairline-width) solid var(--doc-edge);
+  font-size: var(--font-size-1);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.doc-chat__linked-record {
+  border: var(--hairline-width) solid var(--doc-edge);
+  color: var(--fg);
+  font-weight: var(--font-weight-strong);
+  text-decoration: none;
+}
+
 .doc-chat__table-block { display: grid; min-inline-size: 0; }
 .doc-chat__table-block > .doc-chat__copy { justify-self: end; }
 .doc-chat__copy { display: inline-flex; align-items: center; gap: var(--space-1); }

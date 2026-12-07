@@ -39,7 +39,7 @@ import { fetchRead, mountAutoRefresh, updatedLabel } from "./auto-refresh.mjs";
 import {
   DATASET_LABEL, DATASET_ROUTE, DATASET_SINGULAR, MAX_QUERY_LENGTH,
   SOURCE_LABEL, acceptsResponse, cachedPayload, clientNoteText, createBusinessState, datasetForPath, defaultQuery,
-  displayedFreshness, echoesQuery, emptyCopy, expireSession, filterChips, freshnessSignature, hasActiveFilters,
+  echoesQuery, emptyCopy, expireSession, filterChips, freshnessSignature, hasActiveFilters,
   isSessionExpiry, listPhase, listRequestUrl, ownerPresentation, pageSummary, panelTabTarget,
   parseViewState, partyKindText, recordRequestUrl, recordSections, recordedCode, recordedValue, refusalCopy,
   CLIENT_STATUS_CHIPS, accountCountsUrl, accountsFrom, clientStatusWord, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, clientPlace, defaultSort, placeCounts, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsTiles, sourceIsFresh,
@@ -1252,8 +1252,8 @@ function renderList() {
   dom.listRegion.hidden = tiles;
   renderVendorTerritories();
   if (tiles) { vendorSelection?.bind([]); renderTableFilters(null); return renderTiles(); }
-  const phase = listPhase({ status: list.status, payload: list.payload, query, dataset, signedOut: view.signedOut });
-  view.freshnessKey = list.payload ? freshnessSignature(list.payload, dataset) : null;
+  const phase = listPhase({ status: list.status, payload: list.payload, query, dataset, signedOut: view.signedOut, now: Date.now });
+  view.freshnessKey = list.payload ? freshnessSignature(list.payload, dataset, Date.now) : null;
 
   if (phase === "loading") {
     setHealth("loading");
@@ -1803,7 +1803,7 @@ function renderRecordPanel() {
     return;
   }
   const payload = record.payload;
-  const current = sourceIsFresh(payload.source, dataset);
+  const current = sourceIsFresh(payload.source, dataset, Date.now);
   const owner = ownerPresentation(payload.record);
   const kind = partyKindText(payload.record.party_kind);
   const vendor = dataset === "vendors";
@@ -2560,7 +2560,7 @@ function wireControls() {
 function watchExpiry() {
   return mountLocalTicker({ intervalMs: EXPIRY_TICK_MS, tick: () => {
     if (!view.list.payload || view.list.status === "loading") return;
-    const signature = freshnessSignature(view.list.payload, view.dataset);
+    const signature = freshnessSignature(view.list.payload, view.dataset, Date.now);
     if (signature === view.freshnessKey) return;
     view.freshnessKey = signature;
     renderList();

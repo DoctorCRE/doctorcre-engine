@@ -13,55 +13,46 @@ const places = [
   "Example Vision Center",
   "Sample Surgery Suites",
 ];
-const actions = [
-  "Send the revised letter of intent to",
-  "Call the landlord about",
-  "Review the lease draft for",
-  "Confirm the tour with",
-  "Order the survey for",
-];
-// Steps per day of the month, from the 1st; today (the 3rd) is the busiest day.
+const kinds = ["Option notice", "Rent start", "Lease expiration", "Lease signed", "LOI expiry"];
 const perDay = [2, 3, 6, 1, 0, 2, 3, 1, 2, 0, 1, 3, 2, 1, 4, 2, 1, 0, 2, 3, 1, 2, 2, 1, 0, 1, 2, 3, 1, 2, 1];
-const steps = perDay.flatMap((count, offset) =>
+const deadlines = perDay.flatMap((count, offset) =>
   Array.from({ length: count }, (_, index) => {
     const date = offset + 1;
     const place = places[(date + index) % places.length] ?? "Demo Harbor Dental";
     return {
       id: uuid(100 * date + index),
-      what: `${actions[(date + index) % actions.length] ?? "Call about"} ${place}`,
+      kind: kinds[(date + index) % kinds.length] ?? "Option notice",
       owner: (date + index) % 2 ? "dell" : "joe",
-      record_kind: "deal",
-      record_id: uuid(9000 + ((date + index) % places.length)),
-      record_label: place,
+      deal_id: uuid(9000 + ((date + index) % places.length)),
+      deal_name: place,
       due_on: day(date),
-      days_late: Math.max(0, 3 - date),
-      open_url: null,
-      movable: true,
-      change_id: 1,
+      done: false,
     };
   }),
 );
 
 export const calendarDates: Json = {
   schema_version: "calendar-critical-dates.v1",
-  critical_dates: (
-    [
-      [9, "LOI expiry", "joe", "confirmed"],
-      [15, "Lease commencement", "dell", "proposed"],
-      [15, "Contingency deadline", "joe", "confirmed"],
-      [22, "Option notice", "dell", "proposed"],
-    ] satisfies [number, string, string, string][]
-  ).map(([date, kind, owner, status], index) => ({
-    id: uuid(8000 + index),
-    deal_id: uuid(9000 + index),
-    deal_name: places[index] ?? "Demo Harbor Dental",
-    kind,
-    owner,
-    due_on: day(date),
-    done: false,
-    status,
-  })),
-  next_steps: steps,
+  critical_dates: [
+    ...deadlines,
+    ...(
+      [
+        [9, "LOI expiry", "joe", "confirmed"],
+        [15, "Lease commencement", "dell", "proposed"],
+        [15, "Contingency deadline", "joe", "confirmed"],
+        [22, "Option notice", "dell", "proposed"],
+      ] satisfies [number, string, string, string][]
+    ).map(([date, kind, owner, status], index) => ({
+      id: uuid(8000 + index),
+      deal_id: uuid(9000 + index),
+      deal_name: places[index] ?? "Demo Harbor Dental",
+      kind,
+      owner,
+      due_on: day(date),
+      done: false,
+      status,
+    })),
+  ],
 };
 
 const meeting = (key: string, date: number, start: string, end: string, title: string): Json => ({
@@ -126,38 +117,38 @@ export const calendarMeetings: Json = {
 };
 
 const group = (due: string): [string, string] =>
-  due < "2026-12-03"
-    ? ["late", "Late"]
-    : due === "2026-12-03"
-      ? ["today", "Today"]
-      : due <= "2026-12-05"
-        ? ["this_week", "This week"]
-        : due <= "2026-12-12"
-          ? ["next_week", "Next week"]
-          : ["later", "Later"];
-/** One List page: the first fifty steps by time, each opening its deal beside the list. */
+  due === "2026-12-03"
+    ? ["today", "Today"]
+    : due <= "2026-12-05"
+      ? ["this_week", "This week"]
+      : due <= "2026-12-12"
+        ? ["next_week", "Next week"]
+        : ["later", "Later"];
 export const calendarList: Json = {
   schema_version: "calendar-list.v1",
   as_of: "2026-12-03",
   next_cursor: null,
-  items: steps.slice(0, 50).map((step) => {
-    const [group_key, group_label] = group(step.due_on);
-    return {
-      source_kind: "next_step",
-      id: step.id,
-      owner: step.owner,
-      title: step.what,
-      instruction: null,
-      due_on: step.due_on,
-      hold_until: null,
-      record_kind: "deal",
-      record_id: step.record_id,
-      record_label: step.record_label,
-      beside: `deal:${step.record_id}`,
-      beside_source: `next_step:${step.id}`,
-      open_url: null,
-      group_key,
-      group_label,
-    };
-  }),
+  items: deadlines
+    .filter((date) => date.due_on >= "2026-12-03")
+    .slice(0, 50)
+    .map((date) => {
+      const [group_key, group_label] = group(date.due_on);
+      return {
+        source_kind: "critical_date",
+        id: date.id,
+        owner: date.owner,
+        title: date.kind,
+        instruction: null,
+        due_on: date.due_on,
+        hold_until: null,
+        record_kind: "deal",
+        record_id: date.deal_id,
+        record_label: date.deal_name,
+        beside: `deal:${date.deal_id}`,
+        beside_source: `critical_date:${date.id}`,
+        open_url: `/deals?deal=${date.deal_id}`,
+        group_key,
+        group_label,
+      };
+    }),
 };

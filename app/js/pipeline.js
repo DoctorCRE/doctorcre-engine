@@ -609,7 +609,7 @@ function dealListGroupHtml({ slug, label, deals }, expanded, index) {
   const region = slug === "parked" ? { "aria-label": `${label} · ${deals.length}` } : { "aria-labelledby": headingId };
   const rows = !expanded ? [] : slug === 'closed'
     ? deals.map(deal => closedCardHtml(deal, 'row'))
-    : urgencyOrder(deals).map(rowHtml);
+    : urgencyOrder(deals, businessDay()).map(rowHtml);
   return el("section", { "class": "deal-list-phase", "data-column": slug, ...region },
     el("h3", { "id": headingId },
       el("button", { "type": "button", "data-collapse-stage": slug, "aria-expanded": expanded }, label, " ", el("small", null, deals.length)),
@@ -738,7 +738,7 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   preserveBoardFocus({ board, document, announce, paint() {
     for (const child of [...board.children]) if (child !== lane) child.remove();
     const content = fragment(list ? dealListHtml(grouped, closed) : [grouped.columns.map((column) => {
-      const cards = urgencyOrder(column.deals);
+      const cards = urgencyOrder(column.deals, businessDay());
       const collapsed = state.boardFolds.has(column.slug);
       const chosen = state.lifted && state.target === column.slug;
       return el("section", { "class": "kanban-column", "data-column": column.slug, ...(!state.boardFromEngine && !cards.length && !state.showEmptyStages ? { "data-hide-empty": "true" } : null), "data-collapsed": collapsed, ...(chosen ? { "data-drop": "true" } : null), "aria-label": `${column.label}, ${cards.length} cards` },
@@ -1317,7 +1317,7 @@ async function runFollowUp(operationKey, step) {
     const seen = pending ? pending.request.seen_change_id
       : step.verb === 'add-critical-date' && !state.nextDealSaves ? undefined : deal?.seen;
     if (Number.isSafeInteger(seen)) {
-      args = step.verb === 'add-deal-note' ? dealNoteArgs(args, seen, pending) : { ...args, seen_change_id: seen };
+      args = step.verb === 'add-deal-note' ? dealNoteArgs(args, seen, pending, new Date().toISOString()) : { ...args, seen_change_id: seen };
     }
   }
   if (step.verb === 'set-next-step') {

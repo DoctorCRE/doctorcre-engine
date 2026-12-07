@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, rm } from "node:fs/promises";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,48 +13,56 @@ const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
 const today = "2026-10-20";
-const dealUrl = "/deals?deal=qa-deal-1&focus=next-step&step=late-estoppel";
-const vendorUrl = "/relationships?node=party:synthetic-vendor";
-
-const step = (id: string, due_on: string, what: string, days_late = 0, open_url = vendorUrl) => ({
-  id,
-  what,
-  why: null,
-  owner: "dell",
-  record_kind: "vendor",
-  record_label: "Synthetic vendor",
-  due_on,
-  display_on: due_on < today ? today : due_on,
-  days_late,
-  open_url,
-});
+const dealUrl = "/deals?deal=qa-deal-1";
+const titles = ["Lease review", "2 stops", "Option notice", "Rent start"];
 const calendar = {
   schema_version: "calendar-critical-dates.v1",
-  critical_dates: [
-    {
-      id: "d-1",
-      deal_id: "qa-deal-1",
-      deal_name: "Synthetic lease",
-      kind: "LOI expiry",
-      owner: "joe",
-      due_on: "2026-10-27",
-      done: false,
-    },
-  ],
+  critical_dates: ["Option notice", "Rent start", "Lease expiration", "Lease signed"].map((kind, index) => ({
+    id: `d-${index}`,
+    deal_id: "qa-deal-1",
+    deal_name: "Synthetic lease",
+    kind,
+    owner: "joe",
+    due_on: [today, today, "2026-10-27", "2026-11-05"][index],
+    done: false,
+  })),
   next_steps: [
+    { id: "late", due_on: "2026-10-15", days_late: 5 },
+    { id: "due", due_on: today, days_late: 0 },
+    { id: "future", due_on: "2026-10-23", days_late: 0 },
+  ].map((step) => ({
+    ...step,
+    what: "Synthetic reminder",
+    owner: "dell",
+    record_label: "Synthetic lease",
+    open_url: dealUrl,
+  })),
+};
+const schedule = {
+  schema_version: "calendar-meetings.v1",
+  meetings: [
     {
-      ...step("late-estoppel", "2026-10-06", "Send the synthetic estoppel", 14, dealUrl),
-      record_kind: "deal",
-      record_label: "Synthetic lease",
+      partner: "joe",
+      name: "Example partner",
+      state: "ready",
+      items: [
+        {
+          title: titles[0],
+          start: `${today}T15:00:00Z`,
+          possible_deals: [{ name: "Synthetic lease", open_url: dealUrl }],
+        },
+      ],
     },
-    step("late-landlord", "2026-10-15", "Call the synthetic landlord", 5),
-    step("soon", "2026-10-23", "Confirm the synthetic suite plan"),
-    step("outside", "2026-11-05", "Synthetic step past two weeks"),
-    step("far", "2026-12-30", "Check in with Sam (vendor)"),
   ],
+  tours: {
+    state: "ready",
+    items: [
+      { id: "t1", planned_on: today, deal_name: "Synthetic lease", owner: "dell", stop_count: 2, open_url: dealUrl },
+    ],
+  },
 };
 
-test("Calendar puts each dated item on its own day, lists late steps on today and limits Coming up to two weeks", async (t) => {
+test("Calendar shows commitments and excludes reminders in every dated view and its day sheet", async (t) => {
   const outDir = await temporaryDirectory("calendar-dated-days-");
   t.after(() => rm(outDir, { recursive: true, force: true }));
   await buildArtifact({ root, outDir, commit: "0".repeat(40) });
@@ -62,14 +70,9 @@ test("Calendar puts each dated item on its own day, lists late steps on today an
   t.after(() => server.close());
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const evidence = join(root, "test-artifacts/calendar-dated-days");
-  await mkdir(evidence, { recursive: true });
-
-  for (const [width, height] of [
-    [1280, 800],
-    [1440, 900],
-  ] as const)
-    await t.test(`${width}x${height}`, async (t) => {
+  for (const width of [1440, 390])
+    await t.test(`${width}px`, async () => {
+      const height = 900;
       const { page, close } = await browser.newRoutedPage({ viewport: { width, height }, reducedMotion: "reduce" });
       try {
         await page.clock.install({ time: new Date("2026-10-20T15:00:00Z") });
@@ -80,6 +83,7 @@ test("Calendar puts each dated item on its own day, lists late steps on today an
           const url = new URL(request.url());
           if (url.origin !== app) return route.abort();
           if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: calendar });
+          if (url.pathname === "/api/engine/calendar/meetings") return route.fulfill({ json: schedule });
           const response = await page.request.fetch(`${server.origin}${url.pathname}${url.search}`, {
             method: request.method(),
             data: request.postData() ?? undefined,
@@ -90,88 +94,43 @@ test("Calendar puts each dated item on its own day, lists late steps on today an
         await page.request.post(`${server.origin}/api/test/seed`, {
           data: { namespace: `calendar-dated-days-${width}`, reset: true },
         });
-        await page.goto(`${app}/calendar?view=month&d=2026-10-01`);
-        await expect(page.locator("#calAsOf")).toContainText("Updated");
-        const grid = page.locator("#calGrid");
-        const cell = (day: string) => grid.locator(`.cal-day[data-day="${day}"]`);
-
-        await t.test("each late step also sits on its own due day", async () => {
-          const estoppel = cell("2026-10-06").getByRole("button", { name: /Send the synthetic estoppel/ });
-          await expect(estoppel).toBeVisible();
-          await expect(estoppel).toHaveAttribute("data-band", "overdue");
-          await expect(cell("2026-10-15").getByRole("button", { name: /Call the synthetic landlord/ })).toBeVisible();
-          await expect(
-            cell("2026-10-23").getByRole("button", { name: /Confirm the synthetic suite plan/ }),
-          ).toBeVisible();
-          await expect(page.locator("#calCount")).toHaveText("3 next steps · 1 critical date");
-        });
-
-        await t.test("today lists its late steps by name, never as a bare count", async () => {
-          const chips = cell(today).locator(".cal-chip");
-          await expect(chips).toHaveText(["Send the synthetic estoppel", "Call the synthetic landlord"]);
-          await expect(chips.first()).toHaveAttribute("data-band", "overdue");
-          await expect(chips.first()).toHaveAccessibleName(
-            "Next step · Send the synthetic estoppel · Deal Synthetic lease · Dell · 14 days ago",
-          );
-        });
-
-        await t.test("the whole month fits one screen", async () => {
-          const fit = await page.evaluate(() => ({
-            lastWeekBottom:
-              document.querySelector("#calGrid .cal-week:last-child")?.getBoundingClientRect().bottom ?? 0,
-            pageHeight: document.documentElement.scrollHeight,
-          }));
-          assert.ok(fit.lastWeekBottom <= height && fit.pageHeight <= height, JSON.stringify(fit));
-        });
-        await page.screenshot({ path: join(evidence, `month-${width}.png`) });
-
-        await t.test("a late chip on today opens today's Late group, each entry in the one template", async () => {
-          await cell(today)
-            .getByRole("button", { name: /^Next step · Call the synthetic landlord/ })
-            .click();
-          await expect(page.locator("#dayPanelTitle")).toHaveText(/Oct 20/);
-          const late = page.locator("#dayPanelBody").getByRole("region", { name: "Late" });
-          const entries = late.locator(".cal-day-entry");
-          await expect(entries).toHaveCount(2);
-          await expect(entries.nth(1)).toHaveAttribute("data-focus", "true");
-          await expect(entries.first().locator("small")).toHaveText("Next step · Dell");
-          await expect(entries.first().locator("h3")).toHaveText("Send the synthetic estoppel");
-          await expect(entries.first().locator(".cal-entry-for")).toHaveText("Deal Synthetic lease");
-          await expect(entries.first().locator(".cal-entry-when")).toHaveText("14 days late · Due Oct 6");
-          await expect(entries.nth(1).locator(".cal-entry-for")).toHaveText("Vendor Synthetic vendor");
-          await expect(late.getByRole("link", { name: "Synthetic lease" })).toHaveAttribute("href", dealUrl);
-          await expect(late.getByRole("link", { name: "Synthetic vendor" })).toHaveAttribute("href", vendorUrl);
-          await page.screenshot({ path: join(evidence, `late-${width}.png`) });
-          await late.getByRole("link", { name: "Synthetic vendor" }).click();
-          await page.waitForURL((url) => url.pathname === "/relationships");
-          await page.goBack();
+        for (const view of ["month", "week", "day"]) {
+          await page.goto(`${app}/calendar?view=${view}&d=${today}`);
           await expect(page.locator("#calAsOf")).toContainText("Updated");
-        });
+          const grid = page.locator("#calGrid");
+          const cell = grid.locator(`.cal-day[data-day="${today}"]`);
+          await expect(cell.locator(".cal-chip")).toHaveCount(titles.length);
+          const count = view === "month" ? "3 critical dates" : "2 critical dates";
+          await expect(page.locator("#calCount")).toHaveText(`${count} · 1 meeting · 1 tour`);
+          await expect(grid).not.toContainText("Synthetic reminder");
+          await expect(grid.locator('.cal-day[data-day="2026-10-15"] .cal-chip')).toHaveCount(0);
 
-        await t.test("Coming up lists only the next 14 days", async () => {
-          await page.goto(`${app}/calendar?view=week&d=${today}`);
-          const comingUp = page.getByRole("region", { name: "Coming up" });
-          await expect(comingUp.locator(".cal-agenda-item time")).toHaveText(["Oct 23", "Oct 27"]);
-          await expect(comingUp.locator(".cal-agenda-detail small")).toHaveText([
-            "Vendor Synthetic vendor · Dell",
-            "Deal Synthetic lease · Joe",
-          ]);
-          await expect(comingUp).not.toContainText("Check in with Sam");
-          await page.screenshot({ path: join(evidence, `week-${width}.png`) });
-        });
+          const meeting = cell.getByRole("button", { name: /Lease review/ });
+          if (await meeting.isVisible()) await meeting.click();
+          else await cell.getByRole("button", { name: /more on/ }).click();
+          const panel = page.locator("#dayPanel");
+          await expect(panel).toBeVisible();
+          await expect(panel.locator(".cal-day-entry")).toHaveCount(titles.length);
+          for (const title of titles) {
+            const item = panel
+              .locator(".cal-day-entry")
+              .filter({ has: page.getByRole("heading", { name: title, exact: true }) });
+            await expect(item.getByRole("link", { name: "Synthetic lease" })).toHaveAttribute("href", dealUrl);
+          }
+          await expect(panel).not.toContainText("Synthetic reminder");
+          await expect(panel.getByRole("button", { name: /Add step|Move step/ })).toHaveCount(0);
+          await page.getByRole("button", { name: "Close day" }).click();
+        }
 
-        await t.test("Day view of today lists the late steps in its band with their record and owner", async () => {
-          await page.getByRole("button", { name: "Today", exact: true }).click();
-          await expect(page.locator("#calPeriod")).toHaveText("Tuesday, Oct 20, 2026");
-          await expect(grid.locator(".cal-chips .cal-chip-label")).toHaveText([
-            "Send the synthetic estoppel",
-            "Call the synthetic landlord",
-          ]);
-          await expect(grid.locator(".cal-chips .cal-chip-deal")).toHaveText([
-            "Deal Synthetic lease · Dell",
-            "Vendor Synthetic vendor · Dell",
-          ]);
-        });
+        await page.goto(`${app}/calendar?view=week&d=${today}`);
+        const comingUp = page.getByRole("region", { name: "Coming up" });
+        await expect(comingUp.locator(".cal-agenda-item time")).toHaveText(["Oct 27"]);
+        await expect(comingUp).toContainText("Lease expiration");
+
+        await page.goto(`${app}/calendar?view=day&d=2026-10-23&day=2026-10-23`);
+        await expect(page.locator("#calCount")).toHaveText("0 items");
+        await expect(page.locator("#dayPanelBody")).toHaveText("No events scheduled.");
+        assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       } finally {
         await close();
       }

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { sql, type Transaction, type Updateable } from "kysely";
+import type { DealFieldUndoReceipt } from "../../shared/deal-field-history.ts";
 import {
 	answerNextRead,
 	checkFields,
@@ -73,19 +74,7 @@ export type UndoDealFieldRestoreInput = {
 	idempotency_key: string;
 };
 
-export type DealFieldUndoReceipt = {
-	receipt_id: string;
-	deal_id: string;
-	kind: "undo";
-	source: "restore_undo";
-	undoes_restore_id: string;
-	change_id: number;
-	actor: string;
-	who: string | null;
-	undone_at: string;
-	already_undone?: true;
-	fields: DealFieldRestoreEntry[];
-};
+export type { DealFieldUndoReceipt } from "../../shared/deal-field-history.ts";
 
 type LockedDealRow = {
 	id: string;

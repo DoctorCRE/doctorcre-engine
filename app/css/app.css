@@ -180,7 +180,6 @@ tr.parked .park-button { border-color: var(--hairline-strong); color: var(--fg);
 .parking-banner { display: grid; gap: var(--space-1); margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, transparent); border-radius: var(--radius-2); background: var(--surface-1); font-size: var(--font-size-1); }
 .parking-banner b { font-weight: var(--font-weight-strong); }
 .parking-banner small { color: var(--fg-muted); font-size: var(--font-size-1); }
-.detail-header-actions { display: flex; align-items: center; gap: var(--space-2); }
 .form-guidance { margin: 0; padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg-muted); font-size: var(--font-size-1); }
 
 /* ------------------------------------------------------------ national accounts */
@@ -278,16 +277,9 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 
 .deal-dialog { width: min(960px, calc(100vw - 24px)); }
 .deal-dialog article { max-height: calc(100vh - 28px); overflow: auto; }
-.deal-content { padding: var(--space-5); }
-.deal-summary { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-3); }
-.detail-card { padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); }
-.detail-card label { display: block; color: var(--fg-muted); font-size: var(--font-size-1); }
-.detail-card p { margin: var(--space-1) 0 0; font-size: var(--font-size-1); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 .detail-section { margin-top: var(--space-5); }
 .detail-section h3 { margin: 0 0 var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
 .detail-list { display: grid; gap: var(--space-2); }
-.detail-row { padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); font-size: var(--font-size-1); }
-.detail-row small { display: block; margin-top: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
 
 /* ------------------------------------------------------------ call mode */
 .call-mode-dialog { width: min(560px, calc(100vw - 24px)); }
@@ -356,9 +348,6 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 .receipts-jump:hover { color: var(--fg); background: var(--surface-2); }
 .receipts-count { display: grid; place-items: center; min-width: 22px; height: 22px; padding: 0 var(--space-1); border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 .receipts { margin-top: var(--space-6); }
-.receipts-head { display: flex; align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: var(--space-3); }
-.receipts-head h2 { margin: 0; font-size: var(--font-size-3); }
-.receipts-note { max-width: 52ch; margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 .receipts-live { min-height: 14px; margin: var(--space-3) 0 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 .receipts-live:empty { min-height: 0; margin: 0; }
 #receiptsTitle:focus { outline: none; }
@@ -383,7 +372,7 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 /* ------------------------------------------------------------ phone */
 /* QA batch 1: at phone width the strips scroll inside their own regions, never the page. */
 .shell, .toolbar, .board-sticky, #boardSection { min-width: 0; max-width: 100%; }
-.focus, .table-frame, .app-section-tabs, .deal-page-views { max-width: 100%; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
+.focus, .table-frame, .app-section-tabs { max-width: 100%; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--hairline-strong) transparent; }
 .focus::-webkit-scrollbar, .table-frame::-webkit-scrollbar { height: 8px; background: transparent; }
 .focus::-webkit-scrollbar-thumb, .table-frame::-webkit-scrollbar-thumb { border-radius: var(--radius-2); background: var(--hairline-strong); }
 
@@ -399,7 +388,6 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
   .shell { padding-top: var(--space-4); }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .sticky-table-header span { padding: var(--space-2); }
-  .deal-summary { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 680px) {
   html, body { max-width: 100%; overflow-x: clip; }
@@ -432,7 +420,6 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
   .account-card { padding: var(--space-4); }
   .account-metrics { gap: var(--space-2) var(--space-3); }
   .field-row { grid-template-columns: 1fr; }
-  .deal-summary { grid-template-columns: 1fr; }
   .confirm-dock { left: var(--space-2); right: var(--space-2); bottom: calc(var(--layout-bottom, 0px) + var(--space-2)); }
   .toast { width: calc(100vw - 20px); text-align: center; }
   .agenda-panel { padding: var(--space-4); }
@@ -451,7 +438,6 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
   .vendor-draft { grid-column: auto; }
   .post-call-card-actions { flex-direction: column; }
   .vendor-draft .create-draft { width: 100%; }
-  .receipts-head { flex-direction: column; gap: var(--space-2); }
   .receipt-actions .receipt-undo { width: 100%; }
 }
 

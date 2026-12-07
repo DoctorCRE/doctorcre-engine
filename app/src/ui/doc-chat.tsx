@@ -25,7 +25,7 @@ import { dealSkill, dealSkillNames, dealSkillSession, tourAskContext, tourStopLa
 import { docQuestionDraft } from "./device-text";
 import { QuestionPicture } from "./doc-chat-attachments";
 import { askedQuestions, type QuestionRecall, recallQuestion, withQuote } from "./doc-chat-composer";
-import { type AnswerTable, answerBlocks, answerClip, answerTableClip, CopyButton } from "./doc-chat-copy";
+import { answerClip, answerTableClip, CopyButton } from "./doc-chat-copy";
 import { FindBar } from "./doc-chat-find";
 import { JumpToLatest, useFollowLatest } from "./doc-chat-follow";
 import { Icon, icons } from "./doc-chat-icons";
@@ -60,7 +60,9 @@ import {
   waitingMessage,
 } from "./doc-link";
 import { ApprovalDetails, type ApprovalScope, approvalScope } from "./doc-link-settings";
+import { type AnswerTable, answerBlocks, DocMarkdown } from "./doc-markdown";
 import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
+import { docWorkflowList, type QuickAction, useDocQuickActions, type WorkflowLaunch } from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
 import { isWellFormedUtf16 } from "./home/email-quote.ts";
 import { DocReplySchedulePreview } from "./home/reply-schedule-panel.tsx";
@@ -155,6 +157,7 @@ const documentSkill = z.discriminatedUnion("kind", [
   skillContext.omit({ documents: true }).extend({ kind: z.literal("lead"), skill: z.literal("lead_outreach") }),
 ]);
 const recordSkillContext = z.union([outreachContext, documentSkill]);
+const linkedRecordRef = z.union([dealRef, recordRef.extend({ kind: z.literal("lead") }), vendorRef]);
 const documentPrompts = {
   client_website: "Drop MLS reports or paste property links",
   compare_lois: "Ask Doc or drop LOIs",
@@ -543,6 +546,18 @@ const answer = z.object({
   ]),
   artifact: websitePreview.optional(),
   visuals: docVisuals,
+  follow_ups: z
+    .array(
+      z
+        .string()
+        .regex(/^[^\p{Cc}\p{Zl}\p{Zp}]+$/u)
+        .trim()
+        .min(1)
+        .max(120),
+    )
+    .max(3)
+    .optional()
+    .catch(undefined),
 });
 const confirmation = z.discriminatedUnion("kind", [
   ...skillReceipt.options,
@@ -714,6 +729,7 @@ type Ask = Pick<Turn, "question" | "idempotency_key"> & {
     | EmailQuoteAsk
     | z.infer<typeof draftRequest>
     | z.infer<typeof skillContext>
+    | z.infer<typeof outreachContext>
     | z.infer<typeof emailRevisionContext>;
 };
 type QuestionFile = { id: string; file: File };
@@ -775,7 +791,7 @@ const initialDraft = initialId
       id: params.get("draft"),
       version: Number(params.get("version")),
     }).data;
-const invoiceDeal = recordRef.safeParse({ kind: "deal", id: params.get("deal") }).data;
+const invoiceDeal = dealRef.safeParse({ kind: "deal", id: params.get("deal") }).data;
 const invoiceKey = params.get("invoice");
 const initialInvoice =
   !initialId &&
@@ -857,7 +873,20 @@ const initialTourAsk =
         tour_stop: params.get("tour_stop"),
       }).data
     : undefined;
-const initialContext = initialDraft ?? initialInvoice?.deal ?? initialEmail ?? initialDealFollowUp ?? initialTourAsk;
+const initialLinkedRecord = !initialId
+  ? (invoiceDeal ??
+    linkedRecordRef.safeParse({ kind: "lead", id: params.get("lead") }).data ??
+    linkedRecordRef.safeParse({ kind: "vendor", id: params.get("vendor") }).data)
+  : undefined;
+const initialContext =
+  initialDraft ??
+  initialInvoice?.deal ??
+  initialEmail ??
+  initialDealFollowUp ??
+  initialTourAsk ??
+  (initialLinkedRecord?.kind === "vendor"
+    ? ({ ...initialLinkedRecord, skill: "vendor_outreach" } satisfies z.infer<typeof vendorOutreach>)
+    : initialLinkedRecord);
 const tourQuestion = initialTourAsk
   ? `Tell me more about the “${tourStopLabels[initialTourAsk.tour_stop]}” stop on this deal.`
   : "";
@@ -867,7 +896,7 @@ const composerId = initialEmailQuote
     ? `${initialContext.workflow}:${"proposal_id" in initialContext ? initialContext.proposal_id : initialContext.id}`
     : initialTourAsk
       ? `tour:${initialTourAsk.id}:${initialTourAsk.tour_turn_id}:${initialTourAsk.tour_stop}`
-      : (initialDraft?.id ?? initialInvoice?.key ?? initialEmail?.id ?? null);
+      : (initialDraft?.id ?? initialInvoice?.key ?? initialEmail?.id ?? initialLinkedRecord?.id ?? null);
 const draftChangeText = {
   changed: "This draft has a newer revision.",
   gone: "This draft is no longer pending.",
@@ -915,6 +944,8 @@ function chatHref(id: string | null, shareId?: string) {
   query.delete("version");
   query.delete("invoice");
   query.delete("deal");
+  query.delete("lead");
+  query.delete("vendor");
   query.delete("email");
   query.delete("workflow");
   query.delete("proposal");
@@ -1209,17 +1240,71 @@ function FiledDocumentText({ record, file, onClose }: { record: DocumentSkill; f
 }
 
 const pickerKind = { deal: "Deal", lead: "Lead", client: "Client" };
+const linkedRecordName = { ...pickerKind, vendor: "Vendor", email: "Email" };
+type LinkedRecord = z.infer<typeof linkedRecordRef>;
+
+function WorkflowRecordBadge({ record, label }: { record: LinkedRecord; label?: string | undefined }) {
+  return (
+    <div className="doc-chat__record-chips">
+      <a
+        className="doc-chat__record-chip doc-chat__linked-record"
+        href={emailDestination[record.kind] + record.id}
+        aria-label={`Linked ${record.kind}: ${label ?? linkedRecordName[record.kind]}`}
+      >
+        <Icon path={sourceIcon[record.kind]} />
+        <span>{label ?? linkedRecordName[record.kind]}</span>
+      </a>
+    </div>
+  );
+}
+
+const linkedRecordReads = {
+  deal: {
+    folder: "deals",
+    schema: z.object({ name: z.string() }).transform(({ name }) => name),
+  },
+  lead: {
+    folder: "leads",
+    schema: z.object({ detail: z.object({ name: z.string() }) }).transform(({ detail }) => detail.name),
+  },
+  vendor: {
+    folder: "vendors",
+    schema: z.object({ record: z.object({ name: z.string() }) }).transform(({ record }) => record.name),
+  },
+};
+
+function useLinkedRecordLabel(record: LinkedRecord | undefined, knownLabel: string | undefined) {
+  const [read, setRead] = useState<{ key: string; label: string }>();
+  const kind = record?.kind;
+  const id = record?.id;
+  const key = kind && id ? `${kind}:${id}` : undefined;
+  useEffect(() => {
+    if (!kind || !id || !key || knownLabel) return;
+    const { folder, schema } = linkedRecordReads[kind];
+    const controller = new AbortController();
+    const { signal } = controller;
+    void docFetch(`/api/engine/${folder}/${id}`, schema, { signal, boundRead: true })
+      .then((label) => {
+        if (!signal.aborted) setRead({ key, label });
+      })
+      .catch((error: unknown) => reportDocReadFailure("read linked record", error, signal));
+    return () => controller.abort();
+  }, [kind, id, key, knownLabel]);
+  return knownLabel ?? (read?.key === key ? read?.label : undefined);
+}
 type PickerResult = { term: string; records: PickerRecord[] | null };
 
 function DocRecordPicker({
   firstPick,
   leadOnly = false,
+  recordKind,
   picked = [],
   onClose,
   onPick,
 }: {
   firstPick?: PickerRecord | undefined;
   leadOnly?: boolean;
+  recordKind?: keyof typeof pickerKind | undefined;
   picked?: string[];
   onClose: () => void;
   onPick: (record: PickerRecord) => void;
@@ -1231,7 +1316,10 @@ function DocRecordPicker({
   const term = query.trim();
   const records = result?.term === term ? result.records : undefined;
   const choices = records
-    ?.filter(({ ref }) => !leadOnly || (ref.kind === "lead" && !picked.includes(ref.id)))
+    ?.filter(
+      ({ ref }) =>
+        (!recordKind || ref.kind === recordKind) && (!leadOnly || (ref.kind === "lead" && !picked.includes(ref.id))),
+    )
     .map((record) => ({
       record,
       details: [
@@ -1280,7 +1368,7 @@ function DocRecordPicker({
     <dialog ref={dialog} className="doc-chat__picker" aria-labelledby="docPickerTitle" onClose={onClose}>
       <header>
         <label id="docPickerTitle" htmlFor="docPickerQuery">
-          {leadOnly ? "Find a lead" : "Find a deal, lead or client"}
+          {leadOnly ? "Find a lead" : recordKind ? `Find a ${recordKind}` : "Find a deal, lead or client"}
         </label>
         <button
           type="button"
@@ -1688,7 +1776,11 @@ function TurnStatus({
   return (
     <p className="doc-chat__status" data-tone="working" aria-live="off">
       <Icon path={icons.spinner} />
-      {progress?.step || "Doc is working"} · {elapsed(turn.created_at, now)}
+      {progress?.step ||
+        (turn.context?.kind === "deal" && "workflow" in turn.context
+          ? "Checking your deal records…"
+          : "Doc is working")}{" "}
+      · {elapsed(turn.created_at, now)}
     </p>
   );
 }
@@ -1744,25 +1836,26 @@ function AnswerTableBlock({ table }: { table: AnswerTable }) {
   );
 }
 
-function DocReply({ text }: { text: string | null }) {
-  if (text === null) return null;
-  const blocks = answerBlocks(text);
+function DocReply({ text, owned = false }: { text: string | null; owned?: boolean }) {
+  const rendered = useRef<HTMLDivElement>(null);
   return (
-    <div className="doc-chat__answer">
-      {blocks.some(({ table }) => table) ? (
-        blocks.map(({ key, block, table }) =>
-          table ? (
-            <AnswerTableBlock key={key} table={table} />
-          ) : (
-            <p className="doc-chat__reply" key={key}>
-              {block}
-            </p>
-          ),
-        )
-      ) : (
-        <p className="doc-chat__reply">{text}</p>
+    <>
+      {owned && (
+        <div className="doc-chat__speaker-row">
+          <p className="doc-chat__speaker" data-speaker="doc">
+            Doc
+          </p>
+          {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current)} />}
+        </div>
       )}
-    </div>
+      {text !== null && (
+        <div className="doc-chat__answer" ref={rendered}>
+          {answerBlocks(text).map(({ key, block, table }) =>
+            table ? <AnswerTableBlock key={key} table={table} /> : <DocMarkdown key={key} text={block} />,
+          )}
+        </div>
+      )}
+    </>
   );
 }
 
@@ -4999,6 +5092,7 @@ function DocChat() {
         pickedRecords.some((record) => record.ref.kind === ref.kind && record.ref.id === ref.id),
       ));
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [quickAction, setQuickAction] = useState<QuickAction>();
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
   const modelPickerButton = useRef<HTMLButtonElement>(null);
   const [pendingAsk, setPendingAsk] = useState<AskAttempt | null>(null);
@@ -5017,8 +5111,10 @@ function DocChat() {
   const chatsPanel = useRef<HTMLElement>(null);
   const chatsToggle = useRef<HTMLButtonElement>(null);
   const questionBox = useRef<HTMLTextAreaElement>(null);
-  const restoreCaret = useRef(false);
-  const origin = recordSkillContext.safeParse(turns[0]?.context).data;
+  const restoreCaret = useRef<boolean | number>(false);
+  const firstContext = turns[0]?.context;
+  const origin = recordSkillContext.safeParse(firstContext).data;
+  const boundSkill = firstContext && "skill" in firstContext;
   const outreachKind = origin?.kind;
   const outreachId = origin?.id;
   const originSkill = origin?.skill;
@@ -5069,6 +5165,13 @@ function DocChat() {
   const canAttach = ready && !busy && !pendingAsk && (!filingRecord || (!!id && !uploading));
   const attachLabel = filingRecord ? "File a document" : "Attach files";
   const hasQuestionFiles = (turn: Turn) => turn.has_question_files ?? questionFileTurns.has(turn.id);
+  const linked = ready ? (id ? linkedRecordRef.safeParse(firstContext).data : initialLinkedRecord) : undefined;
+  const linkedLabel = useLinkedRecordLabel(origin ? undefined : linked, outreachOrigin?.record.label);
+  const quickTargets = [firstPick?.ref, linked, recordRef.safeParse(id ? firstContext : initialContext).data];
+  const quickTarget = quickTargets.find((target) => target && target.kind === quickAction?.launch.kind);
+  const workflowContext = quickAction && quickTarget ? { ...quickAction.launch, id: quickTarget.id } : undefined;
+  const quickRecordKind = quickAction?.launch.kind;
+  const pickForAction = quickRecordKind === "deal" || quickRecordKind === "lead" ? quickRecordKind : undefined;
   const canPick =
     ready &&
     !filingRecord &&
@@ -5076,8 +5179,12 @@ function DocChat() {
     !secondPick &&
     !pendingAsk &&
     !draftId &&
-    (id !== null || !initialContext);
-  const pickLabel = firstPick ? "Add a second record" : "Point Doc at a record";
+    (quickAction ? !!pickForAction : id !== null || !initialContext);
+  const pickLabel = quickAction
+    ? `Choose a ${quickRecordKind}`
+    : firstPick
+      ? "Add a second record"
+      : "Point Doc at a record";
   const draftStatus = latestQuestion?.state === "failed" ? review?.current : undefined;
   const reviewReason = draftStatus === "changed" || draftStatus === "gone" ? draftStatus : draftSendConflict;
   const notice = status
@@ -5153,6 +5260,7 @@ function DocChat() {
     !needsModel &&
     !reviewReason &&
     !needsReplacement &&
+    (!quickAction || !!workflowContext) &&
     (!emailRevision || (!emailRevision.stale && emailRevision.context.email_revision.fields.length > 0)) &&
     status !== "loadFailed" &&
     !pendingAsk &&
@@ -5299,6 +5407,7 @@ function DocChat() {
       setEmailQuote(undefined);
       setRejectedComparison(undefined);
       setPickerOpen(false);
+      setQuickAction(undefined);
       setModelPickerOpen(false);
       setMacStatus(null);
       setDraftSendConflict(undefined);
@@ -5833,6 +5942,11 @@ function DocChat() {
         if (turn.has_question_files === undefined) setQuestionFileTurns((ids) => new Set(ids).add(turn.id));
         setQuestionFiles([]);
       }
+      if (id !== conversation_id && !ask.conversation_id && ask.context && "skill" in ask.context) {
+        privateDraft.current?.("doc-question", id ?? composerId).write("");
+        location.assign(chatHref(conversation_id));
+        return;
+      }
       const firstQuestion = id !== conversation_id;
       const chatTitle = firstQuestion ? [...turn.question].slice(0, 80).join("") : title;
       if (firstQuestion) {
@@ -5856,6 +5970,7 @@ function DocChat() {
         restoreCaret.current = focusComposer;
         setQuestion("");
         setPickedRecords([]);
+        setQuickAction(undefined);
         setEmailQuote(undefined);
         setRejectedComparison(undefined);
         setDocuments([]);
@@ -5960,15 +6075,30 @@ function DocChat() {
     });
   }, [runningTurn]);
 
-  function showQuestion(text: string) {
-    restoreCaret.current = true;
+  function showQuestion(text: string, caret: number | true = true) {
+    restoreCaret.current = caret;
     setQuestion(text);
   }
 
-  function writeQuestion(text: string) {
+  function writeQuestion(text: string, caret?: number) {
     privateDraft.current?.("doc-question", id ?? composerId).write(text);
-    showQuestion(text);
+    showQuestion(text, caret);
   }
+
+  const quickActions = useDocQuickActions({
+    enabled: ready && !pendingAsk && !draftId && !filingRecord && !emailRevision && !emailQuote && !secondPick,
+    accepts: (launch: WorkflowLaunch) =>
+      (launch.kind === "deal" ||
+        launch.kind === "lead" ||
+        quickTargets.some((target) => target?.kind === launch.kind)) &&
+      ("skill" in launch || !boundSkill),
+    load: (signal) => docFetch("/workflows", docWorkflowList, { signal, boundRead: true }),
+    onPick(action, { start, end }) {
+      setQuickAction(action);
+      recall.current = null;
+      writeQuestion(question.slice(0, start) + question.slice(end), start);
+    },
+  });
 
   function quoteSelection(text: string) {
     if (!ready || pendingAsk) return;
@@ -6037,11 +6167,12 @@ function DocChat() {
     if (!box) return;
     box.style.height = "auto";
     if (question) box.style.height = `${box.scrollHeight}px`;
-    if (!restoreCaret.current) return;
+    const caret = restoreCaret.current;
+    if (caret === false) return;
     restoreCaret.current = false;
     box.focus();
-    const end = box.value.length;
-    box.setSelectionRange(end, end);
+    const position = caret === true ? box.value.length : caret;
+    box.setSelectionRange(position, position);
   }, [question]);
   const linkedTurn =
     !initialJob && initialQuestion && turns.some((turn) => turn.id === initialQuestion && turn.state === "waiting")
@@ -6058,9 +6189,9 @@ function DocChat() {
 
   const today = new Date();
   const sharedBy = partner === "joe" ? "Dell" : partner === "dell" ? "Joe" : "your partner";
-  const newChat = (className: string) => (
+  const newChat = (placement: "topbar" | "list") => (
     <a
-      className={`doc-chat__icon ${className}`}
+      className={placement === "topbar" ? "doc-chat__icon doc-chat__topbar-new" : "doc-chat__icon doc-chat__list-new"}
       href={chatHref(null)}
       aria-label="New chat"
       title={`New chat (${shortcutLabel("O", true)})`}
@@ -6081,6 +6212,7 @@ function DocChat() {
     recall.current = null;
     askToNotifyAnswers();
     const context: Ask["context"] =
+      workflowContext ??
       emailRevision?.context ??
       (!id && emailQuote ? emailQuote.context : undefined) ??
       (filingRecord && documents.length
@@ -6094,7 +6226,7 @@ function DocChat() {
         ask: {
           question: askQuestion,
           idempotency_key: crypto.randomUUID(),
-          ...(id && { conversation_id: id }),
+          ...(id && !(workflowContext && "skill" in workflowContext) && { conversation_id: id }),
           ...(context && { context }),
         },
         files: questionFiles.map(({ file }) => file),
@@ -6254,7 +6386,6 @@ function DocChat() {
                 const noAlternative = offersOpinion && !opinionModels(turn).providers.length;
                 const opinionReason = macStatus !== undefined && noAlternative ? `doc-opinion-reason-${turn.id}` : null;
                 const questionId = `doc-question-${turn.id}`;
-                const answerText = turn.state === "answered" ? turn.answer?.text : null;
                 const emailDraft = turn.email_draft || planEmailLine(turn.confirmation);
                 const draftStorage = privateDraft.current;
                 const revisingDraft = emailRevision?.context.email_revision.draft_id;
@@ -6319,13 +6450,26 @@ function DocChat() {
                     )}
                     {turn.answer ? (
                       <>
-                        <div className="doc-chat__speaker-row">
-                          <p className="doc-chat__speaker" data-speaker="doc">
-                            Doc
-                          </p>
-                          {answerText && <CopyButton label="Copy answer" clip={() => answerClip(answerText)} />}
-                        </div>
-                        <DocReply text={turn.answer.text} />
+                        <DocReply text={turn.answer.text} owned />
+                        {ready && answer?.follow_ups?.length ? (
+                          <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
+                            {[...new Set(answer.follow_ups)].map((suggestion) => (
+                              <button
+                                key={suggestion}
+                                className="doc-chat__record-chip"
+                                type="button"
+                                disabled={!!pendingAsk}
+                                onClick={() => {
+                                  recall.current = null;
+                                  writeQuestion(suggestion);
+                                  questionBox.current?.focus();
+                                }}
+                              >
+                                {suggestion}
+                              </button>
+                            ))}
+                          </fieldset>
+                        ) : null}
                         {turn.evidence_unavailable && (
                           <p role="status">
                             {turn.evidence_unavailable === "email_evidence"
@@ -6574,6 +6718,25 @@ function DocChat() {
                 </a>
               </div>
             )}
+            {linked && <WorkflowRecordBadge record={linked} label={linkedLabel} />}
+            {quickAction && (
+              <div className="doc-chat__record-chips">
+                <button
+                  className="doc-chat__record-chip"
+                  type="button"
+                  aria-label={`Remove ${quickAction.label}`}
+                  disabled={!!pendingAsk}
+                  onClick={() => {
+                    setQuickAction(undefined);
+                    questionBox.current?.focus();
+                  }}
+                >
+                  <span>{quickAction.label}</span>
+                  <Icon path={icons.remove} />
+                </button>
+                {!workflowContext && <span className="doc-chat__note">Choose a {quickRecordKind} with @.</span>}
+              </div>
+            )}
             {firstPick && (
               <div className="doc-chat__record-chips">
                 {pickedRecords.map((record) => {
@@ -6686,12 +6849,14 @@ function DocChat() {
                 </button>
               </fieldset>
             )}
+            {quickActions.menu}
             <label className="sr-only" htmlFor="docQuestion">
               Question for Doc
             </label>
             <textarea
               ref={questionBox}
               id="docQuestion"
+              {...quickActions.input}
               aria-describedby={showCount ? "docQuestionLength" : undefined}
               rows={1}
               placeholder={
@@ -6711,6 +6876,7 @@ function DocChat() {
                 recall.current = null;
                 privateDraft.current?.("doc-question", id ?? composerId).write(value);
                 setQuestion(value);
+                quickActions.update(event.currentTarget);
               }}
               onKeyDown={(event) => {
                 const plain =
@@ -6719,6 +6885,7 @@ function DocChat() {
                   !event.ctrlKey &&
                   !event.metaKey &&
                   !event.shiftKey;
+                if (plain && quickActions.keyDown(event)) return;
                 const step = plain && recallQuestion(event.key, event.currentTarget, questions, recall.current);
                 if (step) {
                   event.preventDefault();
@@ -6851,10 +7018,11 @@ function DocChat() {
           )}
           {pickerOpen && (
             <DocRecordPicker
-              firstPick={firstPick}
+              firstPick={quickAction ? undefined : firstPick}
+              recordKind={pickForAction}
               onClose={() => setPickerOpen(false)}
               onPick={(record) => {
-                setPickedRecords(firstPick ? [firstPick, record] : [record]);
+                setPickedRecords(firstPick && !quickAction ? [firstPick, record] : [record]);
                 questionBox.current?.focus();
               }}
             />
@@ -6883,7 +7051,7 @@ function DocChat() {
           </button>,
           topbarStart,
         )}
-      {topbar && createPortal(newChat("doc-chat__topbar-new"), topbar)}
+      {topbar && createPortal(newChat("topbar"), topbar)}
       {topbarTitle &&
         chatTitle &&
         createPortal(
@@ -6923,7 +7091,7 @@ function DocChat() {
           <div className="doc-chat__chats-head">
             <ChatSearch view={view} onView={setView} />
             <ArchivedToggle view={view} onView={setView} />
-            {newChat("doc-chat__list-new")}
+            {newChat("list")}
           </div>
           {archivedChat && (
             <ArchivedNotice onUndo={() => changeChat(archivedChat, { kind: "archive", archived: false })} />
