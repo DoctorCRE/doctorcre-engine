@@ -316,10 +316,9 @@ test("dropping a card in the lower empty area of an empty or partially filled co
   const partialDrop = await board.evaluate((element) => {
     const column = element.querySelector('.kanban-column[data-column="due_diligence"]');
     const header = column?.querySelector("h3")?.getBoundingClientRect();
-    const add = column?.querySelector(".column-add")?.getBoundingClientRect();
-    if (!header?.width || !add?.width) return null;
+    if (!header?.width) return null;
     const { x, y } = element.getBoundingClientRect();
-    return { x: header.x + header.width / 2 - x, y: Math.max(header.bottom + 340, add.bottom + 120) - y };
+    return { x: header.x + header.width / 2 - x, y: header.bottom + 340 - y };
   });
   assert.ok(partialDrop);
   await card.dragTo(board, { targetPosition: partialDrop });
@@ -337,17 +336,17 @@ test("drop highlight stays steady across children inside a column and clears on 
     const legal = document.querySelector<HTMLElement>('.kanban-column[data-column="legal"]');
     const closing = document.querySelector<HTMLElement>('.kanban-column[data-column="closing"]');
     const heading = legal?.querySelector<HTMLElement>("h3");
-    const add = legal?.querySelector<HTMLElement>(".column-add");
+    const action = heading?.querySelector<HTMLElement>("button");
     const board = document.getElementById("kanban");
-    if (!legal || !closing || !heading || !add || !board) throw Error("missing board elements");
+    if (!legal || !closing || !heading || !action || !board) throw Error("missing board elements");
     const transfer = new DataTransfer();
     heading.dispatchEvent(new DragEvent("dragover", { bubbles: true, cancelable: true, dataTransfer: transfer }));
     const onHeading = legal.dataset.drop ?? null;
     heading.dispatchEvent(
-      new DragEvent("dragleave", { bubbles: true, cancelable: true, relatedTarget: add, dataTransfer: transfer }),
+      new DragEvent("dragleave", { bubbles: true, cancelable: true, relatedTarget: action, dataTransfer: transfer }),
     );
     const afterChildMove = legal.dataset.drop ?? null;
-    add.dispatchEvent(
+    action.dispatchEvent(
       new DragEvent("dragleave", { bubbles: true, cancelable: true, relatedTarget: legal, dataTransfer: transfer }),
     );
     const afterBodyMove = legal.dataset.drop ?? null;

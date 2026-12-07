@@ -116,7 +116,8 @@ for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
       await app.loadHome();
       app.addAccountForm();
     });
-    assert.equal(await page.locator('.account-card').count(), 0);
+    assert.equal(await page.locator('#accountGrid [data-account]').count(), 0);
+    assert.equal(await page.locator('#accountGrid [data-add-account]').count(), 1);
     assert.equal(await checkbox.isDisabled(), true);
     await capture('zero-rows-held');
     await page.reload();

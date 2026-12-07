@@ -255,10 +255,10 @@ test("Deals board moves a card and refreshes attention from live notices while a
   assert.equal(await research.evaluate((column) => column.scrollTop), boardPosition);
   data.attention = "A next step is late.";
   notice("next_step", stepId);
-  await expect(moved.getByRole("button", { name: /needs attention/i })).toBeVisible(immediate);
+  await expect(moved.getByText("Needs attention", { exact: true })).toBeVisible(immediate);
   data.attention = "";
   notice("critical_date", dateId);
-  await expect(moved.getByRole("button", { name: /needs attention/i })).toHaveCount(0, immediate);
+  await expect(moved.getByText("Needs attention", { exact: true })).toHaveCount(0, immediate);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue(draft);
 });

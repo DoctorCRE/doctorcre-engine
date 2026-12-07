@@ -30,7 +30,7 @@ async function openAccount(t: TestContext, { width, height, theme = "light", tod
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
   await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
   await page.locator(".account-card").first().click();
-  await page.locator("#rows tr").first().waitFor();
+  await page.locator("#accountKanban .account-deal-card").first().waitFor();
   return page;
 }
 
@@ -91,8 +91,11 @@ for (const [width, height] of [
   });
 }
 
-test("deal rows stay quiet until hovered or reached by keyboard, and Park still works", async (t) => {
+test("search result rows stay quiet until hovered or reached by keyboard, and Park still works", async (t) => {
   const page = await openAccount(t, { width: 1440, height: 900 });
+  const name = await page.locator("#accountKanban .card-open").first().textContent();
+  assert.ok(name);
+  await page.locator("#search").fill(name);
   const row = page.locator("#rows tr").first();
   const park = row.locator("[data-operating-state]");
   await page.mouse.move(0, 0);
@@ -114,31 +117,31 @@ test("deal rows stay quiet until hovered or reached by keyboard, and Park still 
   await page.locator("#formDialog[open]").waitFor();
 });
 
-test("the Show filter is labeled, narrows an account's deals to parked ones, and looks set while it narrows", async (t) => {
+test("the deal filter switches between active stages and the parked lane", async (t) => {
   const page = await openAccount(t, { width: 1280, height: 800 });
-  const show = page.getByLabel("Show", { exact: true });
-  const look = () => show.evaluate((node) => getComputedStyle(node).borderColor);
-  assert.ok(
-    await page.locator("#appToolsSlot").getByText("Show", { exact: true }).isVisible(),
-    "Show is a visible label",
-  );
-  const active = await page.locator("#rows tr").count();
-  const plain = await look();
-  await show.selectOption({ label: "Parked" });
-  await page.locator("#emptyState").getByText("No parked deals.").waitFor();
-  assert.notEqual(await look(), plain, "a narrowing choice does not look like Active");
-  await show.selectOption({ label: "Active" });
-  assert.equal(await page.locator("#rows tr").count(), active);
-  assert.equal(await look(), plain);
+  const filter = page.getByLabel("Deal filter", { exact: true });
+  const board = page.locator("#accountKanban");
+  assert.equal(await page.getByText("Show", { exact: true }).count(), 0);
+  assert.equal(await filter.inputValue(), "active");
+  const active = await board.locator(".account-deal-card").count();
+  assert.ok(active > 0);
+  assert.equal(await board.locator(".account-stage").count(), 7);
+  await filter.selectOption("parked");
+  assert.equal(await board.locator(".account-stage").count(), 1);
+  assert.match((await board.locator(".account-stage h3").textContent()) ?? "", /^Parked/);
+  await filter.selectOption("active");
+  assert.equal(await board.locator(".account-deal-card").count(), active);
 });
 
-test("on a phone each deal keeps Park in reach without hover", async (t) => {
+test("on a phone account cards open a deal through a full touch target", async (t) => {
   const page = await openAccount(t, { width: 390, height: 844, phone: true });
   await page.screenshot({ path: `${shots}/account-390-light.png` });
   assert.equal((await firstScreen(page)).sideways, false, "nothing scrolls sideways");
-  assert.equal(await shown(page, "#rows tr:first-child [data-operating-state]"), true, "Park shows on touch");
-  const park = await page.locator("#rows tr:first-child [data-operating-state]").boundingBox();
-  assert.ok(park && park.height >= 44, "Park is a full touch target");
+  const deal = page.locator("#accountKanban .card-open").first();
+  const target = await deal.boundingBox();
+  assert.ok(target && target.height >= 44);
+  await deal.tap();
+  await page.locator("#recordPanel:not([hidden])").waitFor();
 });
 
 for (const width of [320, 360, 390, 820]) {
@@ -165,7 +168,7 @@ for (const width of [320, 360, 390, 820]) {
     await page.getByRole("button", { name: new RegExp(account.account_name) }).click();
     const header = page.getByRole("region", { name: "App controls" });
     await header.getByRole("heading", { name: account.account_name }).waitFor();
-    assert.equal(await page.getByText(account.account_name, { exact: true }).filter({ visible: true }).count(), 1);
+    assert.equal(await page.getByRole("button", { name: new RegExp(account.account_name), pressed: true }).count(), 1);
 
     const tabBar = page.getByRole("navigation", { name: "Page controls" });
     const slot = tabBar.locator("#appTabsSlot");

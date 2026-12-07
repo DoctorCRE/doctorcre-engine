@@ -61,7 +61,7 @@ test('board rows keep focus and native command values across snapshot renders', 
   assert.equal(result.cleared, true);
 });
 
-for (const width of [390, 1440]) test(`national board commands survive React renders at ${width}px`, async t => {
+for (const width of [390, 1440]) test(`national search commands survive React renders at ${width}px`, async t => {
   const server = await fixtureServer();
   t.after(() => server.close());
   const browser = await chromium.launch();
@@ -72,6 +72,8 @@ for (const width of [390, 1440]) test(`national board commands survive React ren
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
   await page.goto(`${server.origin}/deals?mode=fixture&view=national`);
   await page.locator('.account-card').first().click();
+  const name = await page.locator('#accountKanban .card-open').first().innerText();
+  await page.locator('#search').fill(name);
   const row = page.locator('#rows tr').first();
   const id = await row.getAttribute('data-deal-id');
   const target = page.locator(`#rows tr[data-deal-id="${id}"]`);
@@ -83,12 +85,12 @@ for (const width of [390, 1440]) test(`national board commands survive React ren
   await target.locator('[data-operating-state]').click();
   await page.locator('#dialogSubmit').click();
   await target.waitFor({ state: 'detached' });
-  await page.getByLabel('Show', { exact: true }).selectOption('parked');
+  await page.getByLabel('Deal filter', { exact: true }).selectOption('parked');
   await target.waitFor();
   assert.equal(await target.locator('[data-phase]').isDisabled(), true);
   await target.locator('[data-operating-state="active"]').click();
   await target.waitFor({ state: 'detached' });
-  await page.getByLabel('Show', { exact: true }).selectOption('active');
+  await page.getByLabel('Deal filter', { exact: true }).selectOption('active');
   await target.waitFor();
   assert.equal(await target.locator('[data-phase]').inputValue(), next);
   assert.deepEqual(errors, []);

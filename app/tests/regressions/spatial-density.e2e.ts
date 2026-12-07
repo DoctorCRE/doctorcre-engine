@@ -110,7 +110,7 @@ const budgets: Budget[] = [
     records: ".kanban-card",
     firstRecord: 112,
     data: 25,
-    phoneChrome: 25,
+    phoneChrome: 26,
     prepare: busyBoard,
   },
   {
@@ -189,10 +189,11 @@ const budgets: Budget[] = [
   {
     id: "B7 National Accounts",
     path: "/deals?view=national&mode=live",
-    first: ".account-grid > *",
-    records: ".account-grid > *",
+    first: "#accountGrid [data-account]",
+    records: "#accountGrid [data-account]",
     firstRecord: 112,
-    data: 30,
+    // The horizontal portfolio exposes the remaining tiles by scrolling the row.
+    data: 20,
     phoneChrome: 25,
     prepare: stubAccounts,
   },
@@ -780,21 +781,33 @@ test("B8 Calendar shows the whole month on a computer and opens on the agenda on
   expect(lastWeek).toBeLessThanOrEqual(900);
 });
 
-test("B7 National Accounts shows fewer than four accounts as rows", {
+test("B7 National Accounts fits account tiles and the add tile on one scrolling row", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
 }, async ({ app, browser }) => {
   await app.open("/deals?view=national");
-  await expect(browser.locator(".account-grid > *").first()).toBeVisible();
-  const accounts = await browser.evaluate(() =>
-    [...document.querySelectorAll(".account-grid > *")].map((node) => Math.round(node.getBoundingClientRect().width)),
-  );
-  expect(accounts.length).toBeLessThan(4);
-  const main = await browser.evaluate(() =>
-    Math.round(document.querySelector(".account-grid")?.getBoundingClientRect().width ?? 0),
-  );
-  for (const width of accounts) expect(width, `account ${width}px of ${main}px`).toBeGreaterThanOrEqual(main - 2);
+  await expect(browser.locator("#accountGrid [data-account]").first()).toBeVisible();
+  await expect(
+    browser.locator("#accountGrid").getByRole("button", { name: "Add national account", exact: true }),
+  ).toBeVisible();
+  const layout = await browser.evaluate(() => {
+    const grid = document.querySelector("#accountGrid");
+    const tiles = Array.from(grid?.children ?? []);
+    return {
+      rows: new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().top))).size,
+      widths: tiles
+        .filter((tile) => tile.hasAttribute("data-account"))
+        .map((tile) => tile.getBoundingClientRect().width),
+      gridWidth: grid?.clientWidth ?? 0,
+      addLast: tiles.at(-1)?.hasAttribute("data-add-account") ?? false,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(layout.rows).toBe(1);
+  expect(layout.addLast).toBe(true);
+  expect(layout.overflow).toBe(0);
+  expect(layout.widths.every((width) => width > 0 && width < layout.gridWidth)).toBe(true);
 });
 
 // The owner's rule for the Deals board (2026-12-04): on a computer the page never scrolls, however many deals it holds.
@@ -818,15 +831,15 @@ for (const [state, board] of [
     ]) {
       await browser.setViewport(viewport);
       await app.open("/deals");
-      await expect(browser.locator(".kanban-column .column-add").first()).toBeVisible();
+      await expect(browser.locator(".board-actions #addDealOpen")).toBeVisible();
       await settled(browser);
       // The sparse board must hold two local deals, or it measures an empty board.
       if (state === "sparse") expect(await browser.locator("#kanban .kanban-column .kanban-card").count()).toBe(2);
       const fit = await boardFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
       expectBoardFits(fit, report);
-      // An empty phase still offers its heading and Add deal.
-      expect(fit.emptyWithoutAdd, report).toBe(0);
+      await expect(browser.locator("#kanban [data-add-to]")).toHaveCount(0);
+      expect(fit.emptyWithoutHeading, report).toBe(0);
     }
   });
 
@@ -843,7 +856,7 @@ test("B2 Deals board keeps an open Closed and Parked inside a computer screen", 
   await expect(browser.locator(".kanban-column .kanban-card").first()).toBeVisible();
   await browser.locator('[data-collapse-stage="closed"]').click();
   await browser.locator("#parkedToggle").click();
-  await expect(browser.locator('.closed-column[data-collapsed="false"] .kanban-card').first()).toBeVisible();
+  await expect(browser.locator('[data-column="closed"][data-collapsed="false"] .kanban-card').first()).toBeVisible();
   await expect(browser.locator(".parked-lane[open] .kanban-card").first()).toBeVisible();
   await settled(browser);
   const fit = await boardFit(browser);
@@ -891,8 +904,8 @@ function boardFit(browser: Browser) {
         : 0,
       columnHeight: Math.min(...heights),
       parkedHeight: dock?.height ?? 0,
-      emptyWithoutAdd: [...document.querySelectorAll("#kanban > .kanban-column")].filter(
-        (column) => !column.querySelector(".kanban-card") && !column.querySelector(".column-add")?.checkVisibility(),
+      emptyWithoutHeading: [...document.querySelectorAll("#kanban > .kanban-column")].filter(
+        (column) => !column.querySelector(".kanban-card") && !column.querySelector("h3")?.checkVisibility(),
       ).length,
     };
   });

@@ -216,16 +216,14 @@ test('R1 Lead detail clears immediately while resume revalidation is delayed',as
  await page.waitForFunction(()=>document.querySelectorAll('.lead-card').length===0);
  assert.equal(await page.locator('#leadDetail').evaluate(n=>n.open),false);assert.equal(await page.locator('#detailBody').textContent(),'');await requested;release();
 });
-test('R8 page environment capture and freshness feedback stays visible in the status surface',async t=>{
+test('R8 page feedback keeps refresh in the header and freshness in the footer',async t=>{
  const {page,goto}=await open(t);
  for(const width of [1440,390]) {
   await page.setViewportSize({width,height:960});await goto('/deals?mode=fixture');await page.waitForFunction(()=>document.querySelector('#deploymentBadge').dataset.mode==='fixture');
-  // A phone's top bar keeps refresh and leaves the environment and freshness labels to the computer.
-  const computer=width>760;
-  assert.equal(await page.locator('#deploymentBadge').isVisible(),computer);assert.equal(await page.locator('#syncStatus').isVisible(),computer);
+  assert.equal(await page.locator('#deploymentBadge').isVisible(),width>760);
   assert.equal(await page.getByRole('button',{name:'Refresh',exact:true}).isVisible(),true);
   await page.evaluate(()=>{const n=document.querySelector('#captureStatus');n.hidden=false;n.textContent='Capture active';});assert.equal(await page.locator('#captureStatus').isVisible(),true);
-  assert.match(await page.locator('.dealroom-heading').textContent(), /Updated /);
+  const stamp=page.locator('footer #boardAsOf');await stamp.waitFor();assert.match(await stamp.textContent(),/^Updated /);
   await page.screenshot({animations:'disabled',path:new URL(`out/test-artifacts/w1b/environment-${width}.png`,root).pathname});
  }
 });

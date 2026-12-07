@@ -80,6 +80,7 @@ test("Shared shell navigation and controls work on real fixture pages at desktop
           await page.keyboard.press("Enter");
           const more = primary.locator(".app-shell-more-list");
           assert.equal(await more.getByRole("link", { name: "Clients" }).getAttribute("href"), "/clients");
+          assert.equal(await more.getByRole("link", { name: "Knowledge", exact: true }).count(), 0);
           assert.equal(await primary.locator('a[href="/tours"]').count(), 0);
           assert.equal(await primary.locator("a:not(:has(svg))").count(), 0);
           if (screen.path === "/") {
@@ -107,6 +108,8 @@ test("Shared shell navigation and controls work on real fixture pages at desktop
           return input instanceof HTMLInputElement && input.value === "Demo Dental";
         });
         assert.equal((await page.request.get(`${server.origin}/tours`)).ok(), true);
+        await page.goto(`${server.origin}/knowledge?tab=playbook`);
+        await page.locator("#knowledgeTabPlaybook[aria-selected=true]").waitFor();
       });
     }
 });

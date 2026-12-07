@@ -50,11 +50,11 @@ const focusedText = (page: Page) => page.evaluate(() => document.activeElement?.
 async function plainPoint(card: Locator) {
   const point = await card.evaluate((element) => {
     const box = element.getBoundingClientRect();
-    const steps = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    const steps = Array.from({ length: 23 }, (_, index) => index + 1);
     const points = steps.flatMap((row) =>
       steps.map((column) => ({
-        x: Math.round(box.left + (box.width * column) / 12),
-        y: Math.round(box.top + (box.height * row) / 12),
+        x: Math.round(box.left + (box.width * column) / 24),
+        y: Math.round(box.top + (box.height * row) / 24),
       })),
     );
     const plain = points.find(({ x, y }) => {

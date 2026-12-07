@@ -91,7 +91,7 @@ for (const width of [390, 1280]) for (const theme of ['dark', 'light']) {
     const clear = page.locator('#emptyState').getByRole('button', { name: 'Clear search', exact: true });
     assert.equal(await clear.isVisible(), true);
     await clear.click();
-    await page.locator('#rows tr').first().waitFor();
+    await page.locator('#accountKanban .card-open').first().waitFor();
     assert.equal(await page.locator('#search').inputValue(), '');
     assert.equal(await page.locator('#emptyState').isVisible(), false);
     assert.equal(await page.locator('#stats').isVisible(), true);
@@ -147,7 +147,7 @@ for (const reverse of [false, true]) {
   });
 }
 
-test('national account deals show the next action and latest activity', async t => {
+test('national account search results show the next action and latest activity', async t => {
   const { server, page } = await accountFixture(t, { viewport: { width: 390, height: 844 } });
   await page.clock.setFixedTime(new Date('2026-10-29T15:00:00Z'));
   await page.route('**/api/**', route => route.fulfill({ json: {} }));
@@ -160,6 +160,7 @@ test('national account deals show the next action and latest activity', async t 
   });
   await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
   await page.locator('.account-card').first().click();
+  await page.locator('#search').fill('Demo Dental North');
   const row = page.locator('#rows tr').filter({ hasText: 'Tour the sample property' });
   assert.match(await row.textContent(), /Next: Tour the sample property · Fri Oct 30/);
   assert.match(await row.textContent(), /Last: Sent the sample proposal · Thu Oct 22/);

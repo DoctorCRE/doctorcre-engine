@@ -20,7 +20,7 @@ async function open(t, width, theme) {
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences', JSON.stringify({ theme })), theme);
   await page.goto(`${server.origin}/deals?view=national&mode=fixture`);
   await page.locator('.account-card').first().click();
-  await page.locator('#rows > tr').first().waitFor();
+  await page.locator('#accountKanban .account-deal-card').first().waitFor();
   await animationsSettled(page);
   return page;
 }
@@ -42,18 +42,16 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
       showToast('Demo next step updated on the sample practice', { eventId: 'demo-event', error: true });
     });
     await animationsSettled(page);
-    const row = page.locator('#rows > tr').last();
-    const link = row.locator('.row-menu');
+    const card = page.locator('#accountKanban .account-deal-card').last();
+    const link = card.locator('.card-open');
     await link.scrollIntoViewIfNeeded();
     const center = await hit(link);
     assert.equal(center.reachable, true, JSON.stringify(center));
     assert.equal(center.inert, false, JSON.stringify(center));
-    if (width === 1440) for (const selector of ['[data-market-agent]', '.park-button']) {
-      const control = row.locator(selector);
-      await control.scrollIntoViewIfNeeded();
-      const target = await hit(control);
-      assert.equal(target.reachable, true, JSON.stringify(target));
-    }
+    const agent = card.locator('[data-market-agent]');
+    await agent.evaluate(element => element.scrollIntoView({ block: 'center', inline: 'nearest' }));
+    const target = await hit(agent);
+    assert.equal(target.reachable, true, JSON.stringify(target));
     await page.screenshot({ path: join(evidence, `last-controls-${width}-${theme}.png`), animations: 'disabled' });
   });
 }

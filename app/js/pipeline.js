@@ -34,8 +34,8 @@ import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
 import { pageDocContext, selectDocRecord, setDocFilters, publishDocRead } from './doc-context.js';
 import { createCommandDock } from './command-dock.js';
-import { readWithDeadline } from './auto-refresh.mjs';
-import { createCurrentRead, fetchRead } from './current-read.mjs';
+import { readWithDeadline, updatedLabel } from './auto-refresh.mjs';
+import { fetchRead } from './current-read.mjs';
 import { preserveBoardFocus } from './board-focus.mjs';
 import { mountLiveRefresh } from './ui-live-channel.generated.js';
 import { showScrollThumbs } from './ui-scroll-thumb.generated.js';
@@ -60,12 +60,12 @@ import {
 } from './change-receipts.mjs';
 import {
   CLOSED_SLUG, COLUMNS, OPEN_COLUMNS, closedColumnCaption, columnBySlug, columnByValue,
-  boardHeadline, columnLabel, completionPlan, groupByColumn, keyboardTarget,
+  boardColumnLabel, boardHeadline, columnLabel, completionPlan, groupByColumn, keyboardTarget,
   moveIntent, moveSummary, moveTitle, noteText, dealName,
 } from './pipeline-model.js';
 import { attentionReason, isClosedDeal, localDeals, overdueLabel, overdueSince } from './deal-review-model.js';
 import {
-  lostDeals, closedDeals, urgencyOrder, concise, invoiceClose, isPhaseMoveReceipt, isEngineDealDetail,
+  lostDeals, closedDeals, dealsNeedingAttention, urgencyOrder, concise, invoiceClose, isPhaseMoveReceipt, isEngineDealDetail,
   dealNoteArgs, dealStepVersion, dealUpdateKey, nextStepKey, prepareNextStep,
   nationalMarketLabel, ordinaryOpenSteps, partnerDealStep, PARKING_REASONS, PHASE_TRIGGERS,
 } from './local-deals-model.js';
@@ -113,7 +113,7 @@ const state = {
   filter: ['joe','dell'].includes(incomingScope.get('owner')) ? incomingScope.get('owner') : 'all',
   personalScope: incomingScope.get('owner') === 'me',
   scopeFilter: scopeFilters.has(incomingScope.get('filter')) ? incomingScope.get('filter') : 'all',
-  view: ['list','timeline','closed','lost'].includes(incomingScope.get('view')) ? incomingScope.get('view') : 'board',
+  view: ['list','attention','timeline','closed','lost'].includes(incomingScope.get('view')) ? incomingScope.get('view') : 'board',
   closedDeals: null,
   lostDeals: null,
   parkedOpen: false,
@@ -232,7 +232,7 @@ function listNextStep(deal) {
     day: calendarDay(state.boardFromEngine ? step?.due_on : text ? deal.next_date : null),
   };
 }
-function listNextStepHtml(deal, { text, day }) {
+function listNextStepHtml(deal, { text, day }, attention = null) {
   const today = businessDay();
   const due = day && cardDueLabel(day, today);
   const label = due ? el("time", { "datetime": day, "data-tone": due.tone }, due.text)
@@ -247,24 +247,19 @@ function listNextStepHtml(deal, { text, day }) {
   return el("div", { "class": "deal-row-next" },
     el("p", { "class": "next-line deal-list-next-step", ...(text ? { "title": text } : null) }, text || missing),
     state.list.columns.has('step-date') ? '' : caption,
+    attention ? el("p", { "class": "deal-attention-reason" }, attention) : '',
   );
 }
 function dealAttentionHtml(deal) {
-  return attentionReason(deal) ? el("span", { "class": "deal-attention-label" }, "Needs attention") : '';
+  const reason = attentionReason(deal);
+  if (!reason) return '';
+  return el("span", { "class": "deal-attention-label", "title": reason }, "Needs attention");
 }
 function ownerMarkHtml(name) {
   return el("span", { "class": "owner", "title": `Owner: ${name}` },
     el("span", { "aria-hidden": "true" }, name === 'Unassigned' ? '?' : name.slice(0, 1)),
     el("span", { "class": "sr-only" }, "Owner: ", name),
   );
-}
-function cardAttentionHtml(deal) {
-  const reason = attentionReason(deal) ?? '';
-  if (!reason) return '';
-  const reasonId = `board-attention-${deal.id}`;
-  return [el("button", { "class": "deal-board-attention", "type": "button", "aria-label": `Needs attention: ${reason}`, "aria-expanded": "false", "aria-controls": reasonId },
-    el("span", { "class": "deal-board-badge" }, "Needs attention"),
-  ), el("span", { "class": "deal-board-reason", "id": reasonId, "hidden": "" }, reason)];
 }
 function cardHtml(deal) {
   const parked = deal.operating_state === 'parked';
@@ -274,7 +269,10 @@ function cardHtml(deal) {
     "data-pending": pending ? "true" : null, "data-lifted": state.lifted === deal.id ? "true" : null,
   };
   const parkingLabel = deal.parking_reason === 'other' ? 'Parked' : PARKING_REASONS.get(deal.parking_reason) || 'Parked';
-  const badge = parked ? el("span", { "class": "deal-board-badge" }, parkingLabel) : cardAttentionHtml(deal);
+  const reason = !parked && attentionReason(deal);
+  const badge = parked || reason
+    ? el("span", { "class": "deal-board-badge", "title": reason || null }, parked ? parkingLabel : "Needs attention")
+    : '';
   return workCardNode(el, { variant: 'tile', className: `kanban-card deal-card${parked ? ' parked-card' : ''}`, heading: 'h4',
     attributes: { "data-id": deal.id, "data-shortcut-card": "", ...moveAttrs, "aria-label": `${dealTitle(deal)}, ${parked ? "Parked" : columnLabel(deal.phase)}` },
     title: el("button", { "class": "card-open", "type": "button", "data-open": deal.id, "data-shortcut-open": "" }, dealTitle(deal)),
@@ -301,7 +299,7 @@ function closedCardsHtml(deals) {
 
 function rowHtml(deal) {
   const parked = deal.operating_state === 'parked';
-  const attention = attentionReason(deal) !== null;
+  const attention = attentionReason(deal);
   const parking = parked ? el("div", { "class": "deal-row-parking" }, el("span", { "class": "deal-stage" }, columnLabel(deal.phase)), parkingSummaryHtml(deal)) : '';
   const website = parked && state.nextDealSaves ? clientPortalLink(el, deal.client_portal_url, deal.id) : '';
   const revive = parked ? el("button", { "class": "btn btn-quiet", "type": "button", "data-revive": deal.id }, "Revive") : '';
@@ -309,10 +307,10 @@ function rowHtml(deal) {
   const receipt = phaseReceiptNodes(el, deal, move, automaticMoveNode(el, deal));
   const vendors = dealVendorNodes(el, deal.vendors, { linkRecords: true });
   const nextStep = listNextStep(deal);
-  return workCardNode(el, { variant: 'row', className: `kanban-card deal-row${parked && !state.boardFromEngine ? ' parked-card' : ''}`, heading: 'h4', attributes: { "data-id": deal.id, "data-shortcut-card": "", tabindex: 0, "data-attention": attention },
+  return workCardNode(el, { variant: 'row', className: `kanban-card deal-row${parked && !state.boardFromEngine ? ' parked-card' : ''}`, heading: 'h4', attributes: { "data-id": deal.id, "data-shortcut-card": "", tabindex: 0, "data-attention": Boolean(attention) },
     title: el("button", { "class": "card-open", "type": "button", "data-open": deal.id, "data-shortcut-open": "" }, dealTitle(deal)),
-    meta: [ownerMarkHtml(actorName(deal.owner)), dealAttentionHtml(deal)],
-    body: [listNextStepHtml(deal, nextStep), dealListFactsHtml(deal, nextStep.day)],
+    meta: [ownerMarkHtml(actorName(deal.owner)), state.view === 'attention' ? '' : dealAttentionHtml(deal)],
+    body: [listNextStepHtml(deal, nextStep, state.view === 'attention' ? attention : null), dealListFactsHtml(deal, nextStep.day)],
     actions: [receipt, parking, website, revive, vendors] });
 }
 function parkingSummaryHtml(deal) {
@@ -322,7 +320,6 @@ function parkingSummaryHtml(deal) {
 let dealCreation = null;
 let nextDealCreation = false;
 let prospectConversion = null;
-let addDealPhase = null;
 let unmountDealClientPicker;
 let creatingDeal = false;
 function syncDealCreation() {
@@ -332,10 +329,9 @@ function syncDealCreation() {
   $('addDealSubmit').textContent = creatingDeal ? 'Saving…' : dealCreation ? 'Check creation outcome' : 'Create deal';
 }
 
-async function openAddDeal(client = null, conversion = null, phase = null) {
+async function openAddDeal(client = null, conversion = null) {
   const dialog = $('addDealDialog');
   if (dialog.open) return;
-  addDealPhase = phase;
   if (!dealCreation) {
     const prospect = conversion?.prospect;
     const next = state.nextDealSaves;
@@ -366,8 +362,7 @@ async function openAddDeal(client = null, conversion = null, phase = null) {
     });
     $('addDealOwner').value = prospect ? prospect.owner ?? '' : state.selfActor || 'joe';
     $('addDealStageLabel').textContent = usePicker ? 'Phase' : 'Stage';
-    if (phase) $('addDealStage').value = phase;
-    else $('addDealStage').selectedIndex = prospect ? 0 : 1;
+    $('addDealStage').selectedIndex = prospect ? 0 : 1;
     const legacyType = $('addDealType');
     dialog.classList.toggle('add-deal-with-terms', next);
     $('addDealTypeField').hidden = next;
@@ -475,8 +470,6 @@ function renderHistoryStatus(status) {
   readStatus.hidden = !message;
 }
 
-// The board has one header band (flows B2). Status, refresh, Recent changes, Monday review and Add deal sit in
-// the top bar on every screen; on a computer the open count and What counts? join the owner and view toolbar.
 const phoneWidth = matchMedia('(max-width: 760px)');
 function placeBoardHeading() {
   const topbar = $('appTopbar');
@@ -532,13 +525,17 @@ function toggleClosedColumn(button) {
 
 function renderBoardMessage(status = state.boardSync?.status()) {
   const failed = status && (!status.online || [HEALTH.FAILED,HEALTH.RENDER_FAILED].includes(status.board_health));
-  $('openDealsDefinitionOpen').hidden = failed || !state.boardRead;
   if (failed) {
     say('The board is unavailable. Refresh to try again.');
     return;
   }
   if (!state.boardRead) { say('Updating…'); return; }
   const unfiltered = !state.personalScope && state.filter === 'all' && state.scopeFilter === 'all';
+  if (state.view === 'attention') {
+    const count = dealsNeedingAttention(visibleBoardDeals()).length;
+    say(`${count} ${count === 1 ? 'deal needs' : 'deals need'} attention`);
+    return;
+  }
   const headline = boardHeadline(groupByColumn(visibleBoardDeals()), unfiltered ? state.openDealCount : undefined);
   // Deals without a next step leave prospects out: they are not deals yet.
   const count = state.scopeFilter === 'no-next-step' ? null : state.prospectCount;
@@ -589,6 +586,7 @@ function dealListFactsHtml(deal, stepDate) {
 function dealListGroups({ columns, unplaced }) {
   const groupBy = state.list.groupBy;
   if (groupBy === 'phase') {
+    columns = columns.filter(column => column.slug !== 'pending');
     return unplaced.length ? [...columns, { slug: 'unplaced', label: 'Not recorded', deals: unplaced }] : columns;
   }
   const groups = new Map();
@@ -625,6 +623,10 @@ function dealListHtml(grouped, closed) {
     dealListGroupHtml(group, !state.list.folds.has(group.slug), index));
   groups.push(dealListGroupHtml({ slug: 'parked', label: 'Parked', deals: grouped.parked }, state.list.parkedOpen, groups.length));
   if (closed) groups.push(dealListGroupHtml({ slug: 'closed', label: 'Closed', deals: closed }, state.closedOpen, groups.length));
+  return dealListFrame(groups);
+}
+
+function dealListFrame(groups) {
   const columns = Object.entries(listColumns).filter(([key]) => state.list.columns.has(key));
   const headers = columns.map(([, label]) => el("span", null, label));
   return el("div", { "class": "deal-list", "data-facts": columns.length || null },
@@ -646,7 +648,7 @@ function renderBoardPlaceholder() {
   const status = state.boardSync.status();
   const reading = status.online && ![HEALTH.FAILED, HEALTH.RENDER_FAILED].includes(status.board_health);
   board.setAttribute('aria-busy', String(reading));
-  board.replaceChildren(fragment(reading ? boardPlaceholder(document, state.view) : ''));
+  board.replaceChildren(fragment(reading ? boardPlaceholder(document, state.view === 'attention' ? 'list' : state.view) : ''));
 }
 
 let closeWorkflowTodo;
@@ -728,39 +730,36 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   const closed = visibleClosedDeals();
   state.unplaced = grouped.unplaced.length;
   const focusedStage = board.contains(document.activeElement) ? document.activeElement?.dataset?.collapseStage : null;
-  const lane = $('prospectsLane');
+  const lane = ensureProspectsLane();
   const list = state.view === 'list';
+  const attention = state.view === 'attention';
+  const [pending, ...stages] = grouped.columns;
   const scroller = pageScroller();
   const pageTop = scroller.scrollTop;
   const boardTop = board.scrollTop;
-  const columnTops = new Map([...board.querySelectorAll('.kanban-column')]
-    .map(column => [column.dataset.column, column.scrollTop]));
+  const columnTops = new Map([...board.querySelectorAll('.kanban-column, .closed-cards')]
+    .map(column => [column.id || column.dataset.column, column.scrollTop]));
   preserveBoardFocus({ board, document, announce, paint() {
+    if (lane.parentElement !== board) board.prepend(lane);
     for (const child of [...board.children]) if (child !== lane) child.remove();
-    const content = fragment(list ? dealListHtml(grouped, closed) : [grouped.columns.map((column) => {
-      const cards = urgencyOrder(column.deals, businessDay());
-      const collapsed = state.boardFolds.has(column.slug);
-      const chosen = state.lifted && state.target === column.slug;
-      return el("section", { "class": "kanban-column", "data-column": column.slug, ...(!state.boardFromEngine && !cards.length && !state.showEmptyStages ? { "data-hide-empty": "true" } : null), "data-collapsed": collapsed, ...(chosen ? { "data-drop": "true" } : null), "aria-label": `${column.label}, ${cards.length} cards` },
-        el("h3", { "title": PHASE_TRIGGERS[column.slug] },
-          el("button", { "type": "button", "data-collapse-stage": column.slug, "aria-expanded": !collapsed, "aria-label": `${collapsed ? 'Expand' : 'Collapse'} ${column.label}` },
-            el("span", null, column.label),
-            el("small", null, cards.length),
-          ),
+    if (attention) {
+      const deals = urgencyOrder(dealsNeedingAttention(rows), businessDay());
+      board.prepend(dealListFrame(deals.length ? deals.map(rowHtml) : el("p", { "class": "attention-empty" }, "No deals need attention.")));
+    } else if (list) {
+      const listRows = dealListHtml(grouped, closed);
+      lane.before(listRows);
+      if (state.list.groupBy === 'phase') listRows.firstElementChild.after(lane);
+      else listRows.append(lane);
+    } else {
+      lane.after(fragment([stages.map(stageColumnHtml), closed ? closedColumnHtml(closed) : '',
+        state.boardFromEngine ? '' : emptyStagesNote(stages.filter(column => !column.deals.length).length),
+        el("details", { "class": "parked-lane", ...(state.parkedOpen ? { "open": "" } : null) },
+          el("summary", null, "Parked · ", grouped.parked.length),
+          el("div", { "class": "parked-cards" }, grouped.parked.map(cardHtml)),
         ),
-        "\n        ",
-        collapsed ? '' : [cards.map(cardHtml), el("button", { "class": "column-add", "type": "button", "data-add-to": column.value, "aria-label": `Add deal to ${column.label}` },
-          "+ Add deal",
-        )],
-        "\n      ",
-      );
-    }), closed ? closedColumnHtml(closed) : '', state.boardFromEngine ? '' : emptyStagesNote(grouped.columns.filter(c => !c.deals.length).length), el("details", { "class": "parked-lane", ...(state.parkedOpen ? { "open": "" } : null) },
-      el("summary", null, "Parked · ", grouped.parked.length),
-      el("div", { "class": "parked-cards" }, grouped.parked.map(cardHtml)),
-    )]);
-    if (!lane) board.prepend(content);
-    else if (list) lane.before(content);
-    else lane.after(content);
+      ]));
+    }
+    renderProspectsColumn(pending, list, attention);
   } });
   const note = $('boardNote');
   if (note) {
@@ -772,11 +771,26 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   showProspects();
   const stage = focusedStage ?? linkedColumn;
   linkedColumn = null;
-  for (const column of board.querySelectorAll('.kanban-column')) column.scrollTop = columnTops.get(column.dataset.column) ?? 0;
+  for (const column of board.querySelectorAll('.kanban-column, .closed-cards')) column.scrollTop = columnTops.get(column.id || column.dataset.column) ?? 0;
   board.scrollTop = boardTop;
   scroller.scrollTop = pageTop;
   if (stage) board.querySelector(`[data-collapse-stage="${CSS.escape(stage)}"]`)?.focus({ preventScroll: Boolean(focusedStage) && !revealFocusedStage });
   renderPendingWrites();
+}
+
+function stageColumnHtml(column) {
+  const cards = urgencyOrder(column.deals, businessDay());
+  const collapsed = state.boardFolds.has(column.slug);
+  return el("section", {
+    "class": "kanban-column", "data-column": column.slug, "data-collapsed": collapsed,
+    "data-hide-empty": !state.boardFromEngine && !cards.length && !state.showEmptyStages ? "true" : null,
+    "data-drop": state.lifted && state.target === column.slug ? "true" : null,
+    "aria-label": `${column.label}, ${cards.length} cards`,
+  },
+  el("h3", { "title": PHASE_TRIGGERS[column.slug] },
+    el("button", { "type": "button", "data-collapse-stage": column.slug, "aria-expanded": !collapsed, "aria-label": `${collapsed ? 'Expand' : 'Collapse'} ${column.label}` },
+      el("span", null, column.label), el("small", null, cards.length))),
+  collapsed ? '' : cards.map(cardHtml));
 }
 
 const emptyStagesNote = count => count ? el("p", { "class": "stages-hidden" },
@@ -792,14 +806,12 @@ const emptyStagesNote = count => count ? el("p", { "class": "stages-hidden" },
 
 function boardControlsState() {
   if (!OWNER_FILTERS.some((entry) => entry.value === state.filter)) state.filter = 'all';
-  const timeline = state.view === 'timeline';
-  const history = ['closed', 'lost'].includes(state.view);
   return {
     owners: OWNER_FILTERS,
     owner: state.filter,
     view: state.view,
     timelineEnabled: state.boardFromEngine,
-    parkedVisible: !timeline && !history,
+    parkedVisible: state.view === 'board' || state.view === 'list',
     parkedOpen: state.view === 'list' ? state.list.parkedOpen : state.parkedOpen,
     listOptionsVisible: state.view === 'list' && state.boardRead,
     groupBy: state.list.groupBy,
@@ -861,11 +873,10 @@ function renderStatus(status) {
   const text = $('boardStatusLabel');
   if (text && text.textContent !== label) text.textContent = label;
   const asOf = $('boardAsOf');
-  if (asOf) {
-    asOf.textContent = [HEALTH.FAILED,HEALTH.RENDER_FAILED].includes(status.board_health) || !status.online ? 'Unavailable' : status.last_read_at
-      ? `Updated ${new Date(status.last_read_at).toLocaleTimeString([], {hour:'numeric',minute:'2-digit',hour12:true})}`
-      : [SYNC_STATES.STARTING, SYNC_STATES.SYNCING].includes(status.state) ? '' : 'Unavailable';
-  }
+  const unavailable = !status.online || [HEALTH.FAILED, HEALTH.RENDER_FAILED].includes(status.board_health);
+  asOf.hidden = !unavailable && !status.last_read_at;
+  asOf.textContent = unavailable ? 'Unavailable' : status.last_read_at ? updatedLabel(status.last_read_at) : '';
+  if (status.last_read_at) asOf.dateTime = new Date(status.last_read_at).toISOString();
 }
 
 function renderPendingWrites() {
@@ -991,6 +1002,10 @@ function applyBoardSnapshot(board, { ticket }) {
   if (firstRead || previousActor !== state.selfActor) {
     state.boardFolds = readBoardFolds(state.selfActor);
     state.list = readDealListPreferences(state.selfActor);
+    if (incomingScope.has('prospect')) {
+      state.boardFolds.delete('pending');
+      state.list.folds.delete('pending');
+    }
   }
   bindDraftActor(state.selfActor);
   if (actorChanged || saveSwitchChanged) automaticPhase.clear();
@@ -1053,7 +1068,7 @@ function canAddDealDate(detail) {
 
 function quickAddDisabledReason(kind) {
   if (kind === 'deal') return state.boardRead ? null : 'Deal creation is unavailable. Wait for Deals to load.';
-  if (kind === 'prospect' && (!state.nextDealSaves || !$('prospectsLane')))
+  if (kind === 'prospect' && (!state.nextDealSaves || $('prospectRecords')?.hidden !== false))
     return 'Prospect creation is unavailable.';
   if (kind === 'step' && !state.nextDealSaves && !canEditOwnDealStep(state.panelDetail))
     return stepUnavailable;
@@ -1093,6 +1108,8 @@ function openDealEditor({ kind, deal }) {
 function openProspectFromQuickAdd() {
   const lane = $('prospectsLane');
   if (!lane || lane.hidden || state.panelDeal || !['board', 'list'].includes(state.view)) return false;
+  const toggle = lane.querySelector('[data-collapse-stage]');
+  if (toggle.getAttribute('aria-expanded') === 'false') toggle.click();
   const open = () => {
     if (!lane.isConnected || privateSession()?.revoked || state.panelDeal) return true;
     const editor = lane.querySelector('.prospect-add input[aria-label="Prospect name"]');
@@ -1133,38 +1150,74 @@ function openQuickAddForm(action) {
   return true;
 }
 
-function showProspects() {
+function ensureProspectsLane() {
+  const existing = $('prospectsLane');
+  if (existing) return existing;
+  const lane = el("section", { "id": "prospectsLane", "data-column": "pending", "aria-label": "Prospects" },
+    el("h3", null,
+      el("button", { "type": "button", "data-collapse-stage": "pending", "aria-controls": "prospectsCards" },
+        el("span", null, "Prospects"), " ", el("small", null))),
+    el("div", { "id": "prospectsCards", "class": "closed-cards" }, el("div", { "id": "prospectDealCards" })),
+  );
+  $('kanban').prepend(lane);
+  return lane;
+}
+
+function updateProspectsCount() {
+  const count = $('prospectDealCards').childElementCount +
+    ($('prospectRecords')?.hidden === false ? state.prospectCount ?? 0 : 0);
+  const toggle = $('prospectsLane').querySelector('[data-collapse-stage]');
+  toggle.querySelector('small').textContent = count;
+  toggle.setAttribute('aria-label', `Prospects · ${count}`);
+}
+
+function renderProspectsColumn(pending, list, attention) {
   const lane = $('prospectsLane');
-  if (lane) lane.hidden = state.scopeFilter === 'no-next-step';
+  const deals = list && state.list.groupBy !== 'phase' ? [] : urgencyOrder(pending.deals, businessDay());
+  const collapsed = (list ? state.list.folds : state.boardFolds).has('pending');
+  lane.hidden = attention || (list && (!prospects || state.scopeFilter === 'no-next-step') && !deals.length);
+  lane.className = list ? 'deal-list-phase' : 'kanban-column prospects-column';
+  lane.dataset.collapsed = String(collapsed);
+  if (state.lifted && state.target === 'pending') lane.dataset.drop = 'true';
+  else delete lane.dataset.drop;
+  const toggle = lane.querySelector('[data-collapse-stage]');
+  toggle.setAttribute('aria-expanded', String(!collapsed));
+  $('prospectsCards').inert = collapsed;
+  $('prospectDealCards').replaceChildren(...deals.map(list ? rowHtml : cardHtml));
+  updateProspectsCount();
+}
+
+function showProspects() {
+  const host = $('prospectRecords');
+  if (host) host.hidden = !prospects || state.scopeFilter === 'no-next-step';
   prospects?.show(state.filter, state.scopeFilter === 'flagged', state.selfActor, state.nextDealSaves, state.view === 'list' ? 'row' : 'tile');
+  if (host) updateProspectsCount();
 }
 
 function syncProspects(enabled) {
-  let lane = $('prospectsLane');
   if (!enabled) {
     prospects?.dispose();
-    lane?.remove();
+    $('prospectRecords')?.remove();
     prospects = undefined;
     state.prospectCount = null;
     return;
   }
-  if (lane) { prospects?.refresh(); return; }
-  lane = document.createElement('section');
-  lane.id = 'prospectsLane';
-  lane.className = 'kanban-column';
-  lane.setAttribute('aria-labelledby', 'prospects-title');
-  $('kanban').prepend(lane);
+  if ($('prospectRecords')) { prospects?.refresh(); return; }
+  ensureProspectsLane();
+  const host = el("div", { "id": "prospectRecords", "hidden": "" });
+  $('prospectsCards').append(host);
   void import('./ui-deal-prospects.generated.js').then(({ mountProspects }) => {
-    if (!lane.isConnected) return;
-    prospects = mountProspects(lane, prospectClient(state.client), count => {
+    if (!host.isConnected) return;
+    prospects = mountProspects(host, prospectClient(state.client), count => {
       state.prospectCount = count;
+      updateProspectsCount();
       renderBoardMessage();
     }, authorLabel, stepOriginLabel, {
       addDeal: openAddDeal,
       turnIntoDeal: (prospect, completed) => openAddDeal(null, { prospect, completed }),
       backToReview: incomingScope.has('prospect') && dealsPageOrigin('review') ? () => returnToDealsPage(dealsPageOrigin('review')) : null,
     });
-    showProspects();
+    renderBoard();
   });
 }
 
@@ -4415,41 +4468,10 @@ function beginMove(dealId, toSlug, deal = state.deals.get(dealId), { wonOrLost =
 function wireBoard() {
   const board = $('kanban');
   if (!board) return;
-  showScrollThumbs(board, '.kanban, .kanban-column');
-
-  const openAttention = () => board.querySelector('.deal-board-attention[aria-expanded="true"]');
-  const setAttention = (button, expanded) => {
-    delete button.dataset.pinned;
-    button.setAttribute('aria-expanded', String(expanded));
-    $(button.getAttribute('aria-controls')).hidden = !expanded;
-  };
-  const showAttention = button => {
-    const current = openAttention();
-    if (current && current !== button) setAttention(current, false);
-    setAttention(button, true);
-  };
-  board.addEventListener('focusin', event => {
-    if (event.target.matches('.deal-board-attention:focus-visible')) showAttention(event.target);
-  });
-  // A mouse shows the reason while it rests on the badge; a click or tap keeps it open.
-  const hovered = event => event.pointerType === 'mouse' && event.target.closest('.deal-board-attention');
-  board.addEventListener('pointerover', event => { const button = hovered(event); if (button) showAttention(button); });
-  board.addEventListener('pointerout', event => {
-    const button = hovered(event);
-    if (button && !button.contains(event.relatedTarget) && !button.dataset.pinned && button !== document.activeElement) setAttention(button, false);
-  });
-  document.addEventListener('click', event => {
-    const button = event.target.closest('.deal-board-attention');
-    const current = openAttention();
-    if (current && current !== button && !event.target.closest('.deal-board-reason')) setAttention(current, false);
-    if (button?.dataset.pinned) setAttention(button, false);
-    else if (button) { showAttention(button); button.dataset.pinned = 'true'; }
-  });
+  showScrollThumbs(board, '.kanban, .kanban-column, #prospectsCards');
 
   board.addEventListener('click', (event) => {
     if (event.target.closest('[data-toggle-empty-stages]')) { state.showEmptyStages = !state.showEmptyStages; renderBoard(); return; }
-    const add = event.target.closest('[data-add-to]');
-    if (add) { openAddDeal(null, null, add.dataset.addTo); return; }
     const toggle = event.target.closest('[data-collapse-stage]');
     if (!toggle) return;
     const slug = toggle.dataset.collapseStage;
@@ -4522,7 +4544,7 @@ function wireBoard() {
   };
   board.addEventListener('dragstart', (event) => {
     const card = event.target instanceof Element ? event.target.closest('.kanban-card') : null;
-    if (!card) return;
+    if (!card?.dataset.id) return;
     card.dataset.dragging = 'true';
     event.dataTransfer.setData('text/plain', card.dataset.id);
     event.dataTransfer.effectAllowed = 'move';
@@ -4560,14 +4582,8 @@ function wireBoard() {
   });
 
   board.addEventListener('keydown', (event) => {
-    const current = openAttention();
-    if (event.key === 'Escape' && current) {
-      event.preventDefault();
-      setAttention(current, false);
-      return;
-    }
     const card = event.target.closest('.kanban-card');
-    if (!card) return;
+    if (!card?.dataset.id) return;
     // A lifted card keeps focus, even from its own controls: j/k would leave the lift and its target column behind.
     if ((event.key === 'j' || event.key === 'k') && state.lifted && state.lifted === card.dataset.id) { event.preventDefault(); return; }
     if (event.target.closest('button,input,select,a,summary,.deal-vendors')) return;
@@ -4620,77 +4636,6 @@ function positionPathList(more) {
   Object.assign(panel.style, { top: `${tile.bottom}px`, left: `${Math.max(0, Math.min(tile.left, innerWidth - width))}px`, width: `${width}px`, maxHeight: `${Math.max(0, innerHeight - tile.bottom)}px` });
 }
 
-const openDealsDefinitionPath = '/api/engine/ontology/definitions/open_deals';
-
-function restoreOpenDealsDefinitionFocus(opener) {
-  const openerAvailable = opener.isConnected && !opener.matches(':disabled') &&
-    opener.checkVisibility({ visibilityProperty: true, opacityProperty: true });
-  const heading = $('recordPanel').hidden ? $('pageTitle') : $('panelTitle');
-  (openerAvailable ? opener : heading).focus({preventScroll:true});
-}
-
-function wireOpenDealsDefinition() {
-  const dialog = $('openDealsDefinition');
-  const open = $('openDealsDefinitionOpen');
-  const close = $('openDealsDefinitionClose');
-  const text = $('openDealsDefinitionText');
-  const local = $('openDealsDefinitionLocal');
-  const approval = $('openDealsDefinitionApproval');
-  const retry = $('openDealsDefinitionRetry');
-  const read = createCurrentRead({ timeoutMs: 10000 });
-
-  function load() {
-    text.textContent = 'Loading the Open deals definition…';
-    local.hidden = approval.hidden = retry.hidden = true;
-    void read.run(async ({ signal }) => {
-      const response = await sessionFetch(openDealsDefinitionPath, { signal });
-      if (response.status === 204) return null;
-      if (!response.ok) throw new Error('Definition unavailable');
-      const result = await response.json();
-      if (result === null) return null;
-      const { key, definition, scope_definitions, revision, effective_on } = result;
-      const localDeals = scope_definitions?.local_deals;
-      const effective = typeof effective_on === 'string' && formatCalendarDate(effective_on);
-      if (key !== 'open_deals' || typeof definition !== 'string' || !definition.trim() ||
-          typeof localDeals !== 'string' || !localDeals.trim() || !Number.isSafeInteger(revision) || revision < 1 || !effective)
-        throw new Error('Invalid Open deals definition');
-      return { definition, localDeals, revision, effective };
-    }, {
-      success(result) {
-        if (!dialog.open) return;
-        if (!result) {
-          text.textContent = 'There is no approved Open deals definition yet.';
-          retry.hidden = false;
-          return;
-        }
-        text.textContent = result.definition;
-        local.textContent = result.localDeals;
-        approval.textContent = `Version ${result.revision} · Approved definition · Effective ${result.effective}`;
-        local.hidden = approval.hidden = false;
-      },
-      failure() {
-        if (!dialog.open) return;
-        text.textContent = 'The Open deals definition is unavailable.';
-        retry.hidden = false;
-      },
-    });
-  }
-
-  open.addEventListener('click', () => {
-    dialog.showModal();
-    load();
-  });
-  retry.addEventListener('click', () => {
-    close.focus();
-    load();
-  });
-  dialog.addEventListener('close', () => {
-    if (dialog.open) return;
-    read.invalidate();
-    restoreOpenDealsDefinitionFocus(open);
-  });
-}
-
 function wire() {
   const noteEditors = new WeakSet();
   document.addEventListener('focusin', ({ target }) => {
@@ -4701,7 +4646,6 @@ function wire() {
   });
 
   wireBoard();
-  wireOpenDealsDefinition();
   const repositionPathList = () => {
     const more = $('panelBody')?.querySelector('.deal-path-more[open]');
     if (more) positionPathList(more);
@@ -4764,14 +4708,18 @@ function wire() {
     if (undo) { runUndo(undo.dataset.undo); return; }
     const openDeal = event.target.closest('button[data-open-deal]');
     const card = event.target.closest('.kanban-card');
-    if (card && card.dataset.dragging !== 'true' && !event.target.closest('button,input,select,a,summary,.deal-vendors,.deal-board-reason')) { openWorkspace(card.dataset.id, card); return; }
+    if (card && card.dataset.dragging !== 'true' && !event.target.closest('button,input,select,a,summary')) {
+      if (card.dataset.id) openWorkspace(card.dataset.id, card);
+      else card.querySelector('.card-open')?.click();
+      return;
+    }
     if (openDeal) {
       if ($('receiptsDialog')?.open) $('receiptsDialog').close();
       openWorkspace(openDeal.dataset.openDeal, null);
     }
   });
 
-  $('addDealStage').replaceChildren(fragment([el("option", { "value": "", "hidden": "" }, "Choose a phase"), OPEN_COLUMNS.map(c => el("option", { "value": c.value }, c.label))]));
+  $('addDealStage').replaceChildren(fragment([el("option", { "value": "", "hidden": "" }, "Choose a phase"), OPEN_COLUMNS.map(c => el("option", { "value": c.value }, boardColumnLabel(c)))]));
   $('addDealOpen').addEventListener('click', () => openAddDeal());
   $('addDealForm').addEventListener('submit', submitDeal);
   $('addDealCancel').addEventListener('click', () => $('addDealDialog').close());
@@ -4784,8 +4732,7 @@ function wire() {
     // The close event fires after a save has already focused the new card.
     const active = document.activeElement;
     if (prospectConversion || (active !== document.body && !$('addDealDialog').contains(active))) return;
-    const columnAdd = addDealPhase && document.querySelector(`[data-add-to="${CSS.escape(addDealPhase)}"]`);
-    (columnAdd ?? $('addDealOpen')).focus();
+    $('addDealOpen').focus();
   });
 
   let restoreTourHistory = null, departurePending = false;

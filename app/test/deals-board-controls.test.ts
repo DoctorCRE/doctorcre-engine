@@ -225,6 +225,15 @@ test("Deals board controls render ui-sdk primitives and dispatch owner, view, an
   });
   assert.equal(parked.getAttribute("aria-pressed"), "true");
 
+  const attention = host.querySelector<HTMLButtonElement>("#attentionToggle");
+  assert.ok(attention);
+  await flush(() => attention.click());
+  assert.equal(attention.getAttribute("aria-pressed"), "true");
+  assert.equal(events.at(-1), "view:attention");
+  await flush(() => attention.click());
+  assert.equal(attention.getAttribute("aria-pressed"), "false");
+  assert.equal(events.at(-1), "view:board");
+
   const viewMenu = host.querySelector<HTMLSelectElement>("#dealView");
   assert.ok(viewMenu);
   await flush(() => {

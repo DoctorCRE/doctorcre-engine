@@ -547,7 +547,7 @@ async function withProspects(page: Page, nextDealSaves = false) {
 
 // Visible board cards, column by column, as data-id lists (empty columns dropped).
 const boardColumns = (page: Page) =>
-  page.locator("#kanban > section.kanban-column[data-column]").evaluateAll((columns) =>
+  page.locator("#kanban > section.kanban-column[data-column]:not(#prospectsLane)").evaluateAll((columns) =>
     columns
       .map((column) =>
         Array.from(column.querySelectorAll<HTMLElement>(".kanban-card"))
@@ -559,10 +559,7 @@ const boardColumns = (page: Page) =>
 
 async function openBoard(t: TestContext) {
   const page = await open(t, "/deals?mode=live", { before: withProspects });
-  await page
-    .locator("#prospectsLane .card-open")
-    .nth(prospectRows.length - 1)
-    .waitFor();
+  await page.locator("#prospectRecords .card-open").last().waitFor();
   await page.locator("#kanban [data-column] .kanban-card").first().waitFor();
   return page;
 }
@@ -578,10 +575,10 @@ test("j and k walk the Prospects lane then each phase column, and Enter opens th
   const lastId = columns.at(-1)?.at(-1) ?? "";
   const path = pathOf(page);
 
-  await page.keyboard.press("j");
-  assert.equal(await isFocused(lane.first()), true, "with nothing selected, j starts at the first card");
-  await page.keyboard.press("j");
-  assert.equal(await isFocused(lane.last()), true);
+  for (const prospect of await lane.all()) {
+    await page.keyboard.press("j");
+    assert.equal(await isFocused(prospect), true, "j walks each card in the combined Prospects lane");
+  }
   await page.keyboard.press("j");
   assert.equal(await isFocused(tileOpen(page, firstColumn[0] ?? "")), true, "j leaves Prospects for the first phase");
   await page.keyboard.press("k");

@@ -397,6 +397,51 @@ for (const fill of ["full", "sparse", "empty", "error"] as const)
     }
   });
 
+test("Closing anniversaries stays at the bottom when Today finishes loading", {
+  tags: ["regression", "spatial"],
+  requires: ["browser"],
+  retries: 0,
+}, async ({ app, browser }) => {
+  if (await isPhone(browser)) return;
+  const today = Promise.withResolvers<void>();
+  await browser.route(/\/api\/engine\/home\/today$/, async (route) => {
+    await today.promise;
+    return route.fulfill({
+      json: {
+        ok: true,
+        schema_version: "home-today.v1",
+        today: "2026-12-03",
+        viewer: "joe",
+        meetings: { state: "empty", items: [] },
+        reminders: { state: "empty", late: [], upcoming: [] },
+      },
+    });
+  });
+  try {
+    await stubFill(browser, "full");
+    await browser.setViewport({ width: 1280, height: 800 });
+    await open(app, browser);
+    const selector = `${panel} .anniversary-scroll`;
+    const initialHeight = await browser.evaluate((selector) => {
+      const scroller = document.querySelector(selector);
+      if (!scroller) throw Error("No anniversaries scroller");
+      scroller.scrollTop = scroller.scrollHeight;
+      return scroller.clientHeight;
+    }, selector);
+    today.resolve();
+    await expect(browser.locator("#appSyncTime")).toBeVisible();
+    const final = await browser.evaluate(async (selector) => {
+      await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const scroller = document.querySelector(selector);
+      if (!scroller) throw Error("No anniversaries scroller");
+      return { height: scroller.clientHeight, fold: getComputedStyle(scroller, "::after").display };
+    }, selector);
+    expect(final).toEqual({ height: initialHeight, fold: "none" });
+  } finally {
+    today.resolve();
+  }
+});
+
 /** Where the focused link's ring sits against the sticky header's bottom edge, or null once focus leaves the rows. */
 function focusUnderHead(browser: Browser) {
   return browser.evaluate((selector) => {

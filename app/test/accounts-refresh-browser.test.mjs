@@ -19,7 +19,7 @@ async function accountPage(t, { width = 1280, seed } = {}) {
 
 test('Add national account labels resolve uniquely to their editable fields', async t => {
   const page = await accountPage(t);
-  await page.locator('#stickyAddButton').click();
+  await page.getByRole('button', { name: 'Add national account' }).click();
   await page.locator('#formDialog').waitFor({ state: 'visible' });
   const duplicates = await page.evaluate(() => {
     const ids = [...document.querySelectorAll('[id]')].map(node => node.id);

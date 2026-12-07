@@ -183,17 +183,20 @@ tr.parked .park-button { border-color: var(--hairline-strong); color: var(--fg);
 .form-guidance { margin: 0; padding: var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg-muted); font-size: var(--font-size-1); }
 
 /* ------------------------------------------------------------ national accounts */
-.account-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: var(--space-3); margin-bottom: var(--space-6); }
-.account-card { display: block; width: 100%; min-width: 0; overflow: hidden; padding: var(--space-5); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); color: var(--fg); text-align: left; transition: border-color var(--duration-hover) var(--ease-out); }
+.account-grid {
+  display: flex; align-items: stretch; gap: var(--space-2); max-inline-size: 100%; overflow-x: auto;
+  padding: var(--space-1); margin-block-end: var(--space-3); scroll-padding-inline: var(--space-1);
+}
+.account-card { display: block; flex: 0 0 min(17.5rem, 76%); min-width: 0; padding: var(--space-3); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); color: var(--fg); text-align: left; transition: border-color var(--duration-hover) var(--ease-out); }
 .account-card:hover { border-color: var(--hairline-strong); }
 .account-card header { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-3); }
-.account-card h2 { margin: 0; font-size: var(--font-size-3); overflow-wrap: anywhere; }
+.account-card h2 { margin: 0; font-size: var(--font-size-2); overflow-wrap: anywhere; }
 .account-ref { margin: var(--space-1) 0 0; color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 .account-owner { display: grid; place-items: center; flex: 0 0 auto; width: 32px; height: 32px; border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-round); color: var(--fg); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 .account-flow-labels { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-3) 0; color: var(--fg-muted); font-size: var(--font-size-1); text-align: left; }
 .account-flow-labels span { min-width: 0; overflow-wrap: anywhere; }
 .account-flow-labels span + span::before { content: "›"; margin-right: var(--space-2); }
-.account-metrics { display: flex; flex-wrap: wrap; gap: var(--space-3) var(--space-4); margin: 0 0 var(--space-4); padding-top: var(--space-4); border-top: var(--hairline-width) solid var(--hairline); }
+.account-metrics { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); margin: var(--space-2) 0 0; padding-top: var(--space-2); border-top: var(--hairline-width) solid var(--hairline); }
 .account-metrics div { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; }
 .account-metrics b { display: block; font-size: var(--font-size-1); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; line-height: var(--line-height-heading); }
 .account-metrics span { display: block; color: var(--fg-muted); font-size: var(--font-size-1); overflow-wrap: anywhere; }
@@ -205,15 +208,59 @@ tr.parked .park-button { border-color: var(--hairline-strong); color: var(--fg);
 .account-card .account-summary { margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
 
 .account-open { white-space: nowrap; }
-/* Fewer than four accounts are hairline rows with the same metrics as columns. */
-.account-grid[data-rows] { grid-template-columns: minmax(0, 1fr); gap: 0; border-top: var(--hairline-width) solid var(--hairline); }
-.account-grid[data-rows] .account-card { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-5); padding: var(--space-2) var(--space-3); border: 0; border-bottom: var(--hairline-width) solid var(--hairline); border-radius: 0; background: transparent; }
-.account-grid[data-rows] .account-card:hover { background: var(--surface-2); }
-.account-grid[data-rows] .account-card header { flex: 1 1 14rem; align-items: center; }
-.account-grid[data-rows] .account-card h2 { font-size: var(--font-size-2); }
-.account-grid[data-rows] :is(.account-metrics, .account-next-action, .account-summary) { margin: 0; padding: 0; border: 0; }
-.account-grid[data-rows] .account-flow-labels { display: none; }
-.account-grid[data-rows] .account-next-action strong { font-size: var(--font-size-2); }
+.account-card[aria-pressed="true"] { border-color: var(--accent); background: var(--surface-2); }
+.account-add { display: grid; flex-basis: 4.25rem; place-items: center; min-height: var(--touch); border-style: dashed; color: var(--fg-muted); font-size: var(--font-size-5); }
+.account-add:hover { color: var(--fg); background: var(--surface-2); }
+.account-card .account-summary { margin-block-start: var(--space-2); }
+.account-card .account-flow-labels { display: none; }
+
+.account-kanban {
+  display: grid; gap: var(--hairline-width); min-width: 0; min-height: 0;
+  border: var(--hairline-width) solid var(--hairline); border-radius: var(--panel-radius);
+  background: var(--hairline); overflow: clip;
+}
+.account-stage { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: 0 var(--space-1) var(--space-1); background: var(--surface-1); }
+.account-stage > h3 {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--space-1);
+  min-height: var(--touch); margin: 0; padding-inline: var(--space-2); background: var(--surface-1);
+  font-size: var(--font-size-1);
+}
+.account-stage > h3 small {
+  flex: none; padding: 1px 7px; border-radius: var(--radius-round); background: var(--surface-3);
+  color: var(--fg-muted); font-size: 0.75rem; font-variant-numeric: tabular-nums;
+}
+.account-deal-card.work-card--tile {
+  flex: none; grid-template-columns: minmax(0, 1fr) auto; gap: 0 var(--space-1);
+  padding: var(--space-1) var(--space-2); border-radius: var(--radius-2); background: var(--surface-2);
+  cursor: pointer;
+}
+.account-deal-card:hover { border-color: var(--hairline-strong); }
+.account-deal-card .card-open {
+  width: 100%; min-height: var(--touch); padding: 0; border: 0; background: transparent;
+  color: var(--fg); font: inherit; font-weight: 500; text-align: left; overflow-wrap: anywhere; cursor: pointer;
+}
+.account-deal-card.work-card--tile .work-card-title { grid-column: 1; grid-row: 1; font-size: var(--font-size-2); }
+.account-deal-card.work-card--tile .work-card-meta { grid-column: 2; grid-row: 1; }
+.account-deal-card .work-card-body { grid-column: 1 / -1; justify-items: start; font-size: var(--font-size-1); }
+.account-deal-card .work-card-body p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.account-deal-card .agent-button { min-width: var(--touch); max-width: 100%; padding-inline: var(--space-1); overflow-wrap: anywhere; }
+.account-deal-card .account-owner { width: 20px; height: 20px; margin-block-start: var(--space-2); font-size: 11px; }
+.account-attention {
+  display: inline-block; padding: 2px var(--space-1); border-radius: var(--radius-1);
+  background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2));
+  color: var(--status-warn-ink); font-size: 0.75rem; font-weight: var(--font-weight-strong);
+}
+#boardSection:has(> #accountKanban:not([hidden])) > .board-sticky { display: none; }
+
+@media (min-width: 761px) {
+  #appMainSlot:has(#accountKanban:not([hidden])),
+  #main:has(#accountKanban:not([hidden])),
+  #boardSection:has(> #accountKanban:not([hidden])) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+  .account-grid { flex: none; }
+  .account-kanban { flex: 1; grid-auto-flow: column; grid-auto-columns: minmax(9rem, 1fr); overflow: auto hidden; }
+  .account-kanban-parked { grid-auto-flow: row; grid-template-columns: minmax(0, 1fr); }
+  .account-stage { overflow-y: auto; }
+}
 
 /* ------------------------------------------------------------ review agenda */
 .agenda-panel { position: fixed; right: 0; top: 0; bottom: var(--layout-bottom, 0px); z-index: 90; width: min(440px, 100vw); padding: var(--space-5); overflow: auto; border-left: var(--hairline-width) solid var(--hairline); background: var(--surface-1); box-shadow: var(--shadow-overlay); }
@@ -391,7 +438,7 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
 }
 @media (max-width: 680px) {
   html, body { max-width: 100%; overflow-x: clip; }
-  #syncStatus, #appToolsSlot .deal-filter-field label, #formDialog .field > label { display: inline-flex; align-items: center; min-height: var(--touch); }
+  #syncStatus:not([hidden]), #formDialog .field > label { display: inline-flex; align-items: center; min-height: var(--touch); }
   .shell { padding: var(--space-4) var(--space-4) 84px; }
   .stats { gap: var(--space-2); }
   .stat { padding: var(--space-3); }
@@ -416,18 +463,16 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
   .cell-select { max-width: none; }
   .row-actions { position: absolute; right: var(--space-2); top: var(--space-2); gap: 0; }
   .account-deal-row .row-actions { position: static; grid-column: 1 / -1; }
-  .account-grid { grid-template-columns: 1fr; }
-  .account-card { padding: var(--space-4); }
   .account-metrics { gap: var(--space-2) var(--space-3); }
   .field-row { grid-template-columns: 1fr; }
   .confirm-dock { left: var(--space-2); right: var(--space-2); bottom: calc(var(--layout-bottom, 0px) + var(--space-2)); }
   .toast { width: calc(100vw - 20px); text-align: center; }
+  body:has(#toast.show:not(.is-leaving)) #accountKanban:not([hidden]) { margin-block-end: calc(2 * var(--touch)); }
   .agenda-panel { padding: var(--space-4); }
   .call-mode-starts { grid-template-columns: 1fr; }
   #openDealToolbar { gap: var(--space-2); padding-block: var(--space-2); }
-  .search-wrap { max-width: none; }
-  /* As on the board, the accounts list on a phone leaves the environment badge and the updated time to the account menu. */
-  body:has(#accountGrid:not([hidden])) .deal-status :is(#deploymentBadge, .sync:not(.offline)) { display: none; }
+  .search-wrap { min-width: 9rem; max-width: none; }
+  .deal-status #deploymentBadge { display: none; }
   .search-wrap kbd { display: none; }
   .search-wrap input { padding-inline-end: var(--space-3); }
   .post-call { margin: 0 var(--space-3) var(--space-4); padding: var(--space-3); }

@@ -344,7 +344,7 @@ test('PR182 account portal preserves immediate forward and return keyboard paths
 
 for (const { name, path, updated, retry, error } of [
   { name:'Leads', path:'/leads?mode=live', updated:'#boardUpdated', retry:'#refreshBoard', error:'#leadBoardError' },
-  { name:'Deals', path:'/deals?mode=live', updated:'#boardAsOf', retry:'#retryRead', error:'#boardStatusLabel' },
+  { name:'Deals', path:'/deals?mode=live', updated:'footer #boardAsOf', retry:'#retryRead', error:'#boardStatusLabel' },
 ]) for (const status of [503,401,403]) test(`QA-008 ${name} failure and recovery after ${status}`, async t => {
   const server = await (await createQaServer()).start();
   t.after(()=>server.close());

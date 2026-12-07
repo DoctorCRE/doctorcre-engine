@@ -1,4 +1,4 @@
-import { domElements, domChildren as childNodes } from "./navigation.js";
+import { domElements, domChildren as childNodes, paintChangedChildren } from "./navigation.js";
 import { mountDealRoomForm } from './ui-deal-room-forms.generated.js';
 import { mountDealDate } from './ui-deal-overview-side.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
@@ -14,7 +14,7 @@ import { dealTypeLabel } from './live-client.js';
 import { attentionReason, requireReviewReceipt } from './deal-review-model.js';
 import { showToast } from './toast.js';
 import {onDialogClosed} from './dialog-lifecycle.js';
-import { CLOSED_SLUG, columnByValue } from './pipeline-model.js';
+import { CLOSED_SLUG, boardColumnLabel, columnByValue, groupByColumn } from './pipeline-model.js';
 import { selectDocRecord, setDocFilters, publishDocRead } from './doc-context.js';
 import { createClient, PHASES, ACTOR_LABEL, phaseLabel } from './client.js';
 import { dealsSaveToEngine, deploymentIdentity, resolveDealroomBoot } from './boot-mode.js';
@@ -36,6 +36,7 @@ import {
 import { beginCommand, settleCommand, classifyCommandOutcome, commandMessage, pendingCommand, performCommand } from './command-feedback.mjs';
 import { todayMove } from "./today-moves.mjs";
 import { updatedLabel } from './auto-refresh.mjs';
+import { workCardNode } from './work-card.js';
 import { mountVisibilityPoll } from './visibility-poll.mjs';
 import { createRetainedCommands } from './retained-commands.mjs';
 
@@ -151,74 +152,23 @@ function priority(deal) {
     + (deal.workspace_kind === 'national_account' && !deal.market_agent ? 1000 : 0);
 }
 
-function clockLabel(ms) {
-  const at = new Date(ms);
-  return `${String(at.getHours()).padStart(2,'0')}:${String(at.getMinutes()).padStart(2,'0')}:${String(at.getSeconds()).padStart(2,'0')}`;
-}
-
-/**
- * Where the freshness sentence lives so a keyboard or a screen reader can get
- * at it. `title` is hover-only, which makes it invisible to both.
- *
- * The badge becomes focusable and is DESCRIBED by a visually hidden sibling —
- * a sibling, not a child, because #syncStatus is a live region and a timestamp
- * changing inside it would be read out on every poll. Built once, from here,
- * using the stylesheet's existing `.sr-only` and `:focus-visible`: no markup
- * file changes and nothing about the layout moves.
- *
- * Known limit, named rather than papered over: this reaches assistive
- * technology and the keyboard, not a SIGHTED touch user, who still has no way
- * to summon the detail. That needs a visible disclosure in index.html/app.css,
- * which is outside this unit.
- */
-function syncDetailNode() {
-  const existing = $('#syncFreshness');
-  if (existing) return existing;
-  const badge = $('#syncStatus');
-  const node = document.createElement('span');
-  node.id = 'syncFreshness';
-  node.className = 'sr-only';
-  node.setAttribute('aria-live', 'off');
-  badge.insertAdjacentElement('afterend', node);
-  badge.setAttribute('tabindex', '0');
-  badge.setAttribute('aria-describedby', 'syncFreshness');
-  return node;
-}
-
-/**
- * What is true of each read path, in a sentence each. The board and the feed
- * are reported separately because they fail separately: a feed that answers
- * says nothing about whether the values are current.
- */
-function syncDetail(status) {
-  const at = status.last_read_at ? clockLabel(status.last_read_at) : null;
-  const board = status.board_health === HEALTH.OK ? `Updated ${at}`
-    : status.board_health === HEALTH.RENDER_FAILED ? `Display unavailable · Updated ${at || 'unknown'}`
-    : at ? `Connection interrupted · Updated ${at}` : 'Updating…';
-  const feed = status.feed_health === HEALTH.FAILED ? 'Activity temporarily unavailable' : '';
-  return `${board}${feed ? ` · ${feed}` : ''}`;
-}
-
-/**
- * The connection badge, derived from the coordinator's two health signals. It
- * says what is true of the READS — not that the screen matches the record
- * layer, which no client can know.
- */
 function setSync(status) {
-  const el = $('#syncStatus');
+  const badge = $('#syncStatus');
   const label = status.state === SYNC_STATES.OFFLINE ? 'Offline'
     : status.state === SYNC_STATES.ERROR ? 'Board view error'
     : status.state === SYNC_STATES.RECONNECTING ? 'Reconnecting'
-    : status.state === SYNC_STATES.READY ? updatedLabel(status.last_read_at)
-    : 'Syncing…';
-  el.classList.toggle('offline',
+    : status.feed_health === HEALTH.FAILED ? 'Activity temporarily unavailable'
+    : status.state === SYNC_STATES.READY ? '' : 'Syncing…';
+  badge.classList.toggle('offline',
     [SYNC_STATES.OFFLINE, SYNC_STATES.RECONNECTING, SYNC_STATES.ERROR].includes(status.state));
-  // role="status" is a live region: writing the same words again can read them
-  // out again, so the text moves only when it actually changed.
-  if (el.textContent !== label) el.textContent = label;
-  const detail = syncDetail(status);
-  el.title = detail;
-  syncDetailNode().textContent = detail;
+  if (badge.textContent !== label) badge.textContent = label;
+  badge.hidden = !label;
+  const stamp = $('#nationalUpdated');
+  stamp.hidden = !status.last_read_at;
+  if (status.last_read_at) {
+    stamp.dateTime = new Date(status.last_read_at).toISOString();
+    stamp.textContent = updatedLabel(status.last_read_at);
+  }
 }
 
 /**
@@ -332,8 +282,8 @@ function userIsEditing() {
 
 function renderPreservingFocus(paint = render) {
   const active = document.activeElement;
-  const root = active?.closest('#accountGrid, #stats, #emptyState, #closedDealsList');
-  const attribute = ['data-account', 'data-open-deal', 'data-clear-search'].find(key => active?.hasAttribute(key));
+  const root = active?.closest('#accountGrid, #accountKanban, #stats, #emptyState, #closedDealsList');
+  const attribute = ['data-account', 'data-add-account', 'data-open-deal', 'data-clear-search'].find(key => active?.hasAttribute(key));
   const selector = root && attribute ? `#${root.id} [${attribute}="${CSS.escape(active.getAttribute(attribute))}"]` : null;
   paint();
   if (selector && document.activeElement === document.body) $(selector)?.focus({ preventScroll: true });
@@ -373,13 +323,11 @@ function renderChrome() {
   $('#accountBack').hidden = !state.accountId;
   $('#workspaceTitle').textContent = state.query ? 'Search results' : selected?.account_name || 'National Accounts';
   $('#workspaceTitle').classList.toggle('repeats-page', isAccountHome);
-  const addLabel = selected ? 'Add market deal' : 'Add national account';
-  $('#stickyAddButton').textContent = `+ ${addLabel}`;
-  $('#stickyAddButton').setAttribute('aria-label', addLabel);
+  $('#stickyAddButton').hidden = !selected;
   $('#ownerButton').hidden = !selected || Boolean(state.query);
   $('#ownerButton').textContent = selected ? `Owned by ${actorName(selected.account_owner)}` : '';
   renderAgendaView();
-  $('#accountGrid').hidden = !isAccountHome;
+  $('#accountGrid').hidden = Boolean(state.query);
   const showAccountViews = state.boardFromEngine && selected && !state.query;
   $('#accountDealViews').hidden = !showAccountViews;
   const closed = Boolean(showAccountViews && state.accountView === 'closed');
@@ -456,7 +404,6 @@ function engineAccountCard(item, attrs, name, owner, count, overdue) {
         accountMetric("Parked deals", Number(item.parked_deals || 0)),
         "\n        ",
       ),
-      "\n        ", el("p", { class: "account-summary" }, el("span", { class: "account-open" }, "Open account")),
       "\n      ",
     ),
   ];
@@ -512,8 +459,6 @@ function portfolioCard(item, attrs, name, owner, count, overdue, { relative, dat
 }
 
 function accountCards(accounts, helpers) {
-  if (!accounts.length)
-    return el("div", { class: "empty" }, "No national accounts yet. Add the first portfolio when it is won.");
   return accounts.map((item) => {
     const name = item.account_name || "National account";
     const count = Number(item.open_deals || 0);
@@ -523,6 +468,7 @@ function accountCards(accounts, helpers) {
       type: "button",
       class: "account-card",
       "data-account": item.account_client_id ?? "",
+      "aria-pressed": item.account_client_id === state.accountId,
       "data-pulse": accountPulse(item, count, overdue),
     };
     return helpers.engine
@@ -533,31 +479,24 @@ function accountCards(accounts, helpers) {
 
 function renderAccounts() {
   const grid = $('#accountGrid');
-  // A few accounts read better as rows; four or more keep the cards.
-  grid.toggleAttribute('data-rows', state.accounts.length > 0 && state.accounts.length < 4);
-  grid.replaceChildren(
-    ...childNodes(
-      accountCards(
-        state.accounts.map((item) => ({
-          ...item,
-          next_action: accountPriority(
-            [...state.deals.values()].filter(
-              (deal) =>
-                deal.account_client_id === item.account_client_id &&
-                (deal.operating_state || "active") === "active" &&
-                !deal.invoiced_on,
-            ),
-          ).next,
-        })),
-        {
-          relative,
-          actorName,
-          dateLabel: (value) => dateLabel(value, engineToday()),
-          engine: state.nextDealSaves,
-        },
-      ),
+  paintChangedChildren(grid, [
+    accountCards(
+      state.accounts.map((item) => ({
+        ...item,
+        next_action: accountPriority(
+          [...state.deals.values()].filter(
+            (deal) =>
+              deal.account_client_id === item.account_client_id &&
+              (deal.operating_state || "active") === "active" &&
+              !deal.invoiced_on,
+          ),
+        ).next,
+      })),
+      { relative, actorName, dateLabel: (value) => dateLabel(value, engineToday()), engine: state.nextDealSaves },
     ),
-  );
+    el("button", { type: "button", class: "account-card account-add", "data-add-account": "", "aria-label": "Add national account" },
+      el("span", { "aria-hidden": "true" }, "+")),
+  ]);
 }
 
 /**
@@ -642,28 +581,64 @@ function renderPendingWrites() {
   );
 }
 
+function nationalDealCard(deal) {
+  const owner = actorName(deal.owner);
+  const reason = attentionReason(deal);
+  return workCardNode(el, {
+    variant: 'tile', className: 'account-deal-card', heading: 'h4',
+    attributes: { 'data-shortcut-card': '' },
+    title: el("button", { type: "button", class: "card-open", 'data-open-deal': deal.id, 'data-shortcut-open': '' }, deal.name),
+    meta: el("span", { class: "account-owner", title: `Owner: ${owner}` },
+      el("span", { "aria-hidden": "true" }, owner === 'Unassigned' ? '?' : owner.slice(0, 1)),
+      el("span", { class: "sr-only" }, `Owner: ${owner}`)),
+    body: [el("p", null, nationalMarketLabel(deal.market)),
+      reason ? el("span", { class: "account-attention", title: reason }, "Needs attention") : null,
+      el("button", { type: "button", class: "agent-button", "data-market-agent": deal.id,
+        title: "Market agent", disabled: deal.operating_state === 'parked' ? '' : null },
+      deal.market_agent || 'Assign agent…')],
+  });
+}
+
+function renderAccountKanban(deals) {
+  const { columns, parked, unplaced } = groupByColumn(deals);
+  const loneLane = state.filter === 'parked';
+  const stages = loneLane ? [{ slug: 'parked', label: 'Parked', deals: parked }] : columns;
+  if (unplaced.length) stages.push({ slug: 'unplaced', label: 'Phase not recorded', deals: unplaced });
+  const board = $('#accountKanban');
+  board.classList.toggle('account-kanban-parked', loneLane);
+  paintChangedChildren(board, stages.map(column => el("section", { class: "account-stage", "data-column": column.slug },
+    el("h3", null, boardColumnLabel(column), el("small", null, column.deals.length)),
+    column.deals.map(nationalDealCard),
+  )));
+}
+
 let boardRows;
 
 function renderBoardOnly() {
   // Before the board's own visibility is considered: an unconfirmed change
   // belongs to the page, not to whichever workspace or filter is showing.
   renderPendingWrites();
-  if (!$('#closedDealsView').hidden) { renderNationalClosedDeals(); return; }
+  const closed = !$('#closedDealsView').hidden;
+  const accountDetail = Boolean(state.accountId) && !state.query && !closed;
+  $('#accountKanban').hidden = !accountDetail;
+  $('#tableFrame').hidden = accountDetail || closed;
+  $('.sticky-table-header').hidden = accountDetail || closed;
+  if (closed) { renderNationalClosedDeals(); return; }
   if ($('#boardSection').hidden) return;
   const deals = workspaceDeals();
-  const accountDetail = Boolean(state.accountId) && !state.query;
-  const nationalAccountRows = accountDetail && state.nextDealSaves;
   setDocFilters({ workspace:'national_account', account:state.accountId, filter:state.filter, query:state.query });
   if (state.boardSync?.status().board_health === 'ok' && !state.boardSync.status().board_read_in_flight) publishDocRead('getBoard', { deals }, []);
   renderStats(deals, accountDetail && state.filter !== 'parked');
   renderFocus(deals);
+  $('#stats').hidden = Boolean(state.query && !deals.length);
+  if (accountDetail) { renderAccountKanban(deals); return; }
   const rows = $('#rows');
   const undoDeal = document.activeElement?.dataset?.undoPhase;
   boardRows ||= mountDealRoomBoard(rows);
   boardRows.render({
     rows: deals.map(deal => boardRow(deal, accountDetail)),
     phases: PHASES.map(value => ({ value, label: phaseLabel(value) })),
-    nationalAccountRows,
+    nationalAccountRows: false,
   });
   if (undoDeal && document.activeElement === document.body) {
     const id = CSS.escape(undoDeal);
@@ -671,7 +646,6 @@ function renderBoardOnly() {
   }
   $('#tableFrame').classList.toggle('has-deal-summaries', deals.length > 0 && deals.every(deal => deal.workspace_kind === 'national_account'));
   const emptySearch = Boolean(state.query && !deals.length);
-  $('#stats').hidden = emptySearch;
   $('#tableFrame table').hidden = emptySearch;
   $('.sticky-table-header').hidden = emptySearch;
   $('#emptyState').hidden = deals.length > 0;
@@ -881,7 +855,9 @@ function refuseScreenAccess() {
   state.review = null; state.confirms = []; state.deals.clear();
   renderAgendaView();
   boardRows?.dispose(); boardRows = null;
-  $('#rows').replaceChildren(); selectDocRecord(null,null);
+  $('#rows').replaceChildren();
+  $('#accountKanban').replaceChildren();
+  selectDocRecord(null,null);
 }
 async function runScreenAction(key,args,method,label,accepted) {
   if (state.accessDenied) return false;
@@ -2124,8 +2100,13 @@ function wireEvents() {
       target.focus({ preventScroll: true });
       return;
     }
+    if (event.target.closest('[data-add-account]')) { addAccountForm(); return; }
     const accountButton = event.target.closest('[data-account]');
-    if (accountButton) { openNationalAccount(accountButton.dataset.account); return; }
+    if (accountButton) {
+      openNationalAccount(accountButton.dataset.account);
+      $('[data-account][aria-pressed="true"]')?.focus({ preventScroll: true });
+      return;
+    }
     const accountView = event.target.closest('[data-account-view]');
     if (accountView) { setAccountDealView(accountView.dataset.accountView); render(); return; }
     const retryWrite = event.target.closest('[data-retry-write]');
@@ -2141,7 +2122,8 @@ function wireEvents() {
       return;
     }
     const phaseUndo = event.target.closest('[data-undo-phase], #closedDealsView [data-undo-invoice]'); if (phaseUndo) { await automaticPhase.undo(phaseUndo); return; }
-    const open = event.target.closest('[data-open-deal]');
+    const agent = event.target.closest('[data-market-agent]'); if (agent) { marketAgentForm(agent.dataset.marketAgent); return; }
+    const open = event.target.closest('[data-open-deal]') || event.target.closest('.account-deal-card')?.querySelector('[data-open-deal]');
     if (open) { await openDeal(open.dataset.openDeal); return; }
     const step = event.target.closest('[data-next-step],[data-agenda-step]');
     if (step) {
@@ -2149,7 +2131,6 @@ function wireEvents() {
       catch (error) { showToast(error.message, { error: true }); }
       return;
     }
-    const agent = event.target.closest('[data-market-agent]'); if (agent) { marketAgentForm(agent.dataset.marketAgent); return; }
     if (event.target.closest('[data-close-deal]')) { $('#dealDialog').close(); return; }
     const undoButton = event.target.closest('[data-undo]'); if (undoButton) { await runUndo(undoButton.dataset.undo, undoButton); return; }
     const retry = event.target.closest('[data-screen-retry]'); if (retry) { await screenActions.get(retry.dataset.screenRetry)?.run(); return; }
@@ -2191,8 +2172,8 @@ function wireEvents() {
     render();
     if (accountId) $(`[data-account="${CSS.escape(accountId)}"]`)?.focus({ preventScroll: true });
   };
-  const openAddForm = () => state.accountId ? addMarketDealForm() : addAccountForm();
-  $('#stickyAddButton').onclick = openAddForm;
+  $('#stickyAddButton').onclick = addMarketDealForm;
+  $('#nationalRefresh').onclick = () => void state.boardSync.refreshBoard({ reason: 'manual' });
   $('#receiptsJump').onclick = goToReceipts;
   $('#ownerButton').onclick = accountOwnerForm;
   $('#callModeButton').onclick = () => state.callModeUi.open();
@@ -2247,7 +2228,7 @@ async function boot() {
   });
   installCallMode();
   wireEvents();
-  // The update time sits in the top bar; the phone's tab row has no room, so there it ends the toolbar.
+  // The phone's tab row leaves the connection controls in the toolbar.
   const touch = matchMedia(TOUCH_LAYOUT);
   const placeStatus = () => (touch.matches ? $('#openDealToolbar') : $('#appTabsSlot')).append($('.deal-status'));
   placeStatus();

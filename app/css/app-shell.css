@@ -245,8 +245,9 @@ html[data-deals-from-engine] :is([data-layout-slot="moves"], #receiptsOpen, #rec
 #appToday [aria-busy="true"] { display: grid; gap: var(--space-2); padding: var(--space-3) 0; }
 #appToday .skeleton-line { margin: 0; animation: none; }
 .app-layout-empty { display: block; padding: var(--space-3) 0; color: var(--fg-muted); font: var(--font-size-1) var(--font-text); }
-#appSyncTime, #appConnection, [data-layout-slot="status"] { color: var(--fg-muted); font-size: var(--font-size-1); }
-#appSyncTime { margin-inline-start: auto; }
+#appConnection, [data-layout-slot="status"] { color: var(--fg-muted); font-size: var(--font-size-1); }
+.app-freshness { flex: none; display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--pad); color: var(--fg-muted); font-size: var(--font-size-1); }
+.app-freshness:not(:has(> :not([hidden], :empty))) { display: none; }
 .app-layout-scrim { display: none; }
 
 .has-app-layout .stage-columns { display: grid; grid-auto-flow: row; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); grid-auto-columns: auto; overflow: visible; }
@@ -339,6 +340,8 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-layout-center { display: flex; flex-direction: column; height: 100dvh; }
   .app-layout-topbar, .app-layout-tabbar, .app-layout-tools { flex: none; }
   .app-layout-tabbar { position: static; }
+  /* The Today read can finish while a partner is scrolling the main region. */
+  .app-freshness:has(> #appSyncTime) { display: flex; min-block-size: calc(1lh + 2 * var(--space-1)); }
   /* Sticky offsets start inside a scroller's padding; --scroll-edge pins flush to its top edge instead. */
   .app-layout-main { --tabbar-height: 0px; --scroll-edge: calc(0px - var(--pad)); position: relative; flex: 1; min-height: 0; overflow: auto; }
 }
@@ -350,6 +353,7 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-layout { display: block; min-height: calc(100dvh - var(--layout-bottom)); }
   .app-layout-center { width: 100%; }
   .app-layout-main { padding: var(--space-3) var(--space-3) 100px; }
+  .app-layout-center:has(.app-freshness > :not([hidden], :empty)) > .app-layout-main { padding-bottom: var(--space-3); }
   .app-layout-topbar { padding-inline: var(--space-2); }
   .app-layout-topbar { height: var(--mobile-topbar-height); }
   .app-layout-tabbar { padding: var(--space-1) var(--space-2); gap: var(--space-1); }

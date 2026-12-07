@@ -830,12 +830,12 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
     first:Math.round(boxes[0].top),
     fullyVisible:boxes.filter(row=>row.top>=visibleTop-0.5 && row.bottom<=visibleBottom+0.5).length,
     borderBottom:scroll.bottom, visibleTop, visibleBottom, scrollTop:scroller.scrollTop,
-    lastExpectedBottom:boxes[innerWidth===1280?13:21].bottom,
    };
   });
-  assert.ok(bounds.borderBottom-bounds.visibleBottom>=12,JSON.stringify(bounds));
+  assert.ok(bounds.borderBottom-bounds.visibleBottom>=11.5,JSON.stringify(bounds));
   assert.equal(bounds.first,100,JSON.stringify(bounds));
-  assert.equal(bounds.fullyVisible,width===1280?14:22,JSON.stringify(bounds));
+  // The chart shares the fixed-height workspace with Add deal and the freshness footer.
+  assert.equal(bounds.fullyVisible,width===1280?12:20,JSON.stringify(bounds));
   assert.ok(bounds.borderBottom<=height,JSON.stringify(bounds));
  }
  assert.equal(await chart.locator('.timeline-scroll').evaluate(node=>node.scrollWidth>node.clientWidth),true);

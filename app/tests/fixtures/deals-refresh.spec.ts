@@ -120,8 +120,8 @@ test("a Client website link keeps Overview selected when the deal read fails", a
 });
 
 for (const [path, ready] of [
-  [local, "#boardAsOf"],
-  [national, "#syncStatus"],
+  [local, "footer #boardAsOf"],
+  [national, "footer #nationalUpdated"],
   ["/search?mode=live", "#appSyncTime"],
   ["/notifications?mode=live", "#feedState"],
 ] as const) {
@@ -154,7 +154,7 @@ test("Local Deals hides legacy recent changes after cutover", async ({ page }) =
 test("National Accounts hides its moves slot outside the pulse wrapper after cutover", async ({ page }) => {
   await mockReads(page);
   await page.goto(server.url + national);
-  await expect(page.locator("#syncStatus")).toHaveText(updated);
+  await expect(page.locator("footer #nationalUpdated")).toHaveText(updated);
   const moves = page.locator('[data-layout-slot="moves"]');
   await moves.evaluate((slot) => {
     slot.removeAttribute("hidden");
@@ -165,7 +165,7 @@ test("National Accounts hides its moves slot outside the pulse wrapper after cut
 
 test("The Notifications bookmark opens Updates and refreshes its Engine activity", async ({ page }) => {
   const requests = await mockReads(page);
-  await page.goto(server.url + "/notifications?mode=live");
+  await page.goto(`${server.url}/notifications?mode=live`);
   await expect(page).toHaveURL(/\/updates\?mode=live$/);
   await expect(page.getByRole("heading", { name: "Who did what" })).toBeVisible();
   await expect(page.locator("#activityList")).toContainText("Review the demo layout");
@@ -181,29 +181,26 @@ test("National Accounts opens an account while the old activity feed is unavaila
   await page.goto(server.url + national);
   await page.getByRole("button", { name: /Demo National Practice/ }).click();
   await expect(page.locator("#workspaceTitle")).toHaveText(account.account_name);
-  await expect(page.getByText(requests.title, { exact: true })).toBeVisible();
-  await expect(page.locator("#syncStatus")).toHaveText(updated);
+  await expect(page.locator("#accountKanban").getByRole("button", { name: requests.title, exact: true })).toBeVisible();
+  await expect(page.locator("footer #nationalUpdated")).toHaveText(updated);
   expect(requests.feed).toBe(0);
 });
 
-// A phone's top bar has no room for the update time; the stamp stays in the page for refresh.
 for (const width of [1440, 390]) {
-  test(`Deals ${width === 390 ? "keeps" : "shows"} the last update inline at ${width}px`, async ({
-    page,
-  }, testInfo) => {
+  test(`Deals shows freshness in the footer at ${width}px`, async ({ page }, testInfo) => {
     await page.setViewportSize({ width, height: 900 });
     await mockReads(page);
-    for (const [path, footer] of [
-      [local, "#boardAsOf"],
-      [national, "#syncStatus"],
+    for (const [path, id] of [
+      [local, "boardAsOf"],
+      [national, "nationalUpdated"],
     ] as const) {
       await page.goto(server.url + path);
-      const stamp = page.locator(`:is(#appTopbar, #appMainSlot, #appToolsSlot) ${footer}`);
+      const stamp = page.locator(`footer #${id}`);
       await expect(stamp).toHaveText(updated);
-      if (width === 390) await expect(stamp).toBeHidden();
-      else await expect(stamp).toBeVisible();
+      await expect(stamp).toBeVisible();
+      await expect(page.locator(`#appTopbar #${id}, #appToolsSlot #${id}`)).toHaveCount(0);
       if (process.env.DEALS_REFRESH_SCREENSHOTS) {
-        await page.screenshot({ path: testInfo.outputPath(`${footer.slice(1)}-${width}.png`) });
+        await page.screenshot({ path: testInfo.outputPath(`${id}-${width}.png`) });
       }
     }
   });

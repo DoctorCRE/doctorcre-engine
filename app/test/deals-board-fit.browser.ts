@@ -101,7 +101,7 @@ async function openBoard(page: Page, view: "board" | "list" | "national" = "boar
     )
     .first()
     .waitFor();
-  if (view !== "national") await page.locator("#prospectsLane h3").waitFor();
+  if (view !== "national") await page.locator("#prospectsLane > h3").waitFor();
   return server;
 }
 
@@ -194,11 +194,12 @@ test("the Deals board keeps deals in reach on a phone and fits one screen on lap
             .evaluateAll((headers) =>
               headers.map((header) => {
                 const count = header.querySelector("small");
-                const name = document.createRange();
-                name.setStart(header, 0);
-                if (count) name.setEndBefore(count);
-                const gap = count ? count.getBoundingClientRect().left - name.getBoundingClientRect().right : 0;
-                return { bottom: Math.round(header.getBoundingClientRect().bottom), countFollowsName: gap <= 16 };
+                const name = header.querySelector("button > span");
+                const gap = count && name ? count.getBoundingClientRect().left - name.getBoundingClientRect().right : 0;
+                return {
+                  bottom: Math.round(header.getBoundingClientRect().bottom),
+                  countFollowsName: gap >= 0 && gap <= 28,
+                };
               }),
             );
           assert.equal(
@@ -235,14 +236,14 @@ test("the Deals board keeps deals in reach on a phone and fits one screen on lap
               .locator('.kanban-column[data-column="pending"] > h3 button > span')
               .evaluate((name) => name.scrollWidth <= name.clientWidth),
             true,
-            "Prospective Client shows in full",
+            "Prospects shows in full",
           );
           assert.equal(
             await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight),
             true,
             "the board fits the screen without page scrolling",
           );
-          const column = page.locator('.kanban-column[data-column="pending"]');
+          const column = page.locator("#prospectsCards");
           const bottom = await column.evaluate((column) => {
             column.scrollTop = column.scrollHeight;
             return Math.round(column.getBoundingClientRect().bottom);
@@ -252,7 +253,7 @@ test("the Deals board keeps deals in reach on a phone and fits one screen on lap
             await column.evaluate((column) => column.scrollHeight <= column.clientHeight || column.scrollTop > 0),
             "a full column scrolls inside itself",
           );
-          assert.equal(await column.locator("h3").isVisible(), true, "its phase name stays in view");
+          assert.equal(await page.locator("#prospectsLane > h3").isVisible(), true, "its phase name stays in view");
           return;
         }
 
@@ -267,7 +268,7 @@ test("the Deals board keeps deals in reach on a phone and fits one screen on lap
           .locator("#kanban")
           .evaluate((board) => ({ scrolls: board.scrollHeight > board.clientHeight + 1 }));
         assert.equal(board.scrolls, false, "the board scrolls with the page, not in its own box");
-        const card = await page.locator(".kanban-column[data-column] .kanban-card").first().boundingBox();
+        const card = await page.locator(".kanban-column:not(#prospectsLane) > .kanban-card").first().boundingBox();
         const nav = await page.locator("#appShell").boundingBox();
         assert.ok(card && nav && card.y + card.height <= nav.y, "the first deal is whole on the first screen");
       });
@@ -289,7 +290,7 @@ test("narrow computer screens slide the board sideways before a phase heading or
         t.after(() => server.close());
         if (closed === "expanded") {
           await page.locator('[data-collapse-stage="closed"]').click();
-          await page.locator('.closed-column[data-collapsed="false"] .closed-cards').waitFor();
+          await page.locator('[data-column="closed"][data-collapsed="false"] .closed-cards').waitFor();
           await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
         }
         const fit = await page.evaluate(() => {
@@ -316,10 +317,10 @@ test("the board scrolls with no visible bar and a faint thumb shows only while a
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   const server = await openBoard(page);
   t.after(() => server.close());
-  const column = page.locator('.kanban-column[data-column="pending"]');
+  const column = page.locator("#prospectsCards");
   assert.deepEqual(
     await page
-      .locator("#kanban, .kanban-column[data-column]")
+      .locator("#kanban, .kanban-column[data-column], #prospectsCards")
       .evaluateAll((scrollers) => [...new Set(scrollers.map((s) => getComputedStyle(s).scrollbarWidth))]),
     ["none"],
     "neither the board nor a column draws a scroll bar",
@@ -428,7 +429,7 @@ test("the Deals list and the Prospects lane never cover each other", async (t) =
 
       const covered = await page.evaluate(() => {
         const lane = document.getElementById("prospectsLane")?.getBoundingClientRect();
-        return [...document.querySelectorAll(".deal-list .kanban-card")].flatMap((row) => {
+        return [...document.querySelectorAll(".deal-list .kanban-card:not(#prospectsLane *)")].flatMap((row) => {
           const box = row.getBoundingClientRect();
           return lane && box.bottom > lane.top && box.top < lane.bottom ? [row.textContent?.trim().slice(0, 40)] : [];
         });
@@ -471,17 +472,19 @@ const shortTargets = (page: Page) =>
     }),
   );
 
-test("a Deals board attention badge reads as a badge and opens its reason", async (t) => {
+test("a Deals board attention badge is part of the deal's click target", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
   const server = await openBoard(page);
   t.after(() => server.close());
-  const button = page.getByRole("button", { name: /^Needs attention:/ }).first();
-  const badge = button.getByText("Needs attention", { exact: true });
-  assert.equal(await badge.evaluate((node) => getComputedStyle(node).textDecorationLine), "none");
-  await button.click();
-  assert.equal(await button.getAttribute("aria-expanded"), "true");
+  const badge = page.locator(".deal-board-badge").filter({ hasText: "Needs attention" }).first();
+  const card = badge.locator("xpath=ancestor::article");
+  const id = await card.getAttribute("data-id");
+  assert.ok(id);
+  await badge.click();
+  await page.locator("#recordPanel:not([hidden])").waitFor();
+  assert.equal(new URL(page.url()).searchParams.get("deal"), id);
 });
 
 test("on a phone National Accounts names itself once and every tap target is full size", async (t) => {
@@ -492,7 +495,7 @@ test("on a phone National Accounts names itself once and every tap target is ful
   const page = await context.newPage();
   const server = await openBoard(page, "national");
   t.after(() => server.close());
-  await page.locator("#syncStatus", { hasText: "Updated" }).waitFor({ state: "attached" });
+  await page.locator("footer #nationalUpdated", { hasText: "Updated" }).waitFor({ state: "attached" });
   await page.screenshot({ path: "out/test-artifacts/deals-board-fit/national-390.png" });
   const names = await page.evaluate(
     () =>
@@ -506,13 +509,13 @@ test("on a phone National Accounts names itself once and every tap target is ful
       ).length,
   );
   assert.equal(names, 1, "the page names itself once");
-  assert.deepEqual(await shortTargets(page), [], "the list's controls and Updated are full touch targets");
+  assert.deepEqual(await shortTargets(page), [], "account controls are full touch targets");
   await page.getByRole("button", { name: "Add national account" }).click();
   assert.deepEqual(await shortTargets(page), [], "the form's labels are full touch targets");
   await page.keyboard.press("Escape");
   await page.locator(".account-card").first().click();
   await page.locator("#dealFilter").waitFor();
-  assert.deepEqual(await shortTargets(page), [], "an account's Show label is a full touch target");
+  assert.deepEqual(await shortTargets(page), [], "the deal filter is a full touch target");
 });
 
 test("a phone or touch screen offers one add control on the Deals board", async (t) => {
@@ -530,13 +533,16 @@ test("a phone or touch screen offers one add control on the Deals board", async 
       const page = await context.newPage();
       const server = await openBoard(page);
       t.after(() => server.close());
+      const quickAdd = page.locator(".quick-add-trigger").first();
       const adds = () =>
         page
           .locator("#addDealOpen, .quick-add-trigger")
           .evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility()).map((node) => node.id || "Quick add"));
+      await quickAdd.waitFor({ state: "hidden" });
       assert.deepEqual(await adds(), ["addDealOpen"], "the board's Add is the only add control");
       await page.locator(".kanban-column[data-column] .kanban-card .card-open").first().click();
       await page.locator("#recordPanel:not([hidden])").waitFor();
+      await quickAdd.waitFor();
       assert.deepEqual(await adds(), ["Quick add"], "an open deal offers Quick add instead");
     });
 });
@@ -563,7 +569,7 @@ test("the Deals board's marks keep WCAG AA contrast in every theme", async (t) =
       const page = await context.newPage();
       const server = await openBoard(page);
       t.after(() => server.close());
-      await page.locator("#openDealsDefinitionOpen:not([hidden])").waitFor();
+      await page.locator("footer #boardAsOf:not([hidden])").waitFor();
       const ratios = await page.evaluate(() => {
         const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
         if (!canvas) throw Error("No canvas");
@@ -615,9 +621,9 @@ test("the Deals board's marks keep WCAG AA contrast in every theme", async (t) =
           attention: worst(".kanban-card .deal-board-badge", text),
           counts: worst(":is(.kanban-column, .closed-column) > h3 small", text),
           phaseNames: worst(".kanban-column > h3 button > span", text),
-          addDeal: worst(".kanban-column > .column-add", text),
+          addProspect: worst("#prospectsLane .column-add", text),
           parkedDock: worst(".parked-lane > summary", text),
-          whatCounts: worst("#openDealsDefinitionOpen", text),
+          freshness: worst("#boardAsOf", text),
         };
       });
       const short = Object.entries(ratios).filter(

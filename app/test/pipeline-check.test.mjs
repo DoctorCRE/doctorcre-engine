@@ -607,9 +607,10 @@ for (const status of [503, 401, 403]) test(`QA008 Deals freshness settles after 
   const source = await read("js/pipeline.js");
   const renderer = source.slice(source.indexOf("function visibleBoardDeals("), source.indexOf("function renderBoard("))
     + source.slice(source.indexOf("function renderStatus("), source.indexOf("function renderPendingWrites("));
-  const dom = new JSDOM('<p id="boardLive"></p><button id="openDealsDefinitionOpen"></button><span id="boardAsOf"></span><span id="boardStatusLabel"></span><span id="boardOrb"></span><span id="boardStatus"></span>');
+  const dom = new JSDOM('<p id="boardLive"></p><footer><time id="boardAsOf" hidden></time></footer><span id="boardStatusLabel"></span><span id="boardOrb"></span><span id="boardStatus"></span>');
   try {
-    const paint = status => runInNewContext(`${renderer}renderStatus(status);`, { state: {deals:new Map(),filter:'all'}, HEALTH, SYNC_STATES, localDeals, boardHeadline, groupByColumn, status, say:text=>{dom.window.document.getElementById('boardLive').textContent=text;}, $: id => dom.window.document.getElementById(id) });
+    const { updatedLabel } = await import('../js/auto-refresh.mjs');
+    const paint = status => runInNewContext(`${renderer}renderStatus(status);`, { state: {deals:new Map(),filter:'all'}, HEALTH, SYNC_STATES, localDeals, boardHeadline, groupByColumn, updatedLabel, status, say:text=>{dom.window.document.getElementById('boardLive').textContent=text;}, $: id => dom.window.document.getElementById(id) });
     const freshness = () => dom.window.document.getElementById('boardAsOf').textContent;
     const { createBoardSync } = await import('../js/board-sync.mjs');
     let failing = true;

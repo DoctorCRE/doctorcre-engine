@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 
 export type DealOwnerOption = { readonly value: string; readonly label: string };
-export type DealViewMode = "board" | "list" | "timeline" | "closed" | "lost";
+export type DealViewMode = "board" | "list" | "attention" | "timeline" | "closed" | "lost";
 export type DealListGroup = "phase" | "owner" | "market" | "client";
 export type DealListColumn = "critical" | "step-date" | "market" | "activity";
 
@@ -121,7 +121,7 @@ function DealsBoardControls({
         id="dealView"
         className="deals-view-menu"
         aria-label="Deal view"
-        value={state.view}
+        value={state.view === "attention" ? "board" : state.view}
         onChange={(event) => {
           const next = event.currentTarget.value;
           if (isDealViewMode(next) && next !== state.view) handlers.onViewChange(next);
@@ -133,6 +133,15 @@ function DealsBoardControls({
           </option>
         ))}
       </select>
+      <Toggle
+        id="attentionToggle"
+        className="chip"
+        pressed={state.view === "attention"}
+        hidden={state.view !== "board" && state.view !== "attention"}
+        onPressedChange={(pressed) => handlers.onViewChange(pressed ? "attention" : "board")}
+      >
+        Needs attention
+      </Toggle>
       <Toggle
         id="parkedToggle"
         className="chip"
