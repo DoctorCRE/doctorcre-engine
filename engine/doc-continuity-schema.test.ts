@@ -409,15 +409,15 @@ test("the repeatable continuity upgrade matches clean catalog definitions and ke
 	);
 	const {
 		rows: [partner],
-	} = await db.query<{ slug: string }>(
-		"select slug from app_user where id = $1",
+	} = await db.query<{ slug: string; is_account_partner: boolean }>(
+		"select slug, is_account_partner from app_user where id = $1",
 		[owner],
 	);
 	assert.ok(partner);
-	await prior.db.query("insert into app_user (id, slug) values ($1, $2)", [
-		owner,
-		partner.slug,
-	]);
+	await prior.db.query(
+		"insert into app_user (id, slug, is_account_partner) values ($1, $2, $3)",
+		[owner, partner.slug, partner.is_account_partner],
+	);
 	const vendor = randomUUID();
 	await prior.db.query(
 		"insert into party (id, kind, name) values ($1, 'company', 'Synthetic Share Vendor')",

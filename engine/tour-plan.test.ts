@@ -40,7 +40,7 @@ for (const migrated of [false, true]) {
 			await db.query(`begin; set local engine.job = 'old_system';
 			insert into party (id, kind, name) values
 				('${owner}', 'person', 'Example One'), ('${partner}', 'person', 'Example Two');
-			insert into app_user (id, slug) values ('${owner}', 'joe'), ('${partner}', 'dell');
+			insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${partner}', 'dell', true);
 			insert into deal (id, name, owner_user_id) values
 				('${deal}', 'Example Deal', '${owner}'), ('${otherDeal}', 'Example Two', '${partner}');
 			insert into property (id, address) values ('${property}', 'Example Property');

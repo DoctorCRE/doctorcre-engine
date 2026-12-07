@@ -943,7 +943,7 @@ test("approved workflow and stable progress drive Overview, Plan, Timeline and s
 			select kind.slug, todo.key, 2 from deal_kind kind cross join todo;
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Example Joe', null), ('${client}', 'company', 'Example Practice', 'referral');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into property (id, address) values ('${property}', 'Example Suite');
 		insert into deal (id, name, kind, owner_user_id) values
@@ -1414,7 +1414,7 @@ test("signed-in Plan and Deals Timeline share the forecast without implicit save
 		select seed_knowledge_workflows();
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Example Joe', null), ('${client}', 'company', 'Example Practice', 'referral');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into property (id, address) values ('${property}', 'Example Suite');
 		insert into lease (id, party_id, property_id) values ('${oldLease}', '${client}', '${property}');

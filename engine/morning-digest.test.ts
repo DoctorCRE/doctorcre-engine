@@ -13,7 +13,7 @@ import {
 	morningDigestDedupeKey,
 	runMorningDigest,
 } from "./morning-digest.ts";
-import { readSchema, useFixturePartners } from "./test-copy.ts";
+import { readSchema } from "./test-copy.ts";
 import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -24,7 +24,6 @@ const digestJob = { job: "morning_digest" };
 async function digestFixture(t: TestContext) {
 	const door = doorTest();
 	await door.setup();
-	await useFixturePartners(door.db);
 	t.after(door.cleanup);
 	const partnerA = randomUUID();
 	const partnerB = randomUUID();
@@ -38,9 +37,9 @@ async function digestFixture(t: TestContext) {
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Example Partner A'),
 			('${partnerB}', 'person', 'Example Partner B');
-		insert into app_user (id, slug) values
-			('${partnerA}', 'partner_a'),
-			('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values
+			('${partnerA}', 'partner_a', true),
+			('${partnerB}', 'partner_b', true);
 		insert into deal (id, name, kind, owner_user_id) values
 			('${deal}', 'Example Clinic Lease', 'lease', '${partnerA}'),
 			('${dealTwo}', 'Example Dental Expansion', 'lease', '${partnerA}'),

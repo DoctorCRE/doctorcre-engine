@@ -31,7 +31,7 @@ before(async () => {
 			('${lender}', 'company', 'Example Community Bank', null),
 			('${dealClient}', 'company', 'Example Deal Client', 'referral');
 		insert into party_role (party_id, role) values ('${dealClient}', 'client');
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into outside_id (source, value, party_id) values ('old_system', '${randomUUID()}', '${unrecorded}');
 		commit;`);
 });

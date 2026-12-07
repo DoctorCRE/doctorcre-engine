@@ -50,7 +50,7 @@ async function fixture(t: TestContext, installments = true) {
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example Joe'), ('${partner}', 'person', 'Example Dell'),
 			('${client}', 'company', 'Juniper Dental');
-		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${partner}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${partner}', 'dell', true);
 		insert into commission_tier (user_id, from_deal, partner_user_id, closing_share)
 			values ('${owner}', 1, '${partner}', 0.8);
 		insert into role (slug, label) values ('client', 'Client');

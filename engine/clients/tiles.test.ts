@@ -60,7 +60,7 @@ before(async () => {
 			('${brand}', 'company', 'Example Brand'),
 			${clients.map((id, i) => `('${id}', 'company', 'Example Client ${i}')`).join(", ")};
 		update party set how_found = 'referral' where name like 'Example Client %';
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_role (party_id, role) values ('${brand}', 'national_account'),
 			${clients.map((id) => `('${id}', 'client')`).join(", ")};
 		insert into national_account (party_id) values ('${brand}');

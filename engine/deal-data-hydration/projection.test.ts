@@ -21,7 +21,7 @@ import {
 } from "../../scripts/deal-data-hydration.ts";
 import type { DB } from "../next-database.d.ts";
 import { withPartnerAuth } from "../partner-auth.ts";
-import { readSchema, useFixturePartners } from "../test-copy.ts";
+import { readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import worker from "../test-worker.ts";
 import { partnerApp } from "../worker.ts";
@@ -50,7 +50,6 @@ test("the integrated fixture projects hydrated facts through mounted partner rea
 		await db.destroy();
 		await door.cleanup();
 	});
-	await useFixturePartners(door.db);
 	const { owner, client, deal, failing, property, step, otherStep } =
 		await seedHydration(door.db);
 	const otherPartner = randomUUID();
@@ -66,7 +65,7 @@ test("the integrated fixture projects hydrated facts through mounted partner rea
 			('${otherPartner}','person','Sample Second Partner',null),
 			('${nationalLocation}','company','Sample National Location','referral'),
 			('${nationalAccount}','company','Sample National Account',null);
-		insert into app_user (id,slug) values ('${otherPartner}','partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${otherPartner}','partner_b', true);
 		insert into party_role (party_id,role) values ('${nationalLocation}','client'), ('${nationalAccount}','national_account');
 		insert into client (party_id) values ('${client}'), ('${nationalLocation}');
 		insert into national_account (party_id) values ('${nationalAccount}');

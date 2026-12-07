@@ -305,8 +305,6 @@ test("three partners collect only their own posts and can save on the same date"
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
-		alter table app_user alter column is_account_partner
-			set expression as (slug in ('partner_a', 'partner_b', 'partner_c'));
 		insert into party (id, kind, name) values ('${id(70)}', 'person', 'Example Staff');
 		insert into app_user (id, slug) values ('${id(70)}', 'staff');
 	`);
@@ -317,10 +315,10 @@ test("three partners collect only their own posts and can save on the same date"
 				"insert into party (id, kind, name) values ($1, 'person', $2)",
 				[person, owner],
 			);
-			await db.query("insert into app_user (id, slug) values ($1, $2)", [
-				person,
-				owner,
-			]);
+			await db.query(
+				"insert into app_user (id, slug, is_account_partner) values ($1, $2, true)",
+				[person, owner],
+			);
 			await db.query(
 				"insert into social_account (id, platform, owner_party_id, handle) values ($1, 'linkedin', $2, $3)",
 				[id(40 + index), person, owner],

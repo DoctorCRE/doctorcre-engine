@@ -247,7 +247,7 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			('${person}', '${vendor}', current_date + 1, null);
 		insert into party (kind, name)
 			select 'person', 'Synthetic Directory Contact ' || n from generate_series(1, 100) n;
-		insert into app_user (id, slug) values ('${ME}', 'joe'), ('${id(902)}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${ME}', 'joe', true), ('${id(902)}', 'dell', true);
 		insert into outside_id (source, value, party_id) values
 			('old_system', '${copied}', '${copied}'),
 			('old_system', '${clientId}', '${copied}'),

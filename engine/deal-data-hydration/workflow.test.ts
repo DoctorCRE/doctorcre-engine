@@ -12,7 +12,7 @@ import {
 	workflowCandidate,
 } from "../../scripts/deal-data-hydration/workflow.ts";
 import type { DB } from "../next-database.d.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { hydrationFixture } from "./reconcile.test.ts";
 
 test("Wave 0 requires the validated check with its original predicate", async (t) => {
@@ -99,7 +99,6 @@ test("Wave 0 retains accepted and dismissed keys as settlement, and a cleared ta
 
 test("hydration checks the current workflow in both dry run and apply", async (t) => {
 	const { db, fixture, deal, failing, owner } = await hydrationFixture(t);
-	await useFixturePartners(fixture.db);
 	await fixture.db.query(`begin; set local engine.job = 'old_system';
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		update deal set kind = 'lease' where id in ('${deal}', '${failing}');

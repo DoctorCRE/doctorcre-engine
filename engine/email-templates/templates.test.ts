@@ -66,7 +66,7 @@ before(async () => {
 			('${partner}', 'person', 'Example Partner'), ('${contact}', 'person', 'Robin Example'),
 			('${lender}', 'company', 'Example Lending Co'), ('${escrowOne}', 'company', 'Example Escrow One'),
 			('${escrowTwo}', 'company', 'Example Escrow Two');
-		insert into app_user (id, slug) values ('${partner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true);
 		insert into phase values ('due_diligence', 'Due diligence') on conflict do nothing;
 		insert into deal_kind values ('purchase', 'Purchase') on conflict do nothing;
 		insert into role (slug, label) values ('client_contact', 'Client contact'), ('lender', 'Lender'),

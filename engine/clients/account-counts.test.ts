@@ -31,7 +31,7 @@ before(async () => {
 			('${empty}', 'company', 'Example Brand C'), ('${active}', 'company', 'Example Active'),
 			('${past}', 'company', 'Example Past'), ('${parked}', 'company', 'Example Parked'),
 			('${local}', 'company', 'Example Local');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		set local engine.user_id = '${joe}';
 		insert into party_role (party_id, role)
 			select id, 'national_account' from party where name like 'Example Brand %';

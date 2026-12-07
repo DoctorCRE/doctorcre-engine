@@ -44,7 +44,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${recorderId}', 'person', 'Example Recorder'), ('${assigneeId}', 'person', 'Example Assignee'),
 			('${contact}', 'person', '${contactName}');
-		insert into app_user (id, slug) values ('${recorderId}', '${recorder.user}'), ('${assigneeId}', '${assignee.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${recorderId}', '${recorder.user}', true), ('${assigneeId}', '${assignee.user}', true);
 		commit;`);
 	for (const fixture of [privateCall, copiedCall, decisions, endedReview]) {
 		const { call, followUpDeal, heldDeal, step, proposal, heldStep, review } =

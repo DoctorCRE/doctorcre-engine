@@ -21,15 +21,13 @@ before(async () => {
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
-		alter table app_user alter column is_account_partner
-			set expression as (slug in ('partner_a', 'partner_b', 'partner_c'));
 		insert into party (id, kind, name) values
 			('${id(1)}', 'person', 'Example Partner A'),
 			('${id(4)}', 'person', 'Example Partner B'),
 			('${id(5)}', 'person', 'Example Partner C'),
 			('${id(6)}', 'company', 'Example Company');
-		insert into app_user (id, slug) values
-			('${id(1)}', 'partner_a'), ('${id(4)}', 'partner_b'), ('${id(5)}', 'partner_c');
+		insert into app_user (id, slug, is_account_partner) values
+			('${id(1)}', 'partner_a', true), ('${id(4)}', 'partner_b', true), ('${id(5)}', 'partner_c', true);
 		insert into social_account (id, platform, owner_party_id, handle, engine_publishes_from) values
 			('${id(2)}', 'linkedin', '${id(1)}', 'example-linkedin', '-infinity'),
 			('${id(3)}', 'facebook', '${id(1)}', 'example-facebook', '-infinity'),

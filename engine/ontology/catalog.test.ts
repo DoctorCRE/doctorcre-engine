@@ -2,11 +2,22 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { isDeepStrictEqual } from "node:util";
 import { readOntologyCatalog } from "../../scripts/ontology-catalog.ts";
+import { loadNextSection } from "../../scripts/test-database.ts";
 import { copyTest, readSchema } from "../test-copy.ts";
 
-const { db, setup, cleanup } = copyTest();
+const template = process.env.TEST_SNAPSHOT;
+assert.ok(template, "Run npm run check");
+const { db, setup, cleanup, connectionString } = copyTest({ template });
 before(async () => {
 	await setup();
+	const schema = await readSchema("next.sql");
+	await loadNextSection(
+		connectionString,
+		schema.replace(
+			"is_account_partner boolean not null default false",
+			"is_account_partner boolean generated always as (slug in ('joe', 'dell')) stored",
+		),
+	);
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
 		drop index next.doc_turn_question_trgm, next.doc_turn_answer_text_trgm;
@@ -536,6 +547,47 @@ test("Doc chat management publishes exactly its catalog changes with partner app
 		await db.query(approval);
 		await db.query("set local search_path = pg_catalog");
 		await assertActiveCoverage();
+		assert.deepEqual(
+			await coverageGaps(undefined, "doc-model-choice-1"),
+			pending,
+		);
+	}));
+
+test("partner approval replaces the generated partner rule in the active catalog", () =>
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		await installInTransaction("allow-additional-account-partners.sql");
+		await installInTransaction("propose-account-partner-flag-ontology.sql");
+		await installInTransaction("propose-account-partner-flag-ontology.sql");
+		await db.query("set local search_path = pg_catalog");
+		const pending = [
+			'Unmapped ["required","next.app_user","is_account_partner"]',
+			'Stale ["generated","next.app_user","is_account_partner"]',
+		];
+		assert.deepEqual(await coverageGaps(), pending);
+
+		const approval = await readSchema(
+			"approve-account-partner-flag-ontology.sql",
+		);
+		await db.query("savepoint publisher_approval");
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "A signed-in partner decides ontology proposals",
+		});
+		await db.query("rollback to savepoint publisher_approval");
+		await db.query(
+			"set local engine.job = ''; set local engine.user_id = 'eeeeeeee-0000-4000-8000-000000000001'",
+		);
+		await db.query(approval);
+		await db.query(approval);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
+		const { rows } = await db.query(`
+			select version from next.ontology_release_revision
+			where release_key = 'account-partner-flag-1'
+				and key = 'column:next.app_user:is_account_partner'
+		`);
+		assert.deepEqual(rows, [{ version: 2 }]);
 		assert.deepEqual(
 			await coverageGaps(undefined, "doc-model-choice-1"),
 			pending,

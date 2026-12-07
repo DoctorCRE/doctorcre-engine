@@ -49,7 +49,7 @@ before(async () => {
 		insert into job (slug, label) values ('cadence', 'Example nightly job');
 		insert into phase (slug, label) values ('research', 'Research'), ('touring', 'Touring'), ('negotiation', 'Negotiation');
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner'), ('${dell}', 'person', 'Other Partner');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_email (party_id, address, label) values ('${joe}', 'partner@example.test', 'work');
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${joe}', true);
 		insert into deal (id, name, owner_user_id, parking_reason) values

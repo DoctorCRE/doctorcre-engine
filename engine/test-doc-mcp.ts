@@ -53,7 +53,7 @@ export async function seedDocTestPartners(
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two');
-		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${other}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${other}', 'dell', true);
 		commit;`);
 }
 

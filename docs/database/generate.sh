@@ -11,9 +11,6 @@ tbls() {
   docker run --rm --network "container:$container" -v "$PWD:/work" -w /work "$image" "$@"
 }
 tbls doc "$dsn" docs/database/tables -c docs/database/.tbls.yml --without-er --force --sort
-sed -E 's/GENERATED ALWAYS AS \(slug = ANY \(ARRAY\[[^]]*\]\)\) STORED/GENERATED STORED/' \
-  docs/database/tables/next.app_user.md > docs/database/tables/next.app_user.md.tmp
-mv docs/database/tables/next.app_user.md.tmp docs/database/tables/next.app_user.md
 tbls out "$dsn" -c docs/database/.tbls.yml -t json --sort | node scripts/draw-database.ts
 
 ./node_modules/.bin/biome format --write docs/database/tables

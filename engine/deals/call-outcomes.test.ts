@@ -67,7 +67,7 @@ before(async () => {
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Viewer'), ('${dell}', 'person', 'Example Owner');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into phase values ('research', 'Research'), ('legal', 'Legal'), ('closing', 'Closing');
 		select set_config('engine.user_id', '${dell}', true);

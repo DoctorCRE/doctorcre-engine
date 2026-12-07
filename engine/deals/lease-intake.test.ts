@@ -30,7 +30,7 @@ before(async () => {
 			('${owner}', 'person', 'Example Partner'),
 			('${other}', 'person', 'Example Second Partner'),
 			('${tenant}', 'company', 'Example Tenant');
-		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${other}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${other}', 'dell', true);
 		update party set how_found = 'referral' where id = '${tenant}';
 		insert into party_role (party_id, role) values ('${tenant}', 'client');
 		insert into property (id, address) values ('${property}', '100 Example Way'),

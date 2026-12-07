@@ -67,7 +67,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values
 			('${clinic}', 'company', 'Example Clinic', 'referral');
 		insert into party_role (party_id, role) values ('${clinic}', 'client');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_email (party_id, address, label) values
 			('${joe}', 'joe@example.test', 'work'), ('${dell}', 'dell@example.test', 'work'),
 			('${clinic}', 'clinic@example.test', 'work'), ('${broker}', 'broker@example.test', 'work');

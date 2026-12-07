@@ -131,7 +131,7 @@ const COPIES: [file: string, input?: string][] = [
 const HISTORY = `
 insert into client_brand (location_id, brand_id, started_on, ended_on) values ('${id(13)}', '${id(16)}', '2023-01-01', '2024-01-01');
 insert into party (id, kind, name) values ('${id(450)}', 'person', 'Example Former Owner');
-insert into app_user (id, slug) values ('${id(450)}', 'joe');
+insert into app_user (id, slug, is_account_partner) values ('${id(450)}', 'joe', true);
 insert into national_account_owner (account_id, owner_id, started_on, ended_on) values ('${id(16)}', '${id(450)}', '2023-01-01', '2024-03-01');
 `;
 

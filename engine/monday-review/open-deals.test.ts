@@ -46,7 +46,7 @@ async function reviewFixture(t: TestContext) {
 			('${localClient}', 'company', 'Example Local Client', 'referral'),
 			('${nationalLocation}', 'company', 'Example National Location', 'referral'),
 			('${nationalBrand}', 'company', 'Example National Brand', null);
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 
 		set local engine.job = ''; set local engine.user_id = '${joeId}';
 		insert into party_role (party_id, role) values

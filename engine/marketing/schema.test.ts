@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
 const id = (n: number) =>
@@ -20,7 +20,6 @@ const nonPartner = id(12);
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'old_system';
 		insert into party (id, kind, name) values
@@ -28,8 +27,8 @@ before(async () => {
 			('${otherPartner}', 'person', 'Example Partner Two'),
 			('${company}', 'company', 'Example Company'),
 			('${nonPartner}', 'person', 'Example User');
-		insert into app_user (id, slug) values ('${partner}', 'partner_a'), ('${otherPartner}', 'partner_b'),
-			('${nonPartner}', 'example_user');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true), ('${otherPartner}', 'partner_b', true),
+			('${nonPartner}', 'example_user', default);
 		insert into social_account (id, owner_party_id, platform, handle) values
 			('${linkedin}', '${partner}', 'linkedin', 'example-one'),
 			('${facebook}', '${partner}', 'facebook', 'example-two'),

@@ -32,7 +32,7 @@ before(async () => {
 			('${joe}', 'person', 'Example One'), ('${dell}', 'person', 'Example Two'),
 			('${party}', 'company', 'Example Practice'),
 			('${clientParty}', 'company', 'Example Client');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor'), ('client', 'Client');
 		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
 		insert into how_found (slug, label) values ('referral', 'Referral');

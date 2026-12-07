@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import {
 	type ContractDateWarningPushSender,
@@ -14,7 +13,6 @@ async function warningFixture(t: TestContext) {
 	const door = doorTest();
 	await door.setup();
 	t.after(door.cleanup);
-	await useFixturePartners(door.db);
 	const owner = randomUUID();
 	const deal = randomUUID();
 	await door.db.query(`begin;
@@ -22,7 +20,7 @@ async function warningFixture(t: TestContext) {
 		insert into phase (slug, label) values ('negotiation', 'Negotiating');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner A');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into deal (id, name, kind, owner_user_id) values ('${deal}', 'Example Clinic Lease', 'lease', '${owner}');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-01-01T12:00:00Z', 'negotiation');
 		select set_config('engine.user_id', '${owner}', true);

@@ -4,7 +4,7 @@ import { after, before, test } from "node:test";
 import { Hono } from "hono";
 import type { WriterEnv } from "../save.ts";
 import type { SessionEnv } from "../session.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { partnerApi } from "../worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -17,13 +17,12 @@ const template = randomUUID();
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'partner_a'), ('${partnerB}', 'person', 'partner_b'),
 			('${company}', 'company', 'Example Brokerage'), (gen_random_uuid(), 'company', 'Example Dental');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into social_account (id, owner_party_id, platform, handle) values
 			('${personal}', '${partnerA}', 'linkedin', 'partner_a'),
 			('${shared}', '${company}', 'facebook', 'example-brokerage');

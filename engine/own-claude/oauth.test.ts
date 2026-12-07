@@ -89,9 +89,10 @@ test("Own Claude through the Worker doors", async (t) => {
 		"insert into next.party(id, kind, name) values ($1, 'person', 'Example Partner')",
 		[partnerId],
 	);
-	await db.query("insert into next.app_user(id, slug) values ($1, 'joe')", [
-		partnerId,
-	]);
+	await db.query(
+		"insert into next.app_user(id, slug, is_account_partner) values ($1, 'joe', true)",
+		[partnerId],
+	);
 	await db.query(
 		`insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 		 values ('fixture-user', $1, 'Example Auth User', 'example@example.test', true, $2, $2);
@@ -836,16 +837,17 @@ test("Own Claude through the Worker doors", async (t) => {
 			const issued = await connect(session);
 			assert.ok(issued.refresh_token);
 			await db.query(
-				"update next.app_user set slug = 'former-partner' where id = $1",
+				"update next.app_user set is_account_partner = false where id = $1",
 				[partnerId],
 			);
 			try {
 				assert.equal((await mcp(issued.access_token)).status, 401);
 				assert.equal((await rotate(issued.refresh_token)).status, 400);
 			} finally {
-				await db.query("update next.app_user set slug = 'joe' where id = $1", [
-					partnerId,
-				]);
+				await db.query(
+					"update next.app_user set is_account_partner = true where id = $1",
+					[partnerId],
+				);
 			}
 		},
 	);

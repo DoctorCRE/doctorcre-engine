@@ -8,8 +8,8 @@ create function pg_temp.fixture_id(kind text, n integer) returns uuid
 insert into party (id, kind, name) values
 	(pg_temp.fixture_id('partner', 1), 'person', 'Joe'),
 	(pg_temp.fixture_id('partner', 2), 'person', 'Dell');
-insert into app_user (id, slug) values
-	(pg_temp.fixture_id('partner', 1), 'joe'), (pg_temp.fixture_id('partner', 2), 'dell');
+insert into app_user (id, slug, is_account_partner) values
+	(pg_temp.fixture_id('partner', 1), 'joe', true), (pg_temp.fixture_id('partner', 2), 'dell', true);
 set local engine.job = '';
 select set_config('engine.user_id', pg_temp.fixture_id('partner', 1)::text, true);
 

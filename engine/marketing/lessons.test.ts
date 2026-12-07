@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { nextPartnerRead } from "../next-connection.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { runWeeklyDetectorLessons } from "./lessons.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -10,12 +10,11 @@ const partnerB = "70000000-0000-4000-8000-000000000002";
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'partner_a'), ('${partnerB}', 'person', 'partner_b');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into social_account (owner_party_id, platform, handle) values
 			('${partnerA}', 'linkedin', 'partner_a'), ('${partnerB}', 'linkedin', 'partner_b');
 		insert into post (social_account_id, platform, format, scheduled_at, status, approval_reasons, external_publisher)

@@ -52,7 +52,7 @@ before(async () => {
 			('${other}', 'company', 'Example Other Client'),
 			('${joe}', 'person', 'Example First Partner'),
 			('${dell}', 'person', 'Example Second Partner');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		update party set how_found = 'referral' where id in ('${keep}', '${other}');
 		insert into role (slug, label) values ('client', 'Client');

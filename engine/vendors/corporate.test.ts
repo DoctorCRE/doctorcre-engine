@@ -103,7 +103,7 @@ async function directory(t: TestContext) {
 		insert into party (id, kind, name) values
 			('${JOE}', 'person', 'Example Partner'), ('${DELL}', 'person', 'Example Other Partner'),
 			('${LOCAL}', 'company', 'Example Local Lending'), ('${SECOND_LOCAL}', 'company', 'Example Local Counsel');
-		insert into app_user (id, slug) values ('${JOE}', 'joe'), ('${DELL}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${JOE}', 'joe', true), ('${DELL}', 'dell', true);
 		insert into role (slug, label, category_of) values ('vendor', 'Vendor', null),
 			('lender', 'Lender', 'vendor'), ('attorney', 'Attorney', 'vendor'), ('cpa', 'CPA', 'vendor'),
 			('client', 'Client', null);

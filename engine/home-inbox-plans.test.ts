@@ -29,10 +29,10 @@ before(async () => {
 			('${joe}', 'person', 'Example Joe'),
 			('${dell}', 'person', 'Example Dell'),
 			('${third}', 'person', 'Example Third');
-		insert into app_user (id, slug) values
-			('${joe}', 'joe'),
-			('${dell}', 'dell'),
-			('${third}', 'third');
+		insert into app_user (id, slug, is_account_partner) values
+			('${joe}', 'joe', true),
+			('${dell}', 'dell', true),
+			('${third}', 'third', default);
 		insert into deal (id, name, owner_user_id) values
 			('${deal1}', 'Example Home Deal 1', '${joe}'),
 			('${deal2}', 'Example Home Deal 2', '${joe}'),
