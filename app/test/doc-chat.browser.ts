@@ -6218,6 +6218,9 @@ for (const width of [1440, 1280, 390]) {
         t,
         async (request) => {
           const { pathname, searchParams } = new URL(request.url);
+          if (pathname === "/api/engine/marketing/inquiries") {
+            return Response.json({ inquiries: [] });
+          }
           if (pathname === "/api/engine/leads") {
             const result = { ...workspace(), leads };
             const exact = leads.find((row) => row.id === searchParams.get("lead_id"));
