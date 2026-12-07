@@ -72,7 +72,7 @@ The plan separates historical phase dates, partner-confirmed dates and computed 
 
 ### Open a client website
 
-The partner approves the exact structured website revision before it appears in the signed-in client portal. An HTML-only Doc preview stays private. A later working edit requires fresh approval to publish. [Client website on Deals](screens/deals.md#client-website)
+The partner approves the exact structured website revision before it appears in the signed-in client portal. An HTML-only Doc preview stays private. A later working edit requires fresh approval to publish. [Client portal on Deals](screens/deals.md#client-portal)
 
 ## Markets and territories
 

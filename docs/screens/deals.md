@@ -42,7 +42,7 @@ National accounts appear in a horizontal row of tiles. The plus tile opens Add n
 
 The deal page is the working record. Its header identifies one deal and makes its place in the board or review clear. Use the record name once and preserve where the partner came from.
 
-Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, facts and tabs each keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
+Tabs are Overview, Plan, Activity, Tours, Documents and Client portal. Beside the tabs a summary card lists the client, phase, owner, deal kind, deal reason and market, each label over its value. Automatic phase moves stay off the deal page. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, facts and tabs each keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
 
 <a name="L201"></a>
 
@@ -50,15 +50,17 @@ Tabs are Overview, Plan, Activity, Tours, Documents and Client website. Empty To
 
 Overview answers which dates matter, where the work stands, who should act and what Doc can help with. Distinguish proposed critical dates from commitments. A source-backed to-do shows why it applies, where it came from and when it was checked. Phase and date decisions require the partner's action. One partner's ability to see a proposal does not establish that they hold it.
 
-On a computer Overview is one flush surface that never scrolls the page: the dates band ends with the update time, then the phase path, then panes for the work, the deal's details and Communication, each scrolling itself. On a phone it reads top to bottom: dates, path, the work, Communication, then the details. An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines; a phase with no to-dos says Nothing listed.
+On a computer Overview is one flush surface that never scrolls the page: the dates band ends with the update time, then the phase path, then panes for the work, the deal's details and Communication, each scrolling itself. On a phone it reads top to bottom: dates, path, the work, Communication, then the details. An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines and starts at the phase before the current one; a phase with no to-dos says Nothing listed.
+
+The details pane holds Ask Doc to, Deal contacts and, once it applies, Invoice. Ask Doc to offers Build client portal, Compare LOIs and Draft email. Each opens Ask Doc linked to the deal with the request typed and waits for Enter; a chat already started opens where it stopped. Deal contacts lists the client and every other party with their role, such as client contact, lender, general contractor and the landlord's broker.
 
 #### Next steps
 
-Show actionable steps with their instruction, owner, source and due date when known. An ordinary step and a call follow-up can coexist for the same deal and partner. Completing one does not imply completing the other. A suggestion retains its evidence until reviewed and accepted. Closing or losing a deal leaves unfinished work visible as work that was open before the deal ended. Strict Undo respects a newer save. [Next steps](../new-database.md#18-next-steps)
+Show actionable steps with their instruction, owner, source and due date when known. A step is a plain row; Mark done is a labeled button, and a step's checklist items read as text with finished items struck through. Review calls opens a full-screen dialog that Escape or Close leaves. An ordinary step and a call follow-up can coexist for the same deal and partner. Completing one does not imply completing the other. A suggestion retains its evidence until reviewed and accepted. Closing or losing a deal leaves unfinished work visible as work that was open before the deal ended. Strict Undo respects a newer save. [Next steps](../new-database.md#18-next-steps)
 
 ### The rest of Overview
 
-Activity and context support the decision without competing with the next work. Catch me up uses the exact deal and sourced evidence. The invoice summary shows whether the invoice is triggered, sent or paid. Record an installment with an optional invoice date before the gross commission or the owner's ladder is set. The summary shows **Split pending** for recorded installments awaiting allocation. Confirm which installment gets a held email's saved date before moving the deal to Invoiced. Detailed invoice history belongs on Invoices. [Invoices](invoices.md)
+Activity and context support the decision without competing with the next work. Invoice appears once the deal closes or its invoice is triggered or holds an installment, and shows whether it is triggered, sent or paid. Record an installment with an optional invoice date before the gross commission or the owner's ladder is set. The summary shows **Split pending** for recorded installments awaiting allocation. Confirm which installment gets a held email's saved date before moving the deal to Invoiced. Detailed invoice history belongs on Invoices. [Invoices](invoices.md)
 
 <a name="L254-L256"></a>
 
@@ -94,9 +96,9 @@ From 1024px Documents is one flush surface and the page never scrolls. One bar h
 
 Below 1024px the page scrolls in the same order, every control is a 44px touch target, and a turned phone's deal header scrolls away.
 
-### Client website
+### Client portal
 
-The **Client portal** bar offers **Copy client link** and **View as [contact]**. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
+The **Client portal** bar offers **Portal view** and **Client view**, **Copy client link** and **View as [contact]**. Portal view manages the website, who is in the portal, what is shared, document requests, tours and messages. Client view shows what the client's portal holds, read only: the website, what is shared, the documents requested, tours and messages. The website opens from either view, and View as opens the live portal as that contact. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
 
 On a phone the website starts with the site line; the tab strip names it.
 

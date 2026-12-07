@@ -236,7 +236,7 @@ if (typeof customElements !== "undefined" && !customElements.get("partner-portal
   );
 }
 
-function requestStatus(state: string) {
+export function requestStatus(state: string) {
   return (
     new Map([
       ["requested", "Requested"],

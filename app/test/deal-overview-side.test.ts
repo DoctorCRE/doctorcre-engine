@@ -6,7 +6,13 @@ import {
   renderLatestActivity as latestActivity,
   renderOverviewNoteForm as overviewNoteForm,
 } from "../src/ui/deal-activity.ts";
-import { dealInvoiceSection, dealOverviewCatchUpSlot, dealPeople } from "../src/ui/deal-overview-side.ts";
+import {
+  dealInvoiceSection,
+  dealPeople,
+  dealPeopleSection,
+  invoiceStarted,
+  mountDealSkills,
+} from "../src/ui/deal-overview-side.ts";
 
 const { document } = new JSDOM().window;
 const dealInvoiceHtml = (invoice: unknown, dateWords: (day: string) => string) =>
@@ -76,7 +82,7 @@ test("a deal of no known type names no trigger and still shows the marks", () =>
   assert.equal(text(html), "Invoice Triggered Not yet Sent Not yet Paid Not yet");
 });
 
-test("People lists every party by role in the owner's order, never the partners", () => {
+test("Deal contacts lists every party by role in the owner's order, never the partners", () => {
   const parties = [
     { role: "listing_agent", name: "Lee Listing", party_id: "p5" },
     { role: "referring_agent", name: "Rae Referrer", party_id: "p4" },
@@ -102,44 +108,7 @@ test("a person with no party id on the read stays plain text", () => {
   ]);
 });
 
-test("the deal tour renders its exact sources and keeps stop text as plain text", async () => {
-  const { dealTourNodes } = await import("../src/ui/deal-overview-side.ts");
-  const deal = "00000000-0000-4000-8000-00000000d150";
-  const turn = "00000000-0000-4000-8000-00000000d151";
-  const stop = {
-    kind: "status" as const,
-    text: "Offer <strong>sample</strong> & <script>sample</script>",
-    sources: [
-      { ref: { kind: "deal" as const, id: deal }, label: "Exact deal", href: `/deals?deal=${deal}` },
-      { ref: { kind: "deal" as const, id: deal }, label: "Invalid source", href: "//example.com" },
-    ],
-    ask_about_this: { kind: "deal" as const, id: deal, tour_turn_id: turn, tour_stop: "status" as const },
-  };
-  const dom = new JSDOM();
-  const { document } = dom.window;
-  const saved = Object.getOwnPropertyDescriptor(globalThis, "document");
-  Object.defineProperty(globalThis, "document", { configurable: true, value: document });
-  try {
-    const nodes = dealTourNodes({ stops: [stop], rewrite_suggested: true }, "ready");
-    for (const node of nodes)
-      if (typeof node === "string" || node instanceof dom.window.Node) document.body.append(node);
-    assert.equal(document.querySelector(".deal-tour-stop h3")?.textContent, "Current status");
-    const body = document.querySelector(".deal-tour-stop p");
-    assert.equal(body?.firstChild?.nodeType, dom.window.Node.TEXT_NODE);
-    assert.equal(body?.firstChild?.textContent, stop.text);
-    assert.equal(body?.childElementCount, 0);
-    assert.equal(document.querySelector("[aria-label='Sources'] a")?.getAttribute("href"), `/deals?deal=${deal}`);
-    assert.equal(document.querySelectorAll("[aria-label='Sources'] a").length, 1);
-    assert.equal(document.querySelector("[data-tour-action]")?.textContent, "Rewrite");
-    assert.match(document.body.textContent ?? "", /Ask about this/);
-  } finally {
-    if (saved) Object.defineProperty(globalThis, "document", saved);
-    else Reflect.deleteProperty(globalThis, "document");
-    dom.window.close();
-  }
-});
-
-test("People keeps both links for distinct parties with the same name and role", () => {
+test("Deal contacts keeps both links for distinct parties with the same name and role", () => {
   const parties = ["sample-one", "sample-two"].map((party_id) => ({
     party_id,
     name: "Sample Contact",
@@ -273,16 +242,93 @@ test("Overview Communication deduplicates before slicing to eight, uses saved su
   assert.match(failed, /data-refresh-detail[^>]*>Retry</);
 });
 
-test("Overview reserves the pre-call catch-up slot with exact deal context when empty or mounted", () => {
-  const deal = { id: "00000000-0000-4000-8000-00000000d150", name: "Example <Cedar> Dental" };
-  const empty = dealOverviewCatchUpSlot(document, deal, false);
-  assert.equal(empty.dataset.overviewSlot, "pre-call-catch-up");
-  assert.equal(empty.dataset.dealId, deal.id);
-  assert.equal(empty.dataset.dealName, deal.name);
-  assert.equal(empty.querySelector("#dealCatchUp"), null);
+test("Deal contacts names each role beside the contact, including lender and general contractor", () => {
+  const section = dealPeopleSection(document, { client_name: "Example Clinic" }, [
+    { role: "lender", name: "Sample Bank", party_id: "p1" },
+    { role: "contractor", name: "Sample Builders", party_id: "p2" },
+  ]);
+  assert.equal(section.querySelector("h2")?.textContent, "Deal contacts");
+  assert.deepEqual(
+    [...section.querySelectorAll("li")].map((row) => [
+      row.querySelector(".deal-person-name")?.textContent,
+      row.querySelector(".deal-person-role")?.textContent,
+    ]),
+    [
+      ["Example Clinic", "Client"],
+      ["Sample Bank", "Lender"],
+      ["Sample Builders", "General contractor"],
+    ],
+  );
+  assert.equal(text(dealPeopleSection(document, {}, []).outerHTML), "Deal contacts No contacts recorded on this deal.");
+});
 
-  const mounted = dealOverviewCatchUpSlot(document, deal, true);
-  assert.equal(mounted.dataset.overviewSlot, "pre-call-catch-up");
-  assert.ok(mounted.querySelector("#dealCatchUp"));
-  assert.equal(mounted.querySelector("h2")?.textContent, "Catch me up");
+test("an invoice counts as started once triggered or holding an installment, not while it only waits", () => {
+  assert.equal(invoiceStarted(undefined), false);
+  assert.equal(invoiceStarted({ trigger: "lease_signed", triggered_on: null, payments: [] }), false);
+  assert.equal(invoiceStarted({ trigger: "lease_signed", triggered_on: "2026-11-01", payments: [] }), true);
+  assert.equal(
+    invoiceStarted({ trigger: null, triggered_on: null, payments: [{ sent_on: null, paid_on: null }] }),
+    true,
+  );
+});
+
+test("Ask Doc to buttons open Ask Doc on the deal with the request typed, and never start a chat", async () => {
+  const deal = "00000000-0000-4000-8000-00000000d150";
+  const dom = new JSDOM("", { url: `https://app.test/deals?deal=${deal}` });
+  const { window } = dom;
+  const globals = {
+    window,
+    document: window.document,
+    location: window.location,
+    localStorage: window.localStorage,
+    Element: window.Element,
+    AbortController: window.AbortController,
+    AbortSignal: window.AbortSignal,
+  };
+  const saved = new Map<string, PropertyDescriptor | undefined>();
+  for (const name of Object.keys(globals)) saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+  for (const [name, value] of Object.entries(globals))
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+  const requests: { path: string; method: string }[] = [];
+  const request = async (path: string, init: RequestInit) => {
+    requests.push({ path, method: init.method ?? "GET" });
+    return new Response(null, { status: 404 });
+  };
+  try {
+    const overview = window.document.body.appendChild(window.document.createElement("div"));
+    const skills = mountDealSkills(
+      { overview, website: [] },
+      { dealId: deal, actor: () => "joe" },
+      () => false,
+      request,
+    );
+    await skills.refresh();
+    const links = [...overview.querySelectorAll("a")];
+    assert.deepEqual(
+      links.map((link) => [link.textContent, link.getAttribute("href")]),
+      [
+        ["Build client portal", `/doc-chats?deal=${deal}`],
+        ["Compare LOIs", `/doc-chats?deal=${deal}`],
+        ["Draft email", `/doc-chats?deal=${deal}`],
+      ],
+    );
+    window.document.addEventListener("click", (event) => event.preventDefault());
+    links[2]?.click();
+    assert.equal(
+      window.localStorage.getItem(`doctorcre:doc-question:v1:${JSON.stringify(["joe", deal])}`),
+      "Draft a requirement email for this deal.",
+    );
+    assert.equal(requests.length, 3);
+    assert.ok(
+      requests.every(({ method }) => method === "GET"),
+      "a click starts no Doc chat",
+    );
+    skills.dispose();
+  } finally {
+    for (const [name, descriptor] of saved) {
+      if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+      else Reflect.deleteProperty(globalThis, name);
+    }
+    window.close();
+  }
 });

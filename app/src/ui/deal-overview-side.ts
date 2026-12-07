@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { HeldInvoiceSelection, HeldInvoices } from "../../../shared/invoices.ts";
 import { mountDateInput } from "./date-input.ts";
+import { docQuestionDraft } from "./device-text.ts";
 import { type Child as DomChild, dom } from "./dom.ts";
 import { refreshWhileVisible } from "./visible-refresh.ts";
 
@@ -80,13 +81,14 @@ export type DealInvoice = {
   triggered_on: string | null;
   payments: Payment[];
 };
-/** A deal read party: `actor` is set for the partners, who are never listed under People. */
+/** A deal read party: `actor` is set for the partners, who are never listed under Deal contacts. */
 type Party = { role: string; name: string; party_id?: string; actor?: string | null };
 export type PeopleDeal = { client_id?: string | null; client_name?: string | null };
 type Person = { name: string; role: string; href: string };
 
 const GOES_OUT = { lease_signed: "the lease is signed", purchase_closed: "the purchase closes" } as const;
 const ROLES: Record<string, string> = {
+  contractor: "General contractor",
   landlord_rep: "Landlord's broker",
   listing_agent: "Listing side",
   listing_side: "Listing side",
@@ -107,7 +109,7 @@ function roleLabel(role: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** People in the owner's order: client, client contact, vendors, referring agent, listing side, then any other party. */
+/** Deal contacts in the owner's order: client, client contact, vendors, referring agent, listing side, then any other party. */
 function rank(role: string): number {
   if (role === "client_contact") return 0;
   if (!NOT_VENDOR.includes(role)) return 1;
@@ -166,24 +168,30 @@ function isParty(value: unknown): value is Party {
 
 export function dealPeopleSection(document: Document, deal: PeopleDeal, parties: unknown) {
   const { el } = dom(document);
-  const rows = dealPeople(deal, Array.isArray(parties) ? parties.filter(isParty) : []).map(({ name, role, href }) => {
-    const label = [
-      el("span", { class: "deal-person-name" }, name),
+  const rows = dealPeople(deal, Array.isArray(parties) ? parties.filter(isParty) : []).map(({ name, role, href }) =>
+    el(
+      "li",
+      null,
+      href ? el("a", { class: "deal-person-name", href }, name) : el("span", { class: "deal-person-name" }, name),
       " ",
       el("span", { class: "deal-person-role" }, role),
-    ];
-    return el("li", null, href ? el("a", { href: href }, label) : label);
-  });
+    ),
+  );
   return el(
     "section",
-    { class: "deal-side-tile deal-people", "aria-labelledby": "deal-people-heading" },
-    el("h2", { id: "deal-people-heading" }, "People"),
-    rows.length ? el("ul", null, rows) : el("p", null, "No one recorded on this deal."),
+    { class: "deal-side-tile deal-people", "aria-labelledby": "deal-contacts-heading" },
+    el("h2", { id: "deal-contacts-heading" }, "Deal contacts"),
+    rows.length ? el("ul", null, rows) : el("p", null, "No contacts recorded on this deal."),
   );
 }
 
 function isInvoice(value: unknown): value is DealInvoice {
   return typeof value === "object" && value !== null && "payments" in value && Array.isArray(value.payments);
+}
+
+/** Before a deal closes, Overview shows its invoice only once the invoice is triggered, sent, paid or has an installment. */
+export function invoiceStarted(invoice: unknown): boolean {
+  return isInvoice(invoice) && (invoice.triggered_on !== null || invoice.payments.length > 0);
 }
 
 /** The three marks, or one line before any happens or once every payment is in. */
@@ -473,240 +481,14 @@ export const tourStopLabels: Record<z.infer<typeof stopKind>, string> = {
 };
 const dealRef = z.object({ kind: z.literal("deal"), id: z.guid() });
 export const tourAskContext = dealRef.extend({ tour_turn_id: z.guid(), tour_stop: stopKind });
-const tourSource = z.object({ ref: dealRef, label: z.string(), href: z.string() });
-const savedTour = z.object({
-  turn_id: z.guid(),
-  rewrite_suggested: z.boolean(),
-  stops: z.array(
-    z.object({ kind: stopKind, text: z.string(), sources: z.array(tourSource), ask_about_this: tourAskContext }),
-  ),
-});
-const tourSession = z.object({
-  record: z.object({ ref: dealRef }),
-  state: z.enum(["not_started", "working", "waiting_on_you", "done"]),
-  conversation_id: z.guid().nullable(),
-  tour: savedTour.nullable(),
-});
-type Tour = z.infer<typeof savedTour>;
-type TourView = Pick<Tour, "stops" | "rewrite_suggested">;
-type TourStatus = "loading" | "ready" | "working" | "failed" | "unavailable";
-const tourStatus = {
-  loading: "Loading your tour…",
-  ready: "",
-  failed: "Your tour couldn’t be loaded. Try again.",
-  unavailable: "Catch me up is unavailable for this deal.",
-};
-
-export function dealOverviewCatchUpSlot(
-  document: Document,
-  deal: { id: string; name?: string | null },
-  mounted: boolean,
-) {
-  const { el } = dom(document);
-  const inner = mounted
-    ? el(
-        "section",
-        { class: "deal-side-tile deal-catch-up", "aria-labelledby": "deal-catch-up-heading" },
-        el("h2", { id: "deal-catch-up-heading" }, "Catch me up"),
-        el("div", { id: "dealCatchUp", tabindex: "-1" }),
-      )
-    : "";
-  return el(
-    "div",
-    {
-      class: "deal-overview-slot",
-      "data-overview-slot": "pre-call-catch-up",
-      "data-deal-id": deal.id,
-      "data-deal-name": deal.name ?? "",
-    },
-    inner,
-  );
-}
-
-export function dealTourNodes(tour: TourView | null, status: TourStatus, live = false): Child[] {
-  const action = status === "ready" ? (tour ? (tour.rewrite_suggested ? "Rewrite" : "") : "Catch me up") : "";
-  const stops = tour?.stops.map(({ kind, text, sources, ask_about_this: context }) => {
-    const query = new URLSearchParams({
-      deal: context.id,
-      tour_turn: context.tour_turn_id,
-      tour_stop: context.tour_stop,
-    });
-    if (live) query.set("mode", "live");
-    const citations = sources.map(({ label, href }) =>
-      el(
-        "li",
-        null,
-        href.startsWith("/") && !href.startsWith("//") && !/[\\\s]/.test(href)
-          ? el("a", { href: String(href ?? "") }, String(label ?? ""))
-          : String(label ?? ""),
-      ),
-    );
-    return el(
-      "li",
-      { class: "deal-tour-stop" },
-      el("h3", null, tourStopLabels[kind]),
-      el("p", null, String(text ?? "")),
-      "\n        ",
-      el("ul", { "aria-label": "Sources" }, citations),
-      el("a", { href: `/doc-chats?${String(query.toString() ?? "")}` }, "Ask about this"),
-    );
-  });
-  const reload = status === "failed" ? el("button", { type: "button", class: "btn" }, "Retry") : null;
-  if (reload) reload.dataset.tourRetry = "";
-  return [
-    action ? el("button", { type: "button", class: "btn", "data-tour-action": "" }, action) : "",
-    "\n    ",
-    reload,
-    "\n    ",
-    stops?.length ? el("ol", { class: "deal-tour-stops" }, stops) : "",
-  ];
-}
-
-export function mountDealCatchUp(
-  host: HTMLElement,
-  dealId: string,
-  request: (path: string, init: RequestInit) => Promise<Response>,
-) {
-  const lifetime = new AbortController();
-  const { signal } = lifetime;
-  const path = `/api/engine/doc/skill-sessions/deal/${encodeURIComponent(dealId)}/catch_me_up`;
-  const live = new URLSearchParams(location.search).get("mode") === "live";
-  let session: z.infer<typeof tourSession> | undefined;
-  let status: TourStatus = "loading";
-  let reading = false;
-  let writing = false;
-  let revision = 0;
-  let pending: { idempotency_key: string; rerun: boolean } | undefined;
-  let rendered: Node | undefined;
-  const statusLine = document.createElement("p");
-  statusLine.setAttribute("role", "status");
-  const content = document.createElement("div");
-  host.append(statusLine, content);
-
-  function render(next: TourStatus) {
-    status = next;
-    const tour = session?.tour ?? null;
-    const message =
-      status === "working" ? (tour ? "Rewriting your tour…" : "Preparing your tour…") : tourStatus[status];
-    if (statusLine.textContent !== message) statusLine.textContent = message;
-    const fragment = document.createDocumentFragment();
-    fragment.append(...childNodes(dealTourNodes(tour, status, live)));
-    if (fragment.isEqualNode(rendered ?? null)) return;
-    const active = host.ownerDocument.activeElement;
-    const focused = content.contains(active);
-    const href = active?.getAttribute("href");
-    rendered = fragment.cloneNode(true);
-    content.replaceChildren(fragment);
-    if (focused) {
-      const target = href
-        ? [...content.querySelectorAll("a")].find((link) => link.getAttribute("href") === href)
-        : null;
-      (target ?? content.querySelector("button") ?? host).focus({ preventScroll: true });
-    }
-  }
-
-  async function load(body?: typeof pending) {
-    const response = await request(path, {
-      signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]),
-      ...(body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }),
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) throw new Error("Could not read the deal tour");
-    const result = tourSession.parse(await response.json());
-    const { record, tour } = result;
-    if (
-      record.ref.id !== dealId ||
-      (tour &&
-        (tour.stops.length !== stopKind.options.length ||
-          tour.stops.some(
-            ({ kind, sources, ask_about_this: ask }, index) =>
-              kind !== stopKind.options[index] ||
-              ask.id !== dealId ||
-              ask.tour_turn_id !== tour.turn_id ||
-              ask.tour_stop !== kind ||
-              !sources.length ||
-              sources.some(({ ref }) => ref.id !== dealId),
-          )))
-    )
-      throw new Error("Deal tour does not match this deal");
-    return result;
-  }
-
-  function apply(result: Awaited<ReturnType<typeof load>>) {
-    if (!result) {
-      session = undefined;
-      pending = undefined;
-      render("unavailable");
-      return;
-    }
-    session = result;
-    if (result.state === "working" || (result.tour && !result.tour.rewrite_suggested)) pending = undefined;
-    render(result.state === "working" ? "working" : "ready");
-  }
-
-  async function refresh() {
-    if (signal.aborted || reading || writing || host.closest("[hidden]")) return;
-    reading = true;
-    const current = revision;
-    try {
-      const result = await load();
-      if (!signal.aborted && current === revision) apply(result);
-    } catch {
-      if (!signal.aborted && current === revision) render("failed");
-    } finally {
-      reading = false;
-    }
-  }
-
-  async function start() {
-    if (writing || signal.aborted) return;
-    writing = true;
-    ++revision;
-    pending ??= { idempotency_key: crypto.randomUUID(), rerun: Boolean(session?.conversation_id) };
-    render("working");
-    try {
-      const result = await load(pending);
-      if (!signal.aborted) {
-        pending = undefined;
-        apply(result);
-      }
-    } catch {
-      if (!signal.aborted) render("failed");
-    } finally {
-      writing = false;
-    }
-  }
-
-  host.addEventListener(
-    "click",
-    (event) => {
-      if (!(event.target instanceof Element)) return;
-      if (event.target.closest("[data-tour-action]")) void start();
-      if (event.target.closest("[data-tour-retry]")) void (pending ? start() : refresh());
-    },
-    { signal },
-  );
-  render("loading");
-  const stop = refreshWhileVisible(
-    async () => {
-      if (status === "working") await refresh();
-    },
-    { immediate: false },
-  );
-  return {
-    refresh,
-    dispose() {
-      stop();
-      lifetime.abort();
-    },
-  };
-}
 
 export const dealSkill = z.enum(["client_website", "compare_lois", "requirement_email"]);
-export const dealSkillSession = tourSession.omit({ tour: true }).extend({
+export const dealSkillSession = z.object({
   skill: dealSkill,
   title: z.string(),
   record: z.object({ ref: dealRef, label: z.string() }),
+  state: z.enum(["not_started", "working", "waiting_on_you", "done"]),
+  conversation_id: z.guid().nullable(),
   completed_at: z.iso.datetime({ offset: true }).nullable(),
 });
 export const dealSkillNames = {
@@ -715,9 +497,15 @@ export const dealSkillNames = {
   requirement_email: "Requirement email",
 };
 const dealSkillActions = {
-  client_website: "Build client website",
+  client_website: "Build client portal",
   compare_lois: "Compare LOIs",
-  requirement_email: "Draft requirement email",
+  requirement_email: "Draft email",
+};
+/** What each Ask Doc to button types into Ask Doc's composer for the partner to send. */
+const dealSkillPrompts = {
+  client_website: "Build the client portal website for this deal.",
+  compare_lois: "Compare the LOIs on this deal.",
+  requirement_email: "Draft a requirement email for this deal.",
 };
 const skillCompletion = {
   client_website: "Built",
@@ -728,7 +516,7 @@ const skillDate = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago"
 
 export function mountDealSkills(
   hosts: { overview: HTMLElement; website: HTMLElement[] },
-  dealId: string,
+  { dealId, actor }: { dealId: string; actor: () => string | null | undefined },
   hasWebsite: () => boolean,
   request: (path: string, init: RequestInit) => Promise<Response>,
 ) {
@@ -736,6 +524,7 @@ export function mountDealSkills(
   const { signal } = lifetime;
   const live = new URLSearchParams(location.search).get("mode") === "live";
   const chatHref = (chat: string) => `/doc-chats?chat=${chat}${live ? "&mode=live" : ""}`;
+  const askHref = `/doc-chats?deal=${encodeURIComponent(dealId)}${live ? "&mode=live" : ""}`;
   const skills = dealSkill.options.map((skill) => {
     const path = `/api/engine/doc/skill-sessions/deal/${dealId}/${skill}`;
     const placements = skill === "client_website" ? [hosts.overview, ...hosts.website] : [hosts.overview];
@@ -747,9 +536,6 @@ export function mountDealSkills(
     const visible = () => rows.some((row) => !row.closest("[hidden]"));
     let session: z.infer<typeof dealSkillSession> | undefined;
     let reading = false;
-    let starting = false;
-    let key: string | undefined;
-    let failed = false;
     let rendered: Node | undefined;
 
     function render() {
@@ -757,7 +543,7 @@ export function mountDealSkills(
       if (skill === "client_website") {
         for (const host of hosts.website) host.hidden = published;
       }
-      const action = published ? "Update client website" : dealSkillActions[skill];
+      const action = published ? "Update client portal" : dealSkillActions[skill];
       const chat = session?.conversation_id;
       const status =
         session?.state === "working"
@@ -766,89 +552,56 @@ export function mountDealSkills(
             ? "Needs your input"
             : session?.state === "done" && session.completed_at
               ? `${skillCompletion[skill]} ${skillDate.format(new Date(session.completed_at))}`
-              : "Open chat";
-      const next =
-        chat && !starting
-          ? el("a", { class: "btn", href: String(chatHref(chat) ?? "") }, action, " · ", status)
-          : el(
-              "button",
-              { class: "btn", type: "button", disabled: starting || (!session && !failed) ? "" : null },
-              action,
-            );
+              : "";
+      // An open chat continues where it stopped; otherwise the request waits typed in a new chat.
+      const next = chat
+        ? el("a", { class: "btn", href: chatHref(chat) }, status ? [action, " · ", status] : action)
+        : el("a", { class: "btn", href: askHref, "data-prefill-skill": skill }, action);
       const fragment = document.createDocumentFragment();
       fragment.append(next);
-      if (failed) fragment.append(el("p", { role: "status" }, "Could not open this Doc skill. Try again."));
       if (fragment.isEqualNode(rendered ?? null)) return;
       rendered = fragment;
 
       for (const row of rows) {
         const focused = row.contains(document.activeElement);
         row.replaceChildren(fragment.cloneNode(true));
-        if (focused && !row.closest("[hidden]"))
-          row.querySelector<HTMLElement>("button:not(:disabled), a")?.focus({ preventScroll: true });
+        if (focused && !row.closest("[hidden]")) row.querySelector<HTMLElement>("a")?.focus({ preventScroll: true });
       }
     }
 
-    async function read(startKey?: string) {
-      const response = await request(path, {
-        signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
-        ...(startKey && {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ idempotency_key: startKey }),
-        }),
-      });
-      if (!response.ok) throw Error("Doc skill unavailable");
-      const result = dealSkillSession.parse(await response.json());
-      if (result.skill !== skill || result.record.ref.id !== dealId || (startKey && !result.conversation_id))
-        throw Error("Doc skill does not match the deal");
-      return result;
+    async function readSession() {
+      const response = await request(path, { signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
+      if (!response.ok) return undefined;
+      const result = dealSkillSession.safeParse(await response.json());
+      return result.success && result.data.skill === skill && result.data.record.ref.id === dealId
+        ? result.data
+        : undefined;
     }
 
     async function refresh() {
       if (signal.aborted) return;
       render();
-      if (reading || starting || !visible()) return;
+      if (reading || !visible()) return;
       reading = true;
-      try {
-        const result = await read();
-        if (!signal.aborted && !starting) {
-          session = result;
-          failed = false;
-        }
-      } catch {
-        if (!signal.aborted && !session) failed = true;
-      } finally {
-        reading = false;
-        if (!signal.aborted && !starting) render();
-      }
+      // A failed read keeps the last session; the button still opens Ask Doc with the request typed.
+      const [read] = await Promise.allSettled([readSession()]);
+      reading = false;
+      if (signal.aborted) return;
+      if (read.status === "fulfilled" && read.value) session = read.value;
+      render();
     }
 
-    async function start(event: MouseEvent) {
-      const row = event.currentTarget;
-      if (!(row instanceof HTMLElement) || !(event.target instanceof HTMLButtonElement) || starting) return;
-      if (!session && !key) {
-        await refresh();
-        return;
-      }
-      starting = true;
-      failed = false;
-      render();
-      try {
-        key ??= crypto.randomUUID();
-        const result = await read(key);
-        if (signal.aborted) return;
-        session = result;
-        key = undefined;
-        if (result.conversation_id && !row.closest("[hidden]")) location.assign(chatHref(result.conversation_id));
-      } catch {
-        if (!signal.aborted) failed = true;
-      } finally {
-        starting = false;
-        if (!signal.aborted) render();
-      }
-    }
-    for (const row of rows) row.addEventListener("click", start, { signal });
+    for (const row of rows)
+      row.addEventListener(
+        "click",
+        (event) => {
+          // Ask Doc keeps a new chat's typed question under its linked record, so the request waits for Enter.
+          const partner = actor();
+          if (partner && event.target instanceof Element && event.target.closest("[data-prefill-skill]"))
+            docQuestionDraft(partner, dealId).write(dealSkillPrompts[skill]);
+        },
+        { signal },
+      );
     render();
     return { refresh, working: () => session?.state === "working" };
   });

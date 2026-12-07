@@ -1,6 +1,6 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { workCard } from './work-card.js';
-import { attentionReason, overdueLabel } from './deal-review-model.js';
+import { overdueLabel } from './deal-review-model.js';
 import { dealName, noteText } from './pipeline-model.js';
 import { calendarDay } from './deal-timeline.js';
 import { daysBetween } from './calendar-model.js';
@@ -503,14 +503,6 @@ export function dealItemNodes(el, deal, { today = '', buttons = false, empty = t
     return el("li", { "data-overdue": overdue }, title, details, itemInstruction(el, item));
   }),
   )];
-}
-
-export function attentionLine(el, deal) {
-  const reason = attentionReason(deal);
-  return reason ? el("p", { "class": "deal-attention-line" },
-    el("span", { "class": "deal-attention-dot", "aria-hidden": "true" }),
-    el("span", null, el("strong", null, "Needs attention."), " ", reason),
-  ) : '';
 }
 
 export function dealItemButton(el, dealId, item, text = item.title, className = '') {

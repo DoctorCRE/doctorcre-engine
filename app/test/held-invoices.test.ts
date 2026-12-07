@@ -272,9 +272,11 @@ async function runScenario(scenario: Scenario) {
         !panel.hidden &&
         words(doc.querySelector("#panelTitle")) === name &&
         card() &&
-        overview()?.querySelector(".deal-invoice"),
+        overview()?.querySelector(scenario === "empty" ? "#dealHeldInvoices" : ".deal-invoice"),
       "The signed-in deal Overview and active board card did not render",
     );
+    // Before close, Invoice waits for a trigger or an installment; a held email still shows for review.
+    if (scenario === "empty") assert.equal(overview()?.querySelector(".deal-invoice"), null);
 
     const writes = () => record.requests.filter(({ method }) => method === "POST");
     const sends = () =>

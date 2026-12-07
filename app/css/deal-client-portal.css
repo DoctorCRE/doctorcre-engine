@@ -1,6 +1,7 @@
 /*
- * A deal's Client website tab (flows B3). The Client portal bar copies the link and opens a preview per contact; under it
- * one pane publishes the site and who sees what, the other holds the client's requests, tours and messages.
+ * A deal's Client portal tab (flows B3). The Client portal bar switches Portal view and Client view, copies the link and
+ * opens a preview per contact. In Portal view one pane publishes the site and who sees what, the other holds the
+ * client's requests, tours and messages; Client view shows the portal as the client reads it.
  */
 #workspace-client-portal {
   /* A field, button or toggle edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
@@ -65,6 +66,16 @@ deal-client-portal-access > .deal-client-portal { display: flex; flex-wrap: wrap
   .deal-client-portal-line::after { display: block; }
 }
 deal-client-portal-access > .deal-client-portal > :is(.deal-client-portal-none, [role="status"]) { flex: 1 1 14rem; min-width: 0; padding-inline: var(--space-1); }
+
+/* Portal view and Client view are one pair of quiet toggles; the chosen view is filled. */
+.deal-client-portal-views { display: flex; gap: var(--space-1); padding: 2px; border-radius: var(--radius-2); background: var(--surface-2); }
+#workspace-client-portal .deal-client-portal-views > .btn { min-height: calc(var(--touch) - 4px); padding-inline: var(--space-3); border: 0; color: var(--fg-muted); }
+#workspace-client-portal .deal-client-portal-views > .btn[aria-pressed="true"] { background: var(--surface-1); color: var(--fg); font-weight: var(--font-weight-strong); }
+#workspace-client-portal .deal-client-portal-pane[hidden] { display: none; }
+/* Client view reads like the client's portal: one centered column of the client's sections. */
+.deal-client-portal-client { padding-inline: max(0px, (100% - 760px) / 2); }
+.deal-client-portal-client .deal-client-portal-audience { padding-block: var(--space-3) 0; }
+.deal-client-portal-list > li > .deal-client-portal-stops { flex-basis: 100%; display: grid; gap: var(--space-1); margin: 0; padding-inline-start: var(--space-4); }
 
 /* The site line opens the client's website in a new tab. The tab strip names the website, so its heading is for screen readers. */
 .deal-client-portal:has(> .deal-client-portal-preview) > .deal-client-portal-line { display: contents; }
@@ -191,6 +202,7 @@ deal-client-portal-website-parity .btn { justify-self: start; }
   #workspace-client-portal deal-client-portal-access > p { display: flex; align-items: center; min-height: var(--portal-bar); padding-inline: var(--space-1); }
   #workspace-client-portal .deal-client-portal-pane:first-of-type { grid-area: 2 / 1; }
   #workspace-client-portal .deal-client-portal-pane:last-of-type { grid-area: 2 / 2; border-inline-start: var(--hairline-width) solid var(--hairline); }
+  #workspace-client-portal .deal-client-portal-pane.deal-client-portal-client { grid-area: 2 / 1 / 3 / -1; border-inline-start: 0; }
   /* The website skill ends the publishing pane and the client copy ends the client's pane, each scrolling with its pane. */
   #workspace-client-portal .deal-client-portal-pane :is(#dealPortalWebsiteSkill, #deal-client-copy) { flex: none; padding: 0 var(--space-3) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
   #workspace-client-portal .deal-client-portal-pane #dealPortalWebsiteSkill { padding-block-start: var(--space-3); }
