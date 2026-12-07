@@ -376,48 +376,12 @@ test("a phone vendor card removes the territory and table controls from keyboard
   await expect(first).toBeFocused();
   await quiet.focus();
   await expect(quiet).toBeFocused();
-  await expectVendorScreen(page, screenFor(marketRoster, { view: banking, layout: "phone", reopen: true }));
+  await expectVendorScreen(page, expected);
 });
 
 for (const width of [390, 1440])
-  test(`Vendor views replace names, keep the directory sort and stay with the partner at ${width}px`, async (t) => {
+  test(`Vendor category filters work without a Views button at ${width}px`, async (t) => {
     const { page } = await openVendors(t, roster, { view: banking, width, touch: width === 390 });
-    const origin = new URL(page.url()).origin;
-    const views = page.getByRole("button", { name: "Views", exact: true });
-    const dialog = page.getByRole("dialog", { name: "Views" });
-    for (const { path, name } of [
-      { path: `${banking}&sort=name`, name: "Banking work" },
-      { path: "/vendors?all=true&owner=dell", name: "Dell's vendors" },
-      { path: `${banking}&sort=territory`, name: "Banking work" },
-    ]) {
-      await page.goto(`${origin}${path}`);
-      await views.click();
-      await dialog.getByRole("textbox", { name: "View name" }).fill(name);
-      await dialog.getByRole("button", { name: "Save current view" }).click();
-      await expect(dialog.getByRole("button", { name, exact: true })).toHaveCount(1);
-      await dialog.getByRole("button", { name: "Close views" }).click();
-    }
-    await page.goto(`${origin}/vendors`);
-    await views.click();
-    await dialog.getByRole("button", { name: "Banking work", exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.get("sort") === "territory");
-    assert.equal(new URL(page.url()).searchParams.get("category"), "banker");
-    await views.click();
-    await dialog.getByRole("button", { name: "Dell's vendors", exact: true }).click();
-    await page.waitForURL((url) => url.searchParams.get("owner") === "dell");
-    assert.equal(new URL(page.url()).searchParams.get("all"), "true");
-    await page.evaluate(() => {
-      const key = "doctorcre.list-views.v1:vendors:joe";
-      const entries = JSON.parse(localStorage.getItem(key) ?? "[]");
-      entries.push({ name: "Retired category", filters: "/vendors?all=true&category=retired" });
-      localStorage.setItem(key, JSON.stringify(entries));
-    });
-    await views.click();
-    await dialog.getByRole("button", { name: "Retired category", exact: true }).click();
-    await page.getByText("Some saved filters are unavailable.", { exact: true }).waitFor();
-    assert.equal(new URL(page.url()).searchParams.has("category"), false);
-
-    await page.goto(`${origin}/vendors?actor=dell`);
-    await views.click();
-    await dialog.getByText("No saved views", { exact: true }).waitFor();
+    await page.locator(".record-row").first().waitFor();
+    await expect(page.getByRole("button", { name: "Views", exact: true })).toHaveCount(0);
   });

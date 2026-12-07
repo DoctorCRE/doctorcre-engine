@@ -187,9 +187,9 @@ body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-
 body[data-directory="vendors"]:is([data-directory-view="meetings"], :has(#directoryTiles:not([hidden]))) :is(#directoryViews, #scopeSwitch) [aria-pressed="true"] {
   box-shadow: inset 0 0 0 var(--hairline-width) var(--vendors-edge) !important;
 }
-/* The Views and New vendor dialogs and the tiles' Refresh after a failed load: each field and button keeps a 3:1 edge. */
+/* The New vendor dialog and the tiles' Refresh after a failed load: each field and button keeps a 3:1 edge. */
 body[data-directory="vendors"]:is([data-directory-view="meetings"], :has(#directoryTiles:not([hidden])))
-  :is(dialog.saved-list-views[open], dialog.party-editor[open])
+  dialog.party-editor[open]
   :is(input:not([type="checkbox"], [type="radio"]), select, textarea, button),
 body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles [data-retry="tiles"] {
   border: var(--hairline-width) solid var(--vendors-edge);

@@ -549,14 +549,6 @@ dialog::backdrop { background: var(--scrim); }
   .lead-card:not(:hover, :focus-within) .directory-select:not(:has(:checked)) { opacity: 0; }
 }
 
-.reopen-record { min-height: 32px; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--leads-edge); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; font-size: var(--font-size-1); white-space: nowrap; cursor: pointer; }
-.reopen-record:hover { background: var(--surface-3); }
-.reopen-record:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-.reopen-record[hidden] { display: none; }
-@media (max-width: 1023px), (hover: none) and (pointer: coarse) {
-  .reopen-record { min-height: var(--touch); }
-}
-
 /* Beside the board, an open lead is a second flush surface on the board's own gutters: no shadow, no overlap. */
 .leads-body { --lead-beside: clamp(340px, 30vw, 420px); }
 .detail-dialog[data-view="beside"]:not(:modal) { position: fixed; inset: calc(var(--topbar-height, 0px) + var(--pad)) var(--pad) calc(var(--layout-bottom, 0px) + var(--pad)) auto; width: var(--lead-beside); height: auto; max-height: none; margin: 0; padding: var(--space-4); border-color: var(--hairline); z-index: 40; box-shadow: none; overscroll-behavior: contain; }

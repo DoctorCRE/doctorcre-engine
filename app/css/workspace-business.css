@@ -821,14 +821,6 @@ html[data-vendor-territory-tiles] .business-shell:has(.vendor-territories:not([h
   .record-item:not(:hover, :focus-within) > .directory-select:not(:has(:checked)) { opacity: 0; }
 }
 
-.reopen-record { min-height: 32px; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-2); color: var(--fg); font: inherit; font-size: var(--font-size-1); white-space: nowrap; cursor: pointer; }
-.reopen-record:hover { background: var(--surface-3); }
-.reopen-record:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
-.reopen-record[hidden] { display: none; }
-@media (max-width: 767px), (hover: none) and (pointer: coarse) {
-  .reopen-record { min-height: var(--touch); }
-}
-
 body[data-record-view="page"] :is(.search-dock, #chipBar, #vendorTerritories, .result-column) { display: none; }
 body[data-record-view="page"] .app-layout-main { padding-inline-end: var(--pad); }
 body[data-record-view="page"].has-app-layout aside#recordPanel.record-card,

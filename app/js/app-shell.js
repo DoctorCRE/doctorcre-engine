@@ -10,7 +10,7 @@ import { dealsSaveToEngine, resolveDealroomBoot } from "./boot-mode.js";
 import { mountAutoRefresh } from "./auto-refresh.mjs";
 import { mountNavigation } from "./navigation.js";
 import { mountLiveChannel } from "./ui-live-channel.generated.js";
-import { mountNewVersionNotice } from "./ui-new-version.generated.js";
+import { mountVersionReload } from "./ui-new-version.generated.js";
 import { mountScrollMotion } from "./ui-scroll-motion.generated.js";
 
 function mountShellQuickAdd(root, pathname) {
@@ -190,7 +190,7 @@ export function mountAppShell(root = document, pathname = globalThis.location?.p
   mountAccount(root, host, pathname, reactWorkspace, ready);
   mountAppLayout(root, host, pathname);
   const topbar = root.getElementById("appTopbar");
-  mountNewVersionNotice(root, topbar);
+  mountVersionReload(root);
   const workspace = root.getElementById("accountWorkspaceControls");
   workspace.hidden = false;
   const controls = host.querySelector(".app-shell-controls");
