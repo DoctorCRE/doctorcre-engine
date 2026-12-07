@@ -16,17 +16,22 @@ for (const [name, values, runs] of [
   ['contiguous',[-10,0,30],[[0,1,2]]],
   ['single point',[10],[[0]]],
   ['empty',[],[]],
-]) test(`${name} preserves source positions and separates unknown intervals`, async()=>{
+]) test(`${name} preserves source positions and separates unknown intervals`, {timeout:30000},async()=>{
   const dom = new JSDOM('<div id="host"></div>',{runScripts:'dangerously',pretendToBeVisual:true});
   dom.window.TextEncoder = TextEncoder;
   dom.window.eval(compiled.outputFiles[0].text + ';window.answers = answers;');
   const host = dom.window.document.querySelector('#host');
   try {
     dom.window.answers.mountAnswerBlocks(host, blocks(values), name);
-    const deadline = Date.now()+30000;
-    while (!host.querySelector('.answer-chart')) {
-      assert.ok(Date.now()<deadline,'answer chart commits within the test deadline');
-      await new Promise(resolve=>setTimeout(resolve,10));
+    if (!host.querySelector('.answer-chart')) {
+      await new Promise(resolve => {
+        const observer = new dom.window.MutationObserver(() => {
+          if (!host.querySelector('.answer-chart')) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(host, { childList: true, subtree: true });
+      });
     }
     const lines = [...host.querySelectorAll('polyline')].map(p=>p.getAttribute('points').split(' ').map(pair=>Number(pair.split(',')[0])));
     assert.deepEqual(lines,runs.map(run=>run.map(index=>30+index*540/Math.max(1,values.length))));

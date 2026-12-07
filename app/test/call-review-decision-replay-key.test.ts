@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import type { TestContext } from "node:test";
 import test from "node:test";
+import { setImmediate as settle } from "node:timers/promises";
 import { JSDOM } from "jsdom";
 import { resolverFixture } from "../scripts/prove-call-review-decision-replay-key.ts";
 
@@ -32,7 +33,6 @@ const path = new URL("../.call-review-replay-test.mjs", import.meta.url);
 await writeFile(path, bundled.outputFiles.map((file) => file.text).join(""));
 const { mountCallReview } = await import(path.href);
 await unlink(path);
-const settle = () => new Promise((resolve) => setTimeout(resolve, 10));
 async function setup(
   t: TestContext,
   resolve: (args: Args, rows: [Row], count: number) => unknown,
@@ -302,14 +302,14 @@ for (const resolver of ["resolve-post-call-candidate", "resolve-candidate"]) {
         false,
         true,
       );
+      if (status === 429) t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.UTC(2026, 9, 1) });
       await s.click("Approve item");
       assert.match(s.node.textContent, /outcome is unknown/);
       assert.equal([...s.node.querySelectorAll("button")].find((b) => b.textContent === "Skip item")?.disabled, true);
       assert.equal(s.writes.length, 1);
       if (status === 429) {
-        const afterCooldown = Date.now() + 60_001;
-        t.mock.method(Date, "now", () => afterCooldown);
-        await new Promise((resolve) => setTimeout(resolve, 1100));
+        t.mock.timers.tick(60_001);
+        await settle();
       }
       await s.click("Check outcome");
       assert.equal(s.writes.length, 2);

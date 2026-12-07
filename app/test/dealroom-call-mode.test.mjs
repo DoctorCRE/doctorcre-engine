@@ -482,7 +482,19 @@ function applyingThenApplied() {
   return [first, applied];
 }
 
-test("Call Mode waits for the automatic apply before it claims or lists anything as applied", async () => {
+function rendered(node, ready) {
+  if (ready()) return Promise.resolve();
+  return new Promise(resolve => {
+    const observer = new node.ownerDocument.defaultView.MutationObserver(() => {
+      if (!ready()) return;
+      observer.disconnect();
+      resolve();
+    });
+    observer.observe(node, { childList: true, characterData: true, attributes: true, subtree: true });
+  });
+}
+
+test("Call Mode waits for the automatic apply before it claims or lists anything as applied", {timeout:1000}, async () => {
   const h = harness({ statuses: applyingThenApplied() });
   const reads = [];
   h.client.readCallOutcomes = async () => { reads.push(1); return { calls: [{ session_id: "2026.09.23-1500", call_date: "2026-09-23",
@@ -499,10 +511,10 @@ test("Call Mode waits for the automatic apply before it claims or lists anything
     await h.controller.refreshPostCall({ quiet: true });
     assert.match(status(), /<b>Call processed\. 1 change applied and listed with Undo; 1 held change waits for Joe or Dell below\.<\/b>/);
     assert.equal(h.controller.state.pollTimer, null);
-    for (let i = 0; i < 50 && !reads.length; i++) await new Promise((resolve) => setTimeout(resolve, 5));
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    assert.equal(reads.length, 1);
     const outcomes = h.doc.getElementById("postCallOutcomes");
+    const undoButton = () => outcomes.querySelector('[data-call-undo="step-a"]:enabled');
+    await rendered(outcomes, undoButton);
+    assert.equal(reads.length, 1);
     assert.equal(outcomes.hidden, false);
     assert.match(outcomes.innerHTML, /Review this call/);
     assert.match(outcomes.innerHTML, /due Nov 6/);
@@ -515,7 +527,7 @@ test("Call Mode waits for the automatic apply before it claims or lists anything
     // Undo inside Call Mode goes through its own click routing with the deal version.
     const undone = [];
     h.client.undoCallChange = async (args) => { undone.push(args); };
-    outcomes.querySelector('[data-call-undo="step-a"]').click();
+    undoButton().click();
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(undone, [{ candidate_id: "step-a", base_version: 4 }]);
     assert.match(outcomes.textContent, /Review this call/);
@@ -950,41 +962,39 @@ test('revoking the saved-report lifetime clears an in-flight report and cannot c
   h.controller.dispose();
 });
 
-for (const latest of [false, true]) test(`selecting ${latest ? 'the latest' : 'a saved'} email-only report retires the previous call summary and its controls`, async () => {
+for (const latest of [false, true]) test(`selecting ${latest ? 'the latest' : 'a saved'} email-only report retires the previous call summary and its controls`, {timeout:1000}, async () => {
   const h = harness({ state: { state: 'filed', mode: 'weekly_deal_call', session: 'demo-call-b' }, statuses: [applyingThenApplied()[1], { status: { state: 'filed' }, report: {
     draft_proposals: [{ subject: 'Demo older email', body: 'Demo older message' }] } }] });
-  let reads = 0;
-  h.client.readCallOutcomes = async () => { reads++; return { calls: [{ session_id: 'demo-call-a', call_date: '2026-09-23',
+  h.client.readCallOutcomes = async () => { return { calls: [{ session_id: 'demo-call-a', call_date: '2026-09-23',
     applied: [{ candidate_id: 'step-a', kind: 'next_step', deal_id: 'deal-a', deal_name: 'Demo Bayside', deal_version: 4,
       payload: { text: 'Send the lease draft', next_date: '2026-11-06' }, undone_at: null }], open_cards: [] }] }; };
   try {
     await h.controller.open({ session: 'demo-call-a' });
-    for (let i = 0; i < 50 && !reads; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    await new Promise(resolve => setImmediate(resolve));
     const outcomes = h.doc.getElementById('postCallOutcomes');
+    await rendered(outcomes, () => /data-call-undo="step-a"/.test(outcomes.innerHTML));
     assert.match(outcomes.innerHTML, /data-call-undo="step-a"/);
     await h.controller.open(latest ? {} : { session: 'demo-call-b' });
-    if (latest) {
-      for (let i = 0; i < 50 && !h.doc.getElementById('postCallReport').innerHTML.includes('Demo older email'); i++) await new Promise(resolve => setTimeout(resolve, 5));
-    }
-    assert.match(h.doc.getElementById('postCallReport').innerHTML, /Demo older email/);
+    const report = h.doc.getElementById('postCallReport');
+    await rendered(report, () => /Demo older email/.test(report.innerHTML));
+    assert.match(report.innerHTML, /Demo older email/);
     assert.equal(outcomes.innerHTML, '');
     assert.equal(outcomes.hidden, true);
   } finally { h.controller.dispose(); }
 });
 
-for (const failed of [false, true]) test(`revoking a selected call ignores a late ${failed ? 'failed' : 'successful'} outcome read`, async () => {
+for (const failed of [false, true]) test(`revoking a selected call ignores a late ${failed ? 'failed' : 'successful'} outcome read`, {timeout:1000}, async () => {
   const h = harness({ statuses: [applyingThenApplied()[1]] }), lifetime = new AbortController();
-  let finish;
-  h.client.readCallOutcomes = () => new Promise((resolve, reject) => {
-    finish = () => failed ? reject(new Error('Demo unavailable')) : resolve({ calls: [] });
-  });
+  const started = Promise.withResolvers(), outcome = Promise.withResolvers();
+  h.client.readCallOutcomes = () => {
+    started.resolve();
+    return outcome.promise;
+  };
   try {
     await h.controller.open({ session: 'demo-call-a', signal: lifetime.signal });
-    for (let i = 0; i < 50 && !finish; i++) await new Promise(resolve => setTimeout(resolve, 5));
-    assert.equal(typeof finish, 'function');
+    await started.promise;
     lifetime.abort();
-    finish();
+    if (failed) outcome.reject(new Error('Demo unavailable'));
+    else outcome.resolve({ calls: [] });
     await new Promise(resolve => setImmediate(resolve));
     const outcomes = h.doc.getElementById('postCallOutcomes');
     assert.equal(outcomes.innerHTML, '');

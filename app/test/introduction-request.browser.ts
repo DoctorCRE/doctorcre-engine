@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import type { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
@@ -13,7 +12,7 @@ import introRecording from "./fixtures/introduction-request.json" with { type: "
 const assets = await appAssetSnapshot();
 const relationshipPage = assets.get("/relationships.html");
 assert.ok(relationshipPage);
-async function open(t: TestContext, width = 1440, paceMs = 0) {
+async function open(t: TestContext, width = 1440, onRequest = () => {}) {
   assert.ok(relationshipPage);
   const server = await startWorkerFixture({
     routes: new Map([
@@ -48,14 +47,10 @@ async function open(t: TestContext, width = 1440, paceMs = 0) {
   let recorded: ReturnType<typeof relationshipNetworkFixture>["edges"][number] | null = null;
   let mode = "intro";
   page.on("pageerror", (e) => errors.push(e.message));
-  let dispatch = Promise.resolve();
   let requestCount = 0;
   await page.route("**/*", async (r) => {
     requestCount++;
-    if (paceMs) {
-      dispatch = dispatch.then(() => delay(paceMs));
-      await dispatch;
-    }
+    onRequest();
     const url = new URL(r.request().url());
     if (url.origin !== origin) return r.abort();
     if (url.pathname === "/api/v1/business/relationships") {
@@ -329,21 +324,27 @@ for (const mismatch of [false, true])
   });
 
 for (const scenario of ["late launch", "stalled evaluation"])
-  test(`V03 proof deadline closes its page after ${scenario}`, async (t) => {
+  test(`V03 proof deadline closes its page after ${scenario}`, { timeout: 10000 }, async (t) => {
     const commit = "1".repeat(40);
     const { page, origin, setMode } = await open(t, 390);
     setMode("intro");
     const { promise: pending, resolve: release } = Promise.withResolvers<void>();
     const evaluate = page.evaluate.bind(page);
+    const ready = Promise.withResolvers<void>();
+    const finishLaunch = Promise.withResolvers<void>();
     if (scenario === "stalled evaluation") {
-      page.goto = async () => null;
-      page.setViewportSize = async () => {};
-      page.evaluate = () => pending;
+      page.evaluate = () => {
+        ready.resolve();
+        return pending;
+      };
     }
     let closed = 0;
     const engine = {
       launch: async () => {
-        if (scenario === "late launch") await delay(1200);
+        if (scenario === "late launch") {
+          ready.resolve();
+          await finishLaunch.promise;
+        }
         return {
           newPage: async () => page,
           close: async () => {
@@ -355,16 +356,22 @@ for (const scenario of ["late launch", "stalled evaluation"])
         };
       },
     };
-    await assert.rejects(
-      () => proveIntroduction({ origin, expectedCommit: commit, engine, timeoutMs: 1000 }),
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const expired = assert.rejects(
+      () => proveIntroduction({ origin, expectedCommit: commit, engine, timeoutMs: 5000 }),
       (error: unknown) => !!error && typeof error === "object" && "exitCode" in error && error.exitCode === 78,
     );
+    await ready.promise;
+    t.mock.timers.tick(5000);
+    finishLaunch.resolve();
+    await expired;
     assert.equal(closed, 1);
     assert.equal(page.isClosed(), true);
   });
 
 test("V03 paced proof finishes within the original total deadline", async (t) => {
-  const { page, origin, requestCount } = await open(t, 1440, 110);
+  const { page, origin, requestCount } = await open(t, 1440, () => t.mock.timers.tick(110));
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   try {
     const result = await proveIntroduction({
       origin,
@@ -379,7 +386,8 @@ test("V03 paced proof finishes within the original total deadline", async (t) =>
       },
     });
     assert.equal(result.observations.length, 4);
+    assert.ok(requestCount() > 1, "the proof consumed multiple request intervals");
   } finally {
-    console.log(JSON.stringify({ pacedRequests: requestCount() }));
+    t.mock.timers.reset();
   }
 });

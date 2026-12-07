@@ -86,7 +86,7 @@ test('declared production proof follows built and renamed assets and refuses con
   await writeFile(join(slowBin, 'git'), `#!${process.execPath}
 import { writeFileSync } from 'node:fs';
 writeFileSync(${JSON.stringify(slowPid)}, String(process.pid));
-setTimeout(() => {}, 4000);
+process.stdin.resume();
 `, { mode: 0o755 });
   for (const mode of ['ancestry-timeout', 'descendant', 'non-descendant', 'unknown', 'unknown-release', 'descendant-identity', 'built', 'legacy', 'unrelated', 'renamed', 'identity', 'corrupt', 'digest', 'missing', 'redirect', 'cache', 'unsafe', 'timeout']) await t.test(mode, async t => {
     const manifest = structuredClone(built.manifest), files = new Map(payload), seen = [];
@@ -126,19 +126,17 @@ setTimeout(() => {}, 4000);
     const server = await startFixture({ routes });
     t.after(() => server.close());
     if (mode === 'ancestry-timeout') assert.equal((await fetch(server.origin + '/app-release')).status, 403);
-    const started = performance.now();
-    const child = spawn(process.execPath, [join(root, 'scripts/prove-asset-manifest-publication.mjs'), '--origin', server.origin, '--commit', required, '--timeout-ms', mode === 'timeout' ? '100' : mode === 'ancestry-timeout' ? '2000' : '30000'], { cwd: history, env: { ...process.env, ...(mode === 'ancestry-timeout' ? { PATH: slowBin + ':' + process.env.PATH } : {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, [join(root, 'scripts/prove-asset-manifest-publication.mjs'), '--origin', server.origin, '--commit', required, '--timeout-ms', mode === 'timeout' ? '100' : mode === 'ancestry-timeout' ? '2000' : '30000'], { cwd: history, env: { ...process.env, ...(mode === 'ancestry-timeout' ? { PATH: slowBin + ':' + process.env.PATH } : {}) }, stdio: ['ignore', 'pipe', 'pipe'], ...(mode === 'ancestry-timeout' ? { timeout: 3200, killSignal: 'SIGKILL' } : {}) });
     let stdout = '', stderr = '';
     child.stdout.on('data', data => { stdout += data; }); child.stderr.on('data', data => { stderr += data; });
-    const [code] = await once(child, 'close');
+    const [code, signal] = await once(child, 'close');
+    assert.equal(signal, null, 'proof exits on its own deadline');
     seen.push(...server.requests.filter(row => row.headers['x-doctorcre-release-reader'] === '1').map(row => ({ method: row.method, path: row.target })));
     assert.equal(code, ['built', 'legacy', 'renamed', 'descendant'].includes(mode) ? 0 : ['timeout', 'ancestry-timeout', 'unknown', 'unknown-release'].includes(mode) ? 78 : 1, stdout + stderr);
     if (mode === 'ancestry-timeout') {
-      const elapsed = performance.now() - started;
       assert.deepEqual(seen.map(row => row.path), ['/app-release']);
       const pid = Number(await readFile(slowPid, 'utf8'));
       assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
-      assert.ok(elapsed < 3200, `2000 ms total deadline exceeded: ${elapsed} ms`);
     }
     const receipt = JSON.parse(stdout);
     assert.equal(receipt.status, code === 0 ? 'passed' : 'failed');

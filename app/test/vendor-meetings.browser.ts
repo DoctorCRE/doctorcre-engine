@@ -1,9 +1,15 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
+import type { Page } from "playwright";
 import { chromium } from "./browser-harness.mjs";
 import { ownedServer as startFixtureServer } from "./fixture-probe.ts";
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
+
+const nextPaint = (page: Page) =>
+  page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
 
 const paginated = JSON.parse(await readFile(new URL("./fixtures/vendor-meetings/page.json", import.meta.url), "utf8"));
 
@@ -189,11 +195,17 @@ test("pagination is query-bound when a new search retires the pending page", asy
 test("session retirement erases results and ignores pending responses", async (t) => {
   const { page, section, setMode, release } = await setup(t);
   setMode("hold");
+  const requested = page.waitForRequest((request) => {
+    if (new URL(request.url()).pathname !== "/mcp") return false;
+    const { params } = request.postDataJSON();
+    return params?.name === "read-vendor-meetings" && params.arguments.q === "pending";
+  });
   await section.getByRole("searchbox").fill("pending");
-  await page.waitForTimeout(450);
+  const request = await requested;
   await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
   release();
-  await page.waitForTimeout(100);
+  await request.response();
+  await nextPaint(page);
   assert.equal(await section.count(), 0);
 });
 for (const width of [1440, 390])
@@ -219,53 +231,66 @@ test("query changes retire successful and failed late reads even when the adapte
   const recording = JSON.parse(
     await readFile(new URL("./fixtures/vendor-meetings/recordings.json", import.meta.url), "utf8"),
   );
-  await page.evaluate(async (recording) => {
+  const panel = await page.evaluateHandle(async (recording) => {
     const path = "/js/ui-vendor-meetings.generated.js";
     const { mountVendorMeetings } = await import(path);
     const host = document.createElement("div");
     document.body.replaceChildren(host);
-    const pending: { resolve: (value: unknown) => void; reject: (error: Error) => void }[] = [];
+    type Read = { resolve: (value: unknown) => void; reject: (error: Error) => void };
+    const reads = Array.from({ length: 5 }, () => Promise.withResolvers<Read>());
+    let count = 0;
     const mounted = mountVendorMeetings(host, {
-      load: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
+      load: () => {
+        const read = reads[count++];
+        if (!read) throw Error("Unexpected extra read");
+        return new Promise((resolve, reject) => read.resolve({ resolve, reject }));
+      },
       href: () => "/vendors",
       nameLabel: (value: string) => value,
       phoneLabel: (value: string) => value,
       timeLabel: (value: string) => value,
       open: () => {},
     });
-    const tick = () => new Promise((resolve) => setTimeout(resolve, 400));
-    await tick();
-    function search(value: string) {
-      const input = host.querySelector("input");
-      if (!input) throw Error("Missing search");
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
-      setter?.call(input, value);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    }
-    search("new");
-    await tick();
-    pending[1]?.resolve(recording.research);
-    await tick();
-    pending[0]?.reject(Error("Old failure"));
-    await tick();
-    if (!host.textContent?.includes("A verified office is needed")) throw Error("Late failure replaced current result");
-    search("third");
-    await tick();
-    search("fourth");
-    await tick();
-    if (pending.length !== 4) throw Error("Expected all four reads to start");
-    pending[2]?.resolve(recording.research);
-    await tick();
-    if (host.querySelector("#vendor-meetings-results")?.getAttribute("aria-busy") !== "true")
-      throw Error("Late response replaced current pending read");
-    pending[3]?.resolve(recording.research);
-    await tick();
-    if (!host.textContent?.includes("A verified office is needed")) throw Error("Late success replaced current result");
-    mounted.dispose();
-    pending.at(-1)?.resolve(recording.research);
-    await tick();
-    if (host.textContent) throw Error("Disposed mount repainted");
+    return {
+      started: (index: number) => reads[index]?.promise.then(() => count),
+      finish: async (index: number, failed: boolean) => {
+        const read = await reads[index]?.promise;
+        if (!read) throw Error("Missing held read");
+        if (failed) read.reject(Error("Old failure"));
+        else read.resolve(recording.research);
+      },
+      dispose: mounted.dispose,
+    };
   }, recording);
+  assert.equal(await panel.evaluate((view) => view.started(0)), 1);
+  const search = page.getByRole("searchbox");
+  const result = page.getByText("A verified office is needed", { exact: true });
+  await search.fill("new");
+  assert.equal(await panel.evaluate((view) => view.started(1)), 2);
+  await panel.evaluate((view) => view.finish(1, false));
+  await result.waitFor();
+  await panel.evaluate((view) => view.finish(0, true));
+  await nextPaint(page);
+  assert.equal(await result.isVisible(), true, "late failure preserves the current result");
+
+  await search.fill("third");
+  assert.equal(await panel.evaluate((view) => view.started(2)), 3);
+  await search.fill("fourth");
+  assert.equal(await panel.evaluate((view) => view.started(3)), 4);
+  await panel.evaluate((view) => view.finish(2, false));
+  await nextPaint(page);
+  assert.equal(await page.locator("#vendor-meetings-results").getAttribute("aria-busy"), "true");
+  await panel.evaluate((view) => view.finish(3, false));
+  await result.waitFor();
+  assert.equal(await result.isVisible(), true, "current success renders after the retired read");
+  await search.fill("fifth");
+  assert.equal(await panel.evaluate((view) => view.started(4)), 5);
+  await panel.evaluate(async (view) => {
+    view.dispose();
+    await view.finish(4, false);
+  });
+  await nextPaint(page);
+  assert.equal(await page.locator("body").textContent(), "", "disposed mount stays empty");
 });
 
 for (const mode of ["ready", "empty", "fail"])

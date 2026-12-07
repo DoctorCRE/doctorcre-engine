@@ -4,7 +4,7 @@ import { readFile, rm } from "node:fs/promises";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import type { Browser } from "playwright";
+import type { Browser, Page } from "playwright";
 import { chromium } from "playwright";
 import { requireContainingRelease } from "../scripts/containing-release.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
@@ -192,13 +192,16 @@ test("reply CLI containing release with unreachable CDP exits 78", async () => {
   }
 });
 
-function stalledPage() {
+function stalledPage(onStall = () => {}) {
   return {
     route: async () => {},
     goto: async () => {},
     waitForFunction: async () => {},
     locator: () => ({
-      count: () => new Promise<number>(() => {}),
+      count: () => {
+        onStall();
+        return new Promise<number>(() => {});
+      },
       getAttribute: async () => null,
       textContent: async () => null,
     }),
@@ -216,25 +219,31 @@ function stalledPage() {
 }
 
 for (const phase of ["late launch", "stalled evaluation"])
-  test(`reply proof deadline closes owned browser for ${phase}`, async () => {
+  test(`reply proof deadline closes owned browser for ${phase}`, { timeout: 10000 }, async (t) => {
     const server = await fixture();
     let alive = 0;
+    const ready = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const engine = {
       async launch() {
-        if (phase === "late launch") await new Promise((resolve) => setTimeout(resolve, 250));
+        if (phase === "late launch") {
+          ready.resolve();
+          await release.promise;
+        }
         alive++;
         return {
           async close() {
             alive = 0;
           },
           async newPage() {
-            return stalledPage();
+            return stalledPage(ready.resolve);
           },
         };
       },
     };
     try {
-      await assert.rejects(
+      t.mock.timers.enable({ apis: ["setTimeout"] });
+      const expired = assert.rejects(
         prove({
           origin: server.origin,
           commit,
@@ -242,10 +251,14 @@ for (const phase of ["late launch", "stalled evaluation"])
           proposalId: proposalId,
           foreignRef,
           engine,
-          timeoutMs: 100,
+          timeoutMs: 5000,
         }),
         { exitCode: 78 },
       );
+      await ready.promise;
+      t.mock.timers.tick(5000);
+      release.resolve();
+      await expired;
       assert.equal(alive, 0);
     } finally {
       await server.close();
@@ -348,6 +361,8 @@ test("reply CLI fixture pass and near miss fail; real CDP late page leaves exist
       exec(process.execPath, wrong, { timeout: 45000 }),
       (error: unknown) => error instanceof Error && "code" in error && error.code === 1,
     );
+    const ready = Promise.withResolvers<Page>();
+    const release = Promise.withResolvers<void>();
     const delayed = {
       async connectOverCDP(url: string, options: { timeout?: number }) {
         const connected = await chromium.connectOverCDP(url, options);
@@ -355,24 +370,33 @@ test("reply CLI fixture pass and near miss fail; real CDP late page leaves exist
         assert.ok(c);
         const create = c.newPage.bind(c);
         c.newPage = async () => {
-          await new Promise((resolve) => setTimeout(resolve, 250));
-          return create();
+          const page = await create();
+          ready.resolve(page);
+          await release.promise;
+          return page;
         };
         return connected;
       },
     };
-    await assert.rejects(
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const expired = assert.rejects(
       prove({
         origin: server.origin,
         commit,
         ref: replyRef,
         proposalId: proposalId,
         foreignRef,
-        timeoutMs: 100,
+        timeoutMs: 5000,
         engine: signedInReplyEngine(endpoint, delayed),
       }),
       { exitCode: 78 },
     );
+    const latePage = await ready.promise;
+    t.mock.timers.tick(5000);
+    release.resolve();
+    await expired;
+    t.mock.timers.reset();
+    assert.equal(latePage.isClosed(), true);
     const fresh = await chromium.connectOverCDP(endpoint);
     try {
       const freshContext = fresh.contexts()[0];

@@ -8,6 +8,11 @@ import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts
 import { directoryFixture } from "./fixtures/vendor-directory.synthetic.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
 
+const nextPaint = (page: Page) =>
+  page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+
 // Synthetic fixture data only: the seed's demo deals, with one parked so a list
 // row carries a second control (Revive) for the menu to offer.
 const TILE = { id: "d14", name: "Demo Surgical Practice", labels: ["Open"] };
@@ -172,7 +177,7 @@ test("right-click on a Deals card opens a menu of that card's own controls", asy
           await page.evaluate(() =>
             document.querySelector<HTMLButtonElement>('#boardChips [data-filter="all"]')?.click(),
           );
-          await page.waitForTimeout(100);
+          await nextPaint(page);
           assert.equal(await menu.isVisible(), true, "the repaint does not remove the menu");
           assert.equal(await kanban.locator('[data-before-repaint="true"]').count(), 1, "the board waits for the menu");
 
@@ -241,12 +246,10 @@ test("a long-press on a phone opens the card menu without opening the deal or dr
 
         const cdp = await context.newCDPSession(page);
         await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-        await page.waitForTimeout(800);
-        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-
         const menu = menuFor(page, subject.name);
         await menu.waitFor();
-        await page.waitForTimeout(200);
+        await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+        await nextPaint(page);
         assert.equal(await page.getByRole("menu").count(), 1, "one long-press opens exactly one menu");
         assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), subject.labels);
         assert.equal(new URL(page.url()).searchParams.get("deal"), null, "the long-press does not open the deal");
@@ -421,12 +424,10 @@ test("a long-press on a Home card opens its menu without opening, completing or 
 
       const cdp = await context.newCDPSession(page);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
-      await page.waitForTimeout(800);
-      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-
       const menu = menuFor(page, REVIEW.title);
       await menu.waitFor();
-      await page.waitForTimeout(200);
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await nextPaint(page);
       assert.equal(await page.getByRole("menu").count(), 1, "one long-press opens exactly one menu");
       assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), await rowLabels(row));
       assert.equal(page.url(), start, "the long-press does not open the card");
@@ -469,7 +470,7 @@ test("a long-press on a Home card opens its menu without opening, completing or 
       await menuFor(page, CALL.title).waitFor();
       await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 240, y: line }] });
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-      await page.waitForTimeout(300);
+      await nextPaint(page);
       assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0, "the slide does not snooze");
       assert.equal(await page.getByRole("menu").count(), 1, "the menu stays open");
     } finally {
@@ -495,6 +496,7 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   t.after(() => context.close());
   const page = await context.newPage();
   await openHome(page, server.origin, "light");
+  await page.clock.install();
 
   // Drifting down cancels the pointer on a pan-y row; the finger then rests past
   // the settle time and slides left before it lifts.
@@ -508,10 +510,10 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   await menuFor(page, CALL.title).waitFor();
   for (let drift = 5; drift <= 30; drift += 5)
     await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 340, y: line + drift }] });
-  await page.waitForTimeout(900);
+  await page.clock.fastForward(900);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: 230, y: line + 25 }] });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await page.waitForTimeout(300);
+  await nextPaint(page);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0, "the slow slide does not snooze");
 
   // A browser that starts a touch drag cancels the pointer and then fires
@@ -526,7 +528,7 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
     target.dispatchEvent(new TouchEvent("touchend", { bubbles: true, cancelable: true }));
   });
   await menuFor(page, REVIEW.title).waitFor();
-  await page.waitForTimeout(800);
+  await page.clock.fastForward(800);
   await page.keyboard.press("Escape");
   assert.equal(await focusedIsTitleOf(page, REVIEW.id), true);
   await page.keyboard.press("Enter");
@@ -540,9 +542,9 @@ test("a long-press never turns into a swipe, a slow one included, and lets later
   assert.ok(box);
   const inside = { x: Math.round(box.x + 10), y: Math.round(box.y + box.height / 2) };
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [inside] });
-  await page.waitForTimeout(800);
+  await page.clock.fastForward(800);
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  await page.waitForTimeout(200);
+  await nextPaint(page);
   assert.equal(await page.getByRole("menu").count(), 0, "a long-press in the review opens no card menu");
 });
 
@@ -717,8 +719,9 @@ test("directory row actions open beside and as page while preserving linked-name
       assert.ok(nameBox);
       const cdp = await context.newCDPSession(page);
       const namePoint = { x: Math.round(nameBox.x + nameBox.width / 2), y: Math.round(nameBox.y + nameBox.height / 2) };
+      await page.clock.install();
       await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [namePoint] });
-      await page.waitForTimeout(700);
+      await page.clock.fastForward(700);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       assert.equal(await menu.count(), 0, "long-press on linked name preserves preview");
 
@@ -857,8 +860,9 @@ test("the lead quick menu offers Open beside and Open as page alongside existing
   assert.ok(nameBox);
   const cdp = await context.newCDPSession(page);
   const namePoint = { x: Math.round(nameBox.x + nameBox.width / 2), y: Math.round(nameBox.y + nameBox.height / 2) };
+  await page.clock.install();
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [namePoint] });
-  await page.waitForTimeout(700);
+  await page.clock.fastForward(700);
   assert.equal(await menu.count(), 0, "a touch long-press on the linked name stays out of Quick actions");
   await cdp.send("Input.dispatchTouchEvent", { type: "touchCancel", touchPoints: [] });
   await page.evaluate(() => window.getSelection()?.removeAllRanges());

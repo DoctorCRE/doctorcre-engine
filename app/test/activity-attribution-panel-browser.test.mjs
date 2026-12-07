@@ -52,7 +52,13 @@ async function open(t,{width=1280,theme='light',pipeline=false}={}){
   window.probe={calls:0,payload:window.recordings.cases[0].response,denied:0};
   window.makeView=()=>mountActivityAttribution(host,{
    read:async(activity,signal)=>{window.probe.calls++;window.probe.args={activity,aborted:signal.aborted};if(window.probe.failure)throw window.probe.failure;return window.probe.pending || window.probe.payload;},
-   load:async()=>{if(window.probe.importPending)await window.probe.importPending;return import('/js/ui-activity-attribution.generated.js');},
+   load:async()=>{
+    window.probe.importStarted=true;
+    if(window.probe.importPending)await window.probe.importPending;
+    const module=await import('/js/ui-activity-attribution.generated.js');
+    window.probe.importFinished=true;
+    return module;
+   },
    onDenied:()=>window.probe.denied++,
   });window.view=window.makeView();
  });
@@ -104,15 +110,20 @@ test('one in-flight read, explicit retry, malformed data and auth retirement',as
 for(const operation of ['dispose','session','late-import','close'])test(`${operation} retires delayed work`,async t=>{
  const page=await open(t);
  await page.evaluate(operation=>{
-  if(operation==='late-import')window.probe.importPending=new Promise(r=>window.finishImport=r);
+  if(operation==='late-import'){
+   window.probe.importPending=new Promise(r=>window.finishImport=r);
+   window.probe.importStarted=false;
+  }
   else window.probe.pending=new Promise(r=>window.release=r);
  },operation);
  await page.getByRole('button',{name:'Show deal attribution'}).first().click();
- if(operation!=='late-import')await page.waitForFunction(()=>window.probe.calls===1);
+ if(operation==='late-import')await page.waitForFunction(()=>window.probe.importStarted);
+ else await page.waitForFunction(()=>window.probe.calls===1);
  if(operation==='close')await page.keyboard.press('Escape');
  else await page.evaluate(operation=>{if(operation==='session')window.dispatchEvent(new Event('doctorcre-session-invalidated'));else window.view.dispose();},operation);
  await page.evaluate(operation=>{if(operation==='late-import')window.finishImport();else window.release(window.probe.payload);},operation);
- await page.evaluate(()=>new Promise(resolve=>setTimeout(resolve,30)));
+ if(operation==='late-import')await page.waitForFunction(()=>window.probe.importFinished);
+ await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
  assert.equal(await page.locator('[aria-label="Activity deal attribution"]').count(),0);
  if(operation==='late-import')assert.equal(await page.evaluate(()=>window.probe.calls),0);
 });

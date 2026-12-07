@@ -218,13 +218,13 @@ test("New deal from Home opens Add deal once, and reload or Back does not reopen
     await page.locator("#addDealDialog[open]").waitFor();
     assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), addDealFlag), null);
     await page.reload();
-    await page.locator("#addDealOpen").waitFor();
-    await page.waitForTimeout(500);
+    await page.locator(".card-open").first().waitFor();
+    assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), addDealFlag), null);
     assert.equal(await page.locator("#addDealDialog[open]").count(), 0, "reload does not reopen");
     await page.goBack();
     await page.goForward();
-    await page.locator("#addDealOpen").waitFor();
-    await page.waitForTimeout(500);
+    await page.locator(".card-open").first().waitFor();
+    assert.equal(await page.evaluate((key) => sessionStorage.getItem(key), addDealFlag), null);
     assert.equal(await page.locator("#addDealDialog[open]").count(), 0, "Back and forward do not reopen");
   } finally {
     await browser.close();
