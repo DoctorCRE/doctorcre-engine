@@ -3,7 +3,7 @@ import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
 import type { relationshipNetworkFixture } from "../js/relationship-network-fixture.js";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
-import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { startFixture, startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { observeIntroduction, prove as proveIntroduction } from "../scripts/prove-introduction-review.ts";
 import type { mountIntroductionRequest as MountIntroductionRequest } from "../src/ui/introduction-request.ts";
 import { chromium, componentDocument } from "./browser-harness.mjs";
@@ -326,19 +326,41 @@ for (const mismatch of [false, true])
 for (const scenario of ["late launch", "stalled evaluation"])
   test(`V03 proof deadline closes its page after ${scenario}`, { timeout: 10000 }, async (t) => {
     const commit = "1".repeat(40);
-    const { page, origin, setMode } = await open(t, 390);
-    setMode("intro");
-    const { promise: pending, resolve: release } = Promise.withResolvers<void>();
-    const evaluate = page.evaluate.bind(page);
+    const server = await startFixture({
+      routes: new Map([
+        [
+          "/app-release",
+          {
+            contentType: "application/json",
+            body: JSON.stringify({ service: "doctorcre-app", environment: "production", source_commit: commit }),
+          },
+        ],
+      ]),
+    });
+    t.after(() => server.close());
     const ready = Promise.withResolvers<void>();
     const finishLaunch = Promise.withResolvers<void>();
-    if (scenario === "stalled evaluation") {
-      page.evaluate = () => {
+    const pageClosed = Promise.withResolvers<void>();
+    const page = {
+      route: async () => {},
+      goto: async () => {},
+      setViewportSize: async () => {},
+      waitForFunction: async () => {},
+      locator: () => ({
+        getAttribute: async () => "light",
+        count: async () => 0,
+        textContent: async () => null,
+      }),
+      getByRole: () => {
+        throw Error("Unexpected theme toggle");
+      },
+      evaluate: async () => {
         ready.resolve();
-        return pending;
-      };
-    }
-    let closed = 0;
+        await pageClosed.promise;
+        throw Error("Page closed");
+      },
+      close: t.mock.fn(async () => pageClosed.resolve()),
+    };
     const engine = {
       launch: async () => {
         if (scenario === "late launch") {
@@ -347,26 +369,20 @@ for (const scenario of ["late launch", "stalled evaluation"])
         }
         return {
           newPage: async () => page,
-          close: async () => {
-            closed++;
-            page.evaluate = evaluate;
-            await page.close();
-            release();
-          },
+          close: page.close,
         };
       },
     };
     t.mock.timers.enable({ apis: ["setTimeout"] });
     const expired = assert.rejects(
-      () => proveIntroduction({ origin, expectedCommit: commit, engine, timeoutMs: 5000 }),
-      (error: unknown) => !!error && typeof error === "object" && "exitCode" in error && error.exitCode === 78,
+      () => proveIntroduction({ origin: server.origin, expectedCommit: commit, engine, timeoutMs: 5000 }),
+      { exitCode: 78, message: "Total proof deadline exceeded" },
     );
     await ready.promise;
     t.mock.timers.tick(5000);
     finishLaunch.resolve();
     await expired;
-    assert.equal(closed, 1);
-    assert.equal(page.isClosed(), true);
+    assert.equal(page.close.mock.callCount(), 1);
   });
 
 test("V03 paced proof finishes within the original total deadline", async (t) => {
