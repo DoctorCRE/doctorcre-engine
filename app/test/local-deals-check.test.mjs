@@ -3,12 +3,19 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { localDeals } from '../js/deal-review-model.js';
 import { autoHtml, automaticPhaseReceipt, renderEndedDealList, renderPhaseReceipt } from '../js/deal-items.js';
-import { urgencyOrder, automaticMove, dealNoteArgs, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
+import { dealsNeedingAttention, urgencyOrder, automaticMove, dealNoteArgs, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
 
 const base={id:'demo-1',name:'Demo One',phase:'Research',owner:'joe',next_step:'Confirm tour',last_touch:'2026-10-01',last_review_at:'2026-10-01T16:00:00Z'};
 test('local scope excludes national and invoiced assignments and filters only owner',() => {
   const rows=[base,{...base,id:'national',workspace_kind:'national_account'},{...base,id:'parent',account_client_id:'demo-account'},{...base,id:'invoice',invoiced_on:'2026-10-01'},{...base,id:'dell',owner:'dell'}];
   assert.deepEqual(localDeals(rows).map(d=>d.id),['demo-1','dell']); assert.deepEqual(localDeals(rows,'joe').map(d=>d.id),['demo-1']);
+});
+test('the attention list keeps active deals with a recorded reason', () => {
+  const flagged = { ...base, attention: { reason: 'Confirm the next step' } };
+  assert.deepEqual(dealsNeedingAttention([
+    base, flagged, { ...flagged, operating_state: 'parked' },
+    { ...base, attention: { reason: ' ' } }, { ...base, needs_attention: true },
+  ]), [flagged]);
 });
 test('an overdue next step sorts first', () => {
   const overdue={...base,id:'overdue',next_date:'2026-09-30'};

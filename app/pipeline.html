@@ -62,17 +62,14 @@
         <div class="deal-heading-actions"><button class="btn" type="button" id="receiptsOpen" aria-haspopup="dialog" aria-controls="receiptsDialog">Recent changes <span id="receiptsCount">0</span></button><a class="btn" id="mondayReviewLink" href="/deals?view=review" hidden><svg class="monday-review-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v15H4zM8 3v5m8-5v5M4 10h16m-11 5 2 2 4-4"/></svg><span class="monday-review-word">Monday review</span></a></div>
         <div data-layout-slot="status" class="hero-meta">
           <span id="deploymentBadge" class="small"></span>
-          <span id="syncStatus"><span class="as-of" id="boardAsOf"></span></span>
           <span id="captureStatus" hidden></span>
           <span class="status" data-state="unknown" id="boardStatus" hidden><span class="orb" data-state="unknown" aria-hidden="true"></span> <span id="boardStatusLabel">Updating…</span></span>
           <button class="btn icon-btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh">↻</button>
         </div>
-        <button class="btn btn-primary" type="button" id="addDealOpen" aria-haspopup="dialog" aria-label="Add deal">Add<span class="add-deal-word"> deal</span></button>
       </div>
 
       <div id="boardSummary">
         <p id="boardLive" aria-live="polite" role="status">Updating…</p>
-        <button class="btn" id="openDealsDefinitionOpen" type="button" aria-haspopup="dialog" aria-controls="openDealsDefinition" hidden>What counts?</button>
       </div>
     </div>
     <p class="sr-only" id="dragLive" aria-live="assertive"></p>
@@ -95,22 +92,9 @@
       </section>
 
     </div>
+    <div class="board-actions"><button class="btn btn-primary" type="button" id="addDealOpen" aria-haspopup="dialog">Add deal</button></div>
+    <time id="boardAsOf" data-layout-slot="freshness" hidden></time>
   </main>
-
-  <dialog id="openDealsDefinition" class="dialog" aria-labelledby="openDealsDefinitionTitle">
-    <form method="dialog">
-      <header>
-        <h2 id="openDealsDefinitionTitle">Open deals</h2>
-        <button class="btn icon-btn" id="openDealsDefinitionClose" type="submit" aria-label="Close" autofocus>×</button>
-      </header>
-      <div class="dialog-body" role="status">
-        <p id="openDealsDefinitionText"></p>
-        <p id="openDealsDefinitionLocal" hidden></p>
-        <p class="dialog-context" id="openDealsDefinitionApproval" hidden></p>
-      </div>
-      <button class="btn" id="openDealsDefinitionRetry" type="button" hidden>Retry</button>
-    </form>
-  </dialog>
 
   <dialog id="addDealDialog" class="dialog" aria-labelledby="addDealTitle">
     <form id="addDealForm">

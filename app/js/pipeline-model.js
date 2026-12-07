@@ -65,6 +65,10 @@ export function columnByValue(value) {
   return COLUMNS.find((column) => column.value === value) || null;
 }
 
+export function boardColumnLabel(column) {
+  return column.slug === "pending" ? "Prospects" : column.label;
+}
+
 /** What a person should read for a UI phase value; the value itself if unknown. */
 export function columnLabel(value) {
   return columnByValue(value)?.label || String(value ?? '');

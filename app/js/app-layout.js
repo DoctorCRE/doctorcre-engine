@@ -1,9 +1,8 @@
 import { TOUCH_LAYOUT } from './touch-layout.js';
 import { resolveDealroomBoot } from './boot-mode.js';
-import { mountAutoRefresh } from './auto-refresh.mjs';
+import { mountAutoRefresh, updatedLabel } from './auto-refresh.mjs';
 
 const waiting = '<span class="skeleton-line"></span><span class="skeleton-line short"></span>';
-const time = value => { const date = new Date(value || ''); return Number.isFinite(date.valueOf()) ? date.toLocaleTimeString([], { hour:'numeric', minute:'2-digit', hour12:true }) : '—'; };
 const DRAWN_NO_TODAY_PATHS = new Set([
   '/deals',
   '/clients',
@@ -29,8 +28,8 @@ function createAppLayout(root, title = '') {
   layout.id = 'appLayout';
   layout.className = 'app-layout';
   layout.innerHTML = `<aside id="appSidebar" class="app-layout-sidebar"><div class="app-layout-sidebar-head"><h2></h2><button type="button" data-layout-close="sidebar" aria-label="Close workspace">‹</button></div></aside>
-    <div class="app-layout-center"><div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><button type="button" id="appSidebarToggle" aria-label="Workspace sidebar" aria-controls="appSidebar" aria-expanded="false" title="Workspace sidebar">☷</button><span class="app-layout-title"></span><button type="button" id="appTodayToggle" aria-label="Today sidebar" aria-controls="appToday" aria-expanded="true" title="Today">◷</button></div><div class="app-layout-tabbar" role="navigation" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div></div><div id="appToolsSlot" class="app-layout-tools"></div><div id="appMainSlot" class="app-layout-main"></div></div>
-    <aside id="appToday" class="app-layout-today" aria-labelledby="appTodayTitle"><div class="app-layout-sidebar-head"><h2 id="appTodayTitle">Today</h2><time id="appSyncTime" hidden></time><button type="button" data-layout-close="today" aria-label="Close Today">›</button></div><p id="appConnection" role="status" hidden></p>${todayContent}</aside>
+    <div class="app-layout-center"><div id="appTopbar" class="app-layout-topbar" role="region" aria-label="App controls"><button type="button" id="appSidebarToggle" aria-label="Workspace sidebar" aria-controls="appSidebar" aria-expanded="false" title="Workspace sidebar">☷</button><span class="app-layout-title"></span><button type="button" id="appTodayToggle" aria-label="Today sidebar" aria-controls="appToday" aria-expanded="true" title="Today">◷</button></div><div class="app-layout-tabbar" role="navigation" aria-label="Page controls"><div id="appTabsSlot" class="app-layout-tabs" role="group"></div></div><div id="appToolsSlot" class="app-layout-tools"></div><div id="appMainSlot" class="app-layout-main"></div><footer class="app-freshness"><time id="appSyncTime" hidden></time></footer></div>
+    <aside id="appToday" class="app-layout-today" aria-labelledby="appTodayTitle"><div class="app-layout-sidebar-head"><h2 id="appTodayTitle">Today</h2><button type="button" data-layout-close="today" aria-label="Close Today">›</button></div><p id="appConnection" role="status" hidden></p>${todayContent}</aside>
     <button class="app-layout-scrim" id="appDrawerScrim" type="button" aria-label="Close sidebar" hidden></button>`;
   layout.querySelector('#appSidebar').setAttribute('aria-label', `${title} workspace`);
   layout.querySelector('#appTabsSlot').setAttribute('aria-label', `${title} views`);
@@ -63,6 +62,7 @@ export function mountAppLayout(root, host, pathname) {
     tabs: pageViews,
     actions: pageViews,
     sidebar: layout.querySelector('#appToolsSlot'),
+    freshness: layout.querySelector('.app-freshness'),
     moves: !engineToday && genericToday && layout.querySelector('#appToday'),
   };
   for (const node of [...root.querySelectorAll('[data-layout-slot]')]) {
@@ -298,7 +298,7 @@ export function mountAppLayout(root, host, pathname) {
   const stampSyncTime = () => {
     const observed = new Date().toISOString();
     const stamp = layout.querySelector('#appSyncTime');
-    stamp.textContent = `Updated ${time(observed)}`;
+    stamp.textContent = updatedLabel(observed);
     stamp.dateTime = observed;
     stamp.hidden = false;
   };

@@ -8,13 +8,13 @@ Keep the exact deal identity when opening a record, returning from a drawer or r
 
 ## Deal board
 
-The board has one header band with environment, update time, refresh, Recent changes, Monday review and Add deal. The owner filter, view menu, Parked, open count and What counts? share the toolbar when space permits. On a phone the names shorten to Local and National, Monday review becomes a calendar icon, Add deal reads Add and is the board's only add control, and filters stay on one row.
+The board puts the update time in a quiet footer and keeps refresh in the header. Add deal stays at the board's bottom right. Partners can switch to Needs attention to see a list of active deals with a recorded reason. On a phone the names shorten to Local and National, and Monday review becomes a calendar icon.
 
-On a computer the board fills the screen and the page never scrolls, however many deals it holds. Phase columns meet at hairline seams from edge to edge and run down to Parked, which docks along the bottom; each column scrolls its own cards. A phase column never narrows past its name, count and Needs attention badge; on a narrower computer the board slides sideways instead. An open Parked takes at most a third of the screen. An empty phase shows its heading and Add deal, and dropping a card anywhere in a column moves it there. On a phone the phases stack and the page scrolls.
+On a computer the board fills the screen and the page never scrolls, however many deals it holds. Phase columns meet at hairline seams from edge to edge and run down to Parked, which docks along the bottom; each column scrolls its own cards. A phase column never narrows past its name, count and Needs attention badge; on a narrower computer the board slides sideways instead. An open Parked takes at most a third of the screen. An empty phase keeps its heading. A drop anywhere in a phase column opens the move confirmation. On a phone the phases stack and the page scrolls.
 
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 
-Closed starts collapsed as the board's last column, with a vertical label and count, and opens as a full-height column. On a phone it appears as a full-width row after Closing. List puts it after Parked. Expand Closed to see local closed deals for the selected owner, newest first. Open any card or row to review the deal, including its Plan.
+Prospects combines pending deals and prospect records. Its heading collapses the column without closing an in-progress add form. Add prospect lives inside that column. Closed starts collapsed as the board's last column, with a vertical label and count, and opens as a full-height column. On a phone it appears as a full-width row after Closing. List puts it after Parked. Expand Closed to see local closed deals for the selected owner, newest first. Open any card or row to review the deal, including its Plan.
 
 ### Card
 
@@ -30,13 +30,13 @@ A prospect lets the partners decide whether to take on possible work before open
 
 ## Monday review
 
-Review all open local and national deals and all prospects for the Central week, across both owners. Work closed, lost or dropped during the week remains in place with its outcome. Parked goes last. Conversion replaces the prospect with the deal and carries its review mark. Review marks are shared and attributable, and either partner can undo one. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
+Review all open local and national deals and all prospects for the Central week, across both owners. Review opens As a list. The stage filters work in both layouts. Research through Closing come first, followed by other deals, Parked, and Prospects. Work closed, lost, or dropped during the week remains visible with its outcome. Conversion replaces the prospect with the deal and carries its review mark. Review marks are shared and attributable, and either partner can undo one. Opening a record and returning keeps the same review item and unsaved work. The deal page retains its call recorder.
 
 ## National Accounts
 
 The account owner manages the brand relationship. Individual deals belong to franchisees or member locations and keep their own owners. Use current membership for present work and the dated membership for historical questions. [Clients, brands and national accounts](../new-database.md#clients-brands-and-national-accounts)
 
-With fewer than four national accounts, show hairline rows with the same metrics. On a phone Quick add stays in the top bar, the account menu holds environment and update time, and search shares a row with Add national account.
+National accounts appear in a horizontal row of tiles. The plus tile opens Add national account. Selecting an account shows its active deals by phase below the tiles. The update time sits in the footer.
 
 ## Deal page
 

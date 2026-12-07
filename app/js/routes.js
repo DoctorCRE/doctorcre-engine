@@ -58,7 +58,6 @@ export const navigationItems = [
   { label: "Calendar", href: "/calendar" },
   { label: "Vendors", href: "/vendors" },
   { label: "Marketing", href: "/marketing", secondary: true },
-  { label: "Knowledge", href: "/knowledge", secondary: true },
   { label: "Clients", href: "/clients", secondary: true },
   { label: "Relationships", href: "/relationships", secondary: true },
   { label: "Invoices", href: "/invoices", secondary: true },
@@ -67,6 +66,7 @@ export const navigationItems = [
 ];
 
 export const switcherUtilityPages = [
+  { label: "Knowledge", href: "/knowledge" },
   { label: "Inbox", href: "/inbox" },
   { label: "Review workflows", href: "/review-workflows" },
   { label: "Search", href: "/search" },

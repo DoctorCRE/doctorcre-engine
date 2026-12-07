@@ -42,6 +42,30 @@ const statusLabels = {
   parked: "Parked",
 };
 
+const reviewStages = [
+  "research",
+  "site_selection",
+  "negotiation",
+  "legal",
+  "due_diligence",
+  "closing",
+  "other",
+  "parked",
+  "pending",
+];
+const stageOrder = new Map(reviewStages.map((value, index) => [value, index]));
+const reviewStageLabels = new Map([
+  ["other", "Other deals"],
+  ["parked", "Parked"],
+  ["pending", "Prospects"],
+]);
+
+function reviewStage(row: ReviewItem) {
+  if (row.kind === "prospect") return "pending";
+  if (row.status === "parked") return "parked";
+  return row.phase && stageOrder.has(row.phase) ? row.phase : "other";
+}
+
 function parseReview(result: unknown): ReviewItem[] {
   if (!record(result) || !Array.isArray(result.items)) throw new Error("Invalid review");
   return result.items.map((row: unknown) => {
@@ -472,7 +496,11 @@ function Item({
 
 function Review({ data }: { data: ReviewData }) {
   const [url] = useState(() => new URL(location.href));
-  const [list, setList] = useState(url.searchParams.get("layout") === "list");
+  const [list, setList] = useState(url.searchParams.get("layout") !== "single");
+  const [stage, setStage] = useState(() => {
+    const value = url.searchParams.get("stage");
+    return value && stageOrder.has(value) ? value : null;
+  });
   const [unreviewed, setUnreviewed] = useState(url.searchParams.has("unreviewed"));
   const [selected, setSelected] = useState(url.searchParams.get("item"));
   const [rows, setRows] = useState<ReviewItem[] | "unavailable" | null>(null);
@@ -527,7 +555,11 @@ function Review({ data }: { data: ReviewData }) {
     document.getElementById(history.state?.reviewLink)?.focus({ preventScroll: true });
   }, [rows]);
 
-  const visible = Array.isArray(rows) ? rows.filter((row) => !unreviewed || !row.reviewed) : [];
+  const visible = Array.isArray(rows)
+    ? rows
+        .filter((row) => (!stage || reviewStage(row) === stage) && (!unreviewed || !row.reviewed))
+        .sort((a, b) => (stageOrder.get(reviewStage(a)) ?? 0) - (stageOrder.get(reviewStage(b)) ?? 0))
+    : [];
   const index = Math.max(
     0,
     visible.findIndex((row) => itemKey(row) === selected),
@@ -576,13 +608,23 @@ function Review({ data }: { data: ReviewData }) {
     setList(nextList);
     setUnreviewed(nextFilter);
     setSelected(nextItem ? itemKey(nextItem) : null);
-    if (nextList) url.searchParams.set("layout", "list");
-    else url.searchParams.delete("layout");
+    const url = new URL(location.href);
+    if (nextList) url.searchParams.delete("layout");
+    else url.searchParams.set("layout", "single");
     if (nextFilter) url.searchParams.set("unreviewed", "1");
     else url.searchParams.delete("unreviewed");
     if (nextItem) url.searchParams.set("item", itemKey(nextItem));
     else url.searchParams.delete("item");
     history.replaceState(history.state, "", url);
+  }
+
+  function filterStage(value: string | null) {
+    setStage(value);
+    setMessage("");
+    const next = new URL(location.href);
+    if (value) next.searchParams.set("stage", value);
+    else next.searchParams.delete("stage");
+    history.replaceState(history.state, "", next);
   }
 
   async function marked(row: ReviewItem, changedByOtherPartner: boolean) {
@@ -598,7 +640,8 @@ function Review({ data }: { data: ReviewData }) {
       list ||
       row.reviewed ||
       !stamp ||
-      current.get("layout") === "list" ||
+      current.get("layout") !== "single" ||
+      current.get("stage") !== stage ||
       (current.has("item") && current.get("item") !== itemKey(row))
     ) {
       setMessage("");
@@ -643,34 +686,60 @@ function Review({ data }: { data: ReviewData }) {
               reviewed
             </label>
           </fieldset>
+          <fieldset className="monday-review-controls monday-review-stages" aria-label="Filter by stage">
+            <button className="chip" type="button" aria-pressed={stage === null} onClick={() => filterStage(null)}>
+              All stages
+            </button>
+            {reviewStages.map((value) => (
+              <button
+                className="chip"
+                type="button"
+                key={value}
+                aria-pressed={stage === value}
+                onClick={() => filterStage(value)}
+              >
+                {reviewStageLabels.get(value) ?? data.phaseLabel(value)}
+              </button>
+            ))}
+          </fieldset>
           <div data-review-items>
             {!item ? (
-              <p>{rows.length ? "Everything is reviewed this week." : "No deals or prospects to review this week."}</p>
+              <p>
+                {stage
+                  ? "No review items match this stage and filter."
+                  : rows.length
+                    ? "Everything is reviewed this week."
+                    : "No deals or prospects to review this week."}
+              </p>
             ) : (
               <>
-                <ol className="monday-review-items">
+                <ol className="monday-review-items" data-layout={list ? "list" : "single"}>
                   {(list ? visible : [item]).map((row) => (
                     <li className="card glass monday-review-item" key={itemKey(row)}>
-                      <Item
-                        key={list ? "list" : "single"}
-                        item={row}
-                        data={data}
-                        list={list}
-                        mode={mode}
-                        revision={revision}
-                      />
-                      {edits && (
-                        <ReviewActions
-                          row={row}
-                          edits={edits}
+                      <div className="monday-review-summary">
+                        <Item
+                          key={list ? "list" : "single"}
+                          item={row}
+                          data={data}
                           list={list}
-                          saved={() => {
-                            void reload();
-                          }}
-                          marked={(item, stale) => {
-                            void marked(item, stale);
-                          }}
+                          mode={mode}
+                          revision={revision}
                         />
+                      </div>
+                      {edits && (
+                        <div className="monday-review-actions">
+                          <ReviewActions
+                            row={row}
+                            edits={edits}
+                            list={list}
+                            saved={() => {
+                              void reload();
+                            }}
+                            marked={(item, stale) => {
+                              void marked(item, stale);
+                            }}
+                          />
+                        </div>
                       )}
                     </li>
                   ))}

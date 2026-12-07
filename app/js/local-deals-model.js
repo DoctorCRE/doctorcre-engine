@@ -1,6 +1,6 @@
 import { newestFirst } from './change-receipts.mjs';
 import { noteText } from './pipeline-model.js';
-import { overdueSince } from './deal-review-model.js';
+import { attentionReason, overdueSince } from './deal-review-model.js';
 import { parseTimestamp } from './business-date.js';
 
 export const isEngineDealDetail = detail => Array.isArray(detail?.email_follow_ups);
@@ -30,6 +30,10 @@ function historyDeals(rows, owner = 'all', query = '', lost = false) {
     && (!search || [d.name, d.client_name, d.client_ref, d.type, d.closed_on].some(v => String(v || '').toLowerCase().includes(search))))
     .sort((a,b) => String(b.closed_on || '').localeCompare(String(a.closed_on || '')) || String(a.name).localeCompare(String(b.name)));
 }
+export function dealsNeedingAttention(deals) {
+  return deals.filter(deal => (deal.operating_state || "active") === "active" && attentionReason(deal));
+}
+
 export function urgencyOrder(rows, today) {
   return [...rows].sort((a,b) => (overdueSince(a, today) || '9999-12-31').localeCompare(overdueSince(b, today) || '9999-12-31')
     || (parseTimestamp(a.next_date || '') || Infinity) - (parseTimestamp(b.next_date || '') || Infinity)
