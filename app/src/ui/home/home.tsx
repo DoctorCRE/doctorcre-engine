@@ -136,9 +136,12 @@ const liveTileKeys = [
   ["home-coming-up"],
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
-// Email items fill Home's first column, snoozed ones included; a reply still sending waits in Your Moves.
-const inEmailColumn = (item: InboxItem) =>
-  isEmailItem(item) && (tileOf(item) !== "waiting" || item.section === "snoozed");
+// Email items fill Home's first column, snoozed ones included; a reply still sending waits in Your Moves,
+// and a step is a move whatever its title says.
+function inEmailColumn(item: InboxItem) {
+  const tile = tileOf(item);
+  return tile !== "reminders" && isEmailItem(item) && (tile !== "waiting" || item.section === "snoozed");
+}
 const UNDO_MS = 5_000;
 const cardDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
 const thisYearDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });

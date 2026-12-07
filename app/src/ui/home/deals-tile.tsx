@@ -209,11 +209,13 @@ export function DealBoardSnapshot({
         href="/deals"
         status={data ? null : unavailable ? "Deals unavailable." : isPending ? "Loading deals…" : null}
         note={
-          review === null
-            ? "Active and parked counts unavailable."
-            : data?.reviewFailed
-              ? "Counts may be out of date."
-              : null
+          data && unavailable
+            ? "Counts may be out of date."
+            : review === null
+              ? "Active and parked counts unavailable."
+              : data?.reviewFailed
+                ? "Counts may be out of date."
+                : null
         }
         counts={counts}
         sectionRef={section}

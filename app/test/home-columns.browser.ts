@@ -791,6 +791,15 @@ test("The Your Moves window lists the column's critical dates when no step is du
   assert.equal(await window.getByText("No steps in this view.").count(), 0);
 });
 
+test("A step whose title reads like filing opens in the Your Moves window", async (t) => {
+  const step = card(6, "File the signed lease.", { due_on: today });
+  const page = await openHome(t, 1440, 900, [], comingUpDates, { ...dashboard, reminders: group([step]) });
+  await page.getByRole("region", { name: "Your Moves", exact: true }).locator(".home-tile-title-btn").click();
+  const window = page.getByRole("dialog", { name: "Your Moves" });
+  await window.getByRole("link", { name: step.title, exact: true }).click();
+  await window.getByRole("region", { name: `Details for ${step.title}` }).waitFor();
+});
+
 test("The Email window opens on the first email and never lists a partner ask", async (t) => {
   const ask = partnerAsk(51, "Check the sample lease clause");
   const email = reply(11, "Send your reply to the sample practice");

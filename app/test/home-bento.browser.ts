@@ -1201,6 +1201,23 @@ test("A failed Lead Board refresh keeps the counts it had and says they may be o
   await expect(counts).toHaveText(["9 new from email", "3 follow-ups late", "4 active outreach"]);
 });
 
+test("A failed Deal Board refresh keeps its counts and says they may be out of date", async (t) => {
+  let reads = 0;
+  const { page, reread } = await rereadEveryTile(t, (page) =>
+    page.route("**/mcp", (route) =>
+      route.request().postDataJSON().params?.name === "deal-room-board" && ++reads > 1
+        ? route.fulfill({ status: 503, json: { error: "temporary_failure" } })
+        : route.fallback(),
+    ),
+  );
+  const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
+  const counts = snapshot.locator(".home-snapshot-count");
+  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
+  await reread();
+  await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
+  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
+});
+
 test("A failed Monday review refresh keeps the Deal Board's active and parked counts", async (t) => {
   let reads = 0;
   const { page, reread } = await rereadEveryTile(t, (page) =>
