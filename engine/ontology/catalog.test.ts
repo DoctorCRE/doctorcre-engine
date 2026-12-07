@@ -9,6 +9,12 @@ before(async () => {
 	await setup();
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop index next.doc_turn_question_trgm, next.doc_turn_answer_text_trgm;
+		drop trigger stamp_doc_turn_answer on next.doc_turn;
+		drop function next.stamp_doc_turn_answer();
+		alter table next.doc_turn drop column answered_at;
+		alter table next.doc_conversation drop column archived_at, drop column pinned_at,
+			drop column seen_at, drop column title;
 		drop view next.deal_state;
 		drop function next.deal_step_evidence(uuid);
 		drop table next.call_purpose, next.calendar_occurrence;
@@ -501,6 +507,39 @@ test("the published inventory matches the installed catalog in both directions",
 	inCatalog(async () => {
 		await approveModelChoiceFixture();
 		await assertActiveCoverage();
+	}));
+
+test("Doc chat management publishes exactly its catalog changes with partner approval", () =>
+	inCatalog(async () => {
+		await approveModelChoiceFixture();
+		await installInTransaction("add-doc-chat-management.sql");
+		await installInTransaction("propose-doc-chat-management-ontology.sql");
+		await installInTransaction("propose-doc-chat-management-ontology.sql");
+		await db.query("set local search_path = pg_catalog");
+		const pending = await coverageGaps();
+		assert.equal(pending.length, 11);
+		assert.ok(pending.every((gap) => gap.startsWith("Unmapped ")));
+
+		const approval = await readSchema(
+			"approve-doc-chat-management-ontology.sql",
+		);
+		await db.query("savepoint publisher_approval");
+		await assert.rejects(db.query(approval), {
+			code: "23514",
+			message: "A signed-in partner decides ontology proposals",
+		});
+		await db.query("rollback to savepoint publisher_approval");
+		await db.query(
+			"set local engine.job = ''; set local engine.user_id = 'eeeeeeee-0000-4000-8000-000000000001'",
+		);
+		await db.query(approval);
+		await db.query(approval);
+		await db.query("set local search_path = pg_catalog");
+		await assertActiveCoverage();
+		assert.deepEqual(
+			await coverageGaps(undefined, "doc-model-choice-1"),
+			pending,
+		);
 	}));
 
 test("the party county mappings reach the inventory only after partner approval", () =>
