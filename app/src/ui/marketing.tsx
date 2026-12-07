@@ -10,7 +10,7 @@ import { accountsFor, signInNotice } from "./marketing-accounts-model.ts";
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
-import { resolveQueueView } from "./marketing-calendar-model.ts";
+import { type QueueFocus, resolveQueueView } from "./marketing-calendar-model.ts";
 import { StatusStrip, SyncNotice, TeamSnapshot } from "./marketing-header.tsx";
 import { LinkedInDay7 } from "./marketing-linkedin.tsx";
 import { type Platform, Queue } from "./marketing-queue.tsx";
@@ -33,6 +33,23 @@ const qualityCheck = z.object({
   word_count: z.number().nullable(),
   findings: z.unknown(),
 });
+const point = z.object({ x: z.number(), y: z.number() });
+const visualAnnotationSchema = z.discriminatedUnion("kind", [
+  point.extend({ id: text, kind: z.literal("pin"), comment: text }),
+  point.extend({ id: text, kind: z.literal("box"), width: z.number(), height: z.number(), comment: text }),
+  z.object({ id: text, kind: z.literal("path"), points: z.array(point), comment: text }),
+]);
+const visualRevisionSchema = z.object({
+  id: text,
+  position: z.number(),
+  document_id: text,
+  status: z.enum(["open", "resolved"]),
+  note: nullableText,
+  annotations: z.array(visualAnnotationSchema),
+  replaced_document_id: nullableText,
+  requested_at: text,
+  resolved_at: nullableText,
+});
 const queuePost = z.object({
   id: text,
   social_account_id: text,
@@ -48,6 +65,9 @@ const queuePost = z.object({
   approval_reasons: z.array(text),
   rotation_override_note: nullableText,
   can_review: z.boolean(),
+  paused_at: nullableText.default(null),
+  approved_latest: z.boolean().default(false),
+  visual_revisions: z.array(visualRevisionSchema).default([]),
   text: z.object({ version: z.number(), body: text }).nullable(),
   media: z.array(z.object({ position: z.number(), document_id: text, media_type: text, filename: text })),
   template: z.object({ id: text, name: text, format: text, is_approved: z.boolean() }).nullable(),
@@ -237,6 +257,8 @@ const brainSchema = z.object({
 });
 
 export type QueuePost = z.infer<typeof queuePost>;
+export type VisualAnnotation = z.infer<typeof visualAnnotationSchema>;
+export type VisualRevision = z.infer<typeof visualRevisionSchema>;
 export type LinkedInPost = z.infer<typeof linkedInPost>;
 export type MarketingQueue = z.infer<typeof queueSchema>;
 export type MarketingPartner = z.infer<typeof marketingPartner>;
@@ -249,6 +271,7 @@ export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "rea
 export type Saved = { ok: true; data: unknown } | { ok: false; error: string };
 export type Api = {
   save: (path: string, body: object) => Promise<Saved>;
+  remove: (path: string) => Promise<Saved>;
   reloadQueue: () => Promise<MarketingQueue | undefined>;
   reloadWeek: () => Promise<Week | undefined>;
   reloadBrain: () => Promise<MarketingBrain | undefined>;
@@ -318,14 +341,22 @@ function useRead<T>(path: string | null, schema: z.ZodType<T>): [Read<T>, () => 
 
 // A request whose outcome is unknown keeps its idempotency key, so trying again cannot save twice.
 const unsettledKeys = new Map<string, string>();
-async function save(path: string, body: object): Promise<Saved> {
-  const intent = JSON.stringify([path, body]);
+function save(path: string, body: object): Promise<Saved> {
+  return write("POST", path, body);
+}
+
+function remove(path: string): Promise<Saved> {
+  return write("DELETE", path, {});
+}
+
+async function write(method: "POST" | "DELETE", path: string, body: object): Promise<Saved> {
+  const intent = JSON.stringify([method, path, body]);
   const idempotency_key = unsettledKeys.get(intent) ?? crypto.randomUUID();
   unsettledKeys.set(intent, idempotency_key);
   let response: Response;
   try {
     response = await fetchRead(path, {
-      method: "POST",
+      method,
       headers: { accept: "application/json", "content-type": "application/json" },
       body: JSON.stringify({ idempotency_key, ...body }),
     });
@@ -435,7 +466,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   // The last loaded partner list keeps the switcher on screen while another week loads or a read fails.
   const [partners, setPartners] = useState<MarketingPartner[] | null>(null);
   const [platform, setPlatform] = useState<Platform>("all");
-  const [needsApproval, setNeedsApproval] = useState(false);
+  const [queueFocus, setQueueFocus] = useState<QueueFocus>("all");
   const [brief, reloadWeek] = useRead(`/api/engine/marketing/week?week=${week}`, weekSchema);
   const [syncRead, reloadSyncs] = useRead("/api/engine/marketing/syncs", syncSchema);
   const [brain, reloadBrain] = useRead(
@@ -520,7 +551,7 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const choose = (next: Tab) => setParams({ tab: optional(next, "queue") });
   const openQueue = (changes: Params) => setParams({ tab: null, ...changes });
   const allPartners = view.kind === "all";
-  const api: Api = { save, reloadQueue, reloadWeek, reloadBrain, today };
+  const api: Api = { save, remove, reloadQueue, reloadWeek, reloadBrain, today };
   const weekLabel = week === mondayOf(today) ? "This week" : `Week of ${centralDay(`${week}T12:00:00Z`)}`;
   const weekControl = (
     <div className="marketing-week">
@@ -565,13 +596,14 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
                 syncs={syncs}
                 today={today}
                 onApprovals={() => {
-                  setNeedsApproval(true);
+                  setQueueFocus("review");
+                  setPlatform("all");
                   openQueue({ post: null });
                 }}
                 onPost={(id) => openQueue({ post: id })}
                 onSync={() => choose("linkedin")}
                 onCoverage={() => {
-                  setNeedsApproval(false);
+                  setQueueFocus("all");
                   setPlatform("all");
                   openQueue({ view: null, post: null });
                 }}
@@ -596,8 +628,8 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
               setMode={(mode) => setParams({ view: optional(mode, "calendar") })}
               platform={platform}
               setPlatform={setPlatform}
-              needsApproval={needsApproval}
-              setNeedsApproval={setNeedsApproval}
+              focus={queueFocus}
+              setFocus={setQueueFocus}
               postId={postId}
               setPostId={(id) => setParams({ post: id })}
             />
