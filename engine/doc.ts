@@ -2330,10 +2330,11 @@ export function docRoutes() {
 			if (!isUuid(id)) return reject(404, "not_found");
 			const input = await shareRequest(c, docFilingStart);
 			return c.json(
-				await transact(
-					c,
-					(tx) => startDocTemplateFiling(tx, c.env, id, input),
-					{ expire: false },
+				await startDocTemplateFiling(
+					(run) => transact(c, run, { expire: false }),
+					c.env,
+					id,
+					input,
 				),
 				201,
 			);
@@ -2368,9 +2369,11 @@ export function docRoutes() {
 		.get("/local-filing/:id/download", (c) => {
 			const id = c.req.param("id");
 			if (!isUuid(id)) return reject(404, "not_found");
-			return transact(c, (tx) => downloadDocLocalFiling(tx, c.env, id), {
-				expire: false,
-			});
+			return downloadDocLocalFiling(
+				(run) => transact(c, run, { expire: false }),
+				c.env,
+				id,
+			);
 		})
 		.get("/turns/:id/skill-artifact/:sha256", userStamp, openDocSkillArtifact)
 		.post("/turns/:id/confirmation", userStamp, confirmDocSave)

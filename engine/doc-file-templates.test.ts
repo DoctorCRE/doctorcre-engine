@@ -688,6 +688,172 @@ async function localTemplateFixture({ inaccessible = false } = {}) {
 	};
 }
 
+test("local template filing reads stored bytes with no client transaction open", async () => {
+	const { bindings, bytes, partner, sendMac, review } =
+		await localTemplateFixture();
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const get = bucket.get.bind(bucket);
+	const open: (number | undefined)[] = [];
+	bucket.get = async (key) => {
+		open.push(await openTransactions());
+		return get(key);
+	};
+	const { statusPath, ids, approval_id } = await review("local_only");
+	const decision = { decision: "approve", idempotency_key: randomUUID() };
+	const path = `/approvals/${approval_id}/decision`;
+	assert.equal((await partner(path, decision)).status, 200);
+	assert.equal((await partner(path, decision)).status, 200);
+	for (const response of [
+		await partner(`${statusPath}/download`),
+		await sendMac({ kind: "local_bytes", ...ids }),
+	]) {
+		assert.equal(response.status, 200);
+		assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+	}
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
+		200,
+	);
+	assert.deepEqual(
+		open,
+		[0, 0, 0, 0, 0],
+		"start, approval, two downloads, authorization",
+	);
+});
+
+test("concurrent template starts reuse the operation committed during the stored file read", async () => {
+	const { bindings, name, partner, sha256, turn } =
+		await localTemplateFixture();
+	const path = `/turns/${turn}/local-filing`;
+	const input = { mode: "local_only", path: name, sha256 };
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const get = bucket.get.bind(bucket);
+	let earlier: Response | undefined;
+	bucket.get = async (key) => {
+		bucket.get = get;
+		if ((await openTransactions()) === 0) earlier = await partner(path, input);
+		return get(key);
+	};
+	const later = await partner(path, input);
+	assert.equal(earlier?.status, 201);
+	assert.equal(later.status, 201);
+	const started = await earlier?.json<{ operation_id: string }>();
+	assert.deepEqual(await later.json(), started);
+	assert.deepEqual(
+		(
+			await db.query("select id from doc_local_filing where turn_id = $1", [
+				turn,
+			])
+		).rows,
+		[{ id: started?.operation_id }],
+	);
+});
+
+test("a folder change during the stored file read refuses the template start", async () => {
+	const { bindings, name, partner, sha256, turn } =
+		await localTemplateFixture();
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const get = bucket.get.bind(bucket);
+	bucket.get = async (key) => {
+		if ((await openTransactions()) === 0)
+			await db.query(
+				`update doc_link set local_folder = local_folder || jsonb_build_object('root_revision', $2::uuid)
+				where owner_user_id = $1`,
+				[owner, randomUUID()],
+			);
+		return get(key);
+	};
+	const response = await partner(`/turns/${turn}/local-filing`, {
+		mode: "local_only",
+		path: name,
+		sha256,
+	});
+	assert.equal(response.status, 409);
+	assert.equal(
+		(await response.json<{ error: string }>()).error,
+		"target_changed",
+	);
+	assert.deepEqual(
+		(
+			await db.query("select id from doc_local_filing where turn_id = $1", [
+				turn,
+			])
+		).rows,
+		[],
+	);
+});
+
+test("local template approval checks that the claim survived the stored file read", async () => {
+	const { bindings, partner, review, sendMac } = await localTemplateFixture();
+	const { operation_id, approval_id, ids } = await review("local_only");
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const get = bucket.get.bind(bucket);
+	bucket.get = async (key) => {
+		bucket.get = get;
+		if ((await openTransactions()) === 0)
+			await db.query(
+				"update doc_local_filing set expires_at = clock_timestamp() where id = $1",
+				[operation_id],
+			);
+		return get(key);
+	};
+	const response = await partner(`/approvals/${approval_id}/decision`, {
+		decision: "approve",
+		idempotency_key: randomUUID(),
+	});
+	assert.equal(response.status, 409);
+	assert.equal(
+		(await response.json<{ error: string }>()).error,
+		"doc_approval_expired",
+	);
+	assert.equal(
+		(await sendMac({ kind: "authorize_local", ...ids })).status,
+		404,
+	);
+	assert.deepEqual(
+		(
+			await db.query(
+				"select decision from doc_approval_request where id = $1",
+				[approval_id],
+			)
+		).rows,
+		[{ decision: null }],
+	);
+});
+
+for (const kind of ["authorize_local", "local_bytes"] as const) {
+	test(`the Mac cannot complete ${kind} when the grant is revoked during the stored file read`, async () => {
+		const { bindings, partner, review, sendMac } = await localTemplateFixture();
+		const { approval_id, ids, operation_id } = await review("local_only");
+		const approved = await partner(`/approvals/${approval_id}/decision`, {
+			decision: "approve",
+			idempotency_key: randomUUID(),
+		});
+		assert.equal(approved.status, 200);
+		const bucket = bindings.DEAL_DOCUMENTS;
+		const get = bucket.get.bind(bucket);
+		let revoked: Response | undefined;
+		bucket.get = async (key) => {
+			if ((await openTransactions()) === 0)
+				revoked = await partner(`/grants/${approval_id}/revoke`, {
+					idempotency_key: randomUUID(),
+				});
+			return get(key);
+		};
+		assert.equal((await sendMac({ kind, ...ids })).status, 404);
+		assert.equal(revoked?.status, 200);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select execution_id from doc_local_filing where id = $1",
+					[operation_id],
+				)
+			).rows,
+			[{ execution_id: null }],
+		);
+	});
+}
+
 test("combined filing commits the Deal before local authorization and retries only the Mac leg", async () => {
 	const {
 		turn,
@@ -780,10 +946,22 @@ test("combined filing commits the Deal before local authorization and retries on
 		(await sendMac({ kind: "artifact_unavailable", ...ids })).status,
 		204,
 	);
+	const bucket = bindings.DEAL_DOCUMENTS;
+	const get = bucket.get.bind(bucket);
+	const reads: { key: string; open: number | undefined }[] = [];
+	bucket.get = async (key) => {
+		reads.push({ key, open: await openTransactions() });
+		return get(key);
+	};
 	assert.deepEqual(
 		Buffer.from(await (await partner(`${statusPath}/download`)).arrayBuffer()),
 		bytes,
 	);
+	bucket.get = get;
+	assert.deepEqual(reads, [
+		{ key: staged, open: 0 },
+		{ key: `sha256/${sha256}`, open: 0 },
+	]);
 	const failed = await (await partner(statusPath)).json<{
 		deal: { document_id: string };
 		local: unknown;

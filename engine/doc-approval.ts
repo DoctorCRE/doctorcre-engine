@@ -3,13 +3,17 @@ import { sql, type Transaction } from "kysely";
 import { z } from "zod";
 import { Refusal } from "./answer.ts";
 import { type DocFileCommand, docFileBinding } from "./doc-file-binding.ts";
-import { decideLocalFiling } from "./doc-local-filing.ts";
+import {
+	decideLocalFiling,
+	prepareLocalFilingApproval,
+} from "./doc-local-filing.ts";
 import type { DocSkillBindings } from "./doc-skill-results.ts";
 import { DocNotices, recordDocTurnChange } from "./live/doc-notices.ts";
 import type { LiveChannelBinding } from "./live/session.ts";
+import { nextTransaction } from "./next-connection.ts";
 import type { DB } from "./next-database.d.ts";
 import { answerNextSave, type NextSaveEnv } from "./next-door.ts";
-import { ACTING_USER } from "./next-save.ts";
+import { ACTING_USER, stampNextSave } from "./next-save.ts";
 import { SaveRefusal } from "./save.ts";
 
 type ApprovalScope = {
@@ -160,6 +164,28 @@ export async function decideDocApproval(
 	>,
 ) {
 	const id = c.req.param("id");
+	const writer = c.env.DATABASE_WRITER;
+	const request = decisionRequest.safeParse(
+		await c.req.json().catch(() => undefined),
+	).data;
+	const prepared =
+		writer && request?.decision === "approve" && z.uuid().safeParse(id).success
+			? await prepareLocalFilingApproval(
+					(run) =>
+						nextTransaction(writer.connectionString, "save", async (tx) => {
+							await stampNextSave(tx, c.get("stamp"));
+							if (!(await docApprovalInstalled(tx))) return;
+							const prior = await tx
+								.selectFrom("save_receipt")
+								.select("idempotency_key")
+								.where("idempotency_key", "=", request.idempotency_key)
+								.executeTakeFirst();
+							if (!prior) return run(tx);
+						}),
+					c.env,
+					id,
+				)
+			: undefined;
 	const live = new DocNotices(c.env.LIVE_CHANNEL);
 	const response = await answerNextSave(
 		c,
@@ -174,7 +200,7 @@ export async function decideDocApproval(
 		live.watch(async (tx, { id, decision }) => {
 			if (!(await docApprovalInstalled(tx)))
 				reject(503, "doc_approval_unavailable");
-			const filing = await decideLocalFiling(tx, c.env, id, decision);
+			const filing = await decideLocalFiling(tx, id, decision, prepared);
 			if (filing) return { result: filing };
 			const {
 				rows: [request],
