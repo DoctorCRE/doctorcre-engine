@@ -80,6 +80,10 @@ const qualityCheck = z.strictObject({
 	word_count: z.int().min(0).max(2147483647).nullish(),
 	findings: z.json().optional(),
 });
+const slideReplacement = z.strictObject({
+	position: z.int().min(1).max(20),
+	document_id: uuid,
+});
 const postInput = z
 	.strictObject({
 		id: uuid,
@@ -178,6 +182,22 @@ function selectPosts(db: Transaction<DB>) {
 					.whereRef("post_media.post_id", "=", "post.id")
 					.orderBy("position"),
 			).as("media"),
+			asText(eb.ref("paused_at")).as("paused_at"),
+			jsonArrayFrom(
+				eb
+					.selectFrom("post_visual_revision as r")
+					.select([
+						"r.id",
+						"r.position",
+						"r.document_id",
+						"r.note",
+						"r.annotations",
+						"r.requested_at",
+					])
+					.whereRef("r.post_id", "=", "post.id")
+					.where("r.status", "=", "open")
+					.orderBy("r.position"),
+			).as("visual_revisions"),
 		]);
 }
 
@@ -606,5 +626,56 @@ intake.get("/posts/:id", async (c) => {
 			.where("post.id", "=", id)
 			.executeTakeFirst();
 		return post ? c.json(post) : c.json({ error: "not_found" }, 404);
+	});
+});
+
+// A new file for one slide answers the partner's redraw request; the post still waits for their approval.
+intake.post("/posts/:id/media", async (c) => {
+	const id = c.req.param("id");
+	if (!isUuid(id)) return c.json({ error: "not_found" }, 404);
+	const body: unknown = await c.req.json().catch(() => undefined);
+	const parsed = slideReplacement.safeParse(body);
+	if (!parsed.success) return c.json({ error: "invalid_media" }, 400);
+	const { position, document_id } = parsed.data;
+	return inTransaction(c, "save", async (db) => {
+		const post = await db
+			.selectFrom("post")
+			.select("status")
+			.where("id", "=", id)
+			.forUpdate()
+			.executeTakeFirst();
+		if (!post) return c.json({ error: "not_found" }, 404);
+		if (post.status !== "drafted") return c.json({ error: "not_drafted" }, 409);
+		const document = await db
+			.selectFrom("document")
+			.select("content_type")
+			.where("id", "=", document_id)
+			.where("r2_bucket", "=", "post_media")
+			.where("content_type", "is not", null)
+			.executeTakeFirst();
+		if (!document?.content_type) throw new Refused("unknown_document");
+		const replaced = await db
+			.updateTable("post_media")
+			.set({ document_id, content_type: document.content_type })
+			.where("post_id", "=", id)
+			.where("position", "=", position)
+			.executeTakeFirst();
+		if (!replaced.numUpdatedRows)
+			return c.json({ error: "media_not_found" }, 404);
+		await db
+			.updateTable("post_visual_revision")
+			.set({
+				status: "resolved",
+				resolved_at: sql<string>`now()`,
+				replaced_document_id: document_id,
+			})
+			.where("post_id", "=", id)
+			.where("position", "=", position)
+			.where("status", "=", "open")
+			.execute();
+		const saved = await selectPosts(db)
+			.where("post.id", "=", id)
+			.executeTakeFirstOrThrow();
+		return c.json(saved);
 	});
 });

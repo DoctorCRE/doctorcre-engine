@@ -318,6 +318,8 @@ test("a post goes in with its text and picture, and reads back alone and in its 
 		published_at: null,
 		text: { version: 1, body: "Five example lease questions" },
 		media: [{ position: 1, document_id, content_type: "image/jpeg" }],
+		paused_at: null,
+		visual_revisions: [],
 	};
 	const created = await create(photoPost(10, [document_id]));
 	assert.equal(created.status, 201);
@@ -1116,5 +1118,91 @@ test("intake validates offers and mints a link to its inquiry page", async () =>
 		assert.ok(saved.text.body.includes(`/go/${guide.code}`));
 	} finally {
 		await client.end();
+	}
+});
+
+test("a new file for a slide resolves its redraw request and leaves the post drafted", async () => {
+	const [first, second] = [await uploaded(), await uploaded()];
+	const post = photoPost(120, [first], {
+		scheduled_at: "2027-06-08T15:00:00Z",
+		approval_reasons: ["quality_warning"],
+	});
+	const drafted = await create(post);
+	assert.equal(drafted.status, 201, await drafted.clone().text());
+	const scheduled = photoPost(121, [await uploaded()], {
+		scheduled_at: "2027-06-15T15:00:00Z",
+	});
+	const live = await create(scheduled);
+	assert.equal(live.status, 201, await live.clone().text());
+	const partner = new pg.Client({ connectionString: target.href });
+	await partner.connect();
+	try {
+		await partner.query("select set_config('engine.user_id', $1, false)", [
+			USER,
+		]);
+		const {
+			rows: [revision],
+		} = await partner.query(
+			`insert into post_visual_revision (post_id, position, document_id, note, requested_by_user_id)
+			values ($1, 1, $2, 'Use a brighter photo', $3) returning id`,
+			[id(120), first, USER],
+		);
+		const replace = (path: string, body: unknown) =>
+			intake.request(
+				path,
+				{ method: "POST", body: JSON.stringify(body) },
+				env(),
+			);
+		const replaced = await replace(`/posts/${id(120)}/media`, {
+			position: 1,
+			document_id: second,
+		});
+		assert.equal(replaced.status, 200, await replaced.clone().text());
+		const saved = (await replaced.json()) as Record<string, unknown>;
+		assert.equal(saved.status, "drafted");
+		assert.deepEqual(saved.media, [
+			{ position: 1, document_id: second, content_type: "image/jpeg" },
+		]);
+		assert.deepEqual(saved.visual_revisions, []);
+		const { rows } = await partner.query(
+			`select status, document_id, replaced_document_id, resolved_at is not null as resolved,
+				changed_by_job from post_visual_revision where id = $1`,
+			[revision.id],
+		);
+		assert.deepEqual(rows, [
+			{
+				status: "resolved",
+				document_id: first,
+				replaced_document_id: second,
+				resolved: true,
+				changed_by_job: "intake",
+			},
+		]);
+		for (const [path, body, answer] of [
+			[
+				`/posts/${id(120)}/media`,
+				{ position: 2, document_id: first },
+				[404, "media_not_found"],
+			],
+			[
+				`/posts/${id(120)}/media`,
+				{ position: 1, document_id: UNTYPED },
+				[422, "unknown_document"],
+			],
+			[`/posts/${id(120)}/media`, { position: 1 }, [400, "invalid_media"]],
+			[
+				`/posts/${id(99)}/media`,
+				{ position: 1, document_id: first },
+				[404, "not_found"],
+			],
+			[
+				`/posts/${id(121)}/media`,
+				{ position: 1, document_id: first },
+				[409, "not_drafted"],
+			],
+		] as const)
+			assert.deepEqual(await refusal(await replace(path, body)), answer, path);
+	} finally {
+		await partner.end();
 	}
 });

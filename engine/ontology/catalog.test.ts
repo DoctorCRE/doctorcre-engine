@@ -51,6 +51,12 @@ before(async () => {
 			next.ad_spend_ceiling, next.ad_spend_reading;
 		drop function next.marketing_inquiry_never_changes(), next.marketing_inquiry_new_lead_attributed();
 		delete from next.job where slug = 'marketing_inquiry';
+		drop table next.post_visual_revision;
+		drop trigger post_visual_revision_holds_post on next.post;
+		drop function next.post_visual_revision_holds_post();
+		alter table next.post drop column paused_at;
+		revoke update (scheduled_at) on next.post from engine;
+		revoke update (document_id, content_type) on next.post_media from engine;
 		drop function next.ad_month_commitment(date);
 		drop function next.marketing_attribution_party_found_by_post();
 		drop trigger idea_source_approved on next.post;

@@ -299,6 +299,17 @@ async function decide(
 		.where("id", "=", id)
 		.where("external_publisher", "is", null)
 		.where("status", "=", candidate.status)
+		.where("paused_at", "is", null)
+		.where((eb) =>
+			eb.not(
+				eb.exists(
+					eb
+						.selectFrom("post_visual_revision")
+						.whereRef("post_visual_revision.post_id", "=", "post.id")
+						.where("post_visual_revision.status", "=", "open"),
+				),
+			),
+		)
 		.forUpdate()
 		.executeTakeFirst();
 	if (!post) return;
