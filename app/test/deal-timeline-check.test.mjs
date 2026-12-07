@@ -7,7 +7,7 @@ import { activityState } from '../js/record-activity-model.js';
 import { prepareDealDetail } from '../js/local-deals-model.js';
 import { sourceTime } from '../js/email-source-line.js';
 import { activityGroupLabel, activityItems, renderDealActivity as activityView } from '../src/ui/deal-activity.ts';
-import { chartRow, prerequisiteParents, range } from '../src/ui/deal-plan-model.ts';
+import { chartRow, prerequisiteParents, range, rowsUnderMilestones } from '../src/ui/deal-plan-model.ts';
 import { foldEmailBody } from '../src/ui/home/email-signature.ts';
 import { businessDay } from '../js/business-date.js';
 import { compareInstants, escapeText } from '../js/change-receipts.mjs';
@@ -617,6 +617,12 @@ test('Plan preparation inherits a same-phase milestone check without borrowing a
     const lastOfPhase = todo('tour_prep', 'Prepare the tour', 'site_selection');
     const parents = prerequisiteParents([unrelated, lastOfPhase, open, checked, conflict, parent]);
     const display = row => chartRow(row, row.phase, today, new Map(), new Set(), parents.get(row.id));
+    const rows = [unrelated, lastOfPhase, open, checked, conflict, parent].map(display);
+    assert.deepEqual(
+      rowsUnderMilestones(rows).map(row => row.id),
+      [unrelated, lastOfPhase, parent, open, checked, conflict].map(row => row.id),
+    );
+    assert.equal(rowsUnderMilestones([display(open)])[0].parentId, undefined);
     assert.equal(parents.has(lastOfPhase.id), false);
     assert.equal(display(unrelated).state, 'unrecorded');
     assert.equal(display(open).parentId, parent.id);

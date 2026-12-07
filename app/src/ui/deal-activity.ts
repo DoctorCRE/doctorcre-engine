@@ -620,17 +620,21 @@ function activityRows(
   );
 }
 
-export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
-  const { el } = dom(document);
-  const now = options.now ?? new Date();
-  const { ports } = options;
-  const { items, targets } = callNotes(activityItems(detail, options));
-  const key = options.open && (targets.get(options.open) ?? options.open);
-  const opened = items.find((item) => item.key === key) ?? null;
-  const selected = opened?.filter ?? knownFilter(options.filter);
-  const anyVisible = items.some((item) => item.filter === selected);
-  const source = record<NextDealTimeline>(detail);
-  const known = Array.isArray(source?.correspondence);
+function activityEmptyLine(
+  el: ElementBuilder,
+  {
+    source,
+    known,
+    items,
+    selected,
+  }: {
+    source: WireFields<NextDealTimeline> | null;
+    known: boolean;
+    items: ActivityItem[];
+    selected: ActivityFilter;
+  },
+) {
+  if (!known && !items.length) return null;
   const waiting = known
     ? rows<NextDealTimeline["email_follow_ups"][number]>(source?.email_follow_ups).filter(
         (row) => row.kind === "file_to_deal",
@@ -640,14 +644,27 @@ export function renderDealActivity(document: Document, detail: unknown, options:
     !items.length && waiting
       ? `No emails or meetings filed yet. ${waiting} email${waiting === 1 ? " is" : "s are"} waiting to be filed on Overview.`
       : "";
-  const emptyLine =
-    known || items.length
-      ? el(
-          "p",
-          { class: "activity-empty", hidden: anyVisible ? "" : null, "data-waiting": waitingLine || null },
-          (selected === "emails" && waitingLine) || EMPTY_LINE.get(selected) || "",
-        )
-      : null;
+  return el(
+    "p",
+    {
+      class: "activity-empty",
+      hidden: items.some((item) => item.filter === selected) ? "" : null,
+      "data-waiting": waitingLine || null,
+    },
+    (selected === "emails" && waitingLine) || EMPTY_LINE.get(selected) || "",
+  );
+}
+
+export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
+  const { el } = dom(document);
+  const now = options.now ?? new Date();
+  const { ports } = options;
+  const { items, targets } = callNotes(activityItems(detail, options));
+  const key = options.open && (targets.get(options.open) ?? options.open);
+  const opened = items.find((item) => item.key === key) ?? null;
+  const selected = opened?.filter ?? knownFilter(options.filter);
+  const source = record<NextDealTimeline>(detail);
+  const known = Array.isArray(source?.correspondence);
   const open = opened?.key ?? null;
   const element = el(
     "div",
@@ -679,7 +696,7 @@ export function renderDealActivity(document: Document, detail: unknown, options:
         "div",
         { class: "activity-list" },
         activityRows(document, items, { now, ports, selected, open, targets }),
-        emptyLine,
+        activityEmptyLine(el, { source, known, items, selected }),
       ),
     ),
     opened ? openActivityItem(document, opened, options) : null,

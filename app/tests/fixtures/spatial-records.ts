@@ -441,7 +441,13 @@ export const populatedDealRoom: Json = {
   },
   properties: [{ id: uuid(9003), name: "Example stop", address: "100 Example Way" }],
   email_follow_ups: [],
-  correspondence: [],
+  correspondence: Array.from({ length: 20 }, (_, index) => ({
+    kind: "email",
+    activity_id: uuid(8990 - index),
+    subject: `Example lease email ${index + 1}`,
+    sender_name: "Example Broker",
+    happened_at: `${day(-index)}T12:00:00Z`,
+  })),
   events: [],
   next_actions: Array.from({ length: 8 }, (_, index) => ({
     id: uuid(9300 + index),

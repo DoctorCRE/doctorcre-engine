@@ -123,8 +123,8 @@ const budgets: Budget[] = [
   {
     id: "B3 Deal Activity",
     path: "/deals?deal=d14&tab=activity",
-    first: "#workspace-activity :is(.workspace-events > li, .activity-row)",
-    records: "#workspace-activity :is(.workspace-events > li, .activity-row)",
+    first: "#workspace-activity :is(.workspace-events > li, .activity-row:not([hidden]))",
+    records: "#workspace-activity :is(.workspace-events > li, .activity-row:not([hidden]))",
     firstRecord: 200,
     data: 30,
     phoneChrome: 30,
@@ -141,7 +141,7 @@ const budgets: Budget[] = [
     "plan",
     "#workspace-plan :is(.timeline-row:has(.timeline-name):not(.timeline-group), .deal-plan-item)",
   ),
-  dealTab("Activity", "activity", "#workspace-activity :is(.activity-row, .workspace-events > li)", 30),
+  dealTab("Activity", "activity", "#workspace-activity :is(.activity-row:not([hidden]), .workspace-events > li)", 30),
   dealTab("Tours", "tours", "#workspace-tours :is(.tour-plan, .past-tour)"),
   dealTab("Documents", "documents", "#workspace-documents :is(.deal-document-list li, [data-document-id])"),
   dealTab("Client website", "client-portal", "#workspace-client-portal .deal-client-portal-preview"),
@@ -2119,7 +2119,7 @@ dealsTest(
   async ({ browser, openDeals }) => {
     if (await isPhone(browser)) return;
     const page = await openDeals({ viewport: desktop, tab: "activity", id: fullActivityId });
-    const row = page.locator("#workspace-activity .activity-row .activity-open").nth(1);
+    const row = page.locator("#workspace-activity .activity-row:not([hidden]) .activity-open").nth(1);
     await browserExpect(row).toBeVisible();
     await row.focus();
     await page.keyboard.press("Shift+Tab");

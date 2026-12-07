@@ -20,6 +20,7 @@ import {
   proofRecordLabel,
   range,
   rowDay,
+  rowsUnderMilestones,
   type SourceStep,
   workSpan,
 } from "./deal-plan-model.ts";
@@ -109,14 +110,10 @@ function PlanDateList({
   open: (id: string) => void;
   detail: ReactNode;
 }) {
-  const items = groups.flatMap((group) =>
-    group.rows.map((row) => ({
-      row,
-      start: "start" in row ? row.start : null,
-      day: rowDay(row),
-    })),
-  );
-  items.sort((a, b) => (a.day ?? a.start ?? "9999").localeCompare(b.day ?? b.start ?? "9999"));
+  const startOf = (row: TimelineRow) => ("start" in row ? row.start : null);
+  const sortDay = (row: TimelineRow) => rowDay(row) ?? startOf(row) ?? "9999";
+  const rows = groups.flatMap((group) => group.rows).sort((a, b) => sortDay(a).localeCompare(sortDay(b)));
+  const items = rowsUnderMilestones(rows).map((row) => ({ row, start: startOf(row), day: rowDay(row) }));
   if (!items.length) return <p role="status">No matching items</p>;
   return (
     <ul className="deal-plan-items" aria-label="Plan items">
@@ -313,7 +310,7 @@ function PlanScreen(props: Inputs) {
         startsFolded: folded,
         done: folded && todos.length > 0 && completed === todos.length,
         bar: phaseBar(span, today, recorded),
-        rows,
+        rows: rowsUnderMilestones(rows),
       });
       for (const row of facts)
         if (

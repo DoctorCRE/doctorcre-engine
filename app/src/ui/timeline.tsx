@@ -952,6 +952,32 @@ function DateGrip({
   );
 }
 
+function TimelineGroupHeading({ group }: { group: TimelineGroup }) {
+  return (
+    <>
+      <span className="timeline-group-title">
+        {group.href ? (
+          <a className="timeline-name" href={group.href} title={group.name}>
+            {group.name}
+          </a>
+        ) : (
+          <span className="timeline-name">{group.name}</span>
+        )}
+        {group.attention && (
+          <span className="timeline-attention" role="img" aria-label={group.attention} title={group.attention} />
+        )}
+        {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
+      </span>
+      {group.count && <span className="timeline-when">{group.count}</span>}
+      {group.owner && (
+        <span className="timeline-owner" role="img" aria-label={group.owner}>
+          {group.owner[0]}
+        </span>
+      )}
+    </>
+  );
+}
+
 export function Timeline({
   foldKey,
   phaseFolds,
@@ -1219,34 +1245,6 @@ export function Timeline({
               maskId={maskId}
             />
             {laidOutGroups.map(({ group, open, rows }) => {
-              const heading = (
-                <>
-                  <span className="timeline-group-title">
-                    {group.href ? (
-                      <a className="timeline-name" href={group.href} title={group.name}>
-                        {group.name}
-                      </a>
-                    ) : (
-                      <span className="timeline-name">{group.name}</span>
-                    )}
-                    {group.attention && (
-                      <span
-                        className="timeline-attention"
-                        role="img"
-                        aria-label={group.attention}
-                        title={group.attention}
-                      />
-                    )}
-                    {group.done && <CheckIcon size={14} className="timeline-glyph-check" />}
-                  </span>
-                  {group.count && <span className="timeline-when">{group.count}</span>}
-                  {group.owner && (
-                    <span className="timeline-owner" role="img" aria-label={group.owner}>
-                      {group.owner[0]}
-                    </span>
-                  )}
-                </>
-              );
               return (
                 <Fragment key={group.id}>
                   <div
@@ -1276,7 +1274,7 @@ export function Timeline({
                         ) : (
                           <span className="timeline-chevron-gap" aria-hidden="true" />
                         )}
-                        {heading}
+                        <TimelineGroupHeading group={group} />
                       </div>
                     ) : group.rows.length > 0 ? (
                       <button
@@ -1289,12 +1287,12 @@ export function Timeline({
                         <svg className="timeline-chevron" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
                           <path d="M10 6l6 6-6 6" />
                         </svg>
-                        {heading}
+                        <TimelineGroupHeading group={group} />
                       </button>
                     ) : (
                       <div className="timeline-label timeline-label-static">
                         <span className="timeline-chevron-gap" aria-hidden="true" />
-                        {heading}
+                        <TimelineGroupHeading group={group} />
                       </div>
                     )}
                     <div className="timeline-track" style={{ width }}>

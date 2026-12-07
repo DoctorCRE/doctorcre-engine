@@ -202,6 +202,27 @@ export function prerequisiteParents(todos: readonly Todo[]) {
   return parents;
 }
 
+export function rowsUnderMilestones(rows: readonly TimelineRow[]) {
+  const visible = new Set(rows.map((row) => row.id));
+  const children = new Map<string, TimelineRow[]>();
+  const milestones: TimelineRow[] = [];
+  for (const row of rows) {
+    if (row.kind === "todo" && row.parentId) {
+      if (visible.has(row.parentId)) {
+        const siblings = children.get(row.parentId) ?? [];
+        siblings.push(row);
+        children.set(row.parentId, siblings);
+      } else {
+        const { parentId, ...standalone } = row;
+        milestones.push(standalone);
+      }
+    } else {
+      milestones.push(row);
+    }
+  }
+  return milestones.flatMap((row) => [row, ...(children.get(row.id) ?? [])]);
+}
+
 export function chartRow(
   row: PlanRow,
   phase: TimelinePhase,

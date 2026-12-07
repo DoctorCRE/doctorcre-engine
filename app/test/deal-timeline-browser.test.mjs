@@ -905,11 +905,17 @@ test('Plan indents tour preparations and counts their implied completion, preser
  await chart.locator('[data-group="site_selection"] button[aria-expanded="false"]').click({timeout:3000});
  const prep=chart.locator('[data-row="pick"]');
  await prep.locator('.timeline-glyph-check').waitFor({timeout:3000});
+ const order=['survey','tour_notes','pick','access'];
+ assert.deepEqual(await chart.locator('[data-row]').evaluateAll(rows=>rows.map(row=>row.dataset.row)),order);
  assert.match(await prep.innerText(),/Checked/);
  assert.ok((await prep.locator('.timeline-name').boundingBox()).x>(await chart.locator('[data-row="tour_notes"] .timeline-name').boundingBox()).x);
  assert.match(await chart.locator('[data-row="access"]').innerText(),/Skipped/);
  assert.match(await chart.locator('[data-row="survey"]').innerText(),/not recorded/);
  assert.match(await chart.locator('[data-group="site_selection"]').innerText(),/2 of 4/);
+ await page.setViewportSize({width:390,height:844});
+ const items=page.getByRole('list',{name:'Plan items'}).locator('[data-plan-item]');
+ await items.first().waitFor();
+ assert.deepEqual(await items.evaluateAll(rows=>rows.map(row=>row.dataset.planItem)),order);
 });
 
 test('a pointer drag previews and saves an expected to-do date, and Typical lengths uses the measured days',async t=>{
