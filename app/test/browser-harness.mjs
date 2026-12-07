@@ -158,9 +158,13 @@ function browserEngine(engine) {
         if (throttle > 1 && engine === playwrightChromium) await (await context.newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: throttle });
         if (jitter > 0 || pendingRoutes) {
           const route = page.route.bind(page);
+          let jitterState = 1;
           page.route = (url, handler, options) => route(url, (...args) => {
             const handled = (async () => {
-              if (jitter > 0) await delay(Math.random() * jitter);
+              if (jitter > 0) {
+                jitterState = (Math.imul(1664525, jitterState) + 1013904223) >>> 0;
+                await delay(jitter * (jitterState / 2 ** 32));
+              }
               return handler(...args);
             })();
             if (!pendingRoutes) return handled;

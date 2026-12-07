@@ -161,7 +161,7 @@ test('malformed board identity is unavailable, never a verified empty workload',
   assert.equal(result.reads.board.state, 'read');
   assert.deepEqual(dealSnapshot(result.board), { active: 0, inMarket: 0, national: 0, flagged: [] });
 });
-test('Home publishes independent ready data with one agenda read and never invents failed data', async () => {
+test('Home publishes independent ready data with one agenda read and never invents failed data', { timeout: 1000 }, async t => {
   let boardReads = 0;
   const seen = [];
   const client = { getHomeAgenda: async () => { boardReads++; return board; }, getLeadBoard: async () => ({ leads: [] }),
@@ -171,10 +171,21 @@ test('Home publishes independent ready data with one agenda read and never inven
   assert.deepEqual(agendaSnapshot(result.board, result.details).failed, ['demo-a', 'demo-b']);
   client.getHomeAgenda = async () => { const error = Error('Signed out'); error.status = 401; throw error; };
   assert.equal((await readHomeDashboard(client)).unauthorized, true);
-  client.getHomeAgenda = () => new Promise(() => {});
-  const started = Date.now();
-  assert.equal((await readHomeDashboard(client, { timeoutMs: 10 })).board, null);
-  assert.ok(Date.now() - started < 1000);
+  const started = Promise.withResolvers();
+  client.getHomeAgenda = ({ signal }) => {
+    started.resolve(signal);
+    return new Promise(() => {});
+  };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const read = readHomeDashboard(client, { timeoutMs: 10 });
+  const signal = await started.promise;
+  t.mock.timers.tick(9);
+  assert.equal(signal.aborted, false);
+  t.mock.timers.tick(1);
+  const timedOut = await read;
+  assert.equal(signal.aborted, true);
+  assert.equal(timedOut.board, null);
+  assert.equal(timedOut.reads.board.state, 'error');
   assert.deepEqual(Object.keys(HIDDEN_HOME_WIDGETS), ['vendors', 'listings', 'capture']);
 });
 

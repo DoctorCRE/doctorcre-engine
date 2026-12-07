@@ -35,25 +35,35 @@ test('proof uses checked-out assets, distinguishes fixture evidence and cleans o
     assert.equal(response.status,400,'encoded traversal is refused');
   }
   origin = await prepare('pass');
-  for (const scenario of ['stalled evaluation','late launch']) await t.test(`${scenario} exits 78 without owned survivors`,async () => {
-    let acquired;
-    let started;
-    const launchStarted = new Promise(resolve => { started = resolve; });
+  for (const scenario of ['stalled evaluation','late launch']) await t.test(`${scenario} exits 78 without owned survivors`,{timeout:15000},async t => {
+    const ready = Promise.withResolvers(), release = Promise.withResolvers(), closed = Promise.withResolvers();
     const engine = {async launch(options) {
       const server = await chromium.launchServer({...options,args:[...CHROMIUM_SAFETY_ARGS,...(options.args || [])]});
+      t.after(() => server.close());
       const pid = server.process().pid;
       const browser = await chromium.connect(server.wsEndpoint());
       const originalClose = browser.close.bind(browser);
-      browser.close = async () => { await originalClose(); await server.close(); };
-      acquired = {browser,pid}; started();
-      if (scenario === 'late launch') await new Promise(resolve => setTimeout(resolve, 1200));
+      let closing;
+      browser.close = () => closing ??= (async () => {
+        await originalClose();
+        await server.close();
+        closed.resolve();
+      })();
+      t.after(() => browser.close());
+      if (scenario === 'late launch') {
+        ready.resolve({browser,pid});
+        await release.promise;
+      }
       else {
         const originalContext = browser.newContext.bind(browser);
         browser.newContext = async (...args) => {
           const context = await originalContext(...args), originalPage = context.newPage.bind(context);
           context.newPage = async () => {
             const page = await originalPage();
-            page.evaluate = () => new Promise(() => {});
+            page.evaluate = () => {
+              ready.resolve({browser,pid});
+              return new Promise(() => {});
+            };
             return page;
           };
           return context;
@@ -61,11 +71,16 @@ test('proof uses checked-out assets, distinguishes fixture evidence and cleans o
       }
       return browser;
     }};
-    const pending = prove({origin,timeoutMs:1000,fixture:true,engine});
-    await launchStarted;
+    t.after(() => release.resolve());
+    const pending = prove({origin,timeoutMs:2500,fixture:true,engine});
+    const acquired = await Promise.race([
+      ready.promise,
+      pending.then(receipt => assert.fail(`Proof returned before ${scenario}: ${JSON.stringify(receipt)}`)),
+    ]);
     const receipt = await pending;
+    release.resolve();
     assert.equal(receipt.exitCode,78,JSON.stringify(receipt));
-    await new Promise(resolve => setTimeout(resolve,1500));
+    await closed.promise;
     assert.equal(acquired.browser.isConnected(),false);
     assert.throws(() => process.kill(acquired.pid,0), {code:'ESRCH'});
   });

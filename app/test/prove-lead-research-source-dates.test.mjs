@@ -18,32 +18,41 @@ test('fixture proof CLI passes and rejects invalid origin', async () => {
   assert.equal(JSON.parse(pass.stdout).ok, true);
   await assert.rejects(run(process.execPath, ['scripts/prove-lead-research-source-dates.mjs', '--fixture', '--origin', 'file:///bad']), error => error.code === 1 && JSON.parse(error.stdout).status === 'assertion_failure');
 });
-for (const mode of ['late launch', 'stalled evaluation']) test(`${mode} returns 78 and closes every acquired browser`, async () => {
-  let acquired;
-  let ownedPids = [];
-  let settle;
-  const settled = new Promise(resolve => { settle = resolve; });
+for (const mode of ['late launch', 'stalled evaluation']) test(`${mode} returns 78 and closes every acquired browser`, { timeout: 15000 }, async t => {
+  const ready = Promise.withResolvers(), release = Promise.withResolvers(), closed = Promise.withResolvers();
   const engine = { launch: async () => {
-    acquired = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS], headless: true });
+    const acquired = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS], headless: true });
+    const close = acquired.close.bind(acquired);
+    let closing;
+    acquired.close = () => closing ??= close().then(() => closed.resolve());
+    t.after(() => acquired.close());
     const session = await acquired.newBrowserCDPSession();
     const { processInfo } = await session.send('SystemInfo.getProcessInfo');
-    ownedPids = processInfo.map(process => process.id);
+    const ownedPids = processInfo.map(process => process.id);
     await session.detach();
-    if (mode === 'late launch') await new Promise(resolve => setTimeout(resolve, 250));
-    settle();
-    if (mode === 'stalled evaluation') {
+    if (mode === 'late launch') {
+      ready.resolve({acquired, ownedPids});
+      await release.promise;
+    } else {
       const newPage = acquired.newPage.bind(acquired);
       acquired.newPage = async options => {
         const page = await newPage(options);
-        page.evaluate = () => new Promise(() => {});
+        page.evaluate = () => {
+          ready.resolve({acquired, ownedPids});
+          return new Promise(() => {});
+        };
         return page;
       };
     }
     return acquired;
   } };
-  await assert.rejects(prove({ fixture: true, timeoutMs: mode === 'late launch' ? 50 : 1500, engine }), error => error.exitCode === 78);
-  await settled;
-  await new Promise(resolve => setTimeout(resolve, 400));
+  t.mock.timers.enable({apis:['setTimeout']});
+  const expired = assert.rejects(prove({ fixture: true, timeoutMs: 10000, engine }), error => error.exitCode === 78);
+  const {acquired, ownedPids} = await ready.promise;
+  t.mock.timers.tick(10000);
+  await expired;
+  release.resolve();
+  await closed.promise;
   assert.equal(acquired.isConnected(), false, 'browser connection closed');
   assert.ok(ownedPids.length > 0, 'owned process IDs recorded through browser CDP');
   const survivors = ownedPids.filter(pid => { try { process.kill(pid, 0); return true; } catch (error) { if (error.code === 'ESRCH') return false; throw error; } });

@@ -138,7 +138,10 @@ test("regeneration preserves notes and facts; revisions survive reload and print
     .waitFor();
   assert.equal(await page.locator("#cheat-content").inputValue(), "New unsaved preparation");
   failRead = false;
-  await new Promise((r) => setTimeout(r, 1800));
+  await page
+    .locator("#sheet-state")
+    .filter({ hasText: /save confirmed/i })
+    .waitFor();
 
   await page.reload();
   await page.locator("#tour-panel").waitFor({ state: "visible" });
@@ -197,6 +200,7 @@ for (const operation of ["regeneration", "history"]) {
       await page.goto(`${server.origin}/tours/route-editor.html?tour=${tourId}`);
       await page.locator("#tour-panel").waitFor({ state: "visible" });
       await page.locator("#internal-cheat-sheet > summary").click();
+      await page.clock.install();
       await page.locator("#cheat-content").fill("Unacknowledged private draft");
       hold = true;
       await page
@@ -211,8 +215,8 @@ for (const operation of ["regeneration", "history"]) {
       await page.evaluate(() => window.dispatchEvent(new Event("doctorcre-session-invalidated")));
       const received = page.waitForResponse((response) => new URL(response.url()).pathname === target);
       release();
-      await received;
-      await page.waitForTimeout(1600);
+      assert.equal(await (await received).finished(), null);
+      await page.clock.fastForward(1600);
       assert.equal(await page.locator("#sheet-history").textContent(), "");
       assert.equal(await page.locator("#sheet-generated").textContent(), "");
       assert.equal(await page.locator("#sheet-history-status").textContent(), "");
