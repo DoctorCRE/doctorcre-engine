@@ -6,7 +6,7 @@ export const turnstileAction = "portal_magic_link";
 const proof = z.object({
 	success: z.literal(true),
 	hostname: z.string(),
-	action: z.literal(turnstileAction),
+	action: z.string(),
 	cdata: z.string(),
 });
 
@@ -17,6 +17,7 @@ export async function verifyTurnstile(
 		ip: string;
 		hostname: string;
 		nonce: string;
+		action?: string;
 	},
 	send = fetch,
 ): Promise<boolean> {
@@ -39,6 +40,7 @@ export async function verifyTurnstile(
 		return (
 			result.success &&
 			result.data.hostname === input.hostname &&
+			result.data.action === (input.action ?? turnstileAction) &&
 			result.data.cdata === input.nonce
 		);
 	} catch (error) {

@@ -1,0 +1,191 @@
+import { sql, type Transaction } from "kysely";
+import { failureKind } from "../../failure.ts";
+import { nextTransaction } from "../../next-connection.ts";
+import type { DB } from "../../next-database.d.ts";
+import type { InquiryInput } from "./input.ts";
+
+export type InquiryRecord = InquiryInput & {
+	submission_id: string;
+	code: string;
+};
+export type RecordOutcome = "recorded" | "replayed" | "gone" | "failed";
+type OfferLink = { post_id: string; offer: string; label: string };
+
+const constraintName = (error: unknown) =>
+	typeof error === "object" &&
+	error !== null &&
+	"constraint" in error &&
+	typeof error.constraint === "string" &&
+	/^[a-z0-9_]{1,63}$/.test(error.constraint)
+		? error.constraint
+		: undefined;
+
+// Turnstile and every other network call finish before this transaction starts.
+export async function recordInquiry(
+	connectionString: string,
+	record: InquiryRecord,
+): Promise<RecordOutcome> {
+	try {
+		return await nextTransaction(connectionString, "save", (tx) =>
+			saveInquiry(tx, record),
+		);
+	} catch (error) {
+		const constraint = constraintName(error);
+		if (constraint === "marketing_inquiry_pkey") return "replayed";
+		console.warn(
+			"Marketing inquiry not saved:",
+			failureKind(error),
+			...(constraint ? [constraint] : []),
+		);
+		return "failed";
+	}
+}
+
+async function saveInquiry(tx: Transaction<DB>, record: InquiryRecord) {
+	await sql`select set_config('engine.job', 'marketing_inquiry', true)`.execute(
+		tx,
+	);
+	if (await isRecorded(tx, record.submission_id)) return "replayed";
+	const link = await readOfferLink(tx, record.code);
+	if (!link) return "gone";
+	await lockContacts(tx, record);
+	// A twin submit of this form may have committed while this one waited.
+	if (await isRecorded(tx, record.submission_id)) return "replayed";
+	const matches = await matchingParties(tx, record);
+	const party_id = await partyFor(tx, record, link, matches);
+	await tx
+		.insertInto("marketing_inquiry")
+		.values({
+			id: record.submission_id,
+			link_code: record.code,
+			post_id: link.post_id,
+			offer: link.offer,
+			name: record.name,
+			email: record.email ?? null,
+			phone: record.phone ?? null,
+			practice_name: record.practice_name ?? null,
+			city: record.city ?? null,
+			timing: record.timing ?? null,
+			note: record.note ?? null,
+			outcome: outcomeOf(matches.length),
+			party_id,
+		})
+		.execute();
+	return "recorded";
+}
+
+// Exact email or phone only: names never match.
+async function partyFor(
+	tx: Transaction<DB>,
+	record: InquiryRecord,
+	link: OfferLink,
+	matches: string[],
+) {
+	if (!matches.length) return addLead(tx, record, link);
+	return matches.length === 1 ? (matches[0] ?? null) : null;
+}
+
+const outcomeOf = (matches: number) =>
+	matches === 0 ? "new_lead" : matches === 1 ? "known_contact" : "needs_review";
+
+async function isRecorded(tx: Transaction<DB>, id: string) {
+	const row = await tx
+		.selectFrom("marketing_inquiry")
+		.select("id")
+		.where("id", "=", id)
+		.executeTakeFirst();
+	return row !== undefined;
+}
+
+// The inquiry's foreign key to its link takes the row's key-share lock at insert;
+// the writer holds no update grant on tracked_link, which FOR SHARE would need.
+function readOfferLink(
+	tx: Transaction<DB>,
+	code: string,
+): Promise<OfferLink | undefined> {
+	return tx
+		.selectFrom("tracked_link as l")
+		.innerJoin("inquiry_offer as o", "o.slug", "l.offer")
+		.select(["l.post_id", "o.slug as offer", "o.label"])
+		.where("l.code", "=", code)
+		.where("o.active", "=", true)
+		.executeTakeFirst();
+}
+
+// The email key is the one email lead promotion takes, so the two wait for each other.
+async function lockContacts(tx: Transaction<DB>, record: InquiryRecord) {
+	const keys = [record.email, record.phone]
+		.filter((key) => key !== undefined)
+		.sort();
+	for (const key of keys)
+		await sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`.execute(
+			tx,
+		);
+}
+
+async function matchingParties(tx: Transaction<DB>, record: InquiryRecord) {
+	const { rows } = await sql<{ party_id: string }>`
+		select party_id from party_email where address = ${record.email ?? null}
+		union
+		select party_id from party_phone where number = ${record.phone ?? null}
+		order by party_id`.execute(tx);
+	return rows.map(({ party_id }) => party_id);
+}
+
+// The audit trigger sets the change time; the generated row type still names it.
+const stamped = sql<string>`now()`;
+
+async function addLead(
+	tx: Transaction<DB>,
+	record: InquiryRecord,
+	link: OfferLink,
+) {
+	const { id } = await tx
+		.insertInto("party")
+		.values({
+			kind: "person",
+			name: record.name,
+			city: record.city ?? null,
+			how_found: "marketing_post",
+			how_found_detail: link.label,
+			changed_at: stamped,
+		})
+		.returning("id")
+		.executeTakeFirstOrThrow();
+	const contact = {
+		party_id: id,
+		label: "work",
+		is_primary: true,
+		changed_at: stamped,
+	} as const;
+	if (record.email)
+		await tx
+			.insertInto("party_email")
+			.values({ ...contact, address: record.email })
+			.execute();
+	if (record.phone)
+		await tx
+			.insertInto("party_phone")
+			.values({ ...contact, number: record.phone })
+			.execute();
+	await tx
+		.insertInto("party_role")
+		.values({
+			party_id: id,
+			role: "lead",
+			stage: "new",
+			owner_user_id: null,
+			changed_at: stamped,
+		})
+		.execute();
+	await tx
+		.insertInto("marketing_attribution")
+		.values({
+			party_id: id,
+			post_id: link.post_id,
+			how: "tracked_link",
+			link_code: record.code,
+		})
+		.execute();
+	return id;
+}
