@@ -5,7 +5,11 @@ import { sql } from "kysely";
 import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import { isArguments } from "../save-door.ts";
 import { doorTest } from "../test-door.ts";
-import { nextDealDetailQuery, readNextDealDetail } from "./next-detail.ts";
+import {
+	nextDealDetailQuery,
+	readNextDealDetail,
+	readNextDealEmailThread,
+} from "./next-detail.ts";
 
 const { db, readerUrl, setup, cleanup, request, save } = doorTest();
 const id = (n: number) =>
@@ -500,6 +504,131 @@ test("filed correspondence shows saved summaries only to mailbox members without
 	assert.deepEqual(
 		unattributed.correspondence,
 		metadata.map((entry) => ({ ...entry, summary: null })),
+	);
+});
+
+test("deal correspondence includes eligible mail and meetings for a client with one deal", async (t) => {
+	const deal = id(820);
+	const client = id(821);
+	const requestEmail = id(822);
+	const reply = id(823);
+	const meeting = id(824);
+	const otherDealEmail = id(825);
+	const unlinkedEmail = id(826);
+	const multiDealEmail = id(827);
+	const listingAgentEmail = id(828);
+	const conflictingDeal = id(829);
+	await db.query(`begin;
+		set local engine.job = 'old_system';
+		insert into party (id, kind, name, how_found)
+			values ('${client}', 'company', 'Example Dental', 'inbound');
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into deal (id, name, kind, owner_user_id) values
+			('${deal}', 'Example Dental lease', 'lease', '${id(1)}'),
+			('${conflictingDeal}', 'Example other lease', 'lease', '${id(1)}');
+		insert into deal_phase_change (deal_id, happened_at, phase)
+			values ('${deal}', '2026-01-01', 'research');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${client}', 'client'),
+			('${deal}', '${listingPartyId}', 'listing_agent'),
+			('${conflictingDeal}', '${client}', 'listing_agent');
+		insert into activity (id, kind, happened_at, summary) values
+			('${requestEmail}', 'email', '2026-01-10T16:00Z', null),
+			('${reply}', 'email', '2026-01-11T16:00Z', null),
+			('${meeting}', 'meeting', '2026-01-11T16:00Z', 'Example walkthrough'),
+			('${otherDealEmail}', 'email', '2026-01-12T16:00Z', null),
+			('${unlinkedEmail}', 'email', '2026-01-13T16:00Z', null),
+			('${multiDealEmail}', 'email', '2026-01-14T16:00Z', null),
+			('${listingAgentEmail}', 'email', '2026-01-15T16:00Z', null);
+		insert into email (activity_id, message_id, sender, subject, body, conversation_id) values
+			('${requestEmail}', 'suite@example.test', 'client@example.test', 'Example suite', 'Is the suite ready?', 'example-suite'),
+			('${reply}', 'suite-reply@example.test', 'partner@example.test', 'Re: Example suite', 'It is ready.', 'example-suite'),
+			('${otherDealEmail}', 'suite-other@example.test', 'client@example.test', 'Example other deal', '', null),
+			('${unlinkedEmail}', 'suite-unlinked@example.test', 'client@example.test', 'Example unlinked message', '', null),
+			('${multiDealEmail}', 'multi-deal@example.test', 'client@example.test', 'Example shared client', '', null),
+			('${listingAgentEmail}', 'listing@example.test', 'agent@example.test', 'Example listing', '', null);
+		insert into email_mailbox (activity_id, user_id)
+			select activity_id, '${id(1)}' from email where activity_id between '${requestEmail}' and '${listingAgentEmail}';
+		insert into activity_about (activity_id, party_id) values
+			('${requestEmail}', '${client}'), ('${reply}', '${client}'), ('${meeting}', '${client}'),
+			('${otherDealEmail}', '${client}'), ('${unlinkedEmail}', '${client}'),
+			('${multiDealEmail}', '${id(3)}'), ('${listingAgentEmail}', '${listingPartyId}');
+		insert into activity_about (activity_id, deal_id) values
+			('${reply}', '${deal}'), ('${otherDealEmail}', '${conflictingDeal}'),
+			('${unlinkedEmail}', '${deal}'), ('${requestEmail}', '${deal}'),
+			('${requestEmail}', '${conflictingDeal}');
+		delete from activity_about where activity_id = '${requestEmail}' and deal_id = '${deal}';
+		select set_config('engine.job', '', true), set_config('engine.user_id', '${id(2)}', true);
+		delete from activity_about where (activity_id, deal_id) in (
+			('${unlinkedEmail}', '${deal}'), ('${requestEmail}', '${conflictingDeal}')
+		);
+		commit;`);
+
+	const readThread = (deal: string, email: string) =>
+		nextPartnerRead(readerUrl, alex.user, (tx, userId) => {
+			assert.ok(userId);
+			return readNextDealEmailThread(tx, userId, { deal, email });
+		});
+
+	await t.test(
+		"lists the meeting and both emails once, newest first",
+		async () => {
+			const page = await detail(alex, deal);
+			assert.ok("correspondence" in page && Array.isArray(page.correspondence));
+			assert.deepEqual(
+				page.correspondence.map(({ activity_id, kind }) => ({
+					activity_id,
+					kind,
+				})),
+				[
+					{ activity_id: meeting, kind: "meeting" },
+					{ activity_id: reply, kind: "email" },
+					{ activity_id: requestEmail, kind: "email" },
+				],
+			);
+		},
+	);
+
+	await t.test(
+		"opens the full mailbox conversation from the client link",
+		async () => {
+			const result = await readThread(deal, requestEmail);
+			assert.ok(result);
+			assert.deepEqual(
+				result.thread.map(({ activity_id, body }) => ({ activity_id, body })),
+				[
+					{ activity_id: requestEmail, body: "Is the suite ready?" },
+					{ activity_id: reply, body: "It is ready." },
+				],
+			);
+		},
+	);
+
+	await t.test(
+		"excludes client-only mail from both deals when the client has two",
+		async () => {
+			for (const multiDeal of [dealId, otherDealId]) {
+				const page = await detail(alex, multiDeal);
+				assert.ok(
+					"correspondence" in page && Array.isArray(page.correspondence),
+				);
+				assert.ok(
+					!page.correspondence.some(
+						(entry) => entry.activity_id === multiDealEmail,
+					),
+				);
+				assert.equal(await readThread(multiDeal, multiDealEmail), null);
+			}
+		},
+	);
+
+	await t.test(
+		"refuses threads filed elsewhere, removed by a partner, or filed to a listing agent",
+		async () => {
+			for (const email of [otherDealEmail, unlinkedEmail, listingAgentEmail]) {
+				assert.equal(await readThread(deal, email), null, email);
+			}
+		},
 	);
 });
 
