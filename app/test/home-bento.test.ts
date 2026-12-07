@@ -4,10 +4,11 @@ import {
   type BentoInboxItem,
   filterMoves,
   formatFullCentralDate,
-  groupFilingRows,
+  isEmailItem,
   isReplyQueueItem,
   movesSummary,
   queueTagForItem,
+  workTagForItem,
 } from "../src/ui/home/bento.ts";
 
 const baseItem = (overrides: Partial<BentoInboxItem> = {}): BentoInboxItem => ({
@@ -24,24 +25,27 @@ test("formatFullCentralDate formats YYYY-MM-DD as full weekday with short month 
   assert.equal(formatFullCentralDate("2026-11-25"), "Wednesday, Nov 25");
 });
 
-test("filing rows group by address and keep the original cards in queue order", () => {
-  const maya = { address: "maya@example.test", name: "Maya Example" };
-  const first = { ...baseItem({ item_id: "suggestion:1" }), filingEmail: { sender: maya } };
-  const sameName = {
-    ...baseItem({ item_id: "suggestion:2" }),
-    filingEmail: { sender: { address: "other@example.test", name: maya.name } },
-  };
-  const last = {
-    ...baseItem({ item_id: "suggestion:3" }),
-    filingEmail: { sender: { address: "MAYA@example.test", name: "M. Example" } },
-  };
-  const unrelated = baseItem({ item_id: "suggestion:4", title: "Choose the deal for Maya's email" });
-  assert.deepEqual(groupFilingRows([first, sameName, unrelated, last]), [
-    { kind: "sender", sender: maya, emails: [first, last] },
-    { kind: "item", item: sameName },
-    { kind: "item", item: unrelated },
-  ]);
-  assert.deepEqual(groupFilingRows([last]), [{ kind: "item", item: last }]);
+test("Home splits email items from every other item and tags each row by its kind", () => {
+  const reply = baseItem({ item_id: "reply_draft:1", kind_label: "Reply draft", title: "Send reply to Maya" });
+  const filing = { ...baseItem({ item_id: "suggestion:1", title: "Pick the deal" }), filingEmail: true as const };
+  const doc = baseItem({ item_id: "suggestion:2", kind_label: "Suggestion", title: "Update the lease term" });
+  assert.equal(isEmailItem(reply), true);
+  assert.equal(isEmailItem(filing), true);
+  assert.equal(isEmailItem(doc), false);
+  assert.equal(isEmailItem({ ...doc, source_type: "email_proposal" }), true);
+  assert.deepEqual(queueTagForItem(filing, "Dell"), { label: "File email", tone: "file" });
+
+  assert.deepEqual(workTagForItem(doc, "Dell", "inbox"), { label: "Doc", tone: "doc" });
+  assert.deepEqual(workTagForItem(baseItem({ days_late: 2 }), "Dell", "reminders"), {
+    label: "Overdue",
+    tone: "danger",
+  });
+  assert.deepEqual(workTagForItem(baseItem({ kind_label: "Call follow-up" }), "Dell", "reminders"), {
+    label: "Call",
+    tone: "call",
+  });
+  assert.deepEqual(workTagForItem(baseItem(), "Dell", "reminders"), { label: "Next step", tone: "step" });
+  assert.deepEqual(workTagForItem(baseItem(), "Dell", "waiting"), { label: "Waiting", tone: "waiting" });
 });
 
 test("queueTagForItem classifies replies, partner asks, failed deliveries, filing, and Doc items", () => {

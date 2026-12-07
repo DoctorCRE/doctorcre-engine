@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import * as z from "zod";
 import { LEAD_COUNTS_VERSION, type LeadCounts } from "../../../../shared/leads.ts";
+import { BoardSnapshot } from "./board-snapshot.tsx";
 
 type Counts = { newFromEmail: number; followUpsLate: number };
 const leadCountsSchema = z.object({
@@ -22,28 +23,27 @@ async function readLeadCounts(signal: AbortSignal): Promise<Counts> {
   return { newFromEmail: counts.data.new_from_email, followUpsLate: counts.data.follow_ups_late };
 }
 
-function useHomeLeads(enabled: boolean) {
-  return useQuery({
+/** The Leads board's two badges as a card that opens Leads. */
+export function LeadBoardSnapshot({ enabled }: { enabled: boolean }) {
+  const leads = useQuery({
     queryKey: ["home-leads"],
     queryFn: ({ signal }) => readLeadCounts(signal),
     enabled,
   });
-}
-
-/** New leads beside Home's date: hidden at zero, never a bare dash. */
-export function NewLeadsLine({ enabled }: { enabled: boolean }) {
-  const leads = useHomeLeads(enabled);
-  if (leads.isError) return <span className="home-leads-line">Lead counts unavailable</span>;
-  if (!leads.data) return null;
-  const { newFromEmail, followUpsLate } = leads.data;
-  if (!newFromEmail && !followUpsLate) return null;
-  const parts = [
-    newFromEmail ? `${newFromEmail} new ${newFromEmail === 1 ? "lead" : "leads"}` : "",
-    followUpsLate ? `${followUpsLate} ${followUpsLate === 1 ? "follow-up" : "follow-ups"} late` : "",
-  ].filter(Boolean);
   return (
-    <a className="home-leads-line" href="/leads">
-      {parts.join(" · ")}
-    </a>
+    <BoardSnapshot
+      title="Lead Board"
+      icon="leads"
+      href="/leads"
+      status={leads.isError ? "Lead counts unavailable." : leads.data ? null : "Loading leads…"}
+      counts={
+        leads.data
+          ? [
+              ["new from email", leads.data.newFromEmail],
+              [leads.data.followUpsLate === 1 ? "follow-up late" : "follow-ups late", leads.data.followUpsLate],
+            ]
+          : []
+      }
+    />
   );
 }

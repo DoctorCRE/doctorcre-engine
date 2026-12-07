@@ -95,8 +95,8 @@ for (const width of [390, 1440]) test(`Engine Home shows late work, removes Hide
   await lateStep.getByText('3 days late', { exact: false }).waitFor();
   assert.equal(await page.getByRole('region', { name: 'Hidden from inbox', exact: true }).count(), 0);
   assert.equal(await lateStep.getByRole('button', { name: 'Hide from inbox', exact: true }).count(), 0);
-  assert.equal(await lateStep.getByRole('checkbox', { name: 'Mark done', exact: true }).count(), 1);
-  assert.equal(await page.getByRole('checkbox', { name: /^Select / }).count(), 0);
+  assert.equal(await lateStep.getByRole('button', { name: 'Mark done', exact: true }).count(), 1);
+  assert.equal(await page.getByRole('checkbox').count(), 0);
   const tour = page.locator('[data-inbox-row]').filter({ hasText: feedback.title });
   assert.equal(await tour.getByRole('button', { name: 'Drop', exact: true }).count(), 0);
   assert.equal(await tour.getByRole('button', { name: 'Done', exact: true }).count(), 0);

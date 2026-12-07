@@ -34,7 +34,6 @@ import {
   homeHeavyDashboard,
   homeHeavyMeetings,
   homeMeetings,
-  homeSweepDashboard,
   knowledgeRevisions,
   populatedDealId,
   populatedDealRoom,
@@ -96,7 +95,9 @@ const budgets: Budget[] = [
     id: "B1 Home",
     path: "/",
     first: ".home-bento-tile [data-inbox-row]",
-    records: ".home-bento-tile :is([data-inbox-row], .kanban-card, li, .home-today-row)",
+    // Critical-date rows and the board snapshots' counts are data too.
+    records:
+      ".home-bento-tile :is([data-inbox-row], .home-date-row, .home-snapshot-count, .kanban-card, li, .home-today-row)",
     firstRecord: 112,
     data: 35,
     phoneChrome: 25,
@@ -378,7 +379,7 @@ for (const [state, prepare] of [
     ]) {
       await browser.setViewport(viewport);
       await app.open("/");
-      await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-attention')).toBeVisible();
+      await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-snapshot')).toBeVisible();
       await settled(browser);
       const fit = await homeFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
@@ -387,26 +388,6 @@ for (const [state, prepare] of [
       expect(fit.gutter, report).toBeLessThanOrEqual(1);
     }
   });
-
-test("B1 Home keeps an open long attention sweep inside a computer screen", {
-  tags: ["regression", "spatial"],
-  requires: ["browser"],
-  retries: 0,
-}, async ({ app, browser }) => {
-  if (await isPhone(browser)) return;
-  await stubHome(app, browser, homeSweepDashboard);
-  await browser.setViewport({ width: 1280, height: 720 });
-  await app.open("/");
-  await expect(browser.locator('#homeRoot[data-home-ready="true"] .home-deals-attention')).toBeVisible();
-  await browser.locator("summary").filter({ hasText: "Sample sweep" }).click();
-  await expect(browser.locator("details[open] li").nth(41)).toBeAttached();
-  await settled(browser);
-  const fit = await homeFit(browser);
-  const report = `open sweep 1280x720: ${JSON.stringify(fit)}`;
-  expectHomeFits(fit, report);
-  // The tiles keep most of the screen; the sweep's list scrolls inside its own frame.
-  expect(fit.gridHeight, report).toBeGreaterThanOrEqual(360);
-});
 
 type HomeFit = Awaited<ReturnType<typeof homeFit>>;
 function homeFit(browser: Browser) {

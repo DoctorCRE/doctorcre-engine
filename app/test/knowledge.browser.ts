@@ -237,13 +237,14 @@ for (const theme of ["light", "dark"] as const) {
       });
     });
     await page.goto(`${origin}/?mode=live`);
-    const queue = page.getByRole("region", { name: "Action Queue", exact: true });
-    const queued = queue.getByRole("article").and(queue.locator(":scope > article"));
-    const waiting = page.getByRole("region", { name: "In motion and waiting", exact: true });
+    // Rechecks are not email, so they and their waiting rows sit in Your Moves.
+    const moves = page.getByRole("region", { name: "Your Moves", exact: true });
+    const queued = moves.locator("article:not(.home-waiting-card)");
+    const waiting = moves.locator("article.home-waiting-card");
     for (const { id, title, path, heading, detail, reason, review } of reviews) {
       const titleLink = page.getByRole("link", { name: title, exact: true });
       const queueRow = queued.filter({ has: titleLink });
-      const waitingRow = waiting.getByRole("article").filter({ has: titleLink });
+      const waitingRow = waiting.filter({ has: titleLink });
       const queuedLink = queueRow.getByRole("link", { name: title, exact: true });
       await queuedLink.waitFor();
       assert.equal(await page.getByRole("link", { name: title, exact: true }).count(), 1);

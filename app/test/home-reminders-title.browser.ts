@@ -189,7 +189,7 @@ test("a long Reminders title shows at least 40 characters on its first line at 1
   t.after(() => browser.close());
   const { page, region: reminders } = await openHome(browser);
 
-  const inbox = page.getByRole("region", { name: "Action Queue", exact: true });
+  const inbox = page.getByRole("region", { name: "Email", exact: true });
   const side = page.getByRole("region", { name: "Today's Schedule", exact: true });
   const left = (await reminders.boundingBox()) ?? assert.fail("Reminders is not drawn");
   const middle = (await inbox.boundingBox()) ?? assert.fail("Inbox is not drawn");

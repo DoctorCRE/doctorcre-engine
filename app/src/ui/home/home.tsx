@@ -1,6 +1,5 @@
 import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Component,
   type FormEvent,
   type ReactNode,
   useCallback,
@@ -18,21 +17,19 @@ import { reportAppFailure } from "../failure-report.ts";
 import { mountLiveRefresh } from "../live-channel";
 import type { mountRecordPanel } from "../record-panel";
 import { SendOutcomeBadge } from "../send-outcome-badge";
-import { HomeActions, inQueue, MovesFilters, type QueueFilter, QueueFilters } from "./actions";
+import { CoverMenuItem, HomeActions, inQueue, MovesFilters, type QueueFilter, QueueFilters } from "./actions";
 import {
-  type AttentionFilter,
-  type FilingQueueRow,
   type FocusModalKind,
   filterMoves,
-  groupFilingRows,
+  isEmailItem,
   MOVES_PREVIEW_LIMIT,
   type MovesFilter,
   movesSummary,
   QUEUE_PREVIEW_LIMIT,
-  queueTagForItem,
   reminderBucket,
+  workTagForItem,
 } from "./bento.ts";
-import { ComingUpTile, CriticalDateRows, CriticalDatesPill, useComingUpDates } from "./coming-up-tile";
+import { CriticalDateRow, useComingUpDates } from "./coming-up-tile";
 import {
   type AskAction,
   readCoveredDashboard,
@@ -44,7 +41,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
-import { DealBreakdown, DealsAttention, homeDealReviewQueryKey, homeDealsQueryKey, useHomeDeals } from "./deals-tile";
+import { DealBoardSnapshot, homeDealReviewQueryKey, homeDealsQueryKey, useHomeDeals } from "./deals-tile";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { dropCategoryForItem } from "./drop-reasons.ts";
@@ -80,12 +77,11 @@ import {
   type TaskReceipt,
   taskCommand,
 } from "./inbox";
-import { NewLeadsLine } from "./leads-line.tsx";
+import { LeadBoardSnapshot } from "./lead-snapshot.tsx";
 import { MeetingReview, readMeetings, useMeetingOutcomes } from "./meetings";
 import { ReviewCard, ReviewEvidence, reviewDispositionLabel } from "./review-card";
 import { recordPages, recordRoutes } from "./routes";
 import {
-  AttentionSweep,
   CardTile,
   cardKey,
   completionLabel,
@@ -121,8 +117,6 @@ type SnoozePreview = Readonly<{ items: readonly InboxItem[]; error: string }>;
 type InboxRowOptions = {
   inModal?: boolean;
   renderReviewOnly?: boolean;
-  inFilingGroup?: boolean;
-  rowRef?: (node: HTMLElement | null) => void;
 };
 type Pending = { request: Command; before: readonly InboxItem[]; undoing?: true };
 type Save = "card" | "review";
@@ -233,50 +227,9 @@ function undoable(entry: Undo, items: readonly InboxItem[]) {
 }
 
 const cardTitle = ":is(h3 a, h3[tabindex])";
-const rowControls = ":scope > button.home-done, :scope > .home-done > input, :scope > .inbox-actions > button";
+const rowControls = ":scope > button.home-done, :scope > .inbox-actions > button";
 const visibleRow = (node: HTMLElement) =>
   !node.closest("details:not([open]), [inert]") && node.getClientRects().length > 0;
-
-class FilingQueueEntry extends Component<{
-  row: FilingQueueRow<InboxItem>;
-  inModal: boolean;
-  renderRow: (item: InboxItem, options: InboxRowOptions) => ReactNode;
-}> {
-  private node: HTMLElement | null = null;
-
-  private setNode = (node: HTMLElement | null) => {
-    this.node = node;
-  };
-
-  getSnapshotBeforeUpdate(previous: Readonly<typeof this.props>): Element | null {
-    const active = document.activeElement;
-    return previous.row.kind !== this.props.row.kind && this.node?.contains(active) ? active : null;
-  }
-
-  componentDidUpdate(previous: Readonly<typeof this.props>, _state: unknown, focused: Element | null) {
-    const node = this.node;
-    if (!focused || !node) return;
-    const grouped = node instanceof HTMLDetailsElement;
-    const matchingEmail =
-      grouped && node.open && previous.row.kind === "item"
-        ? node.querySelector<HTMLElement>(`[data-inbox-row="${CSS.escape(previous.row.item.item_id)}"] h3 a`)
-        : null;
-    (matchingEmail ?? node.querySelector<HTMLElement>(grouped ? "summary" : "h3 a"))?.focus({ preventScroll: true });
-  }
-
-  render() {
-    const { row, inModal, renderRow } = this.props;
-    if (row.kind === "item") return renderRow(row.item, { inModal, rowRef: this.setNode });
-    return (
-      <details className="home-filing-group" open={inModal} ref={this.setNode}>
-        <summary>
-          Choose deals for {row.sender.name} <span>{row.emails.length} emails</span>
-        </summary>
-        {row.emails.map((item) => renderRow(item, { inModal, inFilingGroup: true }))}
-      </details>
-    );
-  }
-}
 
 const isEngineStep = (item: InboxItem) => item.engine_marks && item.source_type === "next_action";
 const isDoneStep = (item: InboxItem) =>
@@ -599,8 +552,6 @@ function Inbox({
   const [movesFilter, setMovesFilter] = useState<MovesFilter>("all");
   const [movesUnfolded, setMovesUnfolded] = useState(false);
   const [previewMovesUnfolded, setPreviewMovesUnfolded] = useState(false);
-  const [attentionFilter, setAttentionFilter] = useState<AttentionFilter>("all");
-  const [selectedAttentionId, setSelectedAttentionId] = useState<string | null>(null);
   const [selectedScheduleId, setSelectedScheduleId] = useState<string | null>(null);
   const modalOpener = useRef<HTMLElement | null>(null);
   const [handledMeetings, setHandledMeetings] = useState<ReadonlySet<string>>(() => new Set());
@@ -827,6 +778,8 @@ function Inbox({
           card: "[data-inbox-row]",
           // An open review is for reading and copying.
           exclude: ".home-inline-review",
+          // A row's title link covers the row, so a right-click there still opens the row's menu.
+          rowLink: "[data-row-opens] > .inbox-copy > h3 > a",
           name: (row) => row.querySelector("h3")?.textContent ?? "",
           actions: (row) => {
             // Only the row's own buttons: an open review card has actions of its own.
@@ -1175,14 +1128,9 @@ function Inbox({
     inbox: useTileRows(tiles.inbox, pinnedTile === "inbox" ? reviewing : null),
     waiting: useTileRows(tiles.waiting, pinnedTile === "waiting" ? reviewing : null),
   };
-  const attentionSweep = query.data && "attentionSweep" in query.data ? query.data.attentionSweep : undefined;
   const homeLoaded = query.data != null;
   useHomeTabBadge(home, homeLoaded ? tiles.reminders.length + tiles.inbox.length : null);
-  const queueRows = groupFilingRows(drawn.inbox);
-  const triageRows =
-    filter === "all" ? queueRows : groupFilingRows(drawn.inbox.filter((item) => inQueue(item, filter)));
-  // Next and moving on after a save walk the emails in their displayed order.
-  const triage = triageRows.flatMap((row) => (row.kind === "sender" ? row.emails : [row.item]));
+  const triage = filter === "all" ? drawn.inbox : drawn.inbox.filter((item) => inQueue(item, filter));
   const queue = pinnedTile
     ? redesigned && pinnedTile === "reminders"
       ? filterMoves(drawn.reminders, movesFilter, movesUnfolded)
@@ -1228,7 +1176,6 @@ function Inbox({
     setReviewing(null);
     setFilter("all");
     setMovesFilter("all");
-    setAttentionFilter("all");
     setMovesUnfolded(false);
   }, [switchingBlocked]);
   const openFocusModal = useCallback(
@@ -1240,16 +1187,10 @@ function Inbox({
       if (kind === "queue") {
         setFilter("all");
         setReviewing(!stacked ? (drawn.inbox[0] ?? null) : null);
-      } else if (kind === "waiting") {
-        setReviewing(!stacked ? (drawn.waiting[0] ?? null) : null);
       } else if (kind === "moves") {
         setMovesFilter("all");
         setMovesUnfolded(previewMovesUnfolded);
         setReviewing(null);
-      } else if (kind === "attention") {
-        setAttentionFilter("all");
-        setReviewing(null);
-        setSelectedAttentionId(!stacked ? (deals.data?.attention[0]?.id ?? null) : null);
       } else if (kind === "schedule") {
         setReviewing(null);
         setSelectedScheduleId(!stacked ? (scheduleModalRows[0]?.id ?? null) : null);
@@ -1257,7 +1198,7 @@ function Inbox({
         setReviewing(null);
       }
     },
-    [deals.data, drawn.inbox, drawn.waiting, openingLocked, previewMovesUnfolded, scheduleModalRows, stacked],
+    [drawn.inbox, openingLocked, previewMovesUnfolded, scheduleModalRows, stacked],
   );
   const openCard = useCallback(
     (item: InboxItem, opener: HTMLElement | null) => {
@@ -1301,13 +1242,11 @@ function Inbox({
     openCard(item, opener ?? root.current);
   }, [home, openCard, openingLocked, placed.current, redesigned, route.key]);
   function renderRow(item: InboxItem, options: InboxRowOptions = {}) {
-    const { inModal = false, renderReviewOnly = false, inFilingGroup = false, rowRef } = options;
+    const { inModal = false, renderReviewOnly = false } = options;
     if (home && reviewing && cardKey(reviewing) === cardKey(item))
       item = reviewing.checklist
         ? (items.find((current) => cardKey(current) === cardKey(reviewing)) ?? reviewing)
         : reviewing;
-    const filingEmail = inFilingGroup ? item.filingEmail : undefined;
-    const rowTitle = filingEmail?.subject ?? item.title;
     const covered = item.covers && coveredNames(item.covers);
     const primary =
       item.disposition === "settled" ? "Show in inbox" : item.disposition === "snoozed" ? "Wake" : "Hide from inbox";
@@ -1461,10 +1400,10 @@ function Inbox({
           if (!openingLocked && !directUrl) openCard(item, event.currentTarget);
         }}
       >
-        {keepWordsWhole(rowTitle)}
+        {keepWordsWhole(item.title)}
       </Link>
     ) : (
-      keepWordsWhole(rowTitle)
+      keepWordsWhole(item.title)
     );
     const snoozeButton = snoozable && (
       <button
@@ -1505,7 +1444,8 @@ function Inbox({
           : item.due_on &&
             (item.due_on.slice(0, 4) === today.slice(0, 4) ? thisYearDate : cardDate).format(new Date(item.due_on)));
     const repeats = tile === "reminders" && repeatsTitle(item.title, presentation?.why);
-    const queueTag = redesigned && tile === "inbox" && !filingEmail ? queueTagForItem(item, partner) : null;
+    const rowTag = redesigned && tile ? workTagForItem(item, partner, tile) : null;
+    const tagClassName = rowTag ? `home-tag home-tag-${rowTag.tone}` : undefined;
     const line =
       tile === "waiting"
         ? [
@@ -1513,17 +1453,15 @@ function Inbox({
             returns,
             item.knowledgeReviewUrl && presentation?.why,
           ]
-        : filingEmail
-          ? [emailAt && `Received ${snoozeDate.format(new Date(emailAt))}`, filingEmail.preview]
-          : [
-              item.repeatMark,
-              covered ? null : item.context_label,
-              queueTag ? null : cue,
-              item.covers && `Covers ${item.covers.length} reminders`,
-              covered,
-              repeats || reviewCue ? detail : presentation?.why || detail,
-              emailAt && `Received ${snoozeDate.format(new Date(emailAt))}`,
-            ];
+        : [
+            item.repeatMark,
+            covered ? null : item.context_label,
+            rowTag && tile === "inbox" ? null : cue,
+            item.covers && `Covers ${item.covers.length} reminders`,
+            covered,
+            repeats || reviewCue ? detail : presentation?.why || detail,
+            emailAt && `Received ${snoozeDate.format(new Date(emailAt))}`,
+          ];
     const deepLinked = item_id === item.item_id && !open && (
       <>
         {!directUrl && linkedRecord}
@@ -1700,7 +1638,6 @@ function Inbox({
     return (
       <article
         key={cardKey(item)}
-        ref={rowRef}
         className={
           presentation || isDoneStep(item)
             ? `inbox-row inbox-row-explained${redesigned && tile === "waiting" && !inModal ? " home-waiting-card" : ""}`
@@ -1711,6 +1648,7 @@ function Inbox({
         aria-labelledby={home ? `${titleId} ${reasonId}` : undefined}
         data-shortcut-card={home ? "" : undefined}
         data-current={item_id === item.item_id || undefined}
+        data-row-opens={(redesigned && canOpen) || undefined}
         onTouchStart={(event) => {
           const touch = event.touches[0];
           if (touch) gesture.current = { x: touch.clientX, y: touch.clientY };
@@ -1737,48 +1675,48 @@ function Inbox({
       >
         {home ? (
           <>
-            {tile === "reminders" &&
+            {!redesigned &&
+              tile === "reminders" &&
               (completable || tourDone ? (
-                redesigned ? (
-                  <label className="home-done">
-                    <input
-                      type="checkbox"
-                      aria-label="Mark done"
-                      aria-describedby={titleId}
-                      checked={false}
-                      disabled={busy}
-                      onChange={() => finish(item, tourDone ? "done" : "complete")}
-                    />
-                  </label>
-                ) : (
-                  <button
-                    type="button"
-                    className="home-done"
-                    disabled={busy || open}
-                    onClick={() => finish(item, tourDone ? "done" : "complete")}
-                  >
-                    <span className="sr-only">Mark done</span>
-                  </button>
-                )
+                <button
+                  type="button"
+                  className="home-done"
+                  disabled={busy || open}
+                  onClick={() => finish(item, tourDone ? "done" : "complete")}
+                >
+                  <span className="sr-only">Mark done</span>
+                </button>
               ) : (
                 <span className="home-done" />
               ))}
-            {queueTag && <span className={`home-tag home-tag-${queueTag.tone}`}>{queueTag.label}</span>}
             <div className="inbox-copy">
               <h3 id={titleId} tabIndex={canOpen ? undefined : -1}>
                 {titleLink}
               </h3>
+              {rowTag && <span className={tagClassName}>{rowTag.label}</span>}
               <p id={reasonId} className="inbox-why">
                 {deliveryMark}
                 {previewReason}
               </p>
               {item.knowledgeReviewUrl && due && <p className="inbox-context">Due {due}</p>}
               {deepLinked}
-              {(redesigned || !open) && checklist}
+              {!redesigned && !open && checklist}
             </div>
             {edge && <span className={daysLate ? "home-edge home-late" : "home-edge"}>{edge}</span>}
             {(!open || tile === "waiting") && (
               <div className="inbox-actions">
+                {/* The E shortcut and the quick menu complete a step through this control. */}
+                {redesigned && tile === "reminders" && (completable || tourDone) && (
+                  <button
+                    type="button"
+                    className="home-row-done"
+                    aria-describedby={titleId}
+                    disabled={busy}
+                    onClick={() => finish(item, tourDone ? "done" : "complete")}
+                  >
+                    Mark done
+                  </button>
+                )}
                 {tile !== "waiting" && snoozeButton}
                 {tile !== "waiting" && dropButton}
                 {tile === "waiting" && wakeable && (
@@ -1943,52 +1881,27 @@ function Inbox({
   }
   const row = (item: InboxItem) => renderRow(item);
   const modalRow = (item: InboxItem) => renderRow(item, { inModal: true });
-  function renderQueueRow(row: FilingQueueRow<InboxItem>, inModal = false) {
-    const sender = row.kind === "sender" ? row.sender : row.item.filingEmail?.sender;
-    if (row.kind === "item" && !sender) return renderRow(row.item, { inModal });
-    return (
-      <FilingQueueEntry
-        key={`filing:${sender?.address.toLowerCase()}`}
-        row={row}
-        inModal={inModal}
-        renderRow={renderRow}
-      />
-    );
-  }
   const totalQueueCount = drawn.inbox.length + meetingOutcomes.length;
-  // On a computer each tile keeps its size and scrolls its own rows; stacked on a phone, tiles preview.
-  const queueLimit = stacked ? QUEUE_PREVIEW_LIMIT : Number.POSITIVE_INFINITY;
-  const queuePreviewItems = queueRows.slice(0, queueLimit);
-  const queuePreviewOutcomes = meetingOutcomes.slice(0, Math.max(0, queueLimit - queuePreviewItems.length));
+  // Email items fill the first column; partner asks, Doc items, steps, dates and waiting share the second.
+  const emailItems = drawn.inbox.filter(isEmailItem);
+  const askItems = drawn.inbox.filter((item) => !isEmailItem(item));
+  // On a computer each column keeps its size and scrolls its own rows; stacked on a phone, columns preview.
+  const emailPreview = stacked ? emailItems.slice(0, QUEUE_PREVIEW_LIMIT) : emailItems;
   const movesStats = movesSummary(drawn.reminders);
   const activeMoves = drawn.reminders.filter((item) => reminderBucket(item) !== "folded");
   const foldedMoves = drawn.reminders.filter((item) => reminderBucket(item) === "folded");
   const previewMoves = stacked ? activeMoves.slice(0, MOVES_PREVIEW_LIMIT) : activeMoves;
-  const previewMoveGroups = [
-    {
-      key: "late",
-      label: "Overdue",
-      isLate: true,
-      rows: previewMoves.filter((item) => reminderBucket(item) === "late"),
-    },
-    {
-      key: "today",
-      label: "Today",
-      isLate: false,
-      rows: previewMoves.filter((item) => reminderBucket(item) === "today"),
-    },
-    {
-      key: "no_date",
-      label: "No date",
-      isLate: false,
-      rows: previewMoves.filter((item) => reminderBucket(item) === "no_date"),
-    },
-  ].filter((group) => group.rows.length > 0);
   // Home hides a section only once its read confirms it is empty (owner, 2026-11-20).
   const confirmedRead = Boolean(query.data) && !query.isPending;
-  // Meeting reviews join the queue from their own read, so the queue is known only once both reads land.
-  const queueConfirmedEmpty = confirmedRead && Boolean(meetings.data) && !totalQueueCount && !queuePreviewItems.length;
-  const movesConfirmedEmpty = confirmedRead && !drawn.reminders.length;
+  const emailConfirmedEmpty = confirmedRead && !emailItems.length;
+  const workCount =
+    askItems.length +
+    meetingOutcomes.length +
+    comingUpDates.rows.length +
+    tiles.reminders.length +
+    drawn.waiting.length;
+  // Meeting reviews and critical dates join the column from their own reads, so it is known empty only once all land.
+  const workConfirmedEmpty = confirmedRead && Boolean(meetings.data) && comingUpDates.loaded && !workCount;
   const modalMovesItems = filterMoves(drawn.reminders, movesFilter, movesUnfolded);
   const modalMoveGroups = [
     {
@@ -2021,15 +1934,6 @@ function Inbox({
   const activeScheduleRow =
     scheduleModalRows.find((entry) => entry.id === selectedScheduleId) ??
     (!stacked ? scheduleModalRows[0] : null) ??
-    null;
-  const filteredAttention = (deals.data?.attention ?? []).filter((deal) => {
-    if (attentionFilter === "missing") return deal.missingNextStep;
-    if (attentionFilter === "attention") return !deal.missingNextStep;
-    return true;
-  });
-  const activeAttentionDeal =
-    filteredAttention.find((deal) => deal.id === selectedAttentionId) ??
-    (!stacked ? filteredAttention[0] : null) ??
     null;
   const noticeBanner = notice ? (
     <div className="inbox-notice" role={noticeAlert ? "alert" : "status"}>
@@ -2075,16 +1979,7 @@ function Inbox({
         ))}
     </div>
   ) : null;
-  const coverButton = coverPartner && (
-    <button
-      className="home-cover-entry"
-      type="button"
-      disabled={openingLocked || !!reviewing || !!focusModal}
-      onClick={coverPartner}
-    >
-      Cover {partner}
-    </button>
-  );
+
   function renderFocusModal() {
     if (!redesigned || !focusModal) return null;
     if (focusModal.kind === "queue") {
@@ -2120,7 +2015,7 @@ function Inbox({
           list={
             shownCount ? (
               <>
-                {triageRows.map((row) => renderQueueRow(row, true))}
+                {triage.map(modalRow)}
                 {modalOutcomes}
               </>
             ) : (
@@ -2215,7 +2110,7 @@ function Inbox({
             )
           }
           detail={selectedItem ? renderRow(selectedItem, { inModal: true, renderReviewOnly: true }) : undefined}
-          footerLeft="Check off steps inline or select a row for full detail"
+          footerLeft="Select a row for full detail"
           footerRight="Esc to close"
         />
       );
@@ -2249,217 +2144,93 @@ function Inbox({
         />
       );
     }
-    if (focusModal.kind === "attention") {
-      const totalAttention = deals.data?.attention.length ?? 0;
-      return (
-        <FocusModal
-          title="Deals Needing Attention"
-          countLabel={deals.data ? `${totalAttention}` : undefined}
-          notice={noticeBanner}
-          stacked={stacked}
-          close={closeFocusModal}
-          filters={
-            deals.data ? (
-              <fieldset className="home-queue-filters" aria-label="Filter Deals Needing Attention">
-                {(
-                  [
-                    ["all", "All"],
-                    ["missing", "Missing next step"],
-                    ["attention", "Needs attention"],
-                  ] as const
-                ).map(([value, label]) => (
-                  <button
-                    key={value}
-                    type="button"
-                    aria-pressed={attentionFilter === value}
-                    onClick={() => setAttentionFilter(value)}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </fieldset>
-            ) : undefined
-          }
-          list={
-            <>
-              <DealBreakdown data={deals.data} unavailable={deals.isError} />
-              {filteredAttention.length > 0 ? (
-                <ul className="home-deals-attention home-modal-attention-list">
-                  {filteredAttention.map((deal) => {
-                    const missing = deal.missingNextStep;
-                    const selectedDeal = activeAttentionDeal?.id === deal.id;
-                    return (
-                      <li key={deal.id}>
-                        <button
-                          type="button"
-                          id={`modal-attention-${deal.id}`}
-                          data-missing={missing || undefined}
-                          data-selected={selectedDeal || undefined}
-                          onClick={() => setSelectedAttentionId(deal.id)}
-                        >
-                          <span className="home-deal-name">{deal.name}</span>
-                          {missing && <span className="home-deal-badge">Missing step</span>}
-                          <span className="home-deal-reason">{deal.reason.replace(/\.$/, "")}</span>
-                        </button>
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : (
-                deals.data && <p className="home-focus-empty">No deals match this filter.</p>
-              )}
-            </>
-          }
-          detail={
-            activeAttentionDeal ? (
-              <div className="home-focus-card-detail">
-                {stacked && (
-                  <button type="button" className="home-outline-link" onClick={() => setSelectedAttentionId(null)}>
-                    Back
-                  </button>
-                )}
-                <p className="home-detail-kicker">
-                  {activeAttentionDeal.missingNextStep ? "Missing next step" : "Needs attention"}
-                </p>
-                <h3>{activeAttentionDeal.name}</h3>
-                <p className="home-detail-body">{activeAttentionDeal.reason}</p>
-                <div className="inbox-actions">
-                  <button
-                    type="button"
-                    id={`modal-open-beside-${activeAttentionDeal.id}`}
-                    className="inbox-primary"
-                    onClick={(event) =>
-                      void recordPanel.current?.openBeside(
-                        { parent: { kind: "deal", id: activeAttentionDeal.id } },
-                        event.currentTarget.id,
-                      )
-                    }
-                  >
-                    Open beside Home
-                  </button>
-                  <a className="home-outline-link" href={`/deals?deal=${encodeURIComponent(activeAttentionDeal.id)}`}>
-                    Open deal
-                  </a>
-                </div>
-              </div>
-            ) : undefined
-          }
-          footerLeft={<a href="/deals">Open Deals board →</a>}
-          footerRight="Esc to close"
-        />
-      );
-    }
-    if (focusModal.kind === "schedule") {
-      const tours = todayTours.data ?? [];
-      const totalSchedule = tours.length + scheduleModalRows.length;
-      const activeMeeting = activeScheduleRow?.meeting ?? null;
-      const attendees = activeMeeting ? meetingAttendees(activeMeeting) : [];
-      const dealUrl = activeMeeting ? meetingDealHref(activeMeeting) : undefined;
-      const matches = activeMeeting ? meetingMatches(activeMeeting) : [];
-      return (
-        <FocusModal
-          title="Today's Schedule"
-          countLabel={`${totalSchedule}`}
-          notice={noticeBanner}
-          stacked={stacked}
-          close={closeFocusModal}
-          list={
-            totalSchedule ? (
-              <div className="home-modal-schedule-list">
-                {tours.map((tour) => (
-                  <a key={tour.key} className="home-modal-schedule-row" href={tour.records[0]?.url ?? calendarDayUrl}>
-                    <span className="home-today-time">Tour</span>
-                    <span className="home-today-title">{tour.records[0]?.name}</span>
-                    <span className="home-today-context">{tour.label}</span>
-                  </a>
-                ))}
-                {scheduleModalRows.map((entry) => {
-                  const past = ended(entry.meeting, scheduleNow);
-                  const isSelected = activeScheduleRow?.id === entry.id;
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      className="home-modal-schedule-row"
-                      data-ended={past || undefined}
-                      data-selected={isSelected || undefined}
-                      onClick={() => setSelectedScheduleId(entry.id)}
-                    >
-                      <time className="home-today-time" dateTime={entry.meeting.start}>
-                        {formatMeetingTime(entry.meeting)}
-                      </time>
-                      <span className="home-today-title">{entry.meeting.title}</span>
-                      {past && <span className="home-today-mark">Ended</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <p className="home-focus-empty">
-                {meetings.isError ? "Meetings unavailable." : "Nothing scheduled today."}
-              </p>
-            )
-          }
-          detail={
-            activeMeeting ? (
-              <div className="home-focus-card-detail">
-                {stacked && (
-                  <button type="button" className="home-outline-link" onClick={() => setSelectedScheduleId(null)}>
-                    Back
-                  </button>
-                )}
-                <p className="home-detail-kicker">{formatMeetingTime(activeMeeting)}</p>
-                <h3>{activeMeeting.title}</h3>
-                {typeof activeMeeting.context_label === "string" && activeMeeting.context_label.trim() && (
-                  <p className="home-detail-meta">{activeMeeting.context_label}</p>
-                )}
-                {attendees.length > 0 && <p className="home-detail-body">Attendees: {attendees.join(", ")}</p>}
-                {typeof activeMeeting.location === "string" && activeMeeting.location.trim() && (
-                  <p className="home-detail-meta">Location: {activeMeeting.location}</p>
-                )}
-                <div className="inbox-actions">
-                  {dealUrl ? (
-                    <a className="inbox-primary" href={dealUrl}>
-                      Open deal
-                    </a>
-                  ) : (
-                    matches.map((match) => (
-                      <a className="home-outline-link" href={match.url} key={match.url}>
-                        {match.name}
-                      </a>
-                    ))
-                  )}
-                  <a className="home-outline-link" href={calendarDayUrl}>
-                    Open Calendar
-                  </a>
-                </div>
-              </div>
-            ) : undefined
-          }
-          footerLeft={<a href={calendarDayUrl}>Open Calendar →</a>}
-          footerRight="Esc to close"
-        />
-      );
-    }
+    const tours = todayTours.data ?? [];
+    const totalSchedule = tours.length + scheduleModalRows.length;
+    const activeMeeting = activeScheduleRow?.meeting ?? null;
+    const attendees = activeMeeting ? meetingAttendees(activeMeeting) : [];
+    const dealUrl = activeMeeting ? meetingDealHref(activeMeeting) : undefined;
+    const matches = activeMeeting ? meetingMatches(activeMeeting) : [];
     return (
       <FocusModal
-        title="Critical Dates · Next 14 Days"
-        countLabel={`${comingUpDates.rows.length}`}
+        title="Today's Schedule"
+        countLabel={`${totalSchedule}`}
         notice={noticeBanner}
         stacked={stacked}
         close={closeFocusModal}
         list={
-          comingUpDates.isError ? (
-            <p className="home-focus-empty" role="status">
-              Coming up unavailable.
-            </p>
-          ) : comingUpDates.rows.length ? (
-            <CriticalDateRows rows={comingUpDates.rows} today={meetingDay} />
+          totalSchedule ? (
+            <div className="home-modal-schedule-list">
+              {tours.map((tour) => (
+                <a key={tour.key} className="home-modal-schedule-row" href={tour.records[0]?.url ?? calendarDayUrl}>
+                  <span className="home-today-time">Tour</span>
+                  <span className="home-today-title">{tour.records[0]?.name}</span>
+                  <span className="home-today-context">{tour.label}</span>
+                </a>
+              ))}
+              {scheduleModalRows.map((entry) => {
+                const past = ended(entry.meeting, scheduleNow);
+                const isSelected = activeScheduleRow?.id === entry.id;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    className="home-modal-schedule-row"
+                    data-ended={past || undefined}
+                    data-selected={isSelected || undefined}
+                    onClick={() => setSelectedScheduleId(entry.id)}
+                  >
+                    <time className="home-today-time" dateTime={entry.meeting.start}>
+                      {formatMeetingTime(entry.meeting)}
+                    </time>
+                    <span className="home-today-title">{entry.meeting.title}</span>
+                    {past && <span className="home-today-mark">Ended</span>}
+                  </button>
+                );
+              })}
+            </div>
           ) : (
-            <p className="home-focus-empty">No critical dates in the next 14 days.</p>
+            <p className="home-focus-empty">
+              {meetings.isError ? "Meetings unavailable." : "Nothing scheduled today."}
+            </p>
           )
         }
-        footerLeft={<a href="/calendar">Open Calendar →</a>}
+        detail={
+          activeMeeting ? (
+            <div className="home-focus-card-detail">
+              {stacked && (
+                <button type="button" className="home-outline-link" onClick={() => setSelectedScheduleId(null)}>
+                  Back
+                </button>
+              )}
+              <p className="home-detail-kicker">{formatMeetingTime(activeMeeting)}</p>
+              <h3>{activeMeeting.title}</h3>
+              {typeof activeMeeting.context_label === "string" && activeMeeting.context_label.trim() && (
+                <p className="home-detail-meta">{activeMeeting.context_label}</p>
+              )}
+              {attendees.length > 0 && <p className="home-detail-body">Attendees: {attendees.join(", ")}</p>}
+              {typeof activeMeeting.location === "string" && activeMeeting.location.trim() && (
+                <p className="home-detail-meta">Location: {activeMeeting.location}</p>
+              )}
+              <div className="inbox-actions">
+                {dealUrl ? (
+                  <a className="inbox-primary" href={dealUrl}>
+                    Open deal
+                  </a>
+                ) : (
+                  matches.map((match) => (
+                    <a className="home-outline-link" href={match.url} key={match.url}>
+                      {match.name}
+                    </a>
+                  ))
+                )}
+                <a className="home-outline-link" href={calendarDayUrl}>
+                  Open Calendar
+                </a>
+              </div>
+            </div>
+          ) : undefined
+        }
+        footerLeft={<a href={calendarDayUrl}>Open Calendar →</a>}
         footerRight="Esc to close"
       />
     );
@@ -2490,23 +2261,14 @@ function Inbox({
     >
       {redesigned && (
         <div className="home-surface" inert={Boolean(focusModal) || undefined}>
-          <HomeActions
-            today={meetingDay}
-            cover={coverButton}
-            primaryAdd={!focusModal}
-            inert={Boolean(focusModal)}
-            criticalPill={
-              <span className="home-utility-notes">
-                <CriticalDatesPill
-                  count={comingUpDates.rows.length}
-                  loaded={comingUpDates.loaded}
-                  isError={comingUpDates.isError}
-                  onOpen={(opener) => openFocusModal("dates", opener)}
-                />
-                <NewLeadsLine enabled={redesigned} />
-              </span>
-            }
-          />
+          <HomeActions today={meetingDay} inert={Boolean(focusModal)} />
+          {coverPartner && (
+            <CoverMenuItem
+              partner={partner}
+              disabled={openingLocked || !!reviewing || !!focusModal}
+              cover={coverPartner}
+            />
+          )}
         </div>
       )}
       {home && !redesigned && <h1 className="sr-only">Home</h1>}
@@ -2614,11 +2376,9 @@ function Inbox({
       {redesigned && (
         <div className="home-surface home-cockpit" inert={Boolean(focusModal) || undefined}>
           <HomeGrid redesigned snapshot={query.data} calendar={meetings.data}>
-            {attentionSweep && <AttentionSweep sweep={attentionSweep} />}
-
-            <div className="home-bento-grid">
-              {!queueConfirmedEmpty && (
-                <section className="home-slice home-bento-tile home-queue-tile" aria-label="Action Queue">
+            <div className="home-bento-grid home-columns">
+              {!emailConfirmedEmpty && (
+                <section className="home-slice home-bento-tile home-email-tile" aria-label="Email">
                   <header className="home-tile-head">
                     <div className="home-tile-title-group">
                       <h2 tabIndex={-1}>
@@ -2628,37 +2388,91 @@ function Inbox({
                           onClick={(event) => openFocusModal("queue", event.currentTarget)}
                         >
                           <TileIcon name="queue" />
-                          Action Queue{" "}
-                          <span className={totalQueueCount ? "home-count-pill urgent" : "home-count-pill"}>
-                            {totalQueueCount}
+                          Email{" "}
+                          <span className={emailItems.length ? "home-count-pill urgent" : "home-count-pill"}>
+                            {emailItems.length}
                           </span>
                         </button>
                       </h2>
                     </div>
                   </header>
                   {query.isPending && !query.data ? (
-                    <p className="home-tile-status">Loading the queue…</p>
+                    <p className="home-tile-status">Loading email…</p>
                   ) : query.isError && !query.data ? (
                     <p className="home-tile-status" role="status">
-                      Action Queue unavailable.
+                      Email unavailable.
                     </p>
-                  ) : !queuePreviewItems.length && !queuePreviewOutcomes.length ? (
-                    meetings.data ? (
-                      <p className="home-tile-status">Nothing to review.</p>
-                    ) : meetings.isPending ? (
-                      <p className="home-tile-status">Loading meeting reviews…</p>
-                    ) : (
-                      <p className="home-tile-status" role="status">
-                        Meeting reviews unavailable.
-                      </p>
-                    )
+                  ) : (
+                    emailPreview.map(row)
+                  )}
+                </section>
+              )}
+
+              {!workConfirmedEmpty && (
+                <section
+                  className="home-slice home-bento-tile home-work-tile"
+                  aria-label="Your Moves"
+                  aria-busy={
+                    (!meetings.data && meetings.isPending) || (!comingUpDates.loaded && !comingUpDates.isError)
+                  }
+                >
+                  <header className="home-tile-head">
+                    <div className="home-tile-title-group">
+                      <h2 tabIndex={-1}>
+                        <button
+                          type="button"
+                          className="home-tile-title-btn"
+                          onClick={(event) => openFocusModal("moves", event.currentTarget)}
+                        >
+                          <TileIcon name="moves" />
+                          Your Moves{" "}
+                          <span className={movesStats.late ? "home-count-pill late" : "home-count-pill"}>
+                            {movesStats.late ? `${workCount} · ${movesStats.late} late` : workCount}
+                          </span>
+                        </button>
+                      </h2>
+                    </div>
+                  </header>
+                  {query.isPending && !query.data ? (
+                    <p className="home-tile-status">Loading your steps…</p>
+                  ) : query.isError && !query.data ? (
+                    <p className="home-tile-status" role="status">
+                      Steps unavailable.
+                    </p>
                   ) : (
                     <>
-                      {queuePreviewItems.map((row) => renderQueueRow(row))}
-                      {queuePreviewOutcomes.map((review) => (
+                      {askItems.map(row)}
+                      {meetingOutcomes.map((review) => (
                         <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
                       ))}
+                      {comingUpDates.rows.map((date) => (
+                        <CriticalDateRow key={date.id} date={date} today={meetingDay} />
+                      ))}
+                      {previewMoves.map(row)}
+                      {foldedMoves.length > 0 &&
+                        (previewMovesUnfolded ? (
+                          foldedMoves.map(row)
+                        ) : (
+                          <button type="button" className="home-fold" onClick={() => setPreviewMovesUnfolded(true)}>
+                            {foldedMoves.length} more than two weeks late
+                          </button>
+                        ))}
+                      {drawn.waiting.map(row)}
                     </>
+                  )}
+                  {!meetings.data && meetings.isPending && <p className="home-tile-status">Loading meeting reviews…</p>}
+                  {meetings.isError && !meetings.data && (
+                    <p className="home-tile-status" role="status">
+                      Meeting reviews unavailable.
+                    </p>
+                  )}
+                  {comingUpDates.isError && (
+                    <p className="home-tile-status" role="status">
+                      Critical dates unavailable.
+                    </p>
+                  )}
+                  {query.data && meetings.data && comingUpDates.loaded && !workCount && (
+                    <p className="home-tile-status">No steps due.</p>
                   )}
                 </section>
               )}
@@ -2692,63 +2506,7 @@ function Inbox({
                 </section>
               )}
 
-              {!movesConfirmedEmpty && (
-                <section className="home-slice home-bento-tile home-moves-tile" aria-label="Your Moves">
-                  <header className="home-tile-head">
-                    <div className="home-tile-title-group">
-                      <h2 tabIndex={-1}>
-                        <button
-                          type="button"
-                          className="home-tile-title-btn"
-                          onClick={(event) => openFocusModal("moves", event.currentTarget)}
-                        >
-                          <TileIcon name="moves" />
-                          Your Moves{" "}
-                          <span className={movesStats.late ? "home-count-pill late" : "home-count-pill"}>
-                            {movesStats.late
-                              ? `${tiles.reminders.length} · ${movesStats.late} late`
-                              : tiles.reminders.length}
-                          </span>
-                        </button>
-                      </h2>
-                    </div>
-                  </header>
-                  {query.isPending && !query.data ? (
-                    <p className="home-tile-status">Loading your steps…</p>
-                  ) : query.isError && !query.data ? (
-                    <p className="home-tile-status" role="status">
-                      Steps unavailable.
-                    </p>
-                  ) : !previewMoveGroups.length && !foldedMoves.length ? (
-                    <p className="home-tile-status">No steps due.</p>
-                  ) : (
-                    <>
-                      {previewMoveGroups.map((group) => (
-                        <section key={group.key} aria-label={group.label}>
-                          {/* A lone undated group needs no heading: the rows carry no date either. */}
-                          {(group.key !== "no_date" || previewMoveGroups.length > 1) && (
-                            <h3 className={group.isLate ? "home-group home-late" : "home-group"}>{group.label}</h3>
-                          )}
-                          {group.rows.map(row)}
-                        </section>
-                      ))}
-                      {foldedMoves.length > 0 &&
-                        (previewMovesUnfolded ? (
-                          <section aria-label="More than two weeks late">
-                            <h3 className="home-group home-late">More than two weeks late</h3>
-                            {foldedMoves.map(row)}
-                          </section>
-                        ) : (
-                          <button type="button" className="home-fold" onClick={() => setPreviewMovesUnfolded(true)}>
-                            {foldedMoves.length} more than two weeks late
-                          </button>
-                        ))}
-                    </>
-                  )}
-                </section>
-              )}
-
-              <DealsAttention
+              <DealBoardSnapshot
                 data={deals.data}
                 unavailable={deals.isError}
                 isPending={deals.isPending}
@@ -2756,35 +2514,9 @@ function Inbox({
                 controller={recordPanel}
                 panelRef={recordDialog}
                 readItem={readHomeEvidence}
-                onOpenModal={(opener) => openFocusModal("attention", opener)}
               />
 
-              <ComingUpTile
-                today={meetingDay}
-                rows={comingUpDates.rows}
-                isError={comingUpDates.isError}
-                onOpen={(opener) => openFocusModal("dates", opener)}
-              />
-
-              {drawn.waiting.length > 0 && (
-                <section className="home-slice home-bento-tile home-waiting-tile" aria-label="In motion and waiting">
-                  <header className="home-tile-head">
-                    <div className="home-tile-title-group">
-                      <h2 tabIndex={-1}>
-                        <button
-                          type="button"
-                          className="home-tile-title-btn"
-                          onClick={(event) => openFocusModal("waiting", event.currentTarget)}
-                        >
-                          <TileIcon name="waiting" />
-                          In motion and waiting <span className="home-count-pill">{drawn.waiting.length}</span>
-                        </button>
-                      </h2>
-                    </div>
-                  </header>
-                  {drawn.waiting.map(row)}
-                </section>
-              )}
+              <LeadBoardSnapshot enabled={redesigned} />
             </div>
           </HomeGrid>
         </div>
@@ -3010,7 +2742,7 @@ function CoveredHome({
   all.delete("card");
   return (
     <section className="home-inbox home-covered" aria-label="Covered Home">
-      <HomeActions today={day(new Date())} restricted />
+      <HomeActions today={day(new Date())} />
       <header className="home-cover-toolbar">
         <h2>{data ? `Covering ${data.partner}’s shared work` : "Covered Home"}</h2>
         <button type="button" disabled={saving} onClick={returnHome}>

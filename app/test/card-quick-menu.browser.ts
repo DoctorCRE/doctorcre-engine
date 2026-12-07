@@ -638,6 +638,22 @@ test("the Home menu's Drop opens the same drop dialog as the card's Drop button"
   }
 });
 
+test("a right-click on a Home row's title, which covers the row, opens the row's menu instead of the browser's", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
+  const row = await openEngineHome(page, server.origin);
+  const title = (await row.locator("h3 a").boundingBox()) ?? assert.fail("the title is drawn");
+  await page.mouse.click(title.x + 8, title.y + title.height / 2, { button: "right" });
+  await menuFor(page, DROPPABLE.title).waitFor();
+  assert.ok((await rowLabels(row)).includes("Drop"));
+});
+
 test("directory row menus copy the exact record link without opening the row", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),

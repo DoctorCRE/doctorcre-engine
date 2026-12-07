@@ -179,10 +179,10 @@ for (const [width, height] of [
       assert.equal(await plus.count(), 1);
       await page.locator(`html[data-theme=${theme}]`).waitFor();
       if (width === 390) {
-        await page.getByRole("link", { name: "Ask Doc: Catch me up", exact: true }).waitFor();
+        await page.locator(".home-date-icon").waitFor();
         assert.equal(
-          await page.getByRole("button", { name: "+ Add", exact: true }).isVisible(),
-          false,
+          await page.getByRole("button", { name: "+ Add", exact: true }).count(),
+          0,
           "Home shows the one + in the top bar",
         );
         const box = await plus.boundingBox();

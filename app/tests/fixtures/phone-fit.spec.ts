@@ -160,7 +160,10 @@ for (const width of [360, 390, 500]) {
       );
       await page.goto(server.url);
       const cards = page.getByRole("region", { name: "Your Moves", exact: true });
-      const done = cards.getByRole("checkbox", { name: "Mark done", exact: true });
+      // Rows carry tags, not checkboxes; a focused row shows its Mark done at full size.
+      await expect(cards.getByRole("checkbox")).toHaveCount(0);
+      await cards.locator("[data-inbox-row] h3 a").first().focus();
+      const done = cards.getByRole("button", { name: "Mark done", exact: true });
       await expect(done).toBeEnabled();
       const target = await done.boundingBox();
       assert.ok(target);

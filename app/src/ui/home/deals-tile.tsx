@@ -3,10 +3,8 @@ import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useSt
 import { createPortal } from "react-dom";
 import { pageScroller, TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import { mountRecordPanel } from "../record-panel";
-import { ATTENTION_PREVIEW_LIMIT } from "./bento.ts";
+import { BoardSnapshot, type SnapshotCount } from "./board-snapshot.tsx";
 import { dealsAtAGlance, reviewCounts, reviewWeek } from "./deal-tiles";
-import { useStacked } from "./sections";
-import { TileIcon } from "./tile-icon.tsx";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
@@ -61,69 +59,10 @@ export function useHomeDeals(enabled: boolean, today: string) {
   return { data, isError: board.isError, isPending: board.isPending };
 }
 
-export function DealBreakdown({ data, unavailable }: { data: HomeDealsData | undefined; unavailable: boolean }) {
-  const review = data?.review;
-  const counts =
-    review &&
-    [
-      [review.open, "open"],
-      [review.parked, "parked"],
-      [review.national, "national"],
-      [review.prospects, review.prospects === 1 ? "prospect" : "prospects"],
-    ].flatMap(([count, label]) => (count ? [`${count}\u00a0${label}`] : []));
-  if (review?.open === null) counts?.unshift("Open count unavailable");
-  const settled = [
-    review?.closed ? `${review.closed}\u00a0closed or lost` : null,
-    review?.dropped ? `${review.dropped}\u00a0dropped` : null,
-  ].filter(Boolean);
-
-  if (unavailable && !data) {
-    return (
-      <p role="status" className="home-tile-status">
-        Deals unavailable.
-      </p>
-    );
-  }
-  if (!data) return null;
-
-  return (
-    <details className="home-deal-breakdown home-deals" open>
-      <summary>Deal breakdown</summary>
-      {!!counts?.length && (
-        <p className="home-deals-counts">
-          <a href="/deals">{counts.join(" · ")}</a>
-        </p>
-      )}
-      <ul className="home-phases">
-        {data.phases.map((phase) => (
-          <li key={phase.slug}>
-            <a href={`/deals?column=${phase.slug}`}>
-              {phase.label} <span>{phase.count}</span>
-            </a>
-          </li>
-        ))}
-      </ul>
-      {data.missingNextStep > 0 && (
-        <a className="home-deals-line" href="/deals?view=list&filter=no-next-step">
-          {data.missingNextStep} {data.missingNextStep === 1 ? "has" : "have"} no next step
-        </a>
-      )}
-      <a className="home-deals-line" href="/deals?view=review">
-        Monday review{" "}
-        {review && (
-          <span>
-            {review.reviewed} of {review.total}
-          </span>
-        )}
-        {!!settled.length && <small>includes {settled.join(" and ")} this week</small>}
-      </a>
-    </details>
-  );
-}
-
 const noAttention: readonly AttentionDeal[] = [];
 
-export function DealsAttention({
+/** The Deals board's counts as a card that opens Deals; it also hosts Home's side record panel. */
+export function DealBoardSnapshot({
   data,
   unavailable,
   isPending,
@@ -131,7 +70,6 @@ export function DealsAttention({
   controller,
   panelRef,
   readItem,
-  onOpenModal,
 }: {
   data: HomeDealsData | undefined;
   unavailable: boolean;
@@ -140,14 +78,12 @@ export function DealsAttention({
   controller: RefObject<ReturnType<typeof mountRecordPanel> | null>;
   panelRef: RefObject<HTMLDialogElement | null>;
   readItem(id: string, signal: AbortSignal): Promise<{ title: string; content: ReactNode } | null>;
-  onOpenModal: (opener: HTMLElement) => void;
 }) {
   const section = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const reopen = useRef<HTMLButtonElement>(null);
   const [evidence, setEvidence] = useState<{ target: HTMLElement; content: ReactNode } | null>(null);
   const rows = useRef<readonly AttentionDeal[]>(noAttention);
-  const stacked = useStacked();
   const loaded = Boolean(data);
   useLayoutEffect(() => {
     rows.current = data?.attention ?? noAttention;
@@ -247,77 +183,32 @@ export function DealsAttention({
     };
   }, [controller, loaded, panelRef, partner, readItem]);
 
-  const attention = data?.attention ?? noAttention;
-  const preview = stacked ? attention.slice(0, ATTENTION_PREVIEW_LIMIT) : attention;
   const review = data?.review;
+  // The engine's open-deal count and Monday review parked count arrive with the review; the rest come from the board.
+  const counts: SnapshotCount[] = data
+    ? [
+        ...(review?.open == null ? [] : ([["active", review.open]] as const)),
+        ["need attention", data.attention.length],
+        ["no next step", data.missingNextStep],
+        ...(review ? ([["parked", review.parked]] as const) : []),
+      ]
+    : [];
 
   return (
     <>
-      <section className="home-slice home-bento-tile home-attention" ref={section} aria-label="Deals Needing Attention">
-        <header className="home-tile-head">
-          <div className="home-tile-title-group">
-            <h2 id="home-deal-attention" tabIndex={-1} ref={heading}>
-              <button
-                type="button"
-                className="home-tile-title-btn"
-                onClick={(event) => onOpenModal(event.currentTarget)}
-              >
-                <TileIcon name="attention" />
-                Deals Needing Attention{" "}
-                {data && (
-                  <span className={attention.length ? "home-count-pill amber" : "home-count-pill"}>
-                    {attention.length}
-                  </span>
-                )}
-              </button>
-            </h2>
-          </div>
-          <div className="home-tile-head-actions">
-            {review !== undefined && (
-              <span className="home-tile-meta">
-                {review?.open == null ? "Active count unavailable" : `${review.open} active`}
-              </span>
-            )}
-            <button type="button" hidden ref={reopen} onClick={() => void controller.current?.reopen()}>
-              Reopen record
-            </button>
-          </div>
-        </header>
-        {isPending && !data && <p className="home-tile-status">Loading deals…</p>}
-        {unavailable && !data && (
-          <p role="status" className="home-tile-status">
-            Deals unavailable.
-          </p>
-        )}
-        {data && !attention.length && <p className="home-tile-status">No deals need attention.</p>}
-        {preview.length > 0 && (
-          <ul className="home-deals-attention">
-            {preview.map((deal) => {
-              const missing = deal.missingNextStep;
-              return (
-                <li key={deal.id}>
-                  <button
-                    type="button"
-                    id={`home-attention-${deal.id}`}
-                    data-missing={missing || undefined}
-                    aria-haspopup="dialog"
-                    onClick={(event) =>
-                      void controller.current?.openBeside(
-                        { parent: { kind: "deal", id: deal.id } },
-                        event.currentTarget.id,
-                      )
-                    }
-                  >
-                    <span className="home-deal-name">{deal.name}</span>
-                    {missing && <span className="home-deal-badge">Missing step</span>}
-                    <span className="home-deal-reason">{deal.reason.replace(/\.$/, "")}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        )}
-      </section>
+      <BoardSnapshot
+        title="Deal Board"
+        icon="deals"
+        href="/deals"
+        status={data ? null : unavailable ? "Deals unavailable." : isPending ? "Loading deals…" : null}
+        counts={counts}
+        sectionRef={section}
+        headingRef={heading}
+      >
+        <button type="button" hidden ref={reopen} onClick={() => void controller.current?.reopen()}>
+          Reopen record
+        </button>
+      </BoardSnapshot>
       {evidence && createPortal(evidence.content, evidence.target)}
     </>
   );

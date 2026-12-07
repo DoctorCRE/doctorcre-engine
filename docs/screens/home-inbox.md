@@ -6,15 +6,19 @@ Home answers what the partner can do, decide or wait for today. The Dashboard pu
 
 Each tile owns an independent read. If one fails, keep its last successful view visible with a specific retry message. Peers can still update. On a phone, preserve the same exact work and decisions in reading order. An empty tile and unavailable work require different treatments.
 
-The top bar shows the Central date, Cover, Catch me up and Add, plus the quiet critical-date status and a New Leads line when counts are nonzero. Failed lead counts say they are unavailable. On a phone the actions share one row and statuses sit below. There is no summary strip: tile headers carry counts and open the full Focus Window. On a computer Home fills the screen and never scrolls, whatever it holds (owner, 2026-12-04): its tiles meet flush, each keeps its frame and scrolls its own rows, and an omitted tile's place goes to its neighbour. On a phone the tiles stack in reading order; Your Moves and Deals Needing Attention preview five rows, Action Queue four. A confirmed empty Action Queue or Your Moves is omitted. Deals Needing Attention shows the Monday review open-deal count or that it is unavailable.
+The top bar shows the Central date beside a calendar page with today's month and day, which opens Calendar. Cover sits in the account menu's Workspace group, not the top bar. Home draws no summary strip, sweep strip, critical-date status or lead line: column headers carry counts and open the full Focus Window. On a computer Home is three equal columns and never scrolls (owner, 2026-12-04 and 2026-12-07): Email, Your Moves, and Today's Schedule in the top third of the last column above the Deal Board and Lead Board snapshots. Tiles meet flush, each keeps its frame and scrolls its own rows, and an omitted column's place goes to its neighbour. On a phone the tiles stack in that order; Email previews four rows and Your Moves five steps. A confirmed empty Email or Your Moves is omitted.
+
+## Rows
+
+Every row is a title over a context line led by a colour-coded category tag, and a click anywhere on it opens the item; a right-click opens the row's quick menu. No row expands in place or carries a checkbox: choosing a deal for an email, checklist items and other decisions happen in the opened item. Snooze and Drop show on hover or focus, and a step's Mark done shows on keyboard focus or by touch; with a pointer, Mark done is in the opened item.
+
+## Email
+
+Email holds replies, emails to file and Doc's proposals from an email, tagged Draft ready, Reply or File email. It asks for specific decisions with the evidence attached. Collapse related copies of a proposal so the partner sees one decision and can inspect what it covers. A held decision returns when the hold ends.
 
 ## Your Moves
 
-Your Moves holds work the partner can do. Lead with the instruction. A shortened heading still leaves the full wording accessible, with the record's name as context. A due date, owner and source distinguish tasks with similar words.
-
-## Action Queue
-
-The Action Queue asks for specific decisions with the evidence attached. Collapse related copies of a proposal so the partner sees one decision and can inspect what it covers. A request for input is different from a step the partner can complete. A held decision returns when the hold ends.
+Your Moves holds every other item: partner asks, Doc items, steps, call follow-ups, meeting outcome reviews, critical dates and waiting work, tagged by kind. Lead with the instruction. A shortened heading still leaves the full wording accessible, with the record's name as context. A due date, owner and source distinguish tasks with similar words. A request for input is different from a step the partner can complete.
 
 ## In motion and waiting
 
@@ -24,13 +28,13 @@ Waiting means the partner cannot act yet. Keep the reason or expected return vis
 
 Use Central time. A meeting that runs past midnight stays on its start day. An ended meeting can need outcome review without becoming an overdue step. Access to a shared meeting does not imply access to unrelated mail.
 
-## Deals
+## Deal Board and Lead Board
 
-Pipeline Pulse shows the same active phase and attention facts that open on Deals. An undated step still counts as work. Monday review remains a separate weekly view and can be opened even when its counts are unavailable.
+The Deal Board snapshot counts the engine's active deals, the deals needing attention, those with no next step and the Monday review's parked deals, and opens Deals. The full Deals Needing Attention list lives on Deals. The Lead Board snapshot counts the Leads board's New from email and Follow-up late badges and opens Leads. An unavailable count is left out or said to be unavailable, never guessed.
 
 ## Coming up
 
-The Home critical-date tile includes confirmed commitments. Show the related date on Calendar and keep proposals in their deal-review path. [Calendar](calendar.md#critical-dates)
+Confirmed critical dates in the next 14 days are Your Moves rows that open their day on Calendar. Keep proposals in their deal-review path. [Calendar](calendar.md#critical-dates)
 
 ## Charts
 
