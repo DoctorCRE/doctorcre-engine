@@ -97,6 +97,21 @@ test('territory reveal coalesces repeated activation while filters remain usable
   assert.ok(updates.length>0);assert.ok(updates.at(-1).every(group=>group.key==='Mobile, AL'));
  }finally{s.close()}
 });
+test('Show territory opens, hides and reopens the map it loaded once',async()=>{
+ let calls=0,resized=0;
+ const s=await setup({},async()=>{calls++;return{update(){},dispose(){},resize(){resized++}}});
+ try{
+  const button=s.d.getElementById('showTerritory'),map=s.d.getElementById('territoryMap');
+  const shown=()=>[button.getAttribute('aria-expanded'),map.hidden,button.hidden,button.textContent];
+  button.click();await tick();
+  assert.deepEqual(shown(),['true',false,false,'Hide territory']);
+  button.click();
+  assert.deepEqual(shown(),['false',true,false,'Show territory']);
+  button.click();
+  assert.deepEqual(shown(),['true',false,false,'Hide territory']);
+  assert.equal(calls,1);assert.equal(resized,1);
+ }finally{s.close()}
+});
 test('failed territory reveal keeps the market filters and lead list usable',async()=>{
  const s=await setup({},async()=>{throw new Error('Synthetic map failure')});
  try{

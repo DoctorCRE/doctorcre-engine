@@ -3,7 +3,7 @@ await ensureBrowserAssets();
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BOARD_STAGES,FILTER_STAGES,eligibleLead,leadTitle,visibleLeads,marketCounts,stageReview,undoReview } from '../js/leads-model.js';
-import {marketFeatures,marketLocation} from '../js/leads-territory-map.js';
+import {marketFeatures,marketLocation,renderLeadLocation} from '../js/leads-territory-map.js';
 import {lead,leads,detail,workspace,id,emptyQuietFollowUps} from './leads-workspace-fixture.mjs';
 import { readFile } from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
@@ -225,4 +225,20 @@ test('source email displays the saved summary and original outside the current p
   panel = [...d.querySelectorAll('.detail-panel')].find(node => node.querySelector('h3')?.textContent === 'Source email');
   assert.equal(panel.querySelector('p').textContent, 'Original email body');
  } finally { app.dispose(); w.close(); }
+});
+
+test('a lead\'s Where picture is drawn from the App\'s own territory data and marks only a known market', async () => {
+  const files = { '/data/leads-territory.geojson': 'data/leads-territory.geojson', '/data/leads-market-locations.json': 'data/leads-market-locations.json' };
+  const reads = [];
+  const fetchImpl = async path => { reads.push(path); return new Response(await readFile(new URL(`../${files[path]}`, import.meta.url))); };
+  const { document } = new JSDOM('<div id="where"></div>').window;
+  const root = document.getElementById('where');
+  const place = await renderLeadLocation(root, { city: 'Pensacola', state: 'FL' }, { fetchImpl });
+  assert.deepEqual([place.name, place.state], ['Pensacola', 'FL']);
+  assert.equal(root.querySelectorAll('svg.lead-location-map circle.spot').length, 1);
+  assert.ok(root.querySelectorAll('svg path.land').length > 0);
+  assert.equal(root.querySelector('p').textContent, 'Pensacola, FL · Market area only');
+  assert.equal(await renderLeadLocation(root, { city: 'Nowhere Demo', state: 'FL' }, { fetchImpl }), null);
+  assert.equal(root.textContent, 'Market not recorded');
+  assert.deepEqual(reads.sort(), Object.keys(files).sort());
 });

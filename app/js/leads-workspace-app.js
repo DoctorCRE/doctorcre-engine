@@ -2,7 +2,6 @@ import { dom } from "./ui-dom.generated.js";
 import { filedSendOutcome } from "./ui-send-outcome.generated.js";
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
 import { mountEngineDirectorySelection } from "./ui-directory-selection.generated.js";
-import { mountSavedListViews } from "./ui-saved-list-views.generated.js";
 import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
 import { scrollAtEdge } from './touch-layout.js';
@@ -29,7 +28,7 @@ import { mountAutoRefresh, mountLiveRefresh, updatedLabel } from "./auto-refresh
 import { mountLiveRefresh as subscribeLive } from "./ui-live-channel.generated.js";
 import { BOARD_STAGES, FILTER_STAGES, stageLabel, normalizedStage, eligibleLead, leadTitle, leadMarket, marketKey, specialtyKey,
   visibleLeads, marketCounts, quietLeadIndex, quietFollowUp, stageReview, automaticMove, undoReview, leadTimestamp, leadReachability } from "./leads-model.js";
-import { mountTerritoryMap } from "./leads-territory-map.js";
+import { mountTerritoryMap, renderLeadLocation } from "./leads-territory-map.js";
 
 const historyKeys = { correspondence: "id", stage_history: "event_id" };
 const historyKinds = Object.keys(historyKeys);
@@ -201,7 +200,7 @@ export function createSharedNote(target, actor, onSaved) {
   return { mount, preserve, unmount: () => forms.clear() };
 }
 
-export function mountLeadsWorkspace(doc = document, client = createLeadBoardClient(), { mapFactory = mountTerritoryMap } = {}) {
+export function mountLeadsWorkspace(doc = document, client = createLeadBoardClient(), { mapFactory = mountTerritoryMap, locationFactory = renderLeadLocation } = {}) {
   const { el, fragment } = dom(doc);
   const $ = id => doc.getElementById(id), win = doc.defaultView || globalThis.window;
   const parseLeadRoute = search => {
@@ -1148,12 +1147,42 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     $("leadDetail").scrollTop = scroll;
   }
 
+  // Stage, score and the actions available now share one bar at the top of the lead.
+  function leadCommandBar(detail, move, undo) {
+    return el("section", { "class": "detail-summary" },
+      el("label", { "class": "detail-stage" },
+        "Stage",
+        el("select", { "id": "detailStage" },
+          FILTER_STAGES.filter(([key]) => key !== "do_not_contact").map(([key,text]) => el("option", { "value": key, ...(normalizedStage(detail) === key ? { "selected": "" } : null) }, text)),
+        ),
+      ),
+      detail.score == null ? "" : el("div", { "class": "detail-score-box" },
+        el("h3", null, "Lead score"),
+        el("div", { "class": "detail-score" }, Math.round(Number(detail.score)), el("span", null, "/ 100")),
+      ),
+      leadDetailActions(detail, move, undo),
+    );
+  }
+
+  // The location picture is drawn once per lead and market and kept across repaints.
+  let leadLocation = null;
+  function mountLeadLocation(detail) {
+    const slot = $("detailBody").querySelector("[data-lead-location]");
+    const key = [detail.id, detail.city, detail.state].join("|");
+    if (leadLocation?.key === key) { slot.replaceWith(leadLocation.node); return; }
+    leadLocation = { key, node: slot };
+    const body = slot.querySelector(".lead-location-body");
+    locationFactory(body, detail).catch(() => {
+      body.replaceChildren(fragment(el("p", { "class": "empty" }, "Map unavailable")));
+      if (leadLocation?.node === slot) leadLocation = null;
+    });
+  }
+
   function leadDetailActions(detail, move, undo) {
     return el("div", { "class": "detail-actions" },
       reachOutButton(detail),
       claimButton(el, detail),
       turnIntoDealLink(el, detail),
-      "\n        ",
       move ? el("div", { "class": "auto-move" },
         "Moved automatically: ",
         move.reason || "stage updated",
@@ -1161,9 +1190,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
         shortDate(move.evidence_date || move.occurred_at, !!move.evidence_date),
         undo ? el("button", { "data-undo": detail.id }, "Undo") : "",
       ) : "",
-      "\n        ",
       detail.possible_clients.map(match => el("button", { "class": "client-hint", "data-link": detail.id, "data-client-id": match.client_id }, "Link to client ", match.name)),
-      "\n      ",
     );
   }
 
@@ -1186,31 +1213,31 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const selectedKind = researchSubject === detail.id ? researchKind : '';
     const selectedAttention = researchSubject === detail.id ? researchAttention : '';
     clearGuidance();
-    $("detailBody").replaceChildren(fragment([el("section", { "class": "detail-summary" },
-      detail.score == null ? "" : el("div", null,
-        el("h3", null, "Lead score"),
-        el("div", { "class": "detail-score" }, Math.round(Number(detail.score)), el("span", null, "/ 100")),
+    $("detailBody").replaceChildren(fragment([
+      leadCommandBar(detail, move, undo),
+      becameDeal ? el("p", { "class": "detail-archive-reason" }, "Became a deal.") : "",
+      el("p", { "id": "leadReadOnly", "hidden": "" }, readOnlyMessage),
+      linkedLeadStep(detail),
+      addNote ? el("section", { "class": "detail-panel", "data-step-slot": "" }) : "",
+      el("div", { "class": "detail-overview" },
+        contact,
+        leadPlansPanel(detail, plan, planDetails, leaseDate),
+        el("section", { "class": "detail-panel lead-location", "data-lead-location": "" }, el("h3", null, "Where"), el("div", { "class": "lead-location-body" })),
       ),
-      el("label", null,
-        "Stage",
-        el("select", { "id": "detailStage" },
-          FILTER_STAGES.filter(([key]) => key !== "do_not_contact").map(([key,text]) => el("option", { "value": key, ...(normalizedStage(detail) === key ? { "selected": "" } : null) }, text)),
-        ),
-      ),
-    ), "\n      ", becameDeal ? el("p", { "class": "detail-archive-reason" }, "Became a deal.") : "", "\n      ", el("p", { "id": "leadReadOnly", "hidden": "" }, readOnlyMessage), "\n      ", linkedLeadStep(detail), "\n      ", addNote ? el("section", { "class": "detail-panel", "data-step-slot": "" }) : "", "\n      ", leadDetailActions(detail, move, undo), el("div", { "class": "detail-overview" },
-      contact,
-      "\n      ",
-      leadPlansPanel(detail, plan, planDetails, leaseDate),
-      "\n      ",
-    ), "\n      ", leadSourceEmail(detail), "\n      ", docResults(detail.doc_results), "\n      ", renderTiming(doc, detail.opportunity_timing, true, !!leaseDate), "\n      ", el("div", { "id": "leadGuidance" }), el("div", { "id": "leadResearch" }), "\n      ", addNote || noteHistory ? el("section", { "class": "detail-panel" },
-      el("h3", null, notes.length ? "Shared notes" : "Shared note"),
-      addNote ? sharedNoteForm(doc) : "",
-      noteHistory,
-    ) : "", "\n      ", !dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? el("form", { "id": "activateProspect" },
-      el("p", null, "Mark active to return this prospect to the deal board."),
-      el("label", null, "Reason", el("input", { "name": "reason", "maxlength": "1000", "required": "" })),
-      el("button", { "type": "submit" }, "Mark active"),
-    ) : "", "\n      ", inquiries.detail(detail), leadHistoryPanels(detail)]));
+      leadSourceEmail(detail), docResults(detail.doc_results), renderTiming(doc, detail.opportunity_timing, true, !!leaseDate),
+      el("div", { "id": "leadGuidance" }), el("div", { "id": "leadResearch" }),
+      addNote || noteHistory ? el("section", { "class": "detail-panel" },
+        el("h3", null, notes.length ? "Shared notes" : "Shared note"),
+        addNote ? sharedNoteForm(doc) : "",
+        noteHistory,
+      ) : "",
+      !dealsSaveToEngine(doc) && detail.prospect_client_id && detail.prospect_engagement_status === "inactive" ? el("form", { "id": "activateProspect" },
+        el("p", null, "Mark active to return this prospect to the deal board."),
+        el("label", null, "Reason", el("input", { "name": "reason", "maxlength": "1000", "required": "" })),
+        el("button", { "type": "submit" }, "Mark active"),
+      ) : "",
+      inquiries.detail(detail), leadHistoryPanels(detail)]));
+    mountLeadLocation(detail);
     mountDetailNotes(detail, stepHost);
     mountDetailGuidance(detail, becameDeal, selectedKind, selectedAttention);
     bindDetailControls(detail);
@@ -1275,35 +1302,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       if (emailAcknowledgements.get(lead.id) === attempt) emailAcknowledgements.delete(lead.id);
     }
   }
-  const COPY_LINK_DONE = "Link copied";
-  const COPY_LINK_FAILED = "Could not copy link. Copy the address from your browser.";
-  let copyLinkTimer = null;
-  function setCopyLinkStatus(text) {
-    if (copyLinkTimer !== null) {
-      clearTimeout(copyLinkTimer);
-      copyLinkTimer = null;
-    }
-    $("copyLeadStatus").textContent = text;
-  }
   const leadLink = id => `${win.location.origin}/leads?lead=${encodeURIComponent(id)}`;
-  async function copyLeadLink() {
-    const id = state.detailId;
-    if (!id) return;
-    setCopyLinkStatus("");
-    const url = leadLink(id);
-    const clipboard = win.navigator?.clipboard;
-    try {
-      if (typeof clipboard?.writeText !== "function") throw new Error("clipboard unavailable");
-      await clipboard.writeText(url);
-    } catch {
-      if (state.detailId === id && $("leadDetail").open) setCopyLinkStatus(COPY_LINK_FAILED);
-      return;
-    }
-    if (state.detailId !== id || !$("leadDetail").open) return;
-    setCopyLinkStatus(COPY_LINK_DONE);
-    // eslint-disable-next-line no-restricted-syntax -- Single 2 s status, cleared on the next copy, lead change or close.
-    copyLinkTimer = setTimeout(() => setCopyLinkStatus(""), 2000);
-  }
 
   function showDetailLoading(id, lead, { intent, viewMode, updateUrl, trigger, savedTrigger, focusStage }) {
     inquiries.close();
@@ -1311,7 +1310,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (updateUrl && (viewMode === "beside" || viewMode === "page")) {
       setLeadUrl(id, viewMode, { replace: replacingBeside });
     }
-    setCopyLinkStatus("");
     clearGuidance();
     state.resumeDetail = intent;
     state.selectedId = id;
@@ -1721,36 +1719,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
       void readDetail(id, { viewMode: "beside", allowMissing: true, updateUrl: true, savedTrigger: trigger });
     },
   });
-  mountSavedListViews($("appTabsSlot") || $("refreshBoard").closest(".freshness"), {
-    feedbackAfter: $("leadBoardError"),
-    list: () => "leads",
-    actor: () => state.identityReady && state.board ? state.actor : null,
-    capture: () => new URLSearchParams(state.filters).toString(),
-    apply: (saved) => {
-      const params = new URLSearchParams(saved);
-      const leads = state.board.leads.filter(eligibleLead);
-      const allowed = {
-        reachability: [...new Set(leads.map(leadReachability).filter(Boolean))],
-        owner: ["unclaimed", ...leads.map(lead => lead.owner)],
-        stage: FILTER_STAGES.map(([key]) => key),
-        market: leads.map(marketKey),
-        specialty: leads.map(specialtyKey),
-      };
-      let omitted = false;
-      for (const [key, values] of Object.entries(allowed)) {
-        const value = params.get(key) || "";
-        const available = !value || values.includes(value);
-        state.filters[key] = available ? value : "";
-        omitted ||= !available;
-      }
-      const quiet = params.get("quiet") === "true";
-      state.filters.quiet = quiet && Boolean(state.quiet?.rows);
-      state.filters.search = params.get("search") || "";
-      $("leadSearch").value = state.filters.search;
-      render();
-      return omitted || (quiet && !state.filters.quiet);
-    },
-  });
   $("reachabilityFilter")?.addEventListener("change", event => { state.filters.reachability = event.target.value; render(); });
   quietFilter.addEventListener("click", () => { state.filters.quiet = !state.filters.quiet; render(); });
   // Markets past the strip's one line fold into a "+N" chip; folded chips leave the tab order.
@@ -1789,8 +1757,6 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   doc.fonts?.ready.then(foldMarkets);
   $("refreshBoard").addEventListener("click", () => { refresh(); });
   $("checkDetailPending").addEventListener("click", executePending);
-  $("copyLeadLink").addEventListener("click", () => { void copyLeadLink(); });
-  $("leadDetail").addEventListener("close", () => setCopyLinkStatus(""));
   const closeDetailFromUser = () => {
     if (!$("leadDetail").open) return;
     if (!closingSilently && !closingFromPopstate && parseLeadRoute(win.location.search)) {
@@ -1807,7 +1773,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     detailMode = null;
     delete $("leadDetail").dataset.view;
     delete doc.body.dataset.leadView;
-    setCopyLinkStatus(""); clearGuidance(); disposeLeadSinceLastVisit(); ++state.detailEpoch; if (state.detailId) state.resumeDetail = null; state.detailId = null; state.detail = null;
+    clearGuidance(); disposeLeadSinceLastVisit(); ++state.detailEpoch; if (state.detailId) state.resumeDetail = null; state.detailId = null; state.detail = null;
     if (closedId && !closingSilently && closedMode !== "page") {
       reopenLastRecord?.remember({ id: closedId, trigger: closedTrigger }, "leads");
     }
@@ -1915,7 +1881,7 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
           quickMenuStatus.textContent = "";
           try {
             await win.navigator.clipboard.writeText(leadLink(id));
-            quickMenuStatus.textContent = COPY_LINK_DONE;
+            quickMenuStatus.textContent = "Link copied";
           } catch {
             quickMenuStatus.textContent = "Could not copy link.";
           }
@@ -1992,22 +1958,38 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   win.addEventListener("pagehide", retireDetail);
   render();
   let disposed = false;
+  // The map loads on its first opening and is kept; later clicks only show or hide it.
+  let territoryLoaded = false;
+  function showTerritoryMap(open) {
+    const button = $("showTerritory");
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? "Hide territory" : "Show territory";
+    $("territoryMap").hidden = !open;
+  }
   $("showTerritory").addEventListener("click", async () => {
-    if (disposed) return;
     const button = $("showTerritory"), root = $("territoryMap");
+    if (disposed || button.disabled) return;
+    if (territoryLoaded) {
+      const open = root.hidden;
+      showTerritoryMap(open);
+      // A map drawn while hidden has no size, so it measures again on showing.
+      if (open) state.map?.resize();
+      return;
+    }
     button.disabled = true; button.textContent = "Loading territory…";
     button.setAttribute("aria-expanded", "true"); root.hidden = false;
     try {
       const map = await mapFactory(root, readDetail, { describeLead: id => leadTitle(leadById(id) || {}) });
       if (disposed) { map.dispose(); return; }
-      state.map = map; button.hidden = true;
+      state.map = map;
       if (!state.drag && !touch) render();
     } catch {
       if (disposed) return;
-      button.hidden = true;
       root.replaceChildren(fragment(el("p", { "class": "empty", "role": "status" }, "Map unavailable. Use the Market filter to find leads.")));
     }
-  }, { once: true });
+    territoryLoaded = true; button.disabled = false;
+    showTerritoryMap(true);
+  });
   function suspendPrivateView() {
     inquiries.clear();
     emailAcknowledgements.clear();

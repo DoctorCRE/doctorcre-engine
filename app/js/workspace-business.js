@@ -70,6 +70,8 @@ const dom = {
   reset: document.querySelector("#resetFilters"),
   tableFilters: document.querySelector("#tableFilters"),
   territories: document.querySelector("#vendorTerritories"),
+  territoryPicker: document.querySelector("#vendorTerritoryPicker"),
+  territoryList: document.querySelector("#vendorTerritoryList"),
   chips: document.querySelector("#chipBar"),
   notices: document.querySelector("#noticeRegion"),
   summary: document.querySelector("#resultSummary"),
@@ -282,6 +284,7 @@ function cardSectionHost(dataset, record) {
   const section = { key, subject, host: document.createElement("section"), stage: document.createElement("div"), handle: null };
   cardSection = section;
   section.host.className = `record-section ${kind.className}`;
+  section.host.id = "recordCardSection";
   section.stage.className = "client-deal-stage";
   dom.listRegion.closest(".result-column").append(section.stage);
   new MutationObserver(() => followCardStage(section)).observe(section.stage, { childList: true });
@@ -780,7 +783,7 @@ function vendorContactsHtml(record) {
       "\n    ",
     ));
   if (!contacts.length) return "";
-  return el("section", { "class": "record-section", "aria-label": "Vendor contacts" },
+  return el("section", { "class": "record-section vendor-contacts-section", "aria-label": "Vendor contacts" },
     el("h3", null, "Contacts & offices"),
     el("ul", { "class": "vendor-contacts" }, contacts),
   );
@@ -825,7 +828,7 @@ function conversationsHtml(record) {
         el("p", { "class": "entry-detail" }, vendorNote(entry.detail)),
       ) : '',
     ));
-  return linked || recent.length ? el("section", { "class": "record-section" }, el("h3", null, "Conversations"), el("ol", { "class": "network-list" }, linked, recent)) : '';
+  return linked || recent.length ? el("section", { "class": "record-section record-conversations" }, el("h3", null, "Conversations"), el("ol", { "class": "network-list" }, linked, recent)) : '';
 }
 
 function partnershipHtml(record) {
@@ -1068,17 +1071,19 @@ function renderVendorTerritories() {
     { id: "elsewhere", name: "Elsewhere", count: counts.elsewhere },
     { id: "no_territory", name: "No territory", count: counts.no_territory },
   ];
+  // One Territories button names the chosen territory; the choices wait in its popover.
+  const chosen = tiles.find(({ id }) => id && id === query.market);
+  const label = fragment([el("span", null, "Territories"), chosen ? el("span", { "class": "territory-picker-pill" }, chosen.name, " ", el("span", { "class": "tile-n" }, chosen.count)) : ""]);
+  if (!sameChildren(dom.territoryPicker, label)) dom.territoryPicker.replaceChildren(label);
   const focus = document.activeElement?.dataset.marketFilter;
   const content = fragment(tiles.map(({ id, name, count }) =>
     el("button", { "type": "button", "data-market-filter": id, "aria-pressed": (query.market ?? "") === id },
       el("span", null, name),
       el("span", { "class": "tile-n" }, count),
     )));
-  if (sameChildren(dom.territories, content)) return;
-  const scroll = dom.territories.scrollLeft;
-  dom.territories.replaceChildren(content);
-  dom.territories.scrollLeft = scroll;
-  if (focus !== undefined) focusWithoutScrolling(dom.territories.querySelector(`[data-market-filter="${CSS.escape(focus)}"]`));
+  if (sameChildren(dom.territoryList, content)) return;
+  dom.territoryList.replaceChildren(content);
+  if (focus !== undefined) focusWithoutScrolling(dom.territoryList.querySelector(`[data-market-filter="${CSS.escape(focus)}"]`));
 }
 
 // Inside one category the counts are the colors' key and a filter; Quiet asks the engine for quiet vendors only.
@@ -1468,9 +1473,11 @@ async function loadTiles() {
 
 const FOCUSABLE = 'summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-// Clients cards and vendor list cards are drawers; vendor tiles and People worth meeting keep the phone-only dialog.
+// A vendor list's card opens full screen at every width and a client's card is a drawer below a computer's width;
+// vendor tiles and People worth meeting keep the phone-only dialog. The large relationships view steps the card aside.
 function listDrawer() {
-  return drawerWidth.matches && (view.dataset === "clients" || !showsTiles(view.query))
+  const vendorList = view.dataset === "vendors" && !showsTiles(view.query);
+  return (vendorList || (drawerWidth.matches && view.dataset === "clients"))
     && document.body.dataset.directoryView !== "meetings" && !cardSection?.stage.childElementCount;
 }
 
@@ -2342,6 +2349,7 @@ function wireControls() {
   dom.territories?.addEventListener("click", (event) => {
     const market = event.target.closest("[data-market-filter]")?.dataset.marketFilter;
     if (market === undefined) return;
+    dom.territoryList.hidePopover?.();
     dom.listRegion.scrollTop = 0;
     updateQuery({ market: view.query.market === market ? "" : market });
   });

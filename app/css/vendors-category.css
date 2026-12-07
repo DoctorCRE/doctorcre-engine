@@ -7,8 +7,8 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
   --vendor-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
   --vendor-ground: var(--ground);
 
-  /* Territories and filters keep one line and slide sideways; a hairline fold marks chips past the row's edge. */
-  & :is(#vendorTerritories, #tableFilters) {
+  /* Filters keep one line and slide sideways; a hairline fold marks chips past the row's edge. */
+  & #tableFilters {
     flex-wrap: nowrap;
     gap: var(--space-1);
     overflow: auto hidden;
@@ -16,9 +16,9 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     scrollbar-width: none;
     container-type: scroll-state;
   }
-  & :is(#vendorTerritories, #tableFilters)::-webkit-scrollbar { display: none; }
-  & :is(#vendorTerritories > button, #tableFilters > button) { flex: none; max-width: none; }
-  & :is(#vendorTerritories, #tableFilters)::after {
+  & #tableFilters::-webkit-scrollbar { display: none; }
+  & #tableFilters > button { flex: none; max-width: none; }
+  & #tableFilters::after {
     content: "";
     position: sticky;
     right: 0;
@@ -32,20 +32,66 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     background: var(--vendor-ground);
   }
   @container scroll-state(scrollable: inline-end) {
-    & :is(#vendorTerritories, #tableFilters)::after { display: block; }
+    & #tableFilters::after { display: block; }
   }
 
+  /* Territories is one button at the start of the filter row; its choices open in a popover under it. */
+  & .vendor-table-controls { display: flex; align-items: center; min-width: 0; }
+  & #vendorTerritories { flex: none; margin: 0; }
+  & .vendor-table-controls #tableFilters { flex: 1; min-width: 0; }
+  & #vendorTerritoryPicker { flex: none; max-width: 20rem; anchor-name: --territory-picker; }
+  & #vendorTerritoryPicker::after { content: "▾" / ""; color: var(--fg-muted); font-size: var(--font-size-1); }
+  & .territory-picker-pill { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0 var(--space-2); border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+  & .territory-picker-list:popover-open {
+    position-anchor: --territory-picker;
+    inset: auto;
+    top: anchor(bottom);
+    left: anchor(left);
+    position-try-fallbacks: flip-block;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+    width: min(30rem, calc(100vw - 2 * var(--space-3)));
+    max-height: min(26rem, 70dvh);
+    margin: var(--space-1) 0 0;
+    padding: var(--space-2);
+    border: var(--hairline-width) solid var(--vendor-edge);
+    border-radius: var(--radius-3);
+    background: var(--surface-1);
+    color: var(--fg);
+    box-shadow: var(--shadow-overlay);
+    overflow: hidden auto;
+    overscroll-behavior: contain;
+  }
+  & .territory-picker-list > button {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2);
+    min-height: 32px;
+    padding: 0 var(--space-2);
+    border: var(--hairline-width) solid transparent;
+    border-radius: var(--radius-2);
+    background: transparent;
+    color: var(--fg);
+    font: inherit;
+    text-align: start;
+    cursor: pointer;
+  }
+  & .territory-picker-list > button:first-child { grid-column: 1 / -1; }
+  & .territory-picker-list > button:hover { background: var(--surface-2); }
+  & .territory-picker-list > button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
+  & .territory-picker-list .tile-n { margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); }
+
   /* Tiles, counts and fields carry a 3:1 edge; the chosen one adds a ring in the text color, never a tint alone. */
-  & #vendorTerritories > button { border: var(--hairline-width) solid var(--vendor-edge); background: transparent; }
-  & #vendorTerritories > button .tile-n { color: var(--fg-muted); }
+  & #vendorTerritoryPicker { border: var(--hairline-width) solid var(--vendor-edge); background: transparent; }
   & .filter-count { border-color: var(--vendor-edge); }
-  & :is(#vendorTerritories > button, .filter-count)[aria-pressed="true"] {
+  & :is(.territory-picker-list > button, .filter-count)[aria-pressed="true"] {
     border-color: var(--fg);
     background: var(--surface-3);
     color: var(--fg);
     box-shadow: inset 0 0 0 var(--hairline-width) var(--fg);
   }
-  & :is(#vendorTerritories > button, .filter-count)[aria-pressed="true"] .tile-n { color: var(--fg); }
+  & :is(.territory-picker-list > button, .filter-count)[aria-pressed="true"] .tile-n { color: var(--fg); }
   & #searchInput { border-color: var(--vendor-edge); }
 
   /* The chosen vendor is tinted and marked at its start. */
@@ -89,11 +135,12 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     & .business-shell > * { flex: none; margin: 0; }
     & .search-dock.glass { position: static; padding: var(--space-1) var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); background: transparent; }
     & .search-dock .table-filters { margin: 0; padding: 0; }
-    & #vendorTerritories { margin: 0; padding: var(--space-2) 0 var(--space-2) var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
-    & .vendor-table-controls #tableFilters { margin: 0; padding: var(--space-2) 0 var(--space-2) var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
+    & .vendor-table-controls { border-block-end: var(--hairline-width) solid var(--hairline); }
+    & #vendorTerritories { padding: var(--space-2) 0 var(--space-2) var(--space-2); }
+    & .vendor-table-controls #tableFilters { margin: 0; padding: var(--space-2) 0 var(--space-2) var(--space-2); }
     & .filter-count { min-height: 28px; }
     & #tableFilters > .quiet-filter { margin-inline-end: var(--space-2); }
-    & #vendorTerritories > button { min-height: 28px; }
+    & #vendorTerritoryPicker { min-height: 28px; }
     & #noticeRegion { padding: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
     & #noticeRegion:empty { display: none; }
 
@@ -183,7 +230,7 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
 /* Below a computer the page scrolls; territories and filters keep one sideways row each. */
 @media (width < 1024px) {
   body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-view="meetings"], [data-record-view="page"]) {
-    & #vendorTerritories { margin-block-end: var(--space-1); padding: 3px 0 3px 3px; }
+    & #vendorTerritories { padding: 3px 0 3px 3px; }
     & #tableFilters { padding: 3px 0 3px 3px; }
     /* A row's facts share its width, so a long territory or date shortens instead of pushing the row past the screen. */
     @container (width < 36rem) {
@@ -235,8 +282,64 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
 /* Every control in the list and the card is a full touch target on a touch screen. */
 @media (hover: none) and (pointer: coarse) and (width < 1024px) {
   body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-view="meetings"], [data-record-view="page"]) {
-    & :is(#vendorTerritories > button, .filter-count, .record-item > [data-quick-menu], #searchInput) { min-height: 44px; }
+    & :is(#vendorTerritoryPicker, .territory-picker-list > button, .filter-count, .record-item > [data-quick-menu], #searchInput) { min-height: 44px; }
     & #recordPanel :is(button, summary, select, input:not([type="checkbox"], [type="radio"]), textarea, .action, .panel-back) { min-height: 44px; }
     & #recordPanel :is(a:not(.action, .panel-back)) { display: inline-flex; align-items: center; min-height: 44px; }
+  }
+}
+
+/*
+ * A vendor opened from the list takes the whole screen as a focus view (owner walkthrough, issue #2388): one head row
+ * stays put with Close while the sections scroll. The large relationships view still steps the card aside until its Back.
+ */
+@media (width >= 768px) {
+  body[data-directory="vendors"].record-open:has(#directoryTiles[hidden]):not([data-directory-view="meetings"], [data-record-view="page"]) {
+    --focus-gutter: max(var(--space-6), calc((100vw - 1180px) / 2));
+
+    &.has-app-layout aside#recordPanel.record-card {
+      position: fixed;
+      inset: 0;
+      z-index: 2001;
+      width: auto;
+      max-width: none;
+      max-height: none;
+      padding: 0 var(--focus-gutter) var(--space-7);
+      border: 0;
+      border-radius: 0;
+      background: var(--surface-1);
+      box-shadow: none;
+      transform: none;
+      overflow: hidden auto;
+      overscroll-behavior: contain;
+    }
+    /* A full screen needs no fold line over its last row. */
+    & #recordPanel::after { display: none; }
+    /* One head row: the vendor, its relationship, its actions and Close. */
+    & .record-card .record-panel-head {
+      grid-template-columns: minmax(0, 1fr) auto auto auto;
+      column-gap: var(--space-4);
+      margin: 0 calc(-1 * var(--focus-gutter)) var(--space-5);
+      padding: var(--space-3) var(--focus-gutter);
+    }
+    & .record-card :is(.record-panel-title, .record-relationship, .record-panel-actions, .panel-close) { grid-row: 1; align-self: center; }
+    & .record-card .record-panel-title { grid-column: 1; }
+    & .record-card .record-relationship { grid-column: 2; }
+    & .record-card .record-panel-actions { grid-column: 3; }
+    & .record-card .panel-close { grid-column: 4; }
+    & .record-card .record-panel-status { grid-row: 2; }
+    & .record-card .record-panel-head h2 { font-size: var(--font-size-4); }
+    & .record-card :is(.panel-back, .quick-add-trigger) { display: none; }
+    & .record-card .record-panel-body { gap: var(--space-6); }
+  }
+}
+
+/* On a computer the focus view reads in two columns: the vendor's people and terms beside Relationships, then the rest across. */
+@media (width >= 1024px) {
+  body[data-directory="vendors"].record-open:has(#directoryTiles[hidden]):not([data-directory-view="meetings"], [data-record-view="page"]) {
+    & .record-card .record-panel-body { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6) var(--space-7); align-items: start; }
+    & .record-card .record-panel-body > * { grid-column: 1 / -1; order: 1; }
+    & .record-card .record-panel-body > :is([data-step-slot], [data-party-step], .vendor-outreach, .vendor-contacts-section, .relationship-section, .client-needs) { grid-column: 1; order: 0; }
+    & .record-card .record-panel-body > #recordCardSection { grid-column: 2; grid-row: 1 / span 3; order: 0; }
+    & .record-card .vendor-contacts { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
   }
 }

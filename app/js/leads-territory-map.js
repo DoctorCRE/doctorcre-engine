@@ -23,12 +23,11 @@ export function marketFeatures(groups) {
     ({ type: "Feature", id: place.id, properties: { key: group.key, place: place.name, count: leadIds.length, leadIds, actionCount },
       geometry: { type: "Point", coordinates: place.position } }))) };
 }
+const TERRITORY_SHAPES = "/data/leads-territory.geojson", MARKET_PLACES = "/data/leads-market-locations.json";
+const readJson = (fetchImpl, path, signal) => fetchImpl(path, { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); });
 export async function mountTerritoryMap(root, selectLead, { signal, markets = operatingTerritory, padding = 32, describeLead = id => id, loadMapLibre, fetchImpl = fetch } = {}) {
   const { el } = domElements(root.ownerDocument);
-  const [geometry, places] = await Promise.all([
-    fetchImpl("/data/leads-territory.geojson", { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); }),
-    fetchImpl("/data/leads-market-locations.json", { signal }).then(r => { if (!r.ok) throw new Error("Map unavailable"); return r.json(); }),
-  ]);
+  const [geometry, places] = await Promise.all([readJson(fetchImpl, TERRITORY_SHAPES, signal), readJson(fetchImpl, MARKET_PLACES, signal)]);
   // The map paints from the page's colour tokens so it follows the theme; with no
   // stylesheet it paints nothing rather than inventing a colour.
   const doc = root.ownerDocument, view = doc.defaultView;
@@ -296,4 +295,50 @@ export async function mountTerritoryMap(root, selectLead, { signal, markets = op
   return { resize() { map.resize(); }, locate(lead) { return marketLocation(lead, places); },
     update(groups, leadId) { latest=groups;selected=leadId;draw(); },
     dispose() {root.removeEventListener("mouseleave",leavePreview);doc.removeEventListener("keydown",dismissPreview);closePreview();closePicker(false);legend.remove();map.off("movestart",closePreview);map.off("moveend",draw);map.off("resize",refit);themes?.disconnect();for(const item of markers.values())item.marker.remove();shell.destroy();} };
+}
+
+// A lead's general location: the territory's own shapes drawn as a still picture with the lead's
+// market marked, read once from the App's static data, so it needs no map library or tiles.
+const territoryReads = new WeakMap();
+function readTerritory(fetchImpl) {
+  let read = territoryReads.get(fetchImpl);
+  if (!read) {
+    read = Promise.all([readJson(fetchImpl, TERRITORY_SHAPES), readJson(fetchImpl, MARKET_PLACES)]).then(([geometry, places]) => ({ geometry, places }));
+    read.catch(() => territoryReads.delete(fetchImpl));
+    territoryReads.set(fetchImpl, read);
+  }
+  return read;
+}
+function locationFrame(places, place) {
+  const points = [...operatingTerritory.map(market => marketLocation(market, places)).filter(Boolean), place].map(item => item.position);
+  const lons = points.map(([lon]) => lon), lats = points.map(([, lat]) => lat), pad = .35;
+  return { west: Math.min(...lons) - pad, east: Math.max(...lons) + pad, south: Math.min(...lats) - pad, north: Math.max(...lats) + pad };
+}
+function locationPicture(doc, geometry, frame, place) {
+  const scale = 100, squeeze = Math.cos(((frame.north + frame.south) / 2) * Math.PI / 180);
+  const width = (frame.east - frame.west) * squeeze * scale, height = (frame.north - frame.south) * scale;
+  const project = ([lon, lat]) => `${((lon - frame.west) * squeeze * scale).toFixed(1)} ${((frame.north - lat) * scale).toFixed(1)}`;
+  const { svg } = domElements(doc);
+  const picture = svg("svg", { viewBox: `0 0 ${width.toFixed(1)} ${height.toFixed(1)}`, class: "lead-location-map", role: "img", "aria-label": `${place.name}, ${place.state} on the territory map` });
+  picture.append(svg("rect", { class: "water", width: width.toFixed(1), height: height.toFixed(1) }));
+  const inFrame = rings => rings.flat().some(([lon, lat]) => lon >= frame.west - 2 && lon <= frame.east + 2 && lat >= frame.south - 2 && lat <= frame.north + 2);
+  for (const feature of geometry.features) {
+    const polygons = feature.geometry.type === "Polygon" ? [feature.geometry.coordinates] : feature.geometry.coordinates;
+    const shown = polygons.filter(inFrame);
+    if (!shown.length) continue;
+    const d = shown.flatMap(rings => rings.map(ring => `M${ring.map(project).join("L")}Z`)).join("");
+    picture.append(svg("path", { class: feature.properties.role === "territory" ? "land" : "context", d }));
+  }
+  const [x, y] = project(place.position).split(" ").map(Number);
+  picture.append(svg("circle", { class: "area", cx: x, cy: y, r: 22 }), svg("circle", { class: "spot", cx: x, cy: y, r: 6 }));
+  return picture;
+}
+export async function renderLeadLocation(root, lead, { fetchImpl = fetch } = {}) {
+  const { geometry, places } = await readTerritory(fetchImpl);
+  const doc = root.ownerDocument, { el } = domElements(doc);
+  const place = marketLocation(lead, places);
+  root.replaceChildren(...childNodes(place
+    ? [locationPicture(doc, geometry, locationFrame(places, place), place), el("p", null, `${place.name}, ${place.state}`, el("small", null, " · Market area only"))]
+    : [el("p", { class: "empty" }, "Market not recorded")]));
+  return place;
 }
