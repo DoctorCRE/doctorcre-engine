@@ -984,3 +984,166 @@
     min-height: 44px;
   }
 }
+
+.deal-lease-launch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-block-end: var(--space-2);
+}
+
+.deal-lease-launch select {
+  max-inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.lease-review-dialog {
+  inline-size: min(48rem, calc(100% - var(--space-4)));
+  max-block-size: calc(100dvh - var(--space-4));
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.lease-review-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.lease-review-dialog > header {
+  flex: none;
+  padding: var(--space-3) var(--space-4);
+  align-items: center;
+}
+
+.lease-review-form {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.lease-review-body {
+  display: grid;
+  gap: var(--space-3);
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-3) var(--space-4);
+}
+
+.lease-review-dialog p,
+.lease-review-dialog fieldset {
+  margin: 0;
+}
+
+.lease-review-fields,
+.lease-review-section {
+  display: grid;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  padding: 0;
+  border: 0;
+}
+
+.lease-review-section > legend {
+  inline-size: 100%;
+  padding: var(--space-2) 0;
+  border-block-start: var(--hairline-width) solid var(--hairline);
+  font-weight: var(--font-weight-strong);
+}
+
+.lease-review-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.lease-review-field {
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.lease-review-dialog :is(input:not([type="checkbox"]), select, textarea),
+.deal-lease-launch select {
+  min-block-size: var(--touch);
+  padding: var(--space-1) var(--space-2);
+  border: var(--hairline-width) solid var(--documents-edge);
+  border-radius: var(--radius-2);
+  background: var(--surface-2);
+  color: var(--fg);
+  font: inherit;
+}
+
+.lease-review-dialog :is(input:not([type="checkbox"]), select, textarea) {
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.lease-review-option {
+  display: flex;
+  align-items: center;
+  min-block-size: var(--touch);
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.lease-review-muted,
+.lease-review-dialog [data-lease-evidence] {
+  color: var(--fg-muted);
+  font-size: var(--font-size-1);
+}
+
+.lease-review-dialog :is([data-lease-evidence="missing"], [data-lease-evidence="contradictory"]),
+.lease-review-warning,
+.lease-review-section [role="alert"] {
+  border-inline-start: var(--space-1) solid var(--documents-edge);
+  padding-inline-start: var(--space-2);
+  color: var(--fg);
+}
+
+.lease-review-dialog .lease-review-form > footer {
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-4);
+}
+
+.lease-review-form > footer > button {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.lease-saved {
+  display: grid;
+  gap: var(--space-1);
+  max-block-size: 9rem;
+  margin-block-end: var(--space-2);
+  padding-block-end: var(--space-2);
+  border-block-end: var(--hairline-width) solid var(--hairline);
+  overflow-y: auto;
+  font-size: var(--font-size-1);
+}
+
+.lease-saved dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+
+.lease-saved dd {
+  margin: 0;
+  color: var(--fg-muted);
+}
+
+@media (width < 600px) {
+  .lease-review-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .lease-review-dialog .lease-review-form > footer {
+    flex-wrap: wrap;
+  }
+}

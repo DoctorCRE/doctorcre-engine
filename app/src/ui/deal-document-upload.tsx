@@ -1,5 +1,4 @@
-import { createRef, type FormEvent, type RefObject, useId, useRef, useState } from "react";
-import { createRoot } from "react-dom/client";
+import { type FormEvent, type RefObject, useId, useRef, useState } from "react";
 import type { FiledDocumentReceipt } from "../../../shared/documents.ts";
 
 // The engine seeds these document_kind slugs in schema/copy-deal-files.sql.
@@ -12,10 +11,10 @@ const documentTypes = [
   ["other", "Other"],
 ] as const;
 type DocumentKind = (typeof documentTypes)[number][0];
-type DealDocument = { id: string; name: string; kind: string | null; version: number };
+type DealDocument = { id: string; name: string; kind: string | null; version: number; content_type?: string };
 type Selection = { file: File; kind: DocumentKind; replaces: string };
 type Attempt = Selection & { key: string };
-type Props = {
+export type DealDocumentUploadProps = {
   dealId: string;
   documents: DealDocument[];
   request(path: string, init: RequestInit): Promise<Response>;
@@ -56,7 +55,7 @@ function isFiledDocument(body: unknown, dealId: string): body is FiledDocumentRe
 
 export async function sendDocument(
   record: FilingRecord,
-  request: Props["request"],
+  request: DealDocumentUploadProps["request"],
   attempt: Attempt,
   signal: AbortSignal,
 ) {
@@ -98,7 +97,9 @@ export function fileRefusal(file: File) {
     return documentRefusalMessages.get("unsupported_file");
 }
 
-function DealDocumentUpload(props: Props & { signal: AbortSignal; fileInput: RefObject<HTMLInputElement | null> }) {
+export function DealDocumentUpload(
+  props: DealDocumentUploadProps & { signal: AbortSignal; fileInput: RefObject<HTMLInputElement | null> },
+) {
   const [kind, setKind] = useState<DocumentKind | "">("");
   const [replaces, setReplaces] = useState("");
   const [busy, setBusy] = useState(false);
@@ -258,33 +259,4 @@ function DealDocumentUpload(props: Props & { signal: AbortSignal; fileInput: Ref
       <p role="status">{message}</p>
     </form>
   );
-}
-
-export function mountDealDocumentUpload(element: HTMLElement, props: Props) {
-  const root = createRoot(element);
-  const controller = new AbortController();
-  const fileInput = createRef<HTMLInputElement>();
-  const hasUnsavedChanges = () => Boolean(fileInput.current?.files?.length);
-  function update(documents: DealDocument[]) {
-    root.render(
-      <DealDocumentUpload {...props} documents={documents} signal={controller.signal} fileInput={fileInput} />,
-    );
-  }
-  update(props.documents);
-  return {
-    update,
-    hasUnsavedChanges,
-    confirmLeave() {
-      const input = fileInput.current;
-      if (!input || !hasUnsavedChanges()) return true;
-      if (!element.ownerDocument.defaultView?.confirm("Leave this deal and discard the selected file?")) return false;
-      // Browser Back retries the navigation after the partner confirms.
-      input.value = "";
-      return true;
-    },
-    dispose() {
-      controller.abort();
-      root.unmount();
-    },
-  };
 }
