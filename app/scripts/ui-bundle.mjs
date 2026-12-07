@@ -100,6 +100,7 @@ export const UI_ENTRIES = {
   'ui-client-portal-sign-in': 'client-portal/sign-in',
   'ui-timeline': 'timeline',
   'ui-deal-plan': 'deal-plan',
+  'ui-commission-installment': 'commission-installment',
   'ui-page-placeholders': 'page-placeholders',
   'ui-deal-tours': 'deal-tours',
   'ui-deal-tour-plans': 'deal-tour-plans',

@@ -518,3 +518,10 @@ button.crumb:focus-visible { color: var(--fg); }
 
 .skip:not(:focus) { clip-path: inset(50%); }
 .skip:focus { min-width: var(--touch); min-height: var(--touch); align-content: center; }
+
+.commission-installment summary { display: flex; align-items: center; min-block-size: var(--touch); width: fit-content; color: var(--fg-muted); cursor: pointer; }
+.commission-installment summary:hover { color: var(--fg); }
+.commission-installment .commission-installment-form { display: grid; gap: var(--space-2); padding: var(--space-2) 0; border: 0; border-radius: 0; background: transparent; }
+.commission-installment-form label { display: grid; gap: var(--space-1); min-inline-size: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
+.commission-installment-form input { min-inline-size: 0; min-block-size: var(--touch); max-inline-size: 100%; }
+.commission-installment-form .btn { justify-self: start; min-block-size: var(--touch); }

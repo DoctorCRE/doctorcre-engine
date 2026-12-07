@@ -38,6 +38,7 @@ const NEXT_CREATION_REFUSALS = new Set([
 
 const clientCopyPath = (deal) => `/api/engine/deals/${encodeURIComponent(deal)}/playbook-snapshots`;
 const clientCopyFile = (deal, snapshot) => `${clientCopyPath(deal)}/${encodeURIComponent(snapshot)}`;
+const installmentsPath = deal => `/api/engine/deals/${encodeURIComponent(deal)}/commission-installments`;
 
 export { dealTypeLabel } from './client.js';
 export { createCurrentRead } from './current-read.mjs';
@@ -96,7 +97,8 @@ export function createLiveClient(opts = {}) {
       body: JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw Object.assign(Error('Save refused'), { status: response.status, payload: data });
-    if (typeof data?.[receipt] !== 'string') throw Error('Save receipt unavailable');
+    if (typeof receipt === 'function' ? !receipt(data) : typeof data?.[receipt] !== 'string')
+      throw Error('Save receipt unavailable');
     return { ok: true, data, sent: body };
   };
   const sessionCommands = createRetainedCommands({ scope: commandSession });
@@ -333,6 +335,12 @@ export function createLiveClient(opts = {}) {
     },
     async getInvoiceTracker({ signal } = {}) { return rpc('read-invoice-tracker', {}, signal); },
     async markInvoicePaid(args) { return write('record-commission-receipt', args, opts.writeTimeoutMs || 10_000); },
+    pendingCommissionInstallment(deal) { return sessionCommands.pending(installmentsPath(deal)); },
+    async recordCommissionInstallment(deal, args) {
+      const path = installmentsPath(deal);
+      return this.savePartnerRecord(path, path, data => data?.ok === true && typeof data.id === 'string'
+        && Number.isSafeInteger(data.base_version) && data.base_version > 0, args);
+    },
     async undoAutomaticPhaseMove(args) { return write('undo-automatic-phase-move', args); },
     async undoInvoiceClose(args) { return write('undo-invoice-close', args); },
     async listPracticeOrigination({signal, ...args} = {}) { return rpc('list-practice-origination', args, signal); },

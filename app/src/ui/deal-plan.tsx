@@ -12,9 +12,11 @@ import {
   forwardLinks,
   PHASES,
   type Plan,
+  type ProofRecord,
   partner,
   phaseBar,
   previewPlanDates,
+  proofRecordLabel,
   range,
   rowDay,
   type SourceStep,
@@ -128,7 +130,7 @@ function PlanDateList({
               {PHASES[row.phase]}
               {row.kind === "step" && ` · ${row.owner}`}
             </span>
-            <span>
+            <span data-tone={row.kind === "todo" && row.proofConflict ? "soon" : undefined}>
               {start && start !== day && `From ${dayText(start, today)} · `}
               {row.when ?? (start ? "No end date recorded" : "No date recorded")}
             </span>
@@ -138,6 +140,63 @@ function PlanDateList({
       ))}
     </ul>
   );
+}
+
+function ProofRecords({
+  label,
+  records,
+  today,
+  conflict,
+}: {
+  label: string;
+  records: ProofRecord[];
+  today: string;
+  conflict?: boolean;
+}) {
+  return (
+    <>
+      <h4 data-tone={conflict ? "soon" : undefined}>{label}</h4>
+      <ul>
+        {records.map((record) => (
+          <li key={`${record.source_kind}:${record.source_id}`}>{proofRecordLabel(record, today)}</li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+function TodoProof({ row, today }: { row: Extract<Plan["rows"][number], { kind: "todo" }>; today: string }) {
+  const { settlement } = row;
+  switch (settlement?.state) {
+    case "proved_on_day":
+    case "proved_day_unknown":
+      return (
+        <div className="deal-plan-proof">
+          <p>Automatically proved</p>
+          <ProofRecords label="Proof source" records={[settlement.source]} today={today} />
+          {settlement.corroborating.length > 0 && (
+            <ProofRecords label="Corroborating records" records={settlement.corroborating} today={today} />
+          )}
+        </div>
+      );
+    case "conflict":
+      return (
+        <div className="deal-plan-proof">
+          <ProofRecords label="Conflicting records" records={settlement.sources} today={today} conflict />
+        </div>
+      );
+    case "partner_checked":
+      return <p>Checked by {partner(settlement.by) ?? "a partner"}</p>;
+    case "partner_skipped":
+      return (
+        <>
+          <p>Skipped by {partner(settlement.by) ?? "a partner"}</p>
+          {settlement.skip_reason && <p>{settlement.skip_reason}</p>}
+        </>
+      );
+    default:
+      return row.state === "skipped" && row.skip_reason ? <p>{row.skip_reason}</p> : null;
+  }
 }
 
 function PlanScreen(props: Inputs) {
@@ -578,8 +637,12 @@ function PlanScreen(props: Inputs) {
   if (panel?.kind === "item" && !selected) setPanel(undefined);
   const edit = selected && panel?.kind === "item" ? panel.edit : undefined;
   const selectedDay = selected ? rowDay(selected) : null;
-  const selectedDate = selected?.kind === "todo" ? selected.when : selectedDay && dayText(selectedDay, today);
   const selectedFacts = selected ? factsFor(selected.id) : undefined;
+  const selectedTodo = selectedFacts?.kind === "todo" ? selectedFacts : undefined;
+  const selectedDate =
+    selectedTodo && (!selectedTodo.settlement || selectedTodo.settlement.state === "open")
+      ? selected?.when
+      : selectedDay && dayText(selectedDay, today);
   const stepVersion = selected ? sourceSteps.get(selected.id)?.change_id : null;
   const canSetDate =
     (selected?.kind === "step" &&
@@ -726,9 +789,7 @@ function PlanScreen(props: Inputs) {
       <h3>{selected.name}</h3>
       <p>{selected.kind === "step" ? selected.owner : PHASES[selected.phase]}</p>
       {selectedDate && <p>{selectedDate}</p>}
-      {selectedFacts?.kind === "todo" && selectedFacts.state === "skipped" && selectedFacts.skip_reason && (
-        <p>{selectedFacts.skip_reason}</p>
-      )}
+      {selectedTodo && <TodoProof row={selectedTodo} today={today} />}
       {props.mode === "plan" && props.openWorkflow?.items.has(selected.id) && selected.kind === "todo" && (
         <button
           className="btn workflow-touch"

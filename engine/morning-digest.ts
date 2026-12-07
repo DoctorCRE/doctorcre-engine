@@ -193,7 +193,7 @@ async function sweepMorningDigests(
 			${candidates.map((row) => row.scheduled_for)}::timestamptz[],
 			${candidates.map((row) => morningDigestDedupeKey(row.user_id, row.summary_on))}::text[]
 		) as rows(user_id, summary_on, scheduled_for, dedupe_key)
-		on conflict (user_id, summary_on) do nothing
+		on conflict do nothing
 		returning id
 	`.execute(tx);
 
