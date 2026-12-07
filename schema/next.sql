@@ -5096,6 +5096,11 @@ create table doc_conversation (
 	created_at timestamptz not null default now(),
 	forked_from_turn_id uuid,
 	forked_from_conversation_id uuid,
+	title text constraint doc_conversation_title check (
+		length(btrim(title)) between 1 and 120 and title = btrim(title)),
+	pinned_at timestamptz,
+	archived_at timestamptz,
+	seen_at timestamptz,
 	unique (id, owner_user_id),
 	constraint doc_conversation_fork_pair check (
 		(forked_from_turn_id is null) = (forked_from_conversation_id is null)
@@ -5124,6 +5129,7 @@ create table doc_turn (
 	claim_state jsonb,
 	answer jsonb check (jsonb_typeof(answer) = 'object'),
 	answered_by text default 'claude' constraint doc_turn_answered_by check (answered_by in ('claude', 'codex', 'grok', 'gemini', 'backup')),
+	answered_at timestamptz,
 	requeued_at timestamptz,
 	confirmation_key uuid unique references save_receipt (idempotency_key) deferrable initially deferred,
 	cancelled_while_waiting boolean not null default false,
@@ -5171,6 +5177,18 @@ create trigger stamp_doc_turn_requeue before update of state on doc_turn
 	for each row when (old.state <> 'queued' and new.state = 'queued')
 	execute function stamp_doc_turn_requeue();
 
+create function stamp_doc_turn_answer() returns trigger language plpgsql as $$
+begin
+	if new.state = 'answered' and (tg_op = 'INSERT' or old.state <> 'answered') then
+		new.answered_at := coalesce(new.answered_at, clock_timestamp());
+	end if;
+	return new;
+end;
+$$;
+revoke all on function stamp_doc_turn_answer() from public;
+create trigger stamp_doc_turn_answer before insert or update of state on doc_turn
+	for each row execute function stamp_doc_turn_answer();
+
 create function check_doc_waiting_question() returns trigger language plpgsql as $$
 begin
 	if old.state <> 'waiting' or new.state <> 'waiting' then
@@ -5199,6 +5217,7 @@ revoke all on doc_conversation, doc_turn from public, engine_reader;
 grant select, insert on doc_conversation, doc_turn to engine;
 -- FOR UPDATE needs UPDATE on one column. Row security keeps the owner fixed.
 grant update (owner_user_id) on doc_conversation to engine;
+grant update (title, pinned_at, archived_at, seen_at) on doc_conversation to engine;
 grant update (state, claim_id, claim_until, claim_state, answer, answered_by, confirmation_key, question, request_hash, cancelled_while_waiting) on doc_turn to engine;
 
 create table doc_chat_share (
@@ -5984,6 +6003,12 @@ create table deal_town_history_agent (
 );
 
 create extension if not exists pg_trgm with schema public;
+
+create index doc_conversation_title_trgm on doc_conversation using gin (title public.gin_trgm_ops);
+create index doc_turn_question_trgm on doc_turn using gin (question public.gin_trgm_ops)
+	where state <> 'cancelled';
+create index doc_turn_answer_text_trgm on doc_turn using gin ((answer ->> 'text') public.gin_trgm_ops)
+	where state <> 'cancelled';
 
 create table knowledge_import_reconciliation (
 	source_key text primary key check (source_key ~ '\S'),

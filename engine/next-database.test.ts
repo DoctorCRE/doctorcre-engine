@@ -2782,7 +2782,13 @@ const CHANGEABLE: Record<string, string[]> = {
 		"working_slot",
 	],
 	doc_email_draft: ["approval_id", "body", "recipients", "subject", "version"],
-	doc_conversation: ["owner_user_id"],
+	doc_conversation: [
+		"archived_at",
+		"owner_user_id",
+		"pinned_at",
+		"seen_at",
+		"title",
+	],
 	doc_skill_session: ["completed_at", "completed_position"],
 	follow_up_dispatch: ["paused", "retry_at"],
 	doc_judgment_job: [
