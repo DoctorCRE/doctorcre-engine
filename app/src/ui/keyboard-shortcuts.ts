@@ -142,6 +142,11 @@ function renderHelp(root: Document): HTMLDialogElement {
   return dialog;
 }
 
+/** Single keys the shell claims outside text fields; a page that turns typing into input leaves them alone. */
+export function isShellKey(key: string): boolean {
+  return key === "g" || key === "/" || key === "?" || key.toLowerCase() === "n";
+}
+
 export function mountKeyboardShortcuts({
   root,
   openSearch,

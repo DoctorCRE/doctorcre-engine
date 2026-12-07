@@ -23,6 +23,15 @@ import { centralToday } from "./central-time";
 import { documentRefusalMessages, fileExtensions, fileRefusal, sendDocument } from "./deal-document-upload";
 import { dealSkill, dealSkillNames, dealSkillSession, tourAskContext, tourStopLabels } from "./deal-overview-side";
 import { docQuestionDraft } from "./device-text";
+import { QuestionPicture } from "./doc-chat-attachments";
+import { askedQuestions, type QuestionRecall, recallQuestion, withQuote } from "./doc-chat-composer";
+import { type AnswerTable, answerBlocks, answerClip, answerTableClip, CopyButton } from "./doc-chat-copy";
+import { FindBar } from "./doc-chat-find";
+import { JumpToLatest, useFollowLatest } from "./doc-chat-follow";
+import { Icon, icons } from "./doc-chat-icons";
+import { shortcutKeys, shortcutLabel, useDocPageKeys } from "./doc-chat-keys";
+import { SelectionQuote } from "./doc-chat-quote";
+import { askToNotifyAnswers, useAnswerReadySignal, watchHiddenAnswer } from "./doc-chat-signals";
 import {
   type DocChoice,
   type DocLink,
@@ -942,29 +951,6 @@ function chatTime(at: string, now: Date) {
   return { full, short };
 }
 
-function Icon({ path }: { path: string }) {
-  return (
-    <svg className="app-shell-icon" viewBox="0 0 24 24" aria-hidden="true">
-      <path d={path} />
-    </svg>
-  );
-}
-
-const icons = {
-  chats: "M4 5h16v14H4zM9 5v14",
-  newChat: "M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M18.4 2.6a2.1 2.1 0 0 1 3 3L12 15l-4 1 1-4z",
-  deal: "M3 4h18v16H3zM9 4v16M15 4v16",
-  person: "M13 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0M2 21a7 7 0 0 1 14 0",
-  mail: "M3 5h18v14H3zM3 7l9 6 9-6",
-  spinner: "M12 3a9 9 0 1 0 9 9",
-  at: "M16 8v5a2.5 2.5 0 0 0 5 0v-1a9 9 0 1 0-3.4 7M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z",
-  remove: "M6 6l12 12M18 6 6 18",
-  paperclip: "m21.4 11.6-8.8 8.8a5 5 0 0 1-7-7l9.5-9.5a3.4 3.4 0 0 1 4.8 4.8l-9.5 9.5a1.7 1.7 0 0 1-2.4-2.4l8.8-8.8",
-  send: "M12 19V5M5 12l7-7 7 7",
-  stop: "M7 7h10v10H7z",
-  check: "M5 12l5 5L20 7",
-  clock: "M12 7v5l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z",
-};
 const sourceIcon = {
   deal: icons.deal,
   lead: icons.person,
@@ -1707,42 +1693,11 @@ const approvalDecision = z.enum(["approve", "deny"]);
 const approvalReceipt = z.object({ result: z.object({ id: z.guid(), decision: approvalDecision }) });
 type ApprovalDecision = z.infer<typeof approvalDecision>;
 
-function answerTable(block: string) {
-  const rows = [...block.matchAll(/[^\r\n]+/g)].map(({ 0: text, index }) => {
-    const line = text.trim();
-    const cells =
-      line.startsWith("|") && line.endsWith("|")
-        ? [...line.matchAll(/\|((?:\\\||[^|])*)(?=\|)/g)].map((cell) => ({
-            key: cell.index,
-            text: cell[1]?.trim().replaceAll("\\|", "|") ?? "",
-          }))
-        : [];
-    return { key: index, cells };
-  });
-  const [head, divider, ...body] = rows;
-  if (
-    !head ||
-    !divider ||
-    head.cells.length < 2 ||
-    !body.length ||
-    rows.some(({ cells }) => cells.length !== head.cells.length) ||
-    !divider.cells.every(({ text }) => /^:?-{3,}:?$/.test(text))
-  )
-    return null;
-  return { head: head.cells, body };
-}
-
-function DocReply({ text }: { text: string | null }) {
-  if (text === null) return null;
-  const blocks = [...text.matchAll(/\S.*?(?=\r?\n[ \t]*\r?\n|$)/gs)].map(({ 0: block, index }) => ({
-    key: index,
-    block,
-    table: answerTable(block),
-  }));
-  if (!blocks.some(({ table }) => table)) return <p className="doc-chat__reply">{text}</p>;
-  return blocks.map(({ key, block, table }) =>
-    table ? (
-      <div className="doc-chat__table-scroll" key={key}>
+function AnswerTableBlock({ table }: { table: AnswerTable }) {
+  return (
+    <div className="doc-chat__table-block">
+      <CopyButton label="Copy table" clip={() => answerTableClip(table)} />
+      <div className="doc-chat__table-scroll">
         <table className="doc-chat__table">
           <thead>
             <tr>
@@ -1764,11 +1719,29 @@ function DocReply({ text }: { text: string | null }) {
           </tbody>
         </table>
       </div>
-    ) : (
-      <p className="doc-chat__reply" key={key}>
-        {block}
-      </p>
-    ),
+    </div>
+  );
+}
+
+function DocReply({ text }: { text: string | null }) {
+  if (text === null) return null;
+  const blocks = answerBlocks(text);
+  return (
+    <div className="doc-chat__answer">
+      {blocks.some(({ table }) => table) ? (
+        blocks.map(({ key, block, table }) =>
+          table ? (
+            <AnswerTableBlock key={key} table={table} />
+          ) : (
+            <p className="doc-chat__reply" key={key}>
+              {block}
+            </p>
+          ),
+        )
+      ) : (
+        <p className="doc-chat__reply">{text}</p>
+      )}
+    </div>
   );
 }
 
@@ -5841,6 +5814,91 @@ function DocChat() {
 
   const noChats = ready && recent.length === 0 && sharedChats.length === 0;
   const newEmptyChat = ready && !id && !pendingAsk;
+  const [findRequest, setFindRequest] = useState(0);
+  const findReturn = useRef<HTMLElement | null>(null);
+  const refocusAfterFind = useRef(false);
+  const recall = useRef<QuestionRecall>(null);
+  const questions = askedQuestions(turns.filter((turn) => !turn.second_opinion_of).map((turn) => turn.question));
+  const follow = useFollowLatest(conversationPane, {
+    arriving: !!activeTurn,
+    latestAnswer: turns.filter((turn) => turn.state === "answered").at(-1)?.id,
+  });
+  useAnswerReadySignal(turns, follow.jump);
+
+  const runningTurn = activeTurn?.id;
+  useEffect(() => {
+    if (!runningTurn) return;
+    return watchHiddenAnswer(async (signal) => {
+      if (canReadLive()) await readLiveConversation(signal);
+    });
+  }, [runningTurn]);
+
+  function writeQuestion(text: string) {
+    privateDraft.current?.("doc-question", id ?? composerId).write(text);
+    restoreCaret.current = true;
+    setQuestion(text);
+  }
+
+  function quoteSelection(text: string) {
+    if (!ready || pendingAsk) return;
+    recall.current = null;
+    writeQuestion(withQuote(question, text));
+  }
+
+  function forgetNewChatDraft() {
+    if (initialShare === null && (id || composerId)) privateDraft.current?.("doc-question", null).write("");
+  }
+
+  function toggleChats() {
+    if (chatsToggle.current?.getClientRects().length) {
+      if (chatsOpen) closeChats();
+      else setChatsOpen(true);
+      return;
+    }
+    const panel = chatsPanel.current;
+    if (panel?.contains(document.activeElement)) questionBox.current?.focus();
+    else
+      (
+        panel?.querySelector<HTMLElement>("li > a[aria-current]") ?? panel?.querySelector<HTMLElement>("li > a")
+      )?.focus();
+  }
+
+  function openFind() {
+    if (!id) return false;
+    if (!findRequest)
+      findReturn.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setFindRequest((request) => request + 1);
+    return true;
+  }
+
+  function closeFind() {
+    refocusAfterFind.current = true;
+    setFindRequest(0);
+  }
+
+  // The toolbar's own controls show again only after the find bar closes, so focus returns after that render.
+  useLayoutEffect(() => {
+    if (findRequest || !refocusAfterFind.current) return;
+    refocusAfterFind.current = false;
+    (findReturn.current?.isConnected ? findReturn.current : questionBox.current)?.focus();
+  }, [findRequest]);
+
+  useDocPageKeys(ready && initialShare === null, {
+    composer: () => questionBox.current,
+    onFind: openFind,
+    onNewChat() {
+      forgetNewChatDraft();
+      location.assign(chatHref(null));
+    },
+    onToggleChats: toggleChats,
+    onPaste(text, files) {
+      if (files.length) chooseAttachments(files);
+      if (text) {
+        recall.current = null;
+        writeQuestion(question + text);
+      } else questionBox.current?.focus();
+    },
+  });
 
   useLayoutEffect(() => {
     const box = questionBox.current;
@@ -5873,10 +5931,9 @@ function DocChat() {
       className={`doc-chat__icon ${className}`}
       href={chatHref(null)}
       aria-label="New chat"
-      title="New chat"
-      onClick={() => {
-        if (initialShare === null && (id || composerId)) privateDraft.current?.("doc-question", null).write("");
-      }}
+      title={`New chat (${shortcutLabel("O", true)})`}
+      aria-keyshortcuts={shortcutKeys("O", true)}
+      onClick={forgetNewChatDraft}
     >
       <Icon path={icons.newChat} />
     </a>
@@ -5889,6 +5946,8 @@ function DocChat() {
 
   function sendQuestion(focusComposer = false) {
     if (!canSend) return;
+    recall.current = null;
+    askToNotifyAnswers();
     const context: Ask["context"] =
       emailRevision?.context ??
       (!id && emailQuote ? emailQuote.context : undefined) ??
@@ -5919,7 +5978,10 @@ function DocChat() {
           {/* Source, model and visibility share one toolbar row above the conversation (flows B4); it holds its place while a chat loads. */}
           {!ready && <div className="doc-chat__actions doc-chat__toolbar" />}
           {ready && (
-            <div className="doc-chat__actions doc-chat__toolbar">
+            <div className="doc-chat__actions doc-chat__toolbar" data-finding={findRequest > 0 || undefined}>
+              {findRequest > 0 && (
+                <FindBar pane={conversationPane} revision={turns} focusRequest={findRequest} onClose={closeFind} />
+              )}
               {draftId && (
                 <a className="doc-chat__action" href={draftReviewHref(draftId)}>
                   {reviewReason ? "Open fresh review" : "Open reply review"}
@@ -5942,6 +6004,18 @@ function DocChat() {
                   </a>
                   {origin && origin.kind === "deal" && ` · ${dealSkillNames[origin.skill]}`}
                 </span>
+              )}
+              {id && (
+                <button
+                  className="doc-chat__icon"
+                  type="button"
+                  aria-label="Find in chat"
+                  title={`Find in chat (${shortcutLabel("F")})`}
+                  aria-keyshortcuts={shortcutKeys("F")}
+                  onClick={openFind}
+                >
+                  <Icon path={icons.find} />
+                </button>
               )}
               {modelPicker && (
                 <button
@@ -5979,7 +6053,8 @@ function DocChat() {
           {ready && draftId && (
             <DocReplySchedulePreview draftId={draftId} revisionKey={draftRevisionKey} request={docReplyRequest} />
           )}
-          <div className="doc-chat__scroll" ref={conversationPane}>
+          <div className="doc-chat__scroll" ref={conversationPane} onScroll={follow.onScroll}>
+            {follow.showJump && <JumpToLatest onJump={follow.jump} />}
             {newEmptyChat && <p className="doc-chat__empty">What do you need?</p>}
             <ol className="doc-chat__turns" aria-live="polite">
               {turns.map((turn) => {
@@ -6047,6 +6122,7 @@ function DocChat() {
                 const noAlternative = offersOpinion && !opinionModels(turn).providers.length;
                 const opinionReason = macStatus !== undefined && noAlternative ? `doc-opinion-reason-${turn.id}` : null;
                 const questionId = `doc-question-${turn.id}`;
+                const answerText = turn.state === "answered" ? turn.answer?.text : null;
                 const emailDraft = turn.email_draft || planEmailLine(turn.confirmation);
                 const draftStorage = privateDraft.current;
                 const revisingDraft = emailRevision?.context.email_revision.draft_id;
@@ -6111,9 +6187,12 @@ function DocChat() {
                     )}
                     {turn.answer ? (
                       <>
-                        <p className="doc-chat__speaker" data-speaker="doc">
-                          Doc
-                        </p>
+                        <div className="doc-chat__speaker-row">
+                          <p className="doc-chat__speaker" data-speaker="doc">
+                            Doc
+                          </p>
+                          {answerText && <CopyButton label="Copy answer" clip={() => answerClip(answerText)} />}
+                        </div>
                         <DocReply text={turn.answer.text} />
                         {turn.evidence_unavailable && (
                           <p role="status">
@@ -6248,6 +6327,7 @@ function DocChat() {
               })}
             </ol>
           </div>
+          {ready && <SelectionQuote pane={conversationPane} onQuote={quoteSelection} />}
           <p role="status">{busy && pendingAsk ? "Sending question…" : busy && !ready ? "Loading chats…" : notice}</p>
           <div className="doc-chat__actions">
             {!pendingAsk && status === "loadFailed" && (
@@ -6392,6 +6472,7 @@ function DocChat() {
               <div className="doc-chat__record-chips">
                 {questionFiles.map(({ id, file }) => (
                   <div className="doc-chat__document-chip" key={id}>
+                    {file.type.startsWith("image/") && <QuestionPicture file={file} />}
                     <span className="doc-chat__file-name" title={file.name}>
                       {file.name}
                     </span>
@@ -6488,29 +6569,30 @@ function DocChat() {
                     ? "Ask about a deal, a lead, a client or your mail"
                     : "Ask Doc"
               }
+              data-slash-search
+              aria-keyshortcuts="/"
               value={question}
               disabled={(!ready && status !== "unavailable" && status !== "older") || !!pendingAsk}
               readOnly={status === "unavailable" || status === "older"}
               onChange={(event) => {
                 const value = event.currentTarget.value;
+                recall.current = null;
                 privateDraft.current?.("doc-question", id ?? composerId).write(value);
                 setQuestion(value);
               }}
               onKeyDown={(event) => {
-                if (
-                  event.key === "ArrowUp" &&
-                  !question &&
-                  latestQuestion &&
+                const plain =
                   !event.nativeEvent.isComposing &&
                   !event.altKey &&
                   !event.ctrlKey &&
                   !event.metaKey &&
-                  !event.shiftKey
-                ) {
+                  !event.shiftKey;
+                const step = plain && recallQuestion(event.key, event.currentTarget, questions, recall.current);
+                if (step) {
                   event.preventDefault();
-                  privateDraft.current?.("doc-question", id ?? composerId).write(latestQuestion.question);
-                  restoreCaret.current = true;
-                  setQuestion(latestQuestion.question);
+                  recall.current = step.recall;
+                  writeQuestion(step.text);
+                  return;
                 }
                 if (
                   event.key === "Enter" &&
@@ -6658,7 +6740,8 @@ function DocChat() {
             className="doc-chat__icon doc-chat__chats-toggle"
             type="button"
             aria-label="Recent chats"
-            title="Recent chats"
+            title={`Recent chats (${shortcutLabel("S", true)})`}
+            aria-keyshortcuts={shortcutKeys("S", true)}
             aria-controls="docChats"
             aria-expanded={chatsOpen}
             onClick={() => setChatsOpen(true)}

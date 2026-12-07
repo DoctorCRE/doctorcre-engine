@@ -1,0 +1,153 @@
+import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { Icon, icons } from "./doc-chat-icons";
+
+const searched = ".doc-chat__question, .doc-chat__answer";
+const allMatches = "doc-find";
+const currentMatch = "doc-find-current";
+
+function textNodes(node: Node): Text[] {
+  return node instanceof Text ? [node] : [...node.childNodes].flatMap(textNodes);
+}
+
+function nodeMatches(node: Text, pattern: RegExp) {
+  return [...node.data.matchAll(pattern)].map((match) => {
+    const range = document.createRange();
+    range.setStart(node, match.index);
+    range.setEnd(node, match.index + match[0].length);
+    return range;
+  });
+}
+
+function findRanges(root: ParentNode, query: string): Range[] {
+  const needle = query.trim();
+  if (!needle) return [];
+  const pattern = new RegExp(needle.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+  return [...root.querySelectorAll(searched)].flatMap(textNodes).flatMap((node) => nodeMatches(node, pattern));
+}
+
+const canHighlight = () => typeof Highlight === "function" && "highlights" in CSS;
+
+function paint(ranges: readonly Range[], current: Range | undefined) {
+  if (!canHighlight()) return false;
+  CSS.highlights.set(allMatches, new Highlight(...ranges));
+  if (current) CSS.highlights.set(currentMatch, new Highlight(current));
+  else CSS.highlights.delete(currentMatch);
+  return true;
+}
+
+function clearPaint() {
+  if (!canHighlight()) return;
+  CSS.highlights.delete(allMatches);
+  CSS.highlights.delete(currentMatch);
+}
+
+// Scrolling only the pane keeps the fixed page still; scrollIntoView would also move clipped ancestors.
+function reveal(pane: HTMLElement, target: DOMRect) {
+  const box = pane.getBoundingClientRect();
+  if (target.top >= box.top && target.bottom <= box.bottom) return;
+  pane.scrollBy({ top: target.top - box.top - (box.height - target.height) / 2 });
+}
+
+function matchTarget(range: Range, highlighted: boolean) {
+  const turn = range.startContainer.parentElement?.closest("li");
+  return highlighted || !turn ? range.getBoundingClientRect() : turn.getBoundingClientRect();
+}
+
+function countLabel(query: string, total: number, index: number) {
+  if (!query.trim()) return "";
+  return total ? `${index + 1} of ${total}` : "0 matches";
+}
+
+export function FindBar({
+  pane,
+  revision,
+  focusRequest,
+  onClose,
+}: {
+  pane: RefObject<HTMLElement | null>;
+  revision: unknown;
+  focusRequest: number;
+  onClose(): void;
+}) {
+  const [query, setQuery] = useState("");
+  const [ranges, setRanges] = useState<Range[]>([]);
+  const [active, setActive] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const index = Math.min(active, Math.max(ranges.length - 1, 0));
+  const current = ranges[index];
+
+  useEffect(() => {
+    if (focusRequest) input.current?.select();
+  }, [focusRequest]);
+  useEffect(() => clearPaint, []);
+  useEffect(() => {
+    const root = pane.current;
+    setRanges(root && revision ? findRanges(root, query) : []);
+  }, [pane, query, revision]);
+  useEffect(() => {
+    const highlighted = paint(ranges, current);
+    const root = pane.current;
+    if (root && current) reveal(root, matchTarget(current, highlighted));
+  }, [pane, ranges, current]);
+
+  function step(direction: 1 | -1) {
+    if (ranges.length) setActive((index + direction + ranges.length) % ranges.length);
+  }
+
+  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      onClose();
+    } else if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      step(event.shiftKey ? -1 : 1);
+    }
+  }
+
+  return (
+    <search className="doc-chat__find">
+      <input
+        ref={input}
+        type="text"
+        aria-label="Find in chat"
+        placeholder="Find in chat"
+        value={query}
+        onChange={(event) => {
+          setQuery(event.currentTarget.value);
+          setActive(0);
+        }}
+        onKeyDown={onKeyDown}
+      />
+      <span role="status">{countLabel(query, ranges.length, index)}</span>
+      <button
+        type="button"
+        className="doc-chat__icon"
+        aria-label="Previous match"
+        title="Previous match (Shift+Enter)"
+        disabled={!ranges.length}
+        onClick={() => step(-1)}
+      >
+        <Icon path={icons.previous} />
+      </button>
+      <button
+        type="button"
+        className="doc-chat__icon"
+        aria-label="Next match"
+        title="Next match (Enter)"
+        disabled={!ranges.length}
+        onClick={() => step(1)}
+      >
+        <Icon path={icons.next} />
+      </button>
+      <button
+        type="button"
+        className="doc-chat__icon"
+        aria-label="Close find"
+        title="Close find (Esc)"
+        onClick={onClose}
+      >
+        <Icon path={icons.remove} />
+      </button>
+    </search>
+  );
+}

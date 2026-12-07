@@ -276,7 +276,9 @@ function secure(response, path, portalOrigin = null) {
     `form-action 'self'${portalOrigin ? ` ${portalOrigin}` : ''}`, scriptSource,
     // The sandboxed srcdoc website preview inherits this page's style policy.
     `style-src 'self' https://fonts.googleapis.com${path === "/doc-chats.html" ? " 'unsafe-inline'" : ""}`,
-    "font-src 'self' https://fonts.gstatic.com", "img-src 'self' data:",
+    "font-src 'self' https://fonts.gstatic.com",
+    // Ask Doc previews a chosen photo from a local object URL before it is sent.
+    `img-src 'self' data:${path === "/doc-chats.html" ? " blob:" : ""}`,
     "connect-src 'self' http://127.0.0.1:4682", "worker-src 'self'",
     ...(capture ? ["media-src 'self' blob:"] : []),
   ].join("; "));
