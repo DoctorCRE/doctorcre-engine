@@ -197,7 +197,7 @@ test("Copy answer and Copy table put Outlook-ready tables and clean text on the 
     /<table><thead><tr><th scope="col">Deal<\/th><th scope="col">Phase<\/th><\/tr><\/thead>/,
   );
   assert.match(answerClip.html, /<td>Sample Dental<\/td><td>Legal<\/td>/);
-  assert.match(answerClip.html, /<p>Ask about rent next\.<\/p>/);
+  assert.match(answerClip.html, /<p>Ask about <strong>rent<\/strong> next\.<\/p>/);
   await expect(first.getByText("Copied", { exact: true })).toHaveCount(0);
 
   const tables = first.getByRole("button", { name: "Copy table" });
