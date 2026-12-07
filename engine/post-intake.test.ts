@@ -1147,6 +1147,11 @@ test("a new file for a slide resolves its redraw request and leaves the post dra
 			values ($1, 1, $2, 'Use a brighter photo', $3) returning id`,
 			[id(120), first, USER],
 		);
+		await partner.query(
+			`insert into post_handoff (post_id, action, text_version, external_id)
+			values ($1, 'prepare', 1, '{"ids":["stale-media"]}')`,
+			[id(120)],
+		);
 		const replace = (path: string, body: unknown) =>
 			intake.request(
 				path,
@@ -1164,6 +1169,11 @@ test("a new file for a slide resolves its redraw request and leaves the post dra
 			{ position: 1, document_id: second, content_type: "image/jpeg" },
 		]);
 		assert.deepEqual(saved.visual_revisions, []);
+		const { rows: handoffs } = await partner.query(
+			"select from post_handoff where post_id = $1 and action = 'prepare'",
+			[id(120)],
+		);
+		assert.equal(handoffs.length, 0);
 		const { rows } = await partner.query(
 			`select status, document_id, replaced_document_id, resolved_at is not null as resolved,
 				changed_by_job from post_visual_revision where id = $1`,
@@ -1178,6 +1188,29 @@ test("a new file for a slide resolves its redraw request and leaves the post dra
 				changed_by_job: "intake",
 			},
 		]);
+		const {
+			rows: [reopened],
+		} = await partner.query(
+			`insert into post_visual_revision (post_id, position, document_id, note, requested_by_user_id)
+			values ($1, 1, $2, 'Crop tighter', $3) returning id`,
+			[id(120), second, USER],
+		);
+		assert.deepEqual(
+			await refusal(
+				await replace(`/posts/${id(120)}/media`, {
+					position: 1,
+					document_id: second,
+				}),
+			),
+			[422, "same_media"],
+		);
+		const {
+			rows: [stillOpen],
+		} = await partner.query(
+			"select status from post_visual_revision where id = $1",
+			[reopened.id],
+		);
+		assert.equal(stillOpen?.status, "open");
 		for (const [path, body, answer] of [
 			[
 				`/posts/${id(120)}/media`,

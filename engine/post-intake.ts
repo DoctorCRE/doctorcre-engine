@@ -646,6 +646,15 @@ intake.post("/posts/:id/media", async (c) => {
 			.executeTakeFirst();
 		if (!post) return c.json({ error: "not_found" }, 404);
 		if (post.status !== "drafted") return c.json({ error: "not_drafted" }, 409);
+		const existing = await db
+			.selectFrom("post_media")
+			.select("document_id")
+			.where("post_id", "=", id)
+			.where("position", "=", position)
+			.executeTakeFirst();
+		if (!existing) return c.json({ error: "media_not_found" }, 404);
+		if (existing.document_id === document_id)
+			return c.json({ error: "same_media" }, 422);
 		const document = await db
 			.selectFrom("document")
 			.select("content_type")
@@ -654,14 +663,17 @@ intake.post("/posts/:id/media", async (c) => {
 			.where("content_type", "is not", null)
 			.executeTakeFirst();
 		if (!document?.content_type) throw new Refused("unknown_document");
-		const replaced = await db
+		await db
 			.updateTable("post_media")
 			.set({ document_id, content_type: document.content_type })
 			.where("post_id", "=", id)
 			.where("position", "=", position)
-			.executeTakeFirst();
-		if (!replaced.numUpdatedRows)
-			return c.json({ error: "media_not_found" }, 404);
+			.execute();
+		await db
+			.deleteFrom("post_handoff")
+			.where("post_id", "=", id)
+			.where("action", "=", "prepare")
+			.execute();
 		await db
 			.updateTable("post_visual_revision")
 			.set({

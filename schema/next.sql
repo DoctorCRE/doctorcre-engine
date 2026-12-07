@@ -12951,6 +12951,7 @@ create constraint trigger post_visual_revision_holds_post after insert or update
 
 grant update (paused_at, scheduled_at) on post to engine;
 grant update (document_id, content_type) on post_media to engine;
+grant delete on post_handoff to engine;
 grant select, insert, delete on post_visual_revision to engine;
 grant update (document_id, status, note, annotations, replaced_document_id, requested_by_user_id, requested_at, resolved_at)
 	on post_visual_revision to engine;

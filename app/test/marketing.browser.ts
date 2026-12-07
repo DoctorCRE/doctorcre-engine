@@ -2625,14 +2625,14 @@ test("pause and resume use the selected post, and schedule presets save in Centr
   await detail(page).getByRole("button", { name: "Next open slot", exact: true }).click();
   await detail(page).getByText("Time changed to Fri, Dec 4 at 8:30 AM Central.").waitFor();
   await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
-  await detail(page).getByRole("button", { name: "Next run (+15 min)", exact: true }).click();
-  await detail(page).getByText("Time changed to Wed, Dec 2 at 9:15 AM Central.").waitFor();
+  await detail(page).getByRole("button", { name: "In 90 min", exact: true }).click();
+  await detail(page).getByText("Time changed to Wed, Dec 2 at 10:30 AM Central.").waitFor();
   await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
   await detail(page).getByRole("button", { name: "Tomorrow 8:30 AM", exact: true }).click();
   await detail(page).getByText("Time changed to Thu, Dec 3 at 8:30 AM Central.").waitFor();
   assert.deepEqual(
     engine.writes.slice(2).map(({ body }) => body.scheduled_at),
-    ["2026-12-04T14:30:00.000Z", "2026-12-02T15:15:00.000Z", "2026-12-03T14:30:00.000Z"],
+    ["2026-12-04T14:30:00.000Z", "2026-12-02T16:30:00.000Z", "2026-12-03T14:30:00.000Z"],
   );
   await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
   const manual = detail(page).getByLabel("Publish time (Central)");
@@ -2647,6 +2647,12 @@ test("pause and resume use the selected post, and schedule presets save in Centr
   await page.keyboard.press("a");
   await detail(page).getByText("Approved. Next post needs review.").waitFor();
   assert.equal(param(page, "post"), id(2));
+  await queueFocus(page, "Approved (1)").click();
+  await queueRow(page, /Example post 1 for/).click();
+  await detail(page).getByRole("button", { name: "Change time", exact: true }).click();
+  await detail(page).getByRole("button", { name: "Next run (+15 min)", exact: true }).click();
+  await detail(page).getByText("Time changed to Wed, Dec 2 at 9:15 AM Central.").waitFor();
+  assert.equal(engine.writes.at(-1)?.body.scheduled_at, "2026-12-02T15:15:00.000Z");
 });
 
 test("an approval refusal refreshes a post paused by another reviewer", async (t) => {

@@ -3274,6 +3274,7 @@ const REMOVABLE = [
 	"knowledge_source",
 	"knowledge_supersession",
 	"playbook_step",
+	"post_handoff",
 	"post_visual_revision",
 ];
 

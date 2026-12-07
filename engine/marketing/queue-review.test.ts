@@ -340,6 +340,11 @@ test("a new file resolves the redraw request, the queue shows both files, and ap
 		`insert into document (id, name, content_type, r2_key) values ($1, 'example-2.jpg', 'image/jpeg', $2)`,
 		[replacement, replacement],
 	);
+	await db.query(
+		`insert into post_handoff (post_id, action, text_version, external_id)
+		values ($1, 'prepare', 1, '{"ids":["old-media"]}')`,
+		[id],
+	);
 	const replaced = await intake.request(
 		`/posts/${id}/media`,
 		{
@@ -350,6 +355,11 @@ test("a new file resolves the redraw request, the queue shows both files, and ap
 	);
 	assert.equal(replaced.status, 200, await replaced.clone().text());
 	assert.equal((await saved(id)).status, "drafted");
+	const { rows: prepared } = await db.query(
+		"select from post_handoff where post_id = $1 and action = 'prepare'",
+		[id],
+	);
+	assert.equal(prepared.length, 0);
 
 	const entry = await queued(id);
 	assert.equal(entry.approved_latest, false);

@@ -71,11 +71,15 @@ export function schedulePresets({ now, post, posts }: { now: Date; post: QueuePo
       )
       .map((row) => scheduleInput(row.scheduled_at)),
   );
+  const scheduled = post.status === "scheduled";
+  const minAt = now.getTime() + (scheduled ? 0 : 60 * 60_000);
   const nextOpenSlot = Array.from({ length: occupied.size + 2 }, (_, days) => morning(days)).find(
-    (slot) => !occupied.has(slot) && Date.parse(centralInstant(slot)) > now.getTime(),
+    (slot) => !occupied.has(slot) && Date.parse(centralInstant(slot)) > minAt,
   );
   return [
-    { label: "Next run (+15 min)", at: new Date(now.getTime() + 15 * 60_000).toISOString() },
+    scheduled
+      ? { label: "Next run (+15 min)", at: new Date(now.getTime() + 15 * 60_000).toISOString() }
+      : { label: "In 90 min", at: new Date(now.getTime() + 90 * 60_000).toISOString() },
     { label: "Tomorrow 8:30 AM", at: centralInstant(morning(1)) },
     ...(nextOpenSlot ? [{ label: "Next open slot", at: centralInstant(nextOpenSlot) }] : []),
   ];

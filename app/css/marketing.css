@@ -294,7 +294,7 @@
     :is(.marketing-calendar-day h3, .marketing-day) { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
   }
   .marketing-calendar-day[aria-current="date"] h3 { box-shadow: inset 0 2px 0 var(--accent-ink); }
-  .marketing-list { padding-block-end: var(--space-2); }
+  .marketing-calendar-day, .marketing-list { padding-block-end: var(--space-2); }
   .marketing-workspace { padding-block-end: var(--space-3); border-inline-start: var(--hairline-width) solid var(--hairline); }
   .marketing-workspace .marketing-detail-head { margin-inline: calc(-1 * var(--space-3)); padding-inline: var(--space-3); }
 
