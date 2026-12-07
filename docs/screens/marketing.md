@@ -50,7 +50,7 @@ In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, 
 
 One card per social account: platform and handle, the owner outside **Mine**, the connection (connected, sign in again by a date, sign-in expired or not connected), which publisher posts it now (Blotato, or directly from a Central date) and who signed in when. **Mine** lists the partner's own accounts and the company accounts. The cut-over date is read only.
 
-In **Mine**, an account the partner may connect offers **Connect**, or **Sign in again** once connected, which opens the platform's sign-in. **Disconnect** asks inline first: direct posts from the account stop until it is connected again. Owner views and **All partners** are read only. The sign-in result and a finished disconnect each show once as a status line.
+In **Mine**, accounts the partner may manage offer **Connect** when unconnected and **Disconnect** when connected. A connection that is expiring or expired also offers **Sign in again**. Both sign-in actions open the platform's sign-in. **Disconnect** asks for confirmation inline. Direct posts from the account stop until it is connected again. Owner views and **All partners** are read only. The sign-in result and a finished disconnect each show once as a status line.
 
 ## Paid ads
 

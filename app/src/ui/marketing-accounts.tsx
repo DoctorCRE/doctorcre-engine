@@ -23,7 +23,8 @@ function Actions({
 }) {
   const [confirming, setConfirming] = useState(false);
   const [busy, setBusy] = useState(false);
-  const connected = account.connection.state !== "not_connected";
+  const { state } = account.connection;
+  const hasConnection = state !== "not_connected";
   if (confirming)
     return (
       <div className="marketing-confirm">
@@ -49,10 +50,12 @@ function Actions({
     );
   return (
     <div className="marketing-actions">
-      <a className={`btn${connected ? "" : " btn-primary"}`} href={accountPath(account, "connect")}>
-        {connected ? "Sign in again" : "Connect"}
-      </a>
-      {connected && (
+      {state !== "connected" && (
+        <a className={`btn${hasConnection ? "" : " btn-primary"}`} href={accountPath(account, "connect")}>
+          {hasConnection ? "Sign in again" : "Connect"}
+        </a>
+      )}
+      {hasConnection && (
         <button className="btn btn-quiet" type="button" onClick={() => setConfirming(true)}>
           Disconnect
         </button>
