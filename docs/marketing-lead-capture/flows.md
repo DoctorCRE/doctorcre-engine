@@ -45,7 +45,7 @@ The gates run in the order in [contracts](contracts.md#post-inquirecode-mi-5-mi-
 
 1. `set_config('engine.job', 'marketing_inquiry', true)`.
 2. If a `marketing_inquiry` row has `id = submission_id`, return it: a replay writes nothing (D-5).
-3. Read the link `for share` with its offer; if it no longer exists or the offer is inactive, return `gone`.
+3. Read the link with its offer; if it no longer exists or the offer is inactive, return `gone`. (`tracked_link` has no `UPDATE` grant for `engine`; the foreign key on insert still locks the link row automatically.)
 4. Take `pg_advisory_xact_lock(hashtextextended(<value>, 0))` for the canonical email and the canonical phone that are present, in ascending text order. The email key is the same one email lead promotion takes (`schema/next.sql:2108`), so a promotion and an inquiry for one address wait for each other. Then repeat step 2, so a racing submit of the same form replays instead of matching its own twin.
 5. Find matches: the distinct `party_id`s with `party_email.address = email` or `party_phone.number = phone` (any extension). Names never match (D-6).
 6. By the number of matches:

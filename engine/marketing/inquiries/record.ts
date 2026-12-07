@@ -117,10 +117,12 @@ async function lockContacts(tx: Transaction<DB>, record: InquiryRecord) {
 	const keys = [record.email, record.phone]
 		.filter((key) => key !== undefined)
 		.sort();
-	for (const key of keys)
-		await sql`select pg_advisory_xact_lock(hashtextextended(${key}, 0))`.execute(
-			tx,
-		);
+	if (!keys.length) return;
+	await sql`
+		select pg_advisory_xact_lock(hashtextextended(contact_key, 0))
+		from unnest(${keys}::text[]) with ordinality as u(contact_key, ord)
+		order by ord
+		limit 2`.execute(tx);
 }
 
 async function matchingParties(tx: Transaction<DB>, record: InquiryRecord) {
@@ -128,7 +130,8 @@ async function matchingParties(tx: Transaction<DB>, record: InquiryRecord) {
 		select party_id from party_email where address = ${record.email ?? null}
 		union
 		select party_id from party_phone where number = ${record.phone ?? null}
-		order by party_id`.execute(tx);
+		order by party_id
+		limit 2`.execute(tx);
 	return rows.map(({ party_id }) => party_id);
 }
 
