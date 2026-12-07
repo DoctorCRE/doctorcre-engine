@@ -6,7 +6,7 @@ import { centralDate, intakeClient } from "../../studio/marketing/intake.ts";
 import { collectLinkedIn } from "../../studio/marketing/linkedin.ts";
 import "../../studio/marketing/marketing.test.ts";
 import { draft, slot, weeklyContent } from "../../studio/marketing/weekly.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import app from "../worker.ts";
 import { marketingSpikes } from "./spikes.ts";
 
@@ -26,7 +26,6 @@ const env = {
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
@@ -34,7 +33,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values
 			('${id(1)}', 'person', 'Example Owner', null),
 			('${id(2)}', 'company', 'Example Dental', 'referral');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true);
 		insert into social_account (id, owner_party_id, platform, handle)
 			values ('${id(3)}', '${id(1)}', 'linkedin', 'partner_a');
 		insert into role values ('client', 'Client');

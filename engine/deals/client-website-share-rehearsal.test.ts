@@ -4,7 +4,7 @@ import { registerHooks } from "node:module";
 import { test } from "node:test";
 import { z } from "zod";
 import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 
 const appOrigin = "https://app.example.test";
 const shareOrigin = "https://share.doctorcre.com";
@@ -86,7 +86,6 @@ test("client website sharing with the Engine and no CARR service", async (t) => 
 		}
 	});
 	await db.query(await readSchema("partner-auth.sql"));
-	await useFixturePartners(db);
 	const [partner, client, oldClient] = [
 		randomUUID(),
 		randomUUID(),
@@ -114,7 +113,7 @@ test("client website sharing with the Engine and no CARR service", async (t) => 
 		create role ${writer} login in role engine;
 		create role ${authRole} login in role engine_partner_auth;
 		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${partner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true);
 		insert into how_found values ('referral', 'Referral');
 		insert into role values ('client', 'Client');
 		insert into party (id, kind, name, how_found)

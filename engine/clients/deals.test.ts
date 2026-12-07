@@ -35,7 +35,7 @@ before(async () => {
 			('${other}', 'company', 'Example Other Clinic'), ('${lender}', 'company', 'Example Bank'),
 			('${passedLender}', 'company', 'Example Credit Union'), ('${attorney}', 'person', 'Example Counsel');
 		update party set how_found = 'referral' where id in ('${practice}', '${doctor}', '${other}', '${lender}');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_role (party_id, role) values ('${practice}', 'client'), ('${doctor}', 'client'),
 			('${other}', 'client'), ('${lender}', 'vendor'), ('${passedLender}', 'vendor'), ('${attorney}', 'vendor');
 		insert into client (party_id) values ('${practice}'), ('${other}');

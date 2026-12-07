@@ -41,7 +41,7 @@ before(async () => {
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example One'), ('${dell}', 'person', 'Example Two');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into doc_conversation (id, owner_user_id) values
 			('${chat}', '${joe}'), ('${foreignChat}', '${dell}');
 		commit;`);

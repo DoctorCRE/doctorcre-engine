@@ -23,7 +23,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found)
 			select id, 'person', 'Example Person', 'referral'
 			from unnest(array['${joeId}', '${dellId}', '${lead}']::uuid[]) as id;
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'opportunity');
 		commit;`);
 });

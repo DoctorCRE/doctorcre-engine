@@ -54,7 +54,7 @@ before(async () => {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example'), ('${blair}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${alex}', '${joe.user}'), ('${blair}', '${dell.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', '${joe.user}', true), ('${blair}', '${dell.user}', true);
 		insert into phase values ('loi', 'LOI');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${alex}');
 		insert into party (id, kind, name) values ('${clinic}', 'company', 'Example Clinic');
@@ -279,7 +279,7 @@ test("Who did what follows recorded time across pages when engine IDs disagree",
 	await feed.db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example');
-		insert into app_user (id, slug) values ('${alex}', '${joe.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', '${joe.user}', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${alex}');
 		set constraints all immediate;
 		alter table change disable trigger stamp_change;
@@ -345,7 +345,7 @@ test("Your partner filters recorded identities before paging tied native and imp
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${alex}', 'person', 'Same Example Name'), ('${blair}', 'person', 'Same Example Name');
-		insert into app_user (id, slug) values ('${alex}', '${joe.user}'), ('${blair}', '${dell.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', '${joe.user}', true), ('${blair}', '${dell.user}', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${alex}');
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${blair}', true);
 		insert into next_step (what, deal_id, resolution, done_at)

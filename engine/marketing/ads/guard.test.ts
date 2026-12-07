@@ -7,7 +7,7 @@ import replay from "../../../docs/marketing-paid-ads/replay-fixture.json" with {
 import state from "../../../docs/marketing-paid-ads/replay-starting-state.json" with {
 	type: "json",
 };
-import { copyTest, useFixturePartners } from "../../test-copy.ts";
+import { copyTest } from "../../test-copy.ts";
 import { guardAction, readSpend, runGuard, runPaidAds } from "./guard.ts";
 import { insightsUrl } from "./meta-ads.ts";
 
@@ -91,11 +91,10 @@ async function withGuard(
 	const fixture = copyTest();
 	try {
 		await fixture.setup();
-		await useFixturePartners(fixture.db);
 		await fixture.db.query(`
 			set engine.job = 'old_system';
 			insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner A');
-			insert into app_user (id, slug) values ('${partner}', 'partner_a');
+			insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true);
 			insert into social_account (id, owner_party_id, platform, handle, platform_account_id)
 			values ('${id(3)}', '${partner}', 'facebook', 'Example Partner A page', '${state.page_id}');
 			insert into post (id, social_account_id, platform, format, scheduled_at, status, external_publisher, approval_reasons)

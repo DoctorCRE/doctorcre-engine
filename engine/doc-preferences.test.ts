@@ -79,10 +79,10 @@ test("Doc preferences are shared or private by key and restore defaults on remov
 			"insert into next.party (id, kind, name) values ($1, 'person', 'Example Partner')",
 			[id],
 		);
-		await db.query("insert into next.app_user (id, slug) values ($1, $2)", [
-			id,
-			slug,
-		]);
+		await db.query(
+			"insert into next.app_user (id, slug, is_account_partner) values ($1, $2, true)",
+			[id, slug],
+		);
 		await db.query("commit");
 		await db.query(
 			`insert into doctorcre_auth."user"
@@ -1053,7 +1053,7 @@ test("Assistant action choices preserve current rules, obey owner locks and alwa
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${users.joe}', 'person', 'Example One'), ('${users.dell}', 'person', 'Example Two');
-		insert into app_user (id, slug) values ('${users.joe}', 'joe'), ('${users.dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${users.joe}', 'joe', true), ('${users.dell}', 'dell', true);
 		commit;`);
 	const as = <T>(
 		user: keyof typeof users,

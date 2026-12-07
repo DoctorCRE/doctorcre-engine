@@ -36,7 +36,7 @@ before(async () => {
 			('${id(3)}', 'company', 'Example Local Client', 'referral'),
 			('${id(4)}', 'company', 'Example National Location', 'referral'),
 			('${id(5)}', 'company', 'Example National Brand', null);
-		insert into app_user (id, slug) values ('${id(1)}', 'joe'), ('${id(2)}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'joe', true), ('${id(2)}', 'dell', true);
 		set local engine.job = ''; set local engine.user_id = '${id(1)}';
 		insert into party_role (party_id, role) values
 			('${id(3)}', 'client'), ('${id(4)}', 'client'), ('${id(5)}', 'national_account');

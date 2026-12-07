@@ -58,7 +58,7 @@ test("chat management migration converges on the fresh catalog and preserves cha
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${owner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
 		with chat as (insert into doc_conversation (owner_user_id) values ('${owner}') returning id)
 		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key,
 			request_hash, question, state, answer)

@@ -18,7 +18,7 @@ before(async () => {
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example Owner'), ('${other}', 'person', 'Other Owner');
-		insert into app_user (id, slug) values ('${owner}', 'joe'), ('${other}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true), ('${other}', 'dell', true);
 		select set_config('engine.job', '', true), set_config('engine.user_id', '${owner}', true);
 		insert into user_preference (user_id, time_zone, quiet_from, quiet_until)
 		select '${other}', 'Pacific/Honolulu', (local_now - interval '8 hours')::time,

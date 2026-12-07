@@ -72,7 +72,7 @@ before(async () => {
 		select seed_knowledge_workflows();
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example partner'),
 			('${member}', 'person', 'Example workspace member'), ('${teammate}', 'person', 'Example teammate');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${teammate}', 'dell'), ('${member}', 'ordinary_member');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${teammate}', 'dell', true), ('${member}', 'ordinary_member', default);
 		insert into deal (id, name, kind, owner_user_id) values
 			('${lease}', 'Example cloud lease', 'lease', '${joe}'),
 			('${purchase}', 'Example orchard purchase', 'purchase', '${joe}'),

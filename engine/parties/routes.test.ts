@@ -19,7 +19,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${joeId}', 'person', 'Example Partner One'), ('${dellId}', 'person', 'Example Partner Two'),
 			('${company}', 'company', 'Example Dental Group'), ('${copied}', 'person', ' ');
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into party_email (party_id, address, label, is_primary) values
 			('${company}', 'front@example.test', 'work', true);
 		commit;`);

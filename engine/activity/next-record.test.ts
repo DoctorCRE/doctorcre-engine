@@ -39,7 +39,7 @@ before(async () => {
 	await db.query(`create role ${writer} login; grant engine, engine_reader to ${writer};
 		begin; select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${JOE}', 'person', 'Joe Example'), ('${CASEY}', 'person', 'Casey Example'), ('${DELL}', 'person', 'Dell Example');
-		insert into app_user (id, slug) values ('${JOE}', 'joe'), ('${DELL}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${JOE}', 'joe', true), ('${DELL}', 'dell', true);
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
 		insert into role (slug, label) values ('lead', 'Lead');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');

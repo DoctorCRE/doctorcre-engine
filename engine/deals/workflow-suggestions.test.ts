@@ -7,7 +7,7 @@ import { everythingAboutMarket } from "../knowledge/market.ts";
 import { nextPartnerRead } from "../next-connection.ts";
 import type { NextSaveEnv } from "../next-door.ts";
 import { isArguments } from "../save-door.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { nextChecklistStep } from "./checklist.ts";
 import { workflowSuggestions } from "./workflow-suggestions.ts";
@@ -43,12 +43,11 @@ const evidence = `From the checklist · ${what} is next in Negotiating`;
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db
 		.query(`begin;
 		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
 		insert into party (id, kind, name) values ('${partnerA}', 'person', 'Partner A Example'), ('${partnerB}', 'person', 'Partner B Example');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		select set_config('engine.user_id', '${partnerA}', true);
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into phase (slug, label) values
@@ -100,7 +99,6 @@ test("the workflow job batches replacement writes and skips locked and conflicti
 	const fixture = copyTest();
 	await fixture.setup();
 	t.after(fixture.cleanup);
-	await useFixturePartners(fixture.db);
 	const [first, second, held, competing] = [id(25), id(26), id(27), id(28)];
 	const [oldFirst, oldSecond, oldHeld, winner] = [
 		id(29),
@@ -113,7 +111,7 @@ test("the workflow job batches replacement writes and skips locked and conflicti
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Partner A Example'), ('${partnerB}', 'person', 'Partner B Example');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into phase (slug, label) values ('negotiation', 'Negotiating');
 		insert into deal (id, name, kind, owner_user_id) values

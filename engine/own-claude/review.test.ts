@@ -51,7 +51,7 @@ test("signed-in Claude proposal review", async (t) => {
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell'),
 			('${client}', 'company', 'Example Client');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('client', 'Client');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		update party set how_found = 'referral' where id = '${client}';

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
-import { copyTest, readSchema, useFixturePartners } from "./test-copy.ts";
+import { copyTest, readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const id = (n: number) =>
@@ -64,7 +64,6 @@ let report: CopyRefusal[];
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job','old_system',true);
  insert into public.actor (id,slug,kind,display_name) values ('${user}','partner_one','human','Example User'),
   ('${agent}','claude','automation','Example agent'), ('${sweep}','example_sweep','automation','Example sweep'),
@@ -219,7 +218,6 @@ test("a rerun lists the same values and leaves copied rows, stamps and history u
 test("a copied email lead can be decided by its own mailbox partner", async (t) => {
 	const door = doorTest();
 	await door.setup();
-	await useFixturePartners(door.db);
 	t.after(async () => {
 		await door.db.query("rollback");
 		await door.cleanup();
@@ -255,7 +253,7 @@ test("a copied email lead can be decided by its own mailbox partner", async (t) 
   ('${sweep}', 'mail-example', 'automation', 'Example Mail Capture');
  insert into party (id, kind, name)
   values ('${user}', 'person', 'Example User'), ('${helper}', 'person', 'Example Partner');
- insert into app_user (id, slug) values ('${user}', 'partner_a'), ('${helper}', 'partner_b');
+ insert into app_user (id, slug, is_account_partner) values ('${user}', 'partner_a', true), ('${helper}', 'partner_b', true);
  insert into outside_id (source, value, party_id) values ('old_system', '${user}', '${user}');
  insert into how_found (slug, label) values ('inbound', 'Inbound');
  insert into role (slug, label) values ('lead', 'Lead');

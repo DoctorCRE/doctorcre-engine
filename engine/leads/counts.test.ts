@@ -33,7 +33,9 @@ async function seed(tx: Reader) {
 	await sql`select set_config('engine.job', 'old_system', true)`.execute(tx);
 	await sql`with partner as (insert into party (id, kind, name)
 			values (${uuid(1)}, 'person', 'Example Partner') returning id)
-		insert into app_user (id, slug) select id, 'joe' from partner`.execute(tx);
+		insert into app_user (id, slug, is_account_partner) select id, 'joe', true from partner`.execute(
+		tx,
+	);
 	await sql`insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor'),
 			('client', 'Client'), ('client_contact', 'Client contact');

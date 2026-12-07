@@ -38,8 +38,8 @@ async function addPartners(database: typeof db) {
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two'),
 			('${nonPartner}', 'person', 'Example Three');
-		insert into app_user (id, slug) values
-			('${owner}', 'joe'), ('${other}', 'dell'), ('${nonPartner}', 'former_partner');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'joe', true), ('${other}', 'dell', true), ('${nonPartner}', 'former_partner', false);
 		commit;`);
 }
 

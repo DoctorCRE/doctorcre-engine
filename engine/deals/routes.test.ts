@@ -625,7 +625,7 @@ async function dealsBoardFixture(t: TestContext) {
 			('${nationalLocation}', 'company', 'Example National Location', 'referral'),
 			('${nationalAccount}', 'company', 'Example National Account', null),
 			('${boardId(6)}', 'person', 'Example Client Contact', null);
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		set local engine.job = '';
 		set local engine.user_id = '${joeId}';
 		insert into party_role (party_id, role) values

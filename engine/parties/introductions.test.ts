@@ -21,7 +21,7 @@ before(async () => {
 			('${joeId}', 'person', 'Example Partner One'), ('${dellId}', 'person', 'Example Partner Two'),
 			('${vendor}', 'company', 'Example Lending'),
 			('${avery}', 'person', 'Avery Example'), ('${notVendor}', 'person', 'Blake Example');
-		insert into app_user (id, slug) values ('${joeId}', 'joe'), ('${dellId}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true), ('${dellId}', 'dell', true);
 		insert into role (slug, label) values ('vendor', 'Vendor'), ('client', 'Client') on conflict do nothing;
 		insert into how_found values ('referral', 'Referral') on conflict do nothing;
 		update party set how_found = 'referral' where id = '${avery}';

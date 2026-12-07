@@ -11,7 +11,6 @@ import {
 	testDatabaseName,
 } from "../scripts/test-database.ts";
 import { intake } from "./post-intake.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import app from "./worker.ts";
 
 const id = (n: number) =>
@@ -56,13 +55,12 @@ before(async () => {
 		? ""
 		: `create schema next; ${await readFile(new URL("../schema/next.sql", import.meta.url), "utf8")}`;
 	await owner.query(`${schema} set search_path = next;`);
-	await useFixturePartners(owner);
 	await owner.query(`
 		select set_config('engine.user_id', '${USER}', false);
 		insert into party (id, kind, name) values
 			('${USER}', 'person', 'Jordan Example'),
 			('${id(7)}', 'company', 'Example Studio');
-		insert into app_user (id, slug) values ('${USER}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${USER}', 'partner_a', true);
 		insert into social_account (id, platform, owner_party_id, handle, engine_publishes_from) values
 			('${LINKEDIN}', 'linkedin', '${USER}', 'jordan-example', '${ENGINE_FROM}'),
 			('${INSTAGRAM}', 'instagram', '${USER}', 'jordan.example', '${ENGINE_FROM}'),

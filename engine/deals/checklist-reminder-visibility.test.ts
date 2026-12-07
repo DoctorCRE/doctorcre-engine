@@ -16,7 +16,7 @@ async function reminderDeal(t: TestContext) {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${user}', 'person', 'Example Owner');
-		insert into app_user (id, slug) values ('${user}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${user}', 'joe', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${user}');
 		commit;`);
 	const queue = async (day: string) => {
@@ -152,7 +152,7 @@ test("a queued checklist reminder stays its partner's own after the step is reas
 	await db.query(`
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${caller}', 'person', 'Example Caller');
-		insert into app_user (id, slug) values ('${caller}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${caller}', 'dell', true);
 		set local engine.job = ''; set local engine.user_id = '${caller}';
 		insert into activity (id, kind, happened_at) values ('${call}', 'call', '2025-01-01');
 		insert into activity_about (activity_id, deal_id) values ('${call}', '${deal}');

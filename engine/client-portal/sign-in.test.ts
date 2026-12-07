@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import {
 	cookieNames,
@@ -104,7 +104,6 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 			removedEmail,
 	);
 	await db.query(await readSchema("partner-auth.sql"));
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
@@ -112,7 +111,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 			('${owner}', 'person', 'Example Broker'), ('${member}', 'person', 'Example Contact'),
 			('${second}', 'person', 'Second Example Contact'), ('${removed}', 'person', 'Former Example Contact'),
 			('${unchosen}', 'person', 'Unchosen Example Contact');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${owner}');
 		insert into deal_party (deal_id, party_id, role)

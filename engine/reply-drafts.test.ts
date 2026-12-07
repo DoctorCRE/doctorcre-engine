@@ -659,7 +659,7 @@ describe("managed releases", () => {
 		await setup();
 		await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into party (id, kind, name) values ('${fixture.attempts.confirmed.mailbox_user_id}', 'person', 'Joe Example'), ('${id(3)}', 'person', 'Dell Example');
- insert into app_user (id, slug) values ('${fixture.attempts.confirmed.mailbox_user_id}', 'joe'), ('${id(3)}', 'dell');
+ insert into app_user (id, slug, is_account_partner) values ('${fixture.attempts.confirmed.mailbox_user_id}', 'joe', true), ('${id(3)}', 'dell', true);
  insert into party_email (party_id, address, label, is_primary) values ('${id(3)}', 'dell@example.test', 'work', true);
 commit;`);
 	});
@@ -2711,7 +2711,7 @@ test("a prepaid follow-up preserves the existing pending draft for its exact sou
 	const owner = randomUUID();
 	await door.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Joe Example');
-		insert into app_user (id, slug) values ('${owner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
 		commit;`);
 	const deal = await quietDeal(door.db, owner);
 	const latest = await quietEmail(door.db, deal, owner, "Existing reply");
@@ -2756,7 +2756,7 @@ test("a newer prepaid follow-up records its own draft when the conversation alre
 	const owner = randomUUID();
 	await door.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Joe Example');
-		insert into app_user (id, slug) values ('${owner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'joe', true);
 		commit;`);
 	const firstDeal = await quietDeal(door.db, owner);
 	const secondDeal = await quietDeal(door.db, owner);

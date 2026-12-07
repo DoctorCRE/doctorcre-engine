@@ -26,7 +26,8 @@ select id, slug, display_name from public.actor a
 where kind = 'human' and not exists (select from outside_id where source = 'old_system' and value = a.id::text);
 
 insert into party (id, kind, name, changed_by_user_id, changed_at) select id, 'person', display_name, id, now() from partner;
-insert into app_user (id, slug) select id, slug from partner;
+-- The legacy directory does not record account partner status.
+insert into app_user (id, slug, is_account_partner) select id, slug, slug in ('joe', 'dell') from partner;
 insert into outside_id (source, value, party_id) select 'old_system', id::text, id from partner;
 
 create temp table skipped_company on commit drop as

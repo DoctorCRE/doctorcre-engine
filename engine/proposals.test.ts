@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { withPartnerAuth } from "./partner-auth.ts";
-import { readSchema, useFixturePartners } from "./test-copy.ts";
+import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import { partnerApp } from "./worker.ts";
 
@@ -22,7 +22,6 @@ const [USER, CLIENT, DEAL, EMAIL, OTHER, PARTNER, IMPORTED] = [
 const job = { job: "mail_capture", for_user: "partner_a" };
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
  insert into how_found (slug, label) values ('inbound', 'Inbound'), ('not_recorded', 'Not recorded');
  insert into role (slug, label) values ('client', 'Client'), ('lead', 'Lead');
@@ -30,9 +29,9 @@ before(async () => {
  insert into deal_kind (slug, label) values ('lease', 'Lease'), ('purchase', 'Purchase');
  insert into phase (slug, label) values ('research', 'Research'), ('site_selection', 'Site Selection'), ('negotiation', 'Negotiating'), ('legal', 'Legal'), ('closing', 'Closing');
  insert into party (id, kind, name, how_found) values ('${USER}', 'person', 'Alex Example', null), ('${CLIENT}', 'company', 'Example Clinic', 'inbound');
- insert into app_user (id, slug) values ('${USER}', 'partner_a');
+ insert into app_user (id, slug, is_account_partner) values ('${USER}', 'partner_a', true);
  insert into party (id, kind, name) values ('${PARTNER}', 'person', 'Casey Example');
- insert into app_user (id, slug) values ('${PARTNER}', 'partner_b');
+ insert into app_user (id, slug, is_account_partner) values ('${PARTNER}', 'partner_b', true);
  insert into party (id, kind, name, how_found, how_found_detail) values ('${IMPORTED}', 'person', 'Imported Example', 'not_recorded', 'Legacy import note');
  insert into outside_id (source, value, party_id) values ('old_system', 'example-import', '${IMPORTED}');
  insert into party_role (party_id, role) values ('${CLIENT}', 'client');

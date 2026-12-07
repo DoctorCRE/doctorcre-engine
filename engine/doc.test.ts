@@ -1056,7 +1056,7 @@ test("the claim-state migration preserves old turns and enforces one queued or w
 	const claim = randomUUID();
 	await old.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${partner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${partner}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'joe', true);
 		insert into doc_conversation (id, owner_user_id) values ('${chat}', '${partner}');
 		insert into doc_turn (conversation_id, owner_user_id, position, idempotency_key, request_hash,
 			question, state, claim_id, claim_until)

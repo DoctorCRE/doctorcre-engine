@@ -1,10 +1,10 @@
 # Partner sign-in
 
-The Engine owns the App's Google sign-in. Better Auth runs in the Engine with a private PostgreSQL session store. The App origin owns the browser interaction and serves the protected pages through the Engine's partner entry point. Account provisioning admits only the two designated partners. Use the dedicated auth database role for sessions and keep schema ownership and provisioning separate. [Auth schema](../schema/partner-auth.sql), [session management migration](../schema/add-partner-session-last-seen.sql), [auth grants](../schema/partner-auth-permissions.sql), [shared function privileges](../schema/restrict-shared-definer-execute.sql)
+The Engine owns the App's Google sign-in. Better Auth runs in the Engine with a private PostgreSQL session store. The App origin owns the browser interaction and serves the protected pages through the Engine's partner entry point. Sign-in requires a provisioned identity linked to an account partner. Use the dedicated auth database role for sessions and keep schema ownership and provisioning separate. [Auth schema](../schema/partner-auth.sql), [session management migration](../schema/add-partner-session-last-seen.sql), [auth grants](../schema/partner-auth-permissions.sql), [shared function privileges](../schema/restrict-shared-definer-execute.sql)
 
 ## Keep one session per browser context
 
-Use separate browser profiles for the two partners. A private window can provide a separate temporary context. Tabs within one profile share the partner session. Changing accounts in one tab affects the whole context. Keep the App session and related local data scoped to the issuing origin, including when staging and production are open in the same browser.
+Use a separate browser profile for each partner. A private window can provide a separate temporary context. Tabs within one profile share the partner session. Changing accounts in one tab affects the whole context. Keep the App session and related local data scoped to the issuing origin, including when staging and production are open in the same browser.
 
 The Google subject links to the provisioned partner. Google must establish control of the account used for a first link. A first link based on a verified Gmail address or verified Workspace domain can bind the account to the designated partner. Another address with a verified claim alone lacks the same account assurance. [First Google link](../schema/allow-first-google-link.sql)
 

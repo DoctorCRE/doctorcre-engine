@@ -38,7 +38,7 @@ before(async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${id(1)}', 'person', 'Example Partner One'), ('${id(2)}', 'person', 'Example Partner Two');
-		insert into app_user (id, slug) values ('${id(1)}', 'joe'), ('${id(2)}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'joe', true), ('${id(2)}', 'dell', true);
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Example Lease', '${id(1)}'), ('${otherDeal}', 'Example Purchase', '${id(2)}');
 		insert into activity (id, kind, happened_at, summary) values

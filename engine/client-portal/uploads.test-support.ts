@@ -6,7 +6,7 @@ import { partnerPortalRequests } from "../deals/client-portal/requests.ts";
 import { partnerPortalSharing } from "../deals/client-portal/sharing.ts";
 import { partnerPortalTours } from "../deals/client-portal/tours.ts";
 import type { PartnerSessionEnv } from "../partner-session.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import {
 	cookieNames,
@@ -231,12 +231,11 @@ export async function laneCFixture(t: TestContext) {
 	const r2 = memoryBucket();
 	const notices: unknown[] = [];
 	await db.query(await readSchema("partner-auth.sql"));
-	await useFixturePartners(db);
 	await db.query(`
 		begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example broker'),
 			('${member}', 'person', 'Example client'), ('${other}', 'person', 'Example co-contact');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into role (slug, label) values ('client_contact', 'Client contact');
 		insert into document_kind (slug, label) values ('other', 'Other');
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example deal', '${owner}'),

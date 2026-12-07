@@ -34,8 +34,8 @@ before(async () => {
 			('${attendeeOne}', 'person', 'Dr. Example One', null),
 			('${attendeeTwo}', 'person', 'Dr. Example Two', 'referral'),
 			('${assistant}', 'person', 'Example Assistant', null);
-		insert into app_user (id, slug) values
-			('${joe}', 'joe'), ('${dell}', 'dell'), ('${assistant}', 'claude');
+		insert into app_user (id, slug, is_account_partner) values
+			('${joe}', 'joe', true), ('${dell}', 'dell', true), ('${assistant}', 'claude', default);
 		insert into party_email (party_id, address, label, is_primary) values
 			('${attendeeOne}', 'one@example.test', 'work', true),
 			('${attendeeTwo}', 'two@example.test', 'work', true);

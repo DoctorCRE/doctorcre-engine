@@ -30,8 +30,8 @@ beforeEach(async () => {
 		insert into party (id, kind, name) values
 			('${partnerId}', 'person', 'Example Partner One'),
 			('eeeeeeee-1547-4000-8000-000000000002', 'person', 'Example Partner Two');
-		insert into app_user (id, slug) values
-			('${partnerId}', 'joe'), ('eeeeeeee-1547-4000-8000-000000000002', 'dell');
+		insert into app_user (id, slug, is_account_partner) values
+			('${partnerId}', 'joe', true), ('eeeeeeee-1547-4000-8000-000000000002', 'dell', true);
 		commit;
 	`);
 });

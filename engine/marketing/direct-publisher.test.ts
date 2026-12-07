@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { nextAction, runDirectPublisher } from "./direct-publisher.ts";
 import { saveToken } from "./social-token.ts";
 
@@ -67,15 +67,15 @@ async function fixture(t: TestContext) {
 	const { db, setup, cleanup, connectionString } = copyTest();
 	t.after(cleanup);
 	await setup();
-	await useFixturePartners(db);
 	await db.query("set engine.job = 'intake'");
 	await db.query(
 		"insert into party (id, kind, name) values ($1, 'person', 'Example Partner')",
 		[partner],
 	);
-	await db.query("insert into app_user (id, slug) values ($1, 'partner_a')", [
-		partner,
-	]);
+	await db.query(
+		"insert into app_user (id, slug, is_account_partner) values ($1, 'partner_a', true)",
+		[partner],
+	);
 	const values = new Map<string, string>();
 	const reads: string[] = [];
 	const getText = async (key: string) => {

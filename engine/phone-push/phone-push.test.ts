@@ -90,7 +90,7 @@ before(async () => {
     begin; set local engine.job = 'old_system';
     insert into party (id,kind,name) values
       ('${principal.appUserId}','person','Example One'), ('${other.appUserId}','person','Example Two');
-    insert into app_user (id,slug) values ('${principal.appUserId}','joe'), ('${other.appUserId}','dell');
+    insert into app_user (id, slug, is_account_partner) values ('${principal.appUserId}','joe', true), ('${other.appUserId}','dell', true);
     insert into user_preference (user_id,time_zone,push_to_device)
       values ('${principal.appUserId}','America/Chicago',true), ('${other.appUserId}','America/Chicago',true);
     insert into deal (id,name,owner_user_id) values
