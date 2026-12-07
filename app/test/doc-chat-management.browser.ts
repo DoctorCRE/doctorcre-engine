@@ -1,0 +1,365 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { expect } from "@playwright/test";
+import type { Page } from "playwright";
+import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
+import { startWorkerFixture } from "../scripts/fixture-http.mjs";
+import { chromium } from "./browser-harness.mjs";
+import { FixtureHtmlRewriter } from "./fixtures/worker-html.ts";
+
+Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: FixtureHtmlRewriter });
+
+const chatId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const [lease, clinic, rent] = [chatId(101), chatId(102), chatId(103)];
+
+type Chat = {
+  id: string;
+  question: string;
+  answer: string;
+  at: string;
+  custom_title: string | null;
+  pinned_at: string | null;
+  archived_at: string | null;
+  unseen: boolean;
+};
+
+function seedChats(): Chat[] {
+  const chat = (id: string, question: string, answer: string, at: string, unseen = false): Chat => ({
+    id,
+    question,
+    answer,
+    at,
+    custom_title: null,
+    pinned_at: null,
+    archived_at: null,
+    unseen,
+  });
+  return [
+    chat(lease, "Summarize the example lease.", "The example lease runs ten years.", "2026-01-03T15:00:00Z", true),
+    chat(clinic, "Which example clinics are open?", "Example Clinic is open.", "2026-01-02T15:00:00Z", true),
+    chat(rent, "What is the example rent?", "Example rent is $20.", "2026-01-01T15:00:00Z"),
+  ];
+}
+
+const row = (chat: Chat) => ({
+  id: chat.id,
+  title: chat.custom_title ?? chat.question,
+  created_at: chat.at,
+  last_message_at: chat.at,
+  custom_title: chat.custom_title,
+  pinned_at: chat.pinned_at,
+  archived_at: chat.archived_at,
+  unseen: chat.unseen,
+  state: null,
+});
+
+const turn = (chat: Chat) => ({
+  id: chat.id.replace("4000-8000", "4000-9000"),
+  idempotency_key: chat.id.replace("4000-8000", "4000-a000"),
+  position: 1,
+  created_at: chat.at,
+  question: chat.question,
+  state: "answered",
+  context: null,
+  draft_review: null,
+  waiting_reason: null,
+  answer: { kind: "answer", text: chat.answer, sources: [], proposal: null },
+  confirmation: null,
+});
+
+function listed(chats: Chat[], query: URLSearchParams) {
+  const ids = query.get("ids")?.split(",");
+  const q = query.get("q")?.toLowerCase();
+  const archived = query.get("archived") === "1";
+  return chats
+    .filter((chat) =>
+      ids
+        ? ids.includes(chat.id)
+        : Boolean(chat.archived_at) === archived &&
+          (!q || [chat.custom_title ?? "", chat.question, chat.answer].some((text) => text.toLowerCase().includes(q))),
+    )
+    .toSorted(
+      (a, b) =>
+        Number(Boolean(b.pinned_at)) - Number(Boolean(a.pinned_at)) ||
+        (b.pinned_at ?? "").localeCompare(a.pinned_at ?? "") ||
+        b.at.localeCompare(a.at),
+    )
+    .map(row);
+}
+
+type Change = { id: string; kind: string; body: Record<string, unknown> };
+
+function change(chat: Chat, kind: string, body: Record<string, unknown>) {
+  if (kind === "title") chat.custom_title = typeof body.title === "string" && body.title ? body.title : null;
+  if (kind === "pin") chat.pinned_at = body.pinned ? "2026-01-04T15:00:00Z" : null;
+  if (kind === "archive") chat.archived_at = body.archived ? "2026-01-04T15:00:00Z" : null;
+  if (kind === "seen") chat.unseen = body.unseen === true;
+}
+
+type Options = { mobile?: boolean; theme?: "light" | "dark"; heldSearch?: string; failChanges?: boolean };
+
+async function docPage(t: TestContext, { mobile, theme = "light", heldSearch, failChanges }: Options = {}) {
+  const chats = seedChats();
+  const changes: Change[] = [];
+  const searches: string[] = [];
+  const served: string[] = [];
+  const held = Promise.withResolvers<void>();
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: {
+      PARTNER_SIGN_IN: "engine",
+      PARTNER_APP: {
+        async fetch(request: Request) {
+          const url = new URL(request.url);
+          const path = url.pathname;
+          if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
+          if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
+          if (path === "/api/engine/doc/link")
+            return Response.json({ status: "ready", readiness_code: "doc_ready", backend: null });
+          if (path === "/api/engine/doc/conversations") {
+            const q = url.searchParams.get("q");
+            if (q !== null) searches.push(q);
+            if (q !== null && q === heldSearch) await held.promise;
+            if (q !== null) served.push(q);
+            return Response.json({ conversations: listed(chats, url.searchParams), next_before: null });
+          }
+          const match = /^\/api\/engine\/doc\/conversations\/([^/]+)(?:\/(title|pin|archive|seen))?$/.exec(path);
+          const chat = chats.find((item) => item.id === match?.[1]);
+          if (!match || !chat) return new Response(null, { status: 404 });
+          const [, , kind] = match;
+          if (!kind) return Response.json({ conversation: row(chat), turns: [turn(chat)] });
+          const body: Record<string, unknown> = await request.json();
+          changes.push({ id: chat.id, kind, body });
+          if (failChanges && kind !== "seen") return Response.json({ error: "unavailable" }, { status: 503 });
+          change(chat, kind, body);
+          return Response.json({ id: chat.id });
+        },
+      },
+    },
+  });
+  const browser = await chromium.launch();
+  const context = await browser.newContext({
+    viewport: mobile ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+    ...(mobile && { isMobile: true, hasTouch: true }),
+  });
+  t.after(async () => {
+    held.resolve();
+    try {
+      await context.close();
+      await browser.close();
+    } finally {
+      await server.close();
+    }
+  });
+  const page = await context.newPage();
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error") errors.push(message.text());
+  });
+  await page.addInitScript((value) => {
+    localStorage.setItem(
+      "doctorcre.visual-preferences",
+      JSON.stringify({ theme: value, walkthroughSeen: { joe: true } }),
+    );
+  }, theme);
+  await page.routeWebSocket("**/api/engine/live*", (route) => {
+    route.onMessage((message) => {
+      if (message === "ping") route.send("pong");
+    });
+    route.send(JSON.stringify({ type: "hello", epoch: "example", seq: 0 }));
+  });
+  await page.goto(`${server.origin}/doc-chats?mode=live&chat=${lease}`);
+  await expect(page.getByLabel("Question for Doc")).toBeEnabled();
+  return { page, chats, changes, searches, served, errors, releaseSearch: () => held.resolve() };
+}
+
+const chatList = (page: Page) => page.locator("#docChats > ul").first();
+const names = (page: Page) => chatList(page).locator(".doc-chat__chat-name").allTextContents();
+const chatRow = (page: Page, name: string) => chatList(page).locator("li").filter({ hasText: name });
+
+async function rowAction(page: Page, name: string, action: string) {
+  await chatRow(page, name).getByRole("button", { name: "Chat actions" }).click();
+  await chatRow(page, name).getByRole("button", { name: action, exact: true }).click();
+}
+
+async function noPageScroll(page: Page) {
+  assert.equal(
+    await page.evaluate(() => document.scrollingElement?.scrollHeight === innerHeight),
+    true,
+    "the desktop page itself never scrolls",
+  );
+}
+
+test("Search chats reads the Engine, keeps the newest search, says No chats match and clears with Escape", async (t) => {
+  const { page, searches, served, errors, releaseSearch } = await docPage(t, { heldSearch: "ex" });
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  await search.fill("ex");
+  await expect.poll(() => searches).toEqual(["ex"]);
+  await search.fill("lease");
+  await expect.poll(() => searches).toEqual(["ex", "lease"]);
+  await expect.poll(() => names(page)).toEqual(["Summarize the example lease."]);
+  releaseSearch();
+  await expect.poll(() => served).toContain("ex");
+  await search.fill("lease ");
+  await expect.poll(() => names(page)).toEqual(["Summarize the example lease."]);
+
+  await search.fill("$20");
+  await expect.poll(() => names(page)).toEqual(["What is the example rent?"]);
+  await search.fill("no such example");
+  await expect(page.locator("#docChats").getByText("No chats match", { exact: true })).toBeVisible();
+  await search.press("Escape");
+  await expect(search).toHaveValue("");
+  await expect.poll(() => names(page)).toHaveLength(3);
+  await search.fill("clinic");
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(search).toBeFocused();
+  await expect.poll(() => names(page)).toHaveLength(3);
+  await noPageScroll(page);
+  assert.deepEqual(errors, []);
+});
+
+test("Rename chat from the row menu and the header, keeps the draft, and clearing restores the first question", async (t) => {
+  const { page, changes, errors } = await docPage(t, { theme: "dark" });
+  const composer = page.getByLabel("Question for Doc");
+  await composer.fill("Example unsent question");
+
+  await rowAction(page, "Which example clinics are open?", "Rename chat");
+  const name = page.getByRole("textbox", { name: "Chat name" });
+  await expect(name).toBeFocused();
+  await name.fill("Example clinics");
+  await name.press("Enter");
+  await expect(chatRow(page, "Example clinics")).toBeVisible();
+  await expect.poll(() => changes.at(-1)).toEqual({ id: clinic, kind: "title", body: { title: "Example clinics" } });
+
+  await rowAction(page, "Example clinics", "Rename chat");
+  await name.fill("Discarded example");
+  await name.press("Escape");
+  await expect(chatRow(page, "Example clinics")).toBeVisible();
+  assert.equal(changes.length, 2, "Escape cancels without saving");
+
+  await page.locator("#docTitle").getByRole("button", { name: "Summarize the example lease." }).click();
+  await name.fill("Example lease");
+  await name.press("Enter");
+  await expect(page.locator("#docTitle")).toContainText("Example lease");
+  await expect(chatRow(page, "Example lease")).toBeVisible();
+
+  await page.locator("#docTitle").getByRole("button", { name: "Example lease" }).click();
+  await name.fill("");
+  await name.press("Enter");
+  await expect.poll(() => changes.at(-1)).toEqual({ id: lease, kind: "title", body: { title: null } });
+  await expect(page.locator("#docTitle")).toContainText("Summarize the example lease.");
+  await expect(chatRow(page, "Summarize the example lease.")).toBeVisible();
+  await expect(composer).toHaveValue("Example unsent question");
+  await noPageScroll(page);
+  assert.deepEqual(errors, []);
+});
+
+test("Pin chat keeps pinned chats on top with a quiet mark, and Unpin chat returns the latest-first order", async (t) => {
+  const { page, changes, errors } = await docPage(t);
+  await rowAction(page, "What is the example rent?", "Pin chat");
+  await expect
+    .poll(() => names(page))
+    .toEqual(["What is the example rent?", "Summarize the example lease.", "Which example clinics are open?"]);
+  await expect(chatRow(page, "What is the example rent?").getByText("Pinned", { exact: true })).toBeAttached();
+  await expect.poll(() => changes.at(-1)).toEqual({ id: rent, kind: "pin", body: { pinned: true } });
+  await rowAction(page, "What is the example rent?", "Unpin chat");
+  await expect
+    .poll(() => names(page))
+    .toEqual(["Summarize the example lease.", "Which example clinics are open?", "What is the example rent?"]);
+  await expect(chatList(page).getByText("Pinned", { exact: true })).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test("Archive chat hides it with Undo, and the Archived view restores it", async (t) => {
+  const { page, changes, errors } = await docPage(t, { theme: "dark" });
+  await rowAction(page, "What is the example rent?", "Archive chat");
+  await expect(chatRow(page, "What is the example rent?")).toHaveCount(0);
+  const notice = page.locator("#docChats").getByRole("status").filter({ hasText: "Archived" });
+  await notice.getByRole("button", { name: "Undo" }).click();
+  await expect(chatRow(page, "What is the example rent?")).toBeVisible();
+  await expect(notice).toHaveCount(0);
+  await expect
+    .poll(() => changes.filter(({ kind }) => kind === "archive").map(({ body }) => body))
+    .toEqual([{ archived: true }, { archived: false }]);
+
+  await rowAction(page, "What is the example rent?", "Archive chat");
+  const archived = page.getByRole("button", { name: "Archived", exact: true });
+  await archived.click();
+  await expect(archived).toHaveAttribute("aria-pressed", "true");
+  await expect.poll(() => names(page)).toEqual(["What is the example rent?"]);
+  await rowAction(page, "What is the example rent?", "Restore chat");
+  await expect(page.locator("#docChats").getByText("No archived chats", { exact: true })).toBeVisible();
+  await archived.click();
+  await expect.poll(() => names(page)).toHaveLength(3);
+  await noPageScroll(page);
+  assert.deepEqual(errors, []);
+});
+
+test("Unread answers show a still dot, opening a chat marks it seen, and Mark unread brings the dot back", async (t) => {
+  const { page, changes, errors } = await docPage(t);
+  await expect.poll(() => changes).toContainEqual({ id: lease, kind: "seen", body: { unseen: false } });
+  await expect(chatRow(page, "Summarize the example lease.").getByText("Unread")).toHaveCount(0);
+  const clinicDot = chatRow(page, "Which example clinics are open?").locator(".doc-chat__unread");
+  await expect(clinicDot).toBeVisible();
+  assert.equal(await clinicDot.evaluate((dot) => getComputedStyle(dot).animationName), "none");
+
+  await rowAction(page, "Which example clinics are open?", "Mark read");
+  await expect(clinicDot).toHaveCount(0);
+  await rowAction(page, "What is the example rent?", "Mark unread");
+  await expect(chatRow(page, "What is the example rent?").locator(".doc-chat__unread")).toBeVisible();
+  await expect.poll(() => changes.at(-1)).toEqual({ id: rent, kind: "seen", body: { unseen: true } });
+
+  await chatRow(page, "What is the example rent?").getByRole("link").click();
+  await expect(page.getByLabel("Question for Doc")).toBeEnabled();
+  await expect.poll(() => changes.at(-1)).toEqual({ id: rent, kind: "seen", body: { unseen: false } });
+  await expect(chatRow(page, "What is the example rent?").locator(".doc-chat__unread")).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test("A chat change the Engine refuses puts the row back and says so", async (t) => {
+  const { page, errors } = await docPage(t, { failChanges: true });
+  await rowAction(page, "What is the example rent?", "Archive chat");
+  await expect(page.locator("#docChats").getByText("Chat could not be changed", { exact: true })).toBeVisible();
+  await expect(chatRow(page, "What is the example rent?")).toBeVisible();
+  await expect(page.locator("#docChats").getByRole("button", { name: "Undo" })).toHaveCount(0);
+  assert.deepEqual(
+    errors.filter((error) => !error.includes("status of 503")),
+    [],
+  );
+});
+
+for (const theme of ["light", "dark"] as const)
+  test(`The ${theme} phone drawer searches, renames, pins, archives and marks unread with 44px targets and keeps the draft`, async (t) => {
+    const { page, changes, errors } = await docPage(t, { mobile: true, theme });
+    const composer = page.getByLabel("Question for Doc");
+    await composer.fill("Example drafted question");
+    await page.getByRole("button", { name: "Recent chats", exact: true }).click();
+    const drawer = page.locator("#docChats");
+    const search = drawer.getByRole("searchbox", { name: "Search chats" });
+    await expect(search).toBeVisible();
+    const menu = chatRow(page, "What is the example rent?").getByRole("button", { name: "Chat actions" });
+    for (const target of [menu, drawer.getByRole("button", { name: "Archived", exact: true })]) {
+      const box = await target.boundingBox();
+      assert.ok(box && box.height >= 44 && box.width >= 44, "touch targets stay 44px");
+    }
+
+    await search.fill("rent");
+    await expect.poll(() => names(page)).toEqual(["What is the example rent?"]);
+    await search.press("Escape");
+    await expect(drawer).toHaveAttribute("data-open");
+    await rowAction(page, "What is the example rent?", "Pin chat");
+    await rowAction(page, "What is the example rent?", "Rename chat");
+    const name = drawer.getByRole("textbox", { name: "Chat name" });
+    await name.fill("Example rent");
+    await name.press("Escape");
+    await expect(drawer).toHaveAttribute("data-open");
+    await rowAction(page, "What is the example rent?", "Mark unread");
+    await rowAction(page, "Which example clinics are open?", "Archive chat");
+    await expect(drawer.getByRole("button", { name: "Undo" })).toBeVisible();
+    await expect.poll(() => changes.map(({ kind }) => kind)).toEqual(["seen", "pin", "seen", "archive"]);
+    await page.keyboard.press("Escape");
+    await expect(drawer).not.toHaveAttribute("data-open");
+    await expect(composer).toHaveValue("Example drafted question");
+    assert.deepEqual(errors, []);
+  });
