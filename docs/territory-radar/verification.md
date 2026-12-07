@@ -10,7 +10,7 @@
 
 ## Gate 1 probe record
 
-Run on 2026-12-07 against `5508a06139e076e138a66c721810f64d5881be99`.
+Run on 2026-12-07 against `750d4e2597b5071dc2f620d02e1348f74b55db4d`.
 
 Base run:
 

@@ -1,6 +1,6 @@
 # Current state at the pin
 
-This drawing reads Engine `5508a06139e076e138a66c721810f64d5881be99` (origin/main, "Make deals easier to scan and review", #2395). The App and the Studio live in the same repository, so one commit pins all three. Production data, deployed bindings and the Studio's launchd state are separate checks ([verification](verification.md#before-dispatch)).
+This drawing reads Engine `750d4e2597b5071dc2f620d02e1348f74b55db4d` (origin/main, "Remove unused Home styles", #2403). The App and the Studio live in the same repository, so one commit pins all three. Production data, deployed bindings and the Studio's launchd state are separate checks ([verification](verification.md#before-dispatch)).
 
 At the pin nothing collects territory signals. The pieces Territory Radar reuses already exist: a 15-minute scheduled handler that skips 01:00–05:59 Central, a `send_email` binding with claim-before-send idempotency in the client portal, an Access-protected `/jobs` door with `Engine-Job` stamping, a Studio intake client with Access headers and launchd jobs, a `market` table, partner email rows in `party_email`, a read role that selects every `next` table, and `pg_trgm`.
 
@@ -80,7 +80,7 @@ N-studio-import|engine|absent|engine/marketing/spikes.test.ts|territory-radar
 ```
 
 ````sh
-base=5508a06139e076e138a66c721810f64d5881be99
+base=750d4e2597b5071dc2f620d02e1348f74b55db4d
 root=${ROOT:-.}
 drawing=${DRAWING:-docs/territory-radar/current-state.md}
 expected_ids='K-quiet-window K-chicago-clock K-morning-step K-sweeps-branch K-cron-minute K-staging-no-cron K-portal-mail K-portal-sender K-send-email-type K-claim-before-send K-party-email-read K-jobs-door K-jobs-mount K-partner-stamp K-job-header K-job-table K-market-table K-party-email-table K-partner-key K-reader-grant K-trigram K-auth-email-boundary K-digest-cutoff K-doc-last-read-tool K-doc-tool-list K-studio-access K-studio-launchd K-studio-main K-studio-test-import K-shared-version K-engine-test-glob K-replay-adapter K-foreman-check N-radar-tables N-radar-mounts N-monday-branch N-doc-tool N-radar-binding N-glossary N-system-doc N-database-docs N-home-screen N-package-scripts N-studio-import'

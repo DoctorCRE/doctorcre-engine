@@ -1,6 +1,6 @@
 # Territory Radar: a weekly development radar and Monday morning snapshot
 
-This is the Gate 1 drawing for [#2402](https://github.com/DoctorCRE/doctorcre-engine/issues/2402): collect early commercial development signals across the partners' Gulf Coast territory every week, keep them deduplicated with category, stage and confidence, email each partner a snapshot at 6:30 a.m. Central every Monday, serve a feed the App can show, and let partners ask Doc about it. It is reconciled against Engine `5508a06139e076e138a66c721810f64d5881be99`.
+This is the Gate 1 drawing for [#2402](https://github.com/DoctorCRE/doctorcre-engine/issues/2402): collect early commercial development signals across the partners' Gulf Coast territory every week, keep them deduplicated with category, stage and confidence, email each partner a snapshot at 6:30 a.m. Central every Monday, serve a feed the App can show, and let partners ask Doc about it. It is reconciled against Engine `750d4e2597b5071dc2f620d02e1348f74b55db4d`.
 
 Open [the blueprint](index.html) for the owner-facing diagrams. The pages below are the engineering contract.
 
