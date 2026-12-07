@@ -12,30 +12,100 @@ import { SaveRefusal, type WriterEnv } from "../save.ts";
 import { isUuid } from "../uuid.ts";
 
 const codePattern = /^[a-z0-9]{7}$/;
-const link = z.strictObject({
-	placeholder: z.string().regex(/\S/),
+export const externalLinkTarget = {
 	destination: z.url().regex(/^https:\/\/\S+$/),
-});
+};
+export const offerLinkTarget = { offer: z.string() };
+const placeholder = z.string().regex(/\S/);
+const link = z.union([
+	z.strictObject({ placeholder, ...externalLinkTarget }),
+	z.strictObject({ placeholder, ...offerLinkTarget }),
+]);
 export const postLinks = z.array(link).default([]);
+
+type LinkTarget =
+	| z.infer<z.ZodObject<typeof externalLinkTarget>>
+	| z.infer<z.ZodObject<typeof offerLinkTarget>>;
+
+export class InquiryLinkRefusal extends Error {
+	readonly error: "unknown_offer" | "inquiry_origin_unavailable";
+
+	constructor(error: InquiryLinkRefusal["error"]) {
+		super(error);
+		this.error = error;
+	}
+
+	get status() {
+		return this.error === "unknown_offer" ? 422 : 503;
+	}
+}
+
+async function linkMinter(
+	db: Transaction<DB>,
+	targets: readonly LinkTarget[],
+	origin: string | undefined,
+) {
+	const slugs = [
+		...new Set(
+			targets.flatMap((link) => ("offer" in link ? [link.offer] : [])),
+		),
+	];
+	if (slugs.length) {
+		const { count } = await db
+			.selectFrom("inquiry_offer")
+			.select((eb) => eb.fn.countAll<string>().as("count"))
+			.where("slug", "in", slugs)
+			.where("active", "=", true)
+			.executeTakeFirstOrThrow();
+		if (Number(count) !== slugs.length)
+			throw new InquiryLinkRefusal("unknown_offer");
+		const url = URL.parse(origin ?? "");
+		if (url?.protocol !== "https:" || url.origin !== origin)
+			throw new InquiryLinkRefusal("inquiry_origin_unavailable");
+	}
+
+	return (target: LinkTarget) => {
+		const random = crypto.getRandomValues(new Uint8Array(5));
+		const value = random.reduce((value, byte) => value * 256 + byte, 0);
+		const code = (value % 36 ** 7).toString(36).padStart(7, "0");
+		return "offer" in target
+			? { code, offer: target.offer, destination: `${origin}/inquire/${code}` }
+			: { code, offer: null, destination: target.destination };
+	};
+}
+
+export async function prepareAdLink(
+	db: Transaction<DB>,
+	target: LinkTarget,
+	origin: string | undefined,
+) {
+	const mint = await linkMinter(db, [target], origin);
+	return mint(target);
+}
+
+export async function preparePostLinks(
+	db: Transaction<DB>,
+	links: z.infer<typeof postLinks>,
+	origin: string | undefined,
+) {
+	const mint = await linkMinter(db, links, origin);
+	return links.map((link) => ({
+		placeholder: link.placeholder,
+		row: mint(link),
+	}));
+}
 
 export async function mintPostLinks(
 	db: Transaction<DB>,
 	postId: string,
 	text: string,
 	host: string,
-	links: z.infer<typeof postLinks>,
+	minted: Awaited<ReturnType<typeof preparePostLinks>>,
 ) {
-	if (!links.length) return text;
-
-	const minted = links.map(({ placeholder, destination }) => {
-		const random = crypto.getRandomValues(new Uint8Array(5));
-		const value = random.reduce((value, byte) => value * 256 + byte, 0);
-		const code = (value % 36 ** 7).toString(36).padStart(7, "0");
-		return { placeholder, row: { code, post_id: postId, destination } };
-	});
+	if (!minted.length) return text;
 	await db
 		.insertInto("tracked_link")
-		.values(minted.map(({ row }) => row))
+		.values(minted.map(({ row }) => ({ ...row, post_id: postId })))
 		.execute();
 
 	const replacements = new Map(

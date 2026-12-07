@@ -599,6 +599,7 @@ test("lead detail reads its board facts with its history and Doc storage check",
 				next_step:
 					"Check the practice website, professional registry and public filings. Save what you find.",
 			},
+			inquiries: [],
 			documents: [],
 			doc_results: [],
 			note_entries: [

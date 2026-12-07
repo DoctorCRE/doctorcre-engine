@@ -16,6 +16,7 @@ type Bindings = {
 	DATABASE_WRITER?: { connectionString: string };
 	META_ADS_TOKEN?: string;
 	META_AD_ACCOUNT_ID?: string;
+	MARKETING_INQUIRY_ORIGIN?: string;
 };
 
 const api = new Hono<{
@@ -190,6 +191,74 @@ const draftResponse = z.strictObject({
 		.string()
 		.regex(/^https:\/\/engine\.example\.test\/go\/[a-z0-9]{7}$/),
 });
+
+test("an ad can mint an offer link, with a replay returning the same link", () =>
+	withDatabase(async ({ db }, env) => {
+		const offer = "lease_timeline_audit";
+		const origin = "https://go.example.test";
+		const draft = {
+			...key(1),
+			post_id: postId,
+			name: "Harbor City dental suites",
+			version: {
+				...state.version,
+				starts_at: new Date(Date.now() + 2 * 86400000).toISOString(),
+				ends_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+			},
+		};
+		await db.query(
+			"update inquiry_offer set active = false where slug = 'lease_math_review'",
+		);
+		for (const [target, inquiryOrigin, status, error] of [
+			[{ offer: "missing_offer" }, origin, 422, "unknown_offer"],
+			[{ offer: "lease_math_review" }, origin, 422, "unknown_offer"],
+			[{ offer }, undefined, 503, "inquiry_origin_unavailable"],
+			[{ offer }, "http://go.example.test", 503, "inquiry_origin_unavailable"],
+			[{ offer, destination: origin }, origin, 400, "invalid_ad"],
+			[{}, origin, 400, "invalid_ad"],
+		] as const) {
+			await answer(
+				await call(
+					"",
+					{ ...draft, ...target },
+					{
+						...env,
+						...(inquiryOrigin && { MARKETING_INQUIRY_ORIGIN: inquiryOrigin }),
+					},
+				),
+				status,
+				{ error },
+			);
+		}
+		for (const table of ["ad", "ad_version", "tracked_link", "save_receipt"]) {
+			assert.deepEqual((await db.query(`select * from ${table}`)).rows, []);
+		}
+		const response = await call(
+			"",
+			{ ...draft, offer },
+			{ ...env, MARKETING_INQUIRY_ORIGIN: origin },
+		);
+		assert.equal(response.status, 201);
+		const saved = draftResponse.parse(await response.json());
+		await answer(await call("", { ...draft, offer }, env), 201, saved);
+		const code = saved.tracked_link.split("/").at(-1);
+		assert.deepEqual(
+			(
+				await db.query(
+					"select code, post_id, destination, offer from tracked_link where ad_id = $1",
+					[saved.ad_id],
+				)
+			).rows,
+			[
+				{
+					code,
+					post_id: postId,
+					offer,
+					destination: `${origin}/inquire/${code}`,
+				},
+			],
+		);
+	}));
 
 test("draft, edit, approve and discard use a single receipt and preserve refusal order", async (t) => {
 	const fetcher = t.mock.method(globalThis, "fetch", () =>
@@ -493,6 +562,26 @@ const boardResponse = z.object({
 	),
 });
 
+function addScorecardInquiries(db: ReturnType<typeof copyTest>["db"]) {
+	return db.query(`
+		insert into role (slug, label) values ('lead', 'Lead');
+		insert into stage (role, slug, label) values ('lead', 'new', 'New');
+		insert into party_role (party_id, role, stage) values ('${id(62)}', 'lead', 'new');
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id)
+		select id, (first_day + time_shift) at time zone 'America/Chicago', code, '${postId}',
+			'lease_timeline_audit', 'Example Prospect', 'prospect@example.test', outcome, party_id
+		from month_fixture cross join (values
+			('${id(70)}'::uuid, interval '0 seconds', 'paid001', 'known_contact', '${id(60)}'::uuid),
+			('${id(71)}', interval '1 hour', 'organic', 'new_lead', '${id(62)}'),
+			('${id(72)}', interval '2 hours', 'organic', 'needs_review', null),
+			('${id(73)}', interval '-1 second', 'paid001', 'needs_review', null),
+			('${id(74)}', interval '1 month', 'paid001', 'needs_review', null)
+		) samples(id, time_shift, code, outcome, party_id);
+	`);
+}
+
+const noInquiries = { new_lead: 0, known_contact: 0, needs_review: 0 };
+
 test("the board and Scorecard report latest readings, Central month attribution and approved Housing details", () =>
 	withDatabase(async ({ db }, env) => {
 		const {
@@ -563,11 +652,11 @@ test("the board and Scorecard report latest readings, Central month attribution 
 			update ad set status = 'approved' where id = '${a}';
 			update ad set status = 'launching' where id = '${a}';
 			update ad set status = 'live' where id = '${a}';
-			insert into tracked_link (code, post_id, destination, ad_id) values
-				('paid001', '${postId}', 'https://example.test', '${a}'),
-				('paid002', '${postId}', 'https://example.test', '${b}'),
-				('paid003', '${postId}', 'https://example.test', '${c}'),
-				('organic', '${postId}', 'https://example.test', null);
+			insert into tracked_link (code, post_id, destination, ad_id, offer) values
+				('paid001', '${postId}', 'https://go.example.test/inquire/paid001', '${a}', 'lease_timeline_audit'),
+				('paid002', '${postId}', 'https://example.test', '${b}', null),
+				('paid003', '${postId}', 'https://example.test', '${c}', null),
+				('organic', '${postId}', 'https://go.example.test/inquire/organic', null, 'lease_timeline_audit');
 			insert into ad_control (ad_id, action, guard_reason) values ('${a}', 'pause', 'daily_cap');
 			insert into ad_spend_reading (ad_id, day, read_at, spend_cents, impressions, link_clicks)
 			select '${a}'::uuid, today, today + interval '1 hour', 15000, 19000, 240 from month_fixture
@@ -595,6 +684,7 @@ test("the board and Scorecard report latest readings, Central month attribution 
 				('${id(62)}', '${postId}', 'tracked_link', 'organic'), ('${id(63)}', '${postId}', 'lead_said', null),
 				('${id(64)}', '${postId}', 'partner_judgment', null), ('${id(65)}', '${postId}', 'tracked_link', 'paid001');
 		`);
+		await addScorecardInquiries(db);
 		const bindingReady = {
 			...env,
 			META_ADS_TOKEN: "example-token",
@@ -675,8 +765,13 @@ test("the board and Scorecard report latest readings, Central month attribution 
 					human_clicks: 2,
 					leads: 2,
 					cost_per_lead_cents: 7501,
+					inquiries: { ...noInquiries, known_contact: 1 },
 				},
-				organic: { human_clicks: 1, leads: 3 },
+				organic: {
+					human_clicks: 1,
+					leads: 3,
+					inquiries: { ...noInquiries, new_lead: 1, needs_review: 1 },
+				},
 				ads: [
 					{
 						ad_id: a,
@@ -724,8 +819,9 @@ test("the board and Scorecard report latest readings, Central month attribution 
 				human_clicks: 0,
 				leads: 0,
 				cost_per_lead_cents: null,
+				inquiries: noInquiries,
 			},
-			organic: { human_clicks: 0, leads: 0 },
+			organic: { human_clicks: 0, leads: 0, inquiries: noInquiries },
 			ads: [],
 		});
 	}));
