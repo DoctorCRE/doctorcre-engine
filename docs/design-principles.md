@@ -18,6 +18,8 @@ A detail page may add back/title, the facts line its screen file requires and a 
 
 **Ruling.** Gr8r Studio's Home adds a greeting and a subtitle under its top bar. The owner ruled for compact headers (2026-11-24) and against a greeting on Home (2026-11-20).
 
+**Ruling.** Keep Updated in a quiet bottom footer and partner-cover mode in the profile menu. Omit Views, Reopen last record, What counts?, duplicate Catch me up entry points and manual new-version reload banners from the header (2026-12-07).
+
 ## 3. Spacing: one scale and one left edge
 
 Every gap and padding is a step on the app's spacing tokens (4, 8, 12, 16, 24, 32 and 48px). The page title, the toolbar's first control and the content's first column share one left edge.
@@ -40,6 +42,8 @@ Records that a partner scans or compares in a list are rows. Cards belong in eve
 
 **Ruling.** The owner ruled on 2026-11-20 that a deal card shows only the deal's name, its owner and one attention badge. That ruling wins over a screen file, and [Deals](screens/deals.md#card) follows it.
 
+**Ruling.** Clicking anywhere on a card or row, including a status or attention badge, opens the record. Overview and move lists have no completion checkboxes or inline expansion. Rich inspection uses a full-screen focus overlay or modal, not a side drawer (2026-12-07).
+
 ## 7. Empty states: one plain line, or nothing
 
 An empty main view says so in one plain line and offers the one action that fills it. Home does not draw an empty section or tile. On every other screen an empty section follows its screen file, and [Deals](screens/deals.md#everywhere-on-deals) has the section say so in plain words. A failed read says what is unavailable and never looks empty.
@@ -50,7 +54,7 @@ An empty main view says so in one plain line and offers the one action that fill
 
 Every clickable item changes fill or text tone on hover and shows a focus ring on keyboard focus, using the app's duration tokens (120 to 300ms). A dragged card shows where it will land. A scroll may answer the scroll: a sticky header separates from rows under it, a long reader draws a thin progress line, and a row that starts below the fold settles in as it arrives. None of these shows at rest, and reduced motion stops them. Nothing else moves, pulses or flashes unless work is in progress.
 
-**Ruling.** The owner removed a flashing status chip from Calendar on 2026-11-20. Background work shows as an Updated time.
+**Ruling.** The owner removed a flashing status chip from Calendar on 2026-11-20. Background work shows as an Updated time in the quiet bottom footer (2026-12-07).
 
 ## 9. One-screen fit: regions scroll and the page does not
 
@@ -63,3 +67,5 @@ On a computer the page does not scroll. The main view fills the height under the
 A label is the shortest plain wording, in sentence case. A name from `docs/glossary.md`, such as a phase or a tab, keeps the glossary's capitals. An action button starts with a verb. Navigation, a tab or a toggle may be a noun. A title says what happened or what to do. No sentence explains a section, and no code or raw timestamp appears. A Central time carries no zone label. A time in another zone names its zone.
 
 **Ruling.** Each app shows codes in the sources read, such as Linear's issue keys. Our screens show a record's name, never its code, as [Deals](screens/deals.md#everywhere-on-deals) requires. Gr8r Studio's Home subtitle is the explainer text the owner ruled out on 2026-11-20. A ruling of 2026-11-24 removed the Central label, because both partners work in Central time.
+
+**Ruling.** Ask Doc to shortcuts prefill the composer with a visible linked-record badge and wait for Enter. Background agent plumbing, including Sweep trays and automatic phase-move banners, stays off partner screens (2026-12-07).
