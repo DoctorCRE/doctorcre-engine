@@ -1174,15 +1174,17 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   const authorizedEmailId = "00000000-0000-4000-8000-00000000e101";
   const unauthorizedEmailId = "00000000-0000-4000-8000-00000000e102";
   const rawBody = "AT&amp;T&#39;s floor plan is attached.\n\nWest door opens at 8 AM.";
+  const originalSubject = "Suite floor plan";
   const refreshedSubject = "Current suite floor plan";
-  let detailReads = 0;
+  const boardPainted = Promise.withResolvers<void>();
+  let subject = originalSubject;
   const detail = {
     ...many(),
     correspondence: [
       {
         kind: "email",
         activity_id: authorizedEmailId,
-        subject: "Suite floor plan",
+        subject: originalSubject,
         sender_name: "Example Broker",
         happened_at: "2026-11-17T21:00:00Z",
       },
@@ -1206,17 +1208,13 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
         if (pathname === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [detail] });
         if (pathname === `/api/engine/deals/${dealId}`) {
-          detailReads++;
-          return Response.json(
-            detailReads === 1
-              ? detail
-              : {
-                  ...detail,
-                  correspondence: detail.correspondence.map((row) =>
-                    row.activity_id === authorizedEmailId ? { ...row, subject: refreshedSubject } : row,
-                  ),
-                },
-          );
+          await boardPainted.promise;
+          return Response.json({
+            ...detail,
+            correspondence: detail.correspondence.map((row) =>
+              row.activity_id === authorizedEmailId ? { ...row, subject } : row,
+            ),
+          });
         }
         if (pathname === `/api/engine/deals/${dealId}/emails/${authorizedEmailId}`) {
           return Response.json({
@@ -1249,30 +1247,18 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   const liveSocket = Promise.withResolvers<WebSocketRoute>();
   await page.routeWebSocket("**/api/engine/live", liveSocket.resolve);
 
-  await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
-    const request = route.request();
-    const body = request.postData();
-    const reply = await worker.fetch(
-      new Request(request.url(), {
-        method: request.method(),
-        headers: await request.allHeaders(),
-        ...(body === null ? {} : { body }),
-      }),
-      env,
-    );
-    await route.fulfill({
-      status: reply.status,
-      headers: Object.fromEntries(reply.headers),
-      body: Buffer.from(await reply.arrayBuffer()),
-    });
-  });
-
-  await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=${authorizedEmailId}`);
+  try {
+    await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=${authorizedEmailId}`);
+    // If the first detail paints before the board enables saves, the board queues another detail read.
+    await page.locator(`.kanban-card[data-id="${dealId}"]`).waitFor({ state: "attached" });
+  } finally {
+    boardPainted.resolve();
+  }
   const pane = page.locator(".activity-pane");
   await pane.getByText("AT&T's floor plan is attached.", { exact: true }).waitFor();
   const socket = await liveSocket.promise;
+  subject = refreshedSubject;
   socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
-  // The initial live refresh can replace the email pane and clear a range on its old text node.
   await pane.getByRole("heading", { name: refreshedSubject, exact: true }).waitFor();
 
   await page.evaluate(
