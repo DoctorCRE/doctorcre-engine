@@ -70,12 +70,25 @@ flowchart LR
   center --- n3
   n4["Marketing posts (area)"]
   center --- n4
-  n5["Offers (area)"]
+  n5["Marketing review (area)"]
   center --- n5
-  n6["Party document"]
+  n6["Offers (area)"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Party document"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Document"]
+  n0["Users and jobs (area)"]
+  center --- n0
 ```
 
 ### Document extraction
@@ -205,13 +218,15 @@ flowchart LR
 | [party_document](next.party_document.md) (`party_id`)                                           | [party](next.party.md) (`id`)                                                        |
 | [portal_upload](next.portal_upload.md) (`document_id`, `deal_id`)                               | [document](next.document.md) (`id`, `deal_id`)                                       |
 | [post_media](next.post_media.md) (`document_id`, `content_type`)                                | [document](next.document.md) (`id`, `content_type`)                                  |
+| [post_visual_revision](next.post_visual_revision.md) (`document_id`)                            | [document](next.document.md) (`id`)                                                  |
+| [post_visual_revision](next.post_visual_revision.md) (`replaced_document_id`)                   | [document](next.document.md) (`id`)                                                  |
 | [reply_draft_document](next.reply_draft_document.md) (`document_id`)                            | [document](next.document.md) (`id`)                                                  |
 
 ## Connects to
 
 Numbers count foreign keys between the two areas.
 
-[Activity](viewpoint-activity.md) (3) · [Client portal](viewpoint-client-portal.md) (1) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (1) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16)
+[Activity](viewpoint-activity.md) (3) · [Client portal](viewpoint-client-portal.md) (1) · [Deals](viewpoint-deals.md) (1) · [Email](viewpoint-email.md) (2) · [Knowledge](viewpoint-knowledge.md) (1) · [Leases](viewpoint-leases.md) (2) · [Marketing categories](viewpoint-marketing-categories.md) (1) · [Marketing posts](viewpoint-marketing-posts.md) (1) · [Marketing review](viewpoint-marketing-review.md) (2) · [Offers](viewpoint-offers.md) (1) · [People](viewpoint-people.md) (2) · [Users and jobs](viewpoint-users-jobs.md) (16)
 
 ## Tables
 

@@ -19,7 +19,8 @@ export async function runReviewClose(env: WriterEnv["Bindings"], at: Date) {
 			from post p
 			where p.scheduled_at <= now() + interval '1 hour' and (
 				p.status = 'drafted' or (p.status = 'scheduled' and ${noPartnerResponse})
-			)
+			) and p.paused_at is null
+				and not exists (select from post_visual_revision r where r.post_id = p.id and r.status = 'open')
 			order by p.id for update
 		`.execute(tx);
 		const drafted = rows.filter((p) => p.status === "drafted").map((p) => p.id);

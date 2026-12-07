@@ -61,11 +61,9 @@ function transaction(run: () => Promise<void>) {
 	};
 }
 
-test("the direct publishing migration matches the fresh schema and rolls back a repeat", async () => {
-	const { db, setup, cleanup } = copyTest();
-	const catalog = async () =>
-		(
-			await db.query(`select
+async function catalog(db: ReturnType<typeof copyTest>["db"]) {
+	return (
+		await db.query(`select
 			array(select c.relname || ':' || coalesce(c.relacl::text, '')
 				from pg_class c where c.relnamespace = 'next'::regnamespace and c.relkind = 'r'
 				order by c.relname) as tables,
@@ -82,17 +80,74 @@ test("the direct publishing migration matches the fresh schema and rolls back a 
 			array(select pg_get_triggerdef(t.oid) from pg_trigger t join pg_class c on c.oid = t.tgrelid
 				where c.relnamespace = 'next'::regnamespace and not t.tgisinternal
 				order by c.relname, t.tgname) as triggers,
+			array(select indexdef from pg_indexes where schemaname = 'next' order by tablename, indexname) as indexes,
 			array(select pg_get_functiondef(oid) from pg_proc where pronamespace = 'next'::regnamespace
-				and proname in ('post_blotato_before_engine_publishes_from', 'social_account_one_publisher', 'posts_at_day_7')
+				and proname in ('post_blotato_before_engine_publishes_from', 'social_account_one_publisher', 'posts_at_day_7',
+					'post_status_moves', 'post_visual_revision_holds_post')
 				order by proname) as publishing_functions,
 			array(select platform || ':' || format from platform_format order by platform, format) as formats`)
-		).rows[0];
+	).rows[0];
+}
+
+// The schema before partners could pause posts and ask for slides to be redrawn (#2397).
+const beforeQueueReview = `
+	drop table post_visual_revision;
+	drop trigger post_visual_revision_holds_post on post;
+	drop function post_visual_revision_holds_post();
+	alter table post drop column paused_at;
+	revoke update (scheduled_at) on post from engine;
+	revoke update (document_id, content_type) on post_media from engine;
+	create or replace function post_status_moves() returns trigger
+	language plpgsql as $$
+	begin
+		if not (case tg_op
+			when 'INSERT' then new.status not in ('publishing', 'cancelled')
+			else old.status = new.status
+				or old.status = 'drafted' and new.status in ('scheduled', 'cancelled')
+				or old.status = 'scheduled' and (new.status in ('publishing', 'cancelled')
+					or new.status = 'drafted' and cardinality(new.approval_reasons) > 0)
+				or old.status = 'publishing' and new.status in ('published', 'failed')
+		end) then
+			raise exception 'post status cannot move from its previous state'
+				using errcode = 'check_violation', constraint = 'post_status_moves';
+		end if;
+		return new;
+	end $$;
+	drop trigger post_engine_publishes_from on post;
+	create trigger post_engine_publishes_from before insert or update of status, external_publisher on post
+		for each row when (new.external_publisher is null and new.status in ('scheduled', 'publishing'))
+		execute function post_engine_publishes_from();
+	drop trigger post_rotation on post_media;
+	create constraint trigger post_rotation after insert on post_media
+		deferrable initially deferred for each row execute function post_rotation();
+`;
+
+test("the queue review migration matches the fresh schema and repeats as a no-op", async () => {
+	const { db, setup, cleanup } = copyTest();
+	const migration = await readSchema("add-marketing-queue-review.sql");
+	try {
+		await setup();
+		const fresh = await catalog(db);
+		await db.query(beforeQueueReview);
+		assert.notDeepEqual(await catalog(db), fresh);
+		await db.query(migration);
+		assert.deepEqual(await catalog(db), fresh);
+		await db.query(migration);
+		assert.deepEqual(await catalog(db), fresh);
+	} finally {
+		await cleanup();
+	}
+});
+
+test("the direct publishing migration matches the fresh schema and rolls back a repeat", async () => {
+	const { db, setup, cleanup } = copyTest();
 	const migration = await readSchema("add-direct-publishing.sql");
 	try {
 		await setup();
-		const fresh = await catalog();
+		const fresh = await catalog(db);
 		// Recreate the pre-migration shape without relying on Git history in CI.
 		await db.query(`
+			${beforeQueueReview}
 			drop table brand_term;
 			drop trigger post_blotato_before_engine_publishes_from on post;
 			drop trigger social_account_one_publisher on social_account;
@@ -105,11 +160,12 @@ test("the direct publishing migration matches the fresh schema and rolls back a 
 			insert into platform_format values ('x', 'video');
 		`);
 		await db.query(migration);
-		assert.deepEqual(await catalog(), fresh);
+		await db.query(await readSchema("add-marketing-queue-review.sql"));
+		assert.deepEqual(await catalog(db), fresh);
 		await assert.rejects(db.query(migration), { code: "42701" });
 		await assert.rejects(db.query("select 1"), { code: "25P02" });
 		await db.query("rollback");
-		assert.deepEqual(await catalog(), fresh);
+		assert.deepEqual(await catalog(db), fresh);
 	} finally {
 		await cleanup();
 	}

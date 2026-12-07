@@ -478,6 +478,8 @@ flowchart LR
   a-documents ---|1| a-marketing-posts
   a-marketing-categories["Marketing categories"]
   a-documents ---|1| a-marketing-categories
+  a-marketing-review["Marketing review"]
+  a-documents ---|2| a-marketing-review
   a-client-portal["Client portal"]
   a-documents ---|1| a-client-portal
   a-users-jobs["Users and jobs"]
@@ -487,6 +489,7 @@ flowchart LR
   click a-activity href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-activity.md"
   click a-marketing-posts href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-posts.md"
   click a-marketing-categories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-categories.md"
+  click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
@@ -648,7 +651,7 @@ flowchart LR
   a-marketing-categories["Marketing categories"]
   a-marketing-posts ---|3| a-marketing-categories
   a-marketing-review["Marketing review"]
-  a-marketing-posts ---|4| a-marketing-review
+  a-marketing-posts ---|5| a-marketing-review
   a-social-accounts["Social accounts"]
   a-marketing-posts ---|1| a-social-accounts
   a-users-jobs["Users and jobs"]
@@ -713,7 +716,7 @@ config:
 flowchart LR
   a-marketing-review["Marketing review"]
   a-users-jobs["Users and jobs"]
-  a-marketing-review ---|7| a-users-jobs
+  a-marketing-review ---|11| a-users-jobs
   click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
