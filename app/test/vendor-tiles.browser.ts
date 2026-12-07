@@ -326,6 +326,26 @@ for (const [width, height, touch] of [
   });
 }
 
+for (const width of [320, 360])
+  test(`a long chosen territory keeps Territories and the filters on screen at ${width}px`, async (t) => {
+    const { page } = await openVendors(t, marketRoster, { view: banking, width, height: 844, touch: true });
+    await page.locator(".record-row").first().waitFor();
+    await chooseTerritory(page, "Orange Beach / Gulf Shores 29", true);
+    await page.getByRole("button", { name: "Territories Orange Beach / Gulf Shores 29" }).waitFor();
+    const [picker, filters] = await page.evaluate(() =>
+      ["vendorTerritoryPicker", "tableFilters"].map((id) => {
+        const box = document.getElementById(id)?.getBoundingClientRect();
+        return { left: box?.left ?? -1, right: box?.right ?? Infinity, width: box?.width ?? 0 };
+      }),
+    );
+    for (const [name, box] of [
+      ["Territories", picker],
+      ["filters", filters],
+    ] as const)
+      assert.ok(box && box.left >= 0 && box.right <= width, `${name} stays on screen: ${JSON.stringify(box)}`);
+    assert.ok(filters && filters.width >= width / 2, `the filters keep room to use: ${filters?.width}px`);
+  });
+
 test("territory tiles and market reads stay off before rollout", async (t) => {
   const { page } = await openVendors(t, roster, { view: `${banking}&market=elsewhere` });
   const expected = screenFor(roster, { view: banking });

@@ -280,7 +280,7 @@ function territoryTiles(markets: VendorRoster["markets"], rows: Vendor[], select
   return chosen
     ? button(`Territories ${chosen.label} ${chosen.count}`, false, [
         generic("Territories"),
-        generic([`${chosen.label}`, generic(String(chosen.count))]),
+        generic(`${chosen.label} ${chosen.count}`),
       ])
     : button("Territories");
 }

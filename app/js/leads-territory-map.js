@@ -1,6 +1,7 @@
 import { domElements, domChildren as childNodes } from "./navigation.js";
 import { mountMarketMap } from "./market-map-shell.js";
 import { BIVARIATE_GRID, classifyBivariateCell } from "./ui-bivariate-palette.generated.js";
+import { leadMarket } from "./leads-model.js";
 
 // The partners' 19 markets by their Census places: Daphne and Fairhope stand for the
 // Eastern Shore; 30A / Santa Rosa Beach has no place and lies inside this frame.
@@ -336,9 +337,9 @@ function locationPicture(doc, geometry, frame, place) {
 export async function renderLeadLocation(root, lead, { fetchImpl = fetch } = {}) {
   const { geometry, places } = await readTerritory(fetchImpl);
   const doc = root.ownerDocument, { el } = domElements(doc);
-  const place = marketLocation(lead, places);
+  const place = marketLocation(lead, places), market = leadMarket(lead);
   root.replaceChildren(...childNodes(place
     ? [locationPicture(doc, geometry, locationFrame(places, place), place), el("p", null, `${place.name}, ${place.state}`, el("small", null, " · Market area only"))]
-    : [el("p", { class: "empty" }, "Market not recorded")]));
+    : [el("p", { class: "empty" }, ...(market ? [market, el("small", null, " · Can't be shown on the map")] : ["Market not recorded"]))]));
   return place;
 }

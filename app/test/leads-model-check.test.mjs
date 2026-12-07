@@ -238,7 +238,12 @@ test('a lead\'s Where picture is drawn from the App\'s own territory data and ma
   assert.equal(root.querySelectorAll('svg.lead-location-map circle.spot').length, 1);
   assert.ok(root.querySelectorAll('svg path.land').length > 0);
   assert.equal(root.querySelector('p').textContent, 'Pensacola, FL · Market area only');
+  // A known market without a map point is still named; only a lead with no market says it has none.
   assert.equal(await renderLeadLocation(root, { city: 'Nowhere Demo', state: 'FL' }, { fetchImpl }), null);
+  assert.equal(root.textContent, "Nowhere Demo, FL · Can't be shown on the map");
+  assert.equal(await renderLeadLocation(root, { market: { name: 'Demo Coast' } }, { fetchImpl }), null);
+  assert.equal(root.textContent, "Demo Coast · Can't be shown on the map");
+  assert.equal(await renderLeadLocation(root, {}, { fetchImpl }), null);
   assert.equal(root.textContent, 'Market not recorded');
   assert.deepEqual(reads.sort(), Object.keys(files).sort());
 });

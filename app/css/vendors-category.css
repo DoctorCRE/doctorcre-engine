@@ -35,13 +35,16 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     & #tableFilters::after { display: block; }
   }
 
-  /* Territories is one button at the start of the filter row; its choices open in a popover under it. */
-  & .vendor-table-controls { display: flex; align-items: center; min-width: 0; }
-  & #vendorTerritories { flex: none; margin: 0; }
-  & .vendor-table-controls #tableFilters { flex: 1; min-width: 0; }
-  & #vendorTerritoryPicker { flex: none; max-width: 20rem; anchor-name: --territory-picker; }
+  /* Territories is one button at the start of the filter row; its choices open in a popover under it.
+     A long chosen territory shortens, and the filters wrap under it before they lose their room. */
+  & .vendor-table-controls { display: flex; flex-wrap: wrap; align-items: center; min-width: 0; }
+  & #vendorTerritories { flex: 0 1 auto; min-width: 0; max-width: 100%; margin: 0; }
+  /* With group selection showing, its toolbar is the row's item rather than the filters alone. */
+  & .vendor-table-controls > .table-toolbar, & .vendor-table-controls #tableFilters { flex: 1 1 8rem; min-width: 0; }
+  & #vendorTerritoryPicker { min-width: 0; max-width: min(20rem, 100%); anchor-name: --territory-picker; }
+  & #vendorTerritoryPicker > span:first-child, & #vendorTerritoryPicker::after { flex: none; }
   & #vendorTerritoryPicker::after { content: "▾" / ""; color: var(--fg-muted); font-size: var(--font-size-1); }
-  & .territory-picker-pill { display: inline-flex; align-items: center; gap: var(--space-1); min-width: 0; padding: 0 var(--space-2); border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg); overflow: hidden; text-overflow: ellipsis; }
+  & .territory-picker-pill { display: block; min-width: 0; padding: 0 var(--space-2); border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   & .territory-picker-list:popover-open {
     position-anchor: --territory-picker;
     inset: auto;
@@ -241,6 +244,9 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     @media (width < 768px) {
       & .record-row [data-fact="Territory"] .fact-value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       & .record-row [data-fact="Territory"] wbr { display: none; }
+      /* A contact's label sits over its value, so an ordinary address keeps the card's width and breaks only where it cannot fit. */
+      & .record-card .vendor-contacts .record-field { grid-template-columns: minmax(0, 1fr); gap: 0; }
+      & .record-card .vendor-contacts dd { overflow-wrap: break-word; }
     }
     /* A short, turned screen keeps its rows in reach: nothing above the list stays pinned, and the relationship menu
        opens on the taller side of its button and scrolls within it. */

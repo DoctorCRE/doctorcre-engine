@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
+import type { Route } from "@playwright/test";
 import { chromium } from "./browser-harness.mjs";
 import { routeLeads } from "./leads-browser-fixture.mjs";
 import { detail, id } from "./leads-workspace-fixture.mjs";
@@ -117,3 +118,31 @@ test("the Where picture marks the lead's market once it is on screen, and a phon
   await picture.waitFor();
   assert.equal(reads.length, 2);
 });
+
+for (const width of [320, 360, 390])
+  test(`the Where picture fills its reserved space without moving what follows at ${width}px`, async (t) => {
+    const { page, dialog } = await openLeadDrawer(t);
+    const held: Route[] = [];
+    let bothHeld = () => {};
+    const holding = new Promise<void>((resolve) => {
+      bothHeld = resolve;
+    });
+    await page.route("**/data/leads-*", (route) => {
+      held.push(route);
+      if (held.length === 2) bothHeld();
+    });
+    await page.setViewportSize({ width, height: 700 });
+    await page.reload();
+    await dialog.getByRole("heading", { name: "Dr. Example 1" }).waitFor();
+    await dialog.locator("[data-lead-location] .lead-location-body").scrollIntoViewIfNeeded();
+    await holding;
+    const following = () =>
+      dialog.locator(".detail-overview").evaluate((overview) => {
+        const next = overview.nextElementSibling;
+        return (next?.getBoundingClientRect().top ?? 0) - (overview.parentElement?.getBoundingClientRect().top ?? 0);
+      });
+    const before = await following();
+    for (const route of held) await route.fallback();
+    await dialog.getByText("Pensacola, FL · Market area only").waitFor();
+    assert.equal(await following(), before, "the section after Where stays put");
+  });
