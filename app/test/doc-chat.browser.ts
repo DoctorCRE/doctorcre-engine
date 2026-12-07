@@ -2580,7 +2580,8 @@ test("Ask Doc opens inside the app shell with full-size targets on a phone", asy
     newChat && newChat.x + newChat.width >= 390 - 12,
     `New chat sits at the right edge, ending at ${newChat?.x}`,
   );
-  await expect(toolbar.locator("a:visible, button:visible")).toHaveCount(2);
+  // Recent chats, the title that renames the chat, and New chat.
+  await expect(toolbar.locator("a:visible, button:visible")).toHaveCount(3);
   assert.equal(
     await title.evaluate((element) => element.scrollWidth <= element.clientWidth),
     true,
@@ -3273,13 +3274,15 @@ test("On a phone the open chats keep Tab inside them and close on Escape whereve
   const list = page.getByRole("complementary", { name: "Chats" });
   const chat = list.getByRole("link", { name: new RegExp(`^${question}`) });
   const older = list.getByRole("button", { name: "Older chats" });
-  const pencil = list.getByRole("link", { name: "New chat" });
+  const search = list.getByRole("searchbox", { name: "Search chats" });
   await expect(chat).toBeFocused();
   await expect(older).toBeEnabled();
   await page.keyboard.press("Tab");
+  await expect(list.getByRole("button", { name: "Chat actions" })).toBeFocused();
+  await page.keyboard.press("Tab");
   await expect(older).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(pencil).toBeFocused();
+  await expect(search).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   await expect(older).toBeFocused();
   await older.evaluate((element) => element.blur());
