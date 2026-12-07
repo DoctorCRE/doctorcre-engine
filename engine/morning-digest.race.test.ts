@@ -89,11 +89,17 @@ test("dispatchers skip a delivery when its deduplication key already exists", as
 			return { status: "delivered" };
 		},
 	};
-	const summaries = await Promise.all([fx.runAt(due, sender), fx.runAt(due, sender)]);
-	assert.deepEqual(summaries.map(({ sweep }) => sweep), [
-		{ created: 0, existing: 1 },
-		{ created: 0, existing: 1 },
+	const summaries = await Promise.all([
+		fx.runAt(due, sender),
+		fx.runAt(due, sender),
 	]);
+	assert.deepEqual(
+		summaries.map(({ sweep }) => sweep),
+		[
+			{ created: 0, existing: 1 },
+			{ created: 0, existing: 1 },
+		],
+	);
 	assert.equal(sends, 0);
 	assert.deepEqual(await fx.delivery(), {
 		push_state: "skipped",
