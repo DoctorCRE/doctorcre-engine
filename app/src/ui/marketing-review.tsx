@@ -46,6 +46,10 @@ const refusals: Record<string, string> = {
   visual_revision_open: "Finish or dismiss the open image revision before approving.",
   post_paused: "Resume this post before approving.",
   past_schedule: "Pick a future date and time.",
+  empty_revision: "Add a pin, mark, or note before requesting an image revision.",
+  media_not_found: "That slide is no longer attached to this post.",
+  before_engine_publishes_from: "Pick a time on or after this account’s direct publishing cut-over.",
+  after_engine_publishes_from: "Pick a time before this account’s direct publishing cut-over.",
 };
 const refusal = (error: string) => refusals[error] ?? "Not saved. Try again.";
 const failureLabels: Record<string, string> = {
