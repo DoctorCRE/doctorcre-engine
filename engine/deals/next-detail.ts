@@ -315,18 +315,18 @@ export async function readNextDealDocumentText(
 		: { pages };
 }
 
-// The conversation of an email filed to the deal, as Home shows it to the same partner.
 export async function readNextDealEmailThread(
 	db: Transaction<DB>,
 	userId: string,
 	{ deal, email }: { deal: string; email: string },
 ) {
 	const filed = await db
-		.selectFrom("activity_about as ab")
-		.innerJoin("email as e", "e.activity_id", "ab.activity_id")
+		.selectFrom(
+			dealCorrespondenceActivityIds(sql`${deal}::uuid`).as("eligible"),
+		)
+		.innerJoin("email as e", "e.activity_id", "eligible.activity_id")
 		.select("e.activity_id")
-		.where("ab.deal_id", "=", deal)
-		.where("ab.activity_id", "=", email)
+		.where("eligible.activity_id", "=", email)
 		.executeTakeFirst();
 	if (!filed) return null;
 	const { thread } = await readHomeEmailThread(db, userId, email);
@@ -658,6 +658,34 @@ async function readDealTimeline(
 	};
 }
 
+const dealCorrespondenceActivityIds = (deal: Expression<string>) => sql<{
+	activity_id: string;
+}>`(
+	select ab.activity_id from activity_about ab where ab.deal_id = ${deal}
+	union
+	select ab.activity_id
+	from deal_party client
+	join activity_about ab on ab.party_id = client.party_id
+	where client.deal_id = ${deal} and client.role = 'client'
+		and not exists (
+			select from deal_party other
+			where other.party_id = client.party_id and other.role = 'client' and other.deal_id <> ${deal}
+		)
+		and not exists (
+			select from activity_about other
+			where other.activity_id = ab.activity_id and other.deal_id is not null and other.deal_id <> ${deal}
+		)
+		and not exists (
+			select from change removed
+			where removed.table_name = 'activity_about' and removed.action = 'delete'
+				and removed.changed_by_user_id is not null
+				-- The delete record carries the old deal ID and can use change_record_deal.
+				and removed.record->>'deal_id' = ${deal}::text
+				and removed.old_value->>'activity_id' = ab.activity_id::text
+				and removed.old_value @> jsonb_build_object('deal_id', ${deal})
+		)
+)`;
+
 const correspondenceOf = (
 	deal: Expression<string>,
 	userId: string | undefined,
@@ -665,10 +693,10 @@ const correspondenceOf = (
 	with entries as materialized (
 		select a.id, a.kind, a.happened_at, a.summary,
 			e.activity_id, e.sender, e.sender_name, e.subject
-		from activity_about ab
-		join activity a on a.id = ab.activity_id
+		from ${dealCorrespondenceActivityIds(deal)} eligible
+		join activity a on a.id = eligible.activity_id
 		left join email e on e.activity_id = a.id
-		where ab.deal_id = ${deal} and (a.kind = 'meeting' or e.activity_id is not null)
+		where a.kind = 'meeting' or e.activity_id is not null
 		order by a.happened_at desc, a.id desc
 		limit ${HISTORY_CAP}
 	)
