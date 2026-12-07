@@ -1,16 +1,19 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { z } from "zod";
 import { Icon, icons } from "./doc-chat-icons";
 
-export type ChatSummary = {
-  id: string;
-  title: string;
-  created_at: string;
-  last_message_at?: string | undefined;
-  custom_title?: string | null | undefined;
-  pinned_at?: string | null | undefined;
-  archived_at?: string | null | undefined;
-  unseen?: boolean | undefined;
-};
+export const conversation = z.object({
+  id: z.guid(),
+  title: z.string(),
+  created_at: z.iso.datetime({ offset: true }),
+  last_message_at: z.iso.datetime({ offset: true }).optional(),
+  state: z.enum(["working", "waiting_ok"]).nullish(),
+  custom_title: z.string().nullish(),
+  pinned_at: z.string().nullish(),
+  archived_at: z.string().nullish(),
+  unseen: z.boolean().optional(),
+});
+export type Conversation = z.infer<typeof conversation>;
 
 export type ChatChange =
   | { kind: "title"; title: string | null }
@@ -35,11 +38,18 @@ export function chatListPath({ q, archived }: ChatView, before?: string) {
   return `/conversations${query.size ? `?${query}` : ""}`;
 }
 
+/** One chat's row, limited to the search when one is active. */
+export function chatReadPath(id: string, q = "") {
+  const query = new URLSearchParams({ ids: id });
+  if (q.trim()) query.set("q", q.trim());
+  return `/conversations?${query}`;
+}
+
 export function changeRequest(id: string, { kind, ...body }: ChatChange) {
   return { path: `/conversations/${encodeURIComponent(id)}/${kind}`, body };
 }
 
-export function applyChange<T extends ChatSummary>(chat: T, change: ChatChange): T {
+export function applyChange(chat: Conversation, change: ChatChange): Conversation {
   const now = new Date().toISOString();
   switch (change.kind) {
     case "title":
@@ -53,11 +63,11 @@ export function applyChange<T extends ChatSummary>(chat: T, change: ChatChange):
   }
 }
 
-const latestAt = (chat: ChatSummary) => chat.last_message_at ?? chat.created_at;
+const latestAt = (chat: Conversation) => chat.last_message_at ?? chat.created_at;
 const newestFirst = (a = "", b = "") => (a === b ? 0 : a < b ? 1 : -1);
 
 /** The chats in this view: pinned chats first, then the latest message; a tie keeps the list order. */
-export function viewedChats<T extends ChatSummary>(chats: readonly T[], view: ChatView) {
+export function viewedChats(chats: readonly Conversation[], view: ChatView) {
   return chats
     .filter((chat) => Boolean(chat.archived_at) === view.archived)
     .slice()
@@ -78,6 +88,7 @@ export function useChatView<T>(
   const [view, setView] = useState(defaultView);
   const [failed, setFailed] = useState(false);
   const shown = useRef(viewKey(defaultView));
+  const latest = useRef({ view: defaultView, generation: 0 });
   const readPage = useEffectEvent(read);
   const showPage = useEffectEvent(show);
   useEffect(() => {
@@ -91,6 +102,7 @@ export function useChatView<T>(
           (page) => {
             if (controller.signal.aborted) return;
             shown.current = key;
+            latest.current.generation += 1;
             setFailed(false);
             showPage(page);
           },
@@ -106,7 +118,16 @@ export function useChatView<T>(
       controller.abort();
     };
   }, [enabled, view]);
-  return { view, setView, failed };
+  function changeView(next: ChatView) {
+    latest.current = { view: next, generation: latest.current.generation + 1 };
+    setView(next);
+  }
+  /** The view the partner last asked for, and a check that stays true until the list moves to another view or page. */
+  function hold() {
+    const { view, generation } = latest.current;
+    return { view, current: () => latest.current.generation === generation };
+  }
+  return { view, setView: changeView, failed, hold };
 }
 
 export function ChatSearch({ view, onView }: { view: ChatView; onView: (view: ChatView) => void }) {
@@ -197,7 +218,7 @@ export function TitleEditor({
   );
 }
 
-function rowActions(chat: ChatSummary) {
+function rowActions(chat: Conversation) {
   const read: ChatChange = { kind: "seen", unseen: !chat.unseen };
   const readLabel = chat.unseen ? "Mark read" : "Mark unread";
   if (chat.archived_at)
@@ -217,7 +238,7 @@ function ChatActions({
   onRename,
   onChange,
 }: {
-  chat: ChatSummary;
+  chat: Conversation;
   onRename: () => void;
   onChange: (change: ChatChange) => void;
 }) {
@@ -286,7 +307,7 @@ export function ChatRow({
   children,
   onChange,
 }: {
-  chat: ChatSummary;
+  chat: Conversation;
   href: string;
   current: boolean;
   children: ReactNode;

@@ -11,6 +11,7 @@ Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: F
 
 const chatId = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const [lease, clinic, rent] = [chatId(101), chatId(102), chatId(103)];
+const shareId = chatId(201);
 
 type Chat = {
   id: string;
@@ -67,24 +68,27 @@ const turn = (chat: Chat) => ({
   confirmation: null,
 });
 
-function listed(chats: Chat[], query: URLSearchParams) {
+function listed(chats: Chat[], query: URLSearchParams, pageSize: number) {
   const ids = query.get("ids")?.split(",");
   const q = query.get("q")?.toLowerCase();
   const archived = query.get("archived") === "1";
-  return chats
-    .filter((chat) =>
-      ids
-        ? ids.includes(chat.id)
-        : Boolean(chat.archived_at) === archived &&
-          (!q || [chat.custom_title ?? "", chat.question, chat.answer].some((text) => text.toLowerCase().includes(q))),
+  const before = query.get("before");
+  const matching = chats
+    .filter(
+      (chat) =>
+        (ids ? ids.includes(chat.id) : Boolean(chat.archived_at) === archived) &&
+        (!q || [chat.custom_title ?? "", chat.question, chat.answer].some((text) => text.toLowerCase().includes(q))),
     )
     .toSorted(
       (a, b) =>
         Number(Boolean(b.pinned_at)) - Number(Boolean(a.pinned_at)) ||
         (b.pinned_at ?? "").localeCompare(a.pinned_at ?? "") ||
         b.at.localeCompare(a.at),
-    )
-    .map(row);
+    );
+  const start = before ? matching.findIndex((chat) => chat.id === before) + 1 : 0;
+  const page = matching.slice(start, start + pageSize);
+  const more = start + pageSize < matching.length;
+  return { conversations: page.map(row), next_before: more ? (page.at(-1)?.id ?? null) : null };
 }
 
 type Change = { id: string; kind: string; body: Record<string, unknown> };
@@ -96,14 +100,37 @@ function change(chat: Chat, kind: string, body: Record<string, unknown>) {
   if (kind === "seen") chat.unseen = body.unseen === true;
 }
 
-type Options = { mobile?: boolean; theme?: "light" | "dark"; heldSearch?: string; failChanges?: boolean };
+type Options = {
+  mobile?: boolean;
+  theme?: "light" | "dark";
+  heldSearch?: string;
+  failChanges?: boolean;
+  pageSize?: number;
+  open?: { chat: string } | { share: string };
+  seed?: (chats: Chat[]) => void;
+};
 
-async function docPage(t: TestContext, { mobile, theme = "light", heldSearch, failChanges }: Options = {}) {
+async function docPage(
+  t: TestContext,
+  { mobile, theme = "light", heldSearch, failChanges, pageSize = 30, open = { chat: lease }, seed }: Options = {},
+) {
   const chats = seedChats();
+  seed?.(chats);
   const changes: Change[] = [];
+  const applied: Change[] = [];
   const searches: string[] = [];
   const served: string[] = [];
   const held = Promise.withResolvers<void>();
+  const holds = new Map<string, PromiseWithResolvers<void>>();
+  const gates: PromiseWithResolvers<void>[] = [];
+  const arrived: string[] = [];
+  let failRereads = false;
+  async function gate(label: string) {
+    arrived.push(label);
+    const hold = holds.get(label);
+    holds.delete(label);
+    await hold?.promise;
+  }
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -113,7 +140,17 @@ async function docPage(t: TestContext, { mobile, theme = "light", heldSearch, fa
           const url = new URL(request.url);
           const path = url.pathname;
           if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
-          if (path === "/api/engine/doc/shares") return Response.json({ shares: [] });
+          if (path === "/api/engine/doc/shares")
+            return Response.json({
+              shares: "share" in open ? [{ share_id: shareId, created_at: "2026-01-01T15:00:00Z" }] : [],
+            });
+          if (path === `/api/engine/doc/shares/${shareId}`) {
+            const answer = { kind: "answer", text: "The shared example answer.", sources: [], proposal: null };
+            const turns = [
+              { id: chatId(202), created_at: "2026-01-01T15:00:00Z", question: "A shared example question", answer },
+            ];
+            return Response.json({ read_only: true, turns, withheld_turn_count: 0, review_token: "b".repeat(64) });
+          }
           if (path === "/api/engine/doc/link")
             return Response.json({ status: "ready", readiness_code: "doc_ready", backend: null });
           if (path === "/api/engine/doc/conversations") {
@@ -121,7 +158,11 @@ async function docPage(t: TestContext, { mobile, theme = "light", heldSearch, fa
             if (q !== null) searches.push(q);
             if (q !== null && q === heldSearch) await held.promise;
             if (q !== null) served.push(q);
-            return Response.json({ conversations: listed(chats, url.searchParams), next_before: null });
+            if (url.searchParams.has("before")) await gate("older");
+            if (url.searchParams.has("ids") && failRereads) {
+              return Response.json({ error: "unavailable" }, { status: 503 });
+            }
+            return Response.json(listed(chats, url.searchParams, pageSize));
           }
           const match = /^\/api\/engine\/doc\/conversations\/([^/]+)(?:\/(title|pin|archive|seen))?$/.exec(path);
           const chat = chats.find((item) => item.id === match?.[1]);
@@ -130,8 +171,10 @@ async function docPage(t: TestContext, { mobile, theme = "light", heldSearch, fa
           if (!kind) return Response.json({ conversation: row(chat), turns: [turn(chat)] });
           const body: Record<string, unknown> = await request.json();
           changes.push({ id: chat.id, kind, body });
+          await gate(kind);
           if (failChanges && kind !== "seen") return Response.json({ error: "unavailable" }, { status: 503 });
           change(chat, kind, body);
+          applied.push({ id: chat.id, kind, body });
           return Response.json({ id: chat.id });
         },
       },
@@ -144,6 +187,7 @@ async function docPage(t: TestContext, { mobile, theme = "light", heldSearch, fa
   });
   t.after(async () => {
     held.resolve();
+    for (const gate of gates) gate.resolve();
     try {
       await context.close();
       await browser.close();
@@ -169,9 +213,31 @@ async function docPage(t: TestContext, { mobile, theme = "light", heldSearch, fa
     });
     route.send(JSON.stringify({ type: "hello", epoch: "example", seq: 0 }));
   });
-  await page.goto(`${server.origin}/doc-chats?mode=live&chat=${lease}`);
-  await expect(page.getByLabel("Question for Doc")).toBeEnabled();
-  return { page, chats, changes, searches, served, errors, releaseSearch: () => held.resolve() };
+  const target = "chat" in open ? `chat=${open.chat}` : `share=${open.share}`;
+  await page.goto(`${server.origin}/doc-chats?mode=live&${target}`);
+  if ("chat" in open) await expect(page.getByLabel("Question for Doc")).toBeEnabled();
+  else await expect(page.getByRole("region", { name: "Shared conversation" })).toBeVisible();
+  function hold(label: string) {
+    const gate = Promise.withResolvers<void>();
+    holds.set(label, gate);
+    gates.push(gate);
+    return () => gate.resolve();
+  }
+  return {
+    page,
+    chats,
+    changes,
+    applied,
+    searches,
+    served,
+    arrived,
+    errors,
+    hold,
+    failRereads: () => {
+      failRereads = true;
+    },
+    releaseSearch: () => held.resolve(),
+  };
 }
 
 const chatList = (page: Page) => page.locator("#docChats > ul").first();
@@ -327,6 +393,122 @@ test("A chat change the Engine refuses puts the row back and says so", async (t)
     errors.filter((error) => !error.includes("status of 503")),
     [],
   );
+});
+
+async function settled(page: Page, response: Promise<{ finished: () => Promise<unknown> }>) {
+  await (await response).finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+}
+
+const edit = (id: string, fields: Partial<Chat>) => (chats: Chat[]) => {
+  for (const chat of chats) if (chat.id === id) Object.assign(chat, fields);
+};
+
+const reread = (id: string) => (response: { url: () => string }) =>
+  new URL(response.url()).searchParams.get("ids") === id;
+
+test("Undo waits for a slow Archive to finish, so the chat ends restored on the Engine", async (t) => {
+  const { page, chats, changes, applied, arrived, hold, errors } = await docPage(t);
+  const release = hold("archive");
+  await rowAction(page, "What is the example rent?", "Archive chat");
+  await expect.poll(() => arrived).toContain("archive");
+  await page.locator("#docChats").getByRole("button", { name: "Undo" }).click();
+  await expect(chatRow(page, "What is the example rent?")).toBeVisible();
+  const archives = () => changes.filter(({ kind }) => kind === "archive").map(({ body }) => body);
+  await rowAction(page, "Which example clinics are open?", "Mark read");
+  await expect.poll(() => applied).toContainEqual({ id: clinic, kind: "seen", body: { unseen: false } });
+  assert.deepEqual(archives(), [{ archived: true }], "Undo waits for the Archive still on its way");
+  release();
+  await expect.poll(() => applied.filter(({ kind }) => kind === "archive")).toHaveLength(2);
+  assert.deepEqual(archives(), [{ archived: true }, { archived: false }]);
+  assert.equal(chats.find((chat) => chat.id === rent)?.archived_at, null, "the Engine keeps the chat restored");
+  await expect(chatRow(page, "What is the example rent?")).toBeVisible();
+  await expect(page.locator("#docChats").getByRole("button", { name: "Undo" })).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test("A search started while Older chats loads keeps only matching chats when the older page lands", async (t) => {
+  const { page, arrived, hold, errors } = await docPage(t, { pageSize: 2 });
+  await expect.poll(() => names(page)).toEqual(["Summarize the example lease.", "Which example clinics are open?"]);
+  const release = hold("older");
+  const older = page.waitForResponse((response) => new URL(response.url()).searchParams.has("before"));
+  await page.getByRole("button", { name: "Older chats" }).click();
+  await expect.poll(() => arrived).toContain("older");
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("clinic");
+  await expect.poll(() => names(page)).toEqual(["Which example clinics are open?"]);
+  release();
+  await settled(page, older);
+  assert.deepEqual(await names(page), ["Which example clinics are open?"], "the older page stays out of the search");
+  await expect(page.getByRole("button", { name: "Older chats" })).toHaveCount(0);
+  assert.deepEqual(errors, []);
+});
+
+test("Renaming the open chat from the header during a search keeps chats that do not match out of the results", async (t) => {
+  const { page, errors } = await docPage(t);
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("clinic");
+  await expect.poll(() => names(page)).toEqual(["Which example clinics are open?"]);
+  const name = page.getByRole("textbox", { name: "Chat name" });
+
+  const renamed = page.waitForResponse(reread(lease));
+  await page.locator("#docTitle").getByRole("button", { name: "Summarize the example lease." }).click();
+  await name.fill("Example lease");
+  await name.press("Enter");
+  await settled(page, renamed);
+  await expect(page.locator("#docTitle")).toContainText("Example lease");
+  assert.deepEqual(await names(page), ["Which example clinics are open?"], "the open chat does not match the search");
+
+  const matching = page.waitForResponse(reread(lease));
+  await page.locator("#docTitle").getByRole("button", { name: "Example lease" }).click();
+  await name.fill("Example clinic lease");
+  await name.press("Enter");
+  await settled(page, matching);
+  assert.deepEqual(await names(page), ["Example clinic lease", "Which example clinics are open?"]);
+  assert.deepEqual(errors, []);
+});
+
+for (const [where, options] of [
+  ["an archived chat", { seed: edit(rent, { archived_at: "2026-01-04T15:00:00Z", unseen: true }) }],
+  ["a chat past the first page", { pageSize: 2, seed: edit(rent, { unseen: true }) }],
+] as const)
+  test(`Opening ${where} with an unread answer marks it seen`, async (t) => {
+    const { page, changes, errors } = await docPage(t, { ...options, open: { chat: rent } });
+    await expect.poll(() => changes).toContainEqual({ id: rent, kind: "seen", body: { unseen: false } });
+    await expect(page.locator("#docTitle")).toContainText("What is the example rent?");
+    assert.deepEqual(errors, []);
+  });
+
+test("A saved Archive whose reread fails stays archived with Undo", async (t) => {
+  const { page, chats, failRereads, errors } = await docPage(t);
+  failRereads();
+  const failed = page.waitForResponse(reread(rent));
+  await rowAction(page, "What is the example rent?", "Archive chat");
+  await settled(page, failed);
+  assert.notEqual(chats.find((chat) => chat.id === rent)?.archived_at, null, "the Engine saved the archive");
+  await expect(chatRow(page, "What is the example rent?")).toHaveCount(0);
+  await expect(page.locator("#docChats").getByRole("button", { name: "Undo" })).toBeVisible();
+  await expect(page.locator("#docChats").getByText("Chat could not be changed", { exact: true })).toHaveCount(0);
+  assert.deepEqual(
+    errors.filter((error) => !error.includes("status of 503")),
+    [],
+  );
+});
+
+test("A shared copy keeps its own view while the sidebar searches and shows archived chats", async (t) => {
+  const { page, errors } = await docPage(t, {
+    open: { share: shareId },
+    seed: edit(clinic, { archived_at: "2026-01-04T15:00:00Z" }),
+  });
+  await expect.poll(() => names(page)).toEqual(["Summarize the example lease.", "What is the example rent?"]);
+  const search = page.getByRole("searchbox", { name: "Search chats" });
+  await search.fill("rent");
+  await expect.poll(() => names(page)).toEqual(["What is the example rent?"]);
+  await search.press("Escape");
+  await expect.poll(() => names(page)).toEqual(["Summarize the example lease.", "What is the example rent?"]);
+  await page.getByRole("button", { name: "Archived", exact: true }).click();
+  await expect.poll(() => names(page)).toEqual(["Which example clinics are open?"]);
+  await expect(page.getByRole("region", { name: "Shared conversation" })).toBeVisible();
+  await expect(page.getByLabel("Question for Doc")).toHaveCount(0);
+  assert.deepEqual(errors, []);
 });
 
 for (const theme of ["light", "dark"] as const)
