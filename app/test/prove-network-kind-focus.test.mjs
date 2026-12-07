@@ -1,8 +1,9 @@
 import { unreachableCdpEndpoint } from "./unreachable-cdp-fixture.ts";
 import { ownedCdpFixture } from "./owned-cdp-fixture.ts";
 import { CHROMIUM_SAFETY_ARGS } from '../scripts/chromium-safety-args.mjs';
+import { test as nodeTest } from 'node:test';
 export const browserCases = [];
-function test(name, run) { browserCases.push([name, run]); }
+const test = import.meta.main ? nodeTest : (name, run) => browserCases.push([name, run]);
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -65,6 +66,26 @@ for (const mode of ['equal','descendant','older','unrelated','unknown','failure'
   const engine={connectOverCDP:async()=>browser};
   assert.equal((await prove({...options,engine,cdpUrl:'fixture'})).status,'passed');
 });
+
+test('proof rejects reset when it restores every directory record in the wrong order', async t => {
+  const options = await fixture(t, 'equal');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext();
+  await context.addInitScript(() => {
+    document.addEventListener('click', event => {
+      if (!event.target.closest('#networkReset')) return;
+      const directory = document.querySelector('#networkNodes');
+      directory.append(...Array.from(directory.children).reverse());
+    });
+  });
+  const engine = { connectOverCDP: async () => browser };
+  await assert.rejects(
+    prove({ ...options, engine, cdpUrl: 'fixture' }),
+    /reset restores the exact initial connected-first directory/,
+  );
+});
+
 for(const mode of ['late connection','stalled evaluation']) test(`proof deadline cleans ${mode}`, async t=>{
   const options=await fixture(t,'equal');let closed=0,pageClosed=0;
   const ready=Promise.withResolvers(), release=Promise.withResolvers();

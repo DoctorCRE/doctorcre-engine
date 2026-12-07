@@ -41,6 +41,7 @@ function crowdedNetwork(now: string, more: number) {
     node("party:demo-tagged", "Demo Tagged Dental (C-913)", "client", "C-913"),
     ...many,
   ];
+  network.edges = network.edges.filter((edge) => edge.id !== "demo-client-sent");
   const [offer] = network.suggestions;
   if (offer) offer.reason = "Met C-042 and L-777 at the demo meetup.";
   return network;
@@ -134,15 +135,15 @@ test("placeholder names do not lead and never read as people or companies", asyn
   const page = await openRelationships(t, 1440, 900, 0);
   const names = await page.locator("#networkNodes [data-node] strong").allTextContents();
   assert.equal(names.length, 15, "every record still shows");
-  assert.equal(names[0], "Demo Healthcare Lending", "a named record leads the directory");
+  assert.equal(names[0], "Demo Coastal Dental", "the most connected record leads the directory");
   assert.deepEqual(
     names.slice(-5),
     [
+      "An old record",
+      "Unnamed client (4410)",
+      "Unnamed contact (demo-site.com)",
       "Unnamed contact (new practice, moving north)",
       "Unnamed lead (via referral)",
-      "Unnamed contact (demo-site.com)",
-      "Unnamed client (4410)",
-      "An old record",
     ],
     "placeholders follow the named records and say what they are",
   );
@@ -156,6 +157,54 @@ test("placeholder names do not lead and never read as people or companies", asyn
     "Demo Tagged Dental",
     "the card names the record as the directory does",
   );
+});
+
+test("Relationships starts with connected records and still opens isolated records", async (t) => {
+  const page = await openRelationships(t, 1440, 900, 1_000);
+  const canvas = page.locator("#networkCanvas");
+  const nodes = canvas.locator("[data-node]");
+  const directory = page.locator("#networkNodes [data-node]");
+  const more = page.locator("#networkMore");
+  const summary = page.locator("#networkSummary");
+  const isolated = "party:demo-coded";
+  assert.equal(await directory.first().getAttribute("data-node"), "party:demo-client");
+  const counts = (await directory.locator("span").allTextContents()).map((text) =>
+    Number(text.match(/(\d+) connections?$/)?.[1]),
+  );
+  assert.equal(counts[0], 4);
+  assert.equal(counts.at(-1), 0);
+  assert.deepEqual(
+    counts,
+    [...counts].sort((a, b) => b - a),
+  );
+  assert.equal(await nodes.count(), 8);
+  assert.equal(await nodes.first().getAttribute("data-node"), "party:demo-lender");
+  assert.equal(await canvas.locator("path[data-edge-from]").count(), 9);
+  assert.deepEqual((await nodes.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-node")))).slice(-2), [
+    "party:demo-therapy",
+    "deal:demo-lost",
+  ]);
+  const edge = canvas.locator('[data-edge-from="party:demo-therapy"][data-edge-to="deal:demo-lost"]');
+  assert.ok(
+    await edge.evaluate((path) => path instanceof SVGPathElement && path.getTotalLength() <= 50),
+    "the second cluster's records sit next to each other with a short edge",
+  );
+  assert.equal(await summary.textContent(), "Showing 8 connected records · 9 relationships");
+  assert.equal(await more.isHidden(), true);
+  const opener = directory.and(page.locator(`[data-node="${isolated}"]`));
+  await opener.focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog");
+  assert.match((await dialog.textContent()) ?? "", /No connections recorded/);
+  await page.keyboard.press("Escape");
+  assert.equal(await nodes.first().getAttribute("data-node"), isolated);
+  assert.equal(await nodes.first().evaluate((node) => node.classList.contains("selected")), true);
+  assert.equal(await opener.evaluate((row) => row === document.activeElement), true);
+  await page.locator("#networkSearch").fill("Demo Practice 00");
+  assert.equal(await nodes.count(), 10);
+  assert.equal(await canvas.locator("path[data-edge-from]").count(), 0);
+  assert.equal(await summary.textContent(), "No relationships among these records");
+  assert.equal(await more.isHidden(), true);
 });
 
 test("Relationships stays usable on a phone", async (t) => {

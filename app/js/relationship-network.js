@@ -20,6 +20,7 @@ import {
   introductionSuggestions,
   introductionRouteLabel,
   indexConnections,
+  directoryNodes,
   focusedNetwork,
   readableNetwork,
 } from "./relationship-network-model.js";
@@ -27,6 +28,26 @@ import { mountRelationshipDialog, preserveRelationshipFocus } from "./relationsh
 
 const DIRECTORY_PAGE = 50;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+function canvasSummary({ connected, edges, nodes }) {
+  if (!connected) return nodes.length ? "No relationships among these records" : "";
+  return `Showing ${connected} connected records · ${edges.length} ${edges.length === 1 ? "relationship" : "relationships"}`;
+}
+
+function hasMoreCanvasRecords(view, graph) {
+  return view.edges.length > 0 && graph.nodes.length < graph.total;
+}
+
+function canvasPositions({ nodes, cols, width, positions }) {
+  const left = (width - cols * 200 + 40) / 2;
+  return new Map(nodes.map((node, index) => {
+    const row = Math.floor(index / cols);
+    // Turn at the end of each row so neighbors on either side of the turn still sit together.
+    const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
+    const x = left + column * 200, y = 35 + row * 125;
+    return [node.id, positions.get(`${cols}:${node.id}`) || { x, y }];
+  }));
+}
 
 export function mountRelationshipNetwork({
   document,
@@ -91,13 +112,19 @@ export function mountRelationshipNetwork({
     if (focus !== id) linkedEntry = null;
     focus = id;
     address();
-    highlight(id);
+    const drawn = [...$("networkCanvas").querySelectorAll("[data-node]")].some((node) => node.dataset.node === id);
+    if (!drawn && filterNetwork(snapshot, currentFilters).nodes.some((node) => node.id === id)) {
+      positions.clear();
+      render();
+    } else {
+      highlight(id);
+    }
   };
   const open = (id, trigger) => {
-    select(id);
     const active = document.activeElement;
     const heading = $("referralsView").hidden ? $("networkHeading") : $("referralsView").querySelector("h2");
     dialog.open(snapshot, id, trigger ?? (active === document.body ? heading : active));
+    select(id);
   };
   const highlight = (id) => {
     $("networkCanvas")
@@ -128,6 +155,7 @@ export function mountRelationshipNetwork({
       $(id).disabled = !snapshot;
     if (!snapshot) {
       $("networkCount").textContent = "";
+      $("networkSummary").textContent = "";
       $("networkMore").hidden = true;
       $("networkMoreNodes").hidden = true;
       for (const id of [
@@ -150,28 +178,18 @@ export function mountRelationshipNetwork({
       linkedEntry = null;
       address();
     }
-    const selected = view.nodes.some((n) => n.id === focus)
-      ? focus
-      : view.suggestions[0]?.to || view.nodes[0]?.id;
     const graph = focusedNetwork(
       view,
-      selected,
+      focus,
       phone ? Math.max(6, limit - 6) : limit,
     );
     // As many columns as the pane fits at full size, so the network never slides sideways.
     // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
     const cols = networkColumns(),
       height = Math.max(155, Math.ceil(graph.nodes.length / cols) * 125 + 30),
-      width = Math.max(cols * 200 + 20, $("networkCanvas").clientWidth),
-      left = (width - cols * 200 + 40) / 2;
+      width = Math.max(cols * 200 + 20, $("networkCanvas").clientWidth);
     drawnWidth = $("networkCanvas").clientWidth;
-    const visiblePositions = new Map(
-      graph.nodes.map((n, i) => {
-        const x = left + (i % cols) * 200,
-          y = 35 + Math.floor(i / cols) * 125;
-        return [n.id, positions.get(`${cols}:${n.id}`) || { x, y }];
-      }),
-    );
+    const visiblePositions = canvasPositions({ nodes: graph.nodes, cols, width, positions });
     const lines = graph.edges
       .map((e) => {
         const a = visiblePositions.get(e.from),
@@ -225,7 +243,7 @@ export function mountRelationshipNetwork({
       );
     });
     $("networkCanvas").replaceChildren(nodes.length
-      ? svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-label": "Connected relationships" },
+      ? svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-labelledby": "networkHeading", "aria-describedby": "networkSummary" },
           svg("defs", null,
             svg("marker", { id: "relationshipArrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" },
               svg("path", { class: "relationship-arrow", d: "M0 0L10 5L0 10" }),
@@ -234,8 +252,9 @@ export function mountRelationshipNetwork({
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
         )
       : empty("No matching relationships"));
+    $("networkSummary").textContent = canvasSummary(graph);
     $("networkCount").textContent = `${view.nodes.length}`;
-    $("networkMore").hidden = graph.nodes.length === view.nodes.length;
+    $("networkMore").hidden = !hasMoreCanvasRecords(view, graph);
     $("networkMoreNodes").hidden = view.nodes.length <= listed;
     const cards = view.nodes.slice(0, listed).map((n) => {
       const count = snapshot.connectionsByNode.get(n.id)?.length ?? 0;
@@ -387,7 +406,8 @@ export function mountRelationshipNetwork({
       if (!validNetwork(next) || Date.parse(next.valid_until) <= Date.now())
         throw Error("invalid_network");
       const network = readableNetwork(next);
-      snapshot = { ...network, connectionsByNode: indexConnections(network) };
+      const indexed = { ...network, connectionsByNode: indexConnections(network) };
+      snapshot = { ...indexed, nodes: directoryNodes(indexed) };
       facets();
       $("networkNotice").hidden = true;
       $("networkUpdated").textContent = updatedLabel(next.observed_at, BUSINESS_TIME_ZONE);
@@ -508,8 +528,11 @@ export function mountRelationshipNetwork({
     $("networkNodes").children[firstNew]?.focus();
   };
   $("networkMore").onclick = () => {
+    const canvas = $("networkCanvas");
+    const visible = new Set([...canvas.querySelectorAll("[data-node]")].map((node) => node.dataset.node));
     limit += 12;
     render();
+    [...canvas.querySelectorAll("[data-node]")].find((node) => !visible.has(node.dataset.node))?.focus();
   };
   $("networkZoomIn").onclick = () => {
     zoom = Math.min(2, zoom + 0.2);
