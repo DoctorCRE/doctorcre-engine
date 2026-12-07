@@ -10,7 +10,7 @@ Keep the question, answer and composer available as the partner reads the conver
 
 Ask Doc is one flush surface, like Home and a deal's tabs: the chats, the conversation and any lead jobs sit side by side on hairline seams under one heading line, and the page never scrolls. Each pane scrolls itself and a solid line marks what is hidden past its edge. A wide table, written in an answer or drawn as a visual, slides sideways rather than breaking words.
 
-Typing or pasting outside a field goes into the composer, and `/` focuses it. ⌘/Ctrl+Shift+O starts a new chat and ⌘/Ctrl+Shift+S moves between the chats and the composer; the buttons' tooltips name these keys.
+Typing or pasting outside a field goes into the composer, and `/` focuses it. A file pasted there waits with the question; only the filing control files a document on a record. ⌘/Ctrl+Shift+O starts a new chat and ⌘/Ctrl+Shift+S moves between the chats and the composer; the buttons' tooltips name these keys.
 
 ## On a phone
 

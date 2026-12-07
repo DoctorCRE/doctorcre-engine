@@ -1,5 +1,5 @@
-import { useEffect, useEffectEvent } from "react";
-import { isShellKey } from "./keyboard-shortcuts.ts";
+import { useEffectEvent, useLayoutEffect, useState } from "react";
+import { isShellKey, shellSequenceWatcher } from "./keyboard-shortcuts.ts";
 
 type PageKeys = {
   composer: () => HTMLTextAreaElement | null;
@@ -55,12 +55,15 @@ function focusEnd(box: HTMLTextAreaElement) {
 
 /** Ask Doc's page keys, and typing or pasting outside a field lands in the composer. */
 export function useDocPageKeys(enabled: boolean, keys: PageKeys) {
+  const [endsShellSequence] = useState(shellSequenceWatcher);
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat || document.querySelector("dialog[open]")) return;
     if (pageChord(event, keys)) {
       event.preventDefault();
       return;
     }
+    // This listener runs before the shell's, so the key after its 'g' is left to the shell's sequence.
+    if (endsShellSequence(event)) return;
     const box = keys.composer();
     // Focus moves before the key's default action, so the typed character lands in the composer.
     if (box && !box.disabled && !box.readOnly && startsTyping(event)) focusEnd(box);
@@ -72,7 +75,8 @@ export function useDocPageKeys(enabled: boolean, keys: PageKeys) {
     event.preventDefault();
     keys.onPaste(data.getData("text/plain"), [...data.files]);
   });
-  useEffect(() => {
+  // Attached before paint, so the keys work as soon as the page shows ready.
+  useLayoutEffect(() => {
     if (!enabled) return;
     const listeners = new AbortController();
     document.addEventListener("keydown", onKeyDown, { signal: listeners.signal });

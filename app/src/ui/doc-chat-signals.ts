@@ -15,24 +15,39 @@ export function askToNotifyAnswers() {
   );
 }
 
+const notice = { title: "Answer ready", options: { body: "Ask Doc", tag: "doc-answer-ready" } };
+
+// Phone browsers show notices only from a service worker; its click opens this chat.
+async function showWorkerNotice(chat: string) {
+  const registration = await navigator.serviceWorker?.getRegistration();
+  await registration?.showNotification(notice.title, {
+    ...notice.options,
+    data: { destination: `/doc-chats?chat=${encodeURIComponent(chat)}` },
+  });
+}
+
 // A lock screen can show a notice, so it never carries the chat title, the question or the answer.
-function showAnswerNotice(onOpen: () => void) {
+function showAnswerNotice(chat: string | null, onOpen: () => void) {
   if (!("Notification" in window) || Notification.permission !== "granted") return;
   try {
-    const notice = new Notification("Answer ready", { body: "Ask Doc", tag: "doc-answer-ready" });
-    notice.onclick = () => {
+    const shown = new Notification(notice.title, notice.options);
+    shown.onclick = () => {
       window.focus();
-      notice.close();
+      shown.close();
       onOpen();
     };
   } catch (error) {
-    // Phone browsers show notices only from a service worker and refuse the page constructor with a TypeError.
+    // Those browsers refuse the page constructor with a TypeError.
     if (!(error instanceof TypeError)) reportAppFailure("Could not show the answer notice.", error);
+    else if (chat)
+      showWorkerNotice(chat).catch((failure: unknown) =>
+        reportAppFailure("Could not show the answer notice.", failure),
+      );
   }
 }
 
 /** Counts answers that finish while the tab is hidden in its title and notices; showing the tab clears them. */
-export function useAnswerReadySignal(turns: readonly TurnState[], onOpen: () => void) {
+export function useAnswerReadySignal(turns: readonly TurnState[], chat: string | null, onOpen: () => void) {
   const pending = useRef(new Set<string>());
   const unseen = useRef(0);
   const title = useRef("");
@@ -45,8 +60,8 @@ export function useAnswerReadySignal(turns: readonly TurnState[], onOpen: () => 
     if (!unseen.current) title.current = document.title;
     unseen.current += finished;
     document.title = `(${unseen.current}) ${title.current}`;
-    showAnswerNotice(() => open());
-  }, [turns]);
+    showAnswerNotice(chat, () => open());
+  }, [turns, chat]);
 
   useEffect(() => {
     function seen() {
@@ -65,16 +80,22 @@ export function watchHiddenAnswer(read: (signal: AbortSignal) => Promise<unknown
   const lifetime = new AbortController();
   const { signal } = lifetime;
   let timer: number | undefined;
+  let reading: AbortController | undefined;
   let reads = 0;
   function schedule() {
     window.clearTimeout(timer);
+    // A hidden read still in flight when the tab shows would land after the live channel's fresher one.
+    if (!document.hidden) reading?.abort();
     if (signal.aborted || !document.hidden || reads >= hiddenReads) return;
     // eslint-disable-next-line no-restricted-syntax -- One pending read while hidden, max 90 reads, cleared when shown or on unmount.
     timer = window.setTimeout(tick, hiddenReadMs);
   }
   async function tick() {
     reads += 1;
-    await read(signal);
+    const current = new AbortController();
+    reading = current;
+    await read(AbortSignal.any([signal, current.signal]));
+    if (reading === current) reading = undefined;
     schedule();
   }
   // eslint-disable-next-line no-restricted-syntax -- One listener per running answer, removed when it settles or on unmount.

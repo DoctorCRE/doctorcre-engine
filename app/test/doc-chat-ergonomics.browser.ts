@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
-import type { Page, WebSocketRoute } from "playwright";
+import type { Page, Route, WebSocketRoute } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.mjs";
@@ -78,14 +78,16 @@ type Fixture = {
   mobile?: boolean;
   theme?: "light" | "dark";
   chat?: boolean;
+  platform?: string;
   init?: () => void;
 };
 
 async function docPage(
   t: TestContext,
-  { turns = () => baseTurns, viewport, mobile, theme, chat = true, init }: Fixture,
+  { turns = () => baseTurns, viewport, mobile, theme, chat = true, platform, init }: Fixture,
 ) {
   const asks: unknown[] = [];
+  const requests: string[] = [];
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),
     env: {
@@ -93,6 +95,7 @@ async function docPage(
       PARTNER_APP: {
         async fetch(request: Request) {
           const path = new URL(request.url).pathname;
+          requests.push(`${request.method} ${path}`);
           if (path === "/auth/session") return Response.json({ actor: { slug: "joe" }, csrf_token: "joe-test" });
           if (path === "/api/engine/doc/conversations")
             return Response.json({ conversations: [conversation], next_before: null });
@@ -142,6 +145,10 @@ async function docPage(
       JSON.stringify({ theme: value, walkthroughSeen: { joe: true } }),
     );
   }, theme ?? "light");
+  if (platform)
+    await page.addInitScript((value) => {
+      Object.defineProperty(Navigator.prototype, "platform", { configurable: true, get: () => value });
+    }, platform);
   if (init) await page.addInitScript(init);
   const socket = Promise.withResolvers<WebSocketRoute>();
   await page.routeWebSocket("**/api/engine/live*", (route) => {
@@ -156,6 +163,7 @@ async function docPage(
   return {
     page,
     asks,
+    requests,
     errors,
     async notice(id: string) {
       (await socket.promise).send(JSON.stringify({ type: "notice", topic: "doc_turn", id, seq: 1, version: null }));
@@ -218,17 +226,22 @@ test("Find in chat counts loaded matches, steps through them and returns focus",
   await expect(page.getByRole("button", { name: "Share read-only copy" })).toHaveCount(0);
   await find.fill("example");
   const count = page.locator(".doc-chat__find [role=status]");
-  await expect(count).toHaveText("1 of 5");
-  assert.equal(await page.evaluate(() => CSS.highlights.get("doc-find")?.size), 5);
+  await expect(count).toHaveText("1 of 6");
+  assert.equal(await page.evaluate(() => CSS.highlights.get("doc-find")?.size), 6);
   await find.press("Enter");
-  await expect(count).toHaveText("2 of 5");
+  await expect(count).toHaveText("2 of 6");
   await find.press("Shift+Enter");
   await find.press("Shift+Enter");
-  await expect(count).toHaveText("5 of 5");
+  await expect(count).toHaveText("6 of 6");
   await page.getByRole("button", { name: "Next match" }).click();
-  await expect(count).toHaveText("1 of 5");
+  await expect(count).toHaveText("1 of 6");
   await find.fill("rent rises");
   await expect(count).toHaveText("1 of 1");
+  await find.fill("Suite B");
+  await expect(count).toHaveText("1 of 1");
+  await turn(page, "Which example deals are open?").getByRole("button", { name: "Copy answer" }).click();
+  await find.fill("Copied");
+  await expect(count).toHaveText("0 matches");
   await find.fill("no such words");
   await expect(count).toHaveText("0 matches");
   await expect(page.getByRole("button", { name: "Next match" })).toBeDisabled();
@@ -275,6 +288,17 @@ test("ArrowUp and ArrowDown step through every earlier question and back to the 
   await composer.press("ArrowUp");
   await expect(composer).toHaveValue("Summarize the example lease.");
   await composer.press("ArrowDown");
+  await expect(composer).toHaveValue("Half typed");
+});
+
+test("Recalling an earlier question keeps the unsent draft for a reload", async (t) => {
+  const { page } = await docPage(t, {});
+  const composer = page.getByLabel("Question for Doc");
+  await composer.fill("Half typed");
+  await composer.evaluate((box: HTMLTextAreaElement) => box.setSelectionRange(0, 0));
+  await composer.press("ArrowUp");
+  await expect(composer).toHaveValue("Summarize the example lease.");
+  await page.reload();
   await expect(composer).toHaveValue("Half typed");
 });
 
@@ -446,6 +470,88 @@ test("An answer finishing in a hidden tab counts in the title and notifies witho
   await expect(page.getByText("Example Clinic pays $20 a foot.")).toBeVisible();
 });
 
+function workerOnlyNotices() {
+  const shown: unknown[] = [];
+  Object.defineProperty(globalThis, "__workerNotices", { value: shown });
+  class PhoneNotification {
+    static permission = "granted";
+    constructor() {
+      throw new TypeError("Illegal constructor");
+    }
+  }
+  Object.defineProperty(globalThis, "Notification", { configurable: true, value: PhoneNotification });
+  const registration = {
+    async showNotification(title: string, options: object) {
+      shown.push({ title, ...options });
+    },
+  };
+  const container = {
+    getRegistration: async () => registration,
+    register: async () => registration,
+    ready: Promise.resolve(registration),
+    addEventListener() {},
+  };
+  Object.defineProperty(Navigator.prototype, "serviceWorker", { configurable: true, get: () => container });
+}
+
+test("A phone that shows notices only from its service worker gets the same generic notice for this chat", async (t) => {
+  let done = false;
+  const pending = working(3, "What is the example rent?");
+  const finished = answered(3, "What is the example rent?", "Example Clinic pays $20 a foot.");
+  const { page, errors } = await docPage(t, { turns: () => [...baseTurns, done ? finished : pending] });
+  await page.addInitScript(hiddenTabAndNotices);
+  await page.addInitScript(workerOnlyNotices);
+  await page.clock.install();
+  await page.reload();
+  await expect(page.getByText("What is the example rent?")).toBeVisible();
+  const title = await page.title();
+  await page.evaluate(() => Reflect.get(globalThis, "__setHidden")(true));
+  done = true;
+  await page.clock.fastForward(20_000);
+  await expect(page).toHaveTitle(`(1) ${title}`);
+  await expect
+    .poll(() => page.evaluate(() => JSON.stringify(Reflect.get(globalThis, "__workerNotices"))))
+    .toBe(
+      JSON.stringify([
+        {
+          title: "Answer ready",
+          body: "Ask Doc",
+          tag: "doc-answer-ready",
+          data: { destination: `/doc-chats?chat=${chatId}` },
+        },
+      ]),
+    );
+  assert.deepEqual(errors, []);
+});
+
+test("A hidden-tab read still running when the tab shows again is cancelled", async (t) => {
+  const pending = working(3, "What is the example rent?");
+  const { page } = await docPage(t, { turns: () => [...baseTurns, pending] });
+  await page.addInitScript(hiddenTabAndNotices);
+  await page.clock.install();
+  await page.reload();
+  await expect(page.getByText("What is the example rent?")).toBeVisible();
+  const held = Promise.withResolvers<Route>();
+  let holding = true;
+  await page.route(
+    (url) => url.pathname === `/api/engine/doc/conversations/${chatId}`,
+    async (route) => {
+      if (!holding) return route.continue();
+      holding = false;
+      held.resolve(route);
+    },
+  );
+  await page.evaluate(() => Reflect.get(globalThis, "__setHidden")(true));
+  await page.clock.fastForward(20_000);
+  const hiddenRead = (await held.promise).request();
+  const cancelled = page.waitForEvent("requestfailed", {
+    predicate: (request) => request === hiddenRead,
+    timeout: 5000,
+  });
+  await page.evaluate(() => Reflect.get(globalThis, "__setHidden")(false));
+  await cancelled;
+});
+
 test("Typing or pasting outside a field lands in the composer and page shortcuts work", async (t) => {
   const { page } = await docPage(t, {});
   const composer = page.getByLabel("Question for Doc");
@@ -479,14 +585,47 @@ test("Typing or pasting outside a field lands in the composer and page shortcuts
   await expect(page.getByText("What do you need?")).toBeVisible();
 });
 
-test("On a phone the chats shortcut opens and closes the drawer", async (t) => {
-  const { page } = await docPage(t, { mobile: true });
-  const drawer = page.locator("#docChats");
-  await page.keyboard.press("ControlOrMeta+Shift+S");
-  await expect(drawer).toHaveAttribute("data-open", "true");
-  await page.keyboard.press("ControlOrMeta+Shift+S");
-  await expect(drawer).not.toHaveAttribute("data-open");
-  await expect(page.getByRole("button", { name: "Recent chats" })).toBeFocused();
+test("The shell's g then d goes to Deals instead of typing into the composer", async (t) => {
+  const { page } = await docPage(t, {});
+  await turn(page, "Summarize the example lease.").locator(".doc-chat__reply").click();
+  await page.keyboard.press("g");
+  await page.keyboard.press("d");
+  await expect(page).toHaveURL(/\/deals$/);
+});
+
+for (const [platform, chord] of [
+  ["MacIntel", "Meta+Shift+S"],
+  ["Linux x86_64", "Control+Shift+S"],
+] as const) {
+  test(`On a phone the chats shortcut opens and closes the drawer (${chord})`, async (t) => {
+    const { page } = await docPage(t, { mobile: true, platform });
+    const drawer = page.locator("#docChats");
+    await page.keyboard.press(chord);
+    await expect(drawer).toHaveAttribute("data-open", "true");
+    await page.keyboard.press(chord);
+    await expect(drawer).not.toHaveAttribute("data-open");
+    await expect(page.getByRole("button", { name: "Recent chats" })).toBeFocused();
+  });
+}
+
+test("A file pasted outside a field in a deal document chat waits as a question file and is not filed", async (t) => {
+  const documentTurn = {
+    ...answered(1, "Compare the example LOIs.", "Drop the example LOIs here."),
+    context: { kind: "deal", id: "00000000-0000-4000-8000-000000000301", skill: "compare_lois" },
+  };
+  const { page, requests } = await docPage(t, { turns: () => [documentTurn] });
+  await expect(page.getByLabel("Choose document")).toBeAttached();
+  await turn(page, "Compare the example LOIs.").locator(".doc-chat__reply").click();
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File(["%PDF-1.7 example"], "Example.pdf", { type: "application/pdf" }));
+    document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByRole("button", { name: "Remove Example.pdf" })).toBeVisible();
+  assert.deepEqual(
+    requests.filter((request) => request.startsWith("PUT ") || request.includes("/documents")),
+    [],
+  );
 });
 
 function objectAddresses() {

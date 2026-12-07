@@ -1,12 +1,16 @@
 import { type KeyboardEvent, type RefObject, useEffect, useRef, useState } from "react";
 import { Icon, icons } from "./doc-chat-icons";
 
-const searched = ".doc-chat__question, .doc-chat__answer";
+const searched = ".doc-chat__question, .doc-chat__answer, .doc-chat__visual";
+// Controls and their copy notices are not part of what was asked or answered.
+const skipped = "button, [role=status]";
 const allMatches = "doc-find";
 const currentMatch = "doc-find-current";
 
 function textNodes(node: Node): Text[] {
-  return node instanceof Text ? [node] : [...node.childNodes].flatMap(textNodes);
+  if (node instanceof Text) return [node];
+  if (node instanceof Element && node.matches(skipped)) return [];
+  return [...node.childNodes].flatMap(textNodes);
 }
 
 function nodeMatches(node: Text, pattern: RegExp) {

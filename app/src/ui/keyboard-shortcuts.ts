@@ -147,6 +147,17 @@ export function isShellKey(key: string): boolean {
   return key === "g" || key === "/" || key === "?" || key.toLowerCase() === "n";
 }
 
+/** Tracks the shell's pending 'g'; returns true for the key that finishes that sequence, which the shell owns. */
+export function shellSequenceWatcher(): (event: KeyboardEvent) => boolean {
+  let pendingG: number | null = null;
+  return (event) => {
+    if (MODIFIER_KEYS.has(event.key)) return false;
+    const live = pendingG !== null && event.timeStamp - pendingG < SEQUENCE_MS;
+    pendingG = !live && event.key === "g" && !blocksShortcut(event) ? event.timeStamp : null;
+    return live;
+  };
+}
+
 export function mountKeyboardShortcuts({
   root,
   openSearch,

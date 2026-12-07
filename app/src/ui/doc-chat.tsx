@@ -5796,20 +5796,21 @@ function DocChat() {
     else void fileDocument({ file, key: crypto.randomUUID() });
   }
 
-  function chooseAttachments(files: File[]) {
-    if (!canAttach || active.current || !files.length) return;
-    if (filingRecord) {
-      const [file] = files;
-      if (files.length > 1) setFiling({ kind: "notice", message: "Drop one file at a time." });
-      else if (file) chooseDocument(file);
-      return;
-    }
+  function addQuestionFiles(files: File[]) {
     const refusal = questionFileRefusal([...questionFiles.map(({ file }) => file), ...files]);
     setQuestionFileMessage(refusal);
     if (!refusal) {
       const added = files.map((file) => ({ id: crypto.randomUUID(), file }));
       setQuestionFiles((selected) => [...selected, ...added]);
     }
+  }
+
+  function chooseAttachments(files: File[]) {
+    if (!canAttach || active.current || !files.length) return;
+    if (!filingRecord) return addQuestionFiles(files);
+    const [file] = files;
+    if (files.length > 1) setFiling({ kind: "notice", message: "Drop one file at a time." });
+    else if (file) chooseDocument(file);
   }
 
   const noChats = ready && recent.length === 0 && sharedChats.length === 0;
@@ -5823,7 +5824,7 @@ function DocChat() {
     arriving: !!activeTurn,
     latestAnswer: turns.filter((turn) => turn.state === "answered").at(-1)?.id,
   });
-  useAnswerReadySignal(turns, follow.jump);
+  useAnswerReadySignal(turns, id ?? null, follow.jump);
 
   const runningTurn = activeTurn?.id;
   useEffect(() => {
@@ -5833,10 +5834,14 @@ function DocChat() {
     });
   }, [runningTurn]);
 
-  function writeQuestion(text: string) {
-    privateDraft.current?.("doc-question", id ?? composerId).write(text);
+  function showQuestion(text: string) {
     restoreCaret.current = true;
     setQuestion(text);
+  }
+
+  function writeQuestion(text: string) {
+    privateDraft.current?.("doc-question", id ?? composerId).write(text);
+    showQuestion(text);
   }
 
   function quoteSelection(text: string) {
@@ -5892,7 +5897,8 @@ function DocChat() {
     },
     onToggleChats: toggleChats,
     onPaste(text, files) {
-      if (files.length) chooseAttachments(files);
+      // A paste outside a field only stages files for the question; filing on a record stays on its own control.
+      if (files.length && ready && !busy && !pendingAsk && !active.current) addQuestionFiles(files);
       if (text) {
         recall.current = null;
         writeQuestion(question + text);
@@ -6591,7 +6597,8 @@ function DocChat() {
                 if (step) {
                   event.preventDefault();
                   recall.current = step.recall;
-                  writeQuestion(step.text);
+                  // Stepping through past questions leaves the saved draft alone until the partner edits or sends.
+                  showQuestion(step.text);
                   return;
                 }
                 if (
