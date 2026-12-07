@@ -340,6 +340,9 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     & .record-card .record-panel-body > * { grid-column: 1 / -1; order: 1; }
     & .record-card .record-panel-body > :is([data-step-slot], [data-party-step], .vendor-outreach, .vendor-contacts-section, .relationship-section, .client-needs) { grid-column: 1; order: 0; }
     & .record-card .record-panel-body > #recordCardSection { grid-column: 2; grid-row: 1 / span 3; order: 0; }
-    & .record-card .vendor-contacts { grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); }
+    /* A contact's address breaks only where it cannot fit whole, beside short field labels. */
+    & .record-card .vendor-contacts { grid-template-columns: repeat(auto-fill, minmax(20rem, 1fr)); }
+    & .record-card .vendor-contacts .record-field { grid-template-columns: 5rem minmax(0, 1fr); }
+    & .record-card .vendor-contacts dd { overflow-wrap: break-word; }
   }
 }
