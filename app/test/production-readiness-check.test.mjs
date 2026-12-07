@@ -9,10 +9,11 @@ test("production binds the portal and share hosts to their named services", () =
   assert.equal(config.workers_dev, false);
   assert.equal(config.preview_urls, false);
   assert.deepEqual(config.routes, [
+    { pattern: "portal.doctorcre.com", custom_domain: true },
     { pattern: "client.doctorcre.com", custom_domain: true },
     { pattern: "share.doctorcre.com/*", zone_name: "doctorcre.com" },
   ]);
-  assert.equal(config.vars.CLIENT_PORTAL_ORIGIN, "https://client.doctorcre.com");
+  assert.equal(config.vars.CLIENT_PORTAL_ORIGIN, "https://portal.doctorcre.com");
   assert.equal(config.vars.CLIENT_WEBSITE_ORIGIN, "https://share.doctorcre.com");
   assert.deepEqual(config.services, [
     { binding: "ENGINE", service: "doctorcre-engine" },
@@ -29,8 +30,11 @@ test("staging points only to staging services", () => {
   const staging = config.env.staging;
   assert.equal(staging.name, "doctorcre-app-staging");
   assert.equal(staging.workers_dev, true);
-  assert.deepEqual(staging.routes, [{ pattern: "client-staging.doctorcre.com", custom_domain: true }]);
-  assert.equal(staging.vars.CLIENT_PORTAL_ORIGIN, "https://client-staging.doctorcre.com");
+  assert.deepEqual(staging.routes, [
+    { pattern: "portal-staging.doctorcre.com", custom_domain: true },
+    { pattern: "client-staging.doctorcre.com", custom_domain: true },
+  ]);
+  assert.equal(staging.vars.CLIENT_PORTAL_ORIGIN, "https://portal-staging.doctorcre.com");
   assert.deepEqual(staging.services, [
     { binding: "ENGINE", service: "doctorcre-engine-staging" },
     { binding: "PARTNER_APP", service: "doctorcre-engine-staging", entrypoint: "PartnerApp" },

@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { Hono } from "hono";
+import { unstable_readConfig } from "wrangler";
+import { z } from "zod";
 import {
 	type PartnerPortalEnv,
 	partnerPortalAccess,
@@ -13,14 +15,30 @@ import { endPreviews } from "./preview.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
 
-const origin = "https://client.example.test";
 const appOrigin = "https://app.example.test";
 const partnerSessionRef = "fixture-preview-partner-session";
 
 type Page = { viewer: PortalViewer; composer?: unknown; message?: string };
 const read = async (response: Response) => (await response.json()) as Page;
 
+test("the staging Engine issues portal URLs for the staging host", () => {
+	const staging = unstable_readConfig(
+		{ config: "wrangler.jsonc", env: "staging" },
+		{ hideWarnings: true },
+	);
+	assert.equal(
+		staging.vars.CLIENT_PORTAL_ORIGIN,
+		"https://portal-staging.doctorcre.com",
+	);
+});
+
 test("CP3 broker preview is one click, read only and ends with the partner session", async (t) => {
+	const origin = z
+		.string()
+		.parse(
+			unstable_readConfig({ config: "wrangler.jsonc" }).vars
+				.CLIENT_PORTAL_ORIGIN,
+		);
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
 	t.after(cleanup);
@@ -116,7 +134,10 @@ test("CP3 broker preview is one click, read only and ends with the partner sessi
 		assert.equal(response.headers.get("cache-control"), "private, no-store");
 		const body = (await response.json()) as Record<string, unknown>;
 		assert.deepEqual(Object.keys(body).sort(), ["exchange", "grant"]);
-		assert.equal(body.exchange, `${origin}/preview/exchange`);
+		assert.equal(
+			body.exchange,
+			"https://portal.doctorcre.com/preview/exchange",
+		);
 		return String(body.grant);
 	};
 	const previewCookie = (response: Response) => {

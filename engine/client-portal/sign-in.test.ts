@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { test } from "node:test";
+import { unstable_readConfig } from "wrangler";
+import { z } from "zod";
 import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import {
@@ -11,7 +13,6 @@ import {
 } from "./session.ts";
 import { verifyTurnstile } from "./turnstile.ts";
 
-const origin = "https://client.example.test";
 const partnerOrigin = "https://partner.example.test";
 const address = "enrolled@example.test";
 const alternate = "second@example.test";
@@ -74,6 +75,13 @@ function cookie(response: Response, name: string) {
 const pair = (value: string) => value.split(";", 1)[0] ?? "";
 
 test("CP2 sign-in and session routes run through the portal login", async (t) => {
+	const origin = z
+		.string()
+		.parse(
+			unstable_readConfig({ config: "wrangler.jsonc" }).vars
+				.CLIENT_PORTAL_ORIGIN,
+		);
+	const { hostname } = new URL(origin);
 	const { db, setup, cleanup, connectionString } = copyTest();
 	await setup();
 	t.after(cleanup);
@@ -223,7 +231,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 			assert.match(init.body.get("idempotency_key") ?? "", /^[0-9a-f-]{36}$/);
 			return Response.json({
 				success: true,
-				hostname: "client.example.test",
+				hostname,
 				action: "portal_magic_link",
 				cdata: nonce,
 				...proof,
@@ -264,7 +272,7 @@ test("CP2 sign-in and session routes run through the portal login", async (t) =>
 		assert.equal(mail.subject, "Your DoctorCRE sign-in link");
 		assert.equal(mail.replyTo, undefined);
 		const path = mail.text.match(
-			/https:\/\/client\.example\.test(\/l\/[A-Za-z0-9_-]{43})/,
+			/https:\/\/portal\.doctorcre\.com(\/l\/[A-Za-z0-9_-]{43})/,
 		)?.[1];
 		assert.ok(path);
 		return path;

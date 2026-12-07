@@ -2,7 +2,7 @@
 
 | Name                                 | Meaning                                                                                                                                                                                                  |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Client portal                        | The signed-in site at `client.doctorcre.com` where an enrolled client contact sees what partners shared on their deals.                                                                                  |
+| Client portal                        | The signed-in site at `portal.doctorcre.com` where an enrolled client contact sees what partners shared on their deals.                                                                                  |
 | Portal contact                       | One person (`party`) with one chosen email (`party_email`) who can sign in. One mailbox resolves to at most one portal contact. Stored in `portal_contact`.                                              |
 | Enrollment                           | A partner's explicit opt-in of one portal contact to one deal (`portal_enrollment`). It is never inferred from a company, clinic or national account.                                                    |
 | Co-contacts                          | Contacts enrolled on the same deal. They share progress, tours, shortlist, reactions and messages, but not each other's requested uploads.                                                               |
