@@ -105,6 +105,7 @@ type Options = {
   theme?: "light" | "dark";
   heldSearch?: string;
   failChanges?: boolean;
+  failOlder?: boolean;
   pageSize?: number;
   open?: { chat: string } | { share: string };
   seed?: (chats: Chat[]) => void;
@@ -112,7 +113,16 @@ type Options = {
 
 async function docPage(
   t: TestContext,
-  { mobile, theme = "light", heldSearch, failChanges, pageSize = 30, open = { chat: lease }, seed }: Options = {},
+  {
+    mobile,
+    theme = "light",
+    heldSearch,
+    failChanges,
+    failOlder,
+    pageSize = 30,
+    open = { chat: lease },
+    seed,
+  }: Options = {},
 ) {
   const chats = seedChats();
   seed?.(chats);
@@ -125,6 +135,7 @@ async function docPage(
   const gates: PromiseWithResolvers<void>[] = [];
   const arrived: string[] = [];
   let failRereads = false;
+  let heldOnce = false;
   async function gate(label: string) {
     arrived.push(label);
     const hold = holds.get(label);
@@ -156,13 +167,21 @@ async function docPage(
           if (path === "/api/engine/doc/conversations") {
             const q = url.searchParams.get("q");
             if (q !== null) searches.push(q);
-            if (q !== null && q === heldSearch) await held.promise;
+            // The held search answers with the chats as they were when it arrived.
+            const answer = listed(chats, url.searchParams, pageSize);
+            if (q !== null && q === heldSearch && !heldOnce) {
+              heldOnce = true;
+              await held.promise;
+            }
             if (q !== null) served.push(q);
-            if (url.searchParams.has("before")) await gate("older");
+            if (url.searchParams.has("before")) {
+              await gate("older");
+              if (failOlder) return Response.json({ error: "unavailable" }, { status: 503 });
+            }
             if (url.searchParams.has("ids") && failRereads) {
               return Response.json({ error: "unavailable" }, { status: 503 });
             }
-            return Response.json(listed(chats, url.searchParams, pageSize));
+            return Response.json(answer);
           }
           const match = /^\/api\/engine\/doc\/conversations\/([^/]+)(?:\/(title|pin|archive|seen))?$/.exec(path);
           const chat = chats.find((item) => item.id === match?.[1]);
@@ -545,3 +564,85 @@ for (const theme of ["light", "dark"] as const)
     await expect(composer).toHaveValue("Example drafted question");
     assert.deepEqual(errors, []);
   });
+
+const without503 = (errors: string[]) => errors.filter((error) => !error.includes("status of 503"));
+
+test("Older chats that fail after the partner moves to a search leave the chat usable", async (t) => {
+  const { page, arrived, hold, errors } = await docPage(t, { pageSize: 2, failOlder: true });
+  const release = hold("older");
+  const older = page.waitForResponse((response) => new URL(response.url()).searchParams.has("before"));
+  await page.getByRole("button", { name: "Older chats" }).click();
+  await expect.poll(() => arrived).toContain("older");
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("clinic");
+  await expect.poll(() => names(page)).toEqual(["Which example clinics are open?"]);
+  release();
+  await settled(page, older);
+  await expect(page.getByRole("button", { name: "Retry loading" })).toHaveCount(0);
+  await expect(page.getByText("Chats couldn’t be loaded.")).toHaveCount(0);
+  await page.getByLabel("Question for Doc").fill("Example follow-up");
+  await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+  assert.deepEqual(without503(errors), []);
+});
+
+test("Clearing a name that a search matched shows the first question in the header", async (t) => {
+  const { page, errors } = await docPage(t, { seed: edit(lease, { custom_title: "Example orchid" }) });
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("orchid");
+  await expect.poll(() => names(page)).toEqual(["Example orchid"]);
+  const name = page.getByRole("textbox", { name: "Chat name" });
+  await page.locator("#docTitle").getByRole("button", { name: "Example orchid" }).click();
+  await name.fill("");
+  await name.press("Enter");
+  await expect(page.locator("#docTitle")).toContainText("Summarize the example lease.");
+  await expect(page.locator("#docChats").getByText("No chats match", { exact: true })).toBeVisible();
+  assert.deepEqual(errors, []);
+});
+
+test("A shared copy says No chats match and No archived chats in the sidebar", async (t) => {
+  const { page, errors } = await docPage(t, { open: { share: shareId } });
+  await expect.poll(() => names(page)).toHaveLength(3);
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("no such example");
+  await expect(page.locator("#docChats").getByText("No chats match", { exact: true })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search chats" }).press("Escape");
+  await page.getByRole("button", { name: "Archived", exact: true }).click();
+  await expect(page.locator("#docChats").getByText("No archived chats", { exact: true })).toBeVisible();
+  assert.deepEqual(errors, []);
+});
+
+test("A refused rename after the partner moves to a search keeps the row out of that search", async (t) => {
+  const { page, arrived, hold, errors } = await docPage(t, { failChanges: true });
+  const release = hold("title");
+  await rowAction(page, "What is the example rent?", "Rename chat");
+  const name = page.getByRole("textbox", { name: "Chat name" });
+  await name.fill("Example rent");
+  await name.press("Enter");
+  await expect.poll(() => arrived).toContain("title");
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("clinic");
+  await expect.poll(() => names(page)).toEqual(["Which example clinics are open?"]);
+  release();
+  await expect(page.locator("#docChats").getByText("Chat could not be changed", { exact: true })).toBeVisible();
+  assert.deepEqual(await names(page), ["Which example clinics are open?"]);
+  assert.deepEqual(without503(errors), []);
+});
+
+test("A search read from before a rename never brings back the old name", async (t) => {
+  const { page, searches, errors, releaseSearch } = await docPage(t, {
+    heldSearch: "orchid",
+    seed: edit(rent, { custom_title: "Orchid rent" }),
+  });
+  const first = page.waitForRequest((request) => new URL(request.url()).searchParams.get("q") === "orchid");
+  await page.getByRole("searchbox", { name: "Search chats" }).fill("orchid");
+  await expect.poll(() => searches).toEqual(["orchid"]);
+  const renamed = page.waitForResponse(reread(rent));
+  await rowAction(page, "Orchid rent", "Rename chat");
+  const name = page.getByRole("textbox", { name: "Chat name" });
+  await name.fill("Violet rent");
+  await name.press("Enter");
+  await settled(page, renamed);
+  await expect(page.locator("#docChats").getByText("No chats match", { exact: true })).toBeVisible();
+  releaseSearch();
+  await (await (await first).response())?.finished();
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.deepEqual(await names(page), [], "the older search stays superseded");
+  await expect(page.locator("#docChats").getByText("No chats match", { exact: true })).toBeVisible();
+  assert.deepEqual(errors, []);
+});

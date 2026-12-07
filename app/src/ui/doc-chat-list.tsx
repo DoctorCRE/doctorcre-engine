@@ -85,49 +85,64 @@ export function useChatView<T>(
   read: (path: string, signal: AbortSignal) => Promise<ChatPage<T>>,
   show: (page: ChatPage<T>) => void,
 ) {
-  const [view, setView] = useState(defaultView);
+  // A new object starts the read again, even for the same view.
+  const [request, setRequest] = useState({ view: defaultView });
+  const { view } = request;
   const [failed, setFailed] = useState(false);
   const shown = useRef(viewKey(defaultView));
+  const reading = useRef<AbortController>(null);
   const latest = useRef({ view: defaultView, generation: 0 });
   const readPage = useEffectEvent(read);
   const showPage = useEffectEvent(show);
   useEffect(() => {
-    const key = viewKey(view);
+    const key = viewKey(request.view);
     if (!enabled || key === shown.current) return;
     const controller = new AbortController();
+    reading.current = controller;
+    const settle = () => {
+      if (reading.current === controller) reading.current = null;
+    };
     // eslint-disable-next-line no-restricted-syntax -- One search debounce, cleared and aborted on the next view or unmount.
     const timer = window.setTimeout(
       () => {
-        readPage(chatListPath(view), controller.signal).then(
+        readPage(chatListPath(request.view), controller.signal).then(
           (page) => {
             if (controller.signal.aborted) return;
+            settle();
             shown.current = key;
             latest.current.generation += 1;
             setFailed(false);
             showPage(page);
           },
           () => {
-            if (!controller.signal.aborted) setFailed(true);
+            if (controller.signal.aborted) return;
+            settle();
+            setFailed(true);
           },
         );
       },
-      view.q.trim() ? 250 : 0,
+      request.view.q.trim() ? 250 : 0,
     );
     return () => {
+      settle();
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [enabled, view]);
+  }, [enabled, request]);
   function changeView(next: ChatView) {
     latest.current = { view: next, generation: latest.current.generation + 1 };
-    setView(next);
+    setRequest({ view: next });
+  }
+  /** A chat change makes a list read still on its way stale, so that read starts again for the same view. */
+  function supersede() {
+    if (reading.current) setRequest((current) => ({ ...current }));
   }
   /** The view the partner last asked for, and a check that stays true until the list moves to another view or page. */
   function hold() {
     const { view, generation } = latest.current;
     return { view, current: () => latest.current.generation === generation };
   }
-  return { view, setView: changeView, failed, hold };
+  return { view, setView: changeView, failed, hold, supersede };
 }
 
 export function ChatSearch({ view, onView }: { view: ChatView; onView: (view: ChatView) => void }) {

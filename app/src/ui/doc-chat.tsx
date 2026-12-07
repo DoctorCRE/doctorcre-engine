@@ -5574,12 +5574,15 @@ function DocChat() {
   function changeChat(chatId: string, change: ChatChange) {
     const before = recent.find((chat) => chat.id === chatId);
     const shownTitle = title;
+    const list = chatView.hold();
+    chatView.supersede();
     if (before) replaceChat(applyChange(before, change));
     if (chatId === id && change.kind === "title" && change.title) setTitle(change.title);
     setArchivedChat(change.kind === "archive" && change.archived && !view.archived ? chatId : null);
     setChangeFailed(false);
     function undo() {
-      if (before) replaceChat(before);
+      // Another view's list never takes back a row it did not read.
+      if (before && list.current()) replaceChat(before);
       if (chatId === id) setTitle(shownTitle);
       setArchivedChat(null);
     }
@@ -5605,18 +5608,24 @@ function DocChat() {
       reportDocReadFailure("change chat", error);
       return;
     }
+    chatView.supersede();
     if (change.kind === "seen" || !newest()) return;
-    const list = chatView.hold();
-    try {
-      const { conversations } = await docFetch(chatReadPath(chatId, list.view.q), conversationList);
-      const [row] = conversations;
-      if (retired.current || !newest() || !list.current()) return;
-      if (row) replaceChat(row);
-      else if (list.view.q.trim()) setRecent((rows) => rows.filter((chat) => chat.id !== chatId));
-      if (row && chatId === id) setTitle(row.title);
-    } catch (error) {
+    await rereadChat(chatId, change.kind === "title", newest).catch((error: unknown) => {
       if (!retired.current) reportDocReadFailure("refresh changed chat", error);
-    }
+    });
+  }
+
+  /** The saved row stays only in a search it still matches; the open chat's header shows its saved name. */
+  async function rereadChat(chatId: string, renamed: boolean, newest: () => boolean) {
+    const list = chatView.hold();
+    const [row] = (await docFetch(chatReadPath(chatId, list.view.q), conversationList)).conversations;
+    if (retired.current || !newest() || !list.current()) return;
+    if (row) replaceChat(row);
+    else if (list.view.q.trim()) setRecent((rows) => rows.filter((chat) => chat.id !== chatId));
+    if (chatId !== id || !(row || renamed)) return;
+    // A rename can take the open chat out of the search, so its header reads the row without the search.
+    const [opened] = row ? [row] : (await docFetch(chatReadPath(chatId), conversationList)).conversations;
+    if (opened && !retired.current && newest()) setTitle(opened.title);
   }
 
   // Opening a chat, or an answer landing while it shows, marks the chat seen once; Mark unread then holds.
@@ -5650,6 +5659,8 @@ function DocChat() {
         setNextBefore(page.next_before);
         setOlderFailed(false);
       } catch (error) {
+        // An older page of a view the partner has left cannot stop the chat.
+        if (retired.current || !list.current()) return;
         setOlderFailed(true);
         throw error;
       }
@@ -5926,7 +5937,8 @@ function DocChat() {
   }
 
   const allChats = isDefaultView(view);
-  const noChats = ready && listedChats.length === 0 && (!allChats || sharedChats.length === 0);
+  // A shared copy never makes the private chat ready, but its sidebar list is loaded once the partner is known.
+  const noChats = partner !== undefined && listedChats.length === 0 && (!allChats || sharedChats.length === 0);
   const emptyText = view.q.trim() ? "No chats match" : view.archived ? "No archived chats" : "No conversations yet";
   const newEmptyChat = ready && !id && !pendingAsk;
   const [findRequest, setFindRequest] = useState(0);
