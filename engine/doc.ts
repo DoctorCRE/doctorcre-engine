@@ -15,6 +15,8 @@ import type {
 	DocStandingJob,
 	DocStandingJobOccurrence,
 	DocTurn,
+	DocWorkflow,
+	DocWorkflowList,
 } from "../shared/doc.ts";
 import {
 	answerNextRead,
@@ -276,6 +278,87 @@ const skillTitles = {
 	lead_outreach: "Reach out",
 	vendor_outreach: "Draft email",
 } satisfies Record<DocSkillContext["skill"], string>;
+
+const workflowQuery = z.strictObject({
+	q: z
+		.tuple([
+			z
+				.string()
+				.max(200)
+				.refine((q) => !q.includes("\0") && q.isWellFormed()),
+		])
+		.optional(),
+	kind: z.tuple([z.enum(["workflow", "playbook"])]).optional(),
+});
+
+const workflowLaunches = [
+	{ kind: "deal", skill: "catch_me_up" },
+	{ kind: "deal", skill: "client_website" },
+	{ kind: "deal", skill: "compare_lois" },
+	{ kind: "deal", workflow: "deal_follow_up" },
+	{ kind: "email", workflow: "email_reply" },
+	{ kind: "lead", skill: "lead_outreach" },
+	{ kind: "deal", skill: "requirement_email" },
+	{ kind: "vendor", skill: "vendor_outreach" },
+] satisfies DocWorkflow["launches"];
+
+async function listDocWorkflows(c: Context<DocEnv>) {
+	const parsed = workflowQuery.safeParse(c.req.queries());
+	if (!parsed.success) return reject(400, "invalid_field_value");
+	const connection = c.env.DATABASE?.connectionString;
+	if (!connection) return reject(503, "database_unavailable");
+	const q = parsed.data.q?.[0];
+	const pattern = q ? `%${q.replace(/([\\%_])/g, "\\$1")}%` : null;
+	const kind = parsed.data.kind?.[0] ?? null;
+	const workflows = await nextPartnerRead(
+		connection,
+		c.get("partner").slug,
+		async (db, owner) => {
+			if (!owner) return reject(422, "unauthenticated");
+			const {
+				rows: [menu],
+			} = await sql<{
+				workflows: Omit<DocWorkflow, "launches">[];
+			}>`
+				select coalesce((
+					select jsonb_agg(item order by lower(item.title) collate "C", item.item_id)
+					from (
+						select i.id as item_id, r.version, i.kind, r.title, left(r.notes, 240) as summary,
+							tags.topics, w.deal_kind, w.selector, i.private_to_user_id is not null as private
+						from knowledge_item i
+						cross join lateral live_knowledge_revision(i.id) r
+						left join workflow w on w.id = i.id
+						cross join lateral (
+							select array(
+								select t.topic from knowledge_revision_topic t
+								where (t.item_id, t.version) = (r.item_id, r.version)
+								order by t.topic collate "C"
+							) as topics
+						) tags
+						where i.kind in ('workflow', 'playbook') and (${kind}::text is null or i.kind = ${kind})
+							and (i.private_to_user_id is null or i.private_to_user_id = ${owner}::uuid)
+							and (${pattern}::text is null or r.title ilike ${pattern} or r.notes ilike ${pattern}
+								or exists (
+									select from knowledge_topic t where t.slug = any(tags.topics)
+										and (t.slug ilike ${pattern} or t.label ilike ${pattern})
+								))
+					) item
+				), '[]') as workflows
+				where knowledge_partner() = ${owner}::uuid
+			`.execute(db);
+			if (!menu) return reject(422, "unauthenticated");
+			return menu.workflows.map((item) => ({
+				...item,
+				launches: workflowLaunches.filter((launch) =>
+					item.topics.includes(
+						"skill" in launch ? launch.skill : launch.workflow,
+					),
+				),
+			}));
+		},
+	);
+	return c.json({ workflows } satisfies DocWorkflowList);
+}
 
 type Ask = {
 	files?: Awaited<ReturnType<typeof parseQuestionFiles>>;
@@ -2378,6 +2461,7 @@ export function docRoutes() {
 			readOrContinueShare(c, c.req.param("id"), true),
 		)
 		.post("/shares/:id/revoke", (c) => revokeShare(c, c.req.param("id")))
+		.get("/workflows", listDocWorkflows)
 		.get("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, false))
 		.post("/skill-sessions/:kind/:id/:skill", (c) => skillSession(c, true))
 		.post("/skill-sessions/vendor/:id/vendor_outreach/recipient", (c) =>
