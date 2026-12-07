@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { nextTransaction } from "../next-connection.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { postTextLinks, scanPostIdentifiers } from "./identifier-scan.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -11,7 +11,6 @@ const company = "00000000-0000-4000-8000-000000000023";
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'old_system';
 		insert into party (id, kind, name) values
@@ -19,7 +18,7 @@ before(async () => {
 			('${partner}', 'person', 'Example Partner'),
 			('${company}', 'company', 'Example Brokerage'),
 			(gen_random_uuid(), 'company', '架空歯科');
-		insert into app_user (id, slug) values ('${partner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true);
 		insert into social_account (platform, owner_party_id, handle) values ('facebook', '${company}', 'example-brokerage');
 		insert into party_email (party_id, address, label) values
 			('${client}', 'contact@example.test', 'work'),

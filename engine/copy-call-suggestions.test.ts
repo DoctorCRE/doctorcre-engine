@@ -61,7 +61,7 @@ before(async () => {
   ('${id(2)}', 'partner_two', 'human', 'Example Other'), ('${id(3)}', 'quill-joe-mac', 'automation', 'Example Recorder'),
   ('${id(4)}', 'quill-joe-studio', 'automation', 'Example Studio Recorder');
  insert into party (id, kind, name) values ('${id(1)}', 'person', 'Example User');
- insert into app_user (id, slug) values ('${id(1)}', 'joe');
+ insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'joe', true);
  insert into outside_id (source, value, party_id) values ('old_system', '${id(1)}', '${id(1)}');
  insert into public.contact_state (slug, label, contactable, sort) values ('active', 'Example active', true, 1);
  insert into public.party (id, kind, name, created_by, updated_by) values ('${id(11)}', 'person', 'Example Party', '${id(1)}', '${id(1)}');

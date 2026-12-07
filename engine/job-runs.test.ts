@@ -27,7 +27,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found) values
 			('${joe}', 'person', 'Joe Example', null), ('${dell}', 'person', 'Dell Example', null),
 			('${lead}', 'person', 'Casey Example', 'inbound');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('lead', 'Lead');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
 		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
@@ -221,8 +221,8 @@ test("reports copied mail filing time only for the attributed partner with the m
 			case when actor_id = '${capture}' then 'ingest_email' else 'automation_job' end, occurred_at, 'partner_one'
 		from public.activity where updated_at >= '${filingTime}';
 		${copyEmails}
-		update app_user set slug = 'joe' where id = '${joe}';
-		update app_user set slug = 'dell' where id = '${dell}';
+		update app_user set slug = 'joe', is_account_partner = true where id = '${joe}';
+		update app_user set slug = 'dell', is_account_partner = true where id = '${dell}';
 		commit;`)
 		.catch(async (error: unknown) => {
 			await copiedMail.db.query("rollback");

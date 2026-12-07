@@ -56,7 +56,7 @@ before(async () => {
 			('${importedOpenClient}', 'company', 'Example Eta Imported Open'),
 			('${importedClosedClient}', 'company', 'Example Theta Imported Closed'),
 			('${importedLostNoDateClient}', 'company', 'Example Iota Imported Lost');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		set local engine.user_id = '${joe}';
 		insert into party_role (party_id, role) values
 			('${brand}', 'national_account'),

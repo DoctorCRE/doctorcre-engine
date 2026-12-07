@@ -77,7 +77,7 @@ before(async () => {
 			('${clientRoleOnly}', 'person', 'Garden Practice', 'referral');
 		update party set how_found = 'referral' where id in
 			('${clinic}', '${lead}', '${copiedClient}', '${copiedLead}', '${dental}', '${dentalGroup}', '${pastCompany}', '${futureCompany}', '${currentCompany}');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values
 			('client', 'Client'), ('lead', 'Lead'), ('vendor', 'Vendor'), ('client_contact', 'Client contact');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');

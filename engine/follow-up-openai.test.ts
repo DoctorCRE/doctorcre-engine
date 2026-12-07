@@ -25,7 +25,7 @@ async function fixture(t: TestContext) {
 	} = await door.db.query<{ id: string }>(
 		`with stamp as (select set_config('engine.job', 'old_system', true)),
 		p as (insert into party (kind, name) select 'person', 'Joe Example' from stamp returning id)
-		insert into app_user (id, slug) select id, 'joe' from p returning id`,
+		insert into app_user (id, slug, is_account_partner) select id, 'joe', true from p returning id`,
 	);
 	assert.ok(owner);
 	const deal = await quietDeal(door.db, owner.id);
@@ -443,7 +443,7 @@ for (const [name, change] of [
 			await db.query(
 				`with stamp as (select set_config('engine.job', 'old_system', true)),
 			p as (insert into party (kind, name) select 'person', 'Dell Example' from stamp returning id),
-			u as (insert into app_user (id, slug) select id, 'dell' from p returning id)
+			u as (insert into app_user (id, slug, is_account_partner) select id, 'dell', true from p returning id)
 			update deal set owner_user_id = u.id from u where deal.id = $1`,
 				[deal],
 			);

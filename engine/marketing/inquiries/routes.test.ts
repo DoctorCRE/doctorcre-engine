@@ -3,7 +3,7 @@ import { after, before, test } from "node:test";
 import { Hono } from "hono";
 import type { NextSaveEnv } from "../../next-door.ts";
 import type { WriterEnv } from "../../save.ts";
-import { copyTest, useFixturePartners } from "../../test-copy.ts";
+import { copyTest } from "../../test-copy.ts";
 import { partnerApi } from "../../worker.ts";
 import { marketingInquiries } from "./routes.ts";
 
@@ -43,7 +43,6 @@ const markSeen = (key: number, inquiry = needsReview, partner = partnerA) =>
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
@@ -55,7 +54,7 @@ before(async () => {
 			('${prospect}', 'person', 'Dr. Example Prospect', 'marketing_post'),
 			('${oak}', 'company', 'Oak Dental', null),
 			('${pine}', 'company', 'Pine Family Dental', null);
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true), ('${id(2)}', 'partner_b', true);
 		insert into party_role (party_id, role, stage) values ('${prospect}', 'lead', 'new');
 		insert into party_email (party_id, address, label) values
 			('${prospect}', 'prospect@example.test', 'work'), ('${pine}', 'office@pine.example.test', 'work');

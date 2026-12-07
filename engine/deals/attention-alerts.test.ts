@@ -53,8 +53,8 @@ async function setupFixture(t: TestContext) {
 			('${joeId}', 'person', 'Joe Example'),
 			('${dellId}', 'person', 'Dell Example'),
 			('${otherId}', 'person', 'Other User');
-		insert into app_user (id, slug) values
-			('${joeId}', 'joe'), ('${dellId}', 'dell'), ('${otherId}', 'other');
+		insert into app_user (id, slug, is_account_partner) values
+			('${joeId}', 'joe', true), ('${dellId}', 'dell', true), ('${otherId}', 'other', default);
 		commit;`);
 	const sweep = (key = randomUUID()) =>
 		door.save(JOB, PATH, { idempotency_key: key });
@@ -508,7 +508,7 @@ for (const migrated of [false, true]) {
 			const [joeId, dealId] = [randomUUID(), randomUUID()];
 			await rules.query(`begin; set local engine.job = 'old_system';
 				insert into party (id, kind, name) values ('${joeId}', 'person', 'Joe Example');
-				insert into app_user (id, slug) values ('${joeId}', 'joe');
+				insert into app_user (id, slug, is_account_partner) values ('${joeId}', 'joe', true);
 				insert into deal (id, name, owner_user_id) values ('${dealId}', 'Example Rule Deal', '${joeId}');
 				commit;`);
 			await rules.query("set role engine; set engine.job = 'attention_alerts'");

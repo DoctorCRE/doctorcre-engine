@@ -246,7 +246,7 @@ test("Lead detail returns the older shared note by ID alongside the latest note"
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
 			('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into how_found (slug, label) values ('sample', 'Example');
 		update party set how_found = 'sample' where id = '${lead}';
 		insert into role (slug, label) values ('lead', 'Lead');
@@ -297,7 +297,7 @@ test("Lead Activity marks only the exact outgoing email for its sending partner"
 			set local engine.job = 'old_system';
 			insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
 				('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead');
-			insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+			insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 			insert into how_found (slug, label) values ('sample', 'Example');
 			update party set how_found = 'sample' where id = '${lead}';
 			insert into role (slug, label) values ('lead', 'Lead');
@@ -396,7 +396,7 @@ test("lead detail exposes the saved Doc result to its owner on the exact lead", 
 				('${dell}', 'person', 'Example Two', null),
 				('${lead}', 'company', 'Example Twin', 'example'),
 				('${twin}', 'company', 'Example Twin', 'example');
-			insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+			insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 			insert into role (slug, label) values ('lead', 'Lead');
 			insert into stage (role, slug, label) values ('lead', 'new', 'New');
 			insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new'), ('${twin}', 'lead', 'new');
@@ -521,7 +521,7 @@ test("lead detail reads its board facts with its history and Doc storage check",
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Joe'),
 			('${dell}', 'person', 'Example Dell'), ('${lead}', 'company', 'Example Lead'),
 			('${quiet}', 'company', 'Example Quiet Lead');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into how_found (slug, label) values ('sample', 'Example');
 		update party set how_found = 'sample' where id in ('${lead}', '${quiet}');
 		insert into role (slug, label) values ('lead', 'Lead');

@@ -4,7 +4,7 @@ import { after, before, type TestContext, test } from "node:test";
 import { Hono } from "hono";
 import { docRoutes } from "./doc.ts";
 import { isArguments } from "./save-door.ts";
-import { readSchema, useFixturePartners } from "./test-copy.ts";
+import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, request, save, writerUrl } = doorTest();
@@ -113,13 +113,11 @@ async function seedHome(db: ReturnType<typeof doorTest>["db"]) {
 }
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await seedHome(db);
 });
 async function homeFixture(t: TestContext) {
 	const fixture = doorTest();
 	await fixture.setup();
-	await useFixturePartners(fixture.db);
 	t.after(fixture.cleanup);
 	await seedHome(fixture.db);
 	return fixture;
@@ -185,7 +183,7 @@ test("dashboard counts only eligible cards and separates waiting from deal and v
 			('${lead}', 'person', 'Example Lead'), ('${sleepingLead}', 'person', 'Another Example Lead'),
 			('${client}', 'company', 'Example Company');
 		update party set how_found = 'referral' where id in ('${lead}', '${sleepingLead}');
-		insert into app_user (id, slug) values ('${viewer}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${viewer}', 'partner_a', true);
 		insert into party_role (party_id, role, stage) values
 			('${vendor}', 'vendor', null), ('${lead}', 'lead', 'new'), ('${sleepingLead}', 'lead', 'new'),
 			('${lead}', 'client', null);
@@ -548,7 +546,7 @@ test("copies share a card only in one Home state and on one record whatever thei
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${viewer}', 'person', 'State Viewer'),
 			${people.map((id, n) => `('${id}', 'person', 'State Example ${n}')`).join(", ")};
-		insert into app_user (id, slug) values ('${viewer}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${viewer}', 'partner_a', true);
 		insert into party_role (party_id, role) select id, 'vendor' from party where id in (${people.map((id) => `'${id}'`).join(", ")});
 		insert into deal (id, name, owner_user_id) values
 			('${reviewedDeal}', 'Example Review Deal', '${viewer}'), ('${plainDeal}', 'Example Plain Deal', '${viewer}');
@@ -1123,7 +1121,7 @@ test("covered Home names the other partner and exposes only exact ordinary share
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Example Partner A'), ('${partnerB}', 'person', 'Example Partner B');
-		insert into app_user (id, slug) values ('${partnerA}', 'partner_a'), ('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partnerA}', 'partner_a', true), ('${partnerB}', 'partner_b', true);
 		insert into deal (id, name, owner_user_id) values
 			('${firstDeal}', 'Example First Deal', '${partnerB}'),
 			('${secondDeal}', 'Example Second Deal', '${partnerB}'),

@@ -14,7 +14,7 @@ import {
 	type PartnerSessionEnv,
 	requirePartnerSession,
 } from "../partner-session.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { type PortalBindings, routePortal } from "./router.ts";
 import { cookieNames, randomToken, tokenDigest } from "./session.ts";
 import { portalTransaction } from "./transaction.ts";
@@ -62,13 +62,12 @@ test("legacy parity is exact, private to partners, and releases only after Match
 	const png =
 		"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cWZkAAAAASUVORK5CYII=";
 	await db.query(await readSchema("partner-auth.sql"));
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${broker}', 'person', 'Example Broker'), ('${contact}', 'person', 'Example Contact');
-		insert into app_user (id, slug) values ('${broker}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${broker}', 'partner_a', true);
 		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 			values ('fixture-auth', '${broker}', 'Example Broker', 'broker@example.test', true, now(), now());
 		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")

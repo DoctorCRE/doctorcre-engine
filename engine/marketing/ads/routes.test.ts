@@ -8,7 +8,7 @@ import replay from "../../../docs/marketing-paid-ads/replay-fixture.json" with {
 import state from "../../../docs/marketing-paid-ads/replay-starting-state.json" with {
 	type: "json",
 };
-import { copyTest, useFixturePartners } from "../../test-copy.ts";
+import { copyTest } from "../../test-copy.ts";
 import { paidAds } from "./routes.ts";
 
 type Bindings = {
@@ -143,12 +143,11 @@ async function withDatabase(
 	const fixture = copyTest();
 	try {
 		await fixture.setup();
-		await useFixturePartners(fixture.db);
 		await fixture.db.query(`
 			set engine.job = 'old_system';
 			insert into party (id, kind, name) values
 				('${id(1)}', 'person', 'Example Partner'), ('${id(2)}', 'person', 'Example Teammate');
-			insert into app_user (id, slug) values ('${id(1)}', 'partner_a'), ('${id(2)}', 'teammate');
+			insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true), ('${id(2)}', 'teammate', default);
 			insert into social_account (id, owner_party_id, platform, handle)
 			values ('${id(3)}', '${id(1)}', 'facebook', 'Example Page'),
 				('${id(4)}', '${id(1)}', 'linkedin', 'Example LinkedIn');

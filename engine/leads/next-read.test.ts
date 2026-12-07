@@ -36,7 +36,7 @@ before(async () => {
 			('${copied}', 'person', 'Example Copied Lead', 'referral'),
 			('${fresh}', 'company', 'Example Fresh Lead', 'referral'),
 			('${converted}', 'company', 'Example Converted Lead', 'referral');
-		insert into app_user (id, slug) values ('${partner}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'dell', true);
 		set local engine.job = '';
 		set local engine.user_id = '${partner}';
 		insert into role (slug, label) values ('lead', 'Lead'), ('client_contact', 'Client contact');

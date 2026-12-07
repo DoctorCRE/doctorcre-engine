@@ -45,7 +45,7 @@ test("Clients opens a location saved through Deals and shows the next owner of a
 			('${brand}', 'company', 'Example Brand'),
 			('${copied}', 'company', 'Example Copied Client');
 		update party set how_found = 'national_account' where id = '${copied}';
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into party_role (party_id, role) values
 			('${brand}', 'national_account'), ('${copied}', 'client'), ('${copied}', 'national_account');
 		insert into national_account (party_id) values ('${brand}'), ('${copied}');

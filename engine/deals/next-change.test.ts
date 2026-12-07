@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { isArguments } from "../save-door.ts";
-import { useFixturePartners } from "../test-copy.ts";
 import { type Caller, doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, save: saveAt, request } = doorTest();
@@ -15,11 +14,10 @@ const assistant = { job: "agent", for_user: "partner_b" };
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ALEX}', 'person', 'Alex Example'), ('${BLAIR}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${ALEX}', 'partner_a'), ('${BLAIR}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${ALEX}', 'partner_a', true), ('${BLAIR}', 'partner_b', true);
 		insert into phase values ('touring', 'Touring'), ('negotiation', 'Negotiation'), ('closed', 'Closed'), ('dead', 'Dead');
 		insert into how_found values ('referral', 'Referral');
 		insert into role values ('client', 'Client'), ('client_contact', 'Client contact'), ('lead', 'Lead');

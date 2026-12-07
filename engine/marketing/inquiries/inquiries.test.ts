@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, mock, test } from "node:test";
 import { Hono } from "hono";
 import type { WriterEnv } from "../../save.ts";
-import { copyTest, useFixturePartners } from "../../test-copy.ts";
+import { copyTest } from "../../test-copy.ts";
 import app, { partnerApi } from "../../worker.ts";
 import { contactMissing, inquiryInput } from "./input.ts";
 import { type InquiryBindings, pageText } from "./page.ts";
@@ -180,7 +180,6 @@ function assertThanks(response: Response, code: string) {
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
@@ -193,7 +192,7 @@ before(async () => {
 			('${pine}', 'company', 'Pine Family Dental', 'referral'),
 			('${builder}', 'company', 'Example Builder', null),
 			('${cedar}', 'company', 'Cedar Smiles', 'referral');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true);
 		insert into party_role (party_id, role, stage) values ('${pine}', 'lead', 'new');
 		insert into party_role (party_id, role) values ('${builder}', 'vendor'), ('${cedar}', 'client');
 		insert into party_email (party_id, address, label) values ('${pine}', 'office@pine.example.test', 'work');

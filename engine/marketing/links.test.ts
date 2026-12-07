@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
 import type { WriterEnv } from "../save.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -20,7 +20,6 @@ authenticated.route("/", partnerApi);
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
@@ -31,7 +30,7 @@ before(async () => {
 			('${id(3)}', 'company', 'Example Referral', 'referral'),
 			('${id(4)}', 'company', 'Example Practice', 'marketing_post'),
 			('${id(5)}', 'company', 'Example Office', 'marketing_post');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true);
 		insert into social_account (id, platform, owner_party_id, handle)
 		values ('${id(6)}', 'facebook', '${id(1)}', 'example-facebook');
 		insert into post (id, social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)

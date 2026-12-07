@@ -3,7 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { test } from "node:test";
 import { sql } from "kysely";
 import pg from "pg";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { portalTransaction } from "./transaction.ts";
 
 const digest = (value: string) =>
@@ -58,7 +58,6 @@ async function seed(db: pg.Client) {
 	const releaseA = randomUUID();
 
 	await db.query(await readSchema("partner-auth.sql"));
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'old_system';
@@ -67,7 +66,7 @@ async function seed(db: pg.Client) {
 			('${contactA}', 'person', 'Example Contact A'),
 			('${contactB}', 'person', 'Example Contact B'),
 			('${contactC}', 'person', 'Example Contact C');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into doctorcre_auth."user" (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 			values ('fixture-auth-user', '${owner}', 'Example Broker', 'broker@example.test', true, now(), now());
 		insert into doctorcre_auth.account (id, "userId", "providerId", "accountId", "createdAt", "updatedAt")

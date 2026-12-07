@@ -27,7 +27,7 @@ before(async () => {
 		insert into party (id, kind, name, how_found)
 			values ('${client}', 'company', 'Example Clinic', 'inbound');
 		insert into party_role (party_id, role) values ('${client}', 'client');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Example Deal', '${joe}'), ('${otherDeal}', 'Sample Deal', '${dell}');
 		insert into deal_party (deal_id, party_id, role) values ('${otherDeal}', '${client}', 'client');
@@ -388,7 +388,7 @@ test("the planning-time migration keeps old times unknown and can run twice", as
 	await legacy.db.query(await readSchema("add-tour-plans.sql"));
 	await legacy.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${joe}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Deal', '${joe}');
 		insert into property (id, address) values ('${property}', '10 Example Way');
 		insert into tour_plan (id, deal_id, planned_on) values ('${planned}', '${deal}', '2026-12-01');

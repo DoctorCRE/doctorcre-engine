@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { isArguments } from "./save-door.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 import { blockedBy } from "./test-lock.ts";
 
@@ -40,7 +39,6 @@ const clearFixtures =
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 });
 
 beforeEach(async () => {
@@ -54,7 +52,7 @@ beforeEach(async () => {
 		insert into stage (role, slug, label) values ('lead', 'new', 'New'), ('lead', 'qualified', 'Qualified');
 		insert into party (id, kind, name) values
 			('${partner}', 'person', 'Example Partner'), ('${other}', 'person', 'Other Partner');
-		insert into app_user (id, slug) values ('${partner}', 'partner_a'), ('${other}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true), ('${other}', 'partner_b', true);
 		insert into party (id, kind, name) values ('${knownContact}', 'person', 'Known Contact');
 		insert into party_email (party_id, address, label) values ('${knownContact}', 'known-cc@example.test', 'work'),
 			('${knownContact}', 'pat@example.test', 'work'),
@@ -2402,7 +2400,7 @@ test("Mail priorities caps inbound groups at 25 and skips snoozed cards and part
 		${clearFixtures};
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${reviewer}', 'person', 'Example Priority Reviewer');
-		insert into app_user (id, slug) values ('${reviewer}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${reviewer}', 'partner_b', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Priorities Deal', '${reviewer}');
 
 		insert into party_email (party_id, address, label) values ('${reviewer}', 'reviewer@example.test', 'work');

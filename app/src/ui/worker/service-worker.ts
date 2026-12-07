@@ -96,18 +96,30 @@ self.addEventListener("push", (event) => {
     })(),
   );
 });
+// A pushed card, or the Ask Doc chat whose answer finished while its page was hidden.
+const noticeDestination = /^\/(?:a\/al1_[A-Za-z0-9_-]{1,120}|doc-chats\?chat=[0-9a-f-]{36})$/;
+// The chat's page keeps other query settings, so its open window counts when it shows the same chat.
+function sameChat(open: string, target: string) {
+  const [a, b] = [new URL(open), new URL(target)];
+  return (
+    b.pathname === "/doc-chats" &&
+    a.origin === b.origin &&
+    a.pathname === b.pathname &&
+    a.searchParams.get("chat") === b.searchParams.get("chat")
+  );
+}
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   event.waitUntil(
     (async () => {
       const data: unknown = event.notification.data;
       const path =
-        object(data) && typeof data.destination === "string" && /^\/a\/al1_[A-Za-z0-9_-]{1,120}$/.test(data.destination)
+        object(data) && typeof data.destination === "string" && noticeDestination.test(data.destination)
           ? data.destination
           : "/notifications.html";
       const url = new URL(path, self.location.origin).href;
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      const exact = clients.find((client) => client.url === url);
+      const exact = clients.find((client) => client.url === url || sameChat(client.url, url));
       if (exact) await exact.focus();
       else await self.clients.openWindow(url);
     })(),

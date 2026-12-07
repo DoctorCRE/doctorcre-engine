@@ -26,7 +26,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell'),
 			('${lender}', 'company', 'Example Lender'), ('${architect}', 'person', 'Example Architect');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label, category_of) values ('vendor', 'Vendor', null), ('lender', 'Lender', 'vendor');
 		insert into party_role (party_id, role, owner_user_id) values
 			('${lender}', 'vendor', '${joe}'), ('${architect}', 'vendor', '${dell}');

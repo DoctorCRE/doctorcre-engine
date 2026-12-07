@@ -20,7 +20,7 @@ before(async () => {
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${JOE}', 'person', 'Joe Example'), ('${DELL}', 'person', 'Dell Example'), ('${SAM}', 'person', 'Sam Example');
-		insert into app_user (id, slug) values ('${JOE}', 'joe'), ('${DELL}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${JOE}', 'joe', true), ('${DELL}', 'dell', true);
 		insert into lead_source_sender (address, name) values ('${LEAD_SOURCE}', 'Example source');
 		commit;`);
 });

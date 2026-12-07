@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { nextTransaction } from "../next-connection.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import { brandFirewall, readBrandTerms } from "./brand-firewall.ts";
 
 const brand = {
@@ -62,15 +62,14 @@ test("brand terms precede company handles, with each group and all X handles sor
 	const { db, setup, cleanup, connectionString } = copyTest();
 	t.after(cleanup);
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'old_system';
 		insert into brand_term (term) values ('Zest Example'), ('Moss Example');
 		insert into party (id, kind, name) values
 			('00000000-0000-4000-8000-000000000201', 'company', 'Example Firm'),
 			('00000000-0000-4000-8000-000000000202', 'person', 'Example Partner');
-		insert into app_user (id, slug) values
-			('00000000-0000-4000-8000-000000000202', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values
+			('00000000-0000-4000-8000-000000000202', 'partner_a', true);
 		insert into social_account (owner_party_id, handle, platform) values
 			('00000000-0000-4000-8000-000000000201', 'example_z', 'linkedin'),
 			('00000000-0000-4000-8000-000000000201', 'example_a', 'facebook'),

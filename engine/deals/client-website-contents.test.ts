@@ -45,7 +45,7 @@ test("the site and its Tours read the same public snapshot while drafts and othe
 			('${client}', 'company', 'Example Clinic', 'inbound');
 		insert into role (slug, label) values ('client', 'Client');
 		insert into party_role (party_id, role) values ('${client}', 'client');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'Example Deal', '${joe}'), ('${otherDeal}', 'Second Deal', '${joe}'),
 			('${formerDeal}', 'Former Client Deal', '${joe}'), ('${plainDeal}', 'Deal Without Website', '${joe}');

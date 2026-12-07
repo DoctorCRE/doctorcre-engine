@@ -65,7 +65,7 @@ before(async () => {
 			('${client}', 'company', 'Example Client Co'),
 			('${attendee}', 'person', 'Example Attendee');
 		update party set how_found = 'referral' where id = '${client}';
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		set local engine.user_id = '${joe}';
 		insert into party_role (party_id, role) values ('${client}', 'client');
 		insert into client (party_id, owner_user_id) values ('${client}', '${joe}');

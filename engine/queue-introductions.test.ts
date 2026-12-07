@@ -30,7 +30,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Joe Fixture'), ('${person}', 'person', 'Morgan Fixture'),
 			('${vendor}', 'company', 'Fixture Plumbing');
-		insert into app_user (id, slug) values ('${joe}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true);
 		insert into role (slug, label) values ('vendor', 'Vendor');
 		insert into party_role (party_id, role) values ('${vendor}', 'vendor');
 		insert into activity (id, kind, happened_at)

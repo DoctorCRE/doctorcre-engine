@@ -6,7 +6,7 @@ import { livePublishContext } from "../live/publish.ts";
 import { nextTransaction } from "../next-connection.ts";
 import { stampNextSave } from "../next-save.ts";
 import { isArguments } from "../save-door.ts";
-import { copyTest, readSchema, useFixturePartners } from "../test-copy.ts";
+import { copyTest, readSchema } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 import { readNextCalendarDates } from "./calendar.ts";
 import {
@@ -33,7 +33,6 @@ const closedDeal = randomUUID();
 
 before(async () => {
 	await template.setup();
-	await useFixturePartners(template.db);
 	await template.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('closed', 'Closed');
@@ -41,9 +40,9 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${partnerA}', 'person', 'Example Partner A'),
 			('${partnerB}', 'person', 'Example Partner B');
-		insert into app_user (id, slug) values
-			('${partnerA}', 'partner_a'),
-			('${partnerB}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values
+			('${partnerA}', 'partner_a', true),
+			('${partnerB}', 'partner_b', true);
 		insert into deal (id, name, kind, owner_user_id) values
 			('${deal}', 'Example Clinic Lease', 'lease', '${partnerA}'),
 			('${dealTwo}', 'Example Dental Expansion', 'lease', '${partnerA}'),

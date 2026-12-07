@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const { db, setup, cleanup, request } = doorTest();
@@ -16,14 +15,13 @@ const historicalRenewal = id(36);
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into how_found (slug, label) values ('inbound', 'Inbound');
 		insert into party (id, kind, name, how_found) values
 			('${id(1)}', 'person', 'Example Partner', null),
 			('${id(2)}', 'company', 'Example Clinic', 'inbound');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true);
 		insert into role (slug, label) values ('client', 'Client');
 		insert into party_role (party_id, role) values ('${id(2)}', 'client');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');

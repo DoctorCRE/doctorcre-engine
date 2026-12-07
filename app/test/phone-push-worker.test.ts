@@ -11,9 +11,11 @@ const source = workerAsset.toString();
 function worker({
   fetchResponse = async (_request: Request, _init: RequestInit) => new Response(null, { status: 204 }),
   timeout = AbortSignal.timeout,
+  windows = ["https://app.example.test/"],
 }: {
   fetchResponse?: (request: Request, init: RequestInit) => Promise<Response>;
   timeout?: (ms: number) => AbortSignal;
+  windows?: string[];
 } = {}) {
   const handlers = new Map<string, (event: object) => void>();
   const shown: { title: string; options: { body: string; data: { destination: string } } }[] = [];
@@ -49,14 +51,13 @@ function worker({
       },
       clients: {
         claim: async () => {},
-        matchAll: async () => [
-          {
-            url: "https://app.example.test/",
+        matchAll: async () =>
+          windows.map((url) => ({
+            url,
             focus: async () => {
-              focused.push("home");
+              focused.push(url === "https://app.example.test/" ? "home" : url);
             },
-          },
-        ],
+          })),
         openWindow: async (url: string) => {
           opened.push(url);
         },
@@ -122,6 +123,23 @@ test("malformed push and forged notification destination use the safe generic pa
     notification: { close() {}, data: { destination: "https://foreign.example/private" } },
   });
   assert.deepEqual(w.opened, ["https://app.example.test/notifications.html"]);
+});
+test("an Ask Doc answer notice opens its chat, or focuses the window already showing it", async () => {
+  const chat = "00000000-0000-4000-8000-000000000101";
+  const notice = { close() {}, data: { destination: `/doc-chats?chat=${chat}` } };
+  const closed = worker();
+  await closed.event("notificationclick", { notification: notice });
+  assert.deepEqual(closed.opened, [`https://app.example.test/doc-chats?chat=${chat}`]);
+  const open = `https://app.example.test/doc-chats?mode=live&chat=${chat}`;
+  const shown = worker({ windows: ["https://app.example.test/", open] });
+  await shown.event("notificationclick", { notification: notice });
+  assert.deepEqual(shown.focused, [open]);
+  assert.deepEqual(shown.opened, []);
+  const forged = worker();
+  await forged.event("notificationclick", {
+    notification: { close() {}, data: { destination: `/doc-chats?chat=${chat}&next=https://foreign.example` } },
+  });
+  assert.deepEqual(forged.opened, ["https://app.example.test/notifications.html"]);
 });
 test("worker update retires the previous shell cache and session invalidation clears caches", async () => {
   const w = worker();

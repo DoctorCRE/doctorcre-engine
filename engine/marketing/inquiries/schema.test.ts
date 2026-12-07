@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
-import { copyTest, readSchema, useFixturePartners } from "../../test-copy.ts";
+import { copyTest, readSchema } from "../../test-copy.ts";
 
 const { db, setup, cleanup } = copyTest();
 const id = (n: number) =>
@@ -12,7 +12,6 @@ const prospect = id(3);
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'intake';
 		insert into role (slug, label) values ('lead', 'Lead');
@@ -20,7 +19,7 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${id(1)}', 'person', 'Example Partner'),
 			('${id(4)}', 'person', 'Example Survivor');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true);
 		insert into social_account (id, platform, owner_party_id, handle)
 		values ('${id(1)}', 'facebook', '${id(1)}', 'example-facebook');
 		insert into post (id, social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)

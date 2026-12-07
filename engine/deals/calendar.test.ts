@@ -84,7 +84,7 @@ before(async () => {
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${alex}', 'person', 'Alex Example'),
 			('${casey}', 'person', 'Casey Example');
-		insert into app_user (id, slug) values ('${alex}', 'joe'), ('${casey}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'joe', true), ('${casey}', 'dell', true);
 		insert into party (id, kind, name) values ('${clinic}', 'company', 'Example Clinic'),
 			('${supplier}', 'company', 'Example Supply'), ('${movers}', 'company', 'Example Movers');
 		insert into how_found (slug, label) values ('referral', 'Referral');
@@ -456,7 +456,7 @@ test("Calendar can add, move and undo the exact version of a Deal, Lead or Vendo
 			('${supplier}', 'company', 'Example Vendor');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values ('${lead}', 'company', 'Example Lead', 'referral');
-		insert into app_user (id, slug) values ('${alex}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'joe', true);
 		insert into deal (id, name, owner_user_id) values ('${open}', 'Example Deal', '${alex}');
 		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
@@ -596,7 +596,7 @@ test("Calendar List pages every eligible typed row in either order across Centra
 			('${alex}', 'person', 'Example First Partner'),
 			('${casey}', 'person', 'Example Second Partner'),
 			('${supplier}', 'company', 'Example Supply');
-		insert into app_user (id, slug) values ('${alex}', 'joe'), ('${casey}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${alex}', 'joe', true), ('${casey}', 'dell', true);
 		insert into role (slug, label) values ('vendor', 'Vendor');
 		insert into party_role (party_id, role) values ('${supplier}', 'vendor');
 		insert into deal_kind (slug, label) values ('lease', 'Lease');

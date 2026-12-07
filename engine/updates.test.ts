@@ -33,7 +33,7 @@ beforeEach(async () => {
 	await fixture.db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Alex Example'), ('${other}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${owner}', '${alex.user}'), ('${other}', '${blair.user}');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', '${alex.user}', true), ('${other}', '${blair.user}', true);
 		insert into deal (id, name, owner_user_id) values ('${deal}', 'Example Dental', '${owner}');
 		insert into home_update (id, user_id, deal_id, what, checklist_item_ref, due_on, created_at, read_at) values
 			('${older}', '${owner}', '${deal}', 'Review the survey', 'survey/item', '2001-02-01', '2001-01-01T15:00Z', null),

@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { type TestContext, test } from "node:test";
 import pg from "pg";
-import { useFixturePartners } from "../test-copy.ts";
 import { doorTest } from "../test-door.ts";
 
 const partnerA = { user: "partner_a" };
@@ -12,13 +11,12 @@ async function suggestionFixture(t: TestContext) {
 	const door = doorTest();
 	await door.setup();
 	t.after(door.cleanup);
-	await useFixturePartners(door.db);
 	const owner = randomUUID();
 	const deal = randomUUID();
 	await door.db.query(`begin;
 		select set_config('engine.job', 'old_system', true), set_config('engine.user_id', '', true);
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Partner A Example');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into deal_kind (slug, label) values ('lease', 'Lease');
 		insert into phase (slug, label) values ('negotiation', 'Negotiating'), ('research', 'Research');
 		select set_config('engine.user_id', '${owner}', true);

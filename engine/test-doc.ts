@@ -48,8 +48,8 @@ before(async () => {
 		insert into party (id, kind, name) values
 			('${owner}', 'person', 'Example One'), ('${other}', 'person', 'Example Two'),
 			('${nonPartner}', 'person', 'Example Three');
-		insert into app_user (id, slug) values
-			('${owner}', 'joe'), ('${other}', 'dell'), ('${nonPartner}', 'former_partner');
+		insert into app_user (id, slug, is_account_partner) values
+			('${owner}', 'joe', true), ('${other}', 'dell', true), ('${nonPartner}', 'former_partner', default);
 		insert into role (slug, label) values ('lead', 'Lead'), ('client', 'Client');
 		insert into stage (role, slug, label) values ('lead', 'qualified', 'Qualified');
 		insert into how_found (slug, label) values ('referral', 'Referral');

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { z } from "zod";
-import { readSchema, useFixturePartners } from "./test-copy.ts";
+import { readSchema } from "./test-copy.ts";
 import { doorTest } from "./test-door.ts";
 
 const { db, setup, cleanup, save, request } = doorTest();
@@ -30,14 +30,13 @@ const job = { job: "call_capture", for_user: "partner_a" };
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(await readSchema("add-call-review-step-merge.sql"));
 	await db.query(await readSchema("add-private-call-log.sql"));
 	await db.query(await readSchema("add-private-call-log.sql"));
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ALEX}', 'person', 'Alex Example'), ('${BLAIR}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${ALEX}', 'partner_a'), ('${BLAIR}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${ALEX}', 'partner_a', true), ('${BLAIR}', 'partner_b', true);
 		insert into how_found values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values ('${CLIENT}', 'company', 'Example Client', 'referral');
 		insert into role (slug, label) values ('client', 'Client');

@@ -75,7 +75,7 @@ create table app_user (
 	created_at timestamptz not null default now(),
 	-- The name the user signs in under, which today's answers show wherever they name a user.
 	slug text not null unique check (slug ~ '\S'),
-	is_account_partner boolean generated always as (slug in ('joe', 'dell')) stored,
+	is_account_partner boolean not null default false,
 	unique (id, is_account_partner),
 	foreign key (id, kind) references party (id, kind)
 );

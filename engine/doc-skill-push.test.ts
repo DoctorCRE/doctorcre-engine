@@ -10,7 +10,7 @@ import { changeChildJob, finishChildJob } from "./doc-child-jobs.ts";
 import { docLinkOwnerTransaction } from "./doc-link.ts";
 import { runMorningDigest } from "./morning-digest.ts";
 import { admitDocPhonePush } from "./phone-push/outbox.ts";
-import { readSchema, useFixturePartners } from "./test-copy.ts";
+import { readSchema } from "./test-copy.ts";
 import { workingDocTurn } from "./test-doc-skill-update.ts";
 import { doorTest } from "./test-door.ts";
 
@@ -19,13 +19,12 @@ test("26 overnight Doc events stay grouped past quiet end and one resolved child
 	await fx.setup();
 	await fx.db.query(await readSchema("partner-auth.sql"));
 	await fx.db.query(await readSchema("add-partner-push-devices.sql"));
-	await useFixturePartners(fx.db);
 	t.after(fx.cleanup);
 	const owner = randomUUID();
 	await fx.db.query(`begin;
 		set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
 		values ('${owner}', 'America/Los_Angeles', '22:00', '04:00', true);
 		commit;`);
@@ -286,14 +285,13 @@ test("a late sweep includes all 26 eligible Doc rows and does not deliver for op
 	await fx.setup();
 	await fx.db.query(await readSchema("partner-auth.sql"));
 	await fx.db.query(await readSchema("add-partner-push-devices.sql"));
-	await useFixturePartners(fx.db);
 	t.after(fx.cleanup);
 	const enabled = randomUUID();
 	const optedOut = randomUUID();
 	await fx.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${enabled}', 'person', 'Example Partner'),
 			('${optedOut}', 'person', 'Other Partner');
-		insert into app_user (id, slug) values ('${enabled}', 'partner_a'), ('${optedOut}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${enabled}', 'partner_a', true), ('${optedOut}', 'partner_b', true);
 		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device) values
 			('${enabled}', 'America/Los_Angeles', '22:00', '07:00', true),
 			('${optedOut}', 'America/Chicago', '22:00', '07:00', false);
@@ -345,11 +343,10 @@ test("a quiet-hours Doc event committed after its sweep reservation is consumed 
 	await fx.db.query(await readSchema("partner-auth.sql"));
 	await fx.db.query(await readSchema("add-partner-push-devices.sql"));
 	t.after(fx.cleanup);
-	await useFixturePartners(fx.db);
 	const owner = randomUUID();
 	await fx.db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${owner}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${owner}', 'partner_a');
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_a', true);
 		insert into user_preference (user_id, time_zone, quiet_from, quiet_until, push_to_device)
 		values ('${owner}', 'America/Chicago', '22:00', '07:00', true);
 		commit;`);

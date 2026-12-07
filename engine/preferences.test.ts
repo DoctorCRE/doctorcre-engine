@@ -12,9 +12,9 @@ before(async () => {
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${randomUUID()}', 'person', 'Alex Example');
-		insert into app_user (id, slug) select id, '${alex.user}' from party where name = 'Alex Example';
+		insert into app_user (id, slug, is_account_partner) select id, '${alex.user}', true from party where name = 'Alex Example';
 		insert into party (id, kind, name) values ('${randomUUID()}', 'person', 'Blair Example');
-		insert into app_user (id, slug) select id, '${blair.user}' from party where name = 'Blair Example';
+		insert into app_user (id, slug, is_account_partner) select id, '${blair.user}', true from party where name = 'Blair Example';
 		commit;`);
 });
 after(cleanup);

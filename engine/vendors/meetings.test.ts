@@ -251,7 +251,7 @@ test("the read refuses a caller who is not a partner, a bad query and a failed r
 	await db.query(`begin;
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values ('${ACTOR}', 'person', 'Example Partner');
-		insert into app_user (id, slug) values ('${ACTOR}', 'joe');
+		insert into app_user (id, slug, is_account_partner) values ('${ACTOR}', 'joe', true);
 		alter table party_role rename to hidden_party_role;
 		commit;`);
 	await refused(await meetings(), 500, "vendor_meetings_unavailable");

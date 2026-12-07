@@ -46,7 +46,7 @@ test("Own Claude serves the signed-in read projections and exact filed text in b
 			('${joe}', 'person', 'Example Joe'), ('${dell}', 'person', 'Example Dell'),
 			('${client}', 'company', 'Example Cedar'),
 			('${id(22)}', 'company', 'Example closed');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into role (slug, label) values ('client', 'Client');
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		update party set how_found = 'referral' where id = '${client}';

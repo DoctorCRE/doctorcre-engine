@@ -3,7 +3,6 @@ import { randomUUID } from "node:crypto";
 import { after, before, test } from "node:test";
 import { readNextDealDetail } from "./deals/next-detail.ts";
 import { nextTransaction } from "./next-connection.ts";
-import { useFixturePartners } from "./test-copy.ts";
 import { type Caller, doorTest } from "./test-door.ts";
 
 const { db, readerUrl, setup, cleanup, save } = doorTest();
@@ -15,11 +14,10 @@ const teammateId = randomUUID();
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`begin; select set_config('engine.job', 'old_system', true);
 		insert into job values ('call_capture', 'Example call capture');
 		insert into party (id, kind, name) values ('${ownerId}', 'person', 'Alex Example'), ('${teammateId}', 'person', 'Blair Example');
-		insert into app_user (id, slug) values ('${ownerId}', 'partner_a'), ('${teammateId}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${ownerId}', 'partner_a', true), ('${teammateId}', 'partner_b', true);
 		commit;`);
 });
 after(cleanup);

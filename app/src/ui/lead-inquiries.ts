@@ -1,56 +1,182 @@
-import { z } from "zod";
 import { BUSINESS_TIME_ZONE } from "../../js/business-date.js";
 import { dom } from "./dom.ts";
-import { words } from "./knowledge-values.tsx";
-import { platformLabels } from "./marketing-ads-model.ts";
 
 const path = "/api/engine/marketing/inquiries";
-const inquiryId = z.uuid();
-const party = z.object({ party_id: z.uuid(), name: z.string() });
-const match = party.extend({ matched_on: z.enum(["email", "phone"]) });
-const timing = z.enum(["within_12_months", "one_to_three_years", "over_three_years", "not_sure"]);
-const timingLabels: Record<z.infer<typeof timing>, string> = {
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const isoOffsetPattern = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const platformLabels: Record<string, string> = {
+  linkedin: "LinkedIn",
+  instagram: "Instagram",
+  facebook: "Facebook",
+  x: "X",
+};
+const timingLabels = {
   within_12_months: "Within 12 months",
   one_to_three_years: "1–3 years",
   over_three_years: "More than 3 years",
   not_sure: "Not sure",
+} as const;
+
+type Timing = keyof typeof timingLabels;
+type Party = { party_id: string; name: string };
+type Match = Party & { matched_on: "email" | "phone" };
+type BaseInquiry = { id: string; received_at: string; offer: { label: string }; name: string };
+type DetailInquiry = BaseInquiry & {
+  outcome: "new_lead" | "known_contact";
+  seen: boolean;
+  source: {
+    platform: string;
+    ad_id: string | null;
+    ad_name: string | null;
+    post_name: string | null;
+  };
+  email?: string | null | undefined;
+  phone?: string | null | undefined;
+  practice_name?: string | null | undefined;
+  city?: string | null | undefined;
+  timing?: Timing | null | undefined;
+  note?: string | null | undefined;
 };
-const inquiry = z.object({
-  id: inquiryId,
-  received_at: z.iso.datetime({ offset: true }),
-  offer: z.object({ label: z.string() }),
-  name: z.string(),
-});
-const detailInquiry = inquiry.extend({
-  outcome: z.enum(["new_lead", "known_contact"]),
-  seen: z.boolean(),
-  source: z.object({
-    platform: z.string(),
-    ad_id: z.uuid().nullable(),
-    ad_name: z.string().nullable(),
-    post_name: z.string().nullable(),
-  }),
-  email: z.string().nullish(),
-  phone: z.string().nullish(),
-  practice_name: z.string().nullish(),
-  city: z.string().nullish(),
-  timing: timing.nullish(),
-  note: z.string().nullish(),
-});
-const leadHistory = z.array(detailInquiry);
-const unseenInquiries = z.object({
-  inquiries: z.array(
-    z.discriminatedUnion("outcome", [
-      inquiry.extend({ outcome: z.literal("new_lead"), party }),
-      inquiry.extend({ outcome: z.literal("known_contact"), party }),
-      inquiry.extend({ outcome: z.literal("needs_review"), matches: z.array(match) }),
-    ]),
-  ),
-});
-const summary = z.object({
-  offer_label: z.string(),
-  paid: z.boolean(),
-});
+type Inquiry =
+  | (BaseInquiry & { outcome: "new_lead" | "known_contact"; party: Party })
+  | (BaseInquiry & { outcome: "needs_review"; matches: Match[] });
+type Summary = { offer_label: string; paid: boolean };
+type LeadInquirySummary = { inquiry?: unknown; new_inquiry?: unknown };
+type SeenAttempt = { key: string; pending: boolean };
+
+function words(value: string) {
+  return value.replaceAll("_", " ").replace(/^./, (letter) => letter.toUpperCase());
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function asUuid(value: unknown): string | undefined {
+  return typeof value === "string" && uuidPattern.test(value) ? value : undefined;
+}
+
+function asIsoDate(value: unknown): string | undefined {
+  return typeof value === "string" && isoOffsetPattern.test(value) && !Number.isNaN(Date.parse(value))
+    ? value
+    : undefined;
+}
+
+function asNullableString(value: unknown): string | null | undefined {
+  return value === null ? null : typeof value === "string" ? value : undefined;
+}
+
+function asOptionalString(value: unknown): string | null | undefined {
+  return value === undefined || value === null ? value : typeof value === "string" ? value : undefined;
+}
+
+function parseParty(value: unknown): Party | undefined {
+  if (!isRecord(value)) return undefined;
+  const party_id = asUuid(value.party_id);
+  if (!party_id || typeof value.name !== "string") return undefined;
+  return { party_id, name: value.name };
+}
+
+function parseMatch(value: unknown): Match | undefined {
+  const base = parseParty(value);
+  if (!base || !isRecord(value)) return undefined;
+  if (value.matched_on !== "email" && value.matched_on !== "phone") return undefined;
+  return { ...base, matched_on: value.matched_on };
+}
+
+function parseBase(value: unknown): BaseInquiry | undefined {
+  if (!isRecord(value) || !isRecord(value.offer)) return undefined;
+  const id = asUuid(value.id);
+  const received_at = asIsoDate(value.received_at);
+  if (!id || !received_at || typeof value.offer.label !== "string" || typeof value.name !== "string") return undefined;
+  return { id, received_at, offer: { label: value.offer.label }, name: value.name };
+}
+
+function parseUnseenInquiry(value: unknown): Inquiry | undefined {
+  const base = parseBase(value);
+  if (!base || !isRecord(value)) return undefined;
+  if (value.outcome === "new_lead" || value.outcome === "known_contact") {
+    const party = parseParty(value.party);
+    return party ? { ...base, outcome: value.outcome, party } : undefined;
+  }
+  if (value.outcome === "needs_review" && Array.isArray(value.matches)) {
+    const matches = value.matches.map(parseMatch);
+    return matches.every((item): item is Match => item !== undefined)
+      ? { ...base, outcome: "needs_review", matches }
+      : undefined;
+  }
+  return undefined;
+}
+
+function parseUnseenInquiries(value: unknown): { inquiries: Inquiry[] } {
+  if (!isRecord(value) || !Array.isArray(value.inquiries)) throw new Error("Invalid inquiry list");
+  const inquiries = value.inquiries.map(parseUnseenInquiry);
+  if (!inquiries.every((item): item is Inquiry => item !== undefined)) throw new Error("Invalid inquiry list");
+  return { inquiries };
+}
+
+function asTiming(value: unknown): Timing | null | undefined | false {
+  if (value === undefined || value === null) return value;
+  if (
+    value === "within_12_months" ||
+    value === "one_to_three_years" ||
+    value === "over_three_years" ||
+    value === "not_sure"
+  )
+    return value;
+  return false;
+}
+
+function parseDetailInquiry(value: unknown): DetailInquiry | undefined {
+  const base = parseBase(value);
+  if (!base || !isRecord(value) || !isRecord(value.source)) return undefined;
+  if (value.outcome !== "new_lead" && value.outcome !== "known_contact") return undefined;
+  if (typeof value.seen !== "boolean" || typeof value.source.platform !== "string") return undefined;
+  const ad_id = value.source.ad_id === null ? null : asUuid(value.source.ad_id);
+  const ad_name = asNullableString(value.source.ad_name);
+  const post_name = asNullableString(value.source.post_name);
+  if (ad_id === undefined || ad_name === undefined || post_name === undefined) return undefined;
+  const timing = asTiming(value.timing);
+  if (timing === false) return undefined;
+  const email = asOptionalString(value.email);
+  const phone = asOptionalString(value.phone);
+  const practice_name = asOptionalString(value.practice_name);
+  const city = asOptionalString(value.city);
+  const note = asOptionalString(value.note);
+  if (
+    (value.email !== undefined && email === undefined) ||
+    (value.phone !== undefined && phone === undefined) ||
+    (value.practice_name !== undefined && practice_name === undefined) ||
+    (value.city !== undefined && city === undefined) ||
+    (value.note !== undefined && note === undefined)
+  )
+    return undefined;
+  return {
+    ...base,
+    outcome: value.outcome,
+    seen: value.seen,
+    source: { platform: value.source.platform, ad_id, ad_name, post_name },
+    email,
+    phone,
+    practice_name,
+    city,
+    timing,
+    note,
+  };
+}
+
+function parseLeadHistory(value: unknown): DetailInquiry[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const rows = value.map(parseDetailInquiry);
+  return rows.every((item): item is DetailInquiry => item !== undefined) ? rows : undefined;
+}
+
+function parseSummary(value: unknown): Summary | undefined {
+  if (!isRecord(value)) return undefined;
+  if (typeof value.offer_label !== "string" || typeof value.paid !== "boolean") return undefined;
+  return { offer_label: value.offer_label, paid: value.paid };
+}
+
 const received = new Intl.DateTimeFormat("en-US", {
   timeZone: BUSINESS_TIME_ZONE,
   month: "short",
@@ -63,10 +189,6 @@ const received = new Intl.DateTimeFormat("en-US", {
 const newestFirst = (a: { received_at: string }, b: { received_at: string }) =>
   Date.parse(b.received_at) - Date.parse(a.received_at);
 const phoneDigits = (value: string | null | undefined) => value?.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
-
-type Inquiry = z.infer<typeof unseenInquiries>["inquiries"][number];
-type LeadInquirySummary = { inquiry?: unknown; new_inquiry?: unknown };
-type SeenAttempt = { key: string; pending: boolean };
 
 export function mountLeadInquiries({
   trigger,
@@ -128,7 +250,7 @@ export function mountLeadInquiries({
     return el("div", { class: "inquiry-actions" }, button, status);
   }
 
-  function recordLink(record: z.infer<typeof party>, label: string, newLead = false) {
+  function recordLink(record: Party, label: string, newLead = false) {
     const id = leadId(record.party_id);
     const href =
       id || newLead
@@ -210,7 +332,7 @@ export function mountLeadInquiries({
         signal: AbortSignal.any([read.signal, AbortSignal.timeout(10_000)]),
       });
       if (!response.ok) throw new Error("Inquiry list unavailable");
-      const payload = unseenInquiries.parse(await response.json());
+      const payload = parseUnseenInquiries(await response.json());
       if (read.signal.aborted) return;
       rows = payload.inquiries.sort(newestFirst);
       unavailable = false;
@@ -310,26 +432,20 @@ export function mountLeadInquiries({
       breakpoint?.removeEventListener("change", resize);
     },
     card(lead: LeadInquirySummary) {
-      const source = summary.safeParse(lead.inquiry);
-      if (!source.success && lead.new_inquiry !== true) return "";
+      const source = parseSummary(lead.inquiry);
+      if (!source && lead.new_inquiry !== true) return "";
       return el(
         "div",
         { class: "lead-inquiry-chips" },
-        source.success
-          ? el(
-              "span",
-              { class: "lead-inquiry-source" },
-              source.data.offer_label,
-              " · ",
-              source.data.paid ? "Paid" : "Organic",
-            )
+        source
+          ? el("span", { class: "lead-inquiry-source" }, source.offer_label, " · ", source.paid ? "Paid" : "Organic")
           : "",
         lead.new_inquiry === true ? el("span", { class: "lead-email-badge" }, "New inquiry") : "",
       );
     },
     detail(lead: { inquiries?: unknown; email?: string | null; phone?: string | null }) {
-      const parsed = leadHistory.safeParse(lead.inquiries);
-      if (!parsed.success || !parsed.data.length) return "";
+      const parsed = parseLeadHistory(lead.inquiries);
+      if (!parsed?.length) return "";
       return el(
         "section",
         { class: "detail-panel", "aria-labelledby": "leadInquiriesTitle" },
@@ -337,7 +453,7 @@ export function mountLeadInquiries({
         el(
           "ol",
           { class: "inquiry-list" },
-          parsed.data.sort(newestFirst).map((row) => {
+          parsed.sort(newestFirst).map((row) => {
             const { ad_id, ad_name, post_name, platform } = row.source;
             const paid = ad_id !== null;
             const name = (paid ? ad_name : post_name) ?? platformLabels[platform] ?? words(platform);

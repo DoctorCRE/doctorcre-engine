@@ -120,7 +120,7 @@ export async function withSnapshot(
 	}
 }
 
-export async function loadNextSection(url: string) {
+export async function loadNextSection(url: string, nextSchema?: string) {
 	const db = new pg.Client({
 		connectionString: url,
 		options: "-c search_path=next",
@@ -128,7 +128,8 @@ export async function loadNextSection(url: string) {
 	await db.connect();
 	try {
 		const [schema, attribution, ontology, website, portal] = await Promise.all([
-			readFile(new URL("../schema/next.sql", import.meta.url), "utf8"),
+			nextSchema ??
+				readFile(new URL("../schema/next.sql", import.meta.url), "utf8"),
 			readFile(
 				new URL("../schema/copy-attribution.sql", import.meta.url),
 				"utf8",

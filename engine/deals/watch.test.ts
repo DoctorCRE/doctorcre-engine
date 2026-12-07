@@ -22,7 +22,7 @@ before(async () => {
 		begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${joe}', 'person', 'Example Viewer'), ('${dell}', 'person', 'Example Owner');
-		insert into app_user (id, slug) values ('${joe}', 'joe'), ('${dell}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${joe}', 'joe', true), ('${dell}', 'dell', true);
 		insert into deal (id, name, owner_user_id) values
 			('${copied}', 'Example copied deal', '${dell}'),
 			('${native}', 'Example native deal', '${dell}');

@@ -61,7 +61,7 @@ test("partner live upgrades and session revocation", async (t) => {
 		`begin;
 		 select set_config('engine.job', 'old_system', true);
 		 insert into next.party (id, kind, name) values ('${userId}', 'person', 'Example Partner'), ('${otherUserId}', 'person', 'Other Partner');
-		 insert into next.app_user (id, slug) values ('${userId}', 'joe'), ('${otherUserId}', 'dell');
+		 insert into next.app_user (id, slug, is_account_partner) values ('${userId}', 'joe', true), ('${otherUserId}', 'dell', true);
 		 insert into doctorcre_auth."user"
 		 (id, partner_user_id, name, email, "emailVerified", "createdAt", "updatedAt")
 		 values ('fixture', '${userId}', 'Example Partner', 'fixture@example.test', true, now(), now()),

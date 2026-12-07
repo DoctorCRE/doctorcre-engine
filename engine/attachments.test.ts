@@ -412,7 +412,7 @@ test("a skill chat files once on its exact record and leaves the file in Documen
 		insert into how_found values ('referral', 'Referral');
 		insert into party (id, kind, name, how_found) values ('${lead}', 'person', 'Example Lead', 'referral'),
 			('${id(73)}', 'person', 'Example Partner', null), ('${id(74)}', 'person', 'Other Example Partner', null);
-		insert into app_user (id, slug) values ('${id(73)}', 'joe'), ('${id(74)}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${id(73)}', 'joe', true), ('${id(74)}', 'dell', true);
 		insert into role values ('lead', 'Lead');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
 		insert into party_role (party_id, role, stage) values ('${lead}', 'lead', 'new');
@@ -1009,7 +1009,7 @@ async function docSheetFixture(bytes: Buffer, dealName: string) {
 	const actor = { user: "joe" };
 	await db.query(`begin; set local engine.job = 'old_system';
 		insert into party (id, kind, name) values ('${id(73)}', 'person', 'Example Partner') on conflict do nothing;
-		insert into app_user (id, slug) values ('${id(73)}', 'joe') on conflict do nothing;
+		insert into app_user (id, slug, is_account_partner) values ('${id(73)}', 'joe', true) on conflict do nothing;
 		insert into deal (id, name, owner_user_id) values ('${deal}', '${dealName}', '${id(73)}');
 		commit;`);
 	await db.query(

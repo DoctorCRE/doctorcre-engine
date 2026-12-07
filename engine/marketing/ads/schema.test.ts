@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import pg from "pg";
-import { copyTest, readSchema, useFixturePartners } from "../../test-copy.ts";
+import { copyTest, readSchema } from "../../test-copy.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
 const id = (n: number) =>
@@ -16,12 +16,11 @@ const approvedAt = "2027-01-08T15:00:00Z";
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		set engine.job = 'old_system';
 		insert into party (id, kind, name) values
 			('${partner}', 'person', 'Example Partner'), ('${teammate}', 'person', 'Example Teammate');
-		insert into app_user (id, slug) values ('${partner}', 'partner_a'), ('${teammate}', 'teammate');
+		insert into app_user (id, slug, is_account_partner) values ('${partner}', 'partner_a', true), ('${teammate}', 'teammate', default);
 		insert into social_account (id, owner_party_id, platform, handle)
 		values ('${id(3)}', '${partner}', 'facebook', 'example-page');
 		insert into post (id, social_account_id, platform, format, scheduled_at, status, platform_post_id, published_at)

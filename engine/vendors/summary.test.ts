@@ -51,7 +51,7 @@ async function summaryDoor(t: TestContext, seed: string) {
 		select set_config('engine.job', 'old_system', true);
 		insert into party (id, kind, name) values
 			('${JOE}', 'person', 'Example Partner'), ('${DELL}', 'person', 'Example Other Partner');
-		insert into app_user (id, slug) values ('${JOE}', 'joe'), ('${DELL}', 'dell');
+		insert into app_user (id, slug, is_account_partner) values ('${JOE}', 'joe', true), ('${DELL}', 'dell', true);
 		insert into how_found (slug, label) values ('referral', 'Referral');
 		insert into role (slug, label, category_of) values ('vendor', 'Vendor', null),
 			('lender', 'Lender', 'vendor'), ('attorney', 'Attorney', 'vendor'), ('cpa', 'CPA', 'vendor');

@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import { z } from "zod";
 import type { DatabaseEnv } from "../reader.ts";
-import { copyTest, useFixturePartners } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -80,7 +80,6 @@ const briefShape = z.strictObject({
 
 before(async () => {
 	await setup();
-	await useFixturePartners(db);
 	await db.query(`
 		begin;
 		set local engine.job = 'intake';
@@ -88,7 +87,7 @@ before(async () => {
 			('${id(1)}', 'person', 'Example Partner A', null),
 			('${id(2)}', 'person', 'Example Partner B', null),
 			('${id(3)}', 'company', 'Example Dental', 'marketing_post');
-		insert into app_user (id, slug) values ('${id(1)}', 'partner_a'), ('${id(2)}', 'partner_b');
+		insert into app_user (id, slug, is_account_partner) values ('${id(1)}', 'partner_a', true), ('${id(2)}', 'partner_b', true);
 		insert into social_account (id, platform, owner_party_id, handle, engine_publishes_from) values
 			('${id(4)}', 'linkedin', '${id(1)}', 'example-linkedin', '-infinity'),
 			('${id(5)}', 'facebook', '${id(2)}', 'example-facebook', '-infinity'),
