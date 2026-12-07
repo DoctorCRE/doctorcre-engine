@@ -1330,6 +1330,10 @@ export async function handleDoctorcreRequest(request, env) {
   }
   const portal = URL.parse(env?.CLIENT_PORTAL_ORIGIN ?? '');
   if (url.origin === env?.CLIENT_PORTAL_ORIGIN) return handlePortalHost(request, env);
+  if (url.origin === env?.MARKETING_INQUIRY_ORIGIN) {
+    return env.MARKETING_INQUIRY?.fetch(request) ??
+      new Response("This page isn't available right now.", { status: 503, headers: { 'cache-control': 'no-store' } });
+  }
   if (url.hostname === portal?.hostname) return json({ error: 'not_found' }, 404);
   let response;
   try {

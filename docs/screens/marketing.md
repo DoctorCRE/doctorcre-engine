@@ -38,7 +38,7 @@ The current Campaign Book designs, newest first, filtered by format (`format`) a
 
 Last week's day-7 coverage and best format follow the selected partner view, as do the top and bottom posts by account. Idea and template averages carry their real names. Attributed leads, link clicks, the AI writing check pass rate and cold audiences describe the team.
 
-**Paid ads this month** sits beside **Last week** on a computer. It compares paid and organic human clicks and leads for the current Central month. Paid results include spend against the ceiling, Meta impressions and link clicks, and cost per lead, with one row per ad. The pane appears when the month has a ceiling or ad results.
+**Paid ads this month** sits beside **Last week** on a computer. It compares paid and organic human clicks and leads for the current Central month. Paid results include spend against the ceiling, Meta impressions and link clicks, and cost per lead, with one row per ad. The pane appears when the month has a ceiling, ad results or inquiries. Under each of the paid and organic totals, the inquiry line counts new leads, known contacts and submissions to review.
 
 ## Brain & voice
 

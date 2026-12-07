@@ -53,6 +53,7 @@ export async function routeLeads(page, {
             return saveLead ? saveLead(change[1], body) : Response.json({ ok: true });
           }
           if (pathname === '/api/engine/deals') return Response.json({ actor, deals: [] });
+          if (pathname === '/api/engine/marketing/inquiries') return Response.json({ inquiries: [] });
           return new Response(null, { status: 404 });
         },
       },

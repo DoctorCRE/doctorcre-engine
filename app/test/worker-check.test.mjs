@@ -32,6 +32,30 @@ import { routeContract } from "../js/routes.js";
 const HOST = "doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
 const request = (path, init) => new Request(`https://${HOST}${path}`, init);
 
+test("the dedicated inquiry host forwards the original request and returns the binding response", async () => {
+  const origin = "https://go.example.test";
+  const inquiry = new Request(`${origin}/inquire/aud0001`, {
+    method: "POST",
+    headers: {
+      origin,
+      cookie: "__Host-inquiry_form=fixture",
+      "cf-connecting-ip": "192.0.2.1",
+    },
+    body: "name=Example",
+  });
+  const thanks = new Response(null, { status: 303, headers: { location: "/inquire/aud0001/thanks" } });
+  const env = { MARKETING_INQUIRY_ORIGIN: origin };
+  assert.equal(await handleDoctorcreRequest(inquiry, {
+    ...env,
+    MARKETING_INQUIRY: { fetch: async forwarded => {
+      assert.equal(forwarded, inquiry);
+      assert.equal(await forwarded.text(), "name=Example");
+      return thanks;
+    } },
+  }), thanks);
+  assert.equal((await handleDoctorcreRequest(inquiry, env)).status, 503);
+});
+
 function environment({ partnerApp, assets } = {}) {
   return {
     APP_ENV: "staging",
@@ -474,6 +498,8 @@ test("Deal Workbench and Side Panel engine routes forward cleanly with session a
     ["GET", `/api/engine/records/deal/${dealId}/visits`],
     ["POST", `/api/engine/records/deal/${dealId}/visits`],
     ["GET", `/api/engine/records/lead/${dealId}/visits`],
+    ["GET", "/api/engine/marketing/inquiries"],
+    ["POST", `/api/engine/marketing/inquiries/${dealId}/seen`],
     ["GET", `/api/engine/records/client/${dealId}/visits`],
     ["GET", `/api/engine/records/vendor/${dealId}/visits`],
   ];

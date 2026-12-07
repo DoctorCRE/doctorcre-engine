@@ -33,7 +33,10 @@
 		"required": [
 			"PORTAL_TURNSTILE_SITE_KEY",
 			"PORTAL_TURNSTILE_SECRET",
-			"PORTAL_SESSION_SECRET"
+			"PORTAL_SESSION_SECRET",
+			"INQUIRY_TURNSTILE_SITE_KEY",
+			"INQUIRY_TURNSTILE_SECRET",
+			"INQUIRY_FORM_SECRET"
 		]
 	},
 	"send_email": [
@@ -47,6 +50,11 @@
 			"name": "PORTAL_SIGN_IN_LIMIT",
 			"namespace_id": "208401",
 			"simple": { "limit": 10, "period": 60 }
+		},
+		{
+			"name": "INQUIRY_SUBMIT_LIMIT",
+			"namespace_id": "208403",
+			"simple": { "limit": 5, "period": 60 }
 		}
 	],
 	"hyperdrive": [
@@ -79,7 +87,8 @@
 		"PARTNER_APP_ORIGIN": "https://app.doctorcre.com",
 		"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine.joe-bookout-carr-us.workers.dev/mcp",
 		"CLIENT_PORTAL_ORIGIN": "https://portal.doctorcre.com",
-		"CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com"
+		"CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com",
+		"MARKETING_INQUIRY_ORIGIN": "https://go.doctorcre.com"
 	},
 	"env": {
 		"staging": {
@@ -101,7 +110,10 @@
 				"required": [
 					"PORTAL_TURNSTILE_SITE_KEY",
 					"PORTAL_TURNSTILE_SECRET",
-					"PORTAL_SESSION_SECRET"
+					"PORTAL_SESSION_SECRET",
+					"INQUIRY_TURNSTILE_SITE_KEY",
+					"INQUIRY_TURNSTILE_SECRET",
+					"INQUIRY_FORM_SECRET"
 				]
 			},
 			"send_email": [
@@ -115,6 +127,11 @@
 					"name": "PORTAL_SIGN_IN_LIMIT",
 					"namespace_id": "208402",
 					"simple": { "limit": 10, "period": 60 }
+				},
+				{
+					"name": "INQUIRY_SUBMIT_LIMIT",
+					"namespace_id": "208404",
+					"simple": { "limit": 5, "period": 60 }
 				}
 			],
 			"hyperdrive": [
@@ -150,7 +167,8 @@
 				"PARTNER_APP_ORIGIN": "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev",
 				"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine-staging.joe-bookout-carr-us.workers.dev/mcp",
 				"CLIENT_PORTAL_ORIGIN": "https://portal-staging.doctorcre.com",
-				"CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev"
+				"CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev",
+				"MARKETING_INQUIRY_ORIGIN": "https://go-staging.doctorcre.com"
 			}
 		}
 	}

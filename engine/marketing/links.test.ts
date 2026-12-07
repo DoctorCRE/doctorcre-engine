@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { after, before, test } from "node:test";
 import { Hono } from "hono";
 import type { WriterEnv } from "../save.ts";
-import { copyTest, readSchema } from "../test-copy.ts";
+import { copyTest } from "../test-copy.ts";
 import app, { partnerApi } from "../worker.ts";
 
 const { db, setup, cleanup, connectionString } = copyTest();
@@ -21,14 +21,6 @@ authenticated.route("/", partnerApi);
 before(async () => {
 	await setup();
 	await db.query(`
-		drop function marketing_week(uuid,date);
-		drop table marketing_attribution, link_click, tracked_link;
-		drop function marketing_attribution_party_found_by_post();
-		drop function marketing_day_7_averages(timestamptz), posts_at_day_7(timestamptz);
-		drop function post_day_7(timestamptz);
-	`);
-	await db.query(await readSchema("add-marketing-brief.sql"));
-	await db.query(`
 		begin;
 		set local engine.job = 'intake';
 		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
@@ -45,6 +37,8 @@ before(async () => {
 		values ('${id(7)}', '${id(6)}', 'facebook', 'text', '2025-01-01', 'published', '2025-01-01', '7'),
 			('${id(8)}', '${id(6)}', 'facebook', 'text', '2025-01-02', 'published', '2025-01-02', '8');
 		insert into tracked_link (code, post_id, destination) values ('sample1', '${id(7)}', '${destination}');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('aud0001', '${id(7)}', 'https://go.example.test/inquire/aud0001', 'lease_timeline_audit');
 		commit;
 	`);
 });
@@ -153,5 +147,18 @@ test("merging an attributed lead carries the source and the attribution to the s
 			)
 		).rows,
 		[{ party_id: id(31), how_found: "marketing_post" }],
+	);
+});
+
+test("offer redirects carry their tracked code onto the dedicated inquiry host", async () => {
+	const response = await app.request("/go/aud0001", {}, bindings);
+	assert.equal(response.status, 302);
+	assert.equal(
+		response.headers.get("location"),
+		"https://go.example.test/inquire/aud0001",
+	);
+	assert.deepEqual(
+		(await db.query("select code from link_click where code = 'aud0001'")).rows,
+		[{ code: "aud0001" }],
 	);
 });

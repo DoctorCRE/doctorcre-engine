@@ -65,6 +65,15 @@ const briefShape = z.strictObject({
 	demand: z.looseObject({
 		links: z.array(z.looseObject({ human_clicks: z.number() })),
 		attributions: z.array(z.json()),
+		inquiries: z.array(
+			z.strictObject({
+				link_code: z.string(),
+				post_id: z.uuid(),
+				ad_id: z.uuid().nullable(),
+				outcome: z.enum(["new_lead", "known_contact", "needs_review"]),
+				received_at: z.string(),
+			}),
+		),
 	}),
 	stale_sources: z.array(z.string()),
 });
@@ -114,6 +123,14 @@ before(async () => {
 			end, case when (p.id, m.metric) = ('${id(21)}'::uuid, 'clicks') then 'not_shown' end
 		from post p join platform_metric m on m.platform = p.platform where p.id in ('${id(20)}', '${id(21)}', '${id(22)}');
 		insert into tracked_link (code, post_id, destination) values ('sample1', '${id(20)}', 'https://example.invalid/guide');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('aud0001', '${id(20)}', 'https://go.example.test/inquire/aud0001', 'lease_timeline_audit');
+		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, phone, outcome)
+		select id, received_at, 'aud0001', '${id(20)}', 'lease_timeline_audit', 'Example Prospect',
+			'prospect@example.test', '+12025550143', 'needs_review'
+		from (values ('${id(70)}'::uuid, '2025-01-20T06:00:00Z'::timestamptz),
+			('${id(71)}'::uuid, '2025-01-20T05:59:59Z'::timestamptz),
+			('${id(72)}'::uuid, '2025-01-27T06:00:00Z'::timestamptz)) samples(id, received_at);
 		insert into link_click (code, clicked_at, is_bot) values
 			('sample1', now() - interval '1 hour', false),
 			('sample1', now() - interval '1 hour', true),
@@ -273,8 +290,18 @@ test("weekly results preserve missing reasons, count complete posts by platform,
 	]);
 	assert.deepEqual(
 		brief.demand.links.map((row) => row.human_clicks),
-		[1],
+		[0, 1],
 	);
+	assert.deepEqual(brief.demand.inquiries, [
+		{
+			link_code: "aud0001",
+			post_id: id(20),
+			ad_id: null,
+			outcome: "needs_review",
+			received_at: "2025-01-20T06:00:00+00:00",
+		},
+	]);
+	assert.doesNotMatch(JSON.stringify(brief), /@|\+1/);
 	assert.deepEqual(brief.demand.attributions, [
 		{
 			party_id: id(3),

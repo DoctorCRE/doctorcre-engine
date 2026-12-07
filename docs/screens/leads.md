@@ -19,3 +19,11 @@ An Opportunity or qualified lead offers **Turn into deal**. It opens the Prospec
 ## Leads from email
 
 A recognized notice can establish a likely lead source. A contact mentioned in an email may instead need identity research. Keep the exact evidence, avoid counting multiple captures of the same source as new prospects and let the partner decide ambiguous identity or conversion. [Leads and clients](../new-database.md#leads-and-clients)
+
+## Leads from marketing
+
+A marketing inquiry from a new contact appears in **New**, unclaimed. The card shows the offer and whether it came from paid or organic marketing. **New inquiry** stays on the card while any inquiry is unseen. Claiming the lead leaves its inquiries unread.
+
+The lead drawer shows inquiries newest first above captured correspondence. For a known contact, it shows any submitted email or phone that differs from the saved details.
+
+Open **Inquiries** in the toolbar to review unseen submissions. Each row opens the lead, the known contact, or the records that matched by email or phone. **Mark seen** clears the inquiry from the pane and keeps it in the lead's history. [Marketing lead capture](../marketing-lead-capture/screen.md)

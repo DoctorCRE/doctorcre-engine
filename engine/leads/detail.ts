@@ -1,4 +1,9 @@
-import { type RawBuilder, sql, type Transaction } from "kysely";
+import {
+	type RawBuilder,
+	type Selectable,
+	sql,
+	type Transaction,
+} from "kysely";
 import type {
 	DocumentExtraction,
 	DocumentText,
@@ -311,32 +316,49 @@ export async function readNextLeadDocumentText(
 		: { pages };
 }
 
-export async function readNextLeadDetail(
-	db: Transaction<NextDB>,
-	leadId: string,
-	cursors: HistoryCursors,
-	{ exact = false } = {},
-) {
-	const normalized = leadId.toLowerCase();
-	const partyId = exact
-		? sql`${normalized}::uuid`
-		: sql`coalesce(
-			(select party_id from outside_id where source = 'old_system_lead' and value = ${normalized}),
-			${normalized}::uuid)`;
-	const { rows } = await sql<NextLeadBoardRow & OpenedLead>`
-		with lead_board as materialized (${nextLeadBoardRows(partyId)})
-		select b.*, opened.* from lead_board b
-		cross join lateral (${detailFields(nextDetail, cursors, "occurred_at")}) opened
-		limit 1`.execute(db);
-	const [opened] = rows;
-	const board = await nextLeadWorkspace(db, rows);
-	if ("error" in board) return board;
-	const [lead] = board.leads;
-	if (!opened || !lead)
-		return { ...board, detail: null } satisfies NextLeadWorkspace & {
-			detail: NextLeadDetail | null;
-		};
-	const note_entries = await db
+type LeadInquiry = Pick<
+	Selectable<NextDB["marketing_inquiry"]>,
+	| "id"
+	| "received_at"
+	| "outcome"
+	| "name"
+	| "email"
+	| "phone"
+	| "practice_name"
+	| "city"
+	| "timing"
+	| "note"
+> & {
+	seen: boolean;
+	offer: { slug: string; label: string };
+	source: {
+		post_id: string;
+		post_name: string | null;
+		platform: string;
+		ad_id: string | null;
+		ad_name: string | null;
+	};
+	party: { party_id: string; name: string };
+};
+
+const leadInquiries = sql`select coalesce(jsonb_agg(jsonb_build_object(
+	'id', i.id, 'received_at', i.received_at, 'outcome', i.outcome,
+	'seen', exists (select 1 from marketing_inquiry_seen s where s.inquiry_id = i.id),
+	'offer', jsonb_build_object('slug', o.slug, 'label', o.label),
+	'source', jsonb_build_object('post_id', i.post_id, 'post_name', idea.angle, 'platform', p.platform,
+		'ad_id', l.ad_id, 'ad_name', a.name),
+	'party', jsonb_build_object('party_id', person.id, 'name', person.name),
+	'name', i.name, 'email', i.email, 'phone', i.phone, 'practice_name', i.practice_name,
+	'city', i.city, 'timing', i.timing, 'note', i.note
+) order by i.received_at desc, i.id desc), '[]')
+from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
+join tracked_link l on l.code = i.link_code join post p on p.id = i.post_id
+join party person on person.id = i.party_id
+left join idea on idea.id = p.idea_id left join ad a on a.id = l.ad_id
+where i.party_id = opened.id`;
+
+function readLeadNotes(db: Transaction<NextDB>, partyId: string) {
+	return db
 		.selectFrom("activity_about as link")
 		.innerJoin("activity as a", "a.id", "link.activity_id")
 		.leftJoin("party as author", (join) =>
@@ -354,26 +376,19 @@ export async function readNextLeadDetail(
 			"a.happened_at as occurred_at",
 			"author.name as author_name",
 		])
-		.where("link.party_id", "=", opened.id)
+		.where("link.party_id", "=", partyId)
 		.where("a.kind", "=", "note")
 		.orderBy("a.happened_at", "desc")
 		.orderBy("a.id", "desc")
 		.execute();
-	const notes =
-		note_entries.find(({ summary }) => summary !== null)?.summary ?? null;
-	const names = await readOldRecordNames(db, [notes]);
-	const { correspondence, source_email } = opened.fields;
-	const sendOutcomes = await readFiledSendOutcomes(db, [
-		...correspondence
-			.filter(({ kind }) => kind === "email")
-			.map(({ id }) => id),
-		...(source_email ? [source_email.id] : []),
-	]);
-	const marked = (entry: NextLeadCorrespondence): NextLeadCorrespondence => {
-		const send_outcome = sendOutcomes.get(entry.id);
-		return send_outcome ? { ...entry, send_outcome } : entry;
-	};
-	const documents = await filedLeadDocuments(db, opened.id)
+}
+
+async function readLeadFiles(
+	db: Transaction<NextDB>,
+	partyId: string,
+	docJobsInstalled: boolean,
+) {
+	const documents = await filedLeadDocuments(db, partyId)
 		.innerJoin("party_role as r", "r.party_id", "filed.lead_id")
 		.where(searchableLead)
 		.leftJoin("app_user as by", "by.id", "doc.changed_by_user_id")
@@ -391,20 +406,66 @@ export async function readNextLeadDetail(
 		.orderBy("doc.created_at", "desc")
 		.orderBy("doc.id")
 		.execute();
-	const doc_results = opened.doc_jobs_installed
+	const doc_results = docJobsInstalled
 		? await db
 				.selectFrom("doc_child_job")
 				.select(["id as job_id", "result_text as text", "result_href as href"])
-				.where("lead_id", "=", opened.id)
+				.where("lead_id", "=", partyId)
 				.where("owner_user_id", "=", ACTING_USER)
 				.where("state", "=", "ready")
 				.where(sql<boolean>`exists (
-			select from party_role r where r.party_id = ${opened.id} and ${searchableLead}
+			select from party_role r where r.party_id = ${partyId} and ${searchableLead}
 		)`)
 				.orderBy("queue_position", "desc")
 				.orderBy("id")
 				.execute()
 		: [];
+	return { documents, doc_results };
+}
+
+export async function readNextLeadDetail(
+	db: Transaction<NextDB>,
+	leadId: string,
+	cursors: HistoryCursors,
+	{ exact = false } = {},
+) {
+	const normalized = leadId.toLowerCase();
+	const partyId = exact
+		? sql`${normalized}::uuid`
+		: sql`coalesce(
+			(select party_id from outside_id where source = 'old_system_lead' and value = ${normalized}),
+			${normalized}::uuid)`;
+	const { rows } = await sql<
+		NextLeadBoardRow & OpenedLead & { inquiries: LeadInquiry[] }
+	>`
+		with lead_board as materialized (${nextLeadBoardRows(partyId)})
+		select b.*, opened.*, (${leadInquiries}) as inquiries from lead_board b
+		cross join lateral (${detailFields(nextDetail, cursors, "occurred_at")}) opened
+		limit 1`.execute(db);
+	const [opened] = rows;
+	const board = await nextLeadWorkspace(db, rows);
+	if ("error" in board) return board;
+	const [lead] = board.leads;
+	if (!opened || !lead)
+		return { ...board, detail: null } satisfies NextLeadWorkspace & {
+			detail: NextLeadDetail | null;
+		};
+	const note_entries = await readLeadNotes(db, opened.id);
+	const notes =
+		note_entries.find(({ summary }) => summary !== null)?.summary ?? null;
+	const names = await readOldRecordNames(db, [notes]);
+	const { correspondence, source_email } = opened.fields;
+	const sendOutcomes = await readFiledSendOutcomes(db, [
+		...correspondence
+			.filter(({ kind }) => kind === "email")
+			.map(({ id }) => id),
+		...(source_email ? [source_email.id] : []),
+	]);
+	const marked = (entry: NextLeadCorrespondence): NextLeadCorrespondence => {
+		const send_outcome = sendOutcomes.get(entry.id);
+		return send_outcome ? { ...entry, send_outcome } : entry;
+	};
+	const files = await readLeadFiles(db, opened.id, opened.doc_jobs_installed);
 	const detail = openLead(
 		{ ...lead, id: leadId },
 		{
@@ -418,8 +479,8 @@ export async function readNextLeadDetail(
 		...board,
 		detail: {
 			...detail,
-			documents,
-			doc_results,
+			inquiries: opened.inquiries,
+			...files,
 			note_entries,
 			record_links: recordLinks(names),
 			plans: (detail.notes ?? "")
@@ -437,5 +498,7 @@ export async function readNextLeadDetail(
 						: detail.research.next_step,
 			},
 		},
-	} satisfies NextLeadWorkspace & { detail: NextLeadDetail | null };
+	} satisfies NextLeadWorkspace & {
+		detail: (NextLeadDetail & { inquiries: LeadInquiry[] }) | null;
+	};
 }

@@ -80,6 +80,7 @@ export const UI_ENTRIES = {
   'ui-monday-review-page': 'monday-review-page',
   'ui-lead-opportunity-timing': 'lead-opportunity-timing',
   'ui-lead-research': 'lead-research',
+  'ui-lead-inquiries': 'lead-inquiries',
   'ui-lead': 'lead-guidance',
   'ui-ideal-client-profile': 'ideal-client-profile',
   'ui-vendor-meetings': 'vendor-meetings',

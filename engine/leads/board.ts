@@ -204,7 +204,34 @@ const leadMarket = sql`select case when count(*) = 1
 		order by priority fetch first row with ties
 	) match`;
 
-export type NextLeadBoardRow = Row<NextLeadWorkspaceRow>;
+type InquirySummary = {
+	id: string;
+	received_at: string;
+	offer_label: string;
+	paid: boolean;
+	seen: boolean;
+};
+
+export type NextLeadBoardRow = Row<
+	NextLeadWorkspaceRow & {
+		inquiry: InquirySummary | null;
+		new_inquiry: boolean;
+	}
+>;
+
+const latestInquiry = sql`
+	select jsonb_build_object('id', i.id, 'received_at', i.received_at,
+		'offer_label', o.label, 'paid', l.ad_id is not null, 'seen', seen.seen_at is not null)
+	from marketing_inquiry i join inquiry_offer o on o.slug = i.offer
+	join tracked_link l on l.code = i.link_code
+	left join marketing_inquiry_seen seen on seen.inquiry_id = i.id
+	where i.party_id = p.id
+	order by i.received_at desc, i.id desc limit 1`;
+
+const hasUnseenInquiry = sql`exists (
+	select from marketing_inquiry i where i.party_id = p.id
+		and not exists (select from marketing_inquiry_seen seen where seen.inquiry_id = i.id)
+)`;
 
 export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 	return sql<NextLeadBoardRow>`
@@ -226,6 +253,7 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 				u.slug as owner, owner.name as owner_label,
 				exists (select from lead_email_attention a where a.party_id = p.id
 					and a.acknowledged_at is null) as new_from_email,
+				(${latestInquiry}) as inquiry, ${hasUnseenInquiry} as new_inquiry,
 				versions.base_version,
 				versions.base_version::text as revision,
 				dnc.party_id is not null as do_not_contact,
@@ -268,6 +296,10 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 			where r.role = 'lead'
 				${partyId ? sql`and r.party_id = ${partyId}` : sql``}
 		)
+		${nextBoardProjection}`;
+}
+
+const nextBoardProjection = sql`
 		select to_jsonb(b) as lead, '[]'::jsonb as findings,
 			jsonb_build_object('party_id', b.party_id, 'created_at', b.created_at,
 				'email', (select address from party_email where party_id = b.party_id and is_primary),
@@ -287,7 +319,6 @@ export function nextLeadBoardRows(partyId?: RawBuilder<unknown>) {
 						and a.happened_at <= now()
 					order by a.happened_at desc, a.id limit ${EVIDENCE_LIMIT + 1}) a), '[]')) as contact
 		from board b order by b.stage_sort, b.name, b.id`;
-}
 
 export async function readNextLeadBoard(db: Transaction<NextDB>) {
 	const { rows } = await nextLeadBoardRows().execute(db);

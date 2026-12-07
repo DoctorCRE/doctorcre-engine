@@ -51,7 +51,7 @@ flowchart LR
   a-doc["Doc"]
   a-people ---|2| a-doc
   a-marketing-review["Marketing review"]
-  a-people ---|2| a-marketing-review
+  a-people ---|3| a-marketing-review
   a-social-accounts["Social accounts"]
   a-people ---|1| a-social-accounts
   a-website["Client websites"]
@@ -713,7 +713,7 @@ config:
 flowchart LR
   a-marketing-review["Marketing review"]
   a-users-jobs["Users and jobs"]
-  a-marketing-review ---|6| a-users-jobs
+  a-marketing-review ---|7| a-users-jobs
   click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
