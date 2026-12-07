@@ -72,7 +72,7 @@ async function request(
 				"blotato-api-key": apiKey,
 				"Content-Type": "application/json",
 			},
-			redirect: "error",
+			redirect: "manual",
 			signal: AbortSignal.timeout(10_000),
 		},
 	).catch(() => {

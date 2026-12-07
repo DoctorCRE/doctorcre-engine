@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { exchangeCode, OAuthRefused } from "./oauth-providers.ts";
 
 type Provider = "linkedin" | "meta" | "x";
 const providerModule = "./oauth-providers.ts";
@@ -43,6 +44,31 @@ async function oauthProviders(behavior: string) {
 const verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 const state = "ZXhhbXBsZS1zdGF0ZS1mb3ItcGFydG5lci1hLTAwMDE";
+
+test("OAuth refuses a token endpoint redirect without following it", async (t) => {
+	const request = t.mock.method(
+		globalThis,
+		"fetch",
+		async (...args: Parameters<typeof fetch>) => {
+			assert.equal(new Request(...args).redirect, "manual");
+			return Response.json(
+				{ error: "invalid_grant" },
+				{ status: 302, headers: { Location: "https://redirect.example.test" } },
+			);
+		},
+	);
+	await assert.rejects(
+		exchangeCode({
+			provider: "linkedin",
+			client: { id: "example-client", secret: "example-secret" },
+			code: "example-code",
+			redirect_uri: "https://app.example.test/callback",
+			code_verifier: null,
+		}),
+		(error) => error instanceof OAuthRefused && !error.invalidGrant,
+	);
+	assert.equal(request.mock.callCount(), 1);
+});
 
 test("OAuth builds the drawn LinkedIn, Meta and X authorize URLs and RFC 7636 challenge", async () => {
 	const { authorizeUrl, pkceChallenge } = await oauthProviders(
