@@ -12,28 +12,35 @@ import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
-const step = (day: string, letter: string) => ({
+const criticalDate = (day: string, letter: string) => ({
   id: `${day}-${letter}`,
-  what: `Synthetic step ${letter} for ${day}`,
+  kind: `Synthetic deadline ${letter} for ${day}`,
   owner: "dell",
-  record_label: "Synthetic clinic",
+  deal_id: "qa-deal-1",
+  deal_name: "Synthetic clinic",
   due_on: day,
-  display_on: day,
-  days_late: 0,
-  open_url: "/relationships?node=party:synthetic-clinic",
+  done: false,
 });
 // Oct 29 sits in the last of October's five week rows and holds more items than any cell shows.
 const fullDay = "2026-10-29";
 const fullDayItems = 13;
 const calendar = {
   schema_version: "calendar-critical-dates.v1",
-  critical_dates: [],
-  next_steps: [
+  critical_dates: [
     ...[5, 6, 7, 8, 9, 12, 13, 14].flatMap((day) =>
-      ["A", "B", "C"].map((letter) => step(`2026-10-${String(day).padStart(2, "0")}`, letter)),
+      ["A", "B", "C"].map((letter) => criticalDate(`2026-10-${String(day).padStart(2, "0")}`, letter)),
     ),
-    ..."ABCDEFGHIJKLM".split("").map((letter) => step(fullDay, letter)),
+    ..."ABCDEFGHIJKLM".split("").map((letter) => criticalDate(fullDay, letter)),
   ],
+  next_steps: Array.from({ length: 39 }, (_, index) => ({
+    id: `reminder-${index}`,
+    what: "Synthetic reminder",
+    owner: "dell",
+    record_label: "Synthetic clinic",
+    due_on: fullDay,
+    days_late: 0,
+    open_url: null,
+  })),
 };
 
 test("The whole month fits on one screen, with or without the day sheet beside it, and so does a busy week", async (t) => {

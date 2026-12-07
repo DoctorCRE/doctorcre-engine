@@ -16,15 +16,14 @@ const busyDay = "2026-10-14";
 const longTitle =
   "Confirm the signed estoppel and the final suite plan with every synthetic party before the walkthrough";
 
-const step = (id: string, day: string, what: string) => ({
+const criticalDate = (id: string, day: string, kind: string) => ({
   id,
-  what,
+  kind,
   owner: "dell",
-  record_label: "Synthetic clinic",
+  deal_id: "qa-deal-1",
+  deal_name: "Synthetic clinic",
   due_on: day,
-  display_on: day,
-  days_late: 0,
-  open_url: "/relationships?node=party:synthetic-clinic",
+  done: false,
 });
 const calendar = {
   schema_version: "calendar-critical-dates.v1",
@@ -47,11 +46,8 @@ const calendar = {
       due_on: "2026-10-27",
       done: false,
     },
-  ],
-  next_steps: [
-    ...["A", "B", "C", "D", "E"].map((letter) => step(`s-${letter}`, busyDay, `Synthetic step ${letter}`)),
-    step("s-long", "2026-10-22", longTitle),
-    { ...step("s-late", "2026-10-20", "Synthetic late step"), due_on: "2026-10-17", days_late: 3 },
+    ...["A", "B", "C", "D"].map((letter) => criticalDate(`d-${letter}`, busyDay, `Synthetic deadline ${letter}`)),
+    criticalDate("d-long", "2026-10-22", longTitle),
   ],
 };
 
@@ -82,6 +78,21 @@ test("Calendar month grid marks today, marks chips by kind, folds overflow and t
           const url = new URL(request.url());
           if (url.origin !== app) return route.abort();
           if (url.pathname === "/api/engine/calendar/critical-dates") return route.fulfill({ json: calendar });
+          if (url.pathname === "/api/engine/calendar/meetings")
+            return route.fulfill({
+              json: {
+                schema_version: "calendar-meetings.v1",
+                meetings: [
+                  {
+                    partner: "joe",
+                    name: "Example partner",
+                    state: "ready",
+                    items: [{ title: "Synthetic meeting", start: `${busyDay}T16:00:00Z` }],
+                  },
+                ],
+                tours: { state: "empty", items: [] },
+              },
+            });
           const response = await page.request.fetch(`${server.origin}${url.pathname}${url.search}`, {
             method: request.method(),
             data: request.postData() ?? undefined,
@@ -116,34 +127,21 @@ test("Calendar month grid marks today, marks chips by kind, folds overflow and t
 
           const busy = grid.locator(`.cal-day[data-day="${busyDay}"]`);
           const chips = busy.locator(".cal-chip");
-          const step = busy.locator('.cal-chip[data-kind="step"]').first();
-          const date = busy.locator('.cal-chip[data-kind="date"]');
-          const tint = (locator: typeof step) => locator.evaluate((node) => getComputedStyle(node).backgroundColor);
-          const mark = (locator: typeof step) =>
+          const meeting = busy.locator('.cal-chip[data-kind="meeting"]');
+          const date = busy.locator('.cal-chip[data-kind="date"]').first();
+          const tint = (locator: typeof meeting) => locator.evaluate((node) => getComputedStyle(node).backgroundColor);
+          const mark = (locator: typeof meeting) =>
             locator.locator(".cal-mark").evaluate((node) => {
               const style = getComputedStyle(node);
               return { color: style.backgroundColor, shape: style.transform };
             });
-          const stepMark = await mark(step);
+          const meetingMark = await mark(meeting);
           const dateMark = await mark(date);
-          assert.notEqual(stepMark.color, dateMark.color, "a next step and a critical date have different mark colors");
-          assert.notEqual(stepMark.shape, dateMark.shape, "and different mark shapes");
-          assert.equal(await tint(step), await tint(date), "chips share one light surface");
+          assert.notEqual(meetingMark.color, dateMark.color);
+          assert.notEqual(meetingMark.shape, dateMark.shape);
+          assert.equal(await tint(meeting), await tint(date), "chips share one light surface");
           await expect(chips).toHaveCount(6);
           await expect(page.locator(".cal-pulse").filter({ visible: true })).toHaveCount(0);
-
-          const late = today.getByRole("button", { name: /^Next step · Synthetic late step/ });
-          await expect(late).toHaveAttribute("data-band", "overdue");
-          await expect(late).toHaveText("Synthetic late step");
-          const danger = await page.evaluate(() => {
-            const probe = document.body.appendChild(document.createElement("i"));
-            probe.style.color = "var(--status-danger-ink)";
-            const color = getComputedStyle(probe).color;
-            probe.remove();
-            return color;
-          });
-          await expect(late.locator(".cal-chip-label")).toHaveCSS("color", danger);
-          assert.equal(await tint(late), await tint(step), "a late chip is light too");
 
           const long = grid.getByRole("button", { name: new RegExp(longTitle) });
           const line = await long.locator(".cal-chip-label").evaluate((node) => ({
@@ -234,7 +232,7 @@ test("Calendar month grid marks today, marks chips by kind, folds overflow and t
             await expect(entry.getByRole("heading", { name: longTitle })).toBeVisible();
             await expect(entry.getByRole("link", { name: "Synthetic clinic" })).toHaveAttribute(
               "href",
-              "/relationships?node=party:synthetic-clinic",
+              "/deals?deal=qa-deal-1",
             );
           });
         } finally {

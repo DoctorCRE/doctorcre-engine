@@ -15,27 +15,20 @@ const oldName = "Example Original Practice";
 const confirmedName = "Example Confirmed Practice";
 const newName = "Example Updated Practice";
 const stepDay = "2026-10-20";
-const stepId = "demo-step";
 const moveDay = "2026-10-21";
 const wakeEvents = ["visibilitychange", "focus", "online"] as const;
 
-const calendarPayload = (name: string, dueOn = stepDay, version = 0) => ({
+const calendarPayload = (name: string, dueOn = stepDay) => ({
   schema_version: "calendar-critical-dates.v1",
-  critical_dates: [],
-  next_steps: [
+  critical_dates: [
     {
-      id: stepId,
-      what: name,
+      id: "demo-date",
+      deal_id: "demo-deal",
+      deal_name: "Example lease",
+      kind: name,
       owner: "joe",
-      record_kind: "deal",
-      record_id: "demo-deal",
-      record_label: "Example lease",
       due_on: dueOn,
-      display_on: dueOn,
-      days_late: 0,
-      open_url: "/deals?deal=demo-deal",
-      movable: true,
-      change_id: version,
+      done: false,
     },
   ],
 });
@@ -267,45 +260,6 @@ test("signed-in pages reread their own records on live notices", async (t) => {
         await expect(page.getByText(manualName, { exact: true }).first()).toBeVisible();
         assert.equal(await reads(), "4", "two clicks request one follow-up read");
 
-        await t.test("confirms a moved step when its notice overlaps the save readback", async () => {
-          await page.route(`**/api/engine/next-steps/${stepId}/changes`, (route) => {
-            assert.equal(route.request().postDataJSON().due_on, moveDay);
-            payloadOverride = calendarPayload(manualName, moveDay, 1);
-            return route.fulfill({ json: { next_step_id: stepId, change_id: 1 } });
-          });
-          await page.getByRole("button", { name: "Week", exact: true }).click();
-          await page
-            .locator("#calGrid")
-            .getByRole("button", { name: new RegExp(manualName) })
-            .click();
-          await page.getByRole("button", { name: "Move step", exact: true }).click();
-          const editor = page.getByRole("dialog", { name: "Move step" });
-          await editor.getByLabel("Due date").fill(moveDay);
-
-          const readback = Promise.withResolvers<void>();
-          const trailing = Promise.withResolvers<void>();
-          let saveReads = 0;
-          holdCalendarRead = () => (++saveReads === 1 ? readback.promise : trailing.promise);
-          try {
-            const requested = page.waitForRequest((request) => new URL(request.url()).pathname === surface.endpoint);
-            await editor.getByRole("button", { name: "Save date" }).click();
-            await requested;
-            await frame(page, notice("next_step", 3));
-            readback.resolve();
-            await expect(editor).toBeHidden();
-            await expect(page.locator("#calStepStatus")).toHaveText("Moved next step to Wed, Oct 21, 2026.", {
-              timeout: 2_000,
-            });
-          } finally {
-            holdCalendarRead = undefined;
-            readback.resolve();
-            trailing.resolve();
-          }
-          await expect(
-            page.locator(`#calGrid [data-day="${moveDay}"] .cal-chip`).filter({ hasText: manualName }),
-          ).toHaveCount(1);
-        });
-
         const calendarReads = () => page.locator("html").getAttribute("data-fixture-calendar-reads");
         await t.test("waits for a notice or wake-up instead of polling", async () => {
           const before = await calendarReads();
@@ -314,17 +268,17 @@ test("signed-in pages reread their own records on live notices", async (t) => {
 
           for (const event of wakeEvents) {
             const updated = `Example Calendar after ${event}`;
-            payloadOverride = calendarPayload(updated, moveDay, 1);
+            payloadOverride = calendarPayload(updated);
             await wake(page, event);
             await expect(page.locator("#calGrid .cal-chip").filter({ hasText: updated })).toBeVisible();
           }
         });
 
         await t.test("List updates on a Central day notice and wakes only when the day changes", async () => {
-          const listStepId = "10000000-0000-4000-8000-000000000001";
+          const listDateId = "10000000-0000-4000-8000-000000000001";
           const listDealId = "10000000-0000-4000-8000-000000000002";
           let asOf = stepDay;
-          let title = "Example Calendar List step";
+          let title = "Example Calendar List deadline";
           await page.route("**/api/engine/calendar/list?**", (route) =>
             route.fulfill({
               json: {
@@ -332,8 +286,8 @@ test("signed-in pages reread their own records on live notices", async (t) => {
                 as_of: asOf,
                 items: [
                   {
-                    id: listStepId,
-                    source_kind: "next_step",
+                    id: listDateId,
+                    source_kind: "critical_date",
                     owner: "joe",
                     title,
                     instruction: null,
@@ -345,8 +299,8 @@ test("signed-in pages reread their own records on live notices", async (t) => {
                     group_key: asOf === stepDay ? "this_week" : asOf === moveDay ? "today" : "late",
                     group_label: asOf === stepDay ? "This week" : asOf === moveDay ? "Today" : "Late",
                     beside: `deal:${listDealId}`,
-                    beside_source: `next_step:${listStepId}`,
-                    open_url: `/deals?deal=${listDealId}&focus=next-step&step=${listStepId}`,
+                    beside_source: `critical_date:${listDateId}`,
+                    open_url: `/deals?deal=${listDealId}`,
                   },
                 ],
                 next_cursor: null,

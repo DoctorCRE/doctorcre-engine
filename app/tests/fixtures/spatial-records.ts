@@ -80,16 +80,16 @@ export const anniversaries: Json[] = Array.from({ length: 20 }, (_, index) => ({
   years: 6 - (index % 5),
 }));
 
-/** One Calendar List page of next steps, so a phone has an agenda to open on. */
+/** One Calendar List page of critical dates, so a phone has an agenda to open on. */
 export const calendarList: Json = {
   schema_version: "calendar-list.v1",
   as_of: "2026-12-03",
   next_cursor: null,
   items: Array.from({ length: 12 }, (_, index) => ({
     id: uuid(9200 + index),
-    source_kind: "next_step",
+    source_kind: "critical_date",
     owner: index % 2 ? "dell" : "joe",
-    title: `Example step ${index + 1}`,
+    title: `Example deadline ${index + 1}`,
     instruction: null,
     due_on: day(index),
     hold_until: null,
@@ -99,7 +99,7 @@ export const calendarList: Json = {
     group_key: day(index),
     group_label: day(index),
     beside: `deal:${uuid(9300 + index)}`,
-    beside_source: `next_step:${uuid(9200 + index)}`,
+    beside_source: `critical_date:${uuid(9200 + index)}`,
     open_url: null,
   })),
 };

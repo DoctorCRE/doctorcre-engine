@@ -106,6 +106,7 @@ function calendarFit(browser: Browser) {
       (node): node is HTMLDialogElement => node instanceof HTMLDialogElement && node.open,
     );
     const besideBox = beside?.getBoundingClientRect();
+    const listBottom = document.querySelector("#calListLayout:not([hidden])")?.getBoundingClientRect().bottom;
     const scrollers = [
       ...document.querySelectorAll(
         '.cal-grid[data-view="week"] .cal-day, .cal-timeline, .cal-list, .cal-day-sheet-body, #calListRecord .shared-record-panel-body',
@@ -126,12 +127,14 @@ function calendarFit(browser: Browser) {
       // One row: every piece of the toolbar shares its centre line.
       toolbarRows: centres.length ? Math.max(...centres) - Math.min(...centres) : 0,
       modal: Boolean(beside?.matches(":modal")),
-      // An opened day or record sits inside the surface, under the toolbar, on a seam down to the surface's corner.
       beside:
         beside && besideBox && surface && toolbar
           ? {
               underToolbar: besideBox.top >= toolbar.getBoundingClientRect().bottom - 1,
-              corner: Math.max(Math.abs(surface.right - besideBox.right), Math.abs(surface.bottom - besideBox.bottom)),
+              corner: Math.max(
+                Math.abs(surface.right - besideBox.right),
+                Math.abs((listBottom ?? surface.bottom) - besideBox.bottom),
+              ),
               seam: Number.parseFloat(getComputedStyle(beside).borderInlineStartWidth),
               width: besideBox.width,
             }
@@ -435,15 +438,6 @@ for (const [theme, assist] of [
       await expectCalendarContrast(browser, `${view} rest`, measured);
       await openBeside(browser, view);
       await expectCalendarContrast(browser, `${view} open`, measured);
-      // The step editor opens over the page, outside the board, so its edges are measured open.
-      if (view !== "list") {
-        await browser.locator("#calAddStep").click();
-        await expect(browser.locator("#calStepEditor")).toBeVisible();
-        await settled(browser);
-        await expectCalendarContrast(browser, `${view} editor`, measured);
-        await browser.locator("#calStepEditor .cal-step-cancel button").click();
-        await expect(browser.locator("#calStepEditor")).toBeHidden();
-      }
     }
     expect([...measured], "the open controls were measured").toEqual(
       expect.arrayContaining([
@@ -452,12 +446,8 @@ for (const [theme, assist] of [
         "today mark",
         "kind mark",
         "nearness mark",
-        "Add step edge",
-        "Move step edge",
         "Close record edge",
         "chip edge",
-        "Search edge",
-        "Cancel edge",
         "filter edge",
         "fold cue",
         "focus ring",

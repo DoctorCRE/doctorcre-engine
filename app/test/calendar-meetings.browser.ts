@@ -267,7 +267,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
     [360, 800],
     [390, 844],
   ] as const) {
-    await t.test(`the Calendar toolbar fits all four item types at ${width}px`, async () => {
+    await t.test(`the Calendar toolbar fits all three item types at ${width}px`, async () => {
       const phone = width <= 640;
       const page = await browser.newPage({ viewport: { width, height }, hasTouch: phone, reducedMotion: "reduce" });
       try {
@@ -303,11 +303,12 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           if (sheet) await page.locator('[data-select-day="2026-10-20"]').click();
           await expect(page.locator("#dayPanel")).toBeVisible({ visible: sheet });
           const count = page.locator("#calCount");
-          await expect(count).toHaveText("3 next steps · 2 critical dates · 3 meetings · 1 tour");
+          await expect(count).toHaveText("2 critical dates · 3 meetings · 1 tour");
           await expect(count).toBeVisible();
           const timestamp = page.locator("#calAsOf");
           await expect(timestamp).toContainText("Updated");
           await expect(timestamp).toBeVisible();
+          await expect(page.locator(".cal-board > footer")).toHaveText(/Updated/);
 
           const countFit = await count.evaluate((node) => ({
             overflow: node.scrollWidth - node.clientWidth,
@@ -315,7 +316,7 @@ test("Calendar shows both partners' meetings and tours on their Central day with
           }));
           assert.ok(countFit.overflow <= 0, `the full count fits inside its box (${countFit.overflow}px overflow)`);
           if (!phone) assert.ok(countFit.lines < 1.1, "the full count stays on one line on desktop");
-          const controls = page.locator("#calPeriod, #calCount, #calAsOf, #calRefresh, #calViewSwitch");
+          const controls = page.locator("#calPeriod, #calCount, #calRefresh, #calViewSwitch");
           const boxes = await controls.evaluateAll((nodes) =>
             nodes.map((node) => {
               const { left, right, top, bottom } = node.getBoundingClientRect();
@@ -339,20 +340,15 @@ test("Calendar shows both partners' meetings and tours on their Central day with
             }
           }
           const refresh = boxes.find(({ id }) => id === "calRefresh");
-          const updated = boxes.find(({ id }) => id === "calAsOf");
           const view = boxes.find(({ id }) => id === "calViewSwitch");
           const period = boxes.find(({ id }) => id === "calPeriod");
-          assert.ok(refresh && updated && view && period, "the toolbar shows its controls");
-          assert.ok(Math.abs(refresh.midY - updated.midY) < 1, "Updated and Refresh share a row");
+          assert.ok(refresh && view && period, "the toolbar shows its controls");
           if (phone) {
             const countBox = boxes.find(({ id }) => id === "calCount");
             assert.ok(countBox && period.bottom <= countBox.top, "the phone gives the count its own row");
-            assert.ok(view.top <= refresh.top, "the phone keeps the view controls ahead of the timestamp");
+            assert.ok(view.top <= refresh.top, "the phone keeps the view controls ahead of Refresh");
           } else {
-            assert.ok(
-              Math.abs(refresh.midY - view.midY) < 1,
-              "the view switch shares the row with Updated and Refresh",
-            );
+            assert.ok(Math.abs(refresh.midY - view.midY) < 1, "the view switch shares the row with Refresh");
             if (!sheet) assert.ok(Math.abs(view.midY - period.midY) < 1, "the full-width toolbar fits on one row");
             const lastWeek = await page.evaluate(() => {
               const box = document.querySelector("#calGrid .cal-week:last-child")?.getBoundingClientRect();

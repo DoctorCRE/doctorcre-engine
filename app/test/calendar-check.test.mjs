@@ -264,7 +264,7 @@ test("readCalendar reads the board once and every deal's own record, and reports
   assert.equal(calendarPhase(result), "ready");
 });
 
-test("every entry reads in one template: what to do, the kind and name of its record, its owner, and when it is due or how late", async () => {
+test("calendar dates keep their record, owner, and due date when the feed includes reminders", async () => {
   const step = (id, record_kind, record_label, due_on, owner = "joe") => ({
     id, what: `Example step ${id}`, why: null, owner, record_kind, record_label, due_on, display_on: due_on,
     days_late: Math.max(0, daysBetween(due_on, "2026-10-20")), open_url: `/relationships?node=party:${id}`,
@@ -287,10 +287,6 @@ test("every entry reads in one template: what to do, the kind and name of its re
   };
   assert.deepEqual(entries.map(template), [
     ["LOI expiry", "Deal", "Example lease /deals?deal=d1", "Dell", "Due Oct 25"],
-    ["Example step s1", "Deal", "Example lease /relationships?node=party:s1", "Joe", "3 days late · Due Oct 17"],
-    ["Example step s2", "Vendor", "Example Supply /relationships?node=party:s2", "Dell", "1 day late · Due Oct 19"],
-    ["Example step s3", "Building", "Example Tower /relationships?node=party:s3", "Joe", "Due Oct 20"],
-    ["Example step s4", "", "Example Clinic /relationships?node=party:s4", "Joe", "Due Oct 21"],
   ]);
   const meeting = {
     type: "meeting", day: "2026-10-20", at: "2026-10-20T15:00:00.000Z", owners: ["joe", "dell"],

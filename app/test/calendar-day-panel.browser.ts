@@ -12,15 +12,14 @@ import { chromium, quietLiveSocket, WAIT_MS } from "./browser-harness.mjs";
 const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
-const step = (day: string, letter: string) => ({
+const criticalDate = (day: string, letter: string) => ({
   id: `${day}-${letter}`,
-  what: `Synthetic step ${letter} for ${day}`,
+  kind: `Synthetic deadline ${letter} for ${day}`,
   owner: "dell",
-  record_label: "Synthetic clinic",
+  deal_id: "qa-deal-1",
+  deal_name: "Synthetic clinic",
   due_on: day,
-  display_on: day,
-  days_late: 0,
-  open_url: "/relationships?node=party:synthetic-clinic",
+  done: false,
 });
 const busyDays = [2, 5, 6, 7, 8, 9, 12, 13, 14, 15, 16, 19, 22, 23, 26, 27].map(
   (day) => `2026-10-${String(day).padStart(2, "0")}`,
@@ -30,10 +29,9 @@ const fullDay = "2026-10-29";
 const fullDayLetters = "ABCDEFGHIJKLM".split("");
 const calendar = {
   schema_version: "calendar-critical-dates.v1",
-  critical_dates: [],
-  next_steps: [
-    ...busyDays.flatMap((day) => ["A", "B", "C"].map((letter) => step(day, letter))),
-    ...fullDayLetters.map((letter) => step(fullDay, letter)),
+  critical_dates: [
+    ...busyDays.flatMap((day) => ["A", "B", "C"].map((letter) => criticalDate(day, letter))),
+    ...fullDayLetters.map((letter) => criticalDate(fullDay, letter)),
   ],
 };
 
@@ -125,7 +123,7 @@ test("A chosen day opens on screen from every entry point and closing it returns
           await chip.click();
           await expectSheetOnScreen(page, /Oct 29/);
           const entry = page.locator('#dayPanelBody .cal-day-entry[data-focus="true"]');
-          await expect(entry).toContainText("Synthetic step A for 2026-10-29");
+          await expect(entry).toContainText("Synthetic deadline A for 2026-10-29");
           await expect.poll(() => onScreen(entry), { message: "the clicked item is on screen" }).toBe(true);
           await page.getByRole("button", { name: "Close day" }).click();
           await expect(page.locator("#dayPanel")).toBeHidden();

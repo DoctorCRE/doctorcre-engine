@@ -226,10 +226,11 @@ test("Today opens a one-day timeline that fits the screen", async (t) => {
 
         const band = page.locator(".cal-day > .cal-chips");
         const blocks = page.locator(".cal-blocks");
-        for (const name of ["Send the synthetic proposal", "LOI expiry", "2 stops"]) {
+        for (const name of ["LOI expiry", "2 stops"]) {
           await expect(band).toContainText(name);
           await expect(blocks).not.toContainText(name);
         }
+        await expect(page.getByText("Send the synthetic proposal", { exact: true })).toHaveCount(0);
         await expect(blocks.locator("li")).toHaveCount(3);
 
         const nine = await box(page, '.cal-hours [data-hour="9"]');
