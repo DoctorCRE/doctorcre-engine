@@ -127,7 +127,7 @@
   .kanban:has(> #prospectsLane[data-collapsed="true"]) { --prospects-track: minmax(2.75rem, 0fr); }
 }
 /* List: the board's screen-tall row and column cap would slide the list under Prospects or clip it. */
-.kanban:has(.deal-list) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; }
+.kanban:has(.deal-list) { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; overflow-anchor: none; }
 #prospectsLane .work-card { overflow-wrap: anywhere; }
 #prospects-title { display: none; }
 #prospectDealCards, #prospectRecords:not([hidden]) { display: grid; align-content: start; gap: var(--space-1); }
@@ -237,54 +237,54 @@
 .parked-lane > summary:hover { color: var(--fg); }
 .parked-cards { display: grid; grid-template-columns: repeat(auto-fill,minmax(180px,1fr)); gap: var(--space-1); padding: 0 var(--space-1) var(--space-1); }
 .parked-card { align-content: start; }
-.closed-column { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: clip; }
-.closed-column > h3 { display: flex; align-items: center; min-height: 40px; margin: 0; font-size: var(--font-size-1); }
-.closed-column > h3 button {
+:is(.closed-column, .prospects-column) { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; overflow: clip; }
+:is(.closed-column, .prospects-column) > h3 { display: flex; align-items: center; min-height: 40px; margin: 0; font-size: var(--font-size-1); }
+:is(.closed-column, .prospects-column) > h3 button {
   position: relative; display: flex; align-items: center; gap: var(--space-1); width: 100%; min-height: var(--touch);
   padding: 0 var(--space-2); border: 0; background: transparent; color: var(--fg); font: inherit; cursor: pointer;
 }
-.closed-column > h3 button:focus-visible { outline-offset: -2px; }
+:is(.closed-column, .prospects-column) > h3 button:focus-visible { outline-offset: -2px; }
 .closed-cards {
   display: grid; align-content: start; gap: var(--space-1); min-width: 0; min-height: 0;
   overflow: hidden; padding-inline: var(--space-1);
 }
 .closed-cards > :last-child { margin-bottom: var(--space-1); }
-.closed-column[data-collapsed="true"] .closed-cards { visibility: hidden; opacity: 0; }
+:is(.closed-column, .prospects-column)[data-collapsed="true"] .closed-cards { visibility: hidden; opacity: 0; }
 @media (max-width: 760px) {
-  .closed-column[data-collapsed="true"] { grid-template-rows: auto minmax(0, 0fr); }
+  :is(.closed-column, .prospects-column)[data-collapsed="true"] { grid-template-rows: auto minmax(0, 0fr); }
 }
 @media (min-width: 761px) {
-  .closed-column { align-self: stretch; }
+  :is(.closed-column, .prospects-column) { align-self: stretch; }
   .closed-cards { overflow-y: auto; scrollbar-width: none; }
-  .closed-column > h3 button > :is(span, small) { position: absolute; top: 50%; transform: translateY(-50%); }
-  .closed-column > h3 button > span { left: calc(var(--space-1) + var(--card-inset)); }
-  .closed-column > h3 small { left: calc(var(--space-1) + var(--card-inset) + 3.25rem); }
-  .closed-column[data-collapsed="true"] > h3 button { min-height: 6rem; }
-  #prospectsLane.closed-column > h3 button > small { left: 5.75rem; }
-  #prospectsLane.closed-column[data-collapsed="true"] > h3 button > small { left: 50%; top: 5.25rem; }
-  #prospectsLane.closed-column[data-collapsed="true"] > h3 button > span { top: 2.5rem; }
-  .closed-column[data-collapsed="true"] > h3 button > span {
+  :is(.closed-column, .prospects-column) > h3 button > :is(span, small) { position: absolute; top: 50%; transform: translateY(-50%); }
+  :is(.closed-column, .prospects-column) > h3 button > span { left: calc(var(--space-1) + var(--card-inset)); }
+  :is(.closed-column, .prospects-column) > h3 small { left: calc(var(--space-1) + var(--card-inset) + 3.25rem); }
+  :is(.closed-column, .prospects-column)[data-collapsed="true"] > h3 button { min-height: 6rem; }
+  #prospectsLane.prospects-column > h3 button > small { left: 5.75rem; }
+  #prospectsLane.prospects-column[data-collapsed="true"] > h3 button > small { left: 50%; top: 5.25rem; }
+  #prospectsLane.prospects-column[data-collapsed="true"] > h3 button > span { top: 2.5rem; }
+  :is(.closed-column, .prospects-column)[data-collapsed="true"] > h3 button > span {
     top: 2rem; left: 50%; transform: translate(-50%, -50%) rotate(-90deg);
   }
-  .closed-column[data-collapsed="true"] > h3 small { top: 4.5rem; left: 50%; transform: translate(-50%, -50%); }
+  :is(.closed-column, .prospects-column)[data-collapsed="true"] > h3 small { top: 4.5rem; left: 50%; transform: translate(-50%, -50%); }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) .kanban:has(> [data-column="closed"]) {
     --closed-motion: 360ms cubic-bezier(0.22, 1, 0.36, 1);
   }
-  :root:not([data-motion="reduced"]) .closed-column { transition: grid-template-rows var(--closed-motion); }
+  :root:not([data-motion="reduced"]) :is(.closed-column, .prospects-column) { transition: grid-template-rows var(--closed-motion); }
   :root:not([data-motion="reduced"]) .closed-cards { transition: opacity var(--closed-motion), visibility var(--closed-motion); }
   @media (min-width: 761px) {
     :root:not([data-motion="reduced"]) .kanban:has(> [data-column="closed"]) { transition: grid-template-columns var(--closed-motion); }
-    :root:not([data-motion="reduced"]) .closed-column > h3 button { transition: min-height var(--closed-motion); }
-    :root:not([data-motion="reduced"]) .closed-column > h3 button > :is(span, small) {
+    :root:not([data-motion="reduced"]) :is(.closed-column, .prospects-column) > h3 button { transition: min-height var(--closed-motion); }
+    :root:not([data-motion="reduced"]) :is(.closed-column, .prospects-column) > h3 button > :is(span, small) {
       transition: top var(--closed-motion), left var(--closed-motion), transform var(--closed-motion);
     }
     :root:not([data-motion="reduced"]) .closed-cards {
       transform: perspective(700px) rotateY(0deg); transform-origin: left center;
       transition: opacity var(--closed-motion), visibility var(--closed-motion), transform var(--closed-motion);
     }
-    :root:not([data-motion="reduced"]) .closed-column[data-collapsed="true"] .closed-cards {
+    :root:not([data-motion="reduced"]) :is(.closed-column, .prospects-column)[data-collapsed="true"] .closed-cards {
       transform: perspective(700px) rotateY(-35deg);
     }
   }

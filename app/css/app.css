@@ -467,10 +467,11 @@ body.has-app-layout:has(#confirmDock:not([hidden])) .toast { bottom: calc(var(--
   .field-row { grid-template-columns: 1fr; }
   .confirm-dock { left: var(--space-2); right: var(--space-2); bottom: calc(var(--layout-bottom, 0px) + var(--space-2)); }
   .toast { width: calc(100vw - 20px); text-align: center; }
+  body:has(#toast.show:not(.is-leaving)) #accountKanban:not([hidden]) { margin-block-end: calc(2 * var(--touch)); }
   .agenda-panel { padding: var(--space-4); }
   .call-mode-starts { grid-template-columns: 1fr; }
   #openDealToolbar { gap: var(--space-2); padding-block: var(--space-2); }
-  .search-wrap { max-width: none; }
+  .search-wrap { min-width: 9rem; max-width: none; }
   .deal-status #deploymentBadge { display: none; }
   .search-wrap kbd { display: none; }
   .search-wrap input { padding-inline-end: var(--space-3); }

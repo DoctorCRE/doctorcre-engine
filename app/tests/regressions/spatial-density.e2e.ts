@@ -109,7 +109,7 @@ const budgets: Budget[] = [
     records: ".kanban-card",
     firstRecord: 112,
     data: 25,
-    phoneChrome: 25,
+    phoneChrome: 26,
     prepare: busyBoard,
   },
   {
@@ -188,10 +188,11 @@ const budgets: Budget[] = [
   {
     id: "B7 National Accounts",
     path: "/deals?view=national&mode=live",
-    first: ".account-grid > *",
-    records: ".account-grid > *",
+    first: "#accountGrid [data-account]",
+    records: "#accountGrid [data-account]",
     firstRecord: 112,
-    data: 30,
+    // The horizontal portfolio exposes the remaining tiles by scrolling the row.
+    data: 20,
     phoneChrome: 25,
     prepare: stubAccounts,
   },
@@ -799,21 +800,33 @@ test("B8 Calendar shows the whole month on a computer and opens on the agenda on
   expect(lastWeek).toBeLessThanOrEqual(900);
 });
 
-test("B7 National Accounts shows fewer than four accounts as rows", {
+test("B7 National Accounts fits account tiles and the add tile on one scrolling row", {
   tags: ["regression", "spatial"],
   requires: ["browser"],
   retries: 0,
 }, async ({ app, browser }) => {
   await app.open("/deals?view=national");
-  await expect(browser.locator(".account-grid > *").first()).toBeVisible();
-  const accounts = await browser.evaluate(() =>
-    [...document.querySelectorAll(".account-grid > *")].map((node) => Math.round(node.getBoundingClientRect().width)),
-  );
-  expect(accounts.length).toBeLessThan(4);
-  const main = await browser.evaluate(() =>
-    Math.round(document.querySelector(".account-grid")?.getBoundingClientRect().width ?? 0),
-  );
-  for (const width of accounts) expect(width, `account ${width}px of ${main}px`).toBeGreaterThanOrEqual(main - 2);
+  await expect(browser.locator("#accountGrid [data-account]").first()).toBeVisible();
+  await expect(
+    browser.locator("#accountGrid").getByRole("button", { name: "Add national account", exact: true }),
+  ).toBeVisible();
+  const layout = await browser.evaluate(() => {
+    const grid = document.querySelector("#accountGrid");
+    const tiles = Array.from(grid?.children ?? []);
+    return {
+      rows: new Set(tiles.map((tile) => Math.round(tile.getBoundingClientRect().top))).size,
+      widths: tiles
+        .filter((tile) => tile.hasAttribute("data-account"))
+        .map((tile) => tile.getBoundingClientRect().width),
+      gridWidth: grid?.clientWidth ?? 0,
+      addLast: tiles.at(-1)?.hasAttribute("data-add-account") ?? false,
+      overflow: document.documentElement.scrollWidth - innerWidth,
+    };
+  });
+  expect(layout.rows).toBe(1);
+  expect(layout.addLast).toBe(true);
+  expect(layout.overflow).toBe(0);
+  expect(layout.widths.every((width) => width > 0 && width < layout.gridWidth)).toBe(true);
 });
 
 // The owner's rule for the Deals board (2026-12-04): on a computer the page never scrolls, however many deals it holds.

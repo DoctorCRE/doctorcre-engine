@@ -1176,7 +1176,7 @@ function renderProspectsColumn(pending, list, attention) {
   const deals = list && state.list.groupBy !== 'phase' ? [] : urgencyOrder(pending.deals, businessDay());
   const collapsed = (list ? state.list.folds : state.boardFolds).has('pending');
   lane.hidden = attention || (list && (!prospects || state.scopeFilter === 'no-next-step') && !deals.length);
-  lane.className = list ? 'deal-list-phase' : 'kanban-column closed-column';
+  lane.className = list ? 'deal-list-phase' : 'kanban-column prospects-column';
   lane.dataset.collapsed = String(collapsed);
   if (state.lifted && state.target === 'pending') lane.dataset.drop = 'true';
   else delete lane.dataset.drop;

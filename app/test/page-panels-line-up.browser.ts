@@ -286,7 +286,7 @@ for (const width of [1280, 1440]) {
 
   test(`National Accounts names itself once at ${width}px`, async (t) => {
     const { page } = await open(t, "/deals?view=national", width);
-    await page.getByText("No national accounts yet", { exact: false }).waitFor();
+    await page.getByRole("button", { name: "Add national account" }).waitFor();
     const names = await page
       .getByText("National Accounts", { exact: true })
       .evaluateAll((nodes) => nodes.filter((node) => node.getBoundingClientRect().height > 1).length);
@@ -354,15 +354,14 @@ for (const width of [1280, 1440]) {
     const { page } = await open(t, "/deals", width);
     await page.locator("#prospectsLane").getByRole("button", { name: "Example Prospect Clinic" }).waitFor();
     const tops = await page.evaluate(() => {
-      const text = (node: Node | null | undefined) => {
-        if (!node) throw Error("no header text");
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        return Math.round(range.getBoundingClientRect().top);
+      const heading = (selector: string) => {
+        const node = document.querySelector(selector);
+        if (!node) throw Error("no stage header");
+        return Math.round(node.getBoundingClientRect().top);
       };
       return {
-        prospects: text(document.getElementById("prospects-title")?.firstChild),
-        phase: text(document.querySelector(".kanban-column[data-column] > h3 button > span")),
+        prospects: heading("#prospectsLane > h3"),
+        phase: heading('.kanban-column[data-column="research"] > h3'),
       };
     });
     assert.ok(Math.abs(tops.prospects - tops.phase) <= 1, `Prospects at ${tops.prospects}, phases at ${tops.phase}`);

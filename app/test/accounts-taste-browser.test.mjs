@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { chromium } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
 
@@ -33,17 +33,12 @@ for (const width of [390, 1280]) for (const theme of ['dark', 'light']) {
     assert.equal(await urgency.count(), 1, 'the card names one next action');
     assert.match(await urgency.innerText(), /Review sample documents/);
     assert.match(await urgency.innerText(), /Jan 18 · 274d overdue/);
-    const hierarchy = await card.evaluate(node => {
-      const action = node.querySelector('.account-next-action');
-      const structure = node.querySelector('.account-flow-labels');
-      return { actionTop: action.offsetTop, structureTop: structure.offsetTop,
-        actionSize: parseFloat(getComputedStyle(action.querySelector('strong')).fontSize),
-        metricSize: parseFloat(getComputedStyle(node.querySelector('.account-metrics b')).fontSize) };
-    });
-    // Fewer than four accounts are rows, which leave the structure breadcrumb to the detail.
-    if (await card.evaluate(node => node.parentElement.hasAttribute('data-rows'))) assert.equal(await card.locator('.account-flow-labels').isVisible(), false);
-    else assert.ok(hierarchy.actionTop < hierarchy.structureTop, 'action precedes the structure breadcrumb');
-    assert.ok(hierarchy.actionSize > hierarchy.metricSize, 'action dominates supporting counts');
+    const sizes = await card.evaluate(node => ({
+      action: parseFloat(getComputedStyle(node.querySelector('.account-next-action strong')).fontSize),
+      metric: parseFloat(getComputedStyle(node.querySelector('.account-metrics b')).fontSize),
+    }));
+    assert.equal(await card.locator('.account-flow-labels').isVisible(), false);
+    assert.ok(sizes.action > sizes.metric, 'action dominates supporting counts');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   });
 
@@ -81,31 +76,18 @@ for (const theme of ['dark', 'light']) {
     const page = await accountPage(t, 1280, theme);
     await page.locator('.account-card').first().click();
     assert.equal(await page.getByRole('button', { name: 'Workspace sidebar', exact: true }).count(), 0);
-    const captureName = 'columns';
-    await screenshot(page, captureName, 1280, theme);
-    const headings = page.locator('#tableFrame thead');
-    assert.match(await headings.textContent(), /Deal.*Phase.*Next step.*Next date/s);
-    const geometry = await headings.boundingBox();
-    assert.ok(geometry && geometry.height >= 24 && geometry.width > 400, 'wide workspace column headings remain visible');
-    const rows = await page.locator('#rows tr').evaluateAll(rows => rows.map(row => {
-      const step = row.querySelector('.step-button');
-      const nameRange = document.createRange();
-      nameRange.selectNodeContents(row.querySelector('.deal-link'));
-      const metadata = [...row.querySelectorAll('.deal-meta span')].map(node => {
-        const range = document.createRange();
-        range.selectNodeContents(node);
-        return { text: node.textContent, lines: range.getClientRects().length };
-      });
-      return { text: step.textContent, lines: [...step.querySelectorAll('.deal-summary-text')].map(line => line.clientHeight / parseFloat(getComputedStyle(line).lineHeight)),
-        nameLines: nameRange.getClientRects().length, metadata,
-        phaseWidth: row.querySelector('select[data-phase]').getBoundingClientRect().width,
-        stepWidth: step.getBoundingClientRect().width };
-    }));
-    if (process.env.UI_SCREENSHOT_DIR) await writeFile(`${process.env.UI_SCREENSHOT_DIR}/${captureName}-1280-${theme}.json`, JSON.stringify(rows, null, 2));
-    assert.ok(rows.every(row => row.lines.every(lines => lines <= 2)), JSON.stringify(rows));
-    assert.ok(rows.every(row => row.nameLines <= 2 && row.metadata.every(item => item.lines <= 1)), JSON.stringify(rows));
-    assert.ok(rows.every(row => row.stepWidth > row.phaseWidth), JSON.stringify(rows));
+    await screenshot(page, 'columns', 1280, theme);
+    const headings = page.locator('#accountKanban .account-stage > h3');
+    assert.match((await headings.allTextContents()).join(' '), /Prospects.*Research.*Closing/);
+    const clipped = await headings.evaluateAll(nodes => nodes
+      .filter(node => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight)
+      .map(node => node.textContent));
+    assert.deepEqual(clipped, [], 'stage headings fit their columns');
+    const links = page.locator('#accountKanban .card-open');
+    assert.ok(await links.count() > 0);
+    assert.deepEqual(await links.evaluateAll(nodes => nodes
+      .filter(node => node.scrollWidth > node.clientWidth)
+      .map(node => node.textContent)), [], 'deal names fit their cards');
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    assert.equal(await page.evaluate(() => document.querySelector('#tableFrame').scrollWidth > document.querySelector('#tableFrame').clientWidth), false);
   });
 }

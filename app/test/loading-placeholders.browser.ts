@@ -695,6 +695,6 @@ test("The first board column holds still at 390px when the read lands", async (t
   const before = await top("#kanban > .kanban-column");
   release();
   await page.locator('.kanban-card[data-id="demo-deal"]').waitFor();
-  assert.equal(await top("#kanban > .kanban-column:not(.board-placeholder)"), before);
+  assert.equal(await top('#kanban > .kanban-column:has(.kanban-card[data-id="demo-deal"])'), before);
   assert.deepEqual(errors, []);
 });
