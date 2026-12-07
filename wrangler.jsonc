@@ -77,7 +77,7 @@
 	],
 	"r2_buckets": [
 		{ "binding": "POST_MEDIA", "bucket_name": "doctorcre-post-media" },
-		{ "binding": "DEAL_DOCUMENTS", "bucket_name": "carr-documents" }
+		{ "binding": "DEAL_DOCUMENTS", "bucket_name": "doctorcre-documents" }
 	],
 	"vars": {
 		"DOC_BACKUP": "false",
@@ -157,7 +157,10 @@
 					"binding": "POST_MEDIA",
 					"bucket_name": "doctorcre-post-media-staging"
 				},
-				{ "binding": "DEAL_DOCUMENTS", "bucket_name": "carr-documents-staging" }
+				{
+					"binding": "DEAL_DOCUMENTS",
+					"bucket_name": "doctorcre-documents-staging"
+				}
 			],
 			"vars": {
 				"ENGINE_ENVIRONMENT": "staging",

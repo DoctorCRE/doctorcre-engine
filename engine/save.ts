@@ -71,7 +71,7 @@ const stamp = (save: Save, actor_id: string, idempotency_key: string) => ({
 	actor_id,
 	via: "dealroom-cookie",
 	client_id: "dealroom-pwa",
-	organization_tenant_id: "carr-internal",
+	organization_tenant_id: "doctorcre-internal",
 	sponsoring_human_slug: save.partner,
 	personal_scope: `${save.partner}-personal`,
 	authorization_class: "verified_partner",
