@@ -2205,3 +2205,79 @@ for (const width of [360, 1280]) {
     assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
   });
 }
+
+test("Overview records an installment and shows the Engine's pending split", async (t) => {
+  const id = "00000000-0000-4000-8000-000000002141";
+  const payments: { id: string; sent_on: string; paid_on: null }[] = [];
+  const invoice = { trigger: "lease_signed", triggered_on: "2026-11-25", payments };
+  const attempts: Record<string, unknown>[] = [];
+  const { page } = await openDeal(
+    t,
+    1440,
+    779,
+    [],
+    [],
+    { invoice },
+    { theme: "dark" },
+    {
+      actor: () => "joe",
+      async respond(request) {
+        const path = new URL(request.url).pathname;
+        if (path === `/api/engine/deals/${dealId}/commission-installments`) {
+          attempts.push(await request.json());
+          invoice.payments.push({ id, sent_on: "2026-11-25", paid_on: null });
+          return Response.json({ ok: true, id, base_version: 21 });
+        }
+        if (path !== "/api/engine/invoices") return;
+        return Response.json({
+          schema_version: "invoice-tracker.v1",
+          actor: "joe",
+          observed_at: "2026-11-25T17:00:00Z",
+          invoice_status_by_deal: invoice.payments.length
+            ? {
+                [dealId]: {
+                  allocation: "pending",
+                  allocation_label: "split pending",
+                  schedule: "unknown",
+                  received: "none",
+                  invoiced_on: "2026-11-25",
+                },
+              }
+            : {},
+          entries: invoice.payments.map(() => ({
+            deal_id: dealId,
+            commission_id: id,
+            name: "Example Cedar Dental Relocation",
+            owner: "joe",
+            phase: "site_selection",
+            lane: null,
+            outcome: null,
+            closed_on: null,
+            invoiced_on: "2026-11-25",
+            gross_amount: "1250",
+            status: "invoiced",
+            base_version: 21,
+            commission_invoiced_on: "2026-11-25",
+            received_on: null,
+            due_on: null,
+            as_of: "2026-11-25",
+          })),
+        });
+      },
+    },
+  );
+  await page.getByText("Record installment", { exact: true }).click({ timeout: 3000 });
+  await page.getByLabel("Installment amount").fill("1250");
+  await page.getByLabel("Invoice date (optional)").fill("2026-11-25");
+  await page.getByRole("button", { name: "Save installment" }).click();
+  await expect(page.getByText("Split pending", { exact: true })).toBeVisible();
+  assert.equal(attempts.length, 1);
+  const { idempotency_key, ...body } = attempts[0] ?? {};
+  assert.match(String(idempotency_key), /^[a-f0-9-]{36}$/);
+  assert.deepEqual(body, { amount: "1250", invoiced_on: "2026-11-25", base_version: null });
+  assert.equal(await page.locator("html").evaluate((node) => node.scrollWidth - node.clientWidth), 0);
+  assert.equal(
+    await page.evaluate(() => document.documentElement.scrollHeight - document.documentElement.clientHeight),
+    0,
+  );
+});

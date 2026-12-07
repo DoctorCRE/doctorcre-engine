@@ -692,3 +692,36 @@ test('large and aggregate currency values fit 320px with unavailable web fonts',
   await page.locator('[data-invoice]').first().click();result=await check();assert.deepEqual(result.offenders,[]);await page.locator('#closeInvoiceDetail').click();
  }
 });
+
+test('a closed deal can record its first installment while splits are pending', async t => {
+ const data = invoiceTrackerFixture(today);
+ const row = data.entries.find(entry => !entry.commission_id);
+ const id = '00000000-0000-4000-8000-000000002141';
+ data.invoice_status_by_deal = {
+   [row.deal_id]: { invoiced_on: null, schedule: 'unknown', received: 'none', allocation: 'pending', allocation_label: 'split pending' },
+ };
+ const { page } = await open(t, { data, width: 1280, theme: 'light' });
+ const attempts = [];
+ await page.route(`**/api/engine/deals/${row.deal_id}/commission-installments`, async route => {
+   attempts.push(route.request().postDataJSON());
+   Object.assign(row, { commission_id: id, gross_amount: '1250.50', status: 'expected', base_version: 1 });
+   if (attempts.length === 1) return route.fulfill({ status: 503, json: { error: 'wire_unavailable' } });
+   return route.fulfill({ json: { ok: true, id, base_version: 1 } });
+ });
+ await page.getByRole('button', { name: /Demo Meadow Renewal/ }).click();
+ const drawer = page.getByRole('dialog');
+ assert.equal(await drawer.getByText('Split pending', { exact: true }).count(), 0);
+ await drawer.getByText('Record installment', { exact: true }).click({ timeout: 3000 });
+ await drawer.getByLabel('Installment amount').fill('1250.50');
+ await drawer.getByRole('button', { name: 'Save installment' }).click();
+ await drawer.getByRole('button', { name: 'Check outcome' }).click();
+ await drawer.getByText('Split pending', { exact: true }).waitFor();
+ await page.locator('#invoiceRows').getByText('Split pending', { exact: true }).waitFor();
+ assert.equal(attempts.length, 2);
+ assert.deepEqual(attempts[0], attempts[1]);
+ const { idempotency_key, ...request } = attempts[0];
+ assert.match(idempotency_key, /^[a-f0-9-]{36}$/);
+ assert.deepEqual(request, { amount: '1250.50', invoiced_on: null, base_version: null });
+ assert.equal(await page.locator('html').evaluate(node => node.scrollWidth - node.clientWidth), 0);
+ assert.equal(await page.evaluate(() => document.scrollingElement.scrollHeight - document.scrollingElement.clientHeight), 0);
+});

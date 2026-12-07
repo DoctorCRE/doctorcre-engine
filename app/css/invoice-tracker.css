@@ -96,6 +96,7 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-row > span:first-child { display: grid; gap: 2px; }
 .invoice-row strong { display: block; min-width: 0; font-size: var(--font-size-1); font-weight: var(--font-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .invoice-row :is(.invoice-sub, .row-date) { display: block; min-width: 0; color: var(--fg-muted); font-size: var(--font-size-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invoice-row .invoice-split, .invoice-detail .invoice-split { color: var(--status-warn-ink); }
 .invoice-row .row-date { font-variant-numeric: tabular-nums; text-align: right; }
 .invoice-row .row-money { display: block; max-width: 100%; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
 .invoice-row .row-age { color: var(--fg); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
@@ -181,8 +182,8 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-detail label { color: var(--fg-muted); font-size: var(--font-size-1); }
 .invoice-detail input[type="date"] { font-variant-numeric: tabular-nums; }
 /* Mark paid is the drawer's one accent; its darker ink edge holds 3:1 where the light theme's accent fill would not. */
-.invoice-detail form button { border-color: var(--accent-ink); background: var(--accent); color: var(--on-accent); font-weight: var(--font-weight-strong); }
-.invoice-detail form button:hover { border-color: var(--accent-ink); background: var(--accent-hover); }
+#invoicePayment button { border-color: var(--accent-ink); background: var(--accent); color: var(--on-accent); font-weight: var(--font-weight-strong); }
+#invoicePayment button:hover { border-color: var(--accent-ink); background: var(--accent-hover); }
 .invoice-detail form button:disabled { opacity: .5; cursor: wait; }
 /* A narrow drawer stacks its facts and puts the payment form above the activity. */
 @container invoice-detail (width < 560px) {

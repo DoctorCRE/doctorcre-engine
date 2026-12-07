@@ -187,7 +187,12 @@ function isInvoice(value: unknown): value is DealInvoice {
 }
 
 /** The three marks, or one line before any happens or once every payment is in. */
-export function dealInvoiceSection(document: Document, invoice: unknown, dateWords: (day: string) => string) {
+export function dealInvoiceSection(
+  document: Document,
+  invoice: unknown,
+  dateWords: (day: string) => string,
+  installments = false,
+) {
   const { el } = dom(document);
   if (!isInvoice(invoice)) return null;
   const { trigger, triggered_on, payments } = invoice;
@@ -201,7 +206,8 @@ export function dealInvoiceSection(document: Document, invoice: unknown, dateWor
       "section",
       { class: "deal-side-tile deal-invoice", "aria-labelledby": "deal-invoice-heading" },
       el("h2", { id: "deal-invoice-heading" }, "Invoice"),
-      children,
+      installments ? el("div", { "data-invoice-summary": "" }, children) : children,
+      installments ? el("div", { id: "dealInstallment" }) : null,
     );
   if (payments.length && payments.every((payment) => payment.paid_on))
     return head(el("p", null, "Invoice paid on ", dateWords(paid.at(-1) ?? "")));

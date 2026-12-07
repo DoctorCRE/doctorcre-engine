@@ -58,13 +58,15 @@ Show actionable steps with their instruction, owner, source and due date when kn
 
 ### The rest of Overview
 
-Activity and context support the decision without competing with the next work. Catch me up uses the exact deal and sourced evidence. A compact invoice summary explains whether it is triggered, sent or paid. Review a held invoice email beside the invoice summary. Confirm which installment gets the saved email date before moving the deal to Invoiced. Detailed invoice history belongs on Invoices. [Invoices](invoices.md)
+Activity and context support the decision without competing with the next work. Catch me up uses the exact deal and sourced evidence. The invoice summary shows whether the invoice is triggered, sent or paid. Record an installment with an optional invoice date before the gross commission or the owner's ladder is set. The summary shows **Split pending** for recorded installments awaiting allocation. Confirm which installment gets a held email's saved date before moving the deal to Invoiced. Detailed invoice history belongs on Invoices. [Invoices](invoices.md)
 
 <a name="L254-L256"></a>
 
 ### Plan
 
 Plan answers when and whether the deal is on pace. Recorded work is solid and estimated dates are dashed. A confirmed working date can anchor the main forecast even when the step has no typical length. Alongside work and partner checks keep their own dates. The Plan names the main step that first blocks estimates. Expected dates stay on the Plan and out of Home and Calendar. A phase imported without a recorded entry day shows an unknown age. A confirmed critical date follows its own review. A partner changing a step keeps Undo tied to the exact version created by that move. [Deal plan](../new-database.md#deal-plan)
+
+Open an automatically proved step to see the proof source and supporting records. A step with conflicting evidence shows **Proof conflict** in the list and the conflicting records in its details. Partner checks and skips identify the partner when known and show the saved reason for a skip.
 
 On a computer from 1024px wide, Plan is one flush surface and the page never scrolls (owner, 2026-12-04). The chart fills the top and scrolls inside, the filters and zoom share one row under it, and Milestones run along the bottom, so the chart starts right under the tabs. An opened item or Typical lengths takes a pane at the right. The chart opens at the finest zoom that shows the deal's phases and work whole. A critical date more than six months past the work, such as a lease end, stays off the chart's scale and keeps its date beside its name. Every bar and date holds 3:1 against the chart in each theme. A narrower screen lists the items in date order.
 
