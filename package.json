@@ -33,7 +33,7 @@
 		"test:compare": "node scripts/database-check.ts --compare",
 		"test:all": "node scripts/database-check.ts --all",
 		"build": "wrangler deploy --dry-run --outdir dist",
-		"check": "npm run check:engine && npm --prefix app run check",
+		"check": "npm run probe:diff && npm run check:engine && npm --prefix app run check:static && npm --prefix app run check:unit",
 		"check:engine": "npm run lint && npm run dead && node scripts/database-check.ts && npm run build",
 		"fix": "biome check --write",
 		"hooks:install": "git config --local core.hooksPath .githooks",
