@@ -604,3 +604,26 @@ test("Attention OS uses the signed-in proxy for sweep preferences, tier cursors,
     ...[...writes].map(([path, body]) => ["POST", path, body]),
   ]);
 });
+
+test("marketing revision dismissal forwards DELETE only for a post and slide position", async () => {
+  const path = "/api/engine/marketing/posts/00000000-0000-4000-8000-000000000001/visual-revision";
+  const forwarded = [];
+  const body = { idempotency_key: "00000000-0000-4000-8000-000000000002" };
+  const env = {
+    ...environment(),
+    PARTNER_APP: {
+      async fetch(req) {
+        forwarded.push([req.method, new URL(req.url).pathname, req.headers.get("x-carr-csrf"), await req.json()]);
+        return new Response(null, { status: 204 });
+      },
+    },
+  };
+  const remove = (target) => handleDoctorcreRequest(request(target, {
+    method: "DELETE", headers: { "x-carr-csrf": "fixture-csrf", "content-type": "application/json" },
+    body: JSON.stringify(body),
+  }), env);
+  assert.equal((await remove(path)).status, 405);
+  assert.equal((await remove(`${path}/first`)).status, 405);
+  assert.equal((await remove(`${path}/2`)).status, 204);
+  assert.deepEqual(forwarded, [["DELETE", `${path}/2`, "fixture-csrf", body]]);
+});
