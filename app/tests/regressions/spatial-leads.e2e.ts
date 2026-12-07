@@ -405,7 +405,7 @@ for (const [theme, assist] of [
       ]),
     );
     expect(detail.measured, "the open lead's controls were measured").toEqual(
-      expect.arrayContaining(["copyLeadLink edge", "detailStage edge"]),
+      expect.arrayContaining(["Close lead details edge", "detailStage edge"]),
     );
     expect(stage.measured, "the stage review's controls were measured").toEqual(
       expect.arrayContaining(["Cancel stage change edge", "saveStage edge"]),

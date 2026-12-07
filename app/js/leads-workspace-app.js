@@ -1329,7 +1329,11 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
   function focusLoadedLead(id, actor, email, { open, intent, focusStage }) {
     const linkedEntry = open && !intent && id === linkedLeadId ? $("detailBody").querySelector("[data-linked-entry]") : null;
     const emailEntry = email ? $("detailBody").querySelector(`.correspondence details[data-entry-key="${CSS.escape(email)}"]`) : null;
-    if (linkedEntry) linkedEntry.focus();
+    // Centered, the linked entry keeps room for the panels above it that are still loading.
+    if (linkedEntry) {
+      linkedEntry.focus({ preventScroll: true });
+      linkedEntry.scrollIntoView({ block: "center" });
+    }
     if (emailEntry) {
       emailEntry.open = true;
       emailEntry.querySelector("summary")?.focus();

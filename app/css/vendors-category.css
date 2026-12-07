@@ -314,21 +314,22 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
     }
     /* A full screen needs no fold line over its last row. */
     & #recordPanel::after { display: none; }
-    /* One head row: the vendor, its relationship, its actions and Close. */
+    /* One head row: the vendor, its relationship, its actions, Quick add and Close. */
     & .record-card .record-panel-head {
-      grid-template-columns: minmax(0, 1fr) auto auto auto;
+      grid-template-columns: minmax(0, 1fr) auto auto auto auto;
       column-gap: var(--space-4);
       margin: 0 calc(-1 * var(--focus-gutter)) var(--space-5);
       padding: var(--space-3) var(--focus-gutter);
     }
-    & .record-card :is(.record-panel-title, .record-relationship, .record-panel-actions, .panel-close) { grid-row: 1; align-self: center; }
+    & .record-card :is(.record-panel-title, .record-relationship, .record-panel-actions, .quick-add-trigger, .panel-close) { grid-row: 1; align-self: center; }
     & .record-card .record-panel-title { grid-column: 1; }
     & .record-card .record-relationship { grid-column: 2; }
     & .record-card .record-panel-actions { grid-column: 3; }
-    & .record-card .panel-close { grid-column: 4; }
+    & .record-card .quick-add-trigger { grid-column: 4; }
+    & .record-card .panel-close { grid-column: 5; }
     & .record-card .record-panel-status { grid-row: 2; }
     & .record-card .record-panel-head h2 { font-size: var(--font-size-4); }
-    & .record-card :is(.panel-back, .quick-add-trigger) { display: none; }
+    & .record-card .panel-back { display: none; }
     & .record-card .record-panel-body { gap: var(--space-6); }
   }
 }

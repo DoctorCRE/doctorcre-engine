@@ -714,7 +714,7 @@ for (const [width, theme] of [
 }
 
 for (const theme of ["light", "dark"] as const) {
-  test(`Banking keeps 11 whole vendor rows with one sideways territory row and 20 results in ${theme}`, async (t) => {
+  test(`Banking keeps 11 whole vendor rows with Territories and the filters on one row and 20 results in ${theme}`, async (t) => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
@@ -725,12 +725,8 @@ for (const theme of ["light", "dark"] as const) {
     await routeVendorResults(page, roster);
 
     await page.goto("http://localhost/vendors?category=banker&sort=name&mode=live");
-    const territories = page.getByRole("group", { name: "Territories" }).getByRole("button");
-    await territories.last().waitFor();
-    assert.equal(
-      await territories.evaluateAll((tiles) => new Set(tiles.map((tile) => tile.getBoundingClientRect().top)).size),
-      1,
-    );
+    const territories = page.locator("#vendorTerritoryPicker");
+    await territories.waitFor();
     const table = page.locator(".list-region");
     const wholeRows = () =>
       table.evaluate((element) => {
@@ -759,6 +755,11 @@ for (const theme of ["light", "dark"] as const) {
     const initialRows = await wholeRows();
     assert.ok(initialRows >= 11, `initial table shows ${initialRows} whole vendor rows`);
     const filters = territories.or(page.getByRole("group", { name: "Show only" }).getByRole("button"));
+    assert.equal(
+      await filters.evaluateAll((buttons) => new Set(buttons.map((button) => button.getBoundingClientRect().top)).size),
+      1,
+      "Territories and the filters share one row",
+    );
     const obscuredFilters = () =>
       filters.evaluateAll((buttons) =>
         buttons
@@ -769,9 +770,9 @@ for (const theme of ["light", "dark"] as const) {
           })
           .map((button) => button.textContent?.trim()),
       );
-    await expect(filters).toHaveCount(30);
+    await expect(filters).toHaveCount(9);
     await selectRecord(page, "Demo Partner 01", 1280);
-    assert.deepEqual(await obscuredFilters(), [], "selecting a vendor keeps all 30 filters clickable");
+    assert.deepEqual(await obscuredFilters(), [], "selecting a vendor keeps every filter clickable");
     assert.deepEqual(await obscuredFacts(), [], "selecting a vendor keeps all 11 rows readable");
 
     const toggle = page.getByRole("button", { name: "Group selection", exact: true });
@@ -795,7 +796,7 @@ for (const theme of ["light", "dark"] as const) {
     await table.evaluate((element) => {
       element.scrollTop = 0;
     });
-    assert.deepEqual(await obscuredFilters(), [], "a full selection keeps all 30 filters clickable");
+    assert.deepEqual(await obscuredFilters(), [], "a full selection keeps every filter clickable");
     assert.deepEqual(await obscuredFacts(), [], "a full selection keeps all 11 rows readable");
 
     await toggle.press("Space");
@@ -826,7 +827,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.keyboard.press("Escape");
     await expect(tray).toBeHidden();
     await expect(toggle).toBeFocused();
-    assert.deepEqual(await obscuredFilters(), [], "Escape restores access to all 30 filters");
+    assert.deepEqual(await obscuredFilters(), [], "Escape restores access to every filter");
     assert.deepEqual(await obscuredFacts(), [], "Escape reveals all 11 Territory and Location values");
     assert.equal(await wholeRows(), initialRows, "collapsing the results takes no height from the table");
     await toggle.press("Enter");
@@ -837,7 +838,7 @@ for (const theme of ["light", "dark"] as const) {
     await expect(results.getByText("Undone", { exact: true })).toBeVisible();
     await tray.getByRole("button", { name: "Close", exact: true }).click();
     await expect(toggle).toBeFocused();
-    assert.deepEqual(await obscuredFilters(), [], "Close restores access to all 30 filters");
+    assert.deepEqual(await obscuredFilters(), [], "Close restores access to every filter");
     assert.deepEqual(await obscuredFacts(), [], "Close reveals all 11 Territory and Location values");
     await selectRecord(page, "Demo Partner 21", 1280);
     await expect(tray).toBeHidden();

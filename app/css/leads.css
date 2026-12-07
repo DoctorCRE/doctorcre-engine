@@ -194,16 +194,17 @@ dialog::backdrop { background: var(--scrim); }
 .detail-summary .detail-actions { flex: 1 1 auto; justify-content: flex-end; margin: 0; }
 .detail-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(14rem, .9fr); gap: var(--space-5); margin-bottom: var(--space-5); }
 /* A lead's general location: the territory drawn still, its market ringed. */
-.lead-location-body { display: grid; gap: var(--space-2); }
+/* The picture keeps one height, so the panel holds its place while it loads and nothing below it moves. */
+.lead-location-body { display: grid; grid-template-rows: 9rem auto; gap: var(--space-2); }
 .lead-location-body > p:not(.empty) { color: var(--fg); font-size: var(--font-size-2); }
 .lead-location-body small { color: var(--fg-muted); font-size: var(--font-size-1); }
-.lead-location-map { --map-border: var(--fg-muted); display: block; width: 100%; height: auto; max-height: 11rem; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); }
+.lead-location-map { --map-border: var(--fg-muted); display: block; width: 100%; height: 100%; background: var(--map-water); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); }
 .lead-location-map .water { fill: var(--map-water); }
 .lead-location-map .context { fill: var(--map-context); stroke: var(--map-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .lead-location-map .land { fill: var(--map-land); stroke: var(--map-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .lead-location-map .area { fill: var(--accent); fill-opacity: .18; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .lead-location-map .spot { fill: var(--accent-ink, var(--fg)); stroke: var(--surface-1); stroke-width: 2; vector-effect: non-scaling-stroke; }
-.lead-location .empty { padding: 0; }
+.lead-location .empty { padding: 0; align-self: center; }
 /* The Updated time is a quiet line under the board, not part of its title. */
 .leads-footer { margin-top: var(--space-2); color: var(--fg-quiet); font-size: var(--font-size-1); text-align: right; }
 .leads-footer time { font-variant-numeric: tabular-nums; }

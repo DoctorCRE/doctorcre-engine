@@ -80,21 +80,41 @@ for (const state of ["heavy", "populated", "sparse"] as const)
         await browser.setViewport(viewport);
         await openCategory(app, browser, vendorCategoryPath(state));
         const fits: Record<string, CategoryFit> = { list: await categoryFit(browser) };
+        const at = `${state} ${viewport.width}x${viewport.height}`;
+        // A vendor opens as a full-screen focus view over the list, its head pinned while its sections scroll.
         await openCard(browser, row);
-        fits.card = await categoryFit(browser);
+        const card = await categoryFit(browser);
+        const cardReport = `${at} card: ${JSON.stringify(card)}`;
+        expect([card.cardCovers, card.cardModal, card.cardHeadSticky, card.selected], cardReport).toEqual([
+          true,
+          true,
+          true,
+          1,
+        ]);
+        expect(card.page, cardReport).toBeLessThanOrEqual(0);
+        expect(card.sideways, cardReport).toBeLessThanOrEqual(0);
+        if (state === "heavy") expect(card.cardScrolls, cardReport).toBe(true);
+        await browser.keyboard.press("Escape");
+        await expect(browser.locator("#recordPanel")).toBeHidden();
         await browser.locator("#tableFilters [data-quiet-filter]").click();
         await expect(browser.locator('#tableFilters [data-quiet-filter][aria-pressed="true"]')).toBeVisible();
         await settled(browser);
         fits.quiet = await categoryFit(browser);
-        await browser.locator("#vendorTerritories > button").nth(1).click();
-        await expect(browser.locator('#vendorTerritories > button[aria-pressed="true"]').first()).toBeVisible();
+        // Territories opens its choices in a popover under the button, inside the screen.
+        await browser.locator("#vendorTerritoryPicker").click();
+        await expect(browser.locator("#vendorTerritoryList")).toBeVisible();
+        await settled(browser);
+        expect(await territoryPicker(browser), at).toEqual({ inside: true, below: true, clipped: [] });
+        await browser.locator("#vendorTerritoryList [data-market-filter]").nth(1).click();
+        await expect(browser.locator("#vendorTerritoryList")).toBeHidden();
+        await expect(browser.locator("#vendorTerritoryPicker .territory-picker-pill")).toBeVisible();
         await settled(browser);
         fits.territory = await categoryFit(browser);
         await browser.locator("#searchInput").fill("Partner 0");
         await settled(browser);
         fits.search = await categoryFit(browser);
         for (const [name, fit] of Object.entries(fits)) {
-          const report = `${state} ${name} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
+          const report = `${at} ${name}: ${JSON.stringify(fit)}`;
           expect(fit.page, report).toBeLessThanOrEqual(0);
           expect(fit.region, report).toBeLessThanOrEqual(0);
           // The surface starts 12px under the top bar, like Home, the Deals board and a deal's tabs.
@@ -106,20 +126,9 @@ for (const state of ["heavy", "populated", "sparse"] as const)
           expect(fit.stripRows, report).toEqual([1, 1]);
           expect(fit.tallRows, report).toEqual([]);
           expect(fit.clipped, report).toEqual([]);
-          // The territories and filters are the surface's bar: opening a card never moves them.
-          expect(fit.bar, report).toEqual(fits.list?.bar);
-          if (name === "list") continue;
-          // The card is the surface's right pane, beside a table that keeps its one-line columns.
-          expect(fit.cardInside, report).toBe(true);
-          expect(fit.cardWidth, report).toBeGreaterThanOrEqual(340);
-          expect(fit.cardWidth, report).toBeLessThanOrEqual(420);
-          expect(fit.cardShare, report).toBeLessThanOrEqual(0.4);
-          expect(fit.listWidth, report).toBeGreaterThanOrEqual(560);
-          expect(fit.cardHeadSticky, report).toBe(true);
-          if (name === "card") expect(fit.selected, report).toBe(1);
+          // Territories and the filters are the surface's bar: no filter, territory or search moves it up or down.
+          expect(fit.barRows, report).toEqual(fits.list?.barRows);
         }
-        // The rich card outgrows its pane at every size, so it scrolls itself and marks its fold.
-        if (state === "heavy") expect(fits.card?.cardScrolls, `${viewport.width}x${viewport.height}`).toBe(true);
         await browser.keyboard.press("Escape");
       }
     },
@@ -148,7 +157,7 @@ for (const [theme, assist] of [
         [theme, assist] as const,
       );
       await settled(browser);
-      await browser.locator("#vendorTerritories > button").first().focus();
+      await browser.locator("#vendorTerritoryPicker").focus();
       await browser.keyboard.press("Tab");
       await browser.keyboard.press("Shift+Tab");
       const territoryFocus = await browser.evaluate(() => {
@@ -156,7 +165,7 @@ for (const [theme, assist] of [
         if (!(target instanceof HTMLElement)) return null;
         const style = getComputedStyle(target);
         return {
-          visible: target.matches("#vendorTerritories > button:focus-visible"),
+          visible: target.matches("#vendorTerritoryPicker:focus-visible"),
           offset: style.outlineOffset,
           width: style.outlineWidth,
         };
@@ -164,6 +173,12 @@ for (const [theme, assist] of [
       expect(territoryFocus).toEqual({ visible: true, offset: "-2px", width: "2px" });
       const list = await categoryContrast(browser);
       expect(list.measured).toEqual(expect.arrayContaining(["focused control ring"]));
+      await browser.keyboard.press("Enter");
+      await expect(browser.locator("#vendorTerritoryList")).toBeVisible();
+      await settled(browser);
+      const picker = await categoryContrast(browser);
+      await browser.keyboard.press("Escape");
+      await expect(browser.locator("#vendorTerritoryList")).toBeHidden();
       await browser.locator("#tableFilters [data-quiet-filter]").click();
       await expect(browser.locator('#tableFilters [data-quiet-filter][aria-pressed="true"]')).toBeVisible();
       await settled(browser);
@@ -189,7 +204,7 @@ for (const [theme, assist] of [
       await browser.keyboard.press("Tab");
       const edit = await categoryContrast(browser);
       await browser.keyboard.press("Escape");
-      for (const [state, { text, marks }] of Object.entries({ list, quiet, card, park, edit })) {
+      for (const [state, { text, marks }] of Object.entries({ list, picker, quiet, card, park, edit })) {
         expect(text, `text under 4.5:1 in the ${state}`).toEqual([]);
         expect(marks, `tiles, chips, fields, shapes, selection and fold cues under 3:1 in the ${state}`).toEqual([]);
       }
@@ -197,17 +212,20 @@ for (const [theme, assist] of [
       expect(edit.measured).toEqual(
         expect.arrayContaining(["Edit field edge", "Stage edge", "Save changes edge", "focused control ring"]),
       );
-      expect([...list.measured, ...quiet.measured, ...card.measured], "the open controls were measured").toEqual(
+      expect(
+        [...list.measured, ...picker.measured, ...quiet.measured, ...card.measured],
+        "the open controls were measured",
+      ).toEqual(
         expect.arrayContaining([
           "territory edge",
+          "territory choices edge",
           "filter edge",
           "chosen territory",
           "chosen filter",
           "search edge",
           "relationship shape",
-          "vendorTerritories fold cue",
-          // A phone shows the card in place of the list, so only a computer shows the chosen row and the panes' folds.
-          ...(phone ? ["actions popover edge"] : ["chosen row", "listRegion fold cue", "recordPanel fold cue"]),
+          // The vendor covers the list on every screen; only a computer's list shows its fold.
+          ...(phone ? ["actions popover edge"] : ["listRegion fold cue"]),
         ]),
       );
     },
@@ -244,9 +262,10 @@ for (const viewport of [
       const card = await categoryPhone(browser);
       expect(card.sideways, report(card)).toBeLessThanOrEqual(0);
       expect(card.cardClipped, report(card)).toEqual([]);
-      // Below a computer the card is a drawer over the list with Back, never a squeeze beside it.
-      expect(card.drawer, report(card)).toEqual({ modal: true, back: true, insideScreen: true });
-      await browser.locator("#recordBack").click();
+      // A phone's card covers the list with Back; from a small window up the vendor takes the screen and closes with x.
+      const phoneCard = viewport.width < 768;
+      expect(card.drawer, report(card)).toEqual({ modal: true, back: phoneCard, insideScreen: true });
+      await browser.locator(phoneCard ? "#recordBack" : "#recordClose").click();
       await expect(browser.locator("#recordPanel")).toBeHidden();
       await expect(row).toBeVisible();
       expect((await categoryPhone(browser)).sideways).toBeLessThanOrEqual(0);
@@ -264,7 +283,7 @@ for (const viewport of [
       await expect(browser.locator("#relationshipMenu .rel-reason-form textarea")).toBeFocused();
       await browser.keyboard.press("Escape");
       await expect(browser.locator("#relationshipMenu")).toBeHidden();
-      // A drawer steps aside for the large relationships view, whose Back takes focus and a tap, then returns.
+      // The vendor steps aside for the large relationships view, whose Back takes focus and a tap, then returns.
       if (viewport.width >= 768) {
         await browser.locator("#recordPanel .client-deal-open").click();
         await expect(browser.locator(".client-deal-opened .client-deal-control")).toBeFocused();
@@ -282,7 +301,7 @@ for (const viewport of [
         expect(opened, report(opened)).toEqual({ inert: false, hit: true, modal: null });
         await browser.locator(".client-deal-opened .client-deal-control").click();
         await expect(browser.locator("#recordPanel .client-deal-open")).toBeFocused();
-        expect((await categoryPhone(browser)).drawer).toEqual({ modal: true, back: true, insideScreen: true });
+        expect((await categoryPhone(browser)).drawer).toEqual({ modal: true, back: false, insideScreen: true });
       }
     },
   );
@@ -366,13 +385,19 @@ function categoryFit(browser: Browser) {
       region: slot ? slot.scrollHeight - slot.clientHeight : 0,
       frameBottom: frame ? frame.bottom - innerHeight : Number.POSITIVE_INFINITY,
       inset: frame && slot ? Math.round(frame.top - slot.getBoundingClientRect().top) : null,
-      bar: strips.map(rect),
+      barRows: strips.map((strip) => {
+        const box = rect(strip);
+        return box ? [box[1], box[3]] : null;
+      }),
       stripRows: strips.map(
         (strip) =>
-          new Set([...(strip?.children ?? [])].map((chip) => Math.round(chip.getBoundingClientRect().top))).size,
+          new Set(
+            [...(strip?.children ?? [])]
+              .filter((chip) => chip.checkVisibility())
+              .map((chip) => Math.round(chip.getBoundingClientRect().top)),
+          ).size,
       ),
       listHeight: list?.getBoundingClientRect().height ?? 0,
-      listWidth: list?.getBoundingClientRect().width ?? 0,
       contained: [list, cardBox && card]
         .filter((node): node is HTMLElement => Boolean(node))
         .every((node) => getComputedStyle(node).overscrollBehaviorY === "contain"),
@@ -381,22 +406,37 @@ function categoryFit(browser: Browser) {
         .filter((row) => row.getBoundingClientRect().height > 40)
         .map((row) => row.textContent?.trim().slice(0, 30)),
       selected: document.querySelectorAll("#recordList .record-row.selected").length,
-      cardInside: Boolean(
-        frame &&
-          cardBox &&
-          cardBox.top >= frame.top - 1 &&
-          cardBox.bottom <= frame.bottom + 1 &&
-          cardBox.right <= frame.right + 1 &&
-          cardBox.left >= frame.left,
+      cardCovers: Boolean(
+        cardBox &&
+          cardBox.left <= 0 &&
+          cardBox.top <= 0 &&
+          cardBox.right >= innerWidth &&
+          cardBox.bottom >= innerHeight,
       ),
-      cardShare: frame && cardBox ? cardBox.width / frame.width : 0,
-      cardWidth: cardBox ? Math.round(cardBox.width) : 0,
+      cardModal: card?.getAttribute("aria-modal") === "true",
       cardScrolls: card ? card.scrollHeight > card.clientHeight : false,
       cardHeadSticky: [card?.querySelector(".record-panel-head")].some(
         (head) => head && getComputedStyle(head).position === "sticky",
       ),
-      clipped: [...document.querySelectorAll("#vendorTerritories > button, #tableFilters > button, .list-head button")]
+      clipped: [...document.querySelectorAll("#vendorTerritoryPicker, #tableFilters > button, .list-head button")]
         .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim()),
+    };
+  });
+}
+
+/** The open Territories popover: inside the screen, under its button, every choice whole. */
+function territoryPicker(browser: Browser) {
+  return browser.evaluate(() => {
+    const list = document.getElementById("vendorTerritoryList")?.getBoundingClientRect();
+    const button = document.getElementById("vendorTerritoryPicker")?.getBoundingClientRect();
+    return {
+      inside: Boolean(
+        list && list.left >= 0 && list.top >= 0 && list.right <= innerWidth && list.bottom <= innerHeight,
+      ),
+      below: Boolean(list && button && list.top >= button.bottom - 1),
+      clipped: [...document.querySelectorAll("#vendorTerritoryList > button")]
+        .filter((node) => node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
     };
   });
@@ -440,7 +480,11 @@ function categoryPhone(browser: Browser) {
       sideways: document.documentElement.scrollWidth - innerWidth,
       stripRows: strips.map(
         (strip) =>
-          new Set([...(strip?.children ?? [])].map((chip) => Math.round(chip.getBoundingClientRect().top))).size,
+          new Set(
+            [...(strip?.children ?? [])]
+              .filter((chip) => chip.checkVisibility())
+              .map((chip) => Math.round(chip.getBoundingClientRect().top)),
+          ).size,
       ),
       rowLines: [...new Set(rows.map(lineCount))],
       longRows: rows
@@ -448,9 +492,7 @@ function categoryPhone(browser: Browser) {
         .map((row) => row.textContent?.trim().slice(0, 60))
         .slice(0, 3),
       covered,
-      clipped: [
-        ...document.querySelectorAll("#vendorTerritories > button, #tableFilters > button, .app-layout-tabs button"),
-      ]
+      clipped: [...document.querySelectorAll("#vendorTerritoryPicker, #tableFilters > button, .app-layout-tabs button")]
         .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
         .map((node) => node.textContent?.trim()),
       cardClipped: [...(card?.querySelectorAll("button, h2, h3, h4, .panel-back") ?? [])]
@@ -535,9 +577,10 @@ function categoryContrast(browser: Browser) {
     const fold = (node: Element, side: "borderTopColor" | "borderRightColor") =>
       edge(node.firstElementChild ?? node, getComputedStyle(node, "::after")[side]);
     const marks: (readonly [string, number])[] = [
-      ...pick("#vendorTerritories > button").map((tile) => ["territory edge", edge(tile, border(tile))] as const),
+      ...pick("#vendorTerritoryPicker").map((tile) => ["territory edge", edge(tile, border(tile))] as const),
+      ...pick("#vendorTerritoryList").map((list) => ["territory choices edge", edge(list, border(list))] as const),
       ...pick("#tableFilters > button").map((chip) => ["filter edge", edge(chip, border(chip))] as const),
-      ...pick('#vendorTerritories > button[aria-pressed="true"]').map(
+      ...pick('#vendorTerritoryList > button[aria-pressed="true"]').map(
         (tile) => ["chosen territory", ring(tile)] as const,
       ),
       ...pick('#tableFilters > button[aria-pressed="true"]').map((chip) => ["chosen filter", ring(chip)] as const),
@@ -559,7 +602,7 @@ function categoryContrast(browser: Browser) {
       ...[document.getElementById("recordActions")]
         .filter((menu): menu is HTMLElement => Boolean(menu?.matches(":popover-open")))
         .map((menu) => ["actions popover edge", edge(menu, border(menu))] as const),
-      ...pick("#vendorTerritories, #tableFilters")
+      ...pick("#tableFilters")
         .filter((strip) => getComputedStyle(strip, "::after").display !== "none")
         .map((strip) => [`${strip.id} fold cue`, fold(strip, "borderRightColor")] as const),
       ...pick("#listRegion")
