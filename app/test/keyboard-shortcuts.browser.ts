@@ -1175,25 +1175,24 @@ for (const width of [1440, 390]) {
     assert.ok(firstId && secondId);
 
     const reopenBtn = page.getByRole("button", { name: "Reopen last record", exact: true });
-    assert.equal(await reopenBtn.isVisible(), false, "no slot before a close");
+    assert.equal(await reopenBtn.count(), 0, "no slot before a close");
     assert.equal(await dispatchReopenShortcut(page), false, "shortcut does nothing with empty slot");
 
     // Close A then open & close B: latest eligible close is B.
     await rows.nth(0).click();
     await page.locator("#recordTitle").waitFor();
     await page.waitForFunction(() => document.querySelector("#recordTitle")?.textContent !== "Opening…");
-    assert.equal(await reopenBtn.isVisible(), false, "hidden while record is open");
+    assert.equal(await reopenBtn.count(), 0, "hidden while record is open");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed while panel is open");
     await page.locator("#recordClose").click();
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
+    assert.equal(await reopenBtn.count(), 0, "closing a record creates no header button");
 
     await rows.nth(1).click();
     await page.waitForFunction(() => document.querySelector("#recordTitle")?.textContent !== "Opening…");
-    assert.equal(await reopenBtn.isVisible(), false, "hidden while second record is open");
+    assert.equal(await reopenBtn.count(), 0, "hidden while second record is open");
     await page.locator("#recordClose").click();
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Suppressed inside inputs and while another modal is open.
     await page.locator("#searchInput").focus();
@@ -1203,18 +1202,16 @@ for (const width of [1440, 390]) {
 
     await page.keyboard.press("?");
     await helpDialog(page).waitFor();
-    assert.equal(await reopenBtn.isVisible(), false, "hidden while modal dialog is open");
+    assert.equal(await reopenBtn.count(), 0, "hidden while modal dialog is open");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed while modal dialog is open");
     await page.keyboard.press("Escape");
     await page.locator("dialog.keyboard-shortcuts").waitFor({ state: "detached" });
-    await reopenBtn.waitFor({ state: "visible" });
 
-    // Host-scoped: switching to People worth meeting hides the Categories/list slot.
+    // The Categories slot belongs to its host view.
     await page.getByRole("button", { name: "People worth meeting", exact: true }).click();
-    assert.equal(await reopenBtn.isVisible(), false, "hidden on another host view");
+    assert.equal(await reopenBtn.count(), 0, "hidden on another host view");
     assert.equal(await dispatchReopenShortcut(page), false, "suppressed on another host view");
     await page.getByRole("button", { name: "Categories", exact: true }).click();
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Fresh read on keyboard reopen: shows updated live data and moves focus to title.
     renamed = "Renamed Synthetic Vendor B";
@@ -1224,14 +1221,13 @@ for (const width of [1440, 390]) {
     await page.waitForFunction((expected) => document.querySelector("#recordTitle")?.textContent === expected, renamed);
     assert.ok(detailReads > readsBefore, "reopen performs a fresh read");
     assert.equal(await isFocused(page.locator("#recordTitle")), true, "focus moves to reopened record title");
-    assert.equal(await reopenBtn.isVisible(), false, "hidden once reopened");
+    assert.equal(await reopenBtn.count(), 0, "hidden once reopened");
 
-    // Denial/not-found on visible button reopen shows clean unavailable state without stale data.
+    // Denial uses the unavailable state and clears the prior record.
     await page.locator("#recordClose").click();
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
     denyStatus = 403;
-    await reopenBtn.click();
+    assert.equal(await dispatchReopenShortcut(page), true);
     await page.waitForFunction(() => document.querySelector("#recordTitle")?.textContent === "Record unavailable");
     assert.equal(await isFocused(page.locator("#recordTitle")), true, "focus moves to title even when unavailable");
     assert.equal(await page.locator("#recordBody").getByText(renamed).count(), 0, "no stale fields remain");
@@ -1241,7 +1237,7 @@ for (const width of [1440, 390]) {
     // Slot does NOT survive reload (Q09).
     await page.reload();
     await page.locator("#directoryTiles, .record-row").first().waitFor();
-    assert.equal(await reopenBtn.isVisible(), false, "slot clears on reload");
+    assert.equal(await reopenBtn.count(), 0, "slot clears on reload");
     assert.equal(await dispatchReopenShortcut(page), false, "shortcut inactive after reload");
   });
 
@@ -1276,22 +1272,21 @@ for (const width of [1440, 390]) {
     assert.ok(secondId);
 
     const reopenBtn = page.getByRole("button", { name: "Reopen last record", exact: true });
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
 
     // Close Lead A then open & close Lead B.
     await cards.nth(0).locator(".lead-open").click();
     await page.locator("#leadDetail[open] #detailStage").waitFor();
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
     assert.equal(await dispatchReopenShortcut(page), false);
     await page.locator("#closeDetail").click();
     await page.locator("#leadDetail").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
+    assert.equal(await reopenBtn.count(), 0, "closing a lead creates no header button");
 
     await cards.nth(1).locator(".lead-open").click();
     await page.locator("#leadDetail[open] #detailStage").waitFor();
     await page.locator("#closeDetail").click();
     await page.locator("#leadDetail").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Suppressed inside search input and while another modal is open.
     await page.locator("#leadSearch").focus();
@@ -1301,11 +1296,10 @@ for (const width of [1440, 390]) {
 
     await page.keyboard.press("?");
     await helpDialog(page).waitFor();
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
     assert.equal(await dispatchReopenShortcut(page), false);
     await page.keyboard.press("Escape");
     await page.locator("dialog.keyboard-shortcuts").waitFor({ state: "detached" });
-    await reopenBtn.waitFor({ state: "visible" });
 
     // Fresh read on keyboard reopen shows updated data and moves focus to #detailTitle.
     renamed = "Renamed Synthetic Lead B";
@@ -1319,14 +1313,13 @@ for (const width of [1440, 390]) {
       "detailTitle",
       "focus moves to reopened lead title",
     );
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
 
-    // Denial/missing on visible Reopen button shows clean Record unavailable and clears stale body.
+    // A missing record clears the prior record.
     await page.locator("#closeDetail").click();
     await page.locator("#leadDetail").waitFor({ state: "hidden" });
-    await reopenBtn.waitFor({ state: "visible" });
     missingLead = true;
-    await reopenBtn.click();
+    assert.equal(await dispatchReopenShortcut(page), true);
     await page.waitForFunction(() => document.querySelector("#detailTitle")?.textContent === "Record unavailable");
     assert.equal(await isFocused(page.locator("#detailTitle")), true);
     assert.equal(await page.locator("#detailBody #detailStage").count(), 0, "no stale lead controls remain");
@@ -1336,7 +1329,7 @@ for (const width of [1440, 390]) {
     // Slot clears on reload (Q09).
     await page.reload();
     await cards.first().waitFor();
-    assert.equal(await reopenBtn.isVisible(), false);
+    assert.equal(await reopenBtn.count(), 0);
     assert.equal(await dispatchReopenShortcut(page), false);
   });
 }

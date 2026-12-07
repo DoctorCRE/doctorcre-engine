@@ -614,24 +614,36 @@ test("Edit does not open for a record the partner has already left", async (t) =
 });
 
 test("Using an existing record that is already a vendor opens it", async (t) => {
+  const existingVendor = "00000000-0000-4000-8000-000000000002";
   const { page, sent } = await setup(t, "/vendors?all=true", ({ path }) =>
     path === "/api/engine/parties"
       ? {
           status: 409,
-          json: { error: "party_exists", candidates: [{ id: other, name: "Example Lending", city: null }] },
+          json: { error: "party_exists", candidates: [{ id: existingVendor, name: "Demo Partner 02", city: null }] },
         }
-      : { status: 409, json: { error: "already_vendor", party_id: other } },
+      : { status: 409, json: { error: "already_vendor", party_id: existingVendor } },
   );
   await page.getByRole("button", { name: "New vendor" }).click();
   const dialog = page.getByRole("dialog", { name: "New vendor" });
-  await dialog.getByLabel("Name").fill("Example Lending");
+  await dialog.getByLabel("Name").fill("Demo Partner 02");
   await dialog.getByRole("button", { name: "Save vendor" }).click();
+  const use = dialog.getByRole("button", { name: "Use Demo Partner 02" });
+  await use.waitFor();
   assert.equal(await dialog.getByText("An existing record keeps its own").count(), 0);
-  await dialog.getByRole("button", { name: "Use Example Lending" }).click();
-  await page.waitForURL(`**/vendors?all=true&record=${other}`);
+  await use.click();
   await page.getByText("This record is already a vendor, so it is open now.").waitFor();
+  await page.locator("#recordPanel").getByRole("heading", { name: "Demo Partner 02" }).waitFor();
+  const opened = new URL(page.url());
+  assert.equal(opened.pathname, "/vendors");
+  assert.equal(opened.searchParams.get("all"), "true");
+  assert.equal(opened.searchParams.get("record"), existingVendor);
   assert.equal(await dialog.count(), 0);
-  assert.equal(posts(sent).length, 2);
+  const writes = posts(sent);
+  assert.deepEqual(
+    writes.map((call) => call.path),
+    ["/api/engine/parties", "/api/engine/vendors"],
+  );
+  assert.equal(writes[1]?.body?.party_id, existingVendor);
 });
 
 test("A client saved while unconfirmed opens instead of refusing after an edit", async (t) => {

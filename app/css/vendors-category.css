@@ -53,7 +53,7 @@ body[data-directory="vendors"]:has(#directoryTiles[hidden]):not([data-directory-
   & .record-item > [data-quick-menu] { color: var(--fg-muted); }
 
   /* The card's controls and menus hold 3:1 edges too. */
-  & #recordPanel :is(.rel-button, .reopen-record, .action:not(.primary-action)) { border-color: var(--vendor-edge); }
+  & #recordPanel :is(.rel-button, .action:not(.primary-action)) { border-color: var(--vendor-edge); }
   & #recordPanel :is(.rel-menu, .record-panel-actions:popover-open) { border-color: var(--vendor-edge); }
   & :is(#recordPanel, dialog.party-editor) :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not([aria-invalid="true"]) { border-color: var(--vendor-edge); }
   /* A light accent fill is too pale for its edge, so a primary button is outlined in the accent's text color. */

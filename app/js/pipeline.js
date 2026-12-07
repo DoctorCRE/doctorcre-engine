@@ -77,7 +77,6 @@ import {
 import { uuidv4 } from './uuid.js';
 import { linkedRecordNodes } from './ui-record-links.generated.js';
 import { mountVisibilityPoll } from './visibility-poll.mjs';
-import { mountSavedListViews } from './ui-saved-list-views.generated.js';
 import { mountDealsBoardControls } from './ui-deals-board-controls.generated.js';
 import { bindNoteBullets } from './ui-note-bullets.generated.js';
 import { pageScroller } from './touch-layout.js';
@@ -137,7 +136,7 @@ const state = {
   unplaced: 0,
 };
 
-let prospects, listViewsTrigger, boardControls;
+let prospects, boardControls;
 /** The phase Home linked to, focused once on the first painted board. */
 let linkedColumn = incomingScope.get('column');
 
@@ -810,7 +809,6 @@ function boardControlsState() {
 
 function syncBoardControls() {
   boardControls?.update(boardControlsState());
-  if (listViewsTrigger) listViewsTrigger.hidden = !(state.view === 'list' && state.boardRead);
 }
 
 function mountBoardControls() {
@@ -970,43 +968,6 @@ function writeDealFilters() {
   writeWorkspaceHistory({}, url);
   syncBoardControls();
   renderBoard();
-}
-
-function mountDealListViews() {
-  listViewsTrigger = mountSavedListViews($('dealsBoardControls').parentElement, {
-    feedbackAfter: $('boardLive'),
-    list: () => 'deals-list',
-    actor: async () => {
-      const actor = state.selfActor;
-      if (state.view !== 'list' || !state.boardRead || !actor) return null;
-      const session = privateSession();
-      if (!session) return actor;
-      const verified = await session.verify();
-      return verified.actor.slug === state.selfActor && state.view === 'list' ? verified.actor.slug : null;
-    },
-    capture: () => new URLSearchParams({
-      owner: state.personalScope ? 'me' : state.filter,
-      filter: state.scopeFilter,
-      group: state.list.groupBy,
-    }).toString(),
-    apply: saved => {
-      const params = new URLSearchParams(saved);
-      const owner = params.get('owner') || 'all';
-      const filter = params.get('filter') || 'all';
-      const group = params.get('group') || 'phase';
-      const validOwner = owner === 'me' || OWNER_FILTERS.some(entry => entry.value === owner);
-      const validFilter = scopeFilters.has(filter);
-      const validGroup = listGrouping.has(group);
-      state.personalScope = owner === 'me';
-      state.filter = state.personalScope ? state.selfActor : validOwner ? owner : 'all';
-      state.scopeFilter = validFilter ? filter : 'all';
-      state.list.groupBy = validGroup ? group : 'phase';
-      saveDealListPreferences();
-      writeDealFilters();
-      return !(validOwner && validFilter && validGroup);
-    },
-  });
-  listViewsTrigger.hidden = true;
 }
 
 function applyBoardSnapshot(board, { ticket }) {
@@ -5220,7 +5181,6 @@ async function boot() {
   state.client = resolved.mode === 'live' ? createLiveClient() : await (await import("./fixture-client.js")).createFixtureClient(resolved.options);
   mountDock();
   mountBoardControls();
-  mountDealListViews();
   wire();
   syncBoardControls();
   mountNotificationBadge(state.client);

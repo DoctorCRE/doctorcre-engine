@@ -321,7 +321,6 @@ export function screenFor(
     live = false,
     light = false,
     afterList = false,
-    reopen = false,
   }: {
     view?: string;
     layout?: "desktop" | "phone";
@@ -332,7 +331,6 @@ export function screenFor(
     live?: boolean;
     light?: boolean;
     afterList?: boolean;
-    reopen?: boolean;
   } = {},
 ) {
   const url = new URL(view, origin);
@@ -478,8 +476,6 @@ export function screenFor(
             ["All", "Joe", "Dell"].map((label) => button(label, (owner ?? "all") === label.toLowerCase())),
             { name: "Record scope" },
           ),
-          ...(reopen && !meetings ? [button("Reopen last record")] : []),
-          ...(!meetings ? [button("Views")] : []),
         ],
         { name: "Vendors views" },
       ),

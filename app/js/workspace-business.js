@@ -4,7 +4,6 @@ import { createSharedNote, sharedNoteForm, sharedNotesOn } from "./leads-workspa
 import { mountEngineDirectorySelection } from "./ui-directory-selection.generated.js";
 import { quickAddParty } from "./ui-quick-add.generated.js";
 import { privateSession, sessionFetch } from "./private-session.js";
-import { mountSavedListViews } from "./ui-saved-list-views.generated.js";
 import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
 import { directoryTilePlaceholder } from "./ui-page-placeholders.generated.js";
@@ -113,16 +112,13 @@ const drawerWidth = window.matchMedia("(max-width: 1023px)");
 drawerWidth.addEventListener("change", () => applyPanelModality());
 
 const directoryViews = [...document.querySelectorAll("[data-directory-view]")];
-let savedViewsTrigger;
 let reopenLastRecord = null;
 let pageOriginHref = null;
 let lastHistoryIndex = window.navigation?.currentEntry?.index ?? null;
 function showDirectoryView(name) {
   document.body.dataset.directoryView = name;
-  if (savedViewsTrigger) savedViewsTrigger.hidden = name !== "list";
   if (name === "meetings") renderVendorTerritories();
   for (const button of directoryViews) button.setAttribute("aria-pressed", String(button.dataset.directoryView === name));
-  reopenLastRecord?.refresh();
 }
 
 const scopeButtons = dom.scopeSwitch ? [...dom.scopeSwitch.querySelectorAll("[data-owner]")] : [];
@@ -2304,7 +2300,6 @@ function applyLocation({ reason = "initial", restoreScroll = null, relationshipR
     renderRecordPanel();
     if (viewModeChanged) focusWithoutScrolling(dom.panelTitle);
   }
-  reopenLastRecord?.refresh();
   // Last, so it corrects any scroll a focus move would otherwise have caused. Instant, because
   // "auto" follows the page's smooth scrolling and a new list would paint near the old bottom.
   if (typeof restoreScroll === "number") pageScroller().scrollTo({ top: restoreScroll, behavior: "instant" });
@@ -2572,20 +2567,6 @@ function watchExpiry() {
   } });
 }
 
-async function savedPracticeTypes(owner) {
-  if (view.tiles.key === `clients:${owner}` && view.tiles.payload) return view.tiles.payload.practice_types;
-  try {
-    const response = await fetchRead(tilesRequestUrl({ ...defaultQuery("clients"), owner }), { headers: { accept: "application/json" }, cache: "no-store" });
-    if (response.status === 401) return expireNow();
-    const body = await readDirectoryJson(response);
-    if (!response.ok && isSessionExpiry(response.status, body?.error)) return expireNow();
-    return response.ok ? tilesFrom("clients", body)?.practice_types : null;
-  } catch (error) {
-    reportDirectoryFailure("read practice types", error);
-    return null;
-  }
-}
-
 function start() {
   if (!dom.list) return;
   if (!datasetForPath(window.location.pathname)) {
@@ -2631,13 +2612,8 @@ function start() {
   tableToolbar.append(dom.tableFilters);
   wireControls();
   const searchDock = document.querySelector('.search-dock');
-  const reopenButton = document.createElement("button");
-  reopenButton.id = "reopenLastRecord";
-  reopenButton.className = "reopen-record";
-  (document.getElementById("appTabsSlot") || searchDock).append(reopenButton);
   reopenLastRecord = createReopenLastRecord({
     doc: document,
-    button: reopenButton,
     hostKey: () => `${view.dataset ?? ""}:${document.body.dataset.directoryView || "list"}`,
     isOpen: () => Boolean(view.recordId),
     canReopen: () => !view.signedOut && Boolean(view.dataset),
@@ -2646,41 +2622,6 @@ function start() {
       navigate(viewHref(view.query, id, { recordView: "beside" }));
     },
   });
-  savedViewsTrigger = mountSavedListViews(document.getElementById("appTabsSlot") || searchDock, {
-    feedbackAfter: dom.notices,
-    list: () => view.dataset,
-    actor: async () => {
-      if (view.signedOut) return null;
-      if (initialBootMode.mode === "fixture") return initialBootMode.options.selfActor || "joe";
-      return (await privateSession().verify()).actor.slug;
-    },
-    capture: () => viewHref({ ...view.query, q: (dom.search?.value || "").trim().slice(0, MAX_QUERY_LENGTH), page: 1 }),
-    apply: async (saved, isCurrent) => {
-      const href = currentHref();
-      const search = saved.split("?")[1] || "";
-      const { query } = parseViewState(DATASET_ROUTE[view.dataset], search);
-      let omitted = viewHref(query) !== saved;
-      if (query.category && view.facets.categories && !view.facets.categories.some(option => option.slug === query.category)) {
-        query.category = "";
-        omitted = true;
-      }
-      if (query.practice_type && view.dataset === "clients") {
-        const practiceTypes = await savedPracticeTypes(query.owner);
-        if (!isCurrent() || view.signedOut || currentHref() !== href) return false;
-        if (!practiceTypes?.some(tile => tile.practice_type.toLowerCase() === query.practice_type.toLowerCase())) {
-          query.practice_type = "";
-          omitted = true;
-        }
-      }
-      if (query.status && view.dataset === "clients" && !CLIENT_STATUS_CHIPS.some(chip => chip.status === query.status)) {
-        query.status = "";
-        omitted = true;
-      }
-      navigate(viewHref(query, view.recordId));
-      return omitted;
-    },
-  });
-
   if (document.documentElement.hasAttribute("data-vendor-territory-tiles")) {
     const wide = matchMedia("(min-width: 1024px) and (pointer: fine)");
     const field = dom.search.closest(".field-search");

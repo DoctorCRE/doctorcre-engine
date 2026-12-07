@@ -501,21 +501,15 @@ for (const [theme, assist] of [
         expect(focused?.ring, report).toBeGreaterThanOrEqual(3);
       }
     }
-    // The dialogs that open from the Categories landing and the tiles' Refresh after a failed load.
-    for (const [name, trigger] of [
-      ["Views", ".saved-list-views-trigger"],
-      ["New vendor", ".party-new"],
-    ] as const) {
-      await openLanding(app, browser, "categories", { saves: name === "New vendor" });
-      await paint();
-      await browser.locator(trigger).click();
-      await expect(browser.locator("dialog[open]")).toBeVisible();
-      await settled(browser);
-      const measured = await contrast(browser, "categories", ["dialog[open]"]);
-      const edges = measured.measured.filter((mark) => mark.endsWith("control edge"));
-      expect(edges.length, `${name} dialog controls were measured`).toBeGreaterThanOrEqual(2);
-      expect(measured.marks, `${name} dialog controls under 3:1`).toEqual([]);
-    }
+    await openLanding(app, browser, "categories", { saves: true });
+    await paint();
+    await browser.locator(".party-new").click();
+    await expect(browser.locator("dialog[open]")).toBeVisible();
+    await settled(browser);
+    const measured = await contrast(browser, "categories", ["dialog[open]"]);
+    const edges = measured.measured.filter((mark) => mark.endsWith("control edge"));
+    expect(edges.length, "New vendor dialog controls were measured").toBeGreaterThanOrEqual(2);
+    expect(measured.marks, "New vendor dialog controls under 3:1").toEqual([]);
     await openLanding(app, browser, "categories", { failed: true });
     await paint();
     const failed = await contrast(browser, "categories", ['#directoryTiles [data-retry="tiles"]']);

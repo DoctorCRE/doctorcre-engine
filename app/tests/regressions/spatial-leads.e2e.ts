@@ -125,16 +125,17 @@ test("Leads keeps toolbar focus paint inside its scrolling strip", {
   await browser.setViewport({ width: 1024, height: 768 });
   await stubLeads(browser, populatedLeadBoard);
   await openBoard(app, browser);
-  await browser.locator("#appTabsSlot > button:nth-of-type(2)").focus();
+  await browser.locator("#ownerFilter").focus();
   const ring = await browser.evaluate(() => {
     const focused = document.activeElement;
-    const strip = document.querySelector("#appTabsSlot")?.getBoundingClientRect();
-    if (!focused || !strip || !focused.closest("#appTabsSlot")) return null;
+    const strip = focused?.closest(".leads-toolbar .controls")?.getBoundingClientRect();
+    if (!focused || !strip) return null;
     const box = focused.getBoundingClientRect();
     const style = getComputedStyle(focused);
-    const out = Math.max(0, Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset));
+    const width = Number.parseFloat(style.outlineWidth);
+    const out = Math.max(0, width + Number.parseFloat(style.outlineOffset));
     return {
-      visible: focused.matches(":focus-visible"),
+      visible: focused.matches(":focus-visible") && style.outlineStyle !== "none" && width > 0,
       clear:
         box.top - out >= strip.top &&
         box.bottom + out <= strip.bottom &&

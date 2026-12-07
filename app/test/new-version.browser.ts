@@ -11,9 +11,10 @@ test.after(async () => {
   await server.close();
 });
 
-type Release = { version: string | null };
+const versionTiming = (version: string | null) => (version ? { "server-timing": `version;desc="${version}"` } : {});
+const banner = (page: Page) => page.getByText("A new version is ready", { exact: false });
 
-async function open(t: TestContext, release: Release): Promise<Page> {
+async function open(t: TestContext, loaded: string | null = "release-one") {
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   t.after(() => page.close());
   await page.addInitScript(() =>
@@ -23,24 +24,37 @@ async function open(t: TestContext, release: Release): Promise<Page> {
     ),
   );
   await page.route("https://fonts.googleapis.com/**", (route) => route.fulfill({ contentType: "text/css", body: "" }));
-  await page.route(`${server.origin}/**`, async (route) => {
+  let navigations = 0;
+  await page.route(`${server.origin}/vendors`, async (route) => {
+    navigations++;
     const response = await route.fetch();
-    const headers = response.headers();
-    if (release.version) headers["server-timing"] = `version;desc="${release.version}"`;
-    await route.fulfill({ response, headers });
+    await route.fulfill({ response, headers: { ...response.headers(), ...versionTiming(loaded) } });
+  });
+  await page.route("**/release-probe?*", (route) => {
+    const version = new URL(route.request().url()).searchParams.get("version");
+    return route.fulfill({ status: 204, headers: versionTiming(version) });
   });
   await page.request.post(`${server.origin}/api/test/seed`, {
     data: { namespace: "new-version", viewer: "joe", reset: true },
   });
-  await page.goto(`${server.origin}/deals`);
-  await page.locator("#appTopbar").waitFor();
-  return page;
+  await page.goto(`${server.origin}/vendors`);
+  await page.locator("#searchInput").waitFor();
+  return { page, navigations: () => navigations };
 }
 
 let probes = 0;
-// Resolves after the notice's own observer has seen this response: observers run in the order they were made.
-const respond = (page: Page, release: Release, version: string | null) => {
-  release.version = version;
+function probePath(version: string | null) {
+  return `/release-probe?${new URLSearchParams({ version: version ?? "", count: String(++probes) })}`;
+}
+
+function sendVersion(page: Page, version: string) {
+  return page.evaluate((path) => {
+    void fetch(path);
+  }, probePath(version));
+}
+
+// Observers run in creation order, so the shell has seen the probe by the time this resolves.
+function observeVersion(page: Page, version: string | null) {
   return page.evaluate(async (path) => {
     const seen = new Promise<void>((resolve) =>
       new PerformanceObserver((list, observer) => {
@@ -51,70 +65,61 @@ const respond = (page: Page, release: Release, version: string | null) => {
     );
     await fetch(path);
     await seen;
-  }, `/js/routes.js?probe=${++probes}`);
-};
+  }, probePath(version));
+}
 
-const notice = (page: Page) => page.getByRole("status").filter({ hasText: "A new version is ready" });
+test("reloads once per release while a stale edge keeps serving the old navigation", async (t) => {
+  const { page, navigations } = await open(t);
+  await observeVersion(page, "release-one");
+  await observeVersion(page, null);
+  assert.equal(navigations(), 1);
 
-test("a response from a newer version shows one quiet line that reloads and stays closed for that version", async (t) => {
-  const release: Release = { version: "release-one" };
-  const page = await open(t, release);
-  await respond(page, release, "release-one");
-  await respond(page, release, null);
-  assert.equal(await notice(page).count(), 0, "same or no version shows nothing");
+  await Promise.all([page.waitForEvent("load"), sendVersion(page, "release-two")]);
+  await page.locator("#searchInput").waitFor();
+  assert.equal(navigations(), 2);
+  assert.equal(await banner(page).count(), 0);
+  await observeVersion(page, "release-two");
+  assert.equal(navigations(), 2);
 
-  await respond(page, release, "release-two");
-  assert.equal(await notice(page).textContent(), "A new version is ready · Reload×");
-  const line = await notice(page).boundingBox();
-  const main = await page.locator("#appMainSlot").boundingBox();
-  assert.ok(line && main && line.y + line.height <= main.y, "the line sits above the page content, not over it");
-
-  await page.getByRole("button", { name: "Close new version notice" }).click();
-  await respond(page, release, "release-two");
-  assert.equal(await notice(page).isVisible(), false, "closed stays closed for that version");
-
-  await respond(page, release, "release-three");
-  assert.equal(await notice(page).isVisible(), true, "a later version shows the line again");
-  await Promise.all([page.waitForEvent("load"), notice(page).getByRole("button", { name: "Reload" }).click()]);
-  assert.equal(
-    await page.evaluate(
-      () =>
-        performance.getEntriesByType("navigation").find((entry) => entry instanceof PerformanceNavigationTiming)?.type,
-    ),
-    "reload",
-  );
-  await page.locator("#appTopbar").waitFor();
-  await respond(page, release, "release-three");
-  assert.equal(await notice(page).count(), 0, "the reloaded tab is current");
+  await Promise.all([page.waitForEvent("load"), sendVersion(page, "release-three")]);
+  await page.locator("#searchInput").waitFor();
+  assert.equal(navigations(), 3);
+  await observeVersion(page, "release-two");
+  await observeVersion(page, "release-three");
+  assert.equal(navigations(), 3);
+  assert.equal(await banner(page).count(), 0);
 });
 
-test("a page loaded without a version never shows the line", async (t) => {
-  const release: Release = { version: null };
-  const page = await open(t, release);
-  await respond(page, release, "release-two");
-  assert.equal(await notice(page).count(), 0);
+test("waits for the focused search input to blur before reloading", async (t) => {
+  const { page, navigations } = await open(t);
+  const search = page.locator("#searchInput");
+  await search.fill("Example");
+  await observeVersion(page, "release-two");
+  await search.press("End");
+  await page.keyboard.type(" draft");
+  assert.equal(await search.inputValue(), "Example draft");
+  assert.equal(await banner(page).count(), 0);
+  assert.equal(navigations(), 1);
+
+  await Promise.all([page.waitForEvent("load"), search.blur()]);
+  assert.equal(navigations(), 2);
 });
 
-test("the Reload button's focus ring shows whole between the bars around the line", async (t) => {
-  const release: Release = { version: "release-one" };
-  const page = await open(t, release);
-  await respond(page, release, "release-two");
-  const reload = notice(page).getByRole("button", { name: "Reload" });
-  await reload.focus();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Tab");
-  const ring = await reload.evaluate((button) => {
-    const style = getComputedStyle(button);
-    const reach = Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
-    const box = button.getBoundingClientRect();
-    const x = box.left + box.width / 2;
-    return {
-      focused: button.matches(":focus-visible") && style.outlineStyle !== "none",
-      covered: [box.top - reach + 1, box.bottom + reach - 1].filter(
-        (y) => !button.contains(document.elementFromPoint(x, y)),
-      ).length,
-    };
-  });
-  assert.equal(ring.focused, true, "the ring is drawn");
-  assert.equal(ring.covered, 0, "no bar paints over the ring's top or bottom edge");
+test("waits for the keyboard shortcuts dialog to close before reloading", async (t) => {
+  const { page, navigations } = await open(t);
+  await page.keyboard.press("?");
+  await page.getByRole("dialog", { name: "Keyboard shortcuts" }).waitFor();
+  await observeVersion(page, "release-two");
+  assert.equal(navigations(), 1);
+  assert.equal(await banner(page).count(), 0);
+
+  await Promise.all([page.waitForEvent("load"), page.keyboard.press("Escape")]);
+  assert.equal(navigations(), 2);
+});
+
+test("waits for a known navigation release before comparing resource releases", async (t) => {
+  const { page, navigations } = await open(t, null);
+  await observeVersion(page, "release-two");
+  assert.equal(await banner(page).count(), 0);
+  assert.equal(navigations(), 1);
 });
