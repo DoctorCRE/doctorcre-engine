@@ -187,7 +187,7 @@ test("tour editor retirement transitions in the parent workspace", async (t) => 
           await page.locator("[data-open-tour]").click();
           const editor = page.frameLocator("iframe");
           await editor.locator("#tour-name").filter({ hasText: row.name }).waitFor();
-          await page.waitForLoadState("networkidle");
+          await editor.locator("#status").filter({ hasText: "Tour ready." }).waitFor();
           await editor.locator("#cheat-content").fill("Synthetic unsaved tour notes");
           assert.equal(await editor.locator("#cheat-content").inputValue(), "Synthetic unsaved tour notes");
           assert.equal(await page.evaluate(() => window.editorRetirementPanel.hasUnsavedChanges()), true);
