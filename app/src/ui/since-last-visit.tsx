@@ -2,74 +2,26 @@ import { useId, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { z } from "zod";
+import type {
+  AcknowledgeVisitResult,
+  JsonValue,
+  RecordKind,
+  RecordVisitSnapshot,
+  VisitChange,
+  VisitChangeSource,
+} from "../../../shared/record-visits.ts";
+
+export type {
+  AcknowledgeVisitResult,
+  RecordKind,
+  RecordVisitSnapshot,
+  VisitChange,
+} from "../../../shared/record-visits.ts";
 
 // Zod probes dynamic code support when compiling object schemas unless jitless is set.
 z.config({ jitless: true });
 
-export type RecordKind = "deal" | "lead" | "client" | "vendor";
 export type VisitSurface = "overview" | "beside";
-
-type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
-
-type VisitChangeSource = {
-  kind:
-    | "call"
-    | "invoice_email"
-    | "copied"
-    | "next_step"
-    | "critical_date"
-    | "document"
-    | "activity"
-    | "email"
-    | "lead_stage_move";
-  id: string;
-};
-
-export type VisitChange = {
-  change_id: string;
-  numeric_change_id: string | null;
-  source_kind: "change" | "imported";
-  table_name: string;
-  action: "insert" | "update" | "delete" | "erase" | "imported";
-  field: string | null;
-  fields: string[];
-  summary: string;
-  prior_known: boolean;
-  prior_value: JsonValue;
-  new_known: boolean;
-  new_value: JsonValue;
-  changed_at: string;
-  who: string | null;
-  job: string | null;
-  source: VisitChangeSource | null;
-  open_url: string | null;
-};
-
-export type RecordVisitSnapshot = {
-  record_kind: RecordKind;
-  record_id: string;
-  baseline: boolean;
-  last_seen_change_id: string;
-  last_seen_at: string | null;
-  baseline_established_at: string | null;
-  snapshot_change_id: string;
-  snapshot_receipt: string;
-  unseen_count: number;
-  has_more: boolean;
-  changed_fields: string[];
-  changes: VisitChange[];
-};
-
-export type AcknowledgeVisitResult = {
-  ok: true;
-  record_kind: RecordKind;
-  record_id: string;
-  baseline_established: boolean;
-  last_seen_change_id: string;
-  last_seen_at: string;
-  baseline_established_at: string;
-  acknowledged_count: number;
-};
 
 type AckStatus = "pending" | "acknowledged" | "failed";
 

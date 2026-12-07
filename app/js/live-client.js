@@ -936,7 +936,7 @@ export function createWeeklyReviewClient(week) {
           const pending = pendingCommand(commands, operationKey);
           const seen = pending ? pending.request.seen_change_id : row.seen;
           let args = { deal: row.id, text: edit.text };
-          if (isNote) args = dealNoteArgs(args, seen, pending);
+          if (isNote) args = dealNoteArgs(args, seen, pending, new Date().toISOString());
           else {
             args = { ...args, seen_change_id: seen, next_date: edit.due };
             if (pending) args = { ...pending.request, ...args };

@@ -86,8 +86,8 @@ test('live snapshot uses authenticated MCP and caller cancellation; receipt pres
 });
 test('Home reads the same invoice snapshot and fails closed when it is malformed',async()=>{
  const client={getBoard:async()=>({actor:'joe',deals:[]}),getLeadBoard:async()=>({leads:[]}),getInvoiceTracker:async()=>payload()};
- const result=await readHomeDashboard(client);assert.equal(result.reads.invoices.state,'read');assert.equal(projectInvoices(result.invoices,{today}).filter(row=>row.overdue).length,3);
- client.getInvoiceTracker=async()=>({entries:[]});const bad=await readHomeDashboard(client);assert.equal(bad.invoices,null);assert.equal(bad.reads.invoices.state,'error');assert.equal(invoiceHref('demo 1'),'/invoices?invoice=demo%201');
+ const result=await readHomeDashboard(client, { now: () => Date.parse('2026-10-01T15:00:00Z') });assert.equal(result.reads.invoices.state,'read');assert.equal(projectInvoices(result.invoices,{today}).filter(row=>row.overdue).length,3);
+ client.getInvoiceTracker=async()=>({entries:[]});const bad=await readHomeDashboard(client, { now: () => Date.parse('2026-10-01T15:00:00Z') });assert.equal(bad.invoices,null);assert.equal(bad.reads.invoices.state,'error');assert.equal(invoiceHref('demo 1'),'/invoices?invoice=demo%201');
 });
 test('the App routes invoices to the invoice tracker',async()=>{
  const routes=(await import("../js/routes.js")).routeContract;

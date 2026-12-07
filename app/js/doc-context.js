@@ -2,7 +2,7 @@ import { createDocContext, docPage, DOC_PAGES } from './doc-context-model.js';
 
 // One memory-only store per document. Server-side tests/imports have no ambient
 // context and leave adapters untouched. It never persists business data.
-export const pageDocContext = typeof document === 'undefined' ? null : createDocContext({ page: docPage(globalThis.location) });
+export const pageDocContext = typeof document === 'undefined' ? null : createDocContext({ page: docPage(globalThis.location), now: Date.now });
 
 globalThis.addEventListener?.('doctorcre-session-invalidated', () => pageDocContext?.clear());
 

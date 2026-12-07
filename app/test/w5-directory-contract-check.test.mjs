@@ -96,6 +96,23 @@ import { linkedRecordNodes } from '../src/ui/record-links.ts';
 
 import { dom as createDom, sameChildren } from "../src/ui/dom.ts";
 
+test('directory reads become stale at the supplied clock boundary', () => {
+  const dataset = 'vendors';
+  const query = model.defaultQuery(dataset);
+  const payload = directoryFixture('https://example.test/api/v1/business/vendors');
+  const expires = Date.parse(payload.source.valid_until);
+  let nowMs = expires - 1;
+  const now = () => nowMs;
+  const phase = { status: 'ready', payload, query, dataset, now };
+  assert.equal(model.sourceIsFresh(payload.source, dataset, now), true);
+  assert.equal(model.listPhase(phase), 'ready');
+  assert.equal(model.freshnessSignature(payload, dataset, now), `vendors|${payload.page}|fresh`);
+  nowMs = expires;
+  assert.equal(model.sourceIsFresh(payload.source, dataset, now), false);
+  assert.equal(model.listPhase(phase), 'stale');
+  assert.equal(model.freshnessSignature(payload, dataset, now), `vendors|${payload.page}|expired`);
+});
+
 const source = readFileSync(new URL('../js/workspace-business.js', import.meta.url), 'utf8');
 const page = readFileSync(new URL('../business.html', import.meta.url), 'utf8');
 

@@ -2,23 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createDocContext,normalizeDocRead,docAnswer} from '../js/doc-context-model.js';
+const docClock = () => Date.parse('2026-10-01T15:00:00Z');
 const old='2026-10-01T10:00:00Z', newer='2026-10-01T11:00:00Z';
 const party={id:'sample',name:'Sample',record_version:1,owner_label:'Quinn Sample',recorded_status:'active',recorded_status_label:'Active client',recorded_stage:'approved',recorded_stage_label:'Approved vendor'};
 test('R7 timestamp and numeric-string revisions outrank old activity; equal revision enriches only',()=>{
  for(const [a,b] of [[old,newer],['9','10']]) {
-  const c=createDocContext({page:'clients'});
+  const c=createDocContext({page:'clients', now: docClock });
   c.finish(c.begin('businessActivity',[{dataset:'clients',id:'sample'}]),{record:{...party,record_version:a},activities:[{what:'Old activity',when:old}]});
   c.finish(c.begin('businessRecord',[{dataset:'clients',id:'sample'}]),{record:{...party,record_version:b,name:'New facts'}});
   assert.equal(c.snapshot().records[0].title,'New facts');assert.deepEqual(c.snapshot().records[0].activity,[]);
  }
-
 });
 test('Leads workspace accepts doctor_name and base_version',()=>{
  const rows=normalizeDocRead('getWorkspace',{leads:[{id:'example-lead',doctor_name:'Sample lead',base_version:2}]});
  assert.equal(rows?.[0].title,'Sample lead');assert.equal(rows?.[0].version,2);
 });
 test('R11 Search context uses versioned results and ignores retired catch-up reads', () => {
- const c = createDocContext({page:'search'});
+ const c = createDocContext({page:'search', now: docClock });
  const result = {id:'sample',kind:'company',name:'Sample',city:null,lead_id:null,roles:['client'],deals:[]};
  const payload = {schema_version:'search.v1',parties:[result],deals:[]};
  assert.equal(c.finish(c.begin('find'),payload),true);
@@ -40,10 +40,10 @@ test('R12 directory list/detail/activity preserve recorded labels',()=>{
  }
 });
 test('R13 merged activity sorts descending and incomplete conversation cannot claim the latest entry',()=>{
- const c=createDocContext({page:'deals'});
+ const c=createDocContext({page:'deals', now: docClock });
  c.finish(c.begin('getDeal',['sample']),{deal:{id:'sample',name:'Sample'},activities:[{summary:'Old',occurred_at:old}],history:[{description:'New',recorded_at:newer}]});
  assert.equal(docAnswer(c.snapshot(),{recordId:'sample',question:'Recent activity'}).value,'New');
- const chat=createDocContext({page:'chats'});
+ const chat=createDocContext({page:'chats', now: docClock });
  const payload={identity:{id:'sample',title:'Sample'},latest_sequence:9,more:true,turns:[{sequence:1,body:'Old',at:old},{sequence:2,body:'New',at:newer}]};
  chat.finish(chat.begin('readDocConversation',[{conversation_id:'sample'}]),payload);
  assert.equal(chat.snapshot().records[0].activity[0].text,'New');
@@ -65,7 +65,7 @@ test('filter projections expose only explicitly projected sources and never rene
  assert.equal(c.snapshot().observedAt,new Date(1000).toISOString());
 });
 test('filter changes reject both successful and failed prior-query tickets',()=>{
- const c=createDocContext({page:'search'});
+ const c=createDocContext({page:'search', now: docClock });
  const prior=c.begin('find',[{query:'old'}]);
  c.filter({query:'new'});
  assert.equal(c.finish(prior,{parties:[{ref:'old',name:'Old query'}]}),false);
@@ -90,21 +90,21 @@ test('pending unfiltered Leads collection survives local filters but needs an ex
 });
 test('retained collection tickets cannot recover after failure, supersession, authorization loss or navigation',()=>{
  const board={leads:[{id:'sample',doctor_name:'Sample lead',base_version:1}]};
- const failed=createDocContext({page:'leads'}),pending=failed.begin('getWorkspace');
+ const failed=createDocContext({page:'leads', now: docClock }),pending=failed.begin('getWorkspace');
  failed.filter({search:'none'});failed.fail(pending,{status:503});
  assert.equal(failed.project('getWorkspace',board),false);assert.equal(failed.snapshot().ready,false);
  assert.equal(failed.snapshot().state,'unavailable');
  for(const invalidate of [c=>c.begin('getWorkspace'),c=>c.clear(),c=>c.navigate('leads'),c=>c.fail(null,{status:401})]){
-  const c=createDocContext({page:'leads'}),ticket=c.begin('getWorkspace');
+  const c=createDocContext({page:'leads', now: docClock }),ticket=c.begin('getWorkspace');
   c.filter({search:'none'});invalidate(c);
   assert.equal(c.finish(ticket,board),false);assert.equal(c.project('getWorkspace',board),false);
  }
- const c=createDocContext({page:'leads'}),old=c.begin('getWorkspace');c.filter({search:'none'});
+ const c=createDocContext({page:'leads', now: docClock }),old=c.begin('getWorkspace');c.filter({search:'none'});
  c.finish(c.begin('getWorkspace'),board);c.fail(old,{status:503});
  assert.equal(c.snapshot().ready,true);assert.equal(c.snapshot().records[0].id,'sample');
 });
 test('projecting one source does not restore another or turn a failed source into a successful read',()=>{
- const c=createDocContext({page:'home'});
+ const c=createDocContext({page:'home', now: docClock });
  c.finish(c.begin('getHomeAgenda'),{deals:[{id:'sample',name:'Sample'}]});
  c.fail(c.begin('getLeadBoard'),{status:503});
  c.filter({scope:'mine'});

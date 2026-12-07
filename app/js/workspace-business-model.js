@@ -11,6 +11,7 @@
 //
 // It also never fills a blank. A missing value reads "Not recorded", never 0,
 // never an empty string that reads as "none", and never a guessed label.
+import { parseTimestamp } from "./business-date.js";
 import { isLegacyDirectoryRef } from "./routes.js";
 import { partnerName } from "./visual-system.js";
 import { directoryName } from "./ui-relationship-shapes.generated.js";
@@ -454,7 +455,7 @@ export function rememberPayload(state, key, payload, limit = 8) {
 // -------------------------------------------------------------- freshness
 
 function iso(value) {
-  return typeof value === "string" && !Number.isNaN(Date.parse(value));
+  return typeof value === "string" && !Number.isNaN(parseTimestamp(value));
 }
 
 function sourceValid(source, dataset) {
@@ -462,19 +463,19 @@ function sourceValid(source, dataset) {
   return Boolean(source) && typeof source === "object" &&
     Object.keys(source).length === keys.length && keys.every((key) => key in source) &&
     source.source === SOURCE_FOR[dataset] && ["fresh", "stale", "missing", "unknown"].includes(source.freshness) &&
-    iso(source.observed_at) && iso(source.valid_until) && Date.parse(source.valid_until) > Date.parse(source.observed_at) &&
+    iso(source.observed_at) && iso(source.valid_until) && parseTimestamp(source.valid_until) > parseTimestamp(source.observed_at) &&
     typeof source.correlation_id === "string" && source.correlation_id.length > 0;
 }
 
-export function sourceIsFresh(source, dataset, now = () => Date.now()) {
-  return sourceValid(source, dataset) && source.freshness === "fresh" && Date.parse(source.valid_until) > now();
+export function sourceIsFresh(source, dataset, now) {
+  return sourceValid(source, dataset) && source.freshness === "fresh" && parseTimestamp(source.valid_until) > now();
 }
 
 /** What the read is against the CURRENT clock, not what it claimed when stamped. */
-export function displayedFreshness(source, dataset, now = () => Date.now()) {
+function displayedFreshness(source, dataset, now) {
   if (!sourceValid(source, dataset)) return "unknown";
   if (source.freshness !== "fresh") return source.freshness;
-  return Date.parse(source.valid_until) > now() ? "fresh" : "expired";
+  return parseTimestamp(source.valid_until) > now() ? "fresh" : "expired";
 }
 
 // ------------------------------------------------------------- validation
@@ -520,7 +521,7 @@ function rowValid(row, dataset) {
 export function relationshipValid(value) {
   if (value === undefined) return true; // prior directory contract
   const text = v => v === null || typeof v === 'string';
-  const date = v => v === null || (typeof v === 'string' && Number.isFinite(Date.parse(v)));
+  const date = v => v === null || (typeof v === 'string' && Number.isFinite(parseTimestamp(v)));
   const count = v => v === null || counted(v);
   if (!exactKeys(value, ['coverage_verified_at','deals_referred','deals_worked','won','lost','first_worked_at','last_contacted_at','last_contact_note','override','recent_entries','introductions','win_rate','computed_tier','formula_version'])) return false;
   if (!['Unrated','Trial','Established','Proven'].includes(value.computed_tier) || value.formula_version !== 'vendor-trust.v1') return false;
@@ -724,7 +725,7 @@ export function pageSummary(payload) {
  * and unavailable are eight different situations and must render as eight
  * different things.
  */
-export function listPhase({ status, payload, query, dataset, signedOut = false, now = () => Date.now() }) {
+export function listPhase({ status, payload, query, dataset, signedOut = false, now }) {
   if (signedOut || status === "unauthorized") return "unauthorized";
   if (status === "error") return "unavailable";
   // Refreshing means an earlier verified answer is still on screen. Without one
@@ -905,7 +906,7 @@ export function acceptsResponse(currentSequence, responseSequence) {
 }
 
 /** Everything whose rendering can change purely because the clock moved. */
-export function freshnessSignature(payload, dataset, now = () => Date.now()) {
+export function freshnessSignature(payload, dataset, now) {
   if (!validListPayload(payload, dataset)) return "invalid";
   return [dataset, payload.page, displayedFreshness(payload.source, dataset, now)].join("|");
 }
