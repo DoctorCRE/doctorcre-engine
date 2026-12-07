@@ -28,7 +28,7 @@ test('Home reads deal attention and agenda through the deployed CARR contracts',
     } }));
   } });
 
-  const result = await readHomeDashboard(client);
+  const result = await readHomeDashboard(client, { now: () => Date.parse('2026-10-01T15:00:00Z') });
 
   assert.equal(result.reads.board.state, 'read', `Home board unavailable; requested ${requests.map(row => row.name).join(', ')}`);
   assert.equal(result.reads.callTasks.state, 'read');

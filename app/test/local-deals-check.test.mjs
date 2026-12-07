@@ -3,17 +3,22 @@ import assert from 'node:assert/strict';
 import { JSDOM } from 'jsdom';
 import { localDeals } from '../js/deal-review-model.js';
 import { autoHtml, automaticPhaseReceipt, renderEndedDealList, renderPhaseReceipt } from '../js/deal-items.js';
-import { urgencyOrder, automaticMove, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
+import { urgencyOrder, automaticMove, dealNoteArgs, noteEntries, PHASE_TRIGGERS } from '../js/local-deals-model.js';
 
 const base={id:'demo-1',name:'Demo One',phase:'Research',owner:'joe',next_step:'Confirm tour',last_touch:'2026-10-01',last_review_at:'2026-10-01T16:00:00Z'};
-const now=Date.parse('2026-10-01T17:00:00Z');
 test('local scope excludes national and invoiced assignments and filters only owner',() => {
   const rows=[base,{...base,id:'national',workspace_kind:'national_account'},{...base,id:'parent',account_client_id:'demo-account'},{...base,id:'invoice',invoiced_on:'2026-10-01'},{...base,id:'dell',owner:'dell'}];
   assert.deepEqual(localDeals(rows).map(d=>d.id),['demo-1','dell']); assert.deepEqual(localDeals(rows,'joe').map(d=>d.id),['demo-1']);
 });
 test('an overdue next step sorts first', () => {
   const overdue={...base,id:'overdue',next_date:'2026-09-30'};
-  assert.equal(urgencyOrder([base,overdue],now)[0].id,'overdue');
+  assert.equal(urgencyOrder([base,overdue],'2026-10-01')[0].id,'overdue');
+});
+test('a new note uses the supplied timestamp and a retry keeps the original', () => {
+  const args = { text: 'Synthetic note' };
+  const first = dealNoteArgs(args, 'demo-change', null, '2026-10-01T17:00:00.000Z');
+  assert.deepEqual(first, { ...args, seen_change_id: 'demo-change', happened_at: '2026-10-01T17:00:00.000Z' });
+  assert.deepEqual(dealNoteArgs(args, 'demo-change', { request: first }, '2026-10-01T17:01:00.000Z'), first);
 });
 test('automatic move and invoice close name only dated evidence with an exact undo target',() => {
  const change={event_id:'event-1',prior_phase:'research',phase:'negotiation',automatic:true,reason:'LOI sent',evidence_date:'2026-10-03'};
@@ -57,9 +62,8 @@ test('active backfilled and newly created prospects retain board membership, inc
 });
 
 test('orders overdue deals by their oldest open item', () => {
-  const now = Date.parse('2026-10-10T12:00:00Z');
   const deal = (id, due, next) => ({id, name:id, phase:'Research', next_step:'Follow up', next_date:next, items:[{status:'open', due_on:due}]});
-  assert.deepEqual(urgencyOrder([deal('recent','2026-10-09','2026-01-01'), deal('old','2026-10-01','2026-10-09')], now).map(d => d.id), ['old','recent']);
+  assert.deepEqual(urgencyOrder([deal('recent','2026-10-09','2026-01-01'), deal('old','2026-10-01','2026-10-09')], '2026-10-10').map(d => d.id), ['old','recent']);
 });
 
 test('automatic receipts show their source to partners', () => {
