@@ -80,7 +80,7 @@ export type InboxItem = BaseItem &
     returns_at?: string;
     dashboard_tile?: HomeTileName;
     presentation?: { why: string; primaryAction: PrimaryAction };
-    filingEmail?: { sender: { address: string; name: string }; subject: string; preview: string };
+    filingEmail?: true;
     knowledgeReviewUrl?: string;
     checklistItemRef?: string;
     undo_completion?: true;
@@ -259,11 +259,6 @@ export type DashboardSnapshot = Readonly<{
   grouped: true;
   engine_marks: true;
   items: InboxItem[];
-  attentionSweep?: {
-    scheduledAt: string;
-    label: string;
-    links: { id: string; title: string; href: string }[];
-  };
 }>;
 export type InboxSnapshot = Snapshot | DashboardSnapshot;
 type Readback = () => Promise<InboxSnapshot>;
@@ -486,28 +481,20 @@ export function parseItem(value: unknown, v3 = false, v4 = false, engineMarks = 
   const primaryAction = engineMarks && primaryActions.find((action) => action === actionLabel);
   const presentation = primaryAction && text(why) ? { why, primaryAction } : undefined;
   const activity = value.source_activity;
+  // An email waiting for its deal shows as an email to file.
   const filingEmail =
     engineMarks &&
     primary_action === "Choose deal" &&
     object(activity) &&
     activity.kind === "email" &&
     typeof activity.sender === "string" &&
-    activity.sender.trim()
-      ? {
-          sender: {
-            address: activity.sender.trim(),
-            name: (typeof activity.sender_name === "string" && activity.sender_name.trim()) || activity.sender.trim(),
-          },
-          subject: (typeof activity.subject === "string" && activity.subject.trim()) || "No subject",
-          preview: typeof why === "string" ? why : "",
-        }
-      : undefined;
+    activity.sender.trim() !== "";
   // Version-specific checks above validate the item before normalized optional fields are added.
   return {
     ...fields,
     title: task && !presentation ? legacy.title.replace(/\*\*([^*]+)\*\*/g, "$1") : legacy.title,
     ...(presentation && { presentation }),
-    ...(filingEmail && { filingEmail }),
+    ...(filingEmail && { filingEmail: true as const }),
     ...(covers && { covers }),
     ...(engineMarks && text(checklist_item_ref) && { checklistItemRef: checklist_item_ref }),
     ...(engineMarks ? { engine_marks: true } : { explicit_unsettle, auto_settled: v3 ? auto_settled : false }),

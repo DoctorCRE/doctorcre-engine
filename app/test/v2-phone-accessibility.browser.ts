@@ -79,16 +79,12 @@ test("V2 phone targets have zero undersized or covered controls in both themes",
         await page.screenshot({ path: `${shots}/${name}-${width}-${theme}.png`, fullPage: true });
         await writeFile(`${shots}/${name}-${width}-${theme}.aria.txt`, await page.locator("body").ariaSnapshot());
         if (name === "Home") {
-          const done = page
-            .locator("label.home-done")
-            .filter({ has: page.getByRole("checkbox", { name: "Mark done", exact: true }) })
-            .first();
-          const circle = await done.evaluate((node) => parseFloat(getComputedStyle(node, "::before").width));
-          assert.ok(circle <= 22, "The Mark done circle stays compact");
-          const target = await done.boundingBox();
+          assert.equal(await page.getByRole("checkbox").count(), 0, "Home rows carry tags, not checkboxes");
+          const calendar =
+            (await page.locator(".home-date-icon").boundingBox()) ?? assert.fail("the date icon is drawn");
           assert.ok(
-            target && target.width >= controlFloor(width) && target.height >= controlFloor(width),
-            "The circle's button owns the larger activation area",
+            calendar.width >= controlFloor(width) && calendar.height >= controlFloor(width),
+            "The date icon is a full Calendar target",
           );
         }
         if (name === "Vendors Research") {

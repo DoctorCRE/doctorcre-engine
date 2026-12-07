@@ -11,6 +11,7 @@ export type LeadCounts = {
 	schema_version: typeof LEAD_COUNTS_VERSION;
 	new_from_email: number;
 	follow_ups_late: number;
+	outreach_active: number;
 };
 
 export type LeadOpportunityEvent = {

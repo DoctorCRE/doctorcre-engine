@@ -1,4 +1,4 @@
-import { type ReactNode, useRef, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { formatFullCentralDate, formatShortCentralDate, isReplyQueueItem, type MovesFilter } from "./bento.ts";
 import type { InboxItem } from "./inbox";
@@ -23,26 +23,26 @@ function topbarSlot() {
   return slot.isConnected ? slot : null;
 }
 
-export function HomeActions({
-  today,
-  cover,
-  criticalPill,
-  primaryAdd = true,
-  restricted = false,
-  inert = false,
-}: {
-  today: string;
-  cover?: ReactNode;
-  criticalPill?: ReactNode;
-  primaryAdd?: boolean;
-  restricted?: boolean;
-  inert?: boolean;
-}) {
+const dateIconMonth = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short" });
+const dateIconDay = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", day: "numeric" });
+
+/** Today's month and day on a calendar page that opens Calendar. */
+function CalendarDateIcon({ today }: { today: string }) {
+  const parsed = Date.parse(today);
+  if (!Number.isFinite(parsed)) return null;
+  const date = new Date(parsed);
+  const month = dateIconMonth.format(date);
+  const day = dateIconDay.format(date);
+  // The link's name holds the date it shows, so speaking the visible date selects it.
+  return (
+    <a className="home-date-icon" href="/calendar" aria-label={`Calendar, ${month} ${day}`}>
+      <span className="home-date-icon-month">{month}</span> <span className="home-date-icon-day">{day}</span>
+    </a>
+  );
+}
+
+export function HomeActions({ today, inert = false }: { today: string; inert?: boolean }) {
   const slot = useSyncExternalStore(subscribeWide, topbarSlot, () => null);
-  const add = useRef<HTMLDialogElement>(null);
-  function quickAdd() {
-    if (!document.querySelector(".quick-add-trigger[data-quick-add-trigger]")) add.current?.showModal();
-  }
   const actions = (
     <section aria-label="Home actions" className="home-utility" inert={inert || undefined}>
       <div className="home-utility-date">
@@ -52,72 +52,46 @@ export function HomeActions({
             <span className="home-phone-only">{formatShortCentralDate(today)}</span>
           </time>
         </h1>
-        {!restricted && criticalPill}
+        <CalendarDateIcon today={today} />
       </div>
-      {!restricted && (
-        <div className="home-utility-controls">
-          {cover}
-          <a href="/doc-chats#home=catch-up" aria-label="Ask Doc: Catch me up">
-            <span className="home-phone-hide">Ask Doc: </span>Catch me up
-          </a>
-          <button
-            type="button"
-            className={primaryAdd ? "home-btn-primary" : undefined}
-            aria-haspopup="dialog"
-            data-quick-add-trigger=""
-            aria-label="+ Add"
-            onClick={quickAdd}
-          >
-            +<span className="home-phone-hide"> Add</span>
-          </button>
-          <dialog ref={add} className="home-quick-add" aria-labelledby="home-quick-add-title">
-            <h2 id="home-quick-add-title">Quick add</h2>
-            <a href="/doc-chats#home=next-step">Add a next step with Doc</a>
-            <a
-              href="/calls"
-              onClick={(event) => {
-                const call = document.querySelector<HTMLButtonElement>("#callModeButton:not([hidden]):not(:disabled)");
-                if (!call) return;
-                event.preventDefault();
-                add.current?.close();
-                call.click();
-              }}
-            >
-              Record a call
-            </a>
-            <form method="dialog">
-              <button type="submit">Close</button>
-            </form>
-          </dialog>
-        </div>
-      )}
     </section>
   );
   return slot ? createPortal(actions, slot) : actions;
 }
 
-export type QueueFilter = "all" | "reply" | "partner" | "doc";
+/** Covering the other partner's Home sits in the account menu's Workspace group, out of the top bar. */
+export function CoverMenuItem({ partner, disabled, cover }: { partner: string; disabled: boolean; cover: () => void }) {
+  const [group] = useState(() => document.getElementById("accountWorkspaceControls"));
+  if (!group) return null;
+  return createPortal(
+    <button
+      type="button"
+      className="home-cover-entry"
+      disabled={disabled}
+      onClick={() => {
+        document.getElementById("accountMenu")?.setAttribute("hidden", "");
+        document.getElementById("selfAvatar")?.setAttribute("aria-expanded", "false");
+        cover();
+      }}
+    >
+      Cover {partner}
+    </button>,
+    group,
+  );
+}
+
+export type QueueFilter = "all" | "reply" | "doc";
 
 export function inQueue(item: InboxItem, filter: QueueFilter) {
   if (filter === "all") return true;
-  if (item.partnerAsk) return filter === "partner";
   if (isReplyQueueItem(item)) return filter === "reply";
-  return filter === "doc" && item.dashboard_tile !== "waiting";
+  return filter === "doc";
 }
 
-export function QueueFilters({
-  active,
-  select,
-  partner,
-}: {
-  active: QueueFilter;
-  select: (filter: QueueFilter) => void;
-  partner: string;
-}) {
+export function QueueFilters({ active, select }: { active: QueueFilter; select: (filter: QueueFilter) => void }) {
   const filters: [QueueFilter, string][] = [
     ["all", "All"],
     ["reply", "Replies"],
-    ["partner", `From ${partner}`],
     ["doc", "Doc"],
   ];
   return (

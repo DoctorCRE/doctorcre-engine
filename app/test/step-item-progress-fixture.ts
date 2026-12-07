@@ -93,6 +93,7 @@ export async function verifyStepItemSaves(
   scope: Locator,
   fixture: ReturnType<typeof stepItemProgressFixture>,
   finish: () => Promise<void>,
+  reopen: () => Promise<void> = async () => {},
 ) {
   const checks = scope.getByRole("checkbox", { name: duplicate, exact: true });
   const count = (n: number) => scope.getByText(`${n} of 3 done`, { exact: true }).waitFor({ timeout: 4500 });
@@ -122,6 +123,7 @@ export async function verifyStepItemSaves(
   assert.equal(await second.isChecked(), false);
 
   await page.reload();
+  await reopen();
   await count(1);
   assert.equal(await first.isChecked(), true);
   assert.equal(await second.isChecked(), false);
@@ -148,11 +150,16 @@ export async function verifyStepItemSaves(
   await finish();
 }
 
-export async function verifyStepEnded(page: Page, scope: Locator, fixture: ReturnType<typeof stepItemProgressFixture>) {
+export async function verifyStepEnded(
+  page: Page,
+  scope: Locator,
+  fixture: ReturnType<typeof stepItemProgressFixture>,
+  gone: Locator = scope,
+) {
   fixture.endElsewhere();
   await scope.getByRole("checkbox", { name: duplicate, exact: true }).first().click();
   await page.getByText("This step changed. Review the latest version.", { exact: true }).waitFor({ timeout: 4500 });
-  await scope.waitFor({ state: "hidden", timeout: 4500 });
+  await gone.waitFor({ state: "hidden", timeout: 4500 });
   assert.equal(fixture.writes.length, 1);
   assert.equal(fixture.writes[0]?.item, fixture.firstId);
   assert.equal(fixture.read().item_progress.completed, 0);

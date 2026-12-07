@@ -9,7 +9,7 @@ test("03 WR617.S1", async ({ page }) => {
     .getByRole("dialog", { name: "Snooze cards", exact: true })
     .getByRole("button", { name: /^Tomorrow/ })
     .click();
-  const waiting = page.getByRole("region", { name: "In motion and waiting", exact: true });
+  const waiting = page.getByRole("region", { name: "Your Moves", exact: true });
   await visible(
     waiting.locator("[data-inbox-row]").filter({ has: page.locator("h3 a").filter({ hasText: marker(3) }) }),
   );

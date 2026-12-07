@@ -138,6 +138,7 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
         ? reviewButton(`Confirm ${review.title}`)
         : String((engine ? `${review.title} was scheduled — confirm it happened` : review.title) ?? ""),
       meta: [
+        onAnswer ? el("span", { class: "home-tag home-tag-meeting" }, "Meeting") : "",
         engine ? "Scheduled for " : "",
         el("time", { datetime: review.start ?? "" }, String(when(review) ?? "")),
       ],
@@ -248,7 +249,10 @@ export function mountHomeMeetingReviews({ document, client, host, engine = false
     render();
   };
   const onClick = event => {
-    const requested = event.target.closest('[data-review-open]')?.dataset.reviewOpen;
+    // On Home the whole card opens its decision, apart from the controls inside it.
+    const card = onAnswer && !event.target.closest('button, select, a, input, label, .home-meeting-decision')
+      ? event.target.closest('[data-review]')?.dataset.review : undefined;
+    const requested = event.target.closest('[data-review-open]')?.dataset.reviewOpen || card;
     if (requested) {
       openKey = openKey === requested ? null : requested;
       render();

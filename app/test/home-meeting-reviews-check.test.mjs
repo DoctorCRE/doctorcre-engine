@@ -171,3 +171,21 @@ test('a refused dismissal leaves the meeting available to log', async () => {
   assert.equal(h.host.querySelector('[data-review-log]').disabled, false);
   h.close();
 });
+
+test('a Home meeting review card carries a Meeting tag and the whole card opens its decision', () => {
+  const dom = new JSDOM('<section id="reviews" hidden></section>', { url: 'https://fixture.example/' });
+  const host = dom.window.document.getElementById('reviews');
+  const controller = mountHomeMeetingReviews({ document: dom.window.document, host, engine: true, onAnswer: () => {} });
+  controller.update(ready);
+  const decision = () => host.querySelector('.home-meeting-decision');
+  assert.equal(host.querySelector('.home-meeting-review .home-tag')?.textContent, 'Meeting');
+  assert.equal(decision().hidden, true);
+  host.querySelector('.home-meeting-review time').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(decision().hidden, false, 'a click on the card body opens the decision');
+  host.querySelector('[data-review-log]').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(decision().hidden, false, 'a control inside the card keeps the decision open');
+  host.querySelector('.home-meeting-review .work-card-meta').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }));
+  assert.equal(decision().hidden, true, 'a second click on the card closes it');
+  controller.dispose();
+  dom.window.close();
+});

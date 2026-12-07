@@ -40,7 +40,8 @@ async function seed(tx: Reader) {
 		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor'),
 			('client', 'Client'), ('client_contact', 'Client contact');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New'),
-			('lead', 'nurture', 'Nurture'), ('lead', 'archived', 'Archived');
+			('lead', 'nurture', 'Nurture'), ('lead', 'outreach_active', 'Outreach Active'),
+			('lead', 'archived', 'Archived');
 		-- These rows stand in for mail intake and an evidenced archive.
 		alter table lead_email_attention disable trigger lead_email_attention_change;
 		alter table party_role disable trigger lead_stage_needs_evidence`.execute(
@@ -106,7 +107,7 @@ async function lead(tx: Reader, n: number, l: Lead = {}) {
 		);
 }
 
-test("counts only leads the board shows unfiltered: pending email attention, and a lead's quiet follow-up past its due day", () =>
+test("counts only leads the board shows unfiltered: pending email attention, a lead's quiet follow-up past its due day, and active outreach", () =>
 	withRollback(async (tx) => {
 		await seed(tx);
 		await lead(tx, 10, { attention: "pending" });
@@ -122,6 +123,9 @@ test("counts only leads the board shows unfiltered: pending email attention, and
 		await lead(tx, 22, { quiet: true, client: "linked" });
 		await lead(tx, 23, { quiet: true, client: "deal" });
 		await lead(tx, 24);
+		await lead(tx, 25, { stage: "outreach_active" });
+		await lead(tx, 26, { stage: "outreach_active", restricted: true });
+		await lead(tx, 27, { stage: "outreach_active", client: "linked" });
 		await party(tx, 30);
 		await sql`insert into party_role (party_id, role, created_at)
 			values (${uuid(30)}, 'vendor', '2020-01-01')`.execute(tx);
@@ -129,6 +133,7 @@ test("counts only leads the board shows unfiltered: pending email attention, and
 			schema_version: "lead-counts.v1",
 			new_from_email: 2,
 			follow_ups_late: 2,
+			outreach_active: 1,
 		});
 	}));
 

@@ -159,6 +159,8 @@ export async function complete(page: Page, row: Locator): Promise<string> {
   const id = await row.getAttribute("data-inbox-row");
   const pending = page.waitForResponse(rpc("complete-one-action"));
   const review = row.locator(".home-inline-review");
+  // With a pointer, a Home row shows its Mark done once the row has keyboard focus.
+  if (!(await review.count())) await row.locator("h3 a").focus();
   await ((await review.count()) ? review : row).getByRole("button", { name: "Mark done", exact: true }).click();
   const response = await pending;
   const args = response.request().postDataJSON().params.arguments;

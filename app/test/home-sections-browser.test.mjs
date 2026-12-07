@@ -220,7 +220,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     const close = row.getByRole('button', { name: closeReview });
     return (await close.count()) ? close.click() : row.locator('h3 a').click();
   };
-  const waiting = inbox.getByRole('region', { name: 'In motion and waiting', exact: true });
+  const waiting = inbox.getByRole('region', { name: 'Your Moves', exact: true });
   const confirmDrop = async (reason) => {
     const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
     await dialog.getByRole('textbox', { name: 'Reason for dropping' }).fill(reason);
@@ -235,7 +235,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(new URL(page.url()).pathname, '/');
   assert.equal(new URL(page.url()).hash, '');
   assert.equal(await inbox.getByRole('navigation', { name: 'Review workflows' }).count(), 0);
-  const held = waiting.locator('[data-inbox-row]');
+  const held = waiting.locator('[data-inbox-row].home-waiting-card');
   await held.getByText(/On hold until Nov 5, 2026/).waitFor();
   assert.doesNotMatch(await held.innerText(), /needs attention|Ready for your attention/i);
   assert.equal(await held.getByRole('button').count(), 0);
@@ -248,8 +248,8 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     const link = inbox.getByRole('link', { name: title, exact: true });
     assert.equal(await link.count(), 1);
     const card = inbox.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: title, exact: true }) });
-    assert.deepEqual(await card.getByRole('button').allTextContents(), ['Snooze', 'Drop']);
-    assert.ok(await card.getByRole('checkbox', { name: 'Mark done' }).isEnabled());
+    assert.deepEqual(await card.getByRole('button').allTextContents(), ['Mark done', 'Snooze', 'Drop']);
+    assert.ok(await card.getByRole('button', { name: 'Mark done' }).isEnabled());
     assert.equal(await card.getByText('Today', { exact: true }).count(), 1);
     await link.click();
     const details = page.getByRole('region', { name: `Details for ${title}` });
@@ -262,7 +262,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   }
   assert.deepEqual(reads, ['dashboard']);
   const today = inbox.getByRole('region', { name: 'Your Moves', exact: true });
-  const card = today.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
+  const card = today.locator('[data-inbox-row]:not(.home-waiting-card)').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
   const undo = page.getByRole('button', { name: 'Undo', exact: true });
   const clickSnooze = async () => {
     await card.hover();
@@ -277,7 +277,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   const [door, applied] = writes[0];
   assert.deepEqual(applied, { item_id: id, base_version: original, action: 'snooze', until: applied.until, idempotency_key: applied.idempotency_key });
   assert.equal(door, '/api/engine/home/marks');
-  const snoozed = waiting.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
+  const snoozed = waiting.locator('[data-inbox-row].home-waiting-card').filter({ has: page.getByRole('link', { name: /^Read the sample lease/ }) });
   await snoozed.getByText(/^Snoozed until .* [AP]M$/).waitFor();
   assert.deepEqual(await snoozed.getByRole('button').allTextContents(), ['Wake']);
   const snoozedVersion = state.items[0].base_version;
@@ -286,7 +286,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(writes.length, 2);
   assert.notEqual(writes[1][1].idempotency_key, applied.idempotency_key);
   assert.deepEqual(writes[1][1], { item_id: id, base_version: snoozedVersion, action: 'unsnooze', idempotency_key: writes[1][1].idempotency_key });
-  assert.equal(await inbox.getByRole('region', { name: 'Action Queue' }).getByRole('checkbox').count(), 0);
+  assert.equal(await inbox.getByRole('region', { name: 'Email', exact: true }).getByRole('checkbox').count(), 0);
   assert.equal(await page.getByRole('button', { name: 'Snooze selected', exact: true }).count(), 0);
   conflict = true;
   await clickSnooze();
@@ -294,8 +294,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await today.getByRole('link', { name: /Read the revised sample lease/ }).waitFor();
   assert.equal(writes.length, 3);
   const notice = { ...state.items[3] };
-  const update = inbox.getByRole('region', { name: 'Action Queue', exact: true }).locator('[data-inbox-row]')
+  const update = inbox.getByRole('region', { name: /^(Email|Your Moves)$/ }).locator('[data-inbox-row]')
     .filter({ has: page.getByRole('link', { name: /The sample deal moved ahead/ }) });
+  await update.hover();
   await update.getByRole('button', { name: 'Drop', exact: true }).click();
   await confirmDrop('Already reviewed.');
   await update.waitFor({ state: 'detached' });
@@ -305,7 +306,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(await undo.count(), 0);
 
   const revised = today.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /Read the revised sample lease/ }) });
-  await revised.getByRole('checkbox', { name: 'Mark done', exact: true }).click();
+  await revised.locator('h3 a').focus();
+
+  await revised.getByRole('button', { name: 'Mark done', exact: true }).click();
   await revised.waitFor({ state: 'detached' });
   const completed = writes.at(-1);
   assert.match(completed[0], /\/next-steps\/.+\/end$/);
@@ -316,7 +319,9 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(writes.at(-1)[1].base_version, 2147483649);
 
   const prospect = today.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: /Check in about the sample site/ }) });
-  await prospect.getByRole('checkbox', { name: 'Mark done', exact: true }).click();
+  await prospect.locator('h3 a').focus();
+
+  await prospect.getByRole('button', { name: 'Mark done', exact: true }).click();
   await prospect.waitFor({ state: 'detached' });
   assert.equal(writes.at(-1)[0], '/api/engine/next-steps/00000000-0000-0000-0000-000000000012/end');
   await undo.click();
@@ -373,18 +378,27 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     source_activity: { kind: 'email', id: null, sender: 'new@example.test', sender_name: 'New Example',
       happened_at: '2026-01-08T12:00:00Z', subject: null, body: null, summary: null } });
   await refreshOnReturn(page);
-  await inbox.getByRole('region', { name: 'Action Queue', exact: true }).locator('.home-tile-title-btn').click();
+  await inbox.getByRole('region', { name: 'Email', exact: true }).locator('.home-tile-title-btn').click();
   const queueModal = page.getByRole('dialog', { name: 'Action Queue' });
   await queueModal.waitFor();
-  const detail = queueModal.locator('.home-focus-detail');
-  const ensureModalOpen = async () => {
-    if (!(await queueModal.isVisible())) {
-      await inbox.getByRole('region', { name: 'Action Queue', exact: true }).locator('.home-tile-title-btn').click();
-      await queueModal.waitFor();
-    }
+  // Emails open in the Email column's window and every other card in Your Moves'; one window is open at a time.
+  const movesModal = page.getByRole('dialog', { name: 'Your Moves' });
+  const columnOf = window => window === queueModal ? 'Email' : 'Your Moves';
+  const windowOf = new Map();
+  const detail = page.locator('.home-focus-detail');
+  const closeWindow = async window => {
+    await window.getByRole('button', { name: 'Close focus window' }).click();
+    await window.waitFor({ state: 'hidden' });
+  };
+  const ensureModalOpen = async (window = queueModal) => {
+    if (await window.isVisible()) return;
+    const other = window === queueModal ? movesModal : queueModal;
+    if (await other.isVisible()) await closeWindow(other);
+    await inbox.getByRole('region', { name: columnOf(window), exact: true }).locator('.home-tile-title-btn').click();
+    await window.waitFor();
   };
   const openModalRow = async row => {
-    await ensureModalOpen();
+    await ensureModalOpen(windowOf.get(row));
     if (width < 1000) {
       const back = detail.getByRole('button', { name: closeReview });
       if (await back.count()) await back.click();
@@ -392,15 +406,20 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     await row.locator('h3 a').click();
   };
   const closeModalReview = async () => {
-    if (width < 1000) {
+    // Every Your Moves card here is followed by an email, so its window closes.
+    if (await movesModal.isVisible()) await closeWindow(movesModal);
+    else if (width < 1000) {
       const back = detail.getByRole('button', { name: closeReview });
       if (await back.count()) await back.click();
-    } else if (await queueModal.isVisible()) {
-      await queueModal.getByRole('button', { name: 'Close focus window' }).click();
-      await queueModal.waitFor({ state: 'hidden' });
+    } else {
+      for (const window of [queueModal, movesModal]) if (await window.isVisible()) await closeWindow(window);
     }
   };
-  const cardFor = name => queueModal.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name }) });
+  const cardFor = (name, window = queueModal) => {
+    const row = window.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name }) });
+    windowOf.set(row, window);
+    return row;
+  };
   const leadCard = queueModal.locator(`[data-inbox-row="suggestion:${lead}"]`);
   await openModalRow(leadCard);
   await detail.getByRole('heading', { name: 'Possible lead · New Example' }).waitFor();
@@ -415,7 +434,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await leadCard.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'accept');
-  const review = cardFor(/Did this happen\? Review the sample site/);
+  const review = cardFor(/Did this happen\? Review the sample site/, movesModal);
   await openModalRow(review);
   await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
@@ -424,7 +443,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(writes.at(-1)[1].item_id, state.items[2].item_id);
   await undo.click();
   await page.getByText('Undone.', { exact: true }).waitFor();
-  await ensureModalOpen();
+  await ensureModalOpen(movesModal);
   await review.waitFor();
   await openModalRow(review);
   await detail.getByText('Discussed next steps.', { exact: true }).waitFor();
@@ -436,21 +455,23 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await review.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'dismiss');
-  const suggestions = cardFor(/Call suggestions/);
+  const suggestions = cardFor(/Call suggestions/, movesModal);
   const reply = cardFor(/Reply to the sample email/);
   for (const [row, id] of [[suggestions, `suggestion:${log}`], [reply, `reply_draft:${draft}`]]) {
     const base_version = state.items.find(card => card.item_id === id).base_version;
     await openModalRow(row);
     await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
     await snoozeSaved(page, () => page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click());
-    await row.waitFor({ state: 'detached' });
+    // A snoozed card stays in its column's window, marked snoozed; on a phone its open detail covers the list.
+    const snoozed = windowOf.get(row).locator(`[data-inbox-row="${id}"]`).getByText(/^Snoozed until/);
+    await snoozed.waitFor({ state: 'attached' });
     await closeModalReview();
     assert.equal(writes.at(-1)[1].item_id, id);
     assert.equal(writes.at(-1)[1].base_version, base_version);
     await undo.click();
     await page.getByText('Undone.', { exact: true }).waitFor();
-    await ensureModalOpen();
-    await row.waitFor();
+    await ensureModalOpen(windowOf.get(row));
+    await snoozed.waitFor({ state: 'detached' });
   }
   const writesBeforeReview = writes.length;
   await openModalRow(suggestions);
@@ -813,7 +834,9 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   };
   const section = name => page.getByRole('region', { name, exact: true });
   const reminder_ = item => item.action_id !== null;
-  const button = item => reminder_(item) ? card(item).getByRole('checkbox', { name: 'Mark done', exact: true }) : card(item).locator('h3 a');
+  // With a pointer, a move's Mark done shows once its row has keyboard focus.
+  const button = item => reminder_(item) ? card(item).getByRole('button', { name: 'Mark done', exact: true }) : card(item).locator('h3 a');
+  const reveal = item => reminder_(item) ? card(item).locator('h3 a').focus() : undefined;
   await card(task).waitFor();
   const gone = item => page.waitForFunction(id =>
     ![...document.querySelectorAll('[data-inbox-row]')].some(row => row.dataset.inboxRow === id), item.item_id);
@@ -831,7 +854,8 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   for (const item of [task, followUp, reminder, requirement, completion, meeting, call, feedback]) {
     await show(item);
     const title = card(item).getByRole('heading', { name: item.title, exact: true });
-    assert.ok((await title.evaluate(heading => heading.nextElementSibling?.textContent)).endsWith(item.why));
+    assert.ok((await title.evaluate(heading => heading.parentElement.querySelector(':scope > .inbox-why')?.textContent)).endsWith(item.why));
+    await reveal(item);
     const box = await (reminder_(item) ? button(item) : card(item).getByRole('button').first()).boundingBox();
     assert.ok(box?.width >= controlFloor(width) && box?.height >= controlFloor(width), `${item.primary_action} touch target`);
   }
@@ -845,7 +869,7 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   for (const item of [task, followUp, reminder, requirement, completion, meeting, call, feedback]) {
     await show(item);
     const actions = await card(item).getByRole('button').allTextContents();
-    if (reminder_(item)) assert.deepEqual(actions, ['Snooze', 'Drop']);
+    if (reminder_(item)) assert.deepEqual(actions, ['Mark done', 'Snooze', 'Drop']);
     else assert.ok(actions.includes('Snooze') && !actions.includes('Review'), `${item.title} snoozes from its row: ${actions}`);
   }
   await show(task);
@@ -896,6 +920,7 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   await closeOpen();
   assert.deepEqual(writes.at(-1), ['save-engine-home-mark', feedback.item_id, 'done']);
   await show(task);
+  await reveal(task);
   await button(task).click();
   await gone(task);
   assert.deepEqual(writes.at(-1), ['end-engine-home-step', step, 'done']);
@@ -1095,6 +1120,8 @@ async function dashboard(t, width, theme, timezone) {
   await page.addInitScript(theme => localStorage.setItem('doctorcre.visual-preferences',
     JSON.stringify({ theme, walkthroughSeen: { joe: true, dell: true } })), theme);
   await page.route('**/auth/session', route => route.fulfill({ json: { actor: { slug: 'joe' }, csrf_token: 'synthetic' } }));
+  await page.route('**/api/engine/calendar/critical-dates', route =>
+    route.fulfill({ json: { schema_version: 'calendar-critical-dates.v1', critical_dates: [] } }));
   await page.route(url => url.pathname === '/' && url.searchParams.get('mode') === 'live', async route => {
     const response = await route.fetch();
     await route.fulfill({ response, body: (await response.text()).replace('<html ', '<html data-home-today-from-engine ') });
@@ -1232,14 +1259,15 @@ test('Home uses reported lateness', async t => {
   ];
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const inbox = page.getByRole('region', { name: 'Action Queue', exact: true });
-  await inbox.getByRole('link', { name: 'Review where to file the email' }).waitFor();
+  const email = page.getByRole('region', { name: 'Email', exact: true });
+  await email.getByRole('link', { name: 'Review where to file the email' }).waitFor();
   assert.equal(await page.getByRole('link', { name: 'All reasons', exact: true }).count(), 0);
-  assert.deepEqual(await inbox.locator('article h3').allTextContents(), [
-    'Review the completed site visit', 'Review where to file the email',
+  assert.deepEqual(await email.locator('article h3').allTextContents(), ['Review where to file the email']);
+  assert.deepEqual(await reminders.locator('article h3').allTextContents(), [
+    'Review the completed site visit', 'Send the signed lease', 'Check in with the surveyor', 'Ask the surveyor for pricing',
   ]);
-  const late = reminders.getByRole('region', { name: 'Overdue', exact: true });
-  assert.deepEqual(await late.locator('article h3').allTextContents(), ['Send the signed lease', 'Check in with the surveyor']);
+  const late = reminders.locator('article').filter({ has: page.locator('.home-tag', { hasText: /^Overdue$/ }) });
+  assert.deepEqual(await late.locator('h3').allTextContents(), ['Send the signed lease', 'Check in with the surveyor']);
   for (const label of ['3 days late', '2 days late']) {
     assert.ok(await late.getByText(new RegExp(`${label}$`)).isVisible(), await reminders.innerText());
   }
@@ -1363,7 +1391,7 @@ for (const available of [true, false]) test(`Home email suggestions ${available 
   state.items = [{ ...mailCard, why, primary_action: 'Review suggestions' }];
   if (!available) state.thread = [];
   await open('/?mode=live');
-  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const queue = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   const row = queue.locator('article').filter({ has: page.getByRole('link', { name: mailCard.title, exact: true }) });
   await row.getByText(why).waitFor();
   await row.getByRole('link', { name: mailCard.title, exact: true }).click();
@@ -1396,7 +1424,7 @@ const dealChoiceEmail = (number, name, sender, subject, why, happened_at) => {
 const fridayEmail = dealChoiceEmail(71, 'Maya Example', 'maya@example.test', 'Friday tour', 'Friday morning works.', '2026-11-03T15:00:00Z');
 const parkingEmail = dealChoiceEmail(72, 'Maya Example', 'MAYA@example.test', 'Parking plan', 'Use the west entrance.', '2026-11-02T20:00:00Z');
 
-for (const width of [390, 1440]) test(`Home groups deal choices by sender and keeps each email actionable at ${width}px`, async t => {
+for (const width of [390, 1440]) test(`Home lists each deal-choice email as its own row and keeps each actionable at ${width}px`, async t => {
   const { page, open, state } = await dashboard(t, width, 'light', 'America/Chicago');
   const first = fridayEmail;
   const second = parkingEmail;
@@ -1410,29 +1438,18 @@ for (const width of [390, 1440]) test(`Home groups deal choices by sender and ke
       sender_name: source_activity.sender_name, body: `More about ${source_activity.subject}.` }],
   }]));
   await open('/?mode=live');
-  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
-  const summary = queue.locator('summary').filter({ hasText: 'Choose deals for Maya Example 2 emails' });
+  const queue = page.getByRole('region', { name: 'Email', exact: true });
   await queue.getByRole('link', { name: single.title, exact: true }).waitFor();
-  assert.match(await queue.ariaSnapshot(), /group: Choose deals for Maya Example 2 emails/);
-  assert.equal(await queue.getByRole('link', { name: first.title, exact: true }).count(), 0);
-  assert.equal(await queue.getByRole('link', { name: 'Friday tour', exact: true }).count(), 0);
-  await summary.focus();
-  await page.keyboard.press('Space');
-  const friday = queue.getByRole('link', { name: 'Friday tour', exact: true });
-  const parking = queue.getByRole('link', { name: 'Parking plan', exact: true });
-  await friday.waitFor();
-  await parking.waitFor();
-  await queue.getByText(/Received Nov 3, 2026, 9:00 AM.*Friday morning works/).waitFor();
-  await queue.getByText(/Received Nov 2, 2026, 2:00 PM.*Use the west entrance/).waitFor();
-  await page.keyboard.press('Tab');
-  assert.equal(await friday.evaluate(link => link === document.activeElement), true);
+  assert.equal(await queue.locator('details, summary').count(), 0, 'Email rows are flat');
+  assert.equal(await queue.getByRole('link', { name: first.title, exact: true }).count(), 2, "each of one sender's emails keeps its own row");
+  const row = text => queue.locator('article').filter({ hasText: text });
+  await row(/Friday morning works\. · Received Nov 3, 2026, 9:00 AM/).waitFor();
+  await row(/Use the west entrance\. · Received Nov 2, 2026, 2:00 PM/).waitFor();
+  const friday = row('Friday morning works.').getByRole('link', { name: first.title, exact: true });
+  await friday.focus();
   await page.keyboard.press('Enter');
   const dialog = page.getByRole('dialog', { name: 'Action Queue', exact: true });
   const filing = dialog.getByRole('region', { name: 'File this email', exact: true });
-  if (width === 1440) {
-    await dialog.getByRole('link', { name: 'Friday tour', exact: true }).waitFor();
-    await dialog.getByRole('link', { name: 'Parking plan', exact: true }).waitFor();
-  }
   await dialog.getByText('More about Friday tour.', { exact: true }).waitFor();
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
@@ -1441,77 +1458,34 @@ for (const width of [390, 1440]) test(`Home groups deal choices by sender and ke
   await filing.getByRole('button', { name: 'Choose deal', exact: true }).click();
   await filing.getByRole('combobox', { name: 'Selected deal' }).selectOption({ label: 'Sample clinic' });
   await filing.getByRole('button', { name: 'File email' }).click();
-  await dialog.getByText('More about Parking plan.', { exact: true }).waitFor();
+  await dialog.getByText('More about Suite photos.', { exact: true }).waitFor();
   assert.deepEqual(state.filingWrites.map(({ id, decision, deal_id }) => [id, decision, deal_id]), [[id(71), 'accept', id(61)]]);
-  if (width === 1440) {
-    assert.equal(await dialog.locator('summary').filter({ hasText: 'Choose deals for Maya' }).count(), 0);
-    await dialog.getByRole('link', { name: second.title, exact: true }).waitFor();
-  }
   await filing.getByRole('button', { name: 'Drop', exact: true }).click();
   const drop = page.getByRole('dialog', { name: 'Drop with a reason' });
   await drop.getByRole('textbox', { name: 'Reason for dropping' }).fill('A copy was already filed.');
   await drop.getByRole('button', { name: 'Drop', exact: true }).click();
-  await dialog.getByText('More about Suite photos.', { exact: true }).waitFor();
-  assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[id(71), 'accept'], [id(72), 'dismiss']]);
+  await dialog.getByText('More about Parking plan.', { exact: true }).waitFor();
+  assert.deepEqual(state.filingWrites.map(({ id, decision }) => [id, decision]), [[id(71), 'accept'], [id(73), 'dismiss']]);
   await page.keyboard.press('Escape');
   await dialog.waitFor({ state: 'detached' });
-  await queue.getByRole('link', { name: single.title, exact: true }).click();
-  await dialog.getByText('More about Suite photos.', { exact: true }).waitFor();
+  await queue.getByRole('link', { name: second.title, exact: true }).click();
+  await dialog.getByText('More about Parking plan.', { exact: true }).waitFor();
 });
 
-for (const inModal of [false, true]) test(`Home refresh moves focus from a standalone email to the ${inModal ? 'expanded email link' : 'sender summary'}`, async t => {
-  const { page, open, state } = await dashboard(t, inModal ? 1440 : 390, 'light');
-  state.items = [fridayEmail];
-  await page.clock.install({ time: now });
-  await open('/?mode=live');
-  const tile = page.getByRole('region', { name: 'Action Queue', exact: true });
-  if (inModal) await tile.locator('.home-tile-title-btn').click();
-  const queue = inModal ? page.getByRole('dialog', { name: 'Action Queue', exact: true }) : tile;
-  const standalone = queue.getByRole('link', { name: fridayEmail.title, exact: true });
-  await standalone.focus();
-  assert.equal(await standalone.evaluate(link => link === document.activeElement), true);
-
-  state.items = [fridayEmail, parkingEmail];
-  await refreshOnReturn(page);
-  const replacement = inModal ? queue.getByRole('link', { name: 'Friday tour', exact: true })
-    : queue.locator('summary').filter({ hasText: 'Choose deals for Maya Example 2 emails' });
-  await replacement.waitFor();
-  assert.equal(await replacement.evaluate(node => node === document.activeElement), true);
-
-  if (!inModal) {
-    const openQueue = tile.locator('.home-tile-title-btn');
-    await openQueue.focus();
-    state.items = [fridayEmail];
-    await refreshOnReturn(page);
-    await standalone.waitFor();
-    assert.equal(await openQueue.evaluate(button => button === document.activeElement), true);
-  }
-});
-
-for (const focus of ['summary', 'email link']) test(`Home refresh moves focus from the ${focus} to the surviving email link`, async t => {
-  const { page, open, state } = await dashboard(t, 1440, 'light');
+for (const width of [390, 1440]) test(`Home refresh keeps focus on a surviving email row at ${width}px`, async t => {
+  const { page, open, state } = await dashboard(t, width, 'light');
   state.items = [fridayEmail, parkingEmail];
   await page.clock.install({ time: now });
   await open('/?mode=live');
-  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
-  const summary = queue.locator('summary').filter({ hasText: 'Choose deals for Maya Example 2 emails' });
-  await summary.focus();
-  const focused = focus === 'summary' ? summary : queue.getByRole('link', { name: 'Friday tour', exact: true });
-  if (focus === 'email link') {
-    await page.keyboard.press('Space');
-    await focused.focus();
-    state.items = [{ ...fridayEmail, why: 'Friday afternoon works.' }, parkingEmail];
-    await refreshOnReturn(page);
-    await queue.getByText(/Friday afternoon works/).waitFor();
-  }
-  assert.equal(await focused.evaluate(node => node === document.activeElement), true);
-
-  state.items = [parkingEmail];
+  const queue = page.getByRole('region', { name: 'Email', exact: true });
+  const link = text => queue.locator('article').filter({ hasText: text }).getByRole('link', { name: fridayEmail.title, exact: true });
+  await link('Friday morning works.').focus();
+  state.items = [{ ...fridayEmail, why: 'Friday afternoon works.' }, parkingEmail];
   await refreshOnReturn(page);
-  const surviving = queue.getByRole('link', { name: parkingEmail.title, exact: true });
-  await surviving.waitFor();
-  assert.equal(await surviving.evaluate(link => link === document.activeElement), true);
+  await queue.getByText(/Friday afternoon works/).waitFor();
+  assert.equal(await link('Friday afternoon works.').evaluate(node => node === document.activeElement), true, 'focus stays on the same email');
 });
+
 
 const vendorChoice = { kind: 'vendor', label: 'Choose vendor' };
 
@@ -1542,10 +1516,10 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
     state.waitForFilingCheck = new Promise(resolve => { finishFilingCheck = resolve; });
   }
   state.filingWrites = [];
-  // Focus moves within the Inbox tile, so the neighbours are Inbox cards.
+  // Focus moves within the Email column, so the neighbours are emails to file.
   const update = { source_type: 'notification', action_id: null, action_version: null, kind_label: 'Update' };
-  const previous = step(63, 'Review the sample project', { ...update, item_id: `notification:${id(63)}`, card_id: 'project:63' });
-  const next = step(64, 'Check the sample space', { ...update, item_id: `notification:${id(64)}`, card_id: 'project:64' });
+  const previous = step(63, 'File the sample project email', { ...update, item_id: `notification:${id(63)}`, card_id: 'project:63' });
+  const next = step(64, 'File the sample space email', { ...update, item_id: `notification:${id(64)}`, card_id: 'project:64' });
   if (focus) state.items.unshift(previous);
   if (focus === 'next') state.items.push(next);
   await page.route('**/api/v1/business/vendors?**', route => route.fulfill({
@@ -2109,7 +2083,8 @@ test('Home moves a snoozed card while the open review saves', async t => {
   await review.getByRole('region', { name: 'Next step' }).getByRole('button', { name: 'Accept', exact: true }).click();
   await review.getByText('Waiting for server confirmation…', { exact: true }).waitFor();
   release();
-  await modal.getByRole('link', { name: snoozed.title }).waitFor({ state: 'detached' });
+  // A snoozed email stays in the Email window, marked snoozed.
+  await snoozedRow.getByText(/^Snoozed until/).waitFor();
   assert.equal(await review.getByText('Waiting for server confirmation…', { exact: true }).isVisible(), true, 'the review is still saving');
   decide();
   await review.getByText('Suggestion accepted.', { exact: true }).waitFor();
@@ -2140,7 +2115,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   const draft = draftCard();
   state.items = [draft];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
   await title.click();
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const edit = review.getByRole('button', { name: 'Edit', exact: true });
@@ -2307,11 +2282,11 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await page.getByRole('heading', { name: 'Home', level: 1, exact: true }).count(), 0);
   assert.ok(await heading.isVisible(), 'the Central date heading is visible in the utility row');
   const tile = name => page.getByRole('region', { name, exact: true });
-  const reminders = tile('Your Moves'), waiting = tile('In motion and waiting');
-  const queue = tile('Action Queue');
+  // Waiting work sits in Your Moves beside the moves it follows.
+  const reminders = tile('Your Moves'), waiting = reminders;
+  const queue = tile('Email');
   const meetings = tile("Today's Schedule");
-  await reminders.getByRole('heading', { name: 'Your Moves 6 · 1 late' }).waitFor();
-  await waiting.getByRole('heading', { name: 'In motion and waiting 1' }).waitFor();
+  await reminders.getByRole('heading', { name: 'Your Moves 7 · 1 late' }).waitFor();
   await meetings.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
   if (process.env.HOME_GRID_SCREENSHOTS) {
     await mkdir(process.env.HOME_GRID_SCREENSHOTS, { recursive: true });
@@ -2332,18 +2307,18 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await page.locator('.app-shell-search').count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Search and quick switcher' }).isVisible(), true);
   assert.equal(await page.locator('.app-layout-status').count(), 0);
-  // This dashboard has nothing to decide, so the confirmed-empty Action Queue is left out (owner, 2026-11-20).
-  assert.equal(await queue.count(), 0, 'an empty Action Queue draws no tile');
+  // This dashboard has no email, so the confirmed-empty Email column is left out (owner, 2026-11-20).
+  assert.equal(await queue.count(), 0, 'an empty Email column draws no tile');
   const [moves, schedule] = await Promise.all([reminders, meetings].map(tile => tile.boundingBox()));
   if (width === 390) {
     assert.equal(moves.x, schedule.x);
-    assert.ok(moves.y >= schedule.y + schedule.height, "Your Moves follows Today's Schedule");
+    assert.ok(schedule.y >= moves.y + moves.height, "Today's Schedule follows Your Moves");
   } else {
     const bar = await page.locator('.app-layout-topbar').boundingBox();
     assert.ok(Math.min(moves.y, schedule.y) >= bar.y + bar.height, 'the top bar never covers a tile title');
     assert.equal(await pageScrolls(page), false, 'Home never scrolls on a computer');
   }
-  await reminders.getByRole('heading', { name: 'Overdue', exact: true }).waitFor();
+  await reminders.locator('.home-tag', { hasText: /^Overdue$/ }).waitFor();
   await reminders.getByText(/3 days late/).waitFor();
   assert.equal(await page.getByText('Send the earlier note').count(), 0);
   const wake = waiting.getByRole('button', { name: 'Wake', exact: true });
@@ -2351,20 +2326,25 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await waiting.getByText(/Snoozed until/).waitFor();
   const lease = reminders.getByRole('link', { name: 'Send the signed lease' });
   assert.match(await lease.getAttribute('href'), /^\/inbox\/card\//, 'a reminder opens beside the list');
-  assert.equal(await reminders.locator('[data-inbox-row]').count(), width === 390 ? 5 : 6, 'Your Moves previews five reminders on a phone and lists all six on a computer');
+  assert.equal(await reminders.locator('[data-inbox-row]').count(), width === 390 ? 6 : 7, 'Your Moves previews five reminders and the waiting item on a phone and lists all seven on a computer');
   await reminders.locator('.home-tile-title-btn').click();
   const movesDialog = page.getByRole('dialog', { name: 'Your Moves' });
-  assert.equal(await movesDialog.locator('[data-inbox-row]').count(), 6);
+  // The window lists the column's rows, the waiting item included.
+  assert.equal(await movesDialog.locator('[data-inbox-row]').count(), 7);
   await page.keyboard.press('Escape');
   await movesDialog.waitFor({ state: 'hidden' });
-  await reminders.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name: 'Send the signed lease' }) }).getByRole('checkbox', { name: 'Mark done' }).click();
+  await lease.click({ position: { x: 8, y: 8 } });
+  await page.getByRole('region', { name: 'Details for Send the signed lease' }).getByRole('button', { name: 'Mark done', exact: true }).click();
+  // Finishing an opened move opens the next one; close it to read the list.
+  await page.getByRole('region', { name: 'Details for Call the practice manager' }).waitFor();
+  await page.keyboard.press('Escape');
   await lease.waitFor({ state: 'detached' });
-  await reminders.getByRole('heading', { name: 'Overdue', exact: true }).waitFor({ state: 'detached' });
-  await reminders.getByRole('heading', { name: 'Your Moves 5' }).waitFor();
+  await reminders.locator('.home-tag', { hasText: /^Overdue$/ }).waitFor({ state: 'detached' });
+  await reminders.getByRole('heading', { name: 'Your Moves 6' }).waitFor();
   state.unavailable = true;
   await refreshOnReturn(page);
   await page.getByText('Reminders and Inbox unavailable.', { exact: true }).waitFor();
-  assert.equal(await reminders.getByRole('heading', { name: 'Your Moves 5' }).count(), 1);
+  assert.equal(await reminders.getByRole('heading', { name: 'Your Moves 6' }).count(), 1);
   state.unavailable = false;
   state.items = [];
   meetingItems = [];
@@ -2383,7 +2363,9 @@ test('Home stacked layout has no nested scrollers at 900x599', async t => {
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
   await reminders.locator('article.inbox-row').nth(4).waitFor();
-  assert.equal(await reminders.locator('article.inbox-row').count(), 5);
+  // Stacked, Your Moves previews five moves, then its two waiting items.
+  assert.equal(await reminders.locator('article.inbox-row:not(.home-waiting-card)').count(), 5);
+  assert.equal(await reminders.locator('article.inbox-row.home-waiting-card').count(), 2);
   assert.equal(await page.evaluate(() => {
     const scrolls = node => /^(auto|scroll)$/.test(getComputedStyle(node).overflowY) && node.scrollHeight > node.clientHeight;
     return [...document.querySelectorAll('*')].some(node => scrolls(node) && [...node.querySelectorAll('*')].some(scrolls));
@@ -2439,7 +2421,7 @@ for (const [width, height, withMeeting] of [[1280, 800, false], [1440, 900, fals
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const waiting = page.getByRole('region', { name: 'In motion and waiting', exact: true });
+  const waiting = page.getByRole('region', { name: 'Your Moves', exact: true });
   const meeting = page.getByRole('region', { name: "Today's Schedule", exact: true });
   if (meetings.length) await meeting.getByRole('heading', { name: "Today's Schedule 1" }).waitFor();
   if (meetings.length) {
@@ -2457,7 +2439,7 @@ for (const [width, height, withMeeting] of [[1280, 800, false], [1440, 900, fals
     if (stacked) assert.equal(frame.fits, true, 'stacked Home tiles have zero inner scrollbars');
     else assert.ok(frame.bottom <= height, 'each tile keeps its frame on screen');
   }
-  assert.equal(await waiting.locator('[data-inbox-row]').count(), 6, 'every waiting item is listed');
+  assert.equal(await waiting.locator('[data-inbox-row].home-waiting-card').count(), 6, 'every waiting item is listed');
 });
 
 for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a grouped reminder once and saves each step it covers at ${width}x${height}`, async t => {
@@ -2503,7 +2485,8 @@ for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a gro
     const text = JSON.stringify({ error: 'version_conflict', http_status: 409 });
     return route.fulfill({ json: { jsonrpc: '2.0', id: request.id, result: { content: [{ type: 'text', text }] } } });
   });
-  await row(meeting).getByRole('checkbox', { name: 'Mark done', exact: true }).click();
+  await row(meeting).locator('h3 a').focus();
+  await row(meeting).getByRole('button', { name: 'Mark done', exact: true }).click();
   const notice = page.locator('.inbox-notice');
   await notice.getByText('Saved 3 of 4. Not saved: Lee Example.', { exact: true }).waitFor();
   assert.deepEqual(writes.map(args => [args.id, args.base_version]), names.map((_, index) => [id(80 + index), 1]));
@@ -2524,7 +2507,7 @@ for (const [width, height] of [[1024, 768], [1280, 720], [1440, 779], [1440, 900
   await open('/?mode=live');
   const guide = page.getByRole('dialog', { name: 'How DoctorCRE works', exact: true });
   await guide.waitFor();
-  await page.getByRole('region', { name: 'Your Moves', exact: true }).getByRole('checkbox', { name: 'Mark done' }).first().waitFor();
+  await page.getByRole('region', { name: 'Your Moves', exact: true }).locator('[data-inbox-row]').first().waitFor();
   const placement = () => page.evaluate(() => {
     const box = document.querySelector('[data-walkthrough]').getBoundingClientRect();
     const target = document.querySelector('.app-walkthrough-target').getBoundingClientRect();
@@ -2595,7 +2578,7 @@ test('Home restores reply edits after Back and reload and compares a newer revis
   state.items = [draft, otherDraft];
   state.otherDraft = { ...state.draft, draft_id: id(21), body: 'Different saved draft.' };
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const subject = review.getByRole('textbox', { name: 'Subject', exact: true });
   const message = review.getByRole('textbox', { name: 'Message', exact: true });
@@ -2655,7 +2638,7 @@ for (const event of ['sign-out', 'partner change', 'drop']) test(`Home clears re
   });
 
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await title.click();
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -2749,7 +2732,7 @@ test('Home evicts the old reply edit when browser storage rejects its replacemen
   const draft = draftCard();
   state.items = [draft];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const message = review.getByRole('textbox', { name: 'Message', exact: true });
   await title.click();
@@ -2779,7 +2762,7 @@ async function openHomeReplyEditor(t) {
   const draft = draftCard();
   state.items = [draft];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   await title.click();
   await review.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -3032,7 +3015,7 @@ test('Home keeps a drop reason through Back and reload and clears it on Cancel o
   const draft = draftCard();
   state.items = [draft];
   await open('/?mode=live');
-  const title = page.getByRole('region', { name: 'Action Queue', exact: true }).getByRole('link', { name: draft.title });
+  const title = page.getByRole('region', { name: /^(Email|Your Moves)$/ }).getByRole('link', { name: draft.title });
   const review = page.getByRole('region', { name: `Details for ${draft.title}` });
   const dialog = page.getByRole('dialog', { name: 'Drop with a reason' });
   const reason = dialog.getByRole('textbox', { name: 'Reason for dropping' });
@@ -3366,12 +3349,14 @@ for (const save of ['single', 'review']) test(`Home keeps grouped cards after a 
   const reads = state.dashboardReads;
 
   if (save === 'single') {
-    await reminders.locator('[data-inbox-row]').filter({ hasText: done.title }).getByRole('checkbox', { name: 'Mark done' }).click();
+    const doneRow = reminders.locator('[data-inbox-row]').filter({ hasText: done.title });
+    await doneRow.locator('h3 a').focus();
+    await doneRow.getByRole('button', { name: 'Mark done' }).click();
     await page.getByText(/Marked done: Send the signed lease/).waitFor();
     assert.equal(await reminders.getByRole('link', { name: done.title }).count(), 0);
   }
   if (save === 'review') {
-    const inbox = page.getByRole('region', { name: 'Action Queue', exact: true });
+    const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
     await inbox.getByRole('link', { name: draft.title }).click();
     const review = page.getByRole('region', { name: `Details for ${draft.title}` });
     await review.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -3400,7 +3385,7 @@ for (const width of [390, 900, 1440]) for (const theme of ['light', 'dark']) tes
   await page.clock.install({ time: now });
   await open('/?mode=live');
   const reminders = page.getByRole('region', { name: 'Your Moves', exact: true });
-  const inbox = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   const draftTitle = inbox.getByRole('link', { name: draft.title });
   await draftTitle.click();
   const modal = page.getByRole('dialog', { name: 'Action Queue' });
@@ -3487,7 +3472,7 @@ async function meetingDashboard(t, calendar, time = NOW, items = []) {
   return { page, deal, meetings: page.getByRole('region', { name: "Today's Schedule", exact: true }) };
 }
 
-const inboxReview = (page, key) => page.getByRole('region', { name: 'Action Queue', exact: true }).locator(`[data-review="${key}"]`);
+const inboxReview = (page, key) => page.getByRole('region', { name: /^(Email|Your Moves)$/ }).locator(`[data-review="${key}"]`);
 
 async function logMeeting(review) {
   await review.getByRole('button', { name: /^Confirm / }).press('Enter');
@@ -3507,15 +3492,16 @@ test('Home meetings rolls over at Central midnight even when the refresh fails, 
   assert.equal(await page.getByText(/Last synced/).count(), 0);
 });
 
-test('Home keeps an empty Action Queue until the meeting reviews read lands, and says when it fails', async t => {
+test('Home keeps an empty Your Moves until the meeting reviews read lands, and says when it fails', async t => {
   const { page, open, state } = await dashboard(t, 1440, 'light', 'UTC');
   state.items = [];
   let release;
   const held = new Promise(resolve => { release = resolve; });
   await page.route('**/api/engine/home/today', async route => { await held; await route.fulfill({ status: 503 }); });
   await open('/?mode=live');
-  const queue = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const queue = page.getByRole('region', { name: 'Your Moves', exact: true });
   await queue.getByText('Loading meeting reviews…', { exact: true }).waitFor();
+  assert.equal(await queue.getByText('No steps due.', { exact: true }).count(), 0, 'an unread meeting review is not called empty');
   release();
   await queue.getByText('Meeting reviews unavailable.', { exact: true }).waitFor();
   await page.getByText('Meetings unavailable.', { exact: true }).waitFor();
@@ -3703,7 +3689,7 @@ test('Home keeps an earlier outcome in Inbox and a later one off Home', async t 
     start: '2026-11-04T19:00:00Z', end: '2026-11-04T20:00:00Z', state: 'needs_review' };
   const { page, meetings } = await meetingDashboard(t, { items: [scheduledMeeting], follow_up_reviews: [earlier, later] });
   const writes = await meetingWrites(page);
-  const inbox = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   const earlierReview = inboxReview(page, earlier.key);
   await earlierReview.waitFor();
   await meetings.locator('summary').filter({ hasText: scheduledMeeting.title }).waitFor();
@@ -3744,7 +3730,7 @@ test('Home with meetings and a late reminder keeps the Today rail hidden and nev
   await meetings.locator('summary').filter({ hasText: movedMeeting.title }).waitFor();
   assert.equal(await page.locator('#appToday').isVisible(), false);
   assert.equal(await page.getByRole('heading', { name: 'Meetings', exact: true }).count(), 0);
-  assert.equal(await reminders.getByRole('heading', { name: 'Overdue', exact: true }).count(), 1);
+  assert.equal(await reminders.locator('.home-tag', { hasText: /^Overdue$/ }).count(), 1);
 });
 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Home meeting tile at ${width}px in ${theme}`, async t => {
@@ -3788,7 +3774,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   await page.clock.install({ time: NOW });
   await open('/?mode=live');
   const meetings = page.getByRole('region', { name: "Today's Schedule", exact: true });
-  const inbox = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   const rows = meetings.locator('summary');
   await meetings.getByRole('heading', { name: "Today's Schedule 6" }).waitFor();
   await inbox.locator('[data-review]').nth(1).waitFor();
@@ -4009,6 +3995,7 @@ for (const width of [390, 1440]) test(`Home hides Drop on Tour feedback, Fact re
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Home confirms a snooze at the bottom with Undo at ${width}px in ${theme}`, async t => {
   const card = dropCard(78, { item_id: `notification:${id(78)}`, source_type: 'notification', kind_label: 'Update', title: 'Sample reminder to snooze' });
   const { page, rows: [row], writes } = await homeDropFixture(t, width, { items: [card], theme });
+  await row.hover();
   await row.getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
   const toast = page.getByRole('status').filter({ hasText: snoozedToast('Sample reminder to snooze') });
@@ -4034,11 +4021,13 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
 for (const width of [390, 1440]) test(`An Inbox row snoozes and drops without opening, with no Review button, at ${width}px`, async t => {
   const cards = [82, 83].map(n => dropCard(n, { item_id: `notification:${id(n)}`, source_type: 'notification', kind_label: 'Update', title: `Sample update ${n}` }));
   const { page, rows: [first, second], writes, confirm } = await homeDropFixture(t, width, { items: cards });
-  const inbox = page.getByRole('region', { name: 'Action Queue', exact: true });
+  const inbox = page.getByRole('region', { name: /^(Email|Your Moves)$/ });
   assert.equal(await inbox.getByRole('button', { name: 'Review', exact: true }).count(), 0);
+  await first.hover();
   await first.getByRole('button', { name: 'Drop', exact: true }).click();
   await confirm('Already handled.');
   await first.waitFor({ state: 'detached' });
+  await second.hover();
   await second.getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Next week/ }).click();
   await page.getByRole('status').filter({ hasText: snoozedToast('Sample update 83') }).waitFor();
@@ -4050,6 +4039,7 @@ for (const width of [390, 1440]) test(`An Inbox row snoozes and drops without op
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Snooze's calendar picks a later month's day at 8:00 AM Central at ${width}px in ${theme}`, async t => {
   const card = dropCard(84, { item_id: `notification:${id(84)}`, source_type: 'notification', kind_label: 'Update', title: 'Sample update to schedule' });
   const { page, rows: [row], writes } = await homeDropFixture(t, width, { items: [card], theme });
+  await row.hover();
   await row.getByRole('button', { name: 'Snooze', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Snooze cards' });
   const calendar = dialog.getByRole('region', { name: 'Pick a date' });
@@ -4079,9 +4069,10 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Sn
   assert.deepEqual(writes.map(write => [write.body.action, write.body.until]), [['snooze', '2026-12-01T14:00:00.000Z']]);
 });
 
-for (const width of [1280, 1440]) for (const theme of ['light', 'dark']) test(`a long Inbox title never sits under Snooze and Drop on hover at ${width}px in ${theme}`, async t => {
+for (const width of [1280, 1440]) for (const theme of ['light', 'dark']) test(`a long Email title never sits under Snooze and Drop on hover at ${width}px in ${theme}`, async t => {
   const title = 'Reply to the broker about the revised lease terms and confirm the tour times for the second building before Friday so the client can decide';
-  const card = dropCard(85, { item_id: `notification:${id(85)}`, source_type: 'notification', kind_label: 'Update', title });
+  // Email rows keep their own space for Snooze and Drop; Your Moves overlays them on the row's end.
+  const card = dropCard(85, { item_id: `notification:${id(85)}`, source_type: 'notification', kind_label: 'Reply draft', title });
   const { page, rows: [row] } = await homeDropFixture(t, width, { items: [card], theme });
   await row.hover();
   const overlap = await row.evaluate(node => {
@@ -4098,6 +4089,7 @@ test('Home keeps the bottom Undo unusable while a later save is unresolved', asy
   const cards = [80, 81].map(n => dropCard(n, { item_id: `notification:${id(n)}`, source_type: 'notification', kind_label: 'Update', title: `Sample reminder ${n}` }));
   const { page, state, rows: [first, second], writes } = await homeDropFixture(t, 1440, { items: cards });
   const snooze = async row => {
+    await row.hover();
     await row.getByRole('button', { name: 'Snooze', exact: true }).click();
     await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
   };
@@ -4118,6 +4110,7 @@ test('Home keeps the bottom Undo unusable while a later save is unresolved', asy
 for (const width of [390, 1440]) test(`Home alerts and keeps a card when the engine refuses Drop with 400 invalid_field_value at ${width}px`, async t => {
   const card = dropCard(77, { item_id: `notification:${id(77)}`, source_type: 'notification', kind_label: 'Update', title: 'Reminder the server refuses to drop' });
   const { page, rows: [row], writes, confirm, alert } = await homeDropFixture(t, width, { items: [card], invalidDrop: true });
+  await row.hover();
   await row.getByRole('button', { name: 'Drop', exact: true }).click();
   await confirm('Already handled.');
   await alert.getByText("This card can't be dropped. Nothing was saved.", { exact: true }).waitFor();
