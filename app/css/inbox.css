@@ -40,7 +40,7 @@ body{margin:0;min-height:100vh;background:var(--ground);color:var(--fg);font-fam
 .home-slice .inbox-row > .inbox-copy { flex: 1 1 0; min-width: 0; }
 .home-slice .inbox-row > .inbox-copy h3 { margin: 0; font-size: var(--font-size-2); font-weight: 500; line-height: 1.4; }
 .home-slice .inbox-row > .inbox-copy :is(h3:not(:has(> a)), h3 > a, .inbox-why),
-:is(.home-deal-name, .home-deal-reason, .home-today-title, .home-meeting-preview) {
+:is(.home-today-title, .home-meeting-preview) {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

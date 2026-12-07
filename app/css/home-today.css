@@ -1,18 +1,9 @@
 /* Home Bento tiles, KPI strip, compact multi-column waiting grid, and Focus Window modal. */
-.home-slice > header > h2 a, .home-deals-counts a { color: inherit; text-decoration: none; }
-.home-slice > header > h2 a:hover, .home-deals-counts a:hover { text-decoration: underline; text-underline-offset: 3px; }
-.home-deals-counts { margin: 0 0 var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-.home-tile-meta, .home-leads-line { color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
-.home-leads-line:is(a) { text-decoration: none; }
-.home-leads-line:is(a):hover { color: var(--fg); text-decoration: underline; }
-.home-tile-door { display: inline-flex; align-items: center; min-height: var(--touch); padding-inline: var(--space-2); border-radius: var(--radius-2); color: var(--fg-quiet); font-size: var(--font-size-1); text-decoration: none; }
-.home-tile-door::after { content: "›"; margin-inline-start: var(--space-1); }
-.home-tile-door:hover { background: var(--surface-2); color: var(--fg); }
-
+.home-slice > header > h2 a { color: inherit; text-decoration: none; }
+.home-slice > header > h2 a:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* Compact single-row utility bar (no duplicate "Home" heading). */
 .home-utility,
-.home-utility-date,
-.home-utility-controls {
+.home-utility-date {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -29,9 +20,6 @@
 .home-topbar-slot .home-utility { flex: 1; flex-wrap: nowrap; min-height: 0; margin: 0; padding-inline: var(--space-3); }
 .home-topbar-slot .home-utility-date { flex-wrap: nowrap; }
 .home-topbar-slot .home-utility h1 { font-size: var(--font-size-2); white-space: nowrap; }
-.home-topbar-slot :is(.home-utility-controls > :is(button, a), .home-quiet-chip) { min-height: 32px; }
-.home-utility-notes { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
-.home-utility-notes:empty { display: none; }
 .home-utility h1 {
   margin: 0;
   font-size: var(--font-size-3);
@@ -44,38 +32,6 @@
   font-size: inherit;
   font-weight: inherit;
 }
-:is(.inbox-shell, .home-topbar-slot) .home-quiet-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--touch);
-  padding: 0 var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-round);
-  background: var(--surface-1);
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
-  font-weight: 500;
-  white-space: nowrap;
-  transition: border-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out);
-}
-:is(.inbox-shell, .home-topbar-slot) .home-quiet-chip:hover {
-  border-color: var(--hairline-strong);
-  background: var(--surface-2);
-  color: var(--fg);
-}
-.home-quiet-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: var(--radius-round);
-  background: var(--status-ok);
-  flex: none;
-}
-
-.home-utility-controls { flex-wrap: wrap; gap: var(--space-2); }
-/* A flex item drops its edge spaces; keep the one between "Ask Doc:" and "Catch me up". */
-.home-utility-controls > :is(button, a) > .home-phone-hide { white-space: pre; }
-:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a),
 .inbox-shell .home-queue-filters button,
 .inbox-shell .home-fold-toggle {
   display: inline-flex;
@@ -94,25 +50,10 @@
   white-space: nowrap;
   transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out);
 }
-:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a):hover,
 .inbox-shell .home-queue-filters button:hover,
 .inbox-shell .home-fold-toggle:hover {
   background: var(--surface-2);
   border-color: var(--hairline-strong);
-}
-:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > .home-btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  font-weight: var(--font-weight-strong);
-}
-:is(.inbox-shell, .home-topbar-slot) .home-utility-controls > .home-btn-primary:hover {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
-  color: var(--on-accent);
-}
-.home-surface[inert] .home-utility-controls > button {
-  transition: none;
 }
 .inbox-shell .home-queue-filters button[aria-pressed="true"],
 .inbox-shell .home-fold-toggle[aria-pressed="true"] {
@@ -120,20 +61,6 @@
   border-color: var(--fg);
   color: var(--surface-1);
 }
-
-.home-quick-add {
-  width: min(320px, calc(100vw - 2 * var(--space-4)));
-  max-height: calc(100dvh - 2 * var(--space-4));
-  padding: var(--space-4);
-  border: 1px solid var(--hairline);
-  border-radius: var(--panel-radius);
-  color: var(--fg);
-  background: var(--surface-1);
-}
-.home-quick-add::backdrop { background: var(--scrim); }
-.home-quick-add h2 { margin: 0 0 var(--space-2); font-size: var(--font-size-3); }
-.home-quick-add a { display: flex; align-items: center; min-height: var(--touch); }
-.home-quick-add form { margin-top: var(--space-2); }
 
 /*
  * Home cockpit: one flush surface whose tiles meet at hairline seams.
@@ -219,13 +146,6 @@
   stroke-linejoin: round;
   color: var(--fg-quiet);
   transition: color var(--duration-hover) var(--ease-out);
-}
-.home-tile-head-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: none;
-  margin-inline-start: auto;
 }
 .home-count-pill {
   display: inline-flex;
@@ -443,45 +363,6 @@ details.home-today-row > :not(summary) {
   opacity: 0.7;
 }
 
-/* Deals Needing Attention and Deal breakdown. */
-.home-deals ul,
-.home-coming-up ul,
-.home-dates-list { margin: 0; padding: 0; list-style: none; }
-.home-phases { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); column-gap: var(--space-2); }
-.home-deals, .home-coming-up { --home-deal-control-size: max(34px, var(--touch)); }
-.home-deals :is(li > a, .home-deals-line),
-.home-dates-list li > a {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--home-deal-control-size);
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-2);
-  color: var(--fg);
-  text-decoration: none;
-  transition: background-color var(--duration-hover) var(--ease-out);
-}
-.home-deals :is(li > a, .home-deals-line):hover,
-.home-dates-list li > a:hover { background: var(--surface-2); }
-.home-phases a { justify-content: space-between; color: var(--fg-muted); font-size: var(--font-size-1); }
-.home-phases a span { color: var(--fg); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
-.home-deals-line span { margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
-.home-deals .home-deals-line:has(small) { flex-wrap: wrap; row-gap: 0; padding-block: var(--space-1); }
-.home-deals-line small { flex-basis: 100%; color: var(--fg-muted); font-size: var(--font-size-1); }
-
-.home-bento-tile .home-dates-list { padding: 0 var(--space-2) var(--space-2); }
-.home-dates-list li > a {
-  display: grid;
-  grid-template-columns: max-content minmax(0, 1fr) max-content;
-  grid-template-areas: "urgency title date" "urgency deal date";
-  align-items: center;
-  gap: 0 var(--space-3);
-  padding: var(--space-2);
-}
-.home-dates-list li > a > .home-date-urgency { grid-area: urgency; }
-.home-dates-list li > a > .home-today-title { grid-area: title; font-weight: 500; }
-.home-dates-list li > a > .home-today-context { grid-area: deal; color: var(--fg-muted); font-size: var(--font-size-1); }
-.home-dates-list li > a > .home-today-time { grid-area: date; text-align: right; }
 .home-date-urgency {
   border-radius: var(--radius-1);
   padding: 2px 7px;
@@ -498,104 +379,6 @@ details.home-today-row > :not(summary) {
 .home-date-urgency[data-urgency="soon"] {
   background: color-mix(in srgb, var(--status-warn) 18%, transparent);
   color: var(--status-warn-ink);
-}
-
-.home-deal-breakdown {
-  margin-bottom: var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--hairline);
-  border-radius: var(--radius-2);
-  background: var(--surface-2);
-}
-.home-deal-breakdown > summary {
-  display: list-item;
-  padding: var(--space-1) 0;
-  min-height: var(--touch);
-  color: var(--fg);
-  font-size: var(--font-size-1);
-  font-weight: var(--font-weight-strong);
-  cursor: pointer;
-}
-
-.home-attention ul,
-.home-modal-attention-list {
-  margin: 0;
-  padding: 0 var(--space-1);
-  list-style: none;
-  display: flex;
-  flex-direction: column;
-}
-.home-modal-attention-list { padding: 0; gap: 2px; }
-/* One line per deal: its name leads, a missing step is flagged, and the specific reason trails muted. */
-.inbox-shell .home-attention li > button,
-.inbox-shell .home-modal-attention-list li > button {
-  position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, max-content) auto minmax(7rem, 1fr);
-  align-items: baseline;
-  gap: 0 var(--space-3);
-  width: 100%;
-  min-height: var(--touch);
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-5);
-  border: var(--hairline-width) solid transparent;
-  border-radius: var(--radius-2);
-  background: transparent;
-  text-align: start;
-}
-.inbox-shell .home-attention li > button:hover,
-.inbox-shell .home-modal-attention-list li > button:hover,
-.inbox-shell .home-modal-attention-list li > button[data-selected="true"] {
-  background: var(--surface-2);
-}
-.inbox-shell .home-modal-attention-list li > button[data-selected="true"] {
-  border-color: var(--hairline-strong);
-}
-.home-attention li > button::before,
-.home-modal-attention-list li > button::before {
-  position: absolute;
-  inset-block-start: 0;
-  inset-block-end: 0;
-  inset-inline-start: var(--space-2);
-  inline-size: 6px;
-  block-size: 6px;
-  margin-block: auto;
-  border-radius: var(--radius-round);
-  background: var(--status-warn);
-  content: "";
-}
-.home-attention li > button[data-missing]::before,
-.home-modal-attention-list li > button[data-missing]::before {
-  background: var(--status-danger);
-}
-.home-attention :is(.home-deal-name, .home-deal-reason),
-.home-modal-attention-list :is(.home-deal-name, .home-deal-reason) {
-  display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.home-deal-name { grid-column: 1; font-weight: 500; color: var(--fg); }
-.home-deal-badge {
-  grid-column: 2;
-  color: var(--status-danger-ink);
-  font-size: 0.75rem;
-  font-weight: var(--font-weight-strong);
-  white-space: nowrap;
-}
-.home-deal-reason {
-  grid-column: 3;
-  color: var(--fg-quiet);
-  font-size: var(--font-size-1);
-  text-align: end;
-}
-
-/* In motion and waiting: flat rows whose wait reads beside the title, with Wake at the end. */
-.home-redesigned .home-waiting-tile .inbox-row.home-waiting-card { align-items: center; }
-.home-redesigned .home-waiting-tile .inbox-row.home-waiting-card > .inbox-actions {
-  opacity: 1;
-  pointer-events: auto;
-  flex: none;
-  margin-inline-start: auto;
 }
 
 /* Action Queue & Your Moves controls inside redesigned Home. */
@@ -771,24 +554,6 @@ details.home-today-row > :not(summary) {
   transition: background-color var(--duration-press);
 }
 .home-focus-list .inbox-row:hover { background: var(--surface-2); }
-.home-filing-group > summary {
-  box-sizing: border-box;
-  min-height: var(--touch);
-  padding: var(--space-2);
-  border-radius: var(--radius-2);
-  cursor: pointer;
-  font-size: var(--font-size-2);
-  transition: background-color var(--duration-press);
-  overflow-wrap: anywhere;
-}
-.home-filing-group > summary:hover { background: var(--surface-2); }
-.home-filing-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.home-filing-group > summary > span {
-  margin-inline-start: var(--space-1);
-  color: var(--fg-muted);
-  font-size: var(--font-size-1);
-}
-.home-filing-group > .inbox-row { margin-inline: var(--space-3) 0; }
 .home-focus-list .inbox-row[data-selected="true"] {
   background: var(--surface-2);
   border-color: var(--hairline-strong);
@@ -998,33 +763,11 @@ details.home-today-row > :not(summary) {
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
-  .home-redesigned .home-bento-tile :is(.home-today-title, .home-dates-list .home-today-title) {
+  .home-redesigned .home-bento-tile .home-today-title {
     -webkit-line-clamp: 1;
     line-clamp: 1;
   }
-  /*
-   * 12 columns split 5 / 4 / 3 and 5 rows split 3 / 2. Action Queue and Your Moves anchor the left and centre;
-   * Deals Needing Attention and Today's Schedule are their companions; Coming up and Waiting share the last row pair.
-   */
-  .home-bento-grid > .home-queue-tile { grid-area: 1 / 1 / 4 / 6; }
-  .home-bento-grid > .home-attention { grid-area: 4 / 1 / 6 / 6; }
-  .home-bento-grid > .home-moves-tile { grid-area: 1 / 6 / 6 / 10; }
-  .home-bento-grid > .home-today { grid-area: 1 / 10 / 4 / 13; }
-  .home-bento-grid > .home-coming-up { grid-area: 4 / 10 / 5 / 13; }
-  .home-bento-grid > .home-waiting-tile { grid-area: 5 / 10 / 6 / 13; }
-  /* An omitted tile's place goes to its neighbour, so the surface never shows a hole. */
-  .home-bento-grid:not(:has(> .home-queue-tile)) > .home-attention { grid-row: 1 / 6; }
-  .home-bento-grid:not(:has(> .home-moves-tile)) > :is(.home-queue-tile, .home-attention) { grid-column: 1 / 10; }
-  .home-bento-grid:not(:has(> .home-coming-up, > .home-waiting-tile)) > .home-today { grid-row: 1 / 6; }
-  .home-bento-grid:not(:has(> .home-waiting-tile)) > .home-coming-up { grid-row: 4 / 6; }
-  .home-bento-grid:not(:has(> .home-coming-up)) > .home-waiting-tile { grid-row: 4 / 6; }
-}
-/* On a narrow computer Your Moves takes a fifth column so a title keeps 40 characters beside its hover actions. */
-@container home (min-width: 936px) and (max-width: 1199.98px) {
-  .home-bento-grid > :is(.home-queue-tile, .home-attention) { grid-column: 1 / 5; }
-  .home-bento-grid > .home-moves-tile { grid-column: 5 / 10; }
-  /* Calendar stays one click away in the sidebar, and the title opens the dates. */
-  .home-coming-up .home-tile-door { display: none; }
+  .home-bento-grid > .home-today { grid-area: 1 / 10 / 6 / 13; }
 }
 
 @media (pointer: fine) {
@@ -1040,30 +783,17 @@ details.home-today-row > :not(summary) {
 }
 
 @container home (max-width: 935.98px) {
-  .home-executive .home-dates-list li > a { min-height: max(44px, var(--touch)); }
   .home-redesigned .home-bento-tile .inbox-row { flex-wrap: wrap; }
   .home-redesigned .inbox-row > .inbox-actions { flex-basis: 100%; }
   .home-redesigned .home-bento-tile .inbox-row > .home-done { margin-block: -12px 0; }
-  .home-redesigned .home-done,
-  .home-executive .home-attention li > button { min-width: 44px; min-height: 44px; }
-  .inbox-shell .home-attention li > button { grid-template-columns: minmax(0, 1fr) auto; }
-  .home-attention :is(.home-deal-name, .home-deal-reason) { white-space: normal; overflow-wrap: anywhere; }
-  .home-attention .home-deal-reason { grid-column: 1 / -1; text-align: start; }
+  .home-redesigned .home-done { min-width: 44px; min-height: 44px; }
   .inbox-shell .home-deal-record:not(:modal) { inset-block: 0; inset-inline-end: 0; }
 }
 
-/* Where the shell's compact bar shows its Quick add (app-shell.css), Home's own + would be a second one. */
-@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  :is(.inbox-shell, .home-topbar-slot) .home-utility-controls > [data-quick-add-trigger] { display: none; }
-}
 @media (max-width: 600px) {
-  /* Phone: the date and the three actions share one row; the critical-dates pill sits under them. */
   .home-utility { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2); }
   .home-utility-date { display: contents; }
   .home-utility h1 { font-size: var(--font-size-2); white-space: nowrap; }
-  .home-utility-controls { flex-wrap: nowrap; gap: var(--space-1); }
-  :is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a) { padding-inline: var(--space-2); }
-  .home-utility-notes { grid-column: 1 / -1; grid-row: 2; }
   .home-phone-hide { display: none; }
   /* The first task starts within a quarter of the phone screen (flows B1). */
   #appMainSlot:has(.home-utility) { padding-block-start: var(--space-1); }
@@ -1071,9 +801,7 @@ details.home-today-row > :not(summary) {
 }
 @media (min-width: 600.02px) { .home-phone-only { display: none; } }
 @media (max-width: 760px) {
-  :is(.inbox-shell, .home-topbar-slot) .home-utility-controls > :is(button, a),
   .inbox-shell .home-queue-filters button,
-  :is(.inbox-shell, .home-topbar-slot) .home-quiet-chip,
   .inbox-shell .home-fold-toggle,
   .inbox-shell .home-focus-close {
     min-width: 44px;
