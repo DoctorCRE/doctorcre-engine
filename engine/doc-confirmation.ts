@@ -291,7 +291,6 @@ export async function confirmDocSave(
 				if (skill.mode === "both") {
 					const local = await decideLocalFiling(
 						tx,
-						c.env,
 						skill.approval_id,
 						"approve",
 						{

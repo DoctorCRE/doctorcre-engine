@@ -561,19 +561,15 @@ export async function approveDocLinkFileWrite(
 			claim_id: z.uuid().optional(),
 		})
 		.safeParse(body).data;
+	const allowed =
+		supportsIsolatedPrompt(c.req.header("Doc-Link-Prompt-Boundary")) &&
+		c.req.header("Origin") === undefined;
+	if (filing && allowed)
+		return runDocFilingCommand((run) => withMac(c, run), c.env, filing);
 	return withMac(c, async (tx, owner) => {
 		if (!command && !filing && !inline && !next)
 			return new Response(null, { status: 400, headers: noStore });
-		if (
-			!supportsIsolatedPrompt(c.req.header("Doc-Link-Prompt-Boundary")) ||
-			c.req.header("Origin") !== undefined
-		)
-			return new Response(null, { status: 404, headers: noStore });
-		if (filing)
-			return (
-				(await runDocFilingCommand(tx, c.env, filing)) ??
-				new Response(null, { status: 404, headers: noStore })
-			);
+		if (!allowed) return new Response(null, { status: 404, headers: noStore });
 		if (next) {
 			const work = await claimDocLocalFiling(tx, next.claim_id);
 			return work

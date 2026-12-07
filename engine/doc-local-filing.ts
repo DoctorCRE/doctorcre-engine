@@ -34,6 +34,7 @@ import { ACTING_USER } from "./next-save.ts";
 import { SaveRefusal } from "./save.ts";
 
 type Tx = Transaction<DB>;
+type FilingTransaction = <T>(run: (tx: Tx) => Promise<T>) => Promise<T>;
 type Inline = z.infer<typeof docInlineFile>;
 type Filing = {
 	id: string;
@@ -120,38 +121,36 @@ function notify(tx: Tx, turn: string, work = false) {
 	if (work) recordDocWorkReady(tx, turn);
 }
 
-async function exactBytes(
-	tx: Tx,
-	env: DocSkillBindings,
+function verifiedBytes(
 	filing: Filing,
-	keepDeal = false,
+	bytes: Uint8Array<ArrayBuffer> | undefined,
 ) {
-	let bytes = filing.inline_bytes
-		? docInlineBytes(filing.inline_bytes)
-		: undefined;
-	if (!bytes) {
-		try {
-			bytes = (await readDocSkillBytes(env, filing.turn_id, filing.file.sha256))
-				.bytes;
-		} catch {
-			const document = keepDeal && filing.deal_receipt?.document_id;
-			if (typeof document === "string") {
-				const record = await tx
-					.selectFrom("document")
-					.select("sha256")
-					.where("id", "=", document)
-					.executeTakeFirst();
-				if (record?.sha256 !== filing.file.sha256) return;
-				const object = await env.DEAL_DOCUMENTS?.get(`sha256/${record.sha256}`);
-				if (object)
-					bytes = Buffer.from(await new Response(object.body).arrayBuffer());
-			}
-		}
-	}
 	if (!bytes) return;
 	const { sha256, byte_count } = docFileBytes(bytes);
 	if (sha256 === filing.file.sha256 && byte_count === filing.file.byte_count)
 		return bytes;
+}
+
+async function exactBytes(
+	env: DocSkillBindings,
+	filing: Filing,
+	dealDigest?: () => Promise<string | null | undefined>,
+) {
+	if (filing.inline_bytes)
+		return verifiedBytes(filing, docInlineBytes(filing.inline_bytes));
+	const [staged] = await Promise.allSettled([
+		readDocSkillBytes(env, filing.turn_id, filing.file.sha256),
+	]);
+	if (staged.status === "fulfilled")
+		return verifiedBytes(filing, staged.value.bytes);
+	const sha256 = await dealDigest?.();
+	if (sha256 !== filing.file.sha256) return;
+	const object = await env.DEAL_DOCUMENTS?.get(`sha256/${sha256}`);
+	if (object)
+		return verifiedBytes(
+			filing,
+			Buffer.from(await new Response(object.body).arrayBuffer()),
+		);
 }
 
 async function insertFiling(
@@ -179,11 +178,12 @@ async function insertFiling(
 	return row.id;
 }
 
-export async function startDocTemplateFiling(
+async function checkTemplateFiling(
 	tx: Tx,
 	env: DocSkillBindings & { LIVE_CHANNEL?: LiveChannelBinding },
 	turn: string,
 	input: z.infer<typeof docFilingStart>,
+	previous?: { linkId: string; rootRevision: string },
 ) {
 	if (!(await grantTable.execute(tx)).rows[0]?.installed)
 		fail(503, "doc_approval_unavailable");
@@ -212,6 +212,12 @@ export async function startDocTemplateFiling(
 		))
 	)
 		fail(409, "doc_approval_unavailable");
+	if (
+		previous &&
+		(previous.linkId !== mac.id ||
+			previous.rootRevision !== mac.folder.root_revision)
+	)
+		fail(409, "target_changed");
 	const existing = (
 		await sql<Filing>`select *, expires_at > clock_timestamp() as current
 		from doc_local_filing where turn_id = ${turn} and link_id = ${mac.id} and mode = ${input.mode}
@@ -232,21 +238,42 @@ export async function startDocTemplateFiling(
 			await retryDocLocalFiling(tx, existing.id, env.LIVE_CHANNEL, input.path);
 		return { operation_id: existing.id };
 	}
-	const { bytes } = await readDocSkillBytes(env, turn, file.sha256);
-	const id = await insertFiling(tx, {
-		turn,
-		linkId: mac.id,
-		claim: randomUUID(),
-		mode: input.mode,
-		path: input.path,
-		file: {
-			name: file.name,
-			format: file.format,
-			mime_type: templateMime[file.format],
-			...docFileBytes(bytes),
-		},
+	return { file, linkId: mac.id, rootRevision: mac.folder.root_revision };
+}
+
+export async function startDocTemplateFiling(
+	transact: FilingTransaction,
+	env: DocSkillBindings & { LIVE_CHANNEL?: LiveChannelBinding },
+	turn: string,
+	input: z.infer<typeof docFilingStart>,
+) {
+	const initial = await transact((tx) =>
+		checkTemplateFiling(tx, env, turn, input),
+	);
+	if ("operation_id" in initial) return initial;
+	const [stored] = await Promise.allSettled([
+		readDocSkillBytes(env, turn, input.sha256),
+	]);
+	return transact(async (tx) => {
+		const current = await checkTemplateFiling(tx, env, turn, input, initial);
+		if ("operation_id" in current) return current;
+		if (stored.status === "rejected") throw stored.reason;
+		const { file, linkId } = current;
+		const id = await insertFiling(tx, {
+			turn,
+			linkId,
+			claim: randomUUID(),
+			mode: input.mode,
+			path: input.path,
+			file: {
+				name: file.name,
+				format: file.format,
+				mime_type: templateMime[file.format],
+				...docFileBytes(stored.value.bytes),
+			},
+		});
+		return { operation_id: id };
 	});
-	return { operation_id: id };
 }
 
 export async function docLocalToolReady(tx: Tx) {
@@ -343,10 +370,9 @@ export async function claimDocLocalFiling(
 	}
 }
 
-function validTarget(
-	target: DocLocalTarget,
-	mac: NonNullable<Awaited<ReturnType<typeof link>>>,
-) {
+type FilingMac = NonNullable<Awaited<ReturnType<typeof link>>>;
+
+function validTarget(target: DocLocalTarget, mac: FilingMac) {
 	const folder = mac.folder;
 	return (
 		folder?.status === "ready" &&
@@ -377,10 +403,72 @@ function docFilingDownload(bytes: Uint8Array<ArrayBuffer>, file: DocExactFile) {
 	});
 }
 
-export async function runDocFilingCommand(
+function filingCommandResponse(status: 204 | 404) {
+	return new Response(null, {
+		status,
+		headers: { "Cache-Control": "no-store" },
+	});
+}
+
+async function recordLocalFilingResult(
 	tx: Tx,
-	env: DocSkillBindings,
+	filing: Filing,
+	command: Extract<DocFilingCommand, { kind: "local_result" }>,
+) {
+	if (filing.execution_id !== command.execution_id || !filing.target) return;
+	const result = command.outcome;
+	if ("receipt" in result) {
+		const receipt = result.receipt;
+		if (
+			receipt.operation_id !== filing.id ||
+			receipt.link_id !== filing.link_id ||
+			receipt.relative_path !== filing.target.relative_path ||
+			receipt.sha256 !== filing.file.sha256 ||
+			receipt.byte_count !== filing.file.byte_count
+		)
+			return;
+	}
+	if (
+		!filing.outcome ||
+		("reason" in filing.outcome &&
+			(filing.outcome.reason === "receipt_pending" || "receipt" in result))
+	)
+		await setOutcome(tx, filing, result);
+	return filingCommandResponse(204);
+}
+
+async function recordFilingProbe(
+	tx: Tx,
+	filing: Filing,
+	mac: FilingMac,
+	command: Extract<DocFilingCommand, { kind: "probe_result" }>,
+) {
+	if (filing.target || filing.outcome) return;
+	if ("reason" in command.result) {
+		await setOutcome(tx, filing, command.result);
+		return filingCommandResponse(204);
+	}
+	if (!validTarget(command.result, mac)) return;
+	const {
+		rows: [approval],
+	} = await sql<{ id: string }>`insert into doc_approval_request
+		(owner_user_id, turn_id, claim_id, capability, target, limits)
+		values (${ACTING_USER}, ${filing.turn_id}, ${filing.claim_id}, 'file_write', ${command.result.canonical_target},
+		'One exact file in the selected local folder for this filing operation.')
+		on conflict (turn_id, claim_id) where decision is null do nothing returning id`.execute(
+		tx,
+	);
+	if (!approval) return;
+	await sql`update doc_local_filing set target = ${json(command.result)}, approval_id = ${approval.id}
+		where id = ${filing.id}`.execute(tx);
+	notify(tx, filing.turn_id);
+	return filingCommandResponse(204);
+}
+
+async function applyDocFilingCommand(
+	tx: Tx,
 	command: DocFilingCommand,
+	checked?: { filing: Filing; bytes: Uint8Array<ArrayBuffer> | undefined },
 ) {
 	const mac = await link(tx);
 	const filing = await getFiling(tx, command.operation_id, true);
@@ -391,56 +479,11 @@ export async function runDocFilingCommand(
 		command.claim_id !== filing.claim_id
 	)
 		return;
-	const ok = () =>
-		new Response(null, {
-			status: 204,
-			headers: { "Cache-Control": "no-store" },
-		});
-	if (command.kind === "local_result") {
-		if (filing.execution_id !== command.execution_id || !filing.target) return;
-		const result = command.outcome;
-		if ("receipt" in result) {
-			const receipt = result.receipt;
-			if (
-				receipt.operation_id !== filing.id ||
-				receipt.link_id !== filing.link_id ||
-				receipt.relative_path !== filing.target.relative_path ||
-				receipt.sha256 !== filing.file.sha256 ||
-				receipt.byte_count !== filing.file.byte_count
-			)
-				return;
-		}
-		if (
-			!filing.outcome ||
-			("reason" in filing.outcome &&
-				(filing.outcome.reason === "receipt_pending" || "receipt" in result))
-		)
-			await setOutcome(tx, filing, result);
-		return ok();
-	}
+	if (command.kind === "local_result")
+		return recordLocalFilingResult(tx, filing, command);
 	if (await staleClaim(tx, filing, command.kind === "authorize_local")) return;
-	if (command.kind === "probe_result") {
-		if (filing.target || filing.outcome) return;
-		if ("reason" in command.result) {
-			await setOutcome(tx, filing, command.result);
-			return ok();
-		}
-		if (!validTarget(command.result, mac)) return;
-		const {
-			rows: [approval],
-		} = await sql<{ id: string }>`insert into doc_approval_request
-			(owner_user_id, turn_id, claim_id, capability, target, limits)
-			values (${ACTING_USER}, ${filing.turn_id}, ${filing.claim_id}, 'file_write', ${command.result.canonical_target},
-			'One exact file in the selected local folder for this filing operation.')
-			on conflict (turn_id, claim_id) where decision is null do nothing returning id`.execute(
-			tx,
-		);
-		if (!approval) return;
-		await sql`update doc_local_filing set target = ${json(command.result)}, approval_id = ${approval.id}
-			where id = ${filing.id}`.execute(tx);
-		notify(tx, filing.turn_id);
-		return ok();
-	}
+	if (command.kind === "probe_result")
+		return recordFilingProbe(tx, filing, mac, command);
 	const approved = await grant(tx, filing, command.kind === "authorize_local");
 	if (
 		!approved?.granted ||
@@ -452,16 +495,13 @@ export async function runDocFilingCommand(
 		filing.execution_id
 	)
 		return;
-	if (command.kind === "local_bytes") {
-		const bytes = await exactBytes(tx, env, filing);
-		return bytes && docFilingDownload(bytes, filing.file);
-	}
 	if (command.kind === "artifact_unavailable") {
 		await setOutcome(tx, filing, { reason: "artifact_unavailable" });
-		return ok();
+		return filingCommandResponse(204);
 	}
 	// Lock the grant so revocation and issuance have a single order.
 	if (
+		command.kind === "authorize_local" &&
 		!(
 			await sql`select 1 from doc_grant where id = ${filing.approval_id} and revoked_at is null for update`.execute(
 				tx,
@@ -469,7 +509,16 @@ export async function runDocFilingCommand(
 		).rows.length
 	)
 		return;
-	if (!(await exactBytes(tx, env, filing))) return;
+	if (!filing.inline_bytes && !checked) return filing;
+	const bytes = filing.inline_bytes
+		? verifiedBytes(filing, docInlineBytes(filing.inline_bytes))
+		: checked?.filing.id === filing.id &&
+				checked.filing.approval_id === filing.approval_id
+			? checked.bytes
+			: undefined;
+	if (!bytes) return;
+	if (command.kind === "local_bytes")
+		return docFilingDownload(bytes, filing.file);
 	const execution_id = randomUUID();
 	await sql`update doc_local_filing set execution_id = ${execution_id} where id = ${filing.id}`.execute(
 		tx,
@@ -481,19 +530,39 @@ export async function runDocFilingCommand(
 	);
 }
 
-export async function decideLocalFiling(
-	tx: Tx,
+export async function runDocFilingCommand(
+	transact: <T extends object>(
+		run: (tx: Tx) => Promise<T>,
+	) => Promise<T | Response>,
 	env: DocSkillBindings,
+	command: DocFilingCommand,
+) {
+	const filing = await transact(
+		async (tx) =>
+			(await applyDocFilingCommand(tx, command)) ?? filingCommandResponse(404),
+	);
+	if (filing instanceof Response) return filing;
+	const bytes = await exactBytes(env, filing);
+	return transact(async (tx) => {
+		const result = await applyDocFilingCommand(tx, command, { filing, bytes });
+		return result instanceof Response ? result : filingCommandResponse(404);
+	});
+}
+
+type DealFilingApproval = { turn: string; sha256: string; deal: JsonObject };
+
+async function localFilingForDecision(
+	tx: Tx,
 	approvalId: string,
 	decision: "approve" | "deny",
-	both?: { turn: string; sha256: string; deal: JsonObject },
+	both?: DealFilingApproval,
+	lock = false,
 ) {
 	const {
 		rows: [row],
 	} = await sql<Filing>`select *, expires_at > clock_timestamp() as current
-		from doc_local_filing where approval_id = ${approvalId} and owner_user_id = ${ACTING_USER} for update`.execute(
-		tx,
-	);
+		from doc_local_filing where approval_id = ${approvalId} and owner_user_id = ${ACTING_USER}
+		${lock ? sql`for update` : sql``}`.execute(tx);
 	if (!row) return;
 	if (!row.target || (await staleClaim(tx, row)))
 		fail(409, "doc_approval_expired");
@@ -508,13 +577,63 @@ export async function decideLocalFiling(
 			: decision === "approve" && row.mode === "both" && !row.deal_receipt
 	)
 		fail(409, "target_changed");
+	return row;
+}
+
+export async function prepareLocalFilingApproval(
+	transact: (
+		load: (tx: Tx) => Promise<Filing | undefined>,
+	) => Promise<Filing | undefined>,
+	env: DocSkillBindings,
+	approvalId: string,
+) {
+	const row = await transact(async (tx) => {
+		const filing = await localFilingForDecision(
+			tx,
+			approvalId,
+			"approve",
+		).catch((error: unknown) => {
+			if (!(error instanceof SaveRefusal)) throw error;
+			return undefined;
+		});
+		if (
+			filing &&
+			!filing.inline_bytes &&
+			(await grant(tx, filing))?.decision === null
+		)
+			return filing;
+	});
+	if (row && (await exactBytes(env, row))) return { operation_id: row.id };
+}
+
+export async function decideLocalFiling(
+	tx: Tx,
+	approvalId: string,
+	decision: "approve" | "deny",
+	prepared?: DealFilingApproval | { operation_id: string },
+) {
+	const both = prepared && "deal" in prepared ? prepared : undefined;
+	const row = await localFilingForDecision(
+		tx,
+		approvalId,
+		decision,
+		both,
+		true,
+	);
+	if (!row) return;
 	const saved = await sql`update doc_approval_request set decision = ${decision}
 		where id = ${approvalId} and claim_id = ${row.claim_id} and decision is null returning id`.execute(
 		tx,
 	);
 	if (!saved.rows.length) fail(409, "doc_approval_decided");
-	if (decision === "approve" && !both && !(await exactBytes(tx, env, row)))
-		fail(409, "target_changed");
+	if (decision === "approve" && !both) {
+		const exact = row.inline_bytes
+			? verifiedBytes(row, docInlineBytes(row.inline_bytes))
+			: prepared &&
+				"operation_id" in prepared &&
+				prepared.operation_id === row.id;
+		if (!exact) fail(409, "target_changed");
+	}
 	if (decision === "approve")
 		await sql`insert into doc_grant (id, owner_user_id) values (${approvalId}, ${ACTING_USER})`.execute(
 			tx,
@@ -671,13 +790,26 @@ export async function retryDocLocalFiling(
 }
 
 export async function downloadDocLocalFiling(
-	tx: Tx,
+	transact: FilingTransaction,
 	env: DocSkillBindings,
 	id: string,
 ) {
-	const row = await getFiling(tx, id);
+	const row = await transact((tx) => getFiling(tx, id));
 	if (!row) fail(404, "not_found");
-	const bytes = await exactBytes(tx, env, row, true);
+	const bytes = await exactBytes(env, row, async () => {
+		const document = row.deal_receipt?.document_id;
+		if (typeof document !== "string") return;
+		return transact(async (tx) => {
+			const current = await getFiling(tx, id);
+			if (current?.deal_receipt?.document_id !== document) return;
+			const record = await tx
+				.selectFrom("document")
+				.select("sha256")
+				.where("id", "=", document)
+				.executeTakeFirst();
+			return record?.sha256;
+		});
+	});
 	if (!bytes) fail(404, "not_found");
 	return docFilingDownload(bytes, row.file);
 }
