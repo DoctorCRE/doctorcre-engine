@@ -97,6 +97,7 @@ Mounted on `partnerApi` under `/api/engine` as router `marketingInquiries` in `e
 			"source": {
 				"post_id": "00000000-0000-4000-8000-000000000201",
 				"platform": "facebook",
+				"post_name": "Lease renewal timing",
 				"ad_id": "00000000-0000-4000-8000-000000000301",
 				"ad_name": "Harbor City dental suites"
 			},
@@ -139,8 +140,8 @@ Each lead board row and the lead detail gain:
 "new_inquiry": true
 ```
 
-`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route except `matches`.
+`inquiry` is the party's latest inquiry or `null`; `new_inquiry` is true while any of the party's inquiries is unseen. The lead detail also gains `inquiries`: every inquiry for the party, newest first, with the fields of the list route (including `source.post_name`) except `matches`, plus `seen: boolean`.
 
 ## Scorecard reads (MI-9)
 
-`marketing_week(...)` `demand` gains `inquiries`: one object per inquiry received in the window, `{ "link_code", "post_id", "ad_id", "outcome", "received_at" }`, with no name or contact detail. The paid ads month read (`GET /api/engine/marketing/ads`) gains `paid.inquiries` and `organic.inquiries`, each `{ "new_lead": n, "known_contact": n, "needs_review": n }` for the Central month. Lead counts and cost per lead keep their pin formula: a `new_lead` inquiry adds an attributed party, so they move with no query change.
+`marketing_week(...)` `demand` gains `inquiries`: one object per inquiry received in the window, `{ "link_code", "post_id", "ad_id", "outcome", "received_at" }`, with no name or contact detail. The paid ads month read (`GET /api/engine/marketing/ads/scorecard?month=YYYY-MM`) gains `paid.inquiries` and `organic.inquiries`, each `{ "new_lead": n, "known_contact": n, "needs_review": n }` for the Central month. Lead counts and cost per lead keep their pin formula: a `new_lead` inquiry adds an attributed party, so they move with no query change.
