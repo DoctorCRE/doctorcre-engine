@@ -623,6 +623,11 @@ export async function weeklyContent(
 		recentPosts.push({
 			idea: output.idea,
 			text: output.caption.text,
+			citation_sources: [
+				output.caption,
+				...output.slides,
+				...(output.visual ? visualCopyBlocks(output.visual) : []),
+			].flatMap(({ citations }) => citations.map(({ source }) => source)),
 			links: output.links.flatMap((link) =>
 				"destination" in link ? [link.destination] : [],
 			),

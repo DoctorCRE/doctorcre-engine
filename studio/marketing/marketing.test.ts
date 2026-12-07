@@ -1164,10 +1164,7 @@ test("weekly X photo drafts use fresh radar, partner feedback and cited visuals,
 					"Example Brokerage",
 				]);
 				if (slot.id === second.id) {
-					assert.deepEqual(
-						context.fresh_signals.map(({ source_type }) => source_type),
-						["spike"],
-					);
+					assert.deepEqual(context.fresh_signals, []);
 					assert.equal(context.recommended_presentation, "lease_redline");
 					return draft.parse({
 						...copy,
@@ -1268,7 +1265,138 @@ test("weekly X photo drafts use fresh radar, partner feedback and cited visuals,
 	);
 });
 
+test("later weekly drafts skip signals cited by a paraphrased earlier draft", async () => {
+	const second = {
+		...planned,
+		id: id(74),
+		scheduled_at: "2026-12-05T17:00:00Z",
+	};
+	const external = [
+		"Industry opening report",
+		"Agency project census",
+		"Parking survey announcement",
+	].map((title, index) => ({
+		title,
+		notes: "Public finding",
+		url: `${origin}/report-${index}`,
+	}));
+	const [slideSignal, visualSignal, unusedSignal] = external;
+	assert.ok(slideSignal && visualSignal && unusedSignal);
+	const citedSpike = {
+		...spike,
+		signal: "Lease signed",
+		spike_key: "b".repeat(64),
+	};
+	const intake = intakeClient(env, async (input, request) => {
+		switch (new URL(String(input)).pathname) {
+			case "/intake/marketing-week":
+				return Response.json(brief);
+			case "/intake/marketing-spikes":
+				return Response.json({ spikes: [spike, citedSpike] });
+			case "/intake/media":
+				return Response.json({ document_id: id(75) });
+			case "/intake/posts":
+				return Response.json({
+					id: body(request).id,
+					status: "scheduled",
+					approval_mode: "auto_window",
+				});
+			default:
+				throw new Error(String(input));
+		}
+	});
+	const firstDraft = draft.parse({
+		idea: {
+			...copy.idea,
+			angle: "More room for your next move",
+			hook: "Where could you expand?",
+		},
+		caption: {
+			text: "Look for 4 options and ask about the 2 available terms.",
+			citations: [
+				{ number: "4", source: radarSignal.source_url },
+				{ number: "2", source: citedSpike.spike_key },
+			],
+		},
+		slides: [
+			{
+				text: "Mark the 3 options worth a visit.",
+				citations: [{ number: "3", source: slideSignal.url }],
+			},
+		],
+		visual: {
+			kind: "carousel",
+			slides: [
+				{
+					tag: "Compare",
+					headline: "Bring a checklist",
+					body: "Look at access and layout.",
+				},
+				{
+					tag: "Tour",
+					headline: "Confirm the details",
+					body: "Ask about 5 possible updates.",
+					citations: [{ number: "5", source: visualSignal.url }],
+				},
+			],
+		},
+	});
+	const posts = await weeklyContent(
+		intake,
+		{
+			owner: "partner_a",
+			week: "2026-11-30",
+			slots: [planned, second],
+			knowledge: [],
+			voice: [],
+			threshold: 0.5,
+		},
+		{
+			signals: async () => external,
+			territorySignals: async () => [radarSignal],
+			doc: async ({ slot, context }) => {
+				if (slot.id === planned.id) {
+					assert.equal(context.fresh_signals.length, 6);
+					return firstDraft;
+				}
+				assert.deepEqual(context.fresh_signals, [
+					{ ...unusedSignal, source_type: "external" },
+				]);
+				assert.deepEqual(context.corridor_summary, []);
+				return {
+					...copy,
+					caption: { text: "Ask about parking access.", citations: [] },
+				};
+			},
+			render: async () => ({
+				files: [
+					{
+						name: "slides.pdf",
+						bytes: new Uint8Array([1]),
+						contentType: "application/pdf",
+						origin: "template",
+					},
+				],
+				slides: [{ clearance: 38, overflow: false, min_contrast: 5 }],
+			}),
+			detect: async () => [{ start: 0, end: 60, tokens: 62, score: 0.1 }],
+			imageDetect: async () => {
+				throw new Error("Unexpected scan for generated media");
+			},
+			critic: async () => ({ provider: "fixture", findings: [] }),
+		},
+		instant,
+	);
+	assert.equal(posts.length, 2);
+});
+
 test("runtime sends radar to Doc and supplies the configured mark to brokerage visuals only", async () => {
+	const platforms = ["linkedin", "instagram", "facebook", "x"];
+	const territory = platforms.map((platform) => ({
+		...radarSignal,
+		title: `${radarSignal.title} ${platform}`,
+		source_url: `${radarSignal.source_url}/${platform}`,
+	}));
 	using temp = mkdtempDisposableSync(join(tmpdir(), "marketing-runtime-test-"));
 	const runner = join(temp.path, "fixture-command");
 	const mark = join(temp.path, "mark.svg");
@@ -1286,7 +1414,7 @@ const input = JSON.parse(fs.readFileSync(0, "utf8"));
 const mode = path.basename(process.argv[2] ?? "");
 if (mode === "external" || mode === "territory") {
 	assert.deepEqual(input, {});
-	console.log(JSON.stringify(mode === "territory" ? [${JSON.stringify(radarSignal)}] : []));
+	console.log(JSON.stringify(mode === "territory" ? ${JSON.stringify(territory)} : []));
 } else if (mode === "critic") {
 	assert.equal(input.files.length, 1);
 	assert.equal(input.files[0].content_type, "image/jpeg");
@@ -1299,7 +1427,8 @@ if (mode === "external" || mode === "territory") {
 	console.log(JSON.stringify([{ clearance: 50, overflow: false, min_contrast: 8 }]));
 } else {
 	assert.equal(input.context.recommended_presentation, "corridor_map");
-	assert.equal(input.context.fresh_signals[0].title, ${JSON.stringify(radarSignal.title)});
+	const signal = input.context.fresh_signals[0];
+	assert.equal(signal.title, ${JSON.stringify(radarSignal.title)} + " " + input.slot.platform);
 	assert.equal(input.context.corridor_summary[0].corridor, "North Corridor");
 	assert.ok(input.visual_schema.oneOf || input.visual_schema.anyOf);
 	assert.deepEqual(input.slot.brand_terms, ["Example Brokerage"]);
@@ -1312,7 +1441,7 @@ if (mode === "external" || mode === "territory") {
 			kind: "corridor_map", eyebrow: "Example Metro", headline, source: "Public bulletin",
 			corridors: [{ label: "North Corridor", count: 1, stage: "Permitting", category: "Healthcare" }],
 			takeaway: "Read the permit packet.",
-			citations: [{ number: "1", source: ${JSON.stringify(radarSignal.source_url)} }],
+			citations: [{ number: "1", source: signal.source_url }],
 		},
 	};
 	console.log(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: JSON.stringify(draft) }));
@@ -1320,7 +1449,6 @@ if (mode === "external" || mode === "territory") {
 `,
 		{ mode: 0o700 },
 	);
-	const platforms = ["linkedin", "instagram", "facebook", "x"];
 	const submitted: ReturnType<typeof body>[] = [];
 	const intake = intakeClient(env, async (input, request) => {
 		switch (new URL(String(input)).pathname) {

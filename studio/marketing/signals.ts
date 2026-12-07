@@ -4,6 +4,7 @@ import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
 const text = z.string().trim().min(1);
 const httpsUrl = z.url({ protocol: /^https$/ });
 const timestamp = z.iso.datetime({ offset: true });
+const spikeKeyPattern = /^[a-f0-9]{64}$/;
 
 export const territorySignal = z.strictObject({
 	corridor: text,
@@ -29,7 +30,7 @@ export type TerritorySignal = z.infer<typeof territorySignal>;
 export const marketingSpikes = z.object({
 	spikes: z.array(
 		z.strictObject({
-			spike_key: z.string().regex(/^[a-f0-9]{64}$/),
+			spike_key: z.string().regex(spikeKeyPattern),
 			kind: z.string(),
 			practice_type: z.string().nullable(),
 			practice_stage: z.string().nullable(),
@@ -77,6 +78,11 @@ function canonicalUrl(value: string) {
 	return `${url.origin}${url.pathname.replace(/\/$/, "")}${url.search}`;
 }
 
+function sourceKey(value: string) {
+	const key = value.trim().toLowerCase();
+	return spikeKeyPattern.test(key) ? key : canonicalUrl(value);
+}
+
 const recentPost = z.object({
 	angle: z.string().nullish(),
 	title: z.string().nullish(),
@@ -84,6 +90,7 @@ const recentPost = z.object({
 	text: z.string().nullish(),
 	url: z.string().nullish(),
 	source_url: z.string().nullish(),
+	citation_sources: z.array(z.string()).nullish(),
 	links: z
 		.array(z.union([z.string(), z.object({ destination: z.string() })]))
 		.nullish(),
@@ -92,18 +99,30 @@ const recentPost = z.object({
 			angle: z.string().nullish(),
 			title: z.string().nullish(),
 			hook: z.string().nullish(),
+			sources: z
+				.array(z.object({ spike_key: z.string().optional() }))
+				.nullish(),
 		})
 		.nullish(),
 });
 
 function recentKeys(posts: readonly unknown[]) {
 	const topics = new Set<string>();
-	const urls = new Set<string>();
+	const sources = new Set<string>();
 	for (const post of posts) {
 		const parsed = recentPost.safeParse(post);
 		if (!parsed.success) continue;
-		const { angle, title, hook, text, url, source_url, links, idea } =
-			parsed.data;
+		const {
+			angle,
+			title,
+			hook,
+			text,
+			url,
+			source_url,
+			links,
+			idea,
+			citation_sources,
+		} = parsed.data;
 		for (const topic of [
 			angle,
 			title,
@@ -118,16 +137,18 @@ function recentKeys(posts: readonly unknown[]) {
 		for (const raw of [
 			url,
 			source_url,
+			...(citation_sources ?? []),
+			...(idea?.sources ?? []).map(({ spike_key }) => spike_key),
 			...(links ?? []).map((link) =>
 				typeof link === "string" ? link : link.destination,
 			),
 			...postTextLinks(text ?? ""),
 		]) {
-			const key = raw && canonicalUrl(raw);
-			if (key) urls.add(key);
+			const key = raw && sourceKey(raw);
+			if (key) sources.add(key);
 		}
 	}
-	return { topics, urls };
+	return { topics, sources };
 }
 
 function recency(date: string | undefined, now: number) {
@@ -199,37 +220,31 @@ export function rankFreshSignals({
 				weight(signal.category) +
 				recency(signal.detected_at, clock),
 			title: signal.title,
-			url: signal.source_url,
+			source: signal.source_url,
 		})),
 		...external.map((signal) => ({
 			signal: { ...signal, source_type: "external" } satisfies FreshSignal,
 			score: 45 + weight(signal.category) + recency(signal.published_at, clock),
 			title: signal.title,
-			url: signal.url,
+			source: signal.url,
 		})),
 		...spikes.map((signal) => ({
 			signal: { ...signal, source_type: "spike" } satisfies FreshSignal,
 			score: 45 + recency(`${signal.month}-01`, clock),
 			title: signal.signal,
-			url: undefined,
+			source: signal.spike_key,
 		})),
 	];
-	const { topics, urls } = recentKeys(recentPosts);
-	const spikeKeys = new Set<string>();
+	const { topics, sources } = recentKeys(recentPosts);
 	const fresh_signals: FreshSignal[] = [];
-	for (const { signal, title, url } of candidates.sort(
+	for (const { signal, title, source } of candidates.sort(
 		(a, b) => b.score - a.score,
 	)) {
 		const topic = normalized(title);
-		const link = url && canonicalUrl(url);
-		if (topics.has(topic) || (link && urls.has(link))) continue;
-		if (signal.source_type === "spike") {
-			if (spikeKeys.has(signal.spike_key)) continue;
-			spikeKeys.add(signal.spike_key);
-		} else {
-			if (topic) topics.add(topic);
-			if (link) urls.add(link);
-		}
+		const key = sourceKey(source);
+		if (topics.has(topic) || (key && sources.has(key))) continue;
+		if (key) sources.add(key);
+		if (topic && signal.source_type !== "spike") topics.add(topic);
 		fresh_signals.push(signal);
 	}
 	return { fresh_signals, corridor_summary: summarizeCorridors(fresh_signals) };
