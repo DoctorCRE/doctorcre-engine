@@ -738,32 +738,29 @@ test('deal review works in both themes at 390 and 1280 pixels', async t => {
 });
 
 
-for (const savesOn of [false,true]) test(`a column add button opens Add deal in that phase${savesOn ? ' with engine saves' : ''}`, async t=>{
+for (const savesOn of [false,true]) test(`one board Add deal opens the stage picker${savesOn ? ' with engine saves' : ''}`, async t=>{
  const {page,errors}=await open(t,{savesOn});
- await page.getByRole('button',{name:'Add deal to Negotiating',exact:true}).click();
- assert.equal(await page.locator('#addDealDialog').evaluate(e=>e.open),true);
- assert.equal(await page.locator('#addDealStage').inputValue(),'Negotiation');
+ const add = page.getByRole('button',{name:'Add deal',exact:true});
+ assert.equal(await add.count(),1);
+ assert.equal(await page.locator('#kanban [data-add-to]').count(),0);
+ assert.equal(await page.locator('.board-actions #addDealOpen').count(),1);
+ await add.click();
+ await page.locator('#addDealDialog[open]').waitFor();
+ assert.equal(await page.locator('#addDealStage').inputValue(),'On Deck');
+ await page.locator('#addDealStage').selectOption('Negotiation');
  await page.keyboard.press('Escape');
- assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Add deal to Negotiating','focus returns to the column button');
- await page.getByRole('button',{name:'Add deal to Negotiating',exact:true}).click();
- await page.evaluate(()=>{
-  document.querySelectorAll('[data-add-to]').forEach(button=>button.replaceWith(button.cloneNode(true)));
-  window.addDealClosed=new Promise(resolve=>document.querySelector('#addDealDialog').addEventListener('close',()=>setTimeout(resolve),{once:true}));
- });
- await page.keyboard.press('Escape');
- await page.evaluate(()=>window.addDealClosed);
- assert.equal(await page.evaluate(()=>document.activeElement?.getAttribute('aria-label')),'Add deal to Negotiating','focus finds the column button after the board redraws');
- await page.getByRole('button',{name:'Add deal',exact:true}).click();
- assert.notEqual(await page.locator('#addDealStage').inputValue(),'Negotiation','the header Add deal keeps its default phase');
- await page.keyboard.press('Escape');
+ await page.locator('#addDealDialog').waitFor({state:'hidden'});
+ assert.equal(await add.evaluate(node=>node===document.activeElement),true);
  if (!savesOn) {
-  await page.getByRole('button',{name:'Add deal to Negotiating',exact:true}).click();
-  await page.getByLabel('Deal name',{exact:true}).fill('Demo Column Deal');
+  await add.click();
+  assert.equal(await page.locator('#addDealStage').inputValue(),'On Deck');
+  await page.locator('#addDealStage').selectOption('Negotiation');
+  await page.getByLabel('Deal name',{exact:true}).fill('Demo Board Deal');
   await page.getByLabel('Client',{exact:true}).fill('C-demo');
-  await page.evaluate(()=>{window.addDealClosed=new Promise(resolve=>document.querySelector('#addDealDialog').addEventListener('close',()=>setTimeout(resolve),{once:true}));});
   await page.getByRole('button',{name:'Create deal',exact:true}).click();
-  await page.evaluate(()=>window.addDealClosed);
-  assert.match(await page.evaluate(()=>document.activeElement?.closest('.kanban-column[data-column="negotiation"] .kanban-card')?.textContent ?? ''),/Demo Column Deal/,'a save focuses the new card');
+  const card = page.locator('.kanban-column[data-column="negotiation"] .kanban-card').filter({hasText:'Demo Board Deal'});
+  await card.waitFor();
+  assert.equal(await card.evaluate(node=>node.contains(document.activeElement)),true);
  }
  assert.deepEqual(errors,[]);
 });
@@ -1188,7 +1185,7 @@ test('parked deals sit in the closed Parked lane at every width, the headline co
     assert.equal(await page.locator('#boardLive').textContent(), `${await page.locator('.kanban-column .kanban-card').count()} open deals · 1 parked`);
     if (width === 390) {
       const shown = await page.locator('.kanban-column').evaluateAll(nodes => nodes.filter(n => n.getClientRects().length).map(n => n.dataset.column));
-      assert.deepEqual(shown, ['research']);
+      assert.deepEqual(shown, ['pending', 'research']);
       const tabs = await page.locator('#appTabsSlot').evaluate(node => {
         const bounds = node.getBoundingClientRect();
         const buttons = [...node.querySelectorAll('button')].filter(button => button.getClientRects().length);
@@ -1210,14 +1207,16 @@ test('parked deals sit in the closed Parked lane at every width, the headline co
   });
 });
 
-test('the Deals heading shows one update time and a refresh that updates the timestamp', async t => {
+test('the Deals header refresh updates the footer timestamp', async t => {
   const { page, errors } = await open(t, { width: 1440 });
   const band = await page.locator('.dealroom-heading').evaluate(node => {
     const visible = [...node.querySelectorAll('button, time, .as-of')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
     return { refresh: visible.filter(n => n.textContent.trim() === '↻').length, clocks: visible.filter(n => /\d:\d\d/.test(n.textContent)).length };
   });
-  assert.deepEqual(band, { refresh: 1, clocks: 1 });
-  const before = await page.locator('#boardAsOf').textContent();
+  assert.deepEqual(band, { refresh: 1, clocks: 0 });
+  const stamp = page.locator('footer #boardAsOf');
+  const before = await stamp.textContent();
+  assert.match(before, /^Updated /);
   await page.clock.fastForward(61_000);
   await page.locator('#retryRead').click();
   await page.waitForFunction(before => document.querySelector('#boardAsOf')?.textContent !== before, before);

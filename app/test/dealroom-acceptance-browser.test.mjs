@@ -301,9 +301,10 @@ for (const width of [1440, 390]) {
     assert.match(await page.locator('#boardLive').innerText(), /^1 open deals · 0 parked/);
 
     await page.goto(url);
-    await card(late).getByRole('button', { name: 'Needs attention: A next step is late.', exact: true }).waitFor();
-    assert.equal(await card(flagged).locator('.deal-board-attention').count(), 0);
-    const phases = ['Prospective Client', 'Research', 'Site Selection', 'Negotiating', 'Legal', 'Due Diligence', 'Closing'];
+    await card(late).locator('.deal-board-badge[title="A next step is late."]').waitFor();
+    assert.equal(await card(flagged).locator('.deal-board-badge').count(), 0);
+    assert.equal(await page.getByRole('region', { name: 'Prospects', exact: true }).isVisible(), true);
+    const phases = ['Research', 'Site Selection', 'Negotiating', 'Legal', 'Due Diligence', 'Closing'];
     for (const name of phases) {
       assert.equal(await page.getByRole('region', { name: `${name}, ${name === 'Research' ? 2 : 0} cards`, exact: true }).isVisible(), true);
     }
@@ -959,7 +960,7 @@ for (const width of [1440, 390]) {
       const onlyStep = page.locator(`article[data-id="${singleStep.id}"]`);
       if (view === 'Board') {
         assert.equal(visibleText.replace(/\s+/g, ' '), `${deal.name} Needs attention D Owner: Dell`);
-        assert.equal(await card.getByRole('button', { name: 'Needs attention: A next step is late.', exact: true }).count(), 1);
+        assert.equal(await card.locator('.deal-board-badge[title="A next step is late."]').count(), 1);
         assert.equal((await empty.innerText()).replace(/\s+/g, ' '), `${checklistOnly.name} D Owner: Dell`);
         assert.equal((await onlyStep.innerText()).replace(/\s+/g, ' '), `${singleStep.name} D Owner: Dell`);
         const flaggedCard = page.locator(`article[data-id="${flagged.id}"]`);
@@ -1036,6 +1037,7 @@ for (const width of [1440, 390]) {
     await page.goto(`${origin}/deals?view=national&mode=live`);
     assert.equal(await page.title(), 'Deals · DoctorCRE');
     await page.getByRole('button', { name: /Example Account/ }).click();
+    await page.locator('#search').fill(national.name);
     const nationalRow = page.locator(`[data-deal-id="${national.id}"]`);
     assert.equal(await nationalRow.locator('.deal-items li').getAttribute('data-overdue'), 'true');
     await nationalRow.locator('[data-next-step]').click();
@@ -1611,7 +1613,7 @@ for (const width of [1440, 390]) {
     await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
     await view.getByText('2 closed deals', { exact: true }).waitFor({ timeout: 5000 });
     await page.getByRole('button', { name: 'Open deals', exact: true }).click();
-    await page.getByRole('table', { name: 'Active and parked deals' }).getByText(open.name, { exact: true }).waitFor();
+    await page.locator('#accountKanban').getByRole('button', { name: open.name, exact: true }).waitFor();
 
     for (const [account, names] of [[accounts[1], [other.name]], [accounts[2], []]]) {
       await page.getByRole('button', { name: /All national accounts/ }).click();
@@ -1628,7 +1630,7 @@ for (const width of [1440, 390]) {
   });
 }
 
-for (const width of [1440, 390]) test(`National account rows open the deal and show the engine's attention at ${width}px`, async t => {
+for (const width of [1440, 390]) test(`National account cards open the deal and show the engine's attention at ${width}px`, async t => {
   const { origin, newPage } = await startDealFixture(t);
   const page = await newPage({ viewport: { width, height: 900 }, timezoneId: 'Europe/Paris' });
   let undoModuleReads = 0;
@@ -1680,58 +1682,49 @@ for (const width of [1440, 390]) test(`National account rows open the deal and s
 
   const accountUrl = `${origin}/deals?view=national&mode=live`;
   const openAccount = () => page.getByRole('button', { name: /Example National Account/ }).click();
-  const row = page.getByRole('row').filter({ hasText: deal.name });
+  const card = name => page.locator('#accountKanban .account-deal-card').filter({ hasText: name });
   await page.goto(accountUrl);
   assert.ok(await page.getByRole('link', { name: 'Local Deals', exact: true }).isVisible());
   await openAccount();
-  assert.equal(await row.getByRole('button').first().innerText(), deal.name);
-  assert.equal(await row.getByRole('button', { name: /attention/i }).count(), 0, 'no partner sets or clears it');
-  const first = row.getByRole('button').first();
-  assert.equal(await first.innerText(), deal.name);
-  const moved = row.getByText('Moved automatically', { exact: true });
-  assert.equal(await moved.count(), 1);
-  assert.equal(await row.locator('time[datetime="2026-10-19"]').textContent(), 'Mon, Oct 19, 2026');
-  assert.equal(await page.getByRole('row').filter({ hasText: closing.name })
-    .getByRole('button', { name: 'Undo', exact: true }).count(), 0);
-  assert.equal(await row.getByRole('button', { name: /attention/i }).count(), 0, 'no partner sets or clears it');
-  assert.match(await row.innerText(), /No market recorded/);
-  assert.equal(await row.locator('.due').innerText(), 'Due Tue, Nov 17, 2026 · 1 day late');
-  assert.match(await page.getByRole('row').filter({ hasText: closing.name }).innerText(), /Example City/);
+  const first = card(deal.name);
+  await first.waitFor();
+  assert.equal(await first.locator('xpath=parent::*').getAttribute('data-column'), 'legal');
+  assert.match(await first.innerText(), /No market recorded/);
+  assert.match(await card(closing.name).innerText(), /Example City/);
   assert.match(await page.locator('#stats').innerText(), /2 open deals · 1 late · 1 closing/);
-  await first.click();
+  await first.getByText('Needs attention', { exact: true }).click();
   await page.getByRole('heading', { name: deal.name, exact: true }).waitFor({ timeout: 5000 });
   const market = page.locator('#workspaceFacts').getByText('Market', { exact: true }).locator('..').locator('dd');
   assert.equal(await market.innerText(), 'No market recorded');
   assert.deepEqual(writes, []);
 
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
-  await row.waitFor({ timeout: 5000 });
+  await first.waitFor({ timeout: 5000 });
   const accountLocation = new URL(page.url());
   assert.equal(accountLocation.searchParams.get('view'), 'national');
   assert.equal(accountLocation.searchParams.get('account'), account);
+  savesOn = true;
   await page.reload();
-  await row.waitFor({ timeout: 5000 });
+  await first.waitFor();
   await page.locator('#boardSection').screenshot({ path: join(evidence, `national-account-${width}.png`) });
-  const show = page.getByLabel('Show', { exact: true });
-  const closingRow = page.getByRole('row').filter({ hasText: closing.name });
-  await page.mouse.move(0, 0);
-  assert.equal(await row.getByText('Needs attention', { exact: true }).isVisible(), true, 'attention shows without hover');
-  assert.equal(await row.getByText('1 day late', { exact: true }).isVisible(), true, 'a late row still says it is late');
-  assert.equal(await closingRow.getByText('Needs attention', { exact: true }).count(), 0, 'a stored flag is not attention');
-  await show.selectOption({ label: 'Needs attention' });
-  await closingRow.waitFor({ state: 'detached' });
-  assert.equal(await row.count(), 1);
-  await show.selectOption({ label: 'Active' });
-  await closingRow.waitFor();
+  const filter = page.getByLabel('Deal filter', { exact: true });
+  assert.equal(await card(closing.name).getByText('Needs attention', { exact: true }).count(), 0, 'a stored flag is not attention');
+  await filter.selectOption({ label: 'Needs attention' });
+  await card(closing.name).waitFor({ state: 'detached' });
+  assert.equal(await first.count(), 1);
+  await filter.selectOption({ label: 'Active' });
+  await card(closing.name).waitFor();
   assert.deepEqual(writes, []);
   assert.equal(undoModuleReads, 0);
-  await row.getByRole('button', { name: 'Undo', exact: true }).press('Enter');
-  await moved.waitFor({ state: 'detached' });
-  assert.equal(await row.getByLabel(`Phase for ${deal.name}`).inputValue(), 'Research');
-  assert.equal(await row.count(), 1);
-  assert.equal(await first.evaluate(button => button === document.activeElement), true);
+  await first.getByRole('button', { name: deal.name, exact: true }).click();
+  const panel = page.locator('#recordPanel');
+  await panel.getByRole('button', { name: 'Undo', exact: true }).press('Enter');
+  await panel.getByRole('button', { name: 'Undo', exact: true }).waitFor({ state: 'detached' });
   assert.equal(undos.length, 1);
   assert.equal(undoModuleReads, 1);
+  await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
+  await first.waitFor();
+  assert.equal(await first.locator('xpath=parent::*').getAttribute('data-column'), 'research');
   await page.getByRole('button', { name: /All national accounts/ }).click();
   assert.equal(new URL(page.url()).searchParams.has('account'), false);
   await page.reload();
@@ -1769,54 +1762,26 @@ for (const [width, height, today] of nationalLayouts) {
       return route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
     });
     await page.goto(`${origin}/deals?view=national&mode=live&account=${account}`);
-    const row = page.getByRole('row').filter({ hasText: flagged.name });
-    await row.waitFor({ timeout: 5000 });
+    const board = page.locator('#accountKanban');
+    const card = board.locator('.account-deal-card').filter({ hasText: flagged.name });
+    await card.waitFor();
     await page.mouse.move(0, height - 1);
     await page.screenshot({ path: join(evidence, `national-account-engine-${width}-today-${today}.png`) });
-    const fit = await page.evaluate(() => {
-      const box = node => node.getBoundingClientRect();
-      const main = document.getElementById('appMainSlot');
-      const visible = selector => [...document.querySelectorAll(selector)].filter(node => node.checkVisibility()).map(node => node.textContent.trim());
-      const tabs = [...document.querySelectorAll('#appTabsSlot :is(a, button)')].filter(node => node.checkVisibility());
-      return {
-        pageScrolls: document.documentElement.scrollHeight > innerHeight,
-        sideways: document.documentElement.scrollWidth > innerWidth,
-        mainTop: Math.round(box(main).top + Number.parseFloat(getComputedStyle(main).paddingTop)),
-        tabs: tabs.map(node => node.textContent.trim()),
-        topBar: visible('#appTopbar :is(#syncStatus, [data-account-view])'),
-        topBarClipped: [...document.querySelectorAll('#appTabsSlot, #appTopbar .app-layout-title')].some(node => node.scrollWidth > node.clientWidth),
-        todayStamp: visible('#appSyncTime'),
-        toolbar: visible('#appToolsSlot :is(#mondayReviewLink, #ownerButton, #dealFilter)').length,
-        toolbarStamp: visible('#appToolsSlot #syncStatus'),
-        actions: (style => `${style.display} ${style.columnGap} ${style.rowGap}`)(getComputedStyle(document.querySelector('#rows tr:first-child .row-actions'))),
-        lineEnds: [...document.querySelectorAll('.deal-meta')].flatMap(meta => [...meta.children]
-          .filter((node, index, all) => !all[index + 1] || box(all[index + 1]).top > box(node).top)
-          .map(node => node.textContent.trim())),
-      };
-    });
-    assert.equal(fit.sideways, false, 'nothing scrolls sideways');
-    assert.ok(fit.lineEnds.every(text => text !== '·'), `no line of row details ends in a separator: ${JSON.stringify(fit.lineEnds)}`);
-    assert.equal(await row.getByText('Needs attention', { exact: true }).isVisible(), true, 'attention shows without hover');
-    assert.equal(await row.getByText('2 days late', { exact: true }).isVisible(), true, 'the row still says its step is late');
-    assert.equal(fit.toolbar, 3, 'Monday review, the owner and Show sit in the toolbar');
-    if (phone) {
-      assert.deepEqual(fit.tabs, ['Local Deals', 'National Accounts', 'Open deals', 'Closed deals'], 'the phone tab bar holds the four views');
-      assert.deepEqual(fit.toolbarStamp, ['Updated 12:00 PM'], 'the phone toolbar ends with the update time');
-      const closedTab = page.locator('#appTabsSlot').getByRole('button', { name: 'Closed deals', exact: true });
-      await closedTab.scrollIntoViewIfNeeded();
-      const closedBox = await closedTab.boundingBox();
-      assert.ok(closedBox.x >= 0 && closedBox.x + closedBox.width <= width, 'the tab row scrolls within itself to reach Closed deals');
-      assert.equal((await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)), false, 'nothing scrolls sideways');
-      assert.equal(fit.actions, 'flex 8px 8px', 'row buttons keep the phone card flex row and its gap, wrapped or not');
-      assert.equal(await row.locator('[data-operating-state]').isVisible(), true, 'touch keeps Park in reach');
-      return;
+    assert.equal(await board.locator('.account-stage').count(), 7);
+    assert.equal(await card.getByText('Needs attention', { exact: true }).isVisible(), true);
+    assert.equal(await page.getByLabel('Deal filter').inputValue(), 'active');
+    assert.equal(await page.locator('footer #nationalUpdated').textContent(), 'Updated 12:00 PM');
+    assert.equal(await page.locator('#appTopbar #nationalUpdated, #appToolsSlot #nationalUpdated').count(), 0);
+    assert.equal(await page.locator('#appToday').isVisible(), false);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+    const closedTab = page.locator('#appTabsSlot').getByRole('button', { name: 'Closed deals', exact: true });
+    await closedTab.scrollIntoViewIfNeeded();
+    const closedBox = await closedTab.boundingBox();
+    assert.ok(closedBox.x >= 0 && closedBox.x + closedBox.width <= width);
+    if (!phone) {
+      assert.equal(await page.evaluate(() => document.documentElement.scrollHeight > innerHeight), false);
+      assert.ok((await board.boundingBox()).height > 280);
     }
-    assert.equal(fit.pageScrolls, false, 'the page itself does not scroll');
-    assert.ok(fit.mainTop <= 112, `the deals start under one toolbar row, not at ${fit.mainTop}px`);
-    assert.equal(fit.topBarClipped, false, 'the account name and the views fit the top bar');
-    assert.deepEqual(fit.topBar, ['Open deals', 'Closed deals', 'Updated 12:00 PM'], 'the views and the update time sit in the top bar');
-    assert.deepEqual(fit.todayStamp, [], 'saved Today preference does not reopen generic Today on National Accounts');
-    assert.equal(await row.locator('[data-operating-state]').evaluate(node => getComputedStyle(node).opacity), '0', 'the row stays quiet');
   });
 }
 
@@ -1858,6 +1823,7 @@ for (const width of [1440, 390]) test(`National Accounts saves inline changes an
   });
   await page.goto(`${origin}/deals?view=national&mode=live`);
   await page.getByRole('button', { name: /Example National Account/ }).click();
+  await page.locator("#search").fill(name);
   const phase = page.getByLabel(`Phase for ${name}`);
   await phase.focus();
   await phase.selectOption('Legal');
@@ -1882,6 +1848,8 @@ for (const width of [1440, 390]) test(`National Accounts saves inline changes an
   await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
 
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
+  await page.locator('#accountKanban').getByRole('button', { name, exact: true }).waitFor();
+  await page.locator('#search').fill(name);
   await phase.waitFor({ timeout: 5000 });
   const card = page.getByRole('row').filter({ hasText: name });
   await card.getByText('No market recorded', { exact: true }).waitFor({ timeout: 5000 });
@@ -2224,6 +2192,7 @@ test('switched-on Deals selects an existing market agent and decides critical da
   await page.goto(`${origin}/deals?view=national&mode=live`);
   await page.getByRole('button', { name: /Example National Account/ }).click();
   savesOn = true;
+  await page.locator('#search').fill(row.name);
   await page.getByRole('button', { name: 'Previous Agent' }).click();
   assert.equal(await page.locator('#dialogTitle').textContent(), 'Market agent — Example Market Deal');
   assert.equal(await page.getByText('Current agent: Previous Agent', { exact: true }).isVisible(), true);
@@ -2668,7 +2637,7 @@ async function reviewWorkerResponse(route, env) {
 }
 
 for (const width of [1440, 390]) {
-  test(`Monday review keeps engine order and saves Central prospect and step dates at ${width}px`, async t => {
+  test(`Monday review orders by stage and saves Central prospect and step dates at ${width}px`, async t => {
     const { origin, newPage } = await startDealFixture(t);
     const page = await newPage({ viewport: { width, height: 900 } });
     await page.clock.setFixedTime(new Date('2026-11-16T04:00:00Z'));
@@ -2810,21 +2779,28 @@ for (const width of [1440, 390]) {
     await page.getByRole('link', { name: 'Monday review' }).click();
     assert.equal(await page.title(), 'Monday review · DoctorCRE');
     await page.getByText('1 of 4 reviewed this week').waitFor();
-    assert.equal(await page.getByRole('button', { name: 'Parked', exact: true }).count(), 0);
+    assert.equal(await page.getByRole('button', { name: 'As a list', pressed: true }).count(), 1);
+    const items = page.getByRole('main', { name: 'Monday review' }).getByRole('listitem');
+    assert.deepEqual(await items.getByRole('link').allTextContents(), [row.name, 'Alder Deal', 'Birch Prospect', 'Cedar Prospect']);
+    const filter = page.getByRole('group', { name: 'Filter by stage' });
+    await filter.getByRole('button', { name: 'Prospects', exact: true }).click();
+    assert.deepEqual(await items.getByRole('link').allTextContents(), ['Birch Prospect', 'Cedar Prospect']);
+    await filter.getByRole('button', { name: 'All stages' }).click();
+    await page.getByRole('button', { name: 'One at a time' }).click();
     assert.deepEqual(weeks, ['2026-11-09']);
     await page.getByText(/Reviewed by Joe · Nov 9/).waitFor();
     await page.getByText('Example new note').waitFor();
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    const forward = page.getByRole('button', { name: 'Next', exact: true });
+    await forward.click();
+    await page.getByRole('link', { name: parkedRow.name }).waitFor();
+    await forward.click();
     await page.getByRole('link', { name: 'Birch Prospect' }).waitFor();
     await page.getByText(/Prospect · Unclaimed · Needs attention/).waitFor();
     await page.getByText('Check in with Birch Person (lead) · Due Mon, Nov 16, 2026', { exact: true }).waitFor();
     assert.equal(await page.getByText(/Relationship touch/).count(), 0);
     await page.getByText(prospectNote.summary).waitFor();
-    await page.getByRole('button', { name: 'Back', exact: true }).click();
-    await page.getByRole('link', { name: row.name }).waitFor();
     await page.getByRole('button', { name: 'As a list' }).click();
-    const items = page.getByRole('main', { name: 'Monday review' }).getByRole('listitem');
-    assert.deepEqual(await items.getByRole('link').allTextContents(), [row.name, 'Birch Prospect', 'Cedar Prospect', 'Alder Deal']);
+    assert.deepEqual(await items.getByRole('link').allTextContents(), [row.name, 'Alder Deal', 'Birch Prospect', 'Cedar Prospect']);
     assert.match(await page.getByRole('link', { name: 'Birch Prospect' }).getAttribute('href'), new RegExp(`prospect=${prospect}`));
     const prospectItem = items.filter({ hasText: prospectRow.name });
     const note = prospectItem.getByText(prospectNote.summary);
@@ -2839,15 +2815,13 @@ for (const width of [1440, 390]) {
     assert.equal(await items.filter({ hasText: parkedRow.name }).getByText(/Needs attention/).count(), 0, 'a stored flag on a deal is not attention');
     assert.equal(await items.filter({ hasText: row.name }).getByText(/Needs attention/).count(), 1, "the engine's attention shows");
     await page.getByRole('checkbox', { name: 'Not reviewed' }).check();
-    assert.deepEqual(await items.getByRole('link').allTextContents(), ['Birch Prospect', 'Cedar Prospect', 'Alder Deal']);
+    assert.deepEqual(await items.getByRole('link').allTextContents(), ['Alder Deal', 'Birch Prospect', 'Cedar Prospect']);
     const droppedItem = items.filter({ hasText: droppedRow.name });
     await droppedItem.getByRole('button', { name: 'Reviewed', exact: true }).waitFor();
     assert.equal(await droppedItem.getByLabel('Add note').count(), 0);
     const reviewPlace = () => page.evaluate(() => scrollY + document.getElementById('appMainSlot').scrollTop);
     await page.setViewportSize({ width, height: 420 });
-    await droppedItem.evaluate(node => node.scrollIntoView({ block: 'end', behavior: 'instant' }));
-    const place = await reviewPlace();
-    assert.ok(place > 0, 'the review list scrolls at this height');
+    await droppedItem.getByRole('link').evaluate(node => node.scrollIntoView({ block: 'center', behavior: 'instant' }));
     await droppedItem.getByRole('link').click();
     const archive = page.getByRole('main', { name: droppedRow.name });
     await archive.getByText('Dropped Mon, Nov 9: Plans changed', { exact: true }).waitFor();
@@ -2861,7 +2835,10 @@ for (const width of [1440, 390]) {
     await page.getByRole('button', { name: 'As a list', pressed: true }).waitFor();
     assert.equal(await page.getByRole('checkbox', { name: 'Not reviewed' }).isChecked(), true);
     await page.getByRole('link', { name: droppedRow.name }).and(page.locator(':focus')).waitFor();
-    assert.ok(Math.abs((await reviewPlace()) - place) <= 2, 'Monday review returns to the same scroll place');
+    const restoredPlace = await reviewPlace();
+    const savedPlace = await page.evaluate(() => history.state?.reviewScroll);
+    assert.ok(savedPlace > 0, 'the review saves its scroll position when the record opens');
+    assert.ok(Math.abs(restoredPlace - savedPlace) <= 2, 'Monday review restores the saved scroll position');
     await page.setViewportSize({ width, height: 900 });
     await page.getByRole('button', { name: 'One at a time' }).click();
     await page.getByRole('link', { name: droppedRow.name }).waitFor();
@@ -2879,7 +2856,7 @@ for (const width of [1440, 390]) {
     await page.locator('#panelTitle').getByText(row.name).waitFor();
     await page.getByRole('button', { name: 'Back to Monday review' }).click();
     await page.getByRole('button', { name: 'As a list', pressed: true }).waitFor();
-    assert.deepEqual(await items.getByRole('link').allTextContents(), [row.name, 'Birch Prospect', 'Cedar Prospect', 'Alder Deal']);
+    assert.deepEqual(await items.getByRole('link').allTextContents(), [row.name, 'Alder Deal', 'Birch Prospect', 'Cedar Prospect']);
     await page.getByRole('link', { name: parkedRow.name }).click();
     await page.locator('#panelTitle').getByText(parkedRow.name).waitFor();
 
@@ -2893,12 +2870,14 @@ for (const width of [1440, 390]) {
 
     review = originalReview;
     const readsBeforeReview = boardReads;
-    await page.goto(`${origin}/deals?view=review&mode=live`);
+    await page.goto(`${origin}/deals?view=review&mode=live&layout=single`);
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await page.getByText('0 of 4 reviewed this week').waitFor();
     await page.reload();
     await page.getByText('0 of 4 reviewed this week').waitFor();
     await page.getByRole('button', { name: 'Reviewed', exact: true }).click();
+    await page.getByRole('link', { name: parkedRow.name }).waitFor();
+    await forward.click();
     await page.getByRole('link', { name: prospectRow.name }).waitFor();
     await page.getByText('1 of 4 reviewed this week').waitFor();
     prospectRow.seen_change_id++;
@@ -2948,8 +2927,10 @@ for (const width of [1440, 390]) {
     assert.equal(writes.find(([path, body]) => path === '/api/engine/next-steps' && body.party_id === prospect)?.[1].due_on, '2026-11-16');
 
     await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     assert.equal(await page.getByLabel('Add note').getAttribute('placeholder'), 'Write a note and press Enter');
     await other.getByRole('button', { name: 'One at a time' }).click();
+    await other.getByRole('button', { name: 'Back', exact: true }).click();
     await other.getByRole('button', { name: 'Back', exact: true }).click();
     await other.getByText('Example new note').waitFor();
     const draft = other.getByLabel('Add note');
@@ -3066,16 +3047,19 @@ for (const width of [1440, 390]) {
       assert.equal(writes.length, writesBeforeEdit, 'a step changed before submit never reaches the save route');
       assert.equal(await step.inputValue(), 'Send the revised plan');
     }
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await forward.click();
+    await page.getByRole('link', { name: parkedRow.name }).waitFor();
+    await forward.click();
+    await page.getByRole('link', { name: prospectRow.name }).waitFor();
+    await forward.click();
     await page.getByRole('link', { name: droppedRow.name }).waitFor();
     await page.getByRole('button', { name: 'Reviewed', exact: true }).click();
-    await page.getByRole('link', { name: parkedRow.name }).waitFor();
     await page.getByText('3 of 4 reviewed this week').waitFor();
-    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('link', { name: droppedRow.name }).waitFor();
     await page.getByRole('button', { name: 'Undo', exact: true }).click();
     await page.getByText('2 of 4 reviewed this week').waitFor();
-    await page.getByRole('button', { name: 'Next', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
+    await page.getByRole('button', { name: 'Back', exact: true }).click();
     refuseMark = true;
     await page.getByRole('button', { name: 'Reviewed', exact: true }).click();
     await page.getByText('This account cannot change the review mark.').waitFor();
@@ -3087,8 +3071,6 @@ for (const width of [1440, 390]) {
     assert.equal(stepBody().seen_current_step, null);
     assert.equal(boardReads, readsBeforeReview, 'Review paging does not reload the Deals board');
     if (width === 1440) {
-      await page.getByRole('button', { name: 'Back', exact: true }).click();
-      await page.getByRole('button', { name: 'Back', exact: true }).click();
       await page.getByRole('button', { name: 'Back', exact: true }).click();
       await page.getByRole('link', { name: row.name }).click();
       await page.getByRole('region', { name: 'Deal snapshot' }).getByText('Edit step', { exact: true }).click();
@@ -3158,7 +3140,7 @@ for (const width of [1440, 390]) {
 
     review[0].state = 'closed';
     next_actions[2].due_on = '2026-11-10';
-    await page.goto(`${origin}/deals?view=review&mode=live&item=deal-${deal}`);
+    await page.goto(`${origin}/deals?view=review&mode=live&layout=single&item=deal-${deal}`);
     await page.getByText(/Research · Dell · Closed/).waitFor();
     await page.getByText('Change next step', { exact: true }).click();
     await step.waitFor();

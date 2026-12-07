@@ -135,11 +135,13 @@
 #prospectRecords > p { padding-inline: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
 #prospectsLane.deal-list-phase { padding: 0; }
 #prospectsLane.deal-list-phase[data-collapsed="true"] .closed-cards { display: none; }
+#prospectsLane.deal-list-phase .closed-cards { padding-inline: 0; }
+#prospectsLane.deal-list-phase #prospectDealCards { gap: 0; }
 #prospectsLane .work-card--row .work-card-status { white-space: nowrap; }
 #prospectsLane [role="alert"] .btn { max-width: 100%; padding-inline: var(--space-2); }
 @media (min-width: 651px) {
-  .deal-list + #prospectsLane { max-height: none; padding-inline: 0; border-inline: 0; border-radius: 0; }
-  #prospectsLane .work-card--row .work-card-body { display: grid; grid-area: 1 / 3; }
+  .deal-list #prospectsLane { max-height: none; padding-inline: 0; border-inline: 0; border-radius: 0; }
+  #prospectsLane .work-card--row:not(.deal-row) .work-card-body { display: grid; grid-area: 1 / 3; }
 }
 .prospect-add.field { display: flex; flex-wrap: wrap; gap: var(--space-1); margin-block: var(--space-2); }
 .prospect-add input { flex: 1 1 9rem; min-width: 0; }
@@ -362,7 +364,7 @@
   .kanban:has(.deal-list) {
     --deal-list-columns: minmax(0, 1fr) minmax(0, 1.6fr) 8rem;
   }
-  .deal-list-head, .deal-list .deal-row, .deal-list + #prospectsLane :is(.work-card--row, .deal-row) {
+  .deal-list-head, .deal-list .deal-row, .deal-list #prospectsLane .work-card--row:not(.deal-row) {
     display: grid; grid-template-columns: var(--deal-list-columns);
     column-gap: var(--space-2);
   }
@@ -383,8 +385,8 @@
   .deal-list-fact { grid-row: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .deal-list-fact-label { display: none; }
   .deal-list .deal-row .work-card-meta { flex-direction: row; }
-  .deal-list + #prospectsLane :is(.work-card--row, .deal-row) .work-card-body { grid-area: 1 / 2; }
-  .deal-list + #prospectsLane :is(.work-card--row, .deal-row) .work-card-meta { grid-area: 1 / 3; }
+  .deal-list #prospectsLane .work-card--row:not(.deal-row) .work-card-body { grid-area: 1 / 2; }
+  .deal-list #prospectsLane .work-card--row:not(.deal-row) .work-card-meta { grid-area: 1 / 3; }
   .deal-list .work-card-actions { column-gap: var(--space-1); line-height: var(--line-height-heading); }
   .deal-list .work-card-actions:not(:has(.deal-vendor-details[open], .deal-vendors li + li, .deal-vendor-group + .deal-vendor-group)) {
     --deal-extras-wrap: nowrap;

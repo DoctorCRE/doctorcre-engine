@@ -26,6 +26,17 @@ test("W4 Local Deals board moves a deal and undoes only the move just made", asy
 
   await expect(browser.locator("#pageTitle")).toHaveText("Local Deals");
   await expect(browser.locator(".kanban-column")).toHaveCount(7);
+  await expect(browser.locator("footer #boardAsOf")).toContainText("Updated");
+  const prospects = browser.locator("#prospectsLane [data-collapse-stage]");
+  await expect(prospects).toContainText("Prospects");
+  await prospects.tap();
+  await expect(prospects).toHaveAttribute("aria-expanded", "false");
+  await browser.reload();
+  await expect(prospects).toHaveAttribute("aria-expanded", "false");
+  await prospects.tap();
+  await expect(prospects).toHaveAttribute("aria-expanded", "true");
+  await expect(browser.locator(".board-actions #addDealOpen")).toBeVisible();
+  await expect(browser.locator("#kanban [data-add-to]")).toHaveCount(0);
   await expect(browser.locator('[data-column="negotiation"] [data-id="d14"] .auto-move')).toHaveCount(0);
   await browser.locator("#dealView").selectOption("List");
   const negotiating = '.deal-list [data-column="negotiation"]';

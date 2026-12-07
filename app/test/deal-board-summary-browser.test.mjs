@@ -27,7 +27,11 @@ for (const width of [320, 390, 1280, 1440]) for (const theme of ['light', 'dark'
       await route.fulfill({ json: seed });
     });
     await page.goto(`${server.origin}/deals?mode=fixture${national ? '&view=national' : ''}`);
-    if (national) await page.locator('.account-card').first().click();
+    if (national) {
+      await page.locator('.account-card').first().click();
+      const name = await page.locator('#accountKanban [data-open-deal="d01"]').innerText();
+      await page.locator('#search').fill(name);
+    }
     const card = national ? page.locator('#rows tr[data-deal-id="d01"]') : page.locator('.kanban-card[data-id="d14"]');
     await card.waitFor();
     await card.scrollIntoViewIfNeeded();
@@ -98,7 +102,7 @@ for (const width of [320, 390, 1280, 1440]) for (const theme of ['light', 'dark'
 }
 
 for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
-  test(`Board badge explains attention and labels parked deals at ${width}px ${theme}`, async t => {
+  test(`Board badge opens the deal and parked cards show their reasons at ${width}px ${theme}`, async t => {
     const server = await fixtureServer();
     t.after(() => server.close());
     const browser = await chromium.launch();
@@ -119,9 +123,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     });
     await page.goto(`${server.origin}/deals?mode=fixture`);
     const card = page.locator('#kanban article[data-id="d14"]');
-    const name = card.getByRole('button', { name: 'Demo Surgical Practice', exact: true });
-    const badge = card.getByRole('button', { name: 'Needs attention: A next step is late.', exact: true });
-    const reason = card.getByText('A next step is late.', { exact: true });
+    const badge = card.locator('.deal-board-badge[title="A next step is late."]');
     const parked = page.getByRole('button', { name: 'Parked', exact: true });
     await card.waitFor();
     await press(parked);
@@ -134,44 +136,17 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     assert.ok(await otherCard.getByText('Parked', { exact: true }).isVisible(), 'Other is shown as Parked');
     assert.ok(await page.locator('#kanban article[data-id="sample-client-paused"]').getByText('Client paused', { exact: true }).isVisible());
 
-    assert.equal(await reason.isVisible(), false);
-    assert.equal(await badge.count(), 1, 'the attention badge is an operable button');
+    assert.equal(await badge.count(), 1);
     const flagged = page.locator('#kanban article[data-id="d04"]');
-    assert.equal(await flagged.locator('.deal-board-attention').count(), 0, 'a stored flag or a late date alone shows no badge');
-    if (!touch) {
-      const below = card.locator('xpath=following-sibling::*[1]');
-      const before = await below.boundingBox();
-      await badge.hover();
-      assert.ok(await reason.isVisible(), 'the reason shows while the mouse rests on the badge');
-      assert.deepEqual(await below.boundingBox(), before, 'showing the reason moves nothing');
-      await page.mouse.move(0, 0);
-      assert.equal(await reason.isVisible(), false, 'the reason leaves with the mouse');
-    }
-    await press(badge);
-    assert.equal(await badge.getAttribute('aria-expanded'), 'true');
-    assert.ok(await reason.isVisible());
+    assert.equal(await flagged.locator('.deal-board-badge').count(), 0, 'a stored flag or a late date alone shows no badge');
     await card.screenshot({ path: `${screenshots}/attention-${width}-${theme}.png` });
-    assert.equal(await page.locator('#recordPanel').isVisible(), false);
-    await press(page.locator('#boardLive'));
-    assert.equal(await reason.isVisible(), false);
-    await name.focus();
-    await page.keyboard.press('Tab');
-    assert.ok(await badge.evaluate(button => button === document.activeElement));
-    assert.ok(await reason.isVisible());
-    await page.keyboard.press('Escape');
-    assert.equal(await reason.isVisible(), false);
-    assert.ok(await badge.evaluate(button => button === document.activeElement));
     if (touch) {
-      const target = await badge.boundingBox();
-      assert.ok(target.width >= 44 && target.height >= 44);
       const audit = await inspectPhoneAccessibility(page);
       assert.deepEqual(audit.small.filter(target => target.selector.startsWith('#kanban')), []);
     }
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
     await press(badge);
-    assert.ok(await reason.isVisible());
-    await press(name);
     await page.locator('#panelTitle').getByText('Demo Surgical Practice', { exact: true }).waitFor();
   });
 }

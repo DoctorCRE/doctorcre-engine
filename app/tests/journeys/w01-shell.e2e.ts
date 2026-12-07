@@ -1,16 +1,12 @@
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 
-// The shell shows when Today last updated and remembers display settings.
-test("W1 shell shows freshness and keeps its controls across a reload", async ({ app, browser, screen }) => {
+test("W1 shell shows footer freshness and keeps its controls across a reload", async ({ app, browser, screen }) => {
   const expectTodayUpdate = async () => {
-    const today = browser.locator("#appToday");
-    const openDrawer = !(await today.isVisible());
-    if (openDrawer) await screen.getByRole("button", "Today sidebar").tap();
-    const stamp = browser.locator("#appTodayTitle + time#appSyncTime");
+    const stamp = browser.locator("footer #appSyncTime");
     await expect(stamp).toBeVisible();
     await expect(stamp).toHaveText(/^Updated \d{1,2}:\d{2} (AM|PM)$/);
-    if (openDrawer) await screen.getByRole("button", "Close Today").tap();
+    await expect(browser.locator("#appToday time#appSyncTime")).toHaveCount(0);
   };
   await app.open("/?actor=dell");
 

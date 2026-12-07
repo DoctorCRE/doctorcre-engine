@@ -740,12 +740,16 @@ function renderBoard({ revealFocusedStage = false } = {}) {
   const columnTops = new Map([...board.querySelectorAll('.kanban-column, .closed-cards')]
     .map(column => [column.id || column.dataset.column, column.scrollTop]));
   preserveBoardFocus({ board, document, announce, paint() {
+    if (lane.parentElement !== board) board.prepend(lane);
     for (const child of [...board.children]) if (child !== lane) child.remove();
     if (attention) {
       const deals = urgencyOrder(dealsNeedingAttention(rows), businessDay());
       board.prepend(dealListFrame(deals.length ? deals.map(rowHtml) : el("p", { "class": "attention-empty" }, "No deals need attention.")));
     } else if (list) {
-      lane.before(dealListHtml(grouped, closed));
+      const listRows = dealListHtml(grouped, closed);
+      lane.before(listRows);
+      if (state.list.groupBy === 'phase') listRows.firstElementChild.after(lane);
+      else listRows.append(lane);
     } else {
       lane.after(fragment([stages.map(stageColumnHtml), closed ? closedColumnHtml(closed) : '',
         state.boardFromEngine ? '' : emptyStagesNote(stages.filter(column => !column.deals.length).length),
@@ -1152,7 +1156,7 @@ function ensureProspectsLane() {
   const lane = el("section", { "id": "prospectsLane", "data-column": "pending", "aria-label": "Prospects" },
     el("h3", null,
       el("button", { "type": "button", "data-collapse-stage": "pending", "aria-controls": "prospectsCards" },
-        el("span", null, "Prospects"), el("small", null))),
+        el("span", null, "Prospects"), " ", el("small", null))),
     el("div", { "id": "prospectsCards", "class": "closed-cards" }, el("div", { "id": "prospectDealCards" })),
   );
   $('kanban').prepend(lane);
@@ -4464,7 +4468,7 @@ function beginMove(dealId, toSlug, deal = state.deals.get(dealId), { wonOrLost =
 function wireBoard() {
   const board = $('kanban');
   if (!board) return;
-  showScrollThumbs(board, '.kanban, .kanban-column');
+  showScrollThumbs(board, '.kanban, .kanban-column, #prospectsCards');
 
   board.addEventListener('click', (event) => {
     if (event.target.closest('[data-toggle-empty-stages]')) { state.showEmptyStages = !state.showEmptyStages; renderBoard(); return; }

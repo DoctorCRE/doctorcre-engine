@@ -9,7 +9,7 @@ import { chromium } from "./browser-harness.mjs";
 const session = { actor: { slug: "joe" }, csrf_token: "synthetic-joe" };
 
 const phases = [
-  ["pending", "Prospective Client"],
+  ["pending", "Prospects"],
   ["research", "Research"],
   ["site_selection", "Site Selection"],
   ["negotiation", "Negotiating"],
@@ -285,7 +285,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       }
       assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
       if (density !== undefined) {
-        assert.ok(density >= 11, `only ${density} full rows fit`);
+        assert.ok(density >= 9, `only ${density} full rows fit above the board actions and footer`);
       }
       for (const deal of crowdedParkedDeals) {
         await t.test(`${deal.vendors.length} vendors fit without overlap`, async (t) => {
@@ -457,7 +457,7 @@ test("Deals List groups the same deals and remembers folds and columns", async (
       }
 
       await chooseGroup("Phase");
-      assert.equal(await list.getByRole("button", { name: "Prospective Client 3", exact: true }).count(), 1);
+      assert.equal(await list.getByRole("button", { name: "Prospects · 3", exact: true }).count(), 1);
       await chooseGroup("Owner");
       assert.equal(await list.getByRole("button", { name: "Dell 1", exact: true }).count(), 1);
       assert.equal(await list.getByRole("button", { name: "Joe 2", exact: true }).count(), 1);

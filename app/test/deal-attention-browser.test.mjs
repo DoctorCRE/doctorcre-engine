@@ -35,12 +35,24 @@ test('Deals board badges show the engine reason in both scopes', async t => {
   });
   await page.goto('http://localhost/deals?view=board');
   await page.locator('.kanban-card').first().waitFor();
-  const badges = await page.locator('.kanban-column').getByRole('button', { name: /^Needs attention:/ }).count();
+  const badges = await page.locator('.kanban-column .deal-board-badge').filter({ hasText: 'Needs attention' }).count();
   await page.getByRole('button', { name: 'Joe', exact: true }).click();
-  const myBadges = await page.locator('.kanban-column').getByRole('button', { name: /^Needs attention:/ }).count();
+  const myBadges = await page.locator('.kanban-column .deal-board-badge').filter({ hasText: 'Needs attention' }).count();
   assert.equal(badges, 2, 'a stored flag alone shows no badge');
   assert.equal(myBadges, 1);
-  assert.equal(await page.getByRole('button', { name: 'Needs attention: A next step is late.', exact: true }).count(), 1);
+  const badge = page.locator('.deal-board-badge[title="A next step is late."]');
+  const dealId = await badge.evaluate(node => node.closest('[data-id]').dataset.id);
+  await badge.click();
+  await page.locator('#recordPanel:not([hidden])').waitFor();
+  assert.equal(new URL(page.url()).searchParams.get('deal'), dealId);
+  await page.locator('#panelClose').click();
+  const attention = page.getByRole('button', { name: 'Needs attention', exact: true });
+  await attention.click();
+  assert.equal(await attention.getAttribute('aria-pressed'), 'true');
+  assert.deepEqual(await page.locator('#kanban .deal-row').evaluateAll(rows => rows.map(row => row.dataset.id)), [dealId]);
+  assert.equal(await page.locator('#kanban').getByText('A next step is late.').count(), 1);
+  await attention.click();
+  assert.equal(await attention.getAttribute('aria-pressed'), 'false');
   assert.deepEqual(errors, []);
 });
 

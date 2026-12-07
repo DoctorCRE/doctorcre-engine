@@ -291,14 +291,14 @@ test("partners see and manage prospects from Deals", async (t) => {
       const birchDetail = page.getByRole("dialog", { name: birchProspect.name });
       const turn = birchDetail.getByRole("button", { name: "Turn into deal" });
       await page.goto(`${server.origin}/deals?mode=live`);
-      // A phone's top bar leaves out the Updated time, so wait for the read rather than its label.
       await page
         .locator("#boardAsOf")
         .filter({ hasText: /^Updated / })
         .waitFor({ state: "attached" });
       const lane = page.locator("#prospectsLane");
       const loadError = page.getByRole("alert").filter({ hasText: "Could not load prospects." });
-      assert.equal(await lane.count(), 0, `Prospects lane should be absent at ${width}px before the switch`);
+      assert.equal(await lane.getByRole("button", { name: "Add prospect" }).count(), 0);
+      assert.equal(await lane.getByRole("button", { name: existingDeal.name, exact: true }).isVisible(), true);
       assert.equal(await loadError.count(), 0);
       assert.equal(await turn.count(), 0);
       for (const suffix of ["", `/${party}`, "/search?query=Example"]) {
@@ -336,7 +336,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         await page
           .locator("#kanban")
           .evaluate((element) => getComputedStyle(element).gridTemplateColumns.split(" ").length),
-        width === 390 ? 1 : 9,
+        width === 390 ? 1 : 8,
       );
       if (width === 1440) {
         await page.setViewportSize({ width: 1280, height: 900 });
@@ -419,7 +419,7 @@ test("partners see and manage prospects from Deals", async (t) => {
       assert.match((await lane.textContent()) ?? "", /Unclaimed[\s\S]*Needs attention[\s\S]*Thu, Nov 19/);
       assert.equal(
         await lane
-          .locator(".work-card-meta")
+          .locator("#prospectRecords .work-card-meta")
           .first()
           .evaluate((element) => element.clientWidth > (element.parentElement?.clientWidth ?? 0) / 2),
         true,
@@ -453,13 +453,10 @@ test("partners see and manage prospects from Deals", async (t) => {
         await open.waitFor();
       }
       const prospectNames = [prospect.name, birchProspect.name];
-      const entries = lane.getByRole("article");
+      const entries = lane.locator("#prospectRecords").getByRole("article");
       const deal = page.getByRole("button", { name: existingDeal.name, exact: true });
       await deal.waitFor();
-      assert.equal(
-        await deal.evaluate((button) => button.closest("[data-column]")?.previousElementSibling?.id),
-        "prospectsLane",
-      );
+      assert.equal(await deal.evaluate((button) => button.closest("[data-column]")?.id), "prospectsLane");
       const titles = () => entries.getByRole("heading").allTextContents();
       assert.deepEqual(await titles(), prospectNames);
       const tileRadius = await entries.first().evaluate((entry) => getComputedStyle(entry).borderRadius);
@@ -855,7 +852,7 @@ test("partners see and manage prospects from Deals", async (t) => {
         .getByText(/ · 1 prospect$/)
         .waitFor();
       assert.equal(await birchName.count(), 0);
-      assert.equal(await lane.getByRole("heading", { name: "Prospects 1" }).count(), 1);
+      assert.equal(await lane.getByRole("heading", { name: "Prospects · 2" }).count(), 1);
       if (width === 1440) {
         await page.goto(`${server.origin}/deals?mode=live&prospect=${party}`);
         await drop.click();

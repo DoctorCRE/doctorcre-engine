@@ -837,15 +837,15 @@ for (const [state, board] of [
     ]) {
       await browser.setViewport(viewport);
       await app.open("/deals");
-      await expect(browser.locator(".kanban-column .column-add").first()).toBeVisible();
+      await expect(browser.locator(".board-actions #addDealOpen")).toBeVisible();
       await settled(browser);
       // The sparse board must hold two local deals, or it measures an empty board.
       if (state === "sparse") expect(await browser.locator("#kanban .kanban-column .kanban-card").count()).toBe(2);
       const fit = await boardFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
       expectBoardFits(fit, report);
-      // An empty phase still offers its heading and Add deal.
-      expect(fit.emptyWithoutAdd, report).toBe(0);
+      await expect(browser.locator("#kanban [data-add-to]")).toHaveCount(0);
+      expect(fit.emptyWithoutHeading, report).toBe(0);
     }
   });
 
@@ -862,7 +862,7 @@ test("B2 Deals board keeps an open Closed and Parked inside a computer screen", 
   await expect(browser.locator(".kanban-column .kanban-card").first()).toBeVisible();
   await browser.locator('[data-collapse-stage="closed"]').click();
   await browser.locator("#parkedToggle").click();
-  await expect(browser.locator('.closed-column[data-collapsed="false"] .kanban-card').first()).toBeVisible();
+  await expect(browser.locator('[data-column="closed"][data-collapsed="false"] .kanban-card').first()).toBeVisible();
   await expect(browser.locator(".parked-lane[open] .kanban-card").first()).toBeVisible();
   await settled(browser);
   const fit = await boardFit(browser);
@@ -910,8 +910,8 @@ function boardFit(browser: Browser) {
         : 0,
       columnHeight: Math.min(...heights),
       parkedHeight: dock?.height ?? 0,
-      emptyWithoutAdd: [...document.querySelectorAll("#kanban > .kanban-column")].filter(
-        (column) => !column.querySelector(".kanban-card") && !column.querySelector(".column-add")?.checkVisibility(),
+      emptyWithoutHeading: [...document.querySelectorAll("#kanban > .kanban-column")].filter(
+        (column) => !column.querySelector(".kanban-card") && !column.querySelector("h3")?.checkVisibility(),
       ).length,
     };
   });
