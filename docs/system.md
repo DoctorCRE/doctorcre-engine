@@ -28,7 +28,7 @@ The share Worker serves the approved client website revision. The Engine decides
 
 ## Retirement rollout
 
-CARR is archived. Its former data remains subject to a separate retention decision. For the legacy Studio sender handoff record, see the [retirement closeout](https://github.com/DoctorCRE/doctorcre-engine/issues/1898#issuecomment-7386195419). Check the Engine's current recipient holds before enabling any replacement writer. [Studio mail setup](../studio/mail/README.md), [Deal Room bookmark redirect](../engine/dealroom-redirect/README.md)
+CARR is archived. Its former data remains subject to a separate retention decision. For the legacy Studio sender handoff record, see the [retirement closeout](https://github.com/DoctorCRE/doctorcre-engine/issues/1898#issuecomment-7386195419). Check the Engine's current recipient holds before enabling any replacement writer. [Studio mail setup](../studio/mail/README.md)
 
 ## Open decisions
 
