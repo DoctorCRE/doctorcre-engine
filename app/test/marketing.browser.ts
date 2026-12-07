@@ -1894,6 +1894,7 @@ for (const layout of viewports)
     await expiring.getByText("Blotato until Mon Dec 7, then posts directly", { exact: true }).waitFor();
     await expiring.getByText("Signed in by Example Partner A on Fri Oct 9", { exact: true }).waitFor();
     assert.equal(await expiring.getByRole("link", { name: "Sign in again" }).getAttribute("href"), connectPath(201));
+    assert.ok(await expiring.getByRole("button", { name: "Disconnect", exact: true }).isVisible());
     assert.equal(await expiring.getByText("Example Partner A", { exact: true }).count(), 0, "Mine names no owner");
 
     const unconnected = accountCard(page, "example-company-photos");
@@ -1905,10 +1906,12 @@ for (const layout of viewports)
     const expired = accountCard(page, "example-partner-a-x");
     await expired.getByText("Sign-in expired", { exact: true }).waitFor();
     assert.equal(await expired.getByRole("link", { name: "Sign in again" }).getAttribute("href"), connectPath(205));
+    assert.ok(await expired.getByRole("button", { name: "Disconnect", exact: true }).isVisible());
 
     const page203 = accountCard(page, "example-company-page");
     await page203.getByText("Connected", { exact: true }).waitFor();
     await page203.getByText("Posts directly since Mon Nov 30", { exact: true }).waitFor();
+    assert.equal(await page203.getByText("Sign in again", { exact: true }).count(), 0);
     await page203.getByRole("button", { name: "Disconnect" }).click();
     await page203
       .getByText("Direct posts from this account stop until it is connected again.", { exact: true })
