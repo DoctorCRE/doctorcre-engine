@@ -283,10 +283,9 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
   #appTopbar > .dealroom-heading :is(#syncStatus, #deploymentBadge) { display: none; }
   /* The page says why the board is out; the top bar keeps the orb and Retry, and the word stays for screen readers. */
   #appTopbar > .dealroom-heading #boardStatusLabel { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  /* Local Deals and National stay whole beside Monday review and refresh: Add deal reads Add in the top bar. */
+  /* Local Deals and National stay whole beside Monday review and refresh. */
   #appTopbar:has(.dealroom-heading) { gap: 2px; }
   #appTopbar #addDealOpen { padding-inline: var(--space-2); }
-  #appTopbar #addDealOpen .add-deal-word { display: none; }
   .deal-plan[data-board] .timeline { --list: 184px; --row: 56px; }
   .deal-plan[data-board] .timeline-group .timeline-label {
     display: grid; grid-template-columns: 40px minmax(0, 1fr) 18px;
