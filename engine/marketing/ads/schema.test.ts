@@ -107,7 +107,7 @@ test("migration and fresh schema have the same paid ads catalog and a repeat rol
 					attnotnull, attgenerated::text, pg_get_expr(adbin, adrelid), attacl::text)
 					from tables join pg_attribute on attrelid = oid
 					left join pg_attrdef on (adrelid, adnum) = (attrelid, attnum)
-					where attnum > 0 and not attisdropped order by relname, attnum) as columns,
+					where attnum > 0 and not attisdropped order by relname, attname) as columns,
 				array(select conname || ':' || pg_get_constraintdef(pg_constraint.oid)
 					from tables join pg_constraint on conrelid = tables.oid order by conname) as constraints,
 				array(select pg_get_indexdef(indexrelid) from tables join pg_index on indrelid = oid
