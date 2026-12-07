@@ -225,7 +225,9 @@ async function openHomePage(
     route.fulfill({ json: { schema_version: "calendar-critical-dates.v1", critical_dates: [] } }),
   );
   await page.route("**/api/engine/leads/counts", (route) =>
-    route.fulfill({ json: { schema_version: "lead-counts.v1", new_from_email: 0, follow_ups_late: 0 } }),
+    route.fulfill({
+      json: { schema_version: "lead-counts.v1", new_from_email: 0, follow_ups_late: 0, outreach_active: 0 },
+    }),
   );
   await page.route("**/api/engine/weekly-reviews*", (route) =>
     route.fulfill({ json: { open_deals: { count: 0 }, items: [] } }),

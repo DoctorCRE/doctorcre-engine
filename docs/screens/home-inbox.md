@@ -10,15 +10,15 @@ The top bar shows the Central date beside a calendar page with today's month and
 
 ## Rows
 
-Every row is a title over a context line led by a colour-coded category tag, and a click anywhere on it opens the item; a right-click opens the row's quick menu. No row expands in place or carries a checkbox: choosing a deal for an email, checklist items and other decisions happen in the opened item. Snooze and Drop show on hover or focus, and a step's Mark done shows on keyboard focus or by touch; with a pointer, Mark done is in the opened item.
+Every row is a title over a context line led by a colour-coded category tag, and a click anywhere on it opens the item; a right-click or a long-press opens the row's quick menu. No row expands in place or carries a checkbox: choosing a deal for an email, checklist items and other decisions happen in the opened item. Snooze and Drop show on hover or focus, and a step's Mark done shows on keyboard focus or by touch; with a pointer, Mark done is in the opened item.
 
 ## Email
 
-Email holds replies, emails to file and Doc's proposals from an email, tagged Draft ready, Reply or File email. It asks for specific decisions with the evidence attached. Collapse related copies of a proposal so the partner sees one decision and can inspect what it covers. A held decision returns when the hold ends.
+Email holds replies, emails to file and Doc's proposals from an email, snoozed ones included, tagged Draft ready, Reply or File email. Its window lists and filters only those emails. It asks for specific decisions with the evidence attached. Collapse related copies of a proposal so the partner sees one decision and can inspect what it covers. A held decision returns when the hold ends.
 
 ## Your Moves
 
-Your Moves holds every other item: partner asks, Doc items, steps, call follow-ups, meeting outcome reviews, critical dates and waiting work, tagged by kind. Lead with the instruction. A shortened heading still leaves the full wording accessible, with the record's name as context. A due date, owner and source distinguish tasks with similar words. A request for input is different from a step the partner can complete.
+Your Moves holds every other item: partner asks, Doc items, steps, call follow-ups, meeting outcome reviews, critical dates and waiting work, tagged by kind; a meeting review opens its decision from anywhere on its card. Its window lists the same rows, and each part shows as soon as its own read lands, whichever other read failed. Lead with the instruction. A shortened heading still leaves the full wording accessible, with the record's name as context. A due date, owner and source distinguish tasks with similar words. A request for input is different from a step the partner can complete.
 
 ## In motion and waiting
 
@@ -30,7 +30,7 @@ Use Central time. A meeting that runs past midnight stays on its start day. An e
 
 ## Deal Board and Lead Board
 
-The Deal Board snapshot counts the engine's active deals, the deals needing attention, those with no next step and the Monday review's parked deals, and opens Deals. The full Deals Needing Attention list lives on Deals. The Lead Board snapshot counts the Leads board's New from email and Follow-up late badges and opens Leads. An unavailable count is left out or said to be unavailable, never guessed.
+The Deal Board snapshot counts the engine's active deals, the deals needing attention, those with no next step and the Monday review's parked deals, and opens Deals. The full Deals Needing Attention list lives on Deals. The Lead Board snapshot counts the Leads board's New from email and Follow-up late badges and its Outreach Active leads, and opens Leads. An unavailable count is left out or said to be unavailable, never guessed; a failed refresh keeps the last counts and says they may be out of date.
 
 ## Coming up
 

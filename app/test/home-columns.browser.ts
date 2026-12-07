@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test, { before, type TestContext } from "node:test";
+import { expect } from "@playwright/test";
 import type { Locator, Page } from "playwright";
 import { buildArtifact } from "../scripts/artifact.mjs";
 import { temporaryDirectory } from "../scripts/temp-directory.mjs";
@@ -78,6 +79,31 @@ const reply = (n: number, title: string) =>
     tile: "inbox",
   });
 const group = (items: unknown[]) => ({ count: items.length, items });
+// A partner's ask about a note on Example Deal 1.
+const partnerAsk = (n: number, title: string) => {
+  const target = { kind: "deal", id: id(101) };
+  const activityId = id(n + 1);
+  const openUrl = `/deals?deal=${id(101)}&activity=${activityId}`;
+  return {
+    ...reply(n, title),
+    kind: "partner_ask",
+    item_id: `partner_ask:${id(n)}`,
+    card_id: `partner_ask:${id(n)}`,
+    source_type: "notification",
+    kind_label: "Update",
+    open_url: openUrl,
+    partner_ask: {
+      id: id(n),
+      author_id: id(2),
+      recipient_id: id(1),
+      target,
+      source: { kind: "note", activity_id: activityId },
+      first_read_at: null,
+      resolution: null,
+      destination: { target, activity_id: activityId, open_url: openUrl },
+    },
+  };
+};
 const longTitle = "Ask the sample contractor for an estimate on the second-floor buildout and the new parking…";
 const longInstruction =
   "Ask the sample contractor for an estimate on the second-floor buildout and the new parking lot lighting before Friday, including separate line items for the lobby canopy, patient drop-off lane, and signage conduit. Follow-up set on Aug 13, 2026.";
@@ -184,7 +210,7 @@ async function openHome(
   tours: unknown[] = [],
   dates: DateRow[] = comingUpDates,
   home: typeof dashboard = dashboard,
-  leadCounts: unknown = { schema_version: "lead-counts.v1", new_from_email: 2, follow_ups_late: 1 },
+  leadCounts: unknown = { schema_version: "lead-counts.v1", new_from_email: 2, follow_ups_late: 1, outreach_active: 1 },
   right: {
     deals?: typeof deals;
     meetings?: (typeof sampleMeeting)[];
@@ -335,29 +361,7 @@ for (const [width, height] of [
 ] as const)
   for (const theme of ["light", "dark"] as const)
     test(`Home redesign at ${width}x${height} in ${theme}`, async (t) => {
-      const activityId = id(52);
-      const dealId = id(101);
-      const target = { kind: "deal", id: dealId };
-      const openUrl = `/deals?deal=${dealId}&activity=${activityId}`;
-      const ask = {
-        ...reply(51, "Check the sample lease clause"),
-        kind: "partner_ask",
-        item_id: `partner_ask:${id(51)}`,
-        card_id: `partner_ask:${id(51)}`,
-        source_type: "notification",
-        kind_label: "Update",
-        open_url: openUrl,
-        partner_ask: {
-          id: id(51),
-          author_id: id(2),
-          recipient_id: id(1),
-          target,
-          source: { kind: "note", activity_id: activityId },
-          first_read_at: null,
-          resolution: null,
-          destination: { target, activity_id: activityId, open_url: openUrl },
-        },
-      };
+      const ask = partnerAsk(51, "Check the sample lease clause");
       const proposal = busySuggestions[0] ?? assert.fail("A synthetic suggestion is required");
       const suggestionReason = "The practice asked for a copy before the sample tour.";
       const suggestion = {
@@ -397,7 +401,7 @@ for (const [width, height] of [
       assert.match((await utility.locator("time").textContent()) ?? "", /Wednesday, Nov 25/);
       assert.doesNotMatch((await utility.textContent()) ?? "", /Good morning|Good afternoon|Good evening/);
       // The date row holds only the date and its calendar page; Cover, Catch me up and Home's own Add are gone.
-      const calendar = utility.getByRole("link", { name: "Calendar", exact: true });
+      const calendar = utility.getByRole("link", { name: "Calendar, Nov 25", exact: true });
       assert.equal(await calendar.getAttribute("href"), "/calendar");
       for (const name of ["Cover Dell", "+ Add"])
         assert.equal(await utility.getByRole("button", { name, exact: true }).count(), 0);
@@ -447,17 +451,31 @@ for (const [width, height] of [
           }
           assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         });
+      // The Email window filters only email; Dell's ask lives in Your Moves and opens in its window.
+      assert.deepEqual(
+        await queueModal.getByRole("group", { name: "Filter Action Queue" }).getByRole("button").allTextContents(),
+        ["All", "Replies", "Doc"],
+      );
+      const movesModal = page.getByRole("dialog", { name: "Your Moves" });
       for (const [filter, title, controls] of [
         ["Replies", busyReplyTitle, ["Send reply", "Edit"]],
-        ["From Dell", ask.title, ["Reply", "Make it my step"]],
         ["Doc", suggestion.title, ["Accept"]],
+        ["From Dell", ask.title, ["Reply", "Make it my step"]],
       ] as const) {
-        const chip = queueModal.getByRole("button", { name: filter, exact: true });
-        await chip.click();
-        assert.equal(await chip.getAttribute("aria-pressed"), "true");
-        assert.deepEqual(await queueModal.locator("[data-inbox-row] > .inbox-copy > h3").allTextContents(), [title]);
-        await queueModal.getByRole("link", { name: title, exact: true }).press("Enter");
-        const preview = queueModal.getByRole("region", { name: `Details for ${title}` });
+        const window = filter === "From Dell" ? movesModal : queueModal;
+        if (filter === "From Dell") {
+          await page.keyboard.press("Escape");
+          await queueModal.waitFor({ state: "hidden" });
+          await page.getByRole("region", { name: "Your Moves" }).locator(".home-tile-title-btn").click();
+          await movesModal.waitFor();
+        } else {
+          const chip = queueModal.getByRole("button", { name: filter, exact: true });
+          await chip.click();
+          assert.equal(await chip.getAttribute("aria-pressed"), "true");
+          assert.deepEqual(await queueModal.locator("[data-inbox-row] > .inbox-copy > h3").allTextContents(), [title]);
+        }
+        await window.getByRole("link", { name: title, exact: true }).press("Enter");
+        const preview = window.getByRole("region", { name: `Details for ${title}` });
         for (const control of controls)
           await preview.getByRole("button", { name: control, exact: true }).first().waitFor();
         await t.test(`${filter} opens exact evidence beside the inline decisions`, async () => {
@@ -494,7 +512,10 @@ for (const [width, height] of [
             assert.equal(await panel.evaluate((node) => node.matches(":modal")), width === 390);
             if (filter === "From Dell") {
               await panel.getByText(ask.title, { exact: true }).waitFor();
-              assert.equal(await panel.getByRole("link", { name: "Open source note" }).getAttribute("href"), openUrl);
+              assert.equal(
+                await panel.getByRole("link", { name: "Open source note" }).getAttribute("href"),
+                ask.open_url,
+              );
             } else if (filter === "Replies") {
               const answered = panel
                 .getByRole("article")
@@ -520,8 +541,10 @@ for (const [width, height] of [
         });
         if (width === 390) await preview.getByRole("button", { name: "Back", exact: true }).click();
       }
-      await queueModal.getByRole("button", { name: "All", exact: true }).click();
-      assert.equal(await queueModal.locator("[data-inbox-row]").count(), 3);
+      await page.keyboard.press("Escape");
+      await movesModal.waitFor({ state: "hidden" });
+      await queue.locator(".home-tile-title-btn").click();
+      assert.equal(await queueModal.locator("[data-inbox-row]").count(), 2);
       await page.keyboard.press("Escape");
       await queueModal.waitFor({ state: "hidden" });
       // Email holds the reply and the email suggestion; Dell's ask joins Your Moves with the steps and waiting items.
@@ -731,20 +754,24 @@ for (const width of [390, 500, 999] as const)
     );
   });
 
-test("The Lead Board snapshot counts new and late leads and opens Leads", async (t) => {
+test("The Lead Board snapshot counts new, late and active-outreach leads and opens Leads", async (t) => {
   const page = await openHome(t, 1440, 900);
   const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
   assert.deepEqual(await snapshot.locator(".home-snapshot-count").allTextContents(), [
     "2 new from email",
     "1 follow-up late",
+    "1 active outreach",
   ]);
   assert.equal(await snapshot.getByRole("link").getAttribute("href"), "/leads");
   assert.deepEqual(leadReads, [], "Home reads no Leads board or Quiet list");
 });
 
 for (const [fault, answer] of [
-  ["a wrong schema version", { schema_version: "lead-counts.v0", new_from_email: 2, follow_ups_late: 1 }],
-  ["a missing count", { schema_version: "lead-counts.v1", new_from_email: 2 }],
+  [
+    "a wrong schema version",
+    { schema_version: "lead-counts.v0", new_from_email: 2, follow_ups_late: 1, outreach_active: 1 },
+  ],
+  ["a missing count", { schema_version: "lead-counts.v1", new_from_email: 2, follow_ups_late: 1 }],
 ] as const)
   test(`The Lead Board snapshot says counts are unavailable for ${fault}, never wrong numbers`, async (t) => {
     const page = await openHome(t, 1440, 900, [], comingUpDates, dashboard, answer);
@@ -752,6 +779,71 @@ for (const [fault, answer] of [
     assert.equal(await snapshot.locator(".home-tile-status").textContent(), "Lead counts unavailable.");
     assert.equal(await snapshot.locator(".home-snapshot-count").count(), 0);
   });
+
+test("The Your Moves window lists the column's critical dates when no step is due", async (t) => {
+  const empty = { ...dashboard, reminders: group([]), inbox: group([]), waiting: group([]) };
+  const page = await openHome(t, 1440, 900, [], comingUpDates, empty);
+  const moves = page.getByRole("region", { name: "Your Moves", exact: true });
+  await expect(moves.locator(".home-date-row")).toHaveCount(2);
+  await moves.locator(".home-tile-title-btn").click();
+  const window = page.getByRole("dialog", { name: "Your Moves" });
+  await expect(window.locator(".home-date-row")).toHaveCount(2);
+  assert.equal(await window.getByText("No steps in this view.").count(), 0);
+});
+
+test("The Email window opens on the first email and never lists a partner ask", async (t) => {
+  const ask = partnerAsk(51, "Check the sample lease clause");
+  const email = reply(11, "Send your reply to the sample practice");
+  const page = await openHome(t, 1440, 900, [], comingUpDates, { ...dashboard, inbox: group([ask, email]) });
+  await page.getByRole("region", { name: "Email", exact: true }).locator(".home-tile-title-btn").click();
+  const window = page.getByRole("dialog", { name: "Action Queue" });
+  await window.getByRole("region", { name: `Details for ${email.title}` }).waitFor();
+  assert.deepEqual(await window.locator("[data-inbox-row] > .inbox-copy > h3").allTextContents(), [email.title]);
+  await page.keyboard.press("Escape");
+  await page.getByRole("region", { name: "Your Moves", exact: true }).getByRole("link", { name: ask.title }).click();
+  await page
+    .getByRole("dialog", { name: "Your Moves" })
+    .getByRole("region", { name: `Details for ${ask.title}` })
+    .waitFor();
+});
+
+test("When the steps read fails, Your Moves still shows the critical dates that loaded", async (t) => {
+  const page = await openHome(t, 1440, 900, [], comingUpDates, dashboard, undefined, {
+    configure: async (page) => {
+      await page.route("**/api/engine/home/inbox?view=dashboard&contract=home-inbox.v6", (route) =>
+        route.fulfill({ status: 503, json: { error: "temporary_failure" } }),
+      );
+    },
+  });
+  const moves = page.getByRole("region", { name: "Your Moves", exact: true });
+  await moves.getByRole("status").filter({ hasText: "Steps unavailable." }).waitFor();
+  await expect(moves.locator(".home-date-row")).toHaveCount(2);
+  await expect(moves.locator(".home-count-pill")).toHaveText("2");
+});
+
+test("A snoozed email stays in the Email column and opens in the Email window", async (t) => {
+  const snoozed = {
+    ...reply(12, "Answer the sample landlord"),
+    section: "snoozed",
+    disposition: "snoozed",
+    snoozed_until: "2026-12-01T15:00:00Z",
+    returns_at: "2026-12-01T15:00:00Z",
+    waiting_reason: "Snoozed",
+    primary_action: null,
+    tile: "waiting",
+  };
+  const home = { ...dashboard, waiting: group([...dashboard.waiting.items, snoozed]) };
+  const page = await openHome(t, 1440, 900, [], comingUpDates, home);
+  const email = page.getByRole("region", { name: "Email", exact: true });
+  await email.getByRole("link", { name: snoozed.title, exact: true }).waitFor();
+  const moves = page.getByRole("region", { name: "Your Moves", exact: true });
+  assert.equal(await moves.getByText(snoozed.title).count(), 0);
+  await email.getByRole("link", { name: snoozed.title, exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Action Queue" })
+    .getByRole("region", { name: `Details for ${snoozed.title}` })
+    .waitFor();
+});
 
 test("At 1440 a waiting row keeps its whole return date and gives the rest to the title", async (t) => {
   const page = await openHome(t, 1440, 900);
@@ -1092,13 +1184,16 @@ test("At 1280x599 with touch both board snapshots are full touch targets", async
     touch: true,
     meetings: [sampleMeeting],
   });
+  // The title link covers its card, so the card's edges are the link's edges.
   for (const name of ["Deal Board", "Lead Board"]) {
-    const link = page.getByRole("region", { name, exact: true }).getByRole("link");
-    const hit = await link.evaluate((link) => {
-      const box = link.getBoundingClientRect();
+    const card = page.getByRole("region", { name, exact: true });
+    const hit = await card.evaluate((card) => {
+      const link = card.querySelector("a");
+      const box = card.getBoundingClientRect();
       const x = box.left + box.width / 2;
       return (
-        box.height >= 44 && [box.top + 1, box.bottom - 1].every((y) => link.contains(document.elementFromPoint(x, y)))
+        box.height >= 44 &&
+        [box.top + 1, box.bottom - 1].every((y) => Boolean(link?.contains(document.elementFromPoint(x, y))))
       );
     });
     assert.ok(hit, `Both edges of ${name} are tappable`);

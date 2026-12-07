@@ -654,6 +654,41 @@ test("a right-click on a Home row's title, which covers the row, opens the row's
   assert.ok((await rowLabels(row)).includes("Drop"));
 });
 
+test("a long-press on a phone Home row's context line, under its row-wide title link, opens the menu and not the row", async (t) => {
+  const server = await startWorkerFixture({
+    assets: await appAssetSnapshot(),
+    env: { APP_ENV: "fixture", PARTNER_APP: { fetch: async () => new Response("synthetic") } },
+  });
+  t.after(() => server.close());
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    hasTouch: true,
+    isMobile: true,
+    reducedMotion: "reduce",
+  });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  const row = await openEngineHome(page, server.origin);
+  const line = (await row.locator(".inbox-why").boundingBox()) ?? assert.fail("the context line is drawn");
+  const point = { x: Math.round(line.x + line.width / 2), y: Math.round(line.y + line.height / 2) };
+  assert.equal(
+    await page.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("a") !== null, point),
+    true,
+    "the title link covers the context line",
+  );
+  const cdp = await context.newCDPSession(page);
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+  const menu = menuFor(page, DROPPABLE.title);
+  await menu.waitFor();
+  await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await nextPaint(page);
+  assert.equal(await page.getByRole("menu").count(), 1, "the long-press opens one menu");
+  assert.deepEqual(await menu.getByRole("menuitem").allInnerTexts(), await rowLabels(row));
+  assert.equal(await page.getByRole("dialog").count(), 0, "lifting the finger does not open the row");
+});
+
 test("directory row menus copy the exact record link without opening the row", async (t) => {
   const server = await startWorkerFixture({
     assets: await appAssetSnapshot(),

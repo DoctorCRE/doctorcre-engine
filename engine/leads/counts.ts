@@ -8,8 +8,8 @@ import { DEFAULT_CADENCE, dueQuietSubjects } from "./quiet-follow-ups.ts";
 // The Leads board's stages before any filter; Archived shows only when chosen.
 const BOARD_STAGES = STAGE_ORDER.filter((stage) => stage !== "archived");
 
-// The board's New from email and Follow-up late badges, counted over the
-// leads it shows unfiltered, as the app's leadBadgeCounts did.
+// The board's New from email and Follow-up late badges and its Outreach Active
+// column, counted over the leads it shows unfiltered.
 export async function readLeadCounts(db: Transaction<DB>): Promise<LeadCounts> {
 	const { rows } = await sql<Omit<LeadCounts, "schema_version">>`with late as (
 			select q.party_id from (${dueQuietSubjects(DEFAULT_CADENCE, null, "lead")}) q
@@ -17,7 +17,8 @@ export async function readLeadCounts(db: Transaction<DB>): Promise<LeadCounts> {
 		)
 		select count(*) filter (where exists (select from lead_email_attention a
 				where a.party_id = r.party_id and a.acknowledged_at is null))::int as new_from_email,
-			count(*) filter (where r.party_id in (select party_id from late))::int as follow_ups_late
+			count(*) filter (where r.party_id in (select party_id from late))::int as follow_ups_late,
+			count(*) filter (where r.stage = 'outreach_active')::int as outreach_active
 		from party_role r
 		where r.role = 'lead' and r.stage = any(${BOARD_STAGES}::text[])
 			and r.lead_client_id is null

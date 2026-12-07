@@ -381,15 +381,24 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await inbox.getByRole('region', { name: 'Email', exact: true }).locator('.home-tile-title-btn').click();
   const queueModal = page.getByRole('dialog', { name: 'Action Queue' });
   await queueModal.waitFor();
-  const detail = queueModal.locator('.home-focus-detail');
-  const ensureModalOpen = async () => {
-    if (!(await queueModal.isVisible())) {
-      await inbox.getByRole('region', { name: 'Email', exact: true }).locator('.home-tile-title-btn').click();
-      await queueModal.waitFor();
-    }
+  // Emails open in the Email column's window and every other card in Your Moves'; one window is open at a time.
+  const movesModal = page.getByRole('dialog', { name: 'Your Moves' });
+  const columnOf = window => window === queueModal ? 'Email' : 'Your Moves';
+  const windowOf = new Map();
+  const detail = page.locator('.home-focus-detail');
+  const closeWindow = async window => {
+    await window.getByRole('button', { name: 'Close focus window' }).click();
+    await window.waitFor({ state: 'hidden' });
+  };
+  const ensureModalOpen = async (window = queueModal) => {
+    if (await window.isVisible()) return;
+    const other = window === queueModal ? movesModal : queueModal;
+    if (await other.isVisible()) await closeWindow(other);
+    await inbox.getByRole('region', { name: columnOf(window), exact: true }).locator('.home-tile-title-btn').click();
+    await window.waitFor();
   };
   const openModalRow = async row => {
-    await ensureModalOpen();
+    await ensureModalOpen(windowOf.get(row));
     if (width < 1000) {
       const back = detail.getByRole('button', { name: closeReview });
       if (await back.count()) await back.click();
@@ -397,15 +406,20 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
     await row.locator('h3 a').click();
   };
   const closeModalReview = async () => {
-    if (width < 1000) {
+    // Every Your Moves card here is followed by an email, so its window closes.
+    if (await movesModal.isVisible()) await closeWindow(movesModal);
+    else if (width < 1000) {
       const back = detail.getByRole('button', { name: closeReview });
       if (await back.count()) await back.click();
-    } else if (await queueModal.isVisible()) {
-      await queueModal.getByRole('button', { name: 'Close focus window' }).click();
-      await queueModal.waitFor({ state: 'hidden' });
+    } else {
+      for (const window of [queueModal, movesModal]) if (await window.isVisible()) await closeWindow(window);
     }
   };
-  const cardFor = name => queueModal.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name }) });
+  const cardFor = (name, window = queueModal) => {
+    const row = window.locator('[data-inbox-row]').filter({ has: page.getByRole('link', { name }) });
+    windowOf.set(row, window);
+    return row;
+  };
   const leadCard = queueModal.locator(`[data-inbox-row="suggestion:${lead}"]`);
   await openModalRow(leadCard);
   await detail.getByRole('heading', { name: 'Possible lead · New Example' }).waitFor();
@@ -420,7 +434,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await leadCard.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'accept');
-  const review = cardFor(/Did this happen\? Review the sample site/);
+  const review = cardFor(/Did this happen\? Review the sample site/, movesModal);
   await openModalRow(review);
   await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
   await page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click();
@@ -429,7 +443,7 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   assert.equal(writes.at(-1)[1].item_id, state.items[2].item_id);
   await undo.click();
   await page.getByText('Undone.', { exact: true }).waitFor();
-  await ensureModalOpen();
+  await ensureModalOpen(movesModal);
   await review.waitFor();
   await openModalRow(review);
   await detail.getByText('Discussed next steps.', { exact: true }).waitFor();
@@ -441,21 +455,23 @@ for (const width of [1440, 390]) test(`Home opens inbox cards with plain wording
   await review.waitFor({ state: 'detached' });
   await closeModalReview();
   assert.equal(writes.at(-1)[1].decision, 'dismiss');
-  const suggestions = cardFor(/Call suggestions/);
+  const suggestions = cardFor(/Call suggestions/, movesModal);
   const reply = cardFor(/Reply to the sample email/);
   for (const [row, id] of [[suggestions, `suggestion:${log}`], [reply, `reply_draft:${draft}`]]) {
     const base_version = state.items.find(card => card.item_id === id).base_version;
     await openModalRow(row);
     await detail.getByRole('button', { name: 'Snooze', exact: true }).click();
     await snoozeSaved(page, () => page.getByRole('dialog', { name: 'Snooze cards' }).getByRole('button', { name: /^Tomorrow/ }).click());
-    await row.waitFor({ state: 'detached' });
+    // A snoozed card stays in its column's window, marked snoozed; on a phone its open detail covers the list.
+    const snoozed = windowOf.get(row).locator(`[data-inbox-row="${id}"]`).getByText(/^Snoozed until/);
+    await snoozed.waitFor({ state: 'attached' });
     await closeModalReview();
     assert.equal(writes.at(-1)[1].item_id, id);
     assert.equal(writes.at(-1)[1].base_version, base_version);
     await undo.click();
     await page.getByText('Undone.', { exact: true }).waitFor();
-    await ensureModalOpen();
-    await row.waitFor();
+    await ensureModalOpen(windowOf.get(row));
+    await snoozed.waitFor({ state: 'detached' });
   }
   const writesBeforeReview = writes.length;
   await openModalRow(suggestions);
@@ -1500,10 +1516,10 @@ for (const { name, choices, kind, focus, dismiss, reasonRefused, reasonRequired,
     state.waitForFilingCheck = new Promise(resolve => { finishFilingCheck = resolve; });
   }
   state.filingWrites = [];
-  // Focus moves within the Inbox tile, so the neighbours are Inbox cards.
+  // Focus moves within the Email column, so the neighbours are emails to file.
   const update = { source_type: 'notification', action_id: null, action_version: null, kind_label: 'Update' };
-  const previous = step(63, 'Review the sample project', { ...update, item_id: `notification:${id(63)}`, card_id: 'project:63' });
-  const next = step(64, 'Check the sample space', { ...update, item_id: `notification:${id(64)}`, card_id: 'project:64' });
+  const previous = step(63, 'File the sample project email', { ...update, item_id: `notification:${id(63)}`, card_id: 'project:63' });
+  const next = step(64, 'File the sample space email', { ...update, item_id: `notification:${id(64)}`, card_id: 'project:64' });
   if (focus) state.items.unshift(previous);
   if (focus === 'next') state.items.push(next);
   await page.route('**/api/v1/business/vendors?**', route => route.fulfill({
@@ -2067,7 +2083,8 @@ test('Home moves a snoozed card while the open review saves', async t => {
   await review.getByRole('region', { name: 'Next step' }).getByRole('button', { name: 'Accept', exact: true }).click();
   await review.getByText('Waiting for server confirmation…', { exact: true }).waitFor();
   release();
-  await modal.getByRole('link', { name: snoozed.title }).waitFor({ state: 'detached' });
+  // A snoozed email stays in the Email window, marked snoozed.
+  await snoozedRow.getByText(/^Snoozed until/).waitFor();
   assert.equal(await review.getByText('Waiting for server confirmation…', { exact: true }).isVisible(), true, 'the review is still saving');
   decide();
   await review.getByText('Suggestion accepted.', { exact: true }).waitFor();
@@ -2312,7 +2329,8 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await reminders.locator('[data-inbox-row]').count(), width === 390 ? 6 : 7, 'Your Moves previews five reminders and the waiting item on a phone and lists all seven on a computer');
   await reminders.locator('.home-tile-title-btn').click();
   const movesDialog = page.getByRole('dialog', { name: 'Your Moves' });
-  assert.equal(await movesDialog.locator('[data-inbox-row]').count(), 6);
+  // The window lists the column's rows, the waiting item included.
+  assert.equal(await movesDialog.locator('[data-inbox-row]').count(), 7);
   await page.keyboard.press('Escape');
   await movesDialog.waitFor({ state: 'hidden' });
   await lease.click({ position: { x: 8, y: 8 } });

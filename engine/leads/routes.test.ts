@@ -86,6 +86,7 @@ test("lead counts take no fields and answer only a known partner", () =>
 			schema_version: "lead-counts.v1",
 			new_from_email: 0,
 			follow_ups_late: 1,
+			outreach_active: 0,
 		});
 	}, process.env.TEST_COPY_SNAPSHOT));
 

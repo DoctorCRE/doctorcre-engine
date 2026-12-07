@@ -31,10 +31,12 @@ function CalendarDateIcon({ today }: { today: string }) {
   const parsed = Date.parse(today);
   if (!Number.isFinite(parsed)) return null;
   const date = new Date(parsed);
+  const month = dateIconMonth.format(date);
+  const day = dateIconDay.format(date);
+  // The link's name holds the date it shows, so speaking the visible date selects it.
   return (
-    <a className="home-date-icon" href="/calendar" aria-label="Calendar">
-      <span className="home-date-icon-month">{dateIconMonth.format(date)}</span>
-      <span className="home-date-icon-day">{dateIconDay.format(date)}</span>
+    <a className="home-date-icon" href="/calendar" aria-label={`Calendar, ${month} ${day}`}>
+      <span className="home-date-icon-month">{month}</span> <span className="home-date-icon-day">{day}</span>
     </a>
   );
 }
@@ -78,28 +80,18 @@ export function CoverMenuItem({ partner, disabled, cover }: { partner: string; d
   );
 }
 
-export type QueueFilter = "all" | "reply" | "partner" | "doc";
+export type QueueFilter = "all" | "reply" | "doc";
 
 export function inQueue(item: InboxItem, filter: QueueFilter) {
   if (filter === "all") return true;
-  if (item.partnerAsk) return filter === "partner";
   if (isReplyQueueItem(item)) return filter === "reply";
-  return filter === "doc" && item.dashboard_tile !== "waiting";
+  return filter === "doc";
 }
 
-export function QueueFilters({
-  active,
-  select,
-  partner,
-}: {
-  active: QueueFilter;
-  select: (filter: QueueFilter) => void;
-  partner: string;
-}) {
+export function QueueFilters({ active, select }: { active: QueueFilter; select: (filter: QueueFilter) => void }) {
   const filters: [QueueFilter, string][] = [
     ["all", "All"],
     ["reply", "Replies"],
-    ["partner", `From ${partner}`],
     ["doc", "Doc"],
   ];
   return (

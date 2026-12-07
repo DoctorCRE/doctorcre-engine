@@ -28,8 +28,10 @@ async function readDealReview(week: string, signal: AbortSignal) {
 }
 
 export type HomeDealsData = Awaited<ReturnType<typeof readDeals>> & {
-  /** Undefined while the Monday review loads, null when it failed. */
+  /** Undefined while the Monday review loads, null when it failed before any read landed. */
   review: Awaited<ReturnType<typeof readDealReview>> | null | undefined;
+  /** The last Monday review read failed, so a review shown is the one before it. */
+  reviewFailed: boolean;
 };
 export type AttentionDeal = HomeDealsData["attention"][number];
 
@@ -53,7 +55,12 @@ export function useHomeDeals(enabled: boolean, today: string) {
     queryFn: ({ queryKey: [, week], signal }) => readDealReview(week, signal),
   });
   const data = useMemo<HomeDealsData | undefined>(
-    () => board.data && { ...board.data, review: review.isError ? null : review.data },
+    () =>
+      board.data && {
+        ...board.data,
+        review: review.data ?? (review.isError ? null : undefined),
+        reviewFailed: review.isError,
+      },
     [board.data, review.data, review.isError],
   );
   return { data, isError: board.isError, isPending: board.isPending };
@@ -201,6 +208,13 @@ export function DealBoardSnapshot({
         icon="deals"
         href="/deals"
         status={data ? null : unavailable ? "Deals unavailable." : isPending ? "Loading deals…" : null}
+        note={
+          review === null
+            ? "Active and parked counts unavailable."
+            : data?.reviewFailed
+              ? "Counts may be out of date."
+              : null
+        }
         counts={counts}
         sectionRef={section}
         headingRef={heading}

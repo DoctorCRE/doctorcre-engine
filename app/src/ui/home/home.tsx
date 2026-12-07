@@ -67,6 +67,7 @@ import {
   coverCommand,
   dropCommand,
   dropTarget,
+  type HomeTileName,
   type InboxClient,
   type InboxItem,
   type InboxSnapshot,
@@ -135,6 +136,9 @@ const liveTileKeys = [
   ["home-coming-up"],
 ] as const;
 const EMPTY_ITEMS: readonly InboxItem[] = [];
+// Email items fill Home's first column, snoozed ones included; a reply still sending waits in Your Moves.
+const inEmailColumn = (item: InboxItem) =>
+  isEmailItem(item) && (tileOf(item) !== "waiting" || item.section === "snoozed");
 const UNDO_MS = 5_000;
 const cardDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", dateStyle: "medium" });
 const thisYearDate = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", month: "short", day: "numeric" });
@@ -625,12 +629,10 @@ function Inbox({
       setReviewing(null);
       return null;
     }
-    const snapshot = dashboardCards(cache.getQueryData<Snapshot>(queryKey)?.items ?? [], day(new Date()));
-    const group = tileOf(saved);
-    const live =
-      redesigned && group === "reminders"
-        ? filterMoves(snapshot.reminders, movesFilter, movesUnfolded)
-        : snapshot[group].filter((item) => !redesigned || group !== "inbox" || inQueue(item, filter));
+    const live = columnRows(
+      dashboardCards(cache.getQueryData<Snapshot>(queryKey)?.items ?? [], day(new Date())),
+      saved,
+    );
     const kept = live.find((item) => cardKey(item) === cardKey(saved));
     const at = queue.findIndex((item) => cardKey(item) === cardKey(saved));
     const following = [...queue.slice(at + 1), ...queue.slice(0, Math.max(at, 0)).reverse()];
@@ -1130,14 +1132,20 @@ function Inbox({
   };
   const homeLoaded = query.data != null;
   useHomeTabBadge(home, homeLoaded ? tiles.reminders.length + tiles.inbox.length : null);
-  const triage = filter === "all" ? drawn.inbox : drawn.inbox.filter((item) => inQueue(item, filter));
-  const queue = pinnedTile
-    ? redesigned && pinnedTile === "reminders"
-      ? filterMoves(drawn.reminders, movesFilter, movesUnfolded)
-      : redesigned && pinnedTile === "inbox"
-        ? triage
-        : drawn[pinnedTile]
-    : [];
+  const emailItems = [...drawn.inbox, ...drawn.waiting].filter(inEmailColumn);
+  const askItems = drawn.inbox.filter((item) => !inEmailColumn(item));
+  const waitingMoves = drawn.waiting.filter((item) => !inEmailColumn(item));
+  const triage = emailItems.filter((item) => inQueue(item, filter));
+  // The rows an open item steps through: on the redesigned Home, the list its focus window shows.
+  function columnRows(rows: Readonly<Record<HomeTileName, readonly InboxItem[]>>, item: InboxItem) {
+    const tile = tileOf(item);
+    if (!redesigned) return rows[tile];
+    if (inEmailColumn(item))
+      return [...rows.inbox, ...rows.waiting].filter((row) => inEmailColumn(row) && inQueue(row, filter));
+    if (tile === "reminders") return filterMoves(rows.reminders, movesFilter, movesUnfolded);
+    return rows[tile].filter((row) => !inEmailColumn(row));
+  }
+  const queue = reviewing ? columnRows(drawn, reviewing) : [];
   function position(open: InboxItem) {
     const at = queue.findIndex((item) => cardKey(item) === cardKey(open));
     if (at < 0) return undefined;
@@ -1186,7 +1194,7 @@ function Inbox({
       setFocusModal({ kind, source: "tile" });
       if (kind === "queue") {
         setFilter("all");
-        setReviewing(!stacked ? (drawn.inbox[0] ?? null) : null);
+        setReviewing(!stacked ? (emailItems[0] ?? null) : null);
       } else if (kind === "moves") {
         setMovesFilter("all");
         setMovesUnfolded(previewMovesUnfolded);
@@ -1198,7 +1206,7 @@ function Inbox({
         setReviewing(null);
       }
     },
-    [drawn.inbox, openingLocked, previewMovesUnfolded, scheduleModalRows, stacked],
+    [emailItems, openingLocked, previewMovesUnfolded, scheduleModalRows, stacked],
   );
   const openCard = useCallback(
     (item: InboxItem, opener: HTMLElement | null) => {
@@ -1212,7 +1220,8 @@ function Inbox({
       }
       if (redesigned) {
         const itemTile = tileOf(item);
-        if (itemTile === "inbox" && !inQueue(item, filter)) setFilter("all");
+        const email = inEmailColumn(item);
+        if (email && !inQueue(item, filter)) setFilter("all");
         if (itemTile === "reminders") {
           const bucket = reminderBucket(item);
           if (bucket === "folded") {
@@ -1223,8 +1232,7 @@ function Inbox({
           }
         }
         if (!focusModal) {
-          const kind: FocusModalKind =
-            itemTile === "reminders" ? "moves" : itemTile === "waiting" ? "waiting" : "queue";
+          const kind: FocusModalKind = email ? "queue" : itemTile === "waiting" ? "waiting" : "moves";
           modalOpener.current = opener;
           setFocusModal({ kind, source: "item" });
         }
@@ -1881,10 +1889,6 @@ function Inbox({
   }
   const row = (item: InboxItem) => renderRow(item);
   const modalRow = (item: InboxItem) => renderRow(item, { inModal: true });
-  const totalQueueCount = drawn.inbox.length + meetingOutcomes.length;
-  // Email items fill the first column; partner asks, Doc items, steps, dates and waiting share the second.
-  const emailItems = drawn.inbox.filter(isEmailItem);
-  const askItems = drawn.inbox.filter((item) => !isEmailItem(item));
   // On a computer each column keeps its size and scrolls its own rows; stacked on a phone, columns preview.
   const emailPreview = stacked ? emailItems.slice(0, QUEUE_PREVIEW_LIMIT) : emailItems;
   const movesStats = movesSummary(drawn.reminders);
@@ -1895,11 +1899,7 @@ function Inbox({
   const confirmedRead = Boolean(query.data) && !query.isPending;
   const emailConfirmedEmpty = confirmedRead && !emailItems.length;
   const workCount =
-    askItems.length +
-    meetingOutcomes.length +
-    comingUpDates.rows.length +
-    tiles.reminders.length +
-    drawn.waiting.length;
+    askItems.length + meetingOutcomes.length + comingUpDates.rows.length + tiles.reminders.length + waitingMoves.length;
   // Meeting reviews and critical dates join the column from their own reads, so it is known empty only once all land.
   const workConfirmedEmpty = confirmedRead && Boolean(meetings.data) && comingUpDates.loaded && !workCount;
   const modalMovesItems = filterMoves(drawn.reminders, movesFilter, movesUnfolded);
@@ -1983,15 +1983,10 @@ function Inbox({
   function renderFocusModal() {
     if (!redesigned || !focusModal) return null;
     if (focusModal.kind === "queue") {
-      const modalOutcomes =
-        filter === "all" || filter === "doc"
-          ? meetingOutcomes.map((review) => (
-              <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
-            ))
-          : [];
-      const shownCount = triage.length + modalOutcomes.length;
-      const countLabel = shownCount === totalQueueCount ? `${totalQueueCount}` : `${shownCount} of ${totalQueueCount}`;
-      const selectedItem = reviewing && tileOf(reviewing) === "inbox" ? reviewing : null;
+      const shownCount = triage.length;
+      const countLabel =
+        shownCount === emailItems.length ? `${emailItems.length}` : `${shownCount} of ${emailItems.length}`;
+      const selectedItem = reviewing && inEmailColumn(reviewing) ? reviewing : null;
       return (
         <FocusModal
           title="Action Queue"
@@ -2003,7 +1998,6 @@ function Inbox({
           filters={
             <QueueFilters
               active={filter}
-              partner={partner}
               select={(next) => {
                 if (openingLocked || next === filter) return;
                 reviewFocus.current = null;
@@ -2014,10 +2008,7 @@ function Inbox({
           }
           list={
             shownCount ? (
-              <>
-                {triage.map(modalRow)}
-                {modalOutcomes}
-              </>
+              triage.map(modalRow)
             ) : (
               <p className="home-focus-empty">
                 {query.isPending
@@ -2041,10 +2032,13 @@ function Inbox({
       );
     }
     if (focusModal.kind === "moves") {
-      const selectedItem = reviewing && tileOf(reviewing) === "reminders" ? reviewing : null;
-      const countLabel = movesStats.late
-        ? `${tiles.reminders.length} · ${movesStats.late} late`
-        : `${tiles.reminders.length}`;
+      const selectedItem = reviewing && !inEmailColumn(reviewing) ? reviewing : null;
+      const countLabel = movesStats.late ? `${workCount} · ${movesStats.late} late` : `${workCount}`;
+      // Asks, meeting reviews, critical dates and waiting rows have no due bucket, so only All shows them.
+      const all = movesFilter === "all";
+      const shownCount =
+        modalMovesItems.length +
+        (all ? askItems.length + meetingOutcomes.length + comingUpDates.rows.length + waitingMoves.length : 0);
       const updateMovesView = (nextFilter: MovesFilter, nextUnfolded: boolean) => {
         if (openingLocked) return;
         if (
@@ -2088,14 +2082,29 @@ function Inbox({
             </div>
           }
           list={
-            modalMovesItems.length ? (
-              movesFilter === "all" ? (
-                modalMoveGroups.map((group) => (
-                  <section key={group.key} aria-label={group.label}>
-                    <h3 className={group.isLate ? "home-group home-late" : "home-group"}>{group.label}</h3>
-                    {group.rows.map(modalRow)}
-                  </section>
-                ))
+            shownCount ? (
+              all ? (
+                <>
+                  {askItems.map(modalRow)}
+                  {meetingOutcomes.map((review) => (
+                    <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
+                  ))}
+                  {comingUpDates.rows.map((date) => (
+                    <CriticalDateRow key={date.id} date={date} today={meetingDay} />
+                  ))}
+                  {modalMoveGroups.map((group) => (
+                    <section key={group.key} aria-label={group.label}>
+                      <h3 className={group.isLate ? "home-group home-late" : "home-group"}>{group.label}</h3>
+                      {group.rows.map(modalRow)}
+                    </section>
+                  ))}
+                  {waitingMoves.length > 0 && (
+                    <section aria-label="Waiting">
+                      <h3 className="home-group">Waiting</h3>
+                      {waitingMoves.map(modalRow)}
+                    </section>
+                  )}
+                </>
               ) : (
                 modalMovesItems.map(modalRow)
               )
@@ -2120,14 +2129,14 @@ function Inbox({
       return (
         <FocusModal
           title="In motion and waiting"
-          countLabel={`${drawn.waiting.length}`}
+          countLabel={`${waitingMoves.length}`}
           notice={noticeBanner}
           stacked={stacked}
           close={closeFocusModal}
           closeDisabled={switchingBlocked}
           list={
-            drawn.waiting.length ? (
-              drawn.waiting.map(modalRow)
+            waitingMoves.length ? (
+              waitingMoves.map(modalRow)
             ) : (
               <p className="home-focus-empty">Nothing waiting right now.</p>
             )
@@ -2135,7 +2144,7 @@ function Inbox({
           detail={
             selectedItem ? (
               renderRow(selectedItem, { inModal: true, renderReviewOnly: true })
-            ) : !stacked && drawn.waiting.length > 0 ? (
+            ) : !stacked && waitingMoves.length > 0 ? (
               <p className="home-focus-empty">Select an item to inspect its waiting status.</p>
             ) : undefined
           }
@@ -2433,33 +2442,30 @@ function Inbox({
                       </h2>
                     </div>
                   </header>
-                  {query.isPending && !query.data ? (
-                    <p className="home-tile-status">Loading your steps…</p>
-                  ) : query.isError && !query.data ? (
+                  {/* Meeting reviews and critical dates have their own reads, so they show even when the steps read fails. */}
+                  {query.isPending && !query.data && <p className="home-tile-status">Loading your steps…</p>}
+                  {query.isError && !query.data && (
                     <p className="home-tile-status" role="status">
                       Steps unavailable.
                     </p>
-                  ) : (
-                    <>
-                      {askItems.map(row)}
-                      {meetingOutcomes.map((review) => (
-                        <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
-                      ))}
-                      {comingUpDates.rows.map((date) => (
-                        <CriticalDateRow key={date.id} date={date} today={meetingDay} />
-                      ))}
-                      {previewMoves.map(row)}
-                      {foldedMoves.length > 0 &&
-                        (previewMovesUnfolded ? (
-                          foldedMoves.map(row)
-                        ) : (
-                          <button type="button" className="home-fold" onClick={() => setPreviewMovesUnfolded(true)}>
-                            {foldedMoves.length} more than two weeks late
-                          </button>
-                        ))}
-                      {drawn.waiting.map(row)}
-                    </>
                   )}
+                  {askItems.map(row)}
+                  {meetingOutcomes.map((review) => (
+                    <MeetingReview key={review.key} data={meetings.data} review={review} finish={finishMeeting} />
+                  ))}
+                  {comingUpDates.rows.map((date) => (
+                    <CriticalDateRow key={date.id} date={date} today={meetingDay} />
+                  ))}
+                  {previewMoves.map(row)}
+                  {foldedMoves.length > 0 &&
+                    (previewMovesUnfolded ? (
+                      foldedMoves.map(row)
+                    ) : (
+                      <button type="button" className="home-fold" onClick={() => setPreviewMovesUnfolded(true)}>
+                        {foldedMoves.length} more than two weeks late
+                      </button>
+                    ))}
+                  {waitingMoves.map(row)}
                   {!meetings.data && meetings.isPending && <p className="home-tile-status">Loading meeting reviews…</p>}
                   {meetings.isError && !meetings.data && (
                     <p className="home-tile-status" role="status">

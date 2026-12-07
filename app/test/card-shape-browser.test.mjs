@@ -59,7 +59,11 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`sh
     if (surface === 'email-deal') assert.equal(await card.locator('.work-card-status').count(), 0, 'proposal type is not a state');
 
     for (const target of await page.locator(selector).first().locator('button:visible, a:visible, summary:visible, select:visible').all()) {
-      const box = await target.boundingBox();
+      // A Home row's title link covers its row, so the row is the link's target;
+      // a control clipped away until the row has keyboard focus is no pointer target.
+      const [coversRow, clipped] = await target.evaluate(node => [node.matches('[data-row-opens] > .inbox-copy > h3 > a') && getComputedStyle(node, '::after').position === 'absolute', getComputedStyle(node).clipPath !== 'none']);
+      if (clipped) continue;
+      const box = await (coversRow ? card : target).boundingBox();
       assert.ok(box.height >= controlFloor(width) && box.width >= controlFloor(width), `${surface} has full-size targets`);
     }
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${surface} fits`);

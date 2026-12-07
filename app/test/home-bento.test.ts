@@ -34,6 +34,15 @@ test("Home splits email items from every other item and tags each row by its kin
   assert.equal(isEmailItem(doc), false);
   assert.equal(isEmailItem({ ...doc, source_type: "email_proposal" }), true);
   assert.deepEqual(queueTagForItem(filing, "Dell"), { label: "File email", tone: "file" });
+  // "file" inside a word is no filing.
+  const notice = baseItem({
+    item_id: "notification:1",
+    kind_label: "Knowledge",
+    title: "Recheck the town for Sample profile",
+  });
+  assert.equal(isEmailItem(notice), false);
+  assert.deepEqual(queueTagForItem(notice, "Dell"), { label: "Doc", tone: "doc" });
+  assert.equal(isEmailItem(baseItem({ item_id: "suggestion:3", title: "File the sample lease" })), true);
 
   assert.deepEqual(workTagForItem(doc, "Dell", "inbox"), { label: "Doc", tone: "doc" });
   assert.deepEqual(workTagForItem(baseItem({ days_late: 2 }), "Dell", "reminders"), {

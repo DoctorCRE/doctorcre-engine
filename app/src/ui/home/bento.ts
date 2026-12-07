@@ -92,7 +92,7 @@ export function queueTagForItem(item: BentoInboxItem, partner: string): QueueTag
 }
 
 const isFilingItem = (item: BentoInboxItem) =>
-  Boolean(item.filingEmail) || /file\b|confirm deal|choose the deal|choose vendor/i.test(item.title);
+  Boolean(item.filingEmail) || /\bfile\b|confirm deal|choose the deal|choose vendor/i.test(item.title);
 
 /** Home's first column holds replies, emails to file and Doc's proposals from an email; every other item belongs to the second. */
 export function isEmailItem(item: BentoInboxItem): boolean {

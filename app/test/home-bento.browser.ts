@@ -360,7 +360,12 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
   );
   await page.route("**/api/engine/leads/counts", (route) =>
     route.fulfill({
-      json: options.leadCounts ?? { schema_version: "lead-counts.v1", new_from_email: 9, follow_ups_late: 3 },
+      json: options.leadCounts ?? {
+        schema_version: "lead-counts.v1",
+        new_from_email: 9,
+        follow_ups_late: 3,
+        outreach_active: 4,
+      },
     }),
   );
   await page.route("**/api/engine/weekly-reviews*", (route) =>
@@ -735,7 +740,7 @@ for (const [width, height] of [
       const utility = page.getByRole("region", { name: "Home actions" });
       assert.equal(await utility.getByRole("heading", { name: "Home", exact: true }).count(), 0);
       await utility.getByRole("heading", { name: /Monday, Nov 30/ }).waitFor();
-      const calendar = utility.getByRole("link", { name: "Calendar", exact: true });
+      const calendar = utility.getByRole("link", { name: "Calendar, Nov 30", exact: true });
       assert.equal(await calendar.getAttribute("href"), "/calendar");
       assert.deepEqual(await calendar.locator("span").allTextContents(), ["Nov", "30"]);
       assert.deepEqual(await utility.getByRole("button").allTextContents(), []);
@@ -862,15 +867,16 @@ test("Focus Modal opens with full scrollable list, filters, inline actions, live
   const dialog = page.getByRole("dialog", { name: "Action Queue" });
   await dialog.waitFor();
   assert.equal(await dialog.getAttribute("aria-modal"), "true");
-  assert.equal(await dialog.locator("[data-inbox-row]").count(), 6);
+  // The window lists the column's emails; Dell's ask stays in Your Moves.
+  assert.equal(await dialog.locator("[data-inbox-row]").count(), 5);
 
   // Section filter chips work inside the Focus Modal.
   await dialog.getByRole("button", { name: "Replies", exact: true }).click();
   assert.equal(await dialog.locator("[data-inbox-row]").count(), 2);
-  await dialog.getByRole("button", { name: "From Dell", exact: true }).click();
-  assert.equal(await dialog.locator("[data-inbox-row]").count(), 1);
+  await dialog.getByRole("button", { name: "Doc", exact: true }).click();
+  assert.equal(await dialog.locator("[data-inbox-row]").count(), 3);
   await dialog.getByRole("button", { name: "All", exact: true }).click();
-  assert.equal(await dialog.locator("[data-inbox-row]").count(), 6);
+  assert.equal(await dialog.locator("[data-inbox-row]").count(), 5);
 
   // Returning to Home preserves the open draft.
   await dialog.getByRole("link", { name: "Send reply to Maya Example on tour times" }).click();
@@ -924,7 +930,7 @@ for (const theme of ["light", "dark"] as const) {
 
     // Touch controls meet 44px touch targets: the calendar page, the shell's Quick add and both board snapshots.
     for (const control of [
-      page.getByRole("region", { name: "Home actions" }).getByRole("link", { name: "Calendar", exact: true }),
+      page.getByRole("region", { name: "Home actions" }).getByRole("link", { name: /^Calendar, / }),
       page.getByRole("button", { name: "Quick add", exact: true }),
       page.getByRole("link", { name: /^Deal Board/ }),
       page.getByRole("link", { name: /^Lead Board/ }),
@@ -1051,7 +1057,7 @@ test("Clicking a Home preview item after filtering or unfolding keeps it visible
   assert.equal(await clickedRow.getAttribute("data-selected"), "true");
   const detail = queueDialog.getByRole("region", { name: "Details for Confirm deal for Sam Example's intro email" });
   await detail.waitFor();
-  await detail.getByText(/^\d+ of 6$/).waitFor();
+  await detail.getByText(/^\d+ of 5$/).waitFor();
   await detail.getByRole("button", { name: "Next", exact: true }).click();
   await queueDialog.getByRole("region", { name: "Details for Step may be done: Send parking study" }).waitFor();
   await page.keyboard.press("Escape");
@@ -1144,7 +1150,9 @@ test("Deal Board snapshot shows the board's real counts and the whole card opens
   ]);
   // The full Deals Needing Attention list is no longer on Home.
   assert.equal(await page.getByRole("region", { name: "Deals Needing Attention" }).count(), 0);
-  await snapshot.locator(".home-snapshot-count").first().click();
+  // The title link covers the card, so a click on a count opens Deals.
+  const count = (await snapshot.locator(".home-snapshot-count").first().boundingBox()) ?? assert.fail("counts drawn");
+  await page.mouse.click(count.x + 4, count.y + count.height / 2);
   await page.waitForURL((url) => url.pathname === "/deals");
 });
 
@@ -1154,9 +1162,58 @@ test("Lead Board snapshot shows the Leads badges' counts and the whole card open
   assert.deepEqual(await snapshot.locator(".home-snapshot-count").allTextContents(), [
     "9 new from email",
     "3 follow-ups late",
+    "4 active outreach",
   ]);
   await snapshot.getByRole("heading", { name: "Lead Board" }).click();
   await page.waitForURL((url) => url.pathname === "/leads");
+});
+
+// The live channel's first hello rereads every Home tile.
+async function rereadEveryTile(t: TestContext, prepare: (page: Page) => Promise<unknown>) {
+  const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
+  const page = await openBentoHome(t, {
+    width: 1440,
+    height: 900,
+    prepare: async (page) => {
+      await prepare(page);
+      await page.routeWebSocket((url) => url.pathname === "/api/engine/live", connect);
+    },
+  });
+  return { page, reread: async () => (await connected).send(JSON.stringify({ type: "hello", epoch: "test", seq: 0 })) };
+}
+
+test("A failed Lead Board refresh keeps the counts it had and says they may be out of date", async (t) => {
+  let reads = 0;
+  const { page, reread } = await rereadEveryTile(t, (page) =>
+    page.route("**/api/engine/leads/counts", (route) =>
+      ++reads === 1
+        ? route.fulfill({
+            json: { schema_version: "lead-counts.v1", new_from_email: 9, follow_ups_late: 3, outreach_active: 4 },
+          })
+        : route.fulfill({ status: 503, json: { error: "temporary_failure" } }),
+    ),
+  );
+  const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
+  const counts = snapshot.locator(".home-snapshot-count");
+  await expect(counts).toHaveText(["9 new from email", "3 follow-ups late", "4 active outreach"]);
+  await reread();
+  await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
+  await expect(counts).toHaveText(["9 new from email", "3 follow-ups late", "4 active outreach"]);
+});
+
+test("A failed Monday review refresh keeps the Deal Board's active and parked counts", async (t) => {
+  let reads = 0;
+  const { page, reread } = await rereadEveryTile(t, (page) =>
+    page.route("**/api/engine/weekly-reviews*", (route) =>
+      ++reads === 1 ? route.fallback() : route.fulfill({ status: 503, json: { error: "temporary_failure" } }),
+    ),
+  );
+  const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
+  const counts = snapshot.locator(".home-snapshot-count");
+  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
+  await reread();
+  await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
+  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
 });
 
 test("Lead Board snapshot says counts are unavailable rather than showing wrong numbers", async (t) => {
@@ -1190,6 +1247,7 @@ test("Home shows live deals while Monday review is pending and after it fails", 
   review.resolve();
   assert.equal((await response).status(), 500);
   await expect(counts).toHaveText(["1 need attention", "1 no next step"]);
+  await expect(snapshot.getByRole("status")).toHaveText("Active and parked counts unavailable.");
   await expect(page.getByText("Deals unavailable.", { exact: true })).toHaveCount(0);
 });
 
@@ -1309,11 +1367,12 @@ test("Focus Modal traps Tab cleanly on read-only waiting cards with fieldset dis
   };
   const page = await openBentoHome(t, { width: 1440, height: 900, waiting: [snoozedSuggestion] });
 
+  // A snoozed email stays in the Email column and opens in its window.
   await page
-    .getByRole("region", { name: "Your Moves", exact: true })
+    .getByRole("region", { name: "Email", exact: true })
     .getByRole("link", { name: "Send revised counter terms for Example Dental" })
     .click();
-  const dialog = page.getByRole("dialog", { name: "In motion and waiting" });
+  const dialog = page.getByRole("dialog", { name: "Action Queue" });
   await dialog.waitFor();
 
   const detail = dialog.locator(".home-focus-detail");
