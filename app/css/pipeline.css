@@ -546,6 +546,12 @@ button.client-portal-link:disabled { cursor: wait; }
   body.dealroom-page:not(.workspace-open) #appMainSlot:has(#kanban:not([hidden])) { padding-block-start: var(--space-1); }
 }
 
+@media (max-width: 480px) {
+  .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 1 1 100%; flex-wrap: wrap; gap: var(--space-1); }
+  .app-layout-tabs .board-toolbar .chip-bar { gap: var(--space-1); }
+  .app-layout-tabs .board-toolbar .chip { white-space: nowrap; }
+}
+
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }
 .deal-workspace[hidden], .workspace-open #main { display: none; }
 .workspace-open #appTabsSlot .board-toolbar, body.workspace-open .app-layout-tabbar:has(.board-toolbar) { display: none; }

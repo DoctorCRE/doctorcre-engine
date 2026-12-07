@@ -243,6 +243,7 @@ tr.parked .park-button { border-color: var(--hairline-strong); color: var(--fg);
 .account-deal-card.work-card--tile .work-card-meta { grid-column: 2; grid-row: 1; }
 .account-deal-card .work-card-body { grid-column: 1 / -1; justify-items: start; font-size: var(--font-size-1); }
 .account-deal-card .work-card-body p { margin: 0 0 var(--space-1); overflow-wrap: anywhere; }
+.account-deal-card .agent-button { min-width: var(--touch); max-width: 100%; padding-inline: var(--space-1); overflow-wrap: anywhere; }
 .account-deal-card .account-owner { width: 20px; height: 20px; margin-block-start: var(--space-2); font-size: 11px; }
 .account-attention {
   display: inline-block; padding: 2px var(--space-1); border-radius: var(--radius-1);

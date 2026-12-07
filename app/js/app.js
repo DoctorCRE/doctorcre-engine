@@ -592,7 +592,10 @@ function nationalDealCard(deal) {
       el("span", { "aria-hidden": "true" }, owner === 'Unassigned' ? '?' : owner.slice(0, 1)),
       el("span", { class: "sr-only" }, `Owner: ${owner}`)),
     body: [el("p", null, nationalMarketLabel(deal.market)),
-      reason ? el("span", { class: "account-attention", title: reason }, "Needs attention") : null],
+      reason ? el("span", { class: "account-attention", title: reason }, "Needs attention") : null,
+      el("button", { type: "button", class: "agent-button", "data-market-agent": deal.id,
+        title: "Market agent", disabled: deal.operating_state === 'parked' ? '' : null },
+      deal.market_agent || 'Assign agent…')],
   });
 }
 
@@ -2119,6 +2122,7 @@ function wireEvents() {
       return;
     }
     const phaseUndo = event.target.closest('[data-undo-phase], #closedDealsView [data-undo-invoice]'); if (phaseUndo) { await automaticPhase.undo(phaseUndo); return; }
+    const agent = event.target.closest('[data-market-agent]'); if (agent) { marketAgentForm(agent.dataset.marketAgent); return; }
     const open = event.target.closest('[data-open-deal]') || event.target.closest('.account-deal-card')?.querySelector('[data-open-deal]');
     if (open) { await openDeal(open.dataset.openDeal); return; }
     const step = event.target.closest('[data-next-step],[data-agenda-step]');
@@ -2127,7 +2131,6 @@ function wireEvents() {
       catch (error) { showToast(error.message, { error: true }); }
       return;
     }
-    const agent = event.target.closest('[data-market-agent]'); if (agent) { marketAgentForm(agent.dataset.marketAgent); return; }
     if (event.target.closest('[data-close-deal]')) { $('#dealDialog').close(); return; }
     const undoButton = event.target.closest('[data-undo]'); if (undoButton) { await runUndo(undoButton.dataset.undo, undoButton); return; }
     const retry = event.target.closest('[data-screen-retry]'); if (retry) { await screenActions.get(retry.dataset.screenRetry)?.run(); return; }
