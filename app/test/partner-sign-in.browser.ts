@@ -2319,7 +2319,9 @@ test("finishing a tour records one meeting through a lost response and a second 
   assert.equal(fixture.writes.length, 0, "completion leaves the saved plan untouched");
   for (const page of [joe, dell]) {
     await page.getByRole("tab", { name: "Activity" }).click();
-    const meeting = page.getByRole("tabpanel", { name: "Activity" }).getByRole("button", { name: /^Property tour/ });
+    const activity = page.getByRole("tabpanel", { name: "Activity" });
+    await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
+    const meeting = activity.getByRole("button", { name: /^Property tour/ });
     assert.equal(await meeting.count(), 1);
     await meeting.click();
     const visited = page.getByRole("list", { name: "Visited properties" });
@@ -2340,8 +2342,11 @@ test("cancelling a tour requires confirmation and records a change without a mee
   await cancel.tap();
   await page.getByText("No planned tours.").waitFor();
   await page.getByRole("tab", { name: "Activity" }).click();
-  await page.getByRole("tabpanel", { name: "Activity" }).getByText("Tour cancelled", { exact: true }).waitFor();
-  assert.equal(await page.getByText("No emails or meetings filed to this deal yet.").count(), 0);
+  const activity = page.getByRole("tabpanel", { name: "Activity" });
+  await activity.getByRole("button", { name: "Changes", exact: true }).click();
+  await activity.getByText("Tour cancelled", { exact: true }).waitFor();
+  await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
+  assert.equal(await activity.getByRole("button", { name: /^Property tour/ }).count(), 0);
 });
 
 test("overlapping tour cancellations both leave Planned tours and reach Activity", async (t) => {
@@ -2385,6 +2390,7 @@ test("overlapping tour cancellations both leave Planned tours and reach Activity
   await page.getByText("No planned tours.", { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(await page.locator("#workspace-tours details").count(), 0);
   await page.getByRole("tab", { name: "Activity" }).click();
+  await page.getByRole("button", { name: "Changes", exact: true }).click();
   await cancellations.nth(1).waitFor({ timeout: 5000 });
   assert.equal(await cancellations.count(), 2);
 });
@@ -2410,6 +2416,7 @@ test("the deal tour switch hides visited properties and the cancellation label w
   assert.equal(await page.locator("html[data-deal-tours-from-engine]").count(), 0);
   await page.getByRole("tab", { name: "Activity" }).click();
   await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
+  await page.getByRole("button", { name: "Calls and meetings", exact: true }).click();
   await page.getByRole("button", { name: /^Property tour/ }).click();
   await page.getByRole("region", { name: "Property tour" }).waitFor();
   const visitedProperties = await page.getByRole("list", { name: "Visited properties", includeHidden: true }).count();
@@ -3079,6 +3086,7 @@ test("Deal Call Mode logs a meeting and checks an unconfirmed save without dupli
   await page.route("http://127.0.0.1:4682/api/state", (route) => route.fulfill({ json: { state: "idle" } }));
   await page.goto(`${server.origin}${dealPage}&tab=activity`);
   const activity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+  await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
   await activity.getByRole("button", { name: new RegExp(callSummary) }).waitFor();
   const dialog = await openRecorder(page);
   await dialog.getByText("Log a call or meeting", { exact: true }).click({ timeout: 3_000 });
@@ -3151,6 +3159,7 @@ test("Deal Call Mode refreshes Activity after a pre-save deal read finishes", as
     releaseStale.resolve();
   }
   const activity = page.getByRole("tabpanel", { name: "Activity", exact: true });
+  await activity.getByRole("button", { name: "Calls and meetings", exact: true }).click();
   const row = activity.getByRole("button", { name: new RegExp(summary) });
   await row.waitFor({ timeout: 3_000 });
   assert.ok(postSaveReads > 0);

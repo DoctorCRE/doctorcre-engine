@@ -842,9 +842,9 @@ test("partners see and manage prospects from Deals", async (t) => {
       await page.locator("#workspaceFacts").getByText(matchedClient.display_name).waitFor();
       assert.equal(await birchDetail.count(), 0);
       await page.getByRole("tab", { name: "Activity" }).click();
-      const dealNote = page
-        .getByRole("tabpanel", { name: "Activity" })
-        .getByText("Edited before saving", { exact: true });
+      const activity = page.getByRole("tabpanel", { name: "Activity" });
+      await activity.getByRole("button", { name: "Notes", exact: true }).click();
+      const dealNote = activity.getByText("Edited before saving", { exact: true });
       await dealNote.waitFor();
       assert.equal(await dealNote.count(), 1);
       assert.equal(conversionAttempts, 3);

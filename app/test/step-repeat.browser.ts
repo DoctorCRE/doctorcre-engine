@@ -261,9 +261,11 @@ for (const [width, height] of [
             assert.deepEqual(writes.at(-1), [`${exact}/end`, { resolution: "done", base_version: 8 }]);
             if (screen === "deals") {
               await page.getByRole("tab", { name: "Activity", exact: true }).click();
-              const note = page
-                .getByRole("tabpanel", { name: "Activity" })
-                .getByText(`Next repeating step due ${later}: Call the sample office`, { exact: true });
+              const activity = page.getByRole("tabpanel", { name: "Activity" });
+              await activity.getByRole("button", { name: "Notes", exact: true }).click();
+              const note = activity.getByText(`Next repeating step due ${later}: Call the sample office`, {
+                exact: true,
+              });
               await note.waitFor();
               assert.equal(await note.count(), 1);
               await page.getByRole("tab", { name: "Overview", exact: true }).click();

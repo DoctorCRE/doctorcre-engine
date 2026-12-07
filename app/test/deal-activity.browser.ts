@@ -64,7 +64,13 @@ function many() {
         summary: signed,
         occurred_at: "2026-11-15T16:00:00Z",
       },
-      { id: "call-1", kind: "call", actor: "joe", summary: "Called the landlord", occurred_at: "2026-11-15T15:00:00Z" },
+      {
+        id: "call-1",
+        kind: "call",
+        actor: "joe",
+        summary: "Called the landlord\nDiscussed the complete test lease clause",
+        occurred_at: "2026-11-15T15:00:00Z",
+      },
     ],
     documents: [{ id: "file", name: "Example plan.pdf", actor: "mail_capture", prepared_at: "2026-11-16T14:00:00Z" }],
     events: [
@@ -165,7 +171,7 @@ async function chipVisible(activity: Locator, name: string) {
   });
 }
 
-test("a deal's Activity is one filtered history, and an empty one says nothing is recorded", async (t) => {
+test("deal Activity separates tabs, opens call notes and follows Overview Communication links", async (t) => {
   const notes: { id: string; kind: string; text: string; actor: string; created_at: string }[] = [];
   let variant: "many" | "none" | "saved" = "many";
   const server = await startWorkerFixture({
@@ -263,33 +269,64 @@ test("a deal's Activity is one filtered history, and an empty one says nothing i
         );
       else assert.ok(noteBox.top > filters.bottom, `note box docks under the filters at ${width}`);
       const titles = () => activity.locator(".activity-row:not([hidden]) .activity-title").allTextContents();
-      const shown = await titles();
-      for (const title of [
-        "Moved to Legal",
-        "Example suite floor plan",
-        "Tour plans confirmed",
-        "Send the sample plan · Done · Due Nov 24, 2026",
-        "Property tour",
-        "Example plan.pdf",
-        "Called the landlord",
-        "The lease is signed. Pat Example",
-      ]) {
-        assert.equal(shown.filter((text) => text === title).length, 1, title);
+      const categories = ["Emails", "Notes", "Calls and meetings", "Documents", "Changes"];
+      const chips = activity.getByRole("group", { name: "Activity filter" });
+      assert.deepEqual(await chips.getByRole("button").allTextContents(), categories);
+      assert.equal(await chips.getByRole("button", { name: "Emails" }).getAttribute("aria-pressed"), "true");
+      assert.deepEqual(await titles(), ["Example suite floor plan", "The lease is signed. Pat Example"]);
+      for (const [category, expected] of [
+        ["Notes", ["Tour plans confirmed", "Called the landlord"]],
+        ["Calls and meetings", ["Property tour", "Called the landlord"]],
+        ["Documents", ["Example plan.pdf"]],
+      ] as const) {
+        await chips.getByRole("button", { name: category, exact: true }).click();
+        assert.deepEqual(await titles(), expected);
       }
-      assert.equal(shown.filter((text) => text.startsWith("Opened the deal")).length, 1);
-      assert.equal(shown.includes("Quoted body that must not be a second row"), false);
-      assert.deepEqual(await activity.locator("h3").allTextContents(), [
+      await chips.getByRole("button", { name: "Changes", exact: true }).click();
+      assert.deepEqual((await titles()).slice(0, 2), [
+        "Moved to Legal",
+        "Send the sample plan · Done · Due Nov 24, 2026",
+      ]);
+      assert.equal((await titles()).filter((title) => title.startsWith("Opened the deal")).length, 1);
+      assert.deepEqual(await activity.locator("[data-activity-group]:not([hidden]) h3").allTextContents(), [
         "This week",
-        "Earlier in November",
         "January 2025",
       ]);
       assert.equal(
         await activity.locator(".activity-row").count(),
         await activity.locator(".activity-row > button.activity-open").count(),
       );
-      await activity.getByRole("button", { name: "Emails", exact: true }).click();
-      assert.deepEqual(await titles(), ["Example suite floor plan", "The lease is signed. Pat Example"]);
-      await activity.getByRole("button", { name: "All", exact: true }).click();
+      if (width === 1440 && theme === "light") {
+        await chips.getByRole("button", { name: "Calls and meetings", exact: true }).click();
+        const call = activity.getByRole("button", { name: /Called the landlord/ });
+        assert.match((await call.locator("time").textContent()) ?? "", /Nov 15.*9:00 AM/);
+        await call.click();
+        await activity.locator("#activityPaneTitle:focus").waitFor();
+        assert.equal(
+          await chips.getByRole("button", { name: "Notes", exact: true }).getAttribute("aria-pressed"),
+          "true",
+        );
+        assert.match(
+          (await activity.locator(".activity-pane").textContent()) ?? "",
+          /Discussed the complete test lease clause/,
+        );
+        await activity.locator("[data-activity-close]").click();
+        await activity
+          .locator('[data-activity-kind="notes"] [aria-current], [data-activity-kind="notes"] button:focus')
+          .waitFor();
+        await page.getByRole("tab", { name: "Overview" }).click();
+        await page
+          .locator(".deal-latest")
+          .getByRole("button", { name: /Tour plans confirmed/ })
+          .click();
+        await activity.locator("#activityPaneTitle:focus").waitFor();
+        assert.equal(
+          await chips.getByRole("button", { name: "Notes", exact: true }).getAttribute("aria-pressed"),
+          "true",
+        );
+        assert.match((await activity.locator("#activityPaneTitle").textContent()) ?? "", /Tour plans confirmed/);
+        await activity.locator("[data-activity-close]").click();
+      }
       assert.equal(
         await activity.evaluate((node) => node.scrollWidth <= node.clientWidth),
         true,
@@ -304,10 +341,10 @@ test("a deal's Activity is one filtered history, and an empty one says nothing i
           }).length,
         }));
         assert.equal(fit.pageFits, true, `desktop page does not scroll at ${width}x${height}`);
-        assert.ok(fit.visibleRows >= 7, `at least 7 rows fit at ${width}x${height} (got ${fit.visibleRows})`);
+        assert.ok(fit.visibleRows >= 2, `the filtered list fits at ${width}x${height} (got ${fit.visibleRows} rows)`);
       }
       await revealActivity(activity);
-      for (const name of ["All", "Emails", "Notes", "Calls and meetings", "Documents", "Changes"]) {
+      for (const name of categories) {
         assert.equal(await chipVisible(activity, name), true, `${name} at ${width}`);
       }
       await page.screenshot({ path: `${shots}/dh-C1-many-${width}-${theme}.png`, animations: "disabled" });
@@ -315,12 +352,12 @@ test("a deal's Activity is one filtered history, and an empty one says nothing i
       variant = "none";
       await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
       await page.getByRole("tab", { name: "Activity" }).click();
-      await activity.getByText("Nothing recorded yet.", { exact: true }).waitFor();
+      await activity.getByText("No emails.", { exact: true }).waitFor();
       assert.equal(await activity.locator(".activity-row").count(), 0);
       const note = activity.getByLabel("Note", { exact: true });
       assert.equal(await note.isEnabled(), true);
       await revealActivity(activity);
-      for (const name of ["All", "Emails", "Notes", "Calls and meetings", "Documents", "Changes"]) {
+      for (const name of categories) {
         assert.equal(await chipVisible(activity, name), true, `${name} at ${width} empty`);
       }
       await page.screenshot({ path: `${shots}/dh-C1-none-${width}-${theme}.png`, animations: "disabled" });
@@ -359,7 +396,8 @@ test("a deal's Activity is one filtered history, and an empty one says nothing i
   await note.fill("Called the example clinic");
   await note.press("Enter");
   const saved = page.getByRole("tabpanel", { name: "Activity" });
-  await saved.locator(".activity-title", { hasText: "Called the example clinic" }).waitFor();
+  await saved.getByRole("button", { name: "Notes", exact: true }).click();
+  await saved.getByText("Called the example clinic", { exact: false }).waitFor();
   assert.equal(await saved.getByLabel("Note", { exact: true }).inputValue(), "");
   assert.equal(await saved.locator(".activity-empty:not([hidden])").count(), 0);
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&activity=${notes[0]?.id}`);
@@ -435,7 +473,7 @@ function opened() {
         happened_at: "2026-11-14T21:00:00Z",
       },
     ],
-    thread: deal.thread.map((note) => ({ ...note, text: "Tour plans confirmed\nDell brings the keys" })),
+    thread: deal.thread.map((note) => ({ ...note, text: "Tour plans confirmed\nThe keys are at the front desk" })),
     activities: deal.activities.map((activity) =>
       activity.id === "call-1" ? { ...activity, summary: "Called the landlord\nThey agreed to Friday" } : activity,
     ),
@@ -618,11 +656,12 @@ test("an Activity row opens beside the list, an email as its cleaned conversatio
       await matching.getByText("Confirmed sent", { exact: true }).waitFor({ timeout: 3000 });
       assert.equal(await unrelated.getByText("Confirmed sent", { exact: true }).count(), 0);
 
-      for (const [row, name, heading, body] of [
-        [/^Tour plans confirmed/, "note", "Tour plans confirmed", ["Dell brings the keys"]],
-        [/^Called the landlord/, "call", "Called the landlord", ["They agreed to Friday"]],
-        [/^Property tour/, "finished-tour", "Property tour", []],
+      for (const [category, row, name, heading, body] of [
+        ["Notes", /^Tour plans confirmed/, "note", "Tour plans confirmed", ["The keys are at the front desk"]],
+        ["Calls and meetings", /^Called the landlord/, "call", "Called the landlord", ["They agreed to Friday"]],
+        ["Calls and meetings", /^Property tour/, "finished-tour", "Property tour", []],
       ] as const) {
+        await activity.getByRole("button", { name: category, exact: true }).click();
         await activity.getByRole("button", { name: row }).click();
         const open = activity.locator(".activity-pane");
         await open.waitFor();
@@ -686,12 +725,14 @@ test("an opened imported change shows each fact once, and native suggestions are
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" }).locator(".deal-activity");
+  await activity.getByRole("button", { name: "Changes", exact: true }).click();
   await activity.getByRole("button", { name: /^Opened the deal/ }).click();
   const change = activity.locator(".activity-pane");
   assert.equal(await change.locator("h3").textContent(), "Opened the deal");
   const facts = await change.locator(".activity-pane-body > p").allTextContents();
   assert.ok(facts.length > 0 && !facts.includes("Opened the deal"), "the facts follow the heading once");
 
+  await activity.getByRole("button", { name: "Emails", exact: true }).click();
   await activity.getByRole("button", { name: /Example suite floor plan.*Example Broker/s }).click();
   const pane = activity.getByRole("region", { name: "Example suite floor plan" });
   await pane.getByText("Here is the plan.", { exact: true }).waitFor();
@@ -753,6 +794,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
 
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" });
+  await activity.getByRole("button", { name: "Notes", exact: true }).click();
   const note = activity.getByRole("textbox", { name: "Note", exact: true });
   const firstLine = "- Call about lease";
   await note.fill(`${firstLine}!`);
@@ -800,6 +842,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
 
   await page.reload();
   await page.getByRole("tab", { name: "Activity" }).click();
+  await activity.getByRole("button", { name: "Notes", exact: true }).click();
   await activity.getByRole("button", { name: new RegExp(firstLine) }).click();
   const reopened = activity.getByRole("region", { name: firstLine, exact: true });
   assert.deepEqual(await reopened.locator(".activity-pane-body p").allTextContents(), pasted.split("\n"));
@@ -1344,7 +1387,7 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
     });
     await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity`);
     const panel = page.getByRole("tabpanel", { name: "Activity" });
-    await panel.locator(".activity-row").first().waitFor();
+    await panel.locator(".activity-row:not([hidden])").first().waitFor();
     const small = () =>
       panel.evaluate((root) =>
         [...root.querySelectorAll("button, a, input, textarea, .chip")]
@@ -1355,6 +1398,7 @@ test("on a touch screen every Activity control is a 44px target, listed or opene
           ),
       );
     assert.deepEqual(await small(), [], `listed at ${width}x${height}`);
+    await panel.getByRole("button", { name: "Calls and meetings", exact: true }).tap();
     await panel.getByRole("button", { name: /^Called the landlord/ }).tap();
     await panel.locator(".activity-pane").waitFor();
     assert.deepEqual(await small(), [], `opened at ${width}x${height}`);

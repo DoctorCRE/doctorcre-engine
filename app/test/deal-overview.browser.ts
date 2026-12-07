@@ -333,6 +333,7 @@ for (const width of [390, 1440]) {
       await saved;
       assert.deepEqual(writes.at(-1), ["/api/engine/activities", revised]);
       assert.equal(displayed, revised);
+      await page.getByRole("button", { name: "Notes", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(revised) }).waitFor();
       assert.equal(await activityNote.inputValue(), "");
     });

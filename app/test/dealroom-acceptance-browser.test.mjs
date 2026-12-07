@@ -2546,7 +2546,8 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   await page.goto(`${origin}/deals?deal=${deal}&mode=live`);
   await page.getByRole('tab', { name: 'Activity' }).click();
   await timeline.getByRole('heading', { name: 'Activity', exact: true }).waitFor();
-  await timeline.getByText('Tour plans confirmed', { exact: true }).first().waitFor();
+  const chips = timeline.getByRole('group', { name: 'Activity filter' });
+  await chips.getByRole('button', { name: 'Changes', exact: true }).click();
   assert.equal(await timeline.getByLabel('Filter by kind').count(), 0);
   assert.equal(await timeline.getByText('Phase timeline', { exact: true }).count(), 0);
   assert.equal(await oldHistory.count(), 0);
@@ -2554,12 +2555,15 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   const rows = timeline.locator('.activity-row:not([hidden])');
   const line = async row => (await row.innerText()).replace(/\s+/g, ' ');
   const titles = () => timeline.locator('.activity-title').allTextContents();
-  assert.equal(await rows.count(), 22);
+  assert.equal(await rows.count(), 18);
   assert.equal(await timeline.locator('.activity-row :is(a, input, select, textarea, [contenteditable], button:not(.activity-open))').count(), 0);
   assert.equal(await timeline.locator('.activity-row > button.activity-open').count(), 22);
   assert.match(await line(rows.nth(0)), /^Moved to Legal Written by the assistant · Nov 17, 7:00 PM$/);
-  assert.match(await line(rows.nth(1)), /^Tour plans confirmed Dell · Nov 17, 2:00 PM$/);
-  assert.match(await line(rows.nth(3)), /^Example plan\.pdf Mail filing · Nov 16, 8:00 AM$/);
+  await chips.getByRole('button', { name: 'Notes', exact: true }).click();
+  assert.match(await line(rows.first()), /^Tour plans confirmed [^·]+· Nov 17, 2:00 PM$/);
+  await chips.getByRole('button', { name: 'Documents', exact: true }).click();
+  assert.match(await line(rows.first()), /^Example plan\.pdf Mail filing · Nov 16, 8:00 AM$/);
+  await chips.getByRole('button', { name: 'Changes', exact: true }).click();
   const titleText = await titles();
   assert.match(titleText.find(text => text.startsWith('Opened the deal')), /Deal kind: Lease.*Deal reason: Renewal/);
   assert.match(titleText.find(text => text.startsWith('Prepared a document')), /Example lease <draft>.*Fields filled: 0.*Fields still needed: 2/);
@@ -2589,16 +2593,15 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   await page.getByRole('button', { name: 'Save note', exact: true }).click();
   await page.locator('#detailUpdateStatus').getByText('Update added', { exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Activity' }).click();
+  await chips.getByRole('button', { name: 'Notes', exact: true }).click();
   await timeline.getByText('Tour plans confirmed', { exact: true }).first().waitFor();
   const notes = rows.filter({ hasText: 'Tour plans confirmed' });
   assert.equal(await notes.count(), 2);
   assert.match(await line(notes.nth(0)), /Joe · Nov 18, 9:00 AM/);
   assert.match(await line(notes.nth(1)), /Dell · Nov 17, 2:00 PM/);
   assert.doesNotMatch(carr.join(' '), /add-deal-note/);
-  const chips = timeline.getByRole('group', { name: 'Activity filter' });
-  await chips.getByRole('button', { name: 'Notes', exact: true }).click();
   assert.equal(await rows.count(), 4);
-  await chips.getByRole('button', { name: 'All', exact: true }).click();
+  assert.equal(await chips.getByRole('button', { name: 'All', exact: true }).count(), 0);
   assert.deepEqual((await titles()).slice(1), beforeNote);
   assert.equal(engine.filter(path => path === '/api/engine/activities').length, 1);
   await timeline.locator('.activity-list').screenshot({ path: join(evidence, `imported-deal-history-${width}.png`) });
@@ -3196,7 +3199,7 @@ async function startDealFixture(t) {
   return dealPages(t, fixture);
 }
 
-for (const width of [1440, 390]) test(`the deal shows its emails and meetings together at ${width}px`, async t => {
+for (const width of [1440, 390]) test(`the deal separates its emails and meetings at ${width}px`, async t => {
   const { origin: fixtureOrigin, newPage } = await startDealFixture(t);
   const page = await newPage({ viewport: { width, height: 900 } });
   await page.clock.install({ time: new Date('2026-11-19T18:00:00Z') });
@@ -3246,14 +3249,18 @@ for (const width of [1440, 390]) test(`the deal shows its emails and meetings to
   const panel = page.getByRole('tabpanel', { name: 'Activity' });
   await page.goto(`${fixtureOrigin}/deals?deal=${deal.deal_id}&mode=live`);
   await tab.click();
-  const rows = panel.locator('.activity-row');
-  await rows.nth(0).getByText('Example Architect', { exact: false }).waitFor({ timeout: 5_000 });
-  assert.equal(await rows.count(), 5);
+  const rows = panel.locator('.activity-row:not([hidden])');
+  const filter = name => panel.getByRole('button', { name, exact: true }).click();
+  await rows.first().getByText('Example Architect', { exact: false }).waitFor({ timeout: 5_000 });
+  assert.equal(await rows.count(), 2);
   assert.match(await rows.nth(0).innerText(), /Floor plan <draft>[\s\S]*Example Architect[\s\S]*Nov 19, 11:30 AM/);
-  assert.match(await rows.nth(1).innerText(), /^Review the floor plan[\s\S]*Nov 19, 10:00 AM/);
-  assert.match(await rows.nth(2).innerText(), /Floor plan <draft>[\s\S]*plans@example\.test[\s\S]*Nov 18, 9:00 AM/);
-  assert.equal(await panel.getByText('Bring the sample plan', { exact: true }).count(), 1);
-  assert.equal(await panel.getByText(callSummary, { exact: true }).count(), 1);
+  assert.match(await rows.nth(1).innerText(), /Floor plan <draft>[\s\S]*plans@example\.test[\s\S]*Nov 18, 9:00 AM/);
+  await filter('Calls and meetings');
+  assert.match(await rows.nth(0).innerText(), /^Review the floor plan[\s\S]*Nov 19, 10:00 AM/);
+  await filter('Notes');
+  assert.equal(await rows.getByText('Bring the sample plan', { exact: true }).count(), 1);
+  assert.equal(await rows.getByText(callSummary, { exact: true }).count(), 1);
+  await filter('Emails');
   assert.equal(await page.getByText('File email to this deal', { exact: true }).count(), 0);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await panel.screenshot({ path: join(evidence, `deal-correspondence-${width}.png`) });
@@ -3269,7 +3276,7 @@ for (const width of [1440, 390]) test(`the deal shows its emails and meetings to
   activities.length = 0;
   entries = [];
   await page.getByRole('button', { name: 'Refresh deal', exact: true }).click();
-  await panel.getByText('Nothing recorded yet.', { exact: true }).waitFor();
+  await panel.getByText('No emails.', { exact: true }).waitFor();
   assert.equal(await rows.count(), 0);
   waiting = [{ proposal_id: crypto.randomUUID(), kind: 'file_to_deal', email: { subject: '' } }];
   await page.getByRole('button', { name: 'Refresh deal', exact: true }).click();
@@ -3386,6 +3393,7 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`a 
   await ownRow.getByRole('button', { name: 'Done', exact: true, description: /Joe/ }).waitFor();
   await page.getByRole('tab', { name: 'Activity' }).click();
   const timeline = page.getByRole('tabpanel', { name: 'Activity' });
+  await timeline.getByRole('button', { name: 'Changes', exact: true }).click();
   const otherDoneRow = timeline.locator('.activity-row', { hasText: other.description });
   await otherDoneRow.waitFor();
   assert.match((await otherDoneRow.innerText()).replace(/\s+/g, ' '), /Done.*Joe/);

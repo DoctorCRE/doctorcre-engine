@@ -1,8 +1,8 @@
 /* The timeline chart: one canvas that scrolls both ways under a sticky date header and list column. */
 .timeline { --list: 296px; --row: 34px; --head: 44px; display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--surface-1); border-radius: var(--radius-3); overflow: hidden; color: var(--fg); font: var(--font-weight-regular) var(--font-size-2) / 1.35 var(--font-text); }
 .timeline, .timeline * { box-sizing: border-box; }
-:where(.timeline button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
-.timeline svg, .deal-plan-item svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; }
+:where(.timeline button, .deal-plan-tools button) { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; }
+:is(.timeline, .deal-plan-tools, .deal-plan-item) svg { flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; }
 
 :is(.timeline, .deal-plan-mobile) [data-phase="pending"] { --tone: var(--phase-pending); }
 :is(.timeline, .deal-plan-mobile) [data-phase="research"] { --tone: var(--phase-research); }
@@ -17,7 +17,7 @@
 .timeline-zoom { display: flex; gap: 2px; margin: 0; padding: 0; border: 0; min-width: 0; }
 :is(.timeline-tools, .deal-plan-mobile .timeline-filters) button { height: var(--touch); padding: 0 10px; border-radius: var(--radius-2); display: flex; align-items: center; gap: 6px; color: var(--fg-quiet); font-size: var(--font-size-1); white-space: nowrap; transition: background var(--duration-hover), color var(--duration-hover); }
 .timeline-tools button:hover, .timeline-zoom [aria-pressed="true"] { background: var(--surface-3); color: var(--fg); }
-.timeline button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
+:is(.timeline, .deal-plan-tools) button:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
 
 /* The scrollbar is invisible until the chart is being scrolled, so it does not draw a border on the chart. */
 .timeline-scroll { position: relative; flex: 1 1 0; min-height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: transparent transparent; }
@@ -46,6 +46,10 @@
 .timeline .timeline-group .timeline-label { padding-left: var(--space-2); gap: var(--space-1); font-weight: var(--font-weight-strong); }
 .timeline-label-static { cursor: default; }
 .timeline-row:hover .timeline-label { background: color-mix(in srgb, var(--surface-2) 70%, var(--surface-1)); }
+.timeline-row[data-highlighted] .timeline-label { background: var(--surface-3); }
+.timeline-row[data-highlighted] .timeline-track { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.timeline-row[data-parent] .timeline-label { padding-inline-start: 48px; }
+.timeline-row[data-parent] .timeline-label::before { content: ""; position: absolute; inset-inline-start: 33px; top: 0; width: 10px; height: 50%; border-inline-start: 1px solid var(--hairline-strong); border-block-end: 1px solid var(--hairline-strong); }
 .timeline-row:hover .timeline-track { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
 .timeline-track { position: relative; flex: none; transition: background var(--duration-hover); }
 .timeline-list-fill { position: sticky; left: 0; z-index: 4; width: var(--list); flex: 1; background: var(--surface-1); }
@@ -183,7 +187,7 @@
 .deal-plan-legend > span::before { display: inline-block; content: ""; margin-right: 5px; width: 20px; height: 8px; border-radius: var(--radius-1); background: var(--fg-quiet); }
 .deal-plan-legend > span + span::before { border: 1px dashed var(--fg-quiet); background: transparent; }
 .deal-plan-details { min-width: 0; padding: var(--space-3); background: var(--surface-2); border-radius: var(--radius-3); }
-.deal-plan-details button:first-child { float: right; }
+.deal-plan-details > button:first-child { float: right; }
 .deal-plan[data-board] > .deal-plan-details { position: absolute; z-index: 8; top: 48px; right: 0; width: min(310px, 100%); }
 .deal-plan-mobile .timeline-filters { margin-block-end: var(--space-2); }
 /* Filters are quiet chips, like the chart's toolbar: no browser button frame. */
@@ -227,8 +231,17 @@
 .deal-plan-details label { display: flex; gap: 6px; align-items: center; justify-content: space-between; flex: 1 1 auto; }
 .deal-plan-details input { color: var(--fg); background: var(--surface-1); border: 1px solid var(--hairline); border-radius: var(--radius-2); padding: 4px; }
 .deal-plan-lengths { width: min(460px, 100%); max-height: calc(100% - 60px); overflow: auto; }
-.deal-plan-length h4 { margin: 12px 0 0; color: var(--fg-quiet); }
-.deal-plan-length input { width: 68px; }
+.deal-plan-lengths > header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); background: var(--surface-1); border-block-end: var(--hairline-width) solid var(--hairline); }
+.deal-plan-lengths h3 { margin: 0; }
+.deal-plan-lengths h4 { margin: var(--space-3) 0 var(--space-1); padding-block-end: var(--space-1); border-block-end: var(--hairline-width) solid var(--hairline); color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-plan-lengths .deal-plan-length { display: grid; grid-template-columns: minmax(0, 1fr) 4rem auto; align-items: center; gap: var(--space-1) var(--space-2); }
+.deal-plan-length label { overflow-wrap: anywhere; font-size: var(--font-size-2); }
+.deal-plan-length input { width: 100%; min-width: 0; font: inherit; }
+.deal-plan-measured { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-plan-measured button { white-space: nowrap; }
+@media (width >= 1024px) {
+  .deal-plan-length :is(input, button) { min-height: 30px; }
+}
 .deal-plan-footer > button { flex: none; }
 #workspace-plan > .deal-plan { margin-block-end: 0; }
 #workspace-plan .timeline :is(.timeline-name, .timeline-label, .timeline-grip, .timeline-bar, .timeline-date-mark) { min-height: 0; min-width: 0; }
@@ -297,7 +310,7 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
  * scrolls inside, so the page never does.
  */
 #workspace-plan > .deal-plan {
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) auto;
+  grid-template: minmax(0, 1fr) auto auto / minmax(0, 1fr) auto;
   gap: 0;
   border: var(--hairline-width) solid var(--hairline);
   border-radius: var(--panel-radius);
@@ -305,7 +318,7 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
   overflow: clip;
 }
 #workspace-plan > .deal-plan > .deal-plan-list {
-  grid-area: 2 / 1 / 3 / -1;
+  grid-area: 3 / 1 / 4 / -1;
   flex-direction: row;
   align-items: center;
   gap: var(--space-2);
@@ -317,12 +330,13 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
 }
 #workspace-plan .deal-plan-list :is(h3, h3:not(:first-child)) { flex: none; margin: 0; }
 #workspace-plan .deal-plan-list :is(ul, p) { flex: none; display: flex; gap: var(--space-1); margin: 0; }
-#workspace-plan .deal-plan-list button { width: auto; min-height: 28px; padding-inline: var(--space-2); white-space: nowrap; }
+#workspace-plan .deal-plan-list button { width: auto; min-height: 28px; padding-inline: var(--space-2); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-round); white-space: nowrap; }
 #workspace-plan .deal-plan-list button span { flex: none; overflow: visible; }
 /* The corner names what the chart holds and keys its two bar styles. */
 #workspace-plan .deal-plan-count { display: grid; gap: 2px; }
 #workspace-plan .deal-plan-legend { display: flex; gap: var(--space-3); white-space: nowrap; }
 #workspace-plan > .deal-plan > .deal-plan-chart { grid-area: 1 / 1; border-radius: 0; }
+.deal-plan-tools { grid-area: 2 / 1 / 3 / -1; min-width: 0; }
 /* A forecast gap is named above the chart it explains. */
 #workspace-plan .deal-plan-chart > .deal-plan-gap { flex: none; padding: var(--space-2) var(--space-3); border-block-end: var(--hairline-width) solid var(--hairline); }
 #workspace-plan > .deal-plan > .deal-plan-details {
@@ -340,10 +354,14 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
 #workspace-plan .deal-plan-details > h3 { margin-block-start: 0; }
 /* Names get a quarter of the screen, so a step reads whole beside its date. */
 #workspace-plan .timeline { --list: clamp(256px, 25vw, 420px); border-radius: 0; }
-#workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; border-block-start: var(--hairline-width) solid var(--hairline); }
+#workspace-plan .timeline-tools { height: 44px; flex-wrap: nowrap; gap: var(--space-1); border-block-start: var(--hairline-width) solid var(--hairline); }
 /* The filters keep one line and slide sideways when the screen is narrow; zoom and Today stay put. */
 #workspace-plan .timeline-filters { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; overflow: auto hidden; scrollbar-width: none; }
 #workspace-plan .timeline-filters > * { flex: none; }
+#workspace-plan .timeline-filters fieldset { flex-wrap: nowrap; overflow: visible; }
+#workspace-plan .timeline-filters button { flex: none; }
+#workspace-plan .timeline-tools button { padding-inline: var(--space-2); }
+.deal-plan-item[data-parent] > :is(button, .deal-plan-item-meta) { margin-inline-start: var(--space-3); width: auto; }
 #workspace-plan .timeline-tools > :not(.timeline-filters) { flex: none; }
 /* A hairline fold marks filters past the row's edge, as on the deal's tab strip. */
 #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list) { container-type: scroll-state; }
@@ -363,7 +381,7 @@ body:has(#boardTimelineTools:not([hidden])) #appTopbar > .dealroom-heading :is(#
 @container scroll-state(scrollable: inline-end) {
   #workspace-plan :is(.timeline-filters, .deal-plan > .deal-plan-list)::after { display: block; }
 }
-#workspace-plan .timeline-search { inline-size: 10rem; }
+#workspace-plan .timeline-search { inline-size: 8rem; }
 /* The list column and the time scale meet the bars at hairline seams. */
 #workspace-plan .timeline :is(.timeline-corner, .timeline-label, .timeline-list-fill) { box-shadow: inset calc(-1 * var(--hairline-width)) 0 0 var(--hairline); }
 /* A bar's name stays readable beside the list column while the bar runs on under it. */

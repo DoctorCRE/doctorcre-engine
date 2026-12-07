@@ -860,6 +860,64 @@ for(const [width,height,touch] of [[1280,640,false],[1440,900,false],[390,844,tr
  }
 });
 
+test('Plan row and milestone clicks center dates, expanding a folded phase beyond the opening scale', async t => {
+ const {page}=await open(t,{width:1280,height:760});
+ const far={id:'rent',kind:'critical_date',phase:'research',label:'Rent start',status:'open',at_risk:false,on:'2030-04-01'};
+ const phase={phase:'research',from_on:'2026-09-01',to_on:'2026-10-02',expected_from_on:null,expected_to_on:null};
+ await providePlan(page,{...plan,phases:[phase,planPhase],rows:[...planRows,far]});
+ await page.getByRole('tab',{name:'Plan',exact:true}).click();
+ const chart=page.locator('#workspace-plan .timeline');
+ const centered = selector => page.waitForFunction(selector => {
+  const mark=document.querySelector(selector)?.getBoundingClientRect();
+  const chart=document.querySelector('#workspace-plan .timeline-scroll')?.getBoundingClientRect();
+  const corner=document.querySelector('#workspace-plan .timeline-corner')?.getBoundingClientRect();
+  return mark && chart && corner && Math.abs((mark.left+mark.right)/2-(corner.right+chart.right)/2)<35;
+ },selector,{timeout:3000});
+ await page.getByRole('tabpanel',{name:'Plan'}).getByRole('button',{name:'Day',exact:true}).click();
+ await chart.locator('.timeline-scroll').evaluate(node=>node.scrollLeft=0);
+ await chart.locator('[data-row="step:sample"] .timeline-name').click();
+ await page.getByRole('region',{name:'Call about the lease'}).waitFor();
+ await centered('#workspace-plan [data-row="step:sample"] .timeline-bar');
+ await page.getByRole('button',{name:'Close item',exact:true}).click();
+ await chart.locator('[data-group="research"] button[aria-expanded="false"]').waitFor();
+ await page.getByRole('tabpanel',{name:'Plan'}).getByRole('button',{name:'Month',exact:true}).click();
+ await page.locator('#workspace-plan .deal-plan-list').getByRole('button',{name:/Rent start/}).click();
+ await centered('#workspace-plan [data-row="rent"] .timeline-diamond');
+ assert.equal(await chart.locator('[data-row="rent"]').getAttribute('data-highlighted'),'');
+ assert.equal(await page.getByRole('tabpanel',{name:'Plan'}).getByRole('button',{name:'Week',exact:true}).getAttribute('aria-pressed'),'true');
+});
+
+test('Plan indents tour preparations and counts their implied completion, preserving recorded status', async t => {
+ const {page}=await open(t);
+ const phase={...planPhase,phase:'site_selection'};
+ const todo=(id,label,state='not_recorded',settlement)=>({id,label,state,kind:'todo',phase:'site_selection',typical_days:null,settlement});
+ const rows=[
+  todo('survey','Market survey'),
+  todo('pick','Pick tour sites'),
+  todo('access','Confirm tour access','skipped',{state:'partner_skipped',todo_key:'access',skip_reason:'Synthetic skip'}),
+  todo('tour_notes','Tours and tour notes','finished'),
+ ];
+ rows[3].to_on=null;
+ rows[3].from_on=null;
+ await providePlan(page,{...plan,phases:[phase],rows,arrows:[],expected_signing_on:null});
+ await page.getByRole('tab',{name:'Plan',exact:true}).click();
+ const chart=page.locator('#workspace-plan .timeline');
+ await chart.locator('[data-group="site_selection"] button[aria-expanded="false"]').click({timeout:3000});
+ const prep=chart.locator('[data-row="pick"]');
+ await prep.locator('.timeline-glyph-check').waitFor({timeout:3000});
+ const order=['survey','tour_notes','pick','access'];
+ assert.deepEqual(await chart.locator('[data-row]').evaluateAll(rows=>rows.map(row=>row.dataset.row)),order);
+ assert.match(await prep.innerText(),/Checked/);
+ assert.ok((await prep.locator('.timeline-name').boundingBox()).x>(await chart.locator('[data-row="tour_notes"] .timeline-name').boundingBox()).x);
+ assert.match(await chart.locator('[data-row="access"]').innerText(),/Skipped/);
+ assert.match(await chart.locator('[data-row="survey"]').innerText(),/not recorded/);
+ assert.match(await chart.locator('[data-group="site_selection"]').innerText(),/2 of 4/);
+ await page.setViewportSize({width:390,height:844});
+ const items=page.getByRole('list',{name:'Plan items'}).locator('[data-plan-item]');
+ await items.first().waitFor();
+ assert.deepEqual(await items.evaluateAll(rows=>rows.map(row=>row.dataset.planItem)),order);
+});
+
 test('a pointer drag previews and saves an expected to-do date, and Typical lengths uses the measured days',async t=>{
  const {page}=await open(t,{width:1440,height:900});
  const own=[];
@@ -886,7 +944,20 @@ test('a pointer drag previews and saves an expected to-do date, and Typical leng
  await page.mouse.up();
  await page.locator('#workspacePlanStatus').getByText('Sign the lease expected by Oct 19. What follows moved with it.').waitFor();
  assert.deepEqual(own.map(({todo,target_on,base_version})=>[todo,target_on,base_version]),[['sign','2026-10-19',0]]);
- await tab.getByRole('button',{name:'Typical lengths',exact:true}).click();
+ await page.setViewportSize({width:1024,height:768});
+ const typical=tab.getByRole('button',{name:'Typical lengths',exact:true});
+ await typical.click();
+ const controls=await tab.locator('.timeline-tools').evaluate(node=>[...node.querySelectorAll('button')].map(button=>{
+  const {left,right}=button.getBoundingClientRect();
+  return {label:button.textContent,visible:left>=node.getBoundingClientRect().left && right<=node.getBoundingClientRect().right && button.scrollWidth<=button.clientWidth};
+ }));
+ assert.ok(controls.find(control=>control.label==='Typical lengths')?.visible,JSON.stringify(controls));
+ const pane=tab.getByRole('region',{name:'Typical lengths'});
+ const header = pane.locator('header');
+ assert.equal(await header.evaluate(node=>getComputedStyle(node).position),'sticky');
+ const field=await pane.getByLabel('Review the lease days').boundingBox();
+ const save=await pane.getByRole('button',{name:'Save',exact:true}).boundingBox();
+ assert.ok(Math.abs((field.y+field.height/2)-(save.y+save.height/2))<2,JSON.stringify({field,save}));
  await tab.getByRole('button',{name:'Use measured',exact:true}).click();
  await page.locator('#workspacePlanStatus').getByText('Review the lease saved.').waitFor();
  assert.deepEqual(lengths.map(({days,base_version})=>[days,base_version]),[[9,5]]);

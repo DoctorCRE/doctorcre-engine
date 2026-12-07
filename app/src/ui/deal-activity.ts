@@ -70,7 +70,7 @@ type EmailFold = (body: string, sender: string | null) => { text: string };
 type ActivityItem = {
   id: string;
   key: string;
-  filter: string;
+  filter: ActivityFilter;
   when: string;
   who: string;
   title: string;
@@ -85,31 +85,62 @@ type ActivityItem = {
   properties?: string[];
   /** An activity whose deal attribution the open item can show. */
   activity?: string;
+  callId?: string | undefined;
+  noteId?: string | undefined;
+  callText?: string | undefined;
   day: string;
   caption: string;
 };
 
 type ItemFacts = Pick<ActivityItem, "id" | "filter" | "who" | "title"> &
-  Partial<Pick<ActivityItem, "summary" | "text" | "email" | "sendOutcome" | "properties" | "activity">> & {
+  Partial<
+    Pick<
+      ActivityItem,
+      "summary" | "text" | "email" | "sendOutcome" | "properties" | "activity" | "callId" | "noteId" | "callText"
+    >
+  > & {
     when: unknown;
   };
 
 const CALLS = new Set(["call", "meeting", "tour"]);
+const NOTE_KINDS = new Set(["note", "notes", "internal_note", "call_note"]);
+const NOTE_VERBS = new Set([
+  "note",
+  "add_note",
+  "add_deal_note",
+  "log_note",
+  "record_note",
+  "edit_note",
+  "update_note",
+]);
+const noteCode = (value: unknown) => (text(value) ?? "").trim().toLowerCase().replaceAll("-", "_");
+const isNoteKind = (value: unknown) => NOTE_KINDS.has(noteCode(value));
+
+function isNoteEvent(event: WireFields<NextDealChangeEvent> & { kind?: unknown; type?: unknown }) {
+  return (
+    isNoteKind(event.field) ||
+    NOTE_VERBS.has(noteCode(event.verb)) ||
+    isNoteKind(event.kind) ||
+    isNoteKind(event.type) ||
+    isNoteKind(record(event.new_value)?.kind)
+  );
+}
+
+const importedNoteAction = /^(?:(?:added|logged|recorded|edited|updated) (?:an? )?)?(?:internal |call )?notes?$/i;
 const ENDED_STEPS = new Map([
   ["done", "Done"],
   ["cancelled", "Cancelled"],
   ["expired", "Expired"],
 ]);
 const FILTERS = [
-  ["all", "All"],
   ["emails", "Emails"],
   ["notes", "Notes"],
   ["calls", "Calls and meetings"],
   ["documents", "Documents"],
   ["changes", "Changes"],
 ] as const;
-const EMPTY_LINE = new Map([
-  ["all", "Nothing recorded yet."],
+type ActivityFilter = (typeof FILTERS)[number][0];
+const EMPTY_LINE = new Map<ActivityFilter, string>([
   ["emails", "No emails."],
   ["notes", "No notes."],
   ["calls", "No calls or meetings."],
@@ -122,8 +153,11 @@ const activityOf = (id: unknown) => (typeof id === "string" && id ? { activity: 
 
 type WireFields<T> = { [K in T extends unknown ? keyof T : never]?: unknown };
 type ActivityDetail = WireFields<Omit<NextDealTimeline, "events"> & { history: NextDealTimeline["events"] }>;
-type ActivityNote = WireFields<DealNote> & { at?: unknown; recorded_at?: unknown };
-type ActivityEntry = WireFields<DealActivity> & { detail?: unknown; sender_name?: unknown; sender?: unknown };
+type NoteLink = { activity_id?: unknown; call_id?: unknown };
+type ActivityNote = WireFields<DealNote> & NoteLink & { at?: unknown; recorded_at?: unknown };
+type ActivityEntry = WireFields<DealActivity> &
+  NoteLink & { detail?: unknown; notes?: unknown; sender_name?: unknown; sender?: unknown; note_id?: unknown };
+type ActivityCorrespondence = WireFields<DealCorrespondence> & { note_id?: unknown };
 type ActivityStep = WireFields<DealStep> & { actor?: unknown };
 
 function propertyLine(
@@ -164,8 +198,8 @@ function values<T extends object>(list: readonly T[], key: keyof T): Set<string>
   );
 }
 
-const knownFilter = (filter: string | undefined): string =>
-  filter && FILTERS.some(([id]) => id === filter) ? filter : "all";
+const knownFilter = (filter: string | undefined): ActivityFilter =>
+  FILTERS.find(([id]) => id === filter)?.[0] ?? "emails";
 
 function weekStart(day: string): string {
   const date = new Date(`${day}T12:00:00Z`);
@@ -235,20 +269,13 @@ export function activityItems(
   const planTours = options.planTours ?? false;
   const notes: ActivityNote[] = rows<DealNote>(source.thread);
   const noteIds = values(notes, "id");
-  const correspondence = rows<DealCorrespondence>(source.correspondence);
+  const correspondence: ActivityCorrespondence[] = rows<DealCorrespondence>(source.correspondence);
   const correspondenceIds = values(correspondence, "activity_id");
   const activities: ActivityEntry[] = rows<DealActivity>(source.activities);
-  const activityIds = values(activities, "id");
-  const activityActors = new Map(
+  const activitiesById = new Map(
     activities.flatMap((activity) => {
       const id = text(activity.id);
-      return id && activity.actor !== undefined ? [[id, activity.actor] as const] : [];
-    }),
-  );
-  const activitySummaries = new Map(
-    activities.flatMap((activity) => {
-      const id = text(activity.id);
-      return id ? [[id, ports.noteText(activity.summary)] as const] : [];
+      return id ? [[id, activity] as const] : [];
     }),
   );
   const documents = rows<NextDealTimeline["documents"][number]>(source.documents);
@@ -265,6 +292,7 @@ export function activityItems(
         who: ports.timelineActor(note.actor),
         title: ports.noteText(note.text),
         ...activityOf(note.id),
+        callId: text(note.activity_id) ?? text(note.call_id) ?? undefined,
       },
       now,
       ports,
@@ -280,7 +308,10 @@ export function activityItems(
     if (id && seenCorrespondence.has(id)) continue;
     if (id) seenCorrespondence.add(id);
     const title = meeting ? text(entry.title)?.trim() || "Untitled meeting" : ports.emailSubject(entry.subject);
-    const summary = oneLine((meeting ? activitySummaries.get(id) || text(entry.summary) : text(entry.summary)) ?? "");
+    const activity = activitiesById.get(id);
+    const summary = (meeting && ports.noteText(activity?.summary)) || ports.noteText(entry.summary);
+    const detail = ports.noteText(activity?.notes) || ports.noteText(activity?.detail);
+    const callText = [...new Set([title, summary, detail].filter(Boolean))].join("\n");
     const visited = planTours && meeting ? rows(entry.properties).flatMap(propertyLine) : [];
     push(
       items,
@@ -289,15 +320,19 @@ export function activityItems(
         filter: meeting ? "calls" : "emails",
         when: entry.happened_at,
         who: meeting
-          ? id && activityActors.has(id)
-            ? ports.timelineActor(activityActors.get(id))
+          ? activity?.actor !== undefined
+            ? ports.timelineActor(activity.actor)
             : ""
           : text(entry.sender_name) || text(entry.sender) || "Unknown sender",
         title,
-        ...(summary ? { summary } : {}),
+        ...(summary ? { summary: oneLine(summary) } : {}),
         ...activityOf(id),
         ...(meeting
-          ? { text: [title, activitySummaries.get(id)].filter(Boolean).join("\n") }
+          ? {
+              text: callText,
+              callText: summary || detail ? callText : undefined,
+              noteId: text(entry.note_id) ?? text(activity?.note_id) ?? undefined,
+            }
           : { email: id, sendOutcome: entry.send_outcome }),
         ...(visited.length ? { properties: visited } : {}),
       },
@@ -308,25 +343,37 @@ export function activityItems(
   const seenActivities = new Set<string>();
   for (const activity of activities) {
     const id = text(activity.id) ?? "";
-    if (id && (correspondenceIds.has(id) || noteIds.has(id) || seenActivities.has(id))) continue;
+    const kind = text(activity.kind) ?? "";
+    const call = CALLS.has(kind);
+    const note = isNoteKind(kind);
+    if (id && (correspondenceIds.has(id) || (!call && noteIds.has(id)) || seenActivities.has(id))) continue;
     if (id) seenActivities.add(id);
-    const raw = ports.noteText(activity.summary).trim() || ports.noteText(activity.detail);
-    const email = text(activity.kind) === "email";
+    const summary = ports.noteText(activity.summary).trim();
+    const detail = (ports.noteText(activity.notes) || ports.noteText(activity.detail)).trim();
+    const raw = summary || detail;
+    const email = kind === "email";
     const sender = text(activity.sender_name)?.trim() || text(activity.sender)?.trim() || null;
     const cleaned = email && raw ? fold(raw, sender).text : raw;
-    const kind = text(activity.kind);
+    const callText = [...new Set([summary, detail].filter(Boolean))].join("\n");
+    const linked =
+      call &&
+      id &&
+      (activity.note_id || noteIds.has(id) || notes.some((note) => note.activity_id === id || note.call_id === id));
     push(
       items,
       {
         id,
-        filter: email ? "emails" : kind && CALLS.has(kind) ? "calls" : "changes",
+        filter: email ? "emails" : call ? "calls" : note ? "notes" : "changes",
         when: activity.occurred_at,
         who: email ? sender || ports.timelineActor(activity.actor) : ports.timelineActor(activity.actor),
-        title: cleaned,
+        title: call ? cleaned.split("\n")[0] || (linked ? (kind === "call" ? "Call" : "Meeting") : "") : cleaned,
         ...activityOf(id),
+        ...(call && { callText, text: callText, noteId: text(activity.note_id) ?? undefined }),
+        ...(note && { callId: text(activity.activity_id) ?? text(activity.call_id) ?? undefined }),
       },
       now,
       ports,
+      note,
     );
   }
   for (const file of documents) {
@@ -368,12 +415,16 @@ export function activityItems(
   }
   for (const event of rows<NextDealChangeEvent>(source.history)) {
     const activityId = text(event.activity_id);
+    const note = isNoteEvent(event);
     if (
-      (activityId && (noteIds.has(activityId) || correspondenceIds.has(activityId) || activityIds.has(activityId))) ||
+      (activityId &&
+        (noteIds.has(activityId) ||
+          (note
+            ? isNoteKind(activitiesById.get(activityId)?.kind)
+            : correspondenceIds.has(activityId) || activitiesById.has(activityId)))) ||
       sameDocument(event, documentIds, documentNames)
     )
       continue;
-    const note = text(event.field) === "note";
     const verb = text(event.verb);
     const field = text(event.field);
     push(
@@ -381,6 +432,7 @@ export function activityItems(
       {
         id: text(event.id) ?? "",
         filter: note ? "notes" : "changes",
+        ...(note && activityId && { callId: activityId }),
         when: event.recorded_at,
         who: ports.timelineActor(event.actor),
         title: note
@@ -392,19 +444,31 @@ export function activityItems(
       },
       now,
       ports,
+      note,
     );
   }
+  const importedNotes = new Map(
+    rows<NextDealChangeEvent & { imported?: unknown }>(source.imported_deal_history).flatMap((event) => {
+      if (event.imported !== true || !isNoteEvent(event)) return [];
+      const verb = text(event.verb);
+      const field = text(event.field);
+      const key = text(event.id) ?? (field ? `${verb}:${field}` : verb);
+      return key ? [[key, ports.noteText(event.new_value)] as const] : [];
+    }),
+  );
   for (const event of ports.importedHistoryEntries(source.imported_deal_history)) {
     const facts = event.facts ? event.facts.split("\n") : [];
+    const note = importedNotes.has(event.id) || importedNoteAction.test(event.action);
+    const body = importedNotes.get(event.id);
     push(
       items,
       {
         id: event.id,
-        filter: "changes",
+        filter: note ? "notes" : "changes",
         when: event.when,
         who: event.actor,
-        title: [event.action, ...facts].filter(Boolean).join(" · "),
-        text: [event.action, ...facts].filter(Boolean).join("\n"),
+        title: body || [event.action, ...facts].filter(Boolean).join(" · "),
+        text: body || [event.action, ...facts].filter(Boolean).join("\n"),
       },
       now,
       ports,
@@ -424,13 +488,47 @@ function groups(items: ActivityItem[], now: Date, ports: ActivityPorts): { label
   return grouped;
 }
 
+const callNoteOpener = (key: string) => `note-for:${key}`;
+
+function callNotes(items: ActivityItem[]) {
+  const byId = new Map<string, ActivityItem>();
+  const byCall = new Map<string, ActivityItem>();
+  for (const item of items) {
+    if (item.filter !== "notes") continue;
+    if (item.id && !byId.has(item.id)) byId.set(item.id, item);
+    if (item.callId && !byCall.has(item.callId)) byCall.set(item.callId, item);
+  }
+  const targets = new Map<string, string>();
+  const withNotes = items.flatMap((item): ActivityItem[] => {
+    if (item.filter !== "calls") return [item];
+    const linked = (item.noteId ? byId.get(item.noteId) : undefined) ?? byCall.get(item.id) ?? byId.get(item.id);
+    if (linked) {
+      targets.set(callNoteOpener(item.key), linked.key);
+      return [item];
+    }
+    if (!item.callText) return [item];
+    const key = `notes:${item.key.slice("calls:".length)}`;
+    targets.set(callNoteOpener(item.key), key);
+    return [item, { ...item, key, filter: "notes", text: item.callText }];
+  });
+  return { items: withNotes, targets };
+}
+
 export function showActivityFilter(root: ParentNode, filter: string): string {
   const chosen = knownFilter(filter);
+  const current = root.querySelector<HTMLElement>("[data-activity-filter][aria-pressed='true']");
+  const close =
+    current?.dataset.activityFilter !== chosen
+      ? root.querySelector<HTMLElement>(".activity-pane [data-activity-close]")
+      : null;
+  close?.click();
   for (const chip of root.querySelectorAll<HTMLElement>("[data-activity-filter]")) {
-    chip.setAttribute("aria-pressed", String(chip.dataset.activityFilter === chosen));
+    const selected = chip.dataset.activityFilter === chosen;
+    chip.setAttribute("aria-pressed", String(selected));
+    if (close && selected) chip.focus({ preventScroll: true });
   }
   for (const row of root.querySelectorAll<HTMLElement>("[data-activity-kind]")) {
-    row.hidden = chosen !== "all" && row.dataset.activityKind !== chosen;
+    row.hidden = row.dataset.activityKind !== chosen;
   }
   for (const group of root.querySelectorAll<HTMLElement>("[data-activity-group]")) {
     group.hidden = ![...group.querySelectorAll<HTMLElement>("[data-activity-kind]")].some((row) => !row.hidden);
@@ -439,7 +537,7 @@ export function showActivityFilter(root: ParentNode, filter: string): string {
   if (empty) {
     const any = [...root.querySelectorAll<HTMLElement>("[data-activity-kind]")].some((row) => !row.hidden);
     empty.hidden = any;
-    if (!any && empty.dataset.waiting !== "true") empty.textContent = EMPTY_LINE.get(chosen) ?? "";
+    if (!any) empty.textContent = (chosen === "emails" && empty.dataset.waiting) || EMPTY_LINE.get(chosen) || "";
   }
   return chosen;
 }
@@ -459,6 +557,20 @@ type ActivityOptions = {
   ports: ActivityPorts;
 };
 
+function activityMeta(document: Document, el: ElementBuilder, item: ActivityItem) {
+  const actor = item.who && el("span", null, item.who);
+  const time = item.when ? el("time", { datetime: item.when }, item.caption) : item.caption;
+  const [first, second] = item.filter === "calls" ? [time, actor] : [actor, time];
+  return el(
+    "span",
+    { class: "activity-meta" },
+    filedSendOutcome(document, item.sendOutcome, item.email),
+    first,
+    first && second ? " · " : null,
+    second,
+  );
+}
+
 function activityRows(
   document: Document,
   items: ActivityItem[],
@@ -467,15 +579,17 @@ function activityRows(
     ports,
     selected,
     open,
+    targets,
   }: {
     now: Date;
     ports: ActivityPorts;
     selected: string;
     open: string | null;
+    targets: ReadonlyMap<string, string>;
   },
 ) {
   const { el } = dom(document);
-  const visible = (item: ActivityItem) => selected === "all" || item.filter === selected;
+  const visible = (item: ActivityItem) => item.filter === selected;
   return groups(items, now, ports).map((group) =>
     el(
       "section",
@@ -493,18 +607,11 @@ function activityRows(
               {
                 type: "button",
                 class: "activity-open",
-                "data-activity-open": item.key,
+                "data-activity-open": targets.has(callNoteOpener(item.key)) ? callNoteOpener(item.key) : item.key,
                 "aria-current": item.key === open ? "true" : null,
               },
               el("span", { class: "activity-title" }, item.title),
-              el(
-                "span",
-                { class: "activity-meta" },
-                filedSendOutcome(document, item.sendOutcome, item.email),
-                item.who ? el("span", null, item.who) : null,
-                item.who && item.caption ? " · " : null,
-                item.caption ? el("span", null, item.caption) : null,
-              ),
+              activityMeta(document, el, item),
             ),
           ),
         ),
@@ -513,16 +620,21 @@ function activityRows(
   );
 }
 
-export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
-  const { el } = dom(document);
-  const now = options.now ?? new Date();
-  const { ports } = options;
-  const items = activityItems(detail, options);
-  const opened = items.find((item) => item.key === options.open) ?? null;
-  const selected = knownFilter(options.filter);
-  const anyVisible = selected === "all" ? items.length > 0 : items.some((item) => item.filter === selected);
-  const source = record<NextDealTimeline>(detail);
-  const known = Array.isArray(source?.correspondence);
+function activityEmptyLine(
+  el: ElementBuilder,
+  {
+    source,
+    known,
+    items,
+    selected,
+  }: {
+    source: WireFields<NextDealTimeline> | null;
+    known: boolean;
+    items: ActivityItem[];
+    selected: ActivityFilter;
+  },
+) {
+  if (!known && !items.length) return null;
   const waiting = known
     ? rows<NextDealTimeline["email_follow_ups"][number]>(source?.email_follow_ups).filter(
         (row) => row.kind === "file_to_deal",
@@ -532,14 +644,27 @@ export function renderDealActivity(document: Document, detail: unknown, options:
     !items.length && waiting
       ? `No emails or meetings filed yet. ${waiting} email${waiting === 1 ? " is" : "s are"} waiting to be filed on Overview.`
       : "";
-  const emptyLine =
-    known || items.length
-      ? el(
-          "p",
-          { class: "activity-empty", hidden: anyVisible ? "" : null, "data-waiting": waitingLine ? "true" : null },
-          waitingLine || EMPTY_LINE.get(selected) || "",
-        )
-      : null;
+  return el(
+    "p",
+    {
+      class: "activity-empty",
+      hidden: items.some((item) => item.filter === selected) ? "" : null,
+      "data-waiting": waitingLine || null,
+    },
+    (selected === "emails" && waitingLine) || EMPTY_LINE.get(selected) || "",
+  );
+}
+
+export function renderDealActivity(document: Document, detail: unknown, options: ActivityOptions) {
+  const { el } = dom(document);
+  const now = options.now ?? new Date();
+  const { ports } = options;
+  const { items, targets } = callNotes(activityItems(detail, options));
+  const key = options.open && (targets.get(options.open) ?? options.open);
+  const opened = items.find((item) => item.key === key) ?? null;
+  const selected = opened?.filter ?? knownFilter(options.filter);
+  const source = record<NextDealTimeline>(detail);
+  const known = Array.isArray(source?.correspondence);
   const open = opened?.key ?? null;
   const element = el(
     "div",
@@ -567,7 +692,12 @@ export function renderDealActivity(document: Document, detail: unknown, options:
             el("p", null, "Emails and meetings unavailable."),
             el("button", { class: "btn", type: "button", "data-refresh-detail": "" }, "Retry emails and meetings"),
           ),
-      el("div", { class: "activity-list" }, activityRows(document, items, { now, ports, selected, open }), emptyLine),
+      el(
+        "div",
+        { class: "activity-list" },
+        activityRows(document, items, { now, ports, selected, open, targets }),
+        activityEmptyLine(el, { source, known, items, selected }),
+      ),
     ),
     opened ? openActivityItem(document, opened, options) : null,
   );

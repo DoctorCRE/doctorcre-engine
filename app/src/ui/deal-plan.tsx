@@ -15,10 +15,12 @@ import {
   type ProofRecord,
   partner,
   phaseBar,
+  prerequisiteParents,
   previewPlanDates,
   proofRecordLabel,
   range,
   rowDay,
+  rowsUnderMilestones,
   type SourceStep,
   workSpan,
 } from "./deal-plan-model.ts";
@@ -108,19 +110,15 @@ function PlanDateList({
   open: (id: string) => void;
   detail: ReactNode;
 }) {
-  const items = groups.flatMap((group) =>
-    group.rows.map((row) => ({
-      row,
-      start: "start" in row ? row.start : null,
-      day: rowDay(row),
-    })),
-  );
-  items.sort((a, b) => (a.day ?? a.start ?? "9999").localeCompare(b.day ?? b.start ?? "9999"));
+  const startOf = (row: TimelineRow) => ("start" in row ? row.start : null);
+  const sortDay = (row: TimelineRow) => rowDay(row) ?? startOf(row) ?? "9999";
+  const rows = groups.flatMap((group) => group.rows).sort((a, b) => sortDay(a).localeCompare(sortDay(b)));
+  const items = rowsUnderMilestones(rows).map((row) => ({ row, start: startOf(row), day: rowDay(row) }));
   if (!items.length) return <p role="status">No matching items</p>;
   return (
     <ul className="deal-plan-items" aria-label="Plan items">
       {items.map(({ row, start, day }) => (
-        <li key={row.id} className="deal-plan-item">
+        <li key={row.id} className="deal-plan-item" data-parent={row.kind === "todo" ? row.parentId : undefined}>
           <button type="button" data-plan-item={row.id} aria-expanded={opened === row.id} onClick={() => open(row.id)}>
             <RowGlyph row={row} owner={false} />
             {row.name}
@@ -209,10 +207,11 @@ function PlanScreen(props: Inputs) {
   const [recorded, setRecorded] = useState(false);
   const [sort, setSort] = useState("phase");
   const [reveal, setReveal] = useState<
-    Pick<Milestone, "group" | "row" | "day"> & { focus?: boolean; fallbackIndex?: number }
+    Pick<Milestone, "group" | "row" | "day"> & { focus?: boolean; fallbackIndex?: number; fit?: "item" | "milestone" }
   >();
   const [panel, setPanel] = useState<PlanPanel>();
   const planRoot = useRef<HTMLDivElement>(null);
+  const [toolsHost, setToolsHost] = useState<HTMLDivElement | null>(null);
   const closeFocus = useRef<{ opener: HTMLElement | null; id: string } | null>(null);
   const restoreOnClose = useRef(false);
   const foldKey = props.mode === "plan" ? `deal-${props.deal}` : "deals";
@@ -270,15 +269,24 @@ function PlanScreen(props: Inputs) {
     for (const span of plan.phases) {
       const facts = plan.rows.filter((row) => (row.phase ?? phase) === span.phase);
       const todos = facts.filter((row) => row.kind === "todo");
-      const all = selectRows(
-        facts.flatMap((row) => {
-          const step = sourceSteps.get(row.id);
-          return (
-            chartRow(row.kind === "step" && step ? { ...row, to_on: step.due } : row, span.phase, today, steps, risk) ??
-            []
-          );
-        }),
-      );
+      const parents = prerequisiteParents(todos);
+      const chartRows = facts.flatMap((row) => {
+        const step = sourceSteps.get(row.id);
+        return (
+          chartRow(
+            row.kind === "step" && step ? { ...row, to_on: step.due } : row,
+            span.phase,
+            today,
+            steps,
+            risk,
+            parents.get(row.id),
+          ) ?? []
+        );
+      });
+      const completed = chartRows.filter(
+        (row) => row.kind === "todo" && (row.state === "done" || row.state === "checked"),
+      ).length;
+      const all = selectRows(chartRows);
       myCount += all.filter(mine).length;
       riskCount += all.filter((row) => row.kind === "date" && atRisk(row)).length;
       soonCount += all.filter((row) => soon(rowDay(row))).length;
@@ -297,12 +305,12 @@ function PlanScreen(props: Inputs) {
           plan.stale?.phase === span.phase
             ? `${plan.stale.days} days in ${PHASES[span.phase]}`
             : todos.length
-              ? `${todos.filter((row) => row.state === "finished").length} of ${todos.length}`
+              ? `${completed} of ${todos.length}`
               : "Nothing listed",
         startsFolded: folded,
-        done: folded && todos.length > 0 && todos.every((row) => row.state === "finished"),
+        done: folded && todos.length > 0 && completed === todos.length,
         bar: phaseBar(span, today, recorded),
-        rows,
+        rows: rowsUnderMilestones(rows),
       });
       for (const row of facts)
         if (
@@ -477,7 +485,7 @@ function PlanScreen(props: Inputs) {
           </fieldset>
           <fieldset className="chip-bar" aria-label="Saved views">
             {savedViews}
-            {typical}
+            {list && typical}
           </fieldset>
         </>
       )}
@@ -664,6 +672,11 @@ function PlanScreen(props: Inputs) {
         opener: active && !active.closest(".deal-plan-details, .plan-confirmation") ? active : null,
       };
     }
+    if (!board && !list) {
+      const row = rowsById.get(id);
+      const day = row && (rowDay(row) ?? ("start" in row ? row.start : null));
+      setReveal(row && day ? { group: row.phase, row: id, day, fit: "item" } : undefined);
+    }
     setPanel({ kind: "item", id });
   }
   function closeItem() {
@@ -789,6 +802,7 @@ function PlanScreen(props: Inputs) {
       <h3>{selected.name}</h3>
       <p>{selected.kind === "step" ? selected.owner : PHASES[selected.phase]}</p>
       {selectedDate && <p>{selectedDate}</p>}
+      {selected.kind === "todo" && selected.note && <p>{selected.note}</p>}
       {selectedTodo && <TodoProof row={selectedTodo} today={today} />}
       {props.mode === "plan" && props.openWorkflow?.items.has(selected.id) && selected.kind === "todo" && (
         <button
@@ -946,7 +960,11 @@ function PlanScreen(props: Inputs) {
             .slice(0, board ? 6 : undefined)
             .map((item) => (
               <li key={`${item.group}:${item.row ?? item.label}`}>
-                <button type="button" onClick={() => setReveal({ ...item })}>
+                <button
+                  type="button"
+                  onClick={() => setReveal({ ...item, ...(board ? {} : { fit: "milestone" }) })}
+                  aria-pressed={reveal?.group === item.group && reveal.row === item.row && reveal.day === item.day}
+                >
                   <i aria-hidden="true" />
                   <span>
                     {item.label}
@@ -964,10 +982,11 @@ function PlanScreen(props: Inputs) {
         {board && <h3>Saved views</h3>}
         {board && savedViews}
       </aside>
+      {!board && <div className="deal-plan-tools" ref={setToolsHost} />}
       <div className="deal-plan-chart">
         {gap}
         <Timeline
-          {...range(groups, today, board ? undefined : DATE_HORIZON_DAYS)}
+          {...range(groups, today, board ? undefined : DATE_HORIZON_DAYS, reveal?.fit ? reveal.day : undefined)}
           focus={board ? undefined : workSpan(groups)}
           key={foldKey}
           foldKey={foldKey}
@@ -976,10 +995,19 @@ function PlanScreen(props: Inputs) {
           groups={displayedGroups}
           links={links}
           board={board}
-          toolsHost={props.mode === "board" ? props.toolsHost : undefined}
+          toolsHost={props.mode === "board" ? props.toolsHost : (toolsHost ?? undefined)}
           reveal={reveal}
           onOpen={openItem}
-          controls={controls}
+          controls={
+            board ? (
+              controls
+            ) : (
+              <>
+                {controls}
+                {typical}
+              </>
+            )
+          }
           cornerLabel={
             board ? (
               groups.length ? (
@@ -1009,6 +1037,7 @@ function PlanScreen(props: Inputs) {
                     if (row.kind === "step") return row.state === "open" && sourceSteps.get(row.id)?.change_id != null;
                     const fact = factsFor(row.id);
                     return (
+                      row.state === "expected" &&
                       version != null &&
                       fact?.kind === "todo" &&
                       fact.state === "expected" &&
