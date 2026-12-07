@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import test from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { chromium as driver } from "playwright";
 import { signedInReplyEngine } from "../scripts/prove-reply-action-link.ts";
@@ -76,12 +75,13 @@ for (const scenario of ["late page", "late launch", "stalled evaluation"] as con
     const sentinel = await initialContext.newPage();
     const before = initialContext.pages().length;
     const ready = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
     const engine = signedInReplyEngine(endpoint, {
       async connectOverCDP(...args) {
         const connection = await driver.connectOverCDP(...args);
         if (scenario === "late launch") {
           ready.resolve();
-          await delay(1300);
+          await release.promise;
         }
         const context = connection.contexts()[0];
         assert.ok(context);
@@ -90,7 +90,7 @@ for (const scenario of ["late page", "late launch", "stalled evaluation"] as con
           const page = await newPage();
           if (scenario === "late page") {
             ready.resolve();
-            await delay(1300);
+            await release.promise;
           }
           if (scenario === "stalled evaluation")
             page.goto = async () => {
@@ -103,18 +103,22 @@ for (const scenario of ["late page", "late launch", "stalled evaluation"] as con
         return connection;
       },
     });
+    t.mock.timers.enable({ apis: ["setTimeout"] });
     const result = assert.rejects(
       prove({
         origin: server.origin,
         expectedCommit: commit,
         tourUrl: `${server.origin}/deals?deal=${fixtureDeal}`,
         engine,
-        timeoutMs: 1000,
+        timeoutMs: 5000,
       }),
       { exitCode: 78 },
     );
     await ready.promise;
+    t.mock.timers.tick(5000);
+    release.resolve();
     await result;
+    t.mock.timers.reset();
     const fresh = await driver.connectOverCDP(endpoint);
     assert.equal(fresh.contexts()[0]?.pages().length, before);
     assert.equal(sentinel.isClosed(), false);

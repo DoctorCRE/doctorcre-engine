@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { chromium } from 'playwright';
 import { startFixture } from '../scripts/fixture-http.mjs';
 import { temporaryDirectory } from '../scripts/temp-directory.mjs';
@@ -10,7 +11,6 @@ import { buildArtifact } from '../scripts/artifact.mjs';
 import { CHROMIUM_SAFETY_ARGS } from '../scripts/chromium-safety-args.mjs';
 import { proveLoadedSearch } from '../scripts/prove-deal-documents-loaded-search.mjs';
 
-const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 test('loaded search proof executes admitted assets, fails assertions and refuses missing evidence', async t => {
   const artifact = temporaryDirectory('loaded-search-proof-', t);
   const built = await buildArtifact({ root: process.cwd(), outDir: artifact, commit: '1'.repeat(40) });
@@ -48,18 +48,22 @@ test('loaded search proof executes admitted assets, fails assertions and refuses
     await t.test(`${probe} exits 78 with zero owned survivors`, async () => {
       const fixture = await snapshot(probe === 'stalled evaluation' ? 'stalled' : 'pass'), origin = fixture.origin;
       let ownedServer, pid, acquired = false;
+      const deadline = new AbortController();
       const engine = { async launch(options) {
         ownedServer = await chromium.launchServer({ ...options, args: [...CHROMIUM_SAFETY_ARGS, ...(options.args || [])], timeout: 10000 });
         pid = ownedServer.process().pid; acquired = true;
         const connected = await chromium.connect(ownedServer.wsEndpoint());
-        if (probe === 'late launch') await delay(1200);
+        if (probe === 'late launch' && !deadline.signal.aborted) await once(deadline.signal, 'abort');
         return new Proxy(connected, { get(target, key) {
           if (key === 'close') return async () => { await connected.close(); await ownedServer.close(); };
           const value = Reflect.get(target, key); return typeof value === 'function' ? value.bind(target) : value;
         } });
       } };
       try {
-        const failure = await proveLoadedSearch({ origin, engine, timeout: 1000 }).then(() => null, error => error);
+        const controller = t.mock.method(globalThis, 'AbortController', function () { return deadline; }, { times: 1 });
+        const proof = proveLoadedSearch({ origin, engine, timeout: 3000 });
+        assert.equal(controller.mock.callCount(), 1);
+        const failure = await proof.then(() => null, error => error);
         assert.equal(failure?.exitCode, 78, failure?.message);
         assert.ok(acquired, 'probe acquired a real owned browser');
         assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });

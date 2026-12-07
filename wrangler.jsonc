@@ -86,7 +86,7 @@
 		"POST_MEDIA_BUCKET": "doctorcre-post-media",
 		"PARTNER_APP_ORIGIN": "https://app.doctorcre.com",
 		"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine.joe-bookout-carr-us.workers.dev/mcp",
-		"CLIENT_PORTAL_ORIGIN": "https://client.doctorcre.com",
+		"CLIENT_PORTAL_ORIGIN": "https://portal.doctorcre.com",
 		"CLIENT_WEBSITE_ORIGIN": "https://share.doctorcre.com",
 		"MARKETING_INQUIRY_ORIGIN": "https://go.doctorcre.com"
 	},
@@ -166,7 +166,7 @@
 				"POST_MEDIA_BUCKET": "doctorcre-post-media-staging",
 				"PARTNER_APP_ORIGIN": "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev",
 				"OWN_CLAUDE_RESOURCE": "https://doctorcre-engine-staging.joe-bookout-carr-us.workers.dev/mcp",
-				"CLIENT_PORTAL_ORIGIN": "https://client-staging.doctorcre.com",
+				"CLIENT_PORTAL_ORIGIN": "https://portal-staging.doctorcre.com",
 				"CLIENT_WEBSITE_ORIGIN": "https://carr-share-staging.joe-bookout-carr-us.workers.dev",
 				"MARKETING_INQUIRY_ORIGIN": "https://go-staging.doctorcre.com"
 			}

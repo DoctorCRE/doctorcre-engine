@@ -82,11 +82,26 @@ test("engine staging refuses legacy sign-in even for the expected actor", async 
 });
 
 test("engine staging accepts the expected actor in engine mode", async () => {
+  const requests: string[] = [];
+  let disposed = false;
   await requireStagingEngineSession({
     storageState,
     baseURL,
-    newContext: session(200, "engine", "joe"),
+    newContext: async () => {
+      const request = await session(200, "engine", "joe")();
+      return {
+        get: async (path) => {
+          requests.push(path);
+          return request.get();
+        },
+        dispose: async () => {
+          disposed = true;
+        },
+      };
+    },
   });
+  assert.deepEqual(requests, ["/auth/session"]);
+  assert.equal(disposed, true);
 });
 
 function runEngineSmoke(t: TestContext, args: string[] = [], debug = "") {

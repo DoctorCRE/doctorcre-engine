@@ -51,8 +51,10 @@ test('late launch exits 78 and closes the late acquired browser',async()=>{
  const pending=new Promise(resolve=>release=resolve);
  const s=setup({contains:async()=>{},timeoutMs:25,engine:{launch:()=>pending}});
  const result=await prove(s.options);assert.equal(result.exitCode,78);
- alive++;release({close:async()=>alive--});
- await new Promise(resolve=>setTimeout(resolve,15));assert.equal(alive,0);
+ const closed = Promise.withResolvers();
+ alive++;release({close:async()=>{alive--;closed.resolve();}});
+ await closed.promise;
+ assert.equal(alive,0);
 });
 test('release read shares the total deadline',async()=>{
  const s=setup({timeoutMs:25,readRelease:()=>new Promise(()=>{})});assert.equal((await prove(s.options)).exitCode,78);assert.equal(s.alive(),0);

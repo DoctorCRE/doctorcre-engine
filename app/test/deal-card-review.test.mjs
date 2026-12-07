@@ -104,7 +104,8 @@ test('archive-only snapshots hide board mutation controls',async t=>{
   const {state}=await import('/js/pipeline.js');
   const deal={id:'demo-archived',name:'Demo historical practice',phase:'Closed',outcome:'won',type:'Renewal',closed_on:'2026-10-01'};
   state.closedDeals=[deal];
-  state.client.getDeal=async()=>({deal,thread:[],history:[],participants:[],critical_dates:[]});
+  let retiredReads=0;
+  state.client.getDeal=async()=>({deal:{...deal,name:++retiredReads===1?deal.name:'Demo refreshed historical practice'},thread:[],history:[],participants:[],critical_dates:[]});
  });
  await page.getByRole('button',{name:'Back to deals',exact:true}).click();
  await page.locator('#dealView').selectOption('Closed deals');
@@ -115,7 +116,7 @@ test('archive-only snapshots hide board mutation controls',async t=>{
  assert.equal(await page.locator('#detailParkForm').count(),0);
  assert.equal(await page.locator('.full-record').count(),0,'empty record sections do not create placeholder output');
  await page.getByRole('button',{name:'Refresh deal',exact:true}).click();
- await page.waitForTimeout(100);
+ await page.getByRole('heading',{name:'Demo refreshed historical practice',exact:true}).waitFor();
  assert.deepEqual(errors,[]);
 });
 

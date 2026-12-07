@@ -963,7 +963,8 @@ test("Decide now opens the handed-off workflow proposal and selects its decision
   await page.goto(destination.href);
   const selected = page.getByRole("listitem", { name: workflow.what });
   await selected.getByRole("button", { name: "Accept" }).waitFor({ timeout: 5000 });
-  assert.equal(await page.evaluate(() => document.activeElement?.id), `suggestion-${workflow.proposal_id}`);
+  const suggestionId = `suggestion-${workflow.proposal_id}`;
+  await page.waitForFunction((id) => document.activeElement?.id === id, suggestionId, { timeout: 5000 });
 });
 
 test("An exact release link opens an authorized workflow proposal without a Home mail card", async (t) => {

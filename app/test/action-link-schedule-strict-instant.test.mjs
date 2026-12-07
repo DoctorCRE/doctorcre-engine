@@ -6,7 +6,7 @@ import { uiBundle } from '../scripts/ui-bundle.mjs';
 import { observeActionLink } from '../scripts/prove-action-link-schedule-strict-instant.mjs';
 const bytes = await uiBundle(path => readFile(new URL('../' + path, import.meta.url), 'utf8'), 'src/ui/action-link.tsx');
 const { mountActionLink } = await import('data:text/javascript;base64,' + bytes.toString('base64'));
-test('impossible schedule refuses approval through public mount', async () => {
+test('impossible schedule refuses approval through public mount', { timeout: 1000 }, async () => {
   const dom = new JSDOM('<body><main></main></body>');
   globalThis.window = dom.window; globalThis.document = dom.window.document;
   const host = document.querySelector('main'), id = '11111111-1111-4111-8111-111111111111';
@@ -16,7 +16,16 @@ test('impossible schedule refuses approval through public mount', async () => {
       actions: [{ action: 'approve', verb: 'approve-lead-draft', args: { draft_id: id, revision: 1 } }] },
   } }) });
   try {
-    for (let n = 0; n < 100 && host.textContent.includes('Opening draft'); n++) await new Promise(resolve => setTimeout(resolve, 10));
+    if (host.textContent.includes('Opening draft')) {
+      await new Promise(resolve => {
+        const observer = new dom.window.MutationObserver(() => {
+          if (host.textContent.includes('Opening draft')) return;
+          observer.disconnect();
+          resolve();
+        });
+        observer.observe(host, { childList: true, subtree: true, characterData: true });
+      });
+    }
     assert.match(host.textContent, /could not be opened/);
     assert.equal(host.querySelector('time'), null);
     assert.equal(host.querySelector('button').textContent, 'Reload draft');

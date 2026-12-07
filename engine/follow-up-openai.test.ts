@@ -135,6 +135,25 @@ test("credit exhaustion preserves the warning and blocks the prepaid lane across
 	assert.equal((await state(other))?.state, "answered");
 });
 
+test("a follow-up provider redirect fails the draft without pausing the prepaid project", async (t) => {
+	const { db, deal, owner, sweep, tick, state } = await fixture(t);
+	const mail = await quietEmail(db, deal, owner, "Example redirect");
+	await sweep();
+	const fetch = t.mock.method(globalThis, "fetch", async () =>
+		Response.json(
+			{ error: { type: "insufficient_quota", code: "insufficient_quota" } },
+			{ status: 302, headers: { Location: "https://redirect.example.test" } },
+		),
+	);
+	await tick();
+	assert.equal(fetch.mock.callCount(), 1);
+	assert.deepEqual(await state(mail), { state: "failed", result: null });
+	assert.deepEqual(
+		(await db.query("select paused from follow_up_dispatch")).rows,
+		[{ paused: false }],
+	);
+});
+
 test("credit exhaustion pauses the prepaid lane after the mailbox deletes the claimed job", async (t) => {
 	const f = await fixture(t);
 	const first = await quietEmail(f.db, f.deal, f.owner, "Revoked mailbox copy");

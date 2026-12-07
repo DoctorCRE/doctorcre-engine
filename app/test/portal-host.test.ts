@@ -76,6 +76,44 @@ function environment() {
   return { env, calls };
 }
 
+for (const [legacy, canonical] of Object.entries({
+  "https://client.doctorcre.com": "https://portal.doctorcre.com",
+  "https://client-staging.doctorcre.com": "https://portal-staging.doctorcre.com",
+})) {
+  test(`${legacy} redirects links to its portal and refuses writes`, async () => {
+    const { env, calls } = environment();
+    env.CLIENT_PORTAL_ORIGIN = canonical;
+    for (const [method, path] of [
+      ["GET", "/l/example-token?next=%2Fw%2Fexample&ref=one&ref=two"],
+      ["HEAD", "/api/engine/deals?view=all"],
+      ["GET", "//outside.example.test/path?q=example"],
+    ] as const) {
+      const response = await handleDoctorcreRequest(request(path, { method }, legacy), env);
+      assert.equal(response.status, 308);
+      assert.equal(response.headers.get("location"), canonical + path);
+      assert.equal(response.headers.get("cache-control"), "no-store");
+      assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+      assert.deepEqual(response.headers.getSetCookie(), []);
+      assert.equal(await response.text(), "");
+    }
+    const refused = await handleDoctorcreRequest(
+      request("/preview/exchange", { method: "POST", body: new URLSearchParams({ grant: "fixture" }) }, legacy),
+      env,
+    );
+    assert.equal(refused.status, 405);
+    assert.equal(refused.headers.get("allow"), "GET, HEAD");
+    assert.equal(refused.headers.get("location"), null);
+    assert.deepEqual(await refused.json(), { error: "method_not_allowed" });
+    assert.equal(calls.portal.length, 0);
+    assert.equal(calls.assets.length, 0);
+    assert.equal(calls.partners.length, 0);
+
+    const signIn = await handleDoctorcreRequest(request("/sign-in", undefined, canonical), env);
+    assert.equal(signIn.status, 200);
+    assert.equal(calls.portal[0]?.url, `${canonical}/sign-in`);
+  });
+}
+
 test("portal host refuses routes outside its allowlist before any partner, public or asset fallback", async () => {
   const { env, calls } = environment();
   for (const path of [
@@ -395,11 +433,12 @@ test("verification retry refreshes the nonce and keeps the typed email after a s
 
 test("the partner Deals document permits a top-level form to the exact portal origin", async () => {
   const { env, calls } = environment();
+  env.CLIENT_PORTAL_ORIGIN = "https://portal.doctorcre.com";
   const response = await handleDoctorcreRequest(request("/deals", { method: "HEAD" }, partner), env);
   assert.equal(response.status, 200);
   assert.match(
     response.headers.get("content-security-policy") ?? "",
-    /form-action 'self' https:\/\/client\.example\.test;/,
+    /form-action 'self' https:\/\/portal\.doctorcre\.com;/,
   );
   assert.equal(response.headers.get("referrer-policy"), "strict-origin");
   assert.equal(calls.portal.length, 0);

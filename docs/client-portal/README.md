@@ -2,7 +2,7 @@
 
 Time-Warp drawing for [#2084](https://github.com/DoctorCRE/doctorcre-engine/issues/2084): clients can sign into their own portal to track deals, documents, tours and messages. The pinned base is `beee0fdb5483b2fec52ddc4cdeb60ab0e474bdec` from `origin/main`.
 
-- One passwordless portal at `client.doctorcre.com`, served by the existing App Worker and a new named `ClientPortal` Engine entrypoint, with its own database login and FORCE row-level security.
+- One passwordless portal at `portal.doctorcre.com`, served by the existing App Worker and a new named `ClientPortal` Engine entrypoint, with its own database login and FORCE row-level security.
 - Clients see only what a partner explicitly shared on deals they are enrolled in. Partners open any client's portal in one click as a read-only broker preview.
 - Deal progress and next step, requested uploads and shared files, shortlisted properties with reactions, whole-tour RSVP, Doc-built deal websites and a client message thread that lands in Deal Activity and Home.
 

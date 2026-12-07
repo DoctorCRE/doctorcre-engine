@@ -65,13 +65,19 @@ for (const mode of ['equal','descendant','older','unrelated','unknown','failure'
   const engine={connectOverCDP:async()=>browser};
   assert.equal((await prove({...options,engine,cdpUrl:'fixture'})).status,'passed');
 });
-for(const mode of ['late connection','stalled evaluation']) test(`proof deadline cleans ${mode}`,async t=>{
+for(const mode of ['late connection','stalled evaluation']) test(`proof deadline cleans ${mode}`, async t=>{
   const options=await fixture(t,'equal');let closed=0,pageClosed=0;
-  const page={on(){},setDefaultTimeout(){},route:async()=>{},goto:async()=>{},evaluate:()=>new Promise(()=>{}),close:async()=>pageClosed++};
+  const ready=Promise.withResolvers(), release=Promise.withResolvers();
+  const page={on(){},setDefaultTimeout(){},route:async()=>{},goto:async()=>{},evaluate:()=>{ready.resolve(); return new Promise(()=>{});},close:async()=>pageClosed++};
   const connection={contexts:()=>[{newPage:async()=>page}],close:async()=>closed++};
-  const engine={connectOverCDP:async()=>{if(mode==='late connection')await new Promise(resolve=>setTimeout(resolve,150));return connection;}};
-  await assert.rejects(prove({...options,engine,cdpUrl:'fixture',timeoutMs:100}),error=>error.exitCode===78);
-  await new Promise(resolve=>setTimeout(resolve,200));assert.equal(closed,1);assert.equal(pageClosed,mode==='late connection'?0:1);
+  const engine={connectOverCDP:async()=>{if(mode==='late connection'){ready.resolve(); await release.promise;}return connection;}};
+  t.mock.timers.enable({apis:['setTimeout']});
+  const expired=assert.rejects(prove({...options,engine,cdpUrl:'fixture',timeoutMs:5000}),error=>error.exitCode===78);
+  await ready.promise;
+  t.mock.timers.tick(5000);
+  release.resolve();
+  await expired;
+  assert.equal(closed,1);assert.equal(pageClosed,mode==='late connection'?0:1);
 });
 
 async function borrowedBrowser(t) {
@@ -124,15 +130,21 @@ test('proof deadline closes a late CDP page before disconnecting and preserves e
   const existing = context.pages()[0] || await context.newPage();
   await existing.goto('about:blank#existing');
   const newPage = context.newPage.bind(context);
-  let acquisition;
-  context.newPage = () => acquisition = newPage().then(async page => {
-    await new Promise(resolve => setTimeout(resolve, 1500));
+  const ready = Promise.withResolvers(), release = Promise.withResolvers();
+  context.newPage = () => newPage().then(async page => {
+    ready.resolve(page);
+    await release.promise;
     return page;
   });
   const engine = { connectOverCDP: async () => connection };
-  await assert.rejects(prove({ ...options, engine, cdpUrl, timeoutMs: 1000 }), error => error.exitCode === 78);
-  assert.ok(acquisition, 'page acquisition started before deadline');
-  await acquisition.catch(() => {});
+  t.mock.timers.enable({apis:['setTimeout']});
+  const expired = assert.rejects(prove({ ...options, engine, cdpUrl, timeoutMs: 5000 }), error => error.exitCode === 78);
+  const latePage = await ready.promise;
+  t.mock.timers.tick(5000);
+  release.resolve();
+  await expired;
+  t.mock.timers.reset();
+  assert.equal(latePage.isClosed(), true);
   const fresh = await cdp.connectOverCDP(cdpUrl);
   try {
     const pages = fresh.contexts()[0].pages();

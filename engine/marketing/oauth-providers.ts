@@ -126,13 +126,14 @@ async function providerJson<T>(
 ): Promise<T> {
 	const response = await fetch(url, {
 		...request,
-		redirect: "error",
+		redirect: "manual",
 		signal: AbortSignal.timeout(15_000),
 	});
 	const body: unknown = await response.json().catch(() => null);
 	if (!response.ok) {
 		throw new OAuthRefused(
-			z.object({ error: z.literal("invalid_grant") }).safeParse(body).success,
+			response.status >= 400 &&
+				z.object({ error: z.literal("invalid_grant") }).safeParse(body).success,
 		);
 	}
 	const parsed = schema.safeParse(body);

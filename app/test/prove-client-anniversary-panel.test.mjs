@@ -111,20 +111,24 @@ test('CDP deadline waits for a late page before disconnecting and leaves no borr
   const connect=driver.connectOverCDP.bind(driver);
   const baseline=browser.contexts()[0].pages().length;
   let acquired=false;
+  const deadline = new AbortController();
   driver.connectOverCDP=async (...args)=>{
     const connection=await connect(...args);
     const context=connection.contexts()[0],newPage=context.newPage.bind(context);
     context.newPage=async (...args)=>{
       const page=await newPage(...args);
       acquired=true;
-      await new Promise(resolve=>setTimeout(resolve,1800));
+      if (!deadline.signal.aborted) await new Promise(resolve => deadline.signal.addEventListener('abort', resolve, { once: true }));
       return page;
     };
     return connection;
   };
   t.after(()=>{driver.connectOverCDP=connect;});
   const origin=await server(t);
-  await assert.rejects(prove({origin,expectedCommit:expected,cdpUrl,timeoutMs:1500}),{exitCode:78});
+  const controller = t.mock.method(globalThis, 'AbortController', function () { return deadline; }, { times: 1 });
+  const proof = prove({origin,expectedCommit:expected,cdpUrl,timeoutMs:3000});
+  assert.equal(controller.mock.callCount(), 1);
+  await assert.rejects(proof,{exitCode:78});
   assert.equal(acquired,true);
   const observer=await connect(cdpUrl);
   try {

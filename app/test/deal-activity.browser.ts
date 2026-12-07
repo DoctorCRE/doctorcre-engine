@@ -1131,6 +1131,8 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   const authorizedEmailId = "00000000-0000-4000-8000-00000000e101";
   const unauthorizedEmailId = "00000000-0000-4000-8000-00000000e102";
   const rawBody = "AT&amp;T&#39;s floor plan is attached.\n\nWest door opens at 8 AM.";
+  const refreshedSubject = "Current suite floor plan";
+  let detailReads = 0;
   const detail = {
     ...many(),
     correspondence: [
@@ -1160,7 +1162,19 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
         if (pathname === "/auth/session") return Response.json(session);
         if (pathname === "/api/engine/deals")
           return Response.json({ schema_version: "local-deals-board.v2", actor: "joe", deals: [detail] });
-        if (pathname === `/api/engine/deals/${dealId}`) return Response.json(detail);
+        if (pathname === `/api/engine/deals/${dealId}`) {
+          detailReads++;
+          return Response.json(
+            detailReads === 1
+              ? detail
+              : {
+                  ...detail,
+                  correspondence: detail.correspondence.map((row) =>
+                    row.activity_id === authorizedEmailId ? { ...row, subject: refreshedSubject } : row,
+                  ),
+                },
+          );
+        }
         if (pathname === `/api/engine/deals/${dealId}/emails/${authorizedEmailId}`) {
           return Response.json({
             thread: [
@@ -1189,6 +1203,8 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   t.after(() => page.close());
   page.setDefaultTimeout(10_000);
+  const liveSocket = Promise.withResolvers<WebSocketRoute>();
+  await page.routeWebSocket("**/api/engine/live", liveSocket.resolve);
 
   await page.route(/\/(mcp|api\/engine\/.*)$/, async (route) => {
     const request = route.request();
@@ -1211,6 +1227,10 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}&tab=activity&email=${authorizedEmailId}`);
   const pane = page.locator(".activity-pane");
   await pane.getByText("AT&T's floor plan is attached.", { exact: true }).waitFor();
+  const socket = await liveSocket.promise;
+  socket.send(JSON.stringify({ type: "hello", epoch: "fixture", seq: 0 }));
+  // The initial live refresh can replace the email pane and clear a range on its old text node.
+  await pane.getByRole("heading", { name: refreshedSubject, exact: true }).waitFor();
 
   await page.evaluate(
     ({ emailId, target }) => {
@@ -1257,11 +1277,7 @@ test("#1730 selecting text in an authorized Deal Activity email quotes exact raw
   assert.equal(rawBody.includes(hash.get("quote") ?? ""), true);
   assert.equal(hash.get("source_href"), `/deals?deal=${dealId}&tab=activity&email=${authorizedEmailId}`);
 
-  // Clicking away dismisses the toolbar cleanly.
-  await page.evaluate(() => {
-    window.getSelection()?.removeAllRanges();
-    document.dispatchEvent(new Event("selectionchange"));
-  });
+  await pane.getByRole("heading", { name: refreshedSubject, exact: true }).click();
   await toolbar.waitFor({ state: "detached" });
 
   // Unauthorized email renders no quote toolbar.

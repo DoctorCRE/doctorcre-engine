@@ -30,6 +30,23 @@ import { FindBar } from "./doc-chat-find";
 import { JumpToLatest, useFollowLatest } from "./doc-chat-follow";
 import { Icon, icons } from "./doc-chat-icons";
 import { shortcutKeys, shortcutLabel, useDocPageKeys } from "./doc-chat-keys";
+import {
+  ArchivedNotice,
+  ArchivedToggle,
+  applyChange,
+  type ChatChange,
+  ChatRow,
+  ChatSearch,
+  type Conversation,
+  changeRequest,
+  chatListPath,
+  chatReadPath,
+  conversation,
+  isDefaultView,
+  TitleEditor,
+  useChatView,
+  viewedChats,
+} from "./doc-chat-list";
 import { SelectionQuote } from "./doc-chat-quote";
 import { askToNotifyAnswers, useAnswerReadySignal, watchHiddenAnswer } from "./doc-chat-signals";
 import {
@@ -537,13 +554,6 @@ const confirmation = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("reply_revision"), id: z.guid(), href: z.string(), version: draftVersion }),
 ]);
 type SavePlanReceipt = Extract<z.infer<typeof confirmation>, { kind: "save_plan" }>;
-const conversation = z.object({
-  id: z.guid(),
-  title: z.string(),
-  created_at: z.iso.datetime({ offset: true }),
-  last_message_at: z.iso.datetime({ offset: true }).optional(),
-  state: z.enum(["working", "waiting_ok"]).nullish(),
-});
 const draftReview = z.object({
   draft_id: z.guid(),
   version: draftVersion,
@@ -616,6 +626,7 @@ const conversationList = z.object({
   conversations: z.array(conversation),
   next_before: z.guid().nullable(),
 }) satisfies z.ZodType<DocConversationList>;
+const changedChat = z.object({ id: z.guid() });
 const forkOrigin = z.object({ conversation_id: z.guid(), turn_id: z.guid(), revised_turn_id: z.guid() });
 const childJob = z.object({
   id: z.guid(),
@@ -687,7 +698,6 @@ type SharedCopy = z.infer<typeof sharedCopy>;
 type ShareSummary = z.infer<typeof shareSummary>;
 type OutgoingShares = z.infer<typeof outgoingShares>;
 type ShareRecipient = OutgoingShares["recipients"][number];
-type Conversation = z.infer<typeof conversation>;
 type PickerRecord = z.infer<typeof pickerRecord>;
 type RecordPicks = [] | [PickerRecord] | [PickerRecord, PickerRecord];
 type ComparisonPicks = z.infer<typeof comparison>["records"];
@@ -1070,6 +1080,17 @@ function questionUploadRefusal(error: unknown) {
   if ((error.status === 413 || error.status === 422) && code === "too_large") return questionFileSizeMessage;
   if (error.status === 409 && code === "key_reuse")
     return "This upload was already used for a different question. Send again to start a new attempt.";
+}
+
+/** The open chat's row when the first page leaves it out (archived, older, or found by search), for its read state. */
+async function openedChat(chatId: string, listed: readonly Conversation[]) {
+  if (listed.some((chat) => chat.id === chatId)) return [];
+  try {
+    return (await docFetch(chatReadPath(chatId), conversationList)).conversations;
+  } catch (error) {
+    reportDocReadFailure("read open chat", error);
+    return [];
+  }
 }
 
 async function docFetch<T>(
@@ -5014,6 +5035,19 @@ function DocChat() {
       ? outreachOrigin
       : undefined;
   const chatTitle = outreachOrigin?.title ?? title;
+  const [renamingTitle, setRenamingTitle] = useState(false);
+  const [archivedChat, setArchivedChat] = useState<string | null>(null);
+  const [changeFailed, setChangeFailed] = useState(false);
+  const chatView = useChatView(
+    partner !== undefined,
+    (path, signal) => docFetch(path, conversationList, { signal, boundRead: true }),
+    (page) => {
+      setRecent(page.conversations);
+      setNextBefore(page.next_before);
+      setArchivedChat(null);
+    },
+  );
+  const { view, setView, failed: viewFailed } = chatView;
   const latest = turns.at(-1);
   const latestQuestion = latest?.second_opinion_of ? turns.filter((turn) => !turn.second_opinion_of).at(-1) : latest;
   const comparedTurns = new Set(
@@ -5185,8 +5219,12 @@ function DocChat() {
           if (job.id !== initialJob) throw new ConversationUnavailable();
           chatId = job.conversation_id;
         }
-        const detail = chatId ? await docFetch(conversationDetailPath(chatId), conversationDetail) : null;
+        const [detail, opened] = await Promise.all([
+          chatId ? docFetch(conversationDetailPath(chatId), conversationDetail) : null,
+          chatId ? openedChat(chatId, conversations) : [],
+        ]);
         if (retired.current) return;
+        if (opened.length) setRecent((rows) => [...rows, ...opened]);
         if (initialJob && !detail?.child_jobs.some((job) => job.id === initialJob)) throw new ConversationUnavailable();
         const { privateSession, privateTextDraft } = await sessionModule();
         const session = await privateSession()?.verify({ fresh: false });
@@ -5494,7 +5532,7 @@ function DocChat() {
     const panel = chatsPanel.current;
     if (event.key === "Escape") return closeChats();
     if (event.key !== "Tab" || !panel) return;
-    const targets = [...panel.querySelectorAll<HTMLElement>("a[href], button:not(:disabled)")];
+    const targets = [...panel.querySelectorAll<HTMLElement>("a[href], button:not(:disabled), input")];
     const [first, last] = event.shiftKey ? [targets.at(-1), targets[0]] : [targets[0], targets.at(-1)];
     if (panel.contains(document.activeElement) && document.activeElement !== last) return;
     event.preventDefault();
@@ -5510,8 +5548,9 @@ function DocChat() {
   // On a slow phone the drawer can open before the list arrives; focus moves to the current chat once it shows,
   // unless the partner has moved focus since the drawer placed it.
   const sharedChats = shared.filter(({ share_id }) => share_id !== initialShare || !shareUnavailable);
+  const listedChats = viewedChats(recent, view);
   const currentListed =
-    recent.some((chat) => chat.id === id) || sharedChats.some(({ share_id }) => share_id === initialShare);
+    listedChats.some((chat) => chat.id === id) || sharedChats.some(({ share_id }) => share_id === initialShare);
   const drawerFocus = useRef<HTMLElement | null>(null);
   useEffect(() => {
     if (!chatsOpen) {
@@ -5524,6 +5563,86 @@ function DocChat() {
     drawerFocus.current?.focus();
   }, [chatsOpen, currentListed]);
 
+  function replaceChat(row: Conversation) {
+    setRecent((rows) =>
+      rows.some((chat) => chat.id === row.id) ? rows.map((chat) => (chat.id === row.id ? row : chat)) : [...rows, row],
+    );
+  }
+
+  // One chat's changes reach the Engine in the order the partner made them, so Undo always lands after Archive.
+  const chatWrites = useRef(new Map<string, Promise<void>>());
+  function changeChat(chatId: string, change: ChatChange) {
+    const before = recent.find((chat) => chat.id === chatId);
+    const shownTitle = title;
+    const list = chatView.hold();
+    chatView.supersede();
+    if (before) replaceChat(applyChange(before, change));
+    if (chatId === id && change.kind === "title" && change.title) setTitle(change.title);
+    setArchivedChat(change.kind === "archive" && change.archived && !view.archived ? chatId : null);
+    setChangeFailed(false);
+    function undo() {
+      // Another view's list never takes back a row it did not read.
+      if (before && list.current()) replaceChat(before);
+      if (chatId === id) setTitle(shownTitle);
+      setArchivedChat(null);
+    }
+    const queued = chatWrites.current.get(chatId) ?? Promise.resolve();
+    const write: Promise<void> = queued.then(() =>
+      saveChange(chatId, change, () => chatWrites.current.get(chatId) === write, undo),
+    );
+    chatWrites.current.set(chatId, write);
+    void write.then(() => {
+      if (chatWrites.current.get(chatId) === write) chatWrites.current.delete(chatId);
+    });
+  }
+
+  /** A refused write puts the row back; once the Engine has saved it, a failed reread keeps what the partner sees. */
+  async function saveChange(chatId: string, change: ChatChange, newest: () => boolean, undo: () => void) {
+    const { path, body } = changeRequest(chatId, change);
+    try {
+      await docFetch(path, changedChat, { body });
+    } catch (error) {
+      if (retired.current) return;
+      if (newest()) undo();
+      if (change.kind !== "seen") setChangeFailed(true);
+      reportDocReadFailure("change chat", error);
+      return;
+    }
+    chatView.supersede();
+    if (change.kind === "seen" || !newest()) return;
+    await rereadChat(chatId, change.kind === "title", newest).catch((error: unknown) => {
+      if (!retired.current) reportDocReadFailure("refresh changed chat", error);
+    });
+  }
+
+  /** The saved row stays only in a search it still matches; the open chat's header shows its saved name. */
+  async function rereadChat(chatId: string, renamed: boolean, newest: () => boolean) {
+    const list = chatView.hold();
+    const [row] = (await docFetch(chatReadPath(chatId, list.view.q), conversationList)).conversations;
+    if (retired.current || !newest() || !list.current()) return;
+    if (row) replaceChat(row);
+    else if (list.view.q.trim()) setRecent((rows) => rows.filter((chat) => chat.id !== chatId));
+    if (chatId !== id || !(row || renamed)) return;
+    // A rename can take the open chat out of the search, so its header reads the row without the search.
+    const [opened] = row ? [row] : (await docFetch(chatReadPath(chatId), conversationList)).conversations;
+    if (opened && !retired.current && newest()) setTitle(opened.title);
+  }
+
+  // Opening a chat, or an answer landing while it shows, marks the chat seen once; Mark unread then holds.
+  const seenAnswer = useRef("");
+  const answeredId = turns.filter((turn) => turn.state === "answered").at(-1)?.id ?? "";
+  const openUnseen = recent.find((chat) => chat.id === id)?.unseen;
+  const markSeen = useEffectEvent((chatId: string) => changeChat(chatId, { kind: "seen", unseen: false }));
+  useEffect(() => {
+    // Until the chat's read state is known there is nothing to mark, and opening still counts once it arrives.
+    if (!ready || !id || initialShare !== null || openUnseen === undefined) return;
+    const key = `${id} ${answeredId}`;
+    if (seenAnswer.current === key) return;
+    const opening = !seenAnswer.current.startsWith(`${id} `);
+    seenAnswer.current = key;
+    if (opening ? openUnseen : answeredId && !document.hidden) markSeen(id);
+  }, [ready, id, answeredId, openUnseen]);
+
   function closeChats() {
     setChatsOpen(false);
     chatsToggle.current?.focus();
@@ -5531,14 +5650,17 @@ function DocChat() {
 
   function loadOlder() {
     if (!nextBefore) return;
+    const list = chatView.hold();
     void run("loadFailed", async () => {
       try {
-        const page = await docFetch(`/conversations?before=${encodeURIComponent(nextBefore)}`, conversationList);
-        if (retired.current) return;
+        const page = await docFetch(chatListPath(list.view, nextBefore), conversationList);
+        if (retired.current || !list.current()) return;
         setRecent((rows) => [...new Map([...rows, ...page.conversations].map((chat) => [chat.id, chat])).values()]);
         setNextBefore(page.next_before);
         setOlderFailed(false);
       } catch (error) {
+        // An older page of a view the partner has left cannot stop the chat.
+        if (retired.current || !list.current()) return;
         setOlderFailed(true);
         throw error;
       }
@@ -5566,6 +5688,7 @@ function DocChat() {
         id: chatId,
         title: chatTitle,
         created_at: turn.created_at,
+        unseen: false,
       };
       return [{ ...chat, last_message_at: turn.created_at }, ...rows.filter((row) => row.id !== chatId)];
     });
@@ -5813,7 +5936,10 @@ function DocChat() {
     else if (file) chooseDocument(file);
   }
 
-  const noChats = ready && recent.length === 0 && sharedChats.length === 0;
+  const allChats = isDefaultView(view);
+  // A shared copy never makes the private chat ready, but its sidebar list is loaded once the partner is known.
+  const noChats = partner !== undefined && listedChats.length === 0 && (!allChats || sharedChats.length === 0);
+  const emptyText = view.q.trim() ? "No chats match" : view.archived ? "No archived chats" : "No conversations yet";
   const newEmptyChat = ready && !id && !pendingAsk;
   const [findRequest, setFindRequest] = useState(0);
   const findReturn = useRef<HTMLElement | null>(null);
@@ -6765,7 +6891,24 @@ function DocChat() {
             <span className="doc-chat__separator" aria-hidden="true">
               {" / "}
             </span>
-            {chatTitle}
+            {renamingTitle && id ? (
+              <TitleEditor
+                title={recent.find((chat) => chat.id === id)?.custom_title ?? chatTitle}
+                onSave={(name) => changeChat(id, { kind: "title", title: name })}
+                onClose={() => setRenamingTitle(false)}
+              />
+            ) : id && !outreachOrigin ? (
+              <button
+                className="doc-chat__title-edit"
+                type="button"
+                title="Rename chat"
+                onClick={() => setRenamingTitle(true)}
+              >
+                {chatTitle}
+              </button>
+            ) : (
+              chatTitle
+            )}
           </span>,
           topbarTitle,
         )}
@@ -6777,9 +6920,18 @@ function DocChat() {
           data-open={chatsOpen || undefined}
           aria-label="Chats"
         >
-          <div className="doc-chat__chats-head">{newChat("doc-chat__list-new")}</div>
+          <div className="doc-chat__chats-head">
+            <ChatSearch view={view} onView={setView} />
+            <ArchivedToggle view={view} onView={setView} />
+            {newChat("doc-chat__list-new")}
+          </div>
+          {archivedChat && (
+            <ArchivedNotice onUndo={() => changeChat(archivedChat, { kind: "archive", archived: false })} />
+          )}
+          {viewFailed && <p role="status">Chats could not be loaded</p>}
+          {changeFailed && <p role="status">Chat could not be changed</p>}
           <ul>
-            {recent.map((chat) => {
+            {listedChats.map((chat) => {
               const current = chat.id === id && ready && latest;
               const timestamp = chat.last_message_at ?? chat.created_at;
               const time = chatTime(timestamp, today);
@@ -6792,33 +6944,34 @@ function DocChat() {
                     : null
                 : chat.state;
               return (
-                <li key={chat.id}>
-                  <a href={chatHref(chat.id)} aria-current={chat.id === id ? "page" : undefined}>
-                    <span className="doc-chat__chat-name">{chat.title}</span>
-                    <time dateTime={timestamp} title={time.full}>
-                      {time.short === time.full ? (
-                        time.full
-                      ) : (
-                        <>
-                          <span className="doc-chat__time-full">{time.full}</span>
-                          <span className="doc-chat__time-short">{time.short}</span>
-                        </>
-                      )}
-                    </time>
-                    {mark && (
-                      <span className="doc-chat__chat-mark" data-mark={mark}>
-                        {mark === "working" && <Icon path={icons.spinner} />}
-                        <span className="sr-only">
-                          {mark === "working" ? "Doc is working" : "Needs your attention"}
-                        </span>
-                      </span>
+                <ChatRow
+                  key={chat.id}
+                  chat={chat}
+                  href={chatHref(chat.id)}
+                  current={chat.id === id}
+                  onChange={(change) => changeChat(chat.id, change)}
+                >
+                  <time dateTime={timestamp} title={time.full}>
+                    {time.short === time.full ? (
+                      time.full
+                    ) : (
+                      <>
+                        <span className="doc-chat__time-full">{time.full}</span>
+                        <span className="doc-chat__time-short">{time.short}</span>
+                      </>
                     )}
-                  </a>
-                </li>
+                  </time>
+                  {mark && (
+                    <span className="doc-chat__chat-mark" data-mark={mark}>
+                      {mark === "working" && <Icon path={icons.spinner} />}
+                      <span className="sr-only">{mark === "working" ? "Doc is working" : "Needs your attention"}</span>
+                    </span>
+                  )}
+                </ChatRow>
               );
             })}
           </ul>
-          {sharedChats.length > 0 && (
+          {allChats && sharedChats.length > 0 && (
             <>
               <p id="docSharedChats">Shared with me</p>
               <ul aria-labelledby="docSharedChats">
@@ -6833,7 +6986,7 @@ function DocChat() {
               </ul>
             </>
           )}
-          {noChats && <p>No conversations yet</p>}
+          {noChats && <p>{emptyText}</p>}
           {nextBefore && (
             <button className="doc-chat__older" type="button" aria-disabled={busy || undefined} onClick={loadOlder}>
               Older chats

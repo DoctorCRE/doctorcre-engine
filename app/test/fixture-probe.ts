@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { startFixtureServer } from "../scripts/fixture-server.mjs";
 
@@ -70,7 +69,6 @@ type Options = {
   expected?: string | null;
   env?: NodeJS.ProcessEnv;
   signal?: AbortSignal;
-  delayMs?: number;
   scenario?: "early-exit" | "never-ready" | "early-ready" | "ignore-close";
   acquisitionMs?: number;
   scheduleExercise?: (callback: () => void) => () => void;
@@ -89,7 +87,6 @@ export function fixtureProbe(options: Options = {}) {
         server: options.server,
         root: options.root,
         expected: options.expected,
-        delayMs: options.delayMs,
         scenario: options.scenario,
       }),
     ],
@@ -264,7 +261,6 @@ async function runFixtureChild() {
       "expected" in input && (typeof input.expected === "string" || input.expected === null)
         ? input.expected
         : undefined,
-    delayMs: "delayMs" in input && typeof input.delayMs === "number" ? input.delayMs : 0,
     scenario: "scenario" in input && typeof input.scenario === "string" ? input.scenario : undefined,
   };
   let closing = false;
@@ -291,7 +287,6 @@ async function runFixtureChild() {
       interval = setInterval(() => {}, 1000);
       return;
     }
-    if (options.delayMs) await delay(options.delayMs);
     if (options.scenario === "early-ready" || options.scenario === "ignore-close") {
       process.send?.({ origin: "http://127.0.0.1:1", fixturePid: process.pid });
       return;
@@ -345,7 +340,6 @@ function childSource(): string {
   return `
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { setTimeout as delay } from "node:timers/promises";
 const root = ${JSON.stringify(new URL("../", import.meta.url).pathname)};
 const capability = {};
 ${FixtureOwnershipError.toString()}

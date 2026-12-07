@@ -74,7 +74,7 @@ test("the portal shell renders one header, escaped text and only scoped website 
 
 test("share bookmarks redirect without old credentials and migrated assets stay behind the portal", async () => {
   const share = "https://share.example.test";
-  const portal = "https://client.example.test";
+  const portal = "https://portal.doctorcre.com";
   const lookedUp: string[] = [];
   const passed: Request[] = [];
   const env = {

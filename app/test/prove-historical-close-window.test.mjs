@@ -121,32 +121,58 @@ test('containing release with unreachable CDP exits 78',async t=>{
 test('containing release without signed-in session exits 78',async t=>{
   assert.equal((await cli(t,'equal')).code,78);
 });
-for (const mode of ['late launch','stalled evaluation']) test(`deadline cleans owned browser after ${mode}`,async t=>{
-  const f=await fixture(t); let alive=0;
+for (const mode of ['late launch','stalled evaluation']) test(`deadline cleans owned browser after ${mode}`, async t=>{
+  const f=await fixture(t);
+  const ready=Promise.withResolvers(), release=Promise.withResolvers(), closed=Promise.withResolvers();
+  let alive=0;
   const engine={async launch(){
-    if(mode==='late launch') await new Promise(resolve=>setTimeout(resolve,150));
+    if (mode==='late launch') { ready.resolve(); await release.promise; }
     alive++;
-    return {close:async()=>{alive=0;},newPage:async()=>({route:async()=>{},goto:()=>new Promise(()=>{})})};
+    return {
+      close:async()=>{alive=0; closed.resolve();},
+      newPage:async()=>({route:async()=>{},goto:()=>{ready.resolve(); return new Promise(()=>{});}}),
+    };
   }};
-  await assert.rejects(prove({origin:f.origin,expectedCommit:f.expected,timeoutMs:70,fixture:true,engine}),{exitCode:78});
-  await new Promise(resolve=>setTimeout(resolve,200)); assert.equal(alive,0);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const expired=assert.rejects(prove({origin:f.origin,expectedCommit:f.expected,timeoutMs:5000,fixture:true,engine}),{exitCode:78});
+  await ready.promise;
+  t.mock.timers.tick(5000);
+  await expired;
+  release.resolve();
+  await closed.promise;
+  assert.equal(alive,0);
 });
 test('containing release assertion failure exits 1 through CLI',async t=>{
   const result=await cli(t,'assertion',['--fixture']); assert.equal(result.code,1,JSON.stringify(result));
 });
-for (const mode of ['late launch','stalled evaluation']) test(`real browser is disconnected after proof ${mode}`,async t=>{
-  const f=await fixture(t); let owned;
+for (const mode of ['late launch','stalled evaluation']) test(`real browser is disconnected after proof ${mode}`, async t=>{
+  const f=await fixture(t);
+  const ready=Promise.withResolvers(), release=Promise.withResolvers();
   const engine={async launch(options){
-    owned=await rawChromium.launch({...options,timeout:10000,args:[...CHROMIUM_SAFETY_ARGS, ...(options.args || [])]});
-    if(mode==='late launch') await new Promise(resolve=>setTimeout(resolve,1000));
-    else {
+    const owned=await rawChromium.launch({...options,timeout:10000,args:[...CHROMIUM_SAFETY_ARGS, ...(options.args || [])]});
+    const disconnected=new Promise(resolve=>owned.once('disconnected',resolve));
+    t.after(()=>owned.close());
+    if (mode==='late launch') {
+      ready.resolve({owned,disconnected});
+      await release.promise;
+    } else {
       const newPage=owned.newPage.bind(owned);
-      owned.newPage=async()=>{const page=await newPage();await page.route('**/*',route=>route.fulfill({contentType:'text/html',body:'<title>Stall</title>'}));page.goto=()=>page.evaluate(()=>new Promise(()=>{}));return page;};
+      owned.newPage=async()=>{
+        const page=await newPage();
+        page.goto=()=>{ready.resolve({owned,disconnected}); return new Promise(()=>{});};
+        return page;
+      };
     }
     return owned;
   }};
-  await assert.rejects(prove({origin:f.origin,expectedCommit:f.expected,timeoutMs:700,fixture:true,engine}),{exitCode:78});
-  await new Promise(resolve=>setTimeout(resolve,1400)); assert.ok(owned); assert.equal(owned.isConnected(),false);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const expired=assert.rejects(prove({origin:f.origin,expectedCommit:f.expected,timeoutMs:10000,fixture:true,engine}),{exitCode:78});
+  const {owned,disconnected}=await ready.promise;
+  t.mock.timers.tick(10000);
+  await expired;
+  release.resolve();
+  await disconnected;
+  assert.equal(owned.isConnected(),false);
 });
 
 test('signed-in natural fixture passes normalized deal labels while borrowed browser survives',async t=>{
@@ -192,21 +218,26 @@ test('late borrowed CDP page closes before disconnect, preserving existing tabs'
   const before = await rawChromium.connectOverCDP(endpoint);
   const count = before.contexts()[0].pages().length;
   await before.close();
-  let acquired = false;
+  const ready = Promise.withResolvers(), release = Promise.withResolvers();
   const engine = { async connectOverCDP(...args) {
     const connection = await rawChromium.connectOverCDP(...args);
     const context = connection.contexts()[0], newPage = context.newPage.bind(context);
     context.newPage = async () => {
       const page = await newPage();
-      acquired = true;
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      ready.resolve(page);
+      await release.promise;
       return page;
     };
     return connection;
   } };
-  await assert.rejects(prove({ origin: f.origin, expectedCommit: f.expected, cdpUrl: endpoint, timeoutMs: 700, engine }), { exitCode: 78 });
-  await new Promise(resolve => setTimeout(resolve, 1200));
-  assert.equal(acquired, true);
+  t.mock.timers.enable({apis:['setTimeout']});
+  const expired = assert.rejects(prove({ origin: f.origin, expectedCommit: f.expected, cdpUrl: endpoint, timeoutMs: 5000, engine }), { exitCode: 78 });
+  const latePage = await ready.promise;
+  t.mock.timers.tick(5000);
+  release.resolve();
+  await expired;
+  t.mock.timers.reset();
+  assert.equal(latePage.isClosed(), true);
   const fresh = await rawChromium.connectOverCDP(endpoint);
   try {
     assert.equal(fresh.contexts()[0].pages().length, count, 'no proof-owned tab survives through fresh CDP connection');

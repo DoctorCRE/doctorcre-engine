@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import { test } from "node:test";
 import { setImmediate } from "node:timers/promises";
 import vm, { type Module, type SourceTextModule } from "node:vm";
-import { isMainThread, Worker, workerData } from "node:worker_threads";
+import { isMainThread, parentPort, Worker, workerData } from "node:worker_threads";
 import { JSDOM, VirtualConsole } from "jsdom";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import {
@@ -86,10 +86,11 @@ function choose(root: ParentNode, amount: string) {
 }
 
 async function until(check: () => unknown, message: string) {
-  const deadline = performance.now() + 2500;
+  const signal = AbortSignal.timeout(2500);
   while (!check()) {
-    assert.ok(performance.now() < deadline, message);
-    await setImmediate();
+    await setImmediate(undefined, { signal }).catch((cause: unknown) => {
+      throw new Error(message, { cause });
+    });
   }
 }
 
@@ -300,7 +301,7 @@ async function runScenario(scenario: Scenario) {
       await noApply();
       assert.equal(buttons(doc, emptyApplyAction).filter(enabled).length, 0);
       await ready(() => skillReadPending, "The background skill read did not start");
-      return;
+      return writes().length;
     }
 
     const openReview = () => {
@@ -437,7 +438,7 @@ async function runScenario(scenario: Scenario) {
     assert.ok(section);
     assert.equal(buttons(section, reviewAction).length, 0, "The handled invoice is no longer available for review");
     assert.equal(sends().length, scenario === "timeout" || scenario === "conflict" ? 2 : 1);
-    assert.equal(writes().length, scenario === "conflict" ? 2 : 1);
+    return writes().length;
   } finally {
     dom?.window.document.getElementById("panelClose")?.click();
     delayedRead.resolve();
@@ -455,26 +456,34 @@ async function runScenario(scenario: Scenario) {
 
 function isolatedPage(scenario: Scenario) {
   // The pinned check uses no VM module flag. Enable it only in the JSDOM worker.
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<number>((resolve, reject) => {
     const worker = new Worker(new URL(import.meta.url), {
       workerData: scenario,
       execArgv: ["--experimental-vm-modules", "--disable-warning=ExperimentalWarning"],
     });
-    worker.on("error", reject);
-    worker.on("exit", (code) => {
-      if (code === 0) resolve();
+    let writes: unknown;
+    worker.once("message", (count: unknown) => {
+      writes = count;
+    });
+    worker.once("error", reject);
+    worker.once("exit", (code) => {
+      if (code === 0 && typeof writes === "number") resolve(writes);
       else reject(new Error(`Deal Overview worker exited with code ${code}`));
     });
   });
 }
 
 if (isMainThread) {
-  test("Deal Overview confirms the selected $600 invoice before the App forwards it", () => isolatedPage("success"));
-  test("a version conflict refreshes the installment and the next confirmation uses a new key", () =>
-    isolatedPage("conflict"));
-  test("an apply deadline releases confirmation and retry uses the original request", () => isolatedPage("timeout"));
-  test("a single installment still needs partner confirmation", () => isolatedPage("single"));
-  test("an email with no installment has no enabled apply action", () => isolatedPage("empty"));
+  test("Deal Overview confirms the selected $600 invoice before the App forwards it", async () =>
+    assert.equal(await isolatedPage("success"), 1));
+  test("a version conflict refreshes the installment and the next confirmation uses a new key", async () =>
+    assert.equal(await isolatedPage("conflict"), 2));
+  test("an apply deadline releases confirmation and retry uses the original request", async () =>
+    assert.equal(await isolatedPage("timeout"), 1));
+  test("a single installment still needs partner confirmation", async () =>
+    assert.equal(await isolatedPage("single"), 1));
+  test("an email with no installment has no enabled apply action", async () =>
+    assert.equal(await isolatedPage("empty"), 0));
 } else {
   const scenario: unknown = workerData;
   assert.ok(
@@ -484,5 +493,5 @@ if (isMainThread) {
       scenario === "single" ||
       scenario === "empty",
   );
-  await runScenario(scenario);
+  parentPort?.postMessage(await runScenario(scenario));
 }

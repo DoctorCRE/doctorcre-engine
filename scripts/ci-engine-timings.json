@@ -67,7 +67,6 @@
 		"engine/deal-field.test.ts": 2954,
 		"engine/deal-phase.test.ts": 1552,
 		"engine/deal-update.test.ts": 2159,
-		"engine/dealroom-redirect/worker.test.ts": 28,
 		"engine/deals/activity-find.test.ts": 1834,
 		"engine/deals/attention-alerts.test.ts": 9128,
 		"engine/deals/attention.property.test.ts": 606,

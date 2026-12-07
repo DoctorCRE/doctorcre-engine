@@ -6,6 +6,11 @@ import { createQaServer } from "../scripts/qa-fixture-server.mjs";
 import { chromium } from "./browser-harness.mjs";
 import { homeReminder, homeReminderDashboard } from "./fixtures/home-reminder.ts";
 
+const nextPaint = (page: Page) =>
+  page.evaluate(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))),
+  );
+
 const captures = "out/test-artifacts/keyboard-shortcuts";
 const server = await (await createQaServer()).start();
 const browser = await chromium.launch();
@@ -115,7 +120,7 @@ async function stays(page: Page, path: string) {
   page.on("framenavigated", (frame) => {
     if (frame === page.mainFrame()) navigations.push(frame.url());
   });
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.deepEqual(navigations, []);
   assert.equal(pathOf(page), path);
 }
@@ -140,9 +145,15 @@ test("g x h and a timed-out g do not navigate", async (t) => {
   await page.keyboard.press("x");
   await page.keyboard.press("h");
   await stays(page, "/leads");
-  await page.keyboard.press("g");
-  await page.waitForTimeout(1100);
-  await page.keyboard.press("h");
+  const prevented = await page.evaluate(() =>
+    ["g", "h"].map((key, index) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      Object.defineProperty(event, "timeStamp", { value: index * 1100 });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    }),
+  );
+  assert.deepEqual(prevented, [false, false]);
   await stays(page, "/leads");
 });
 
@@ -390,7 +401,7 @@ test("composing and Ctrl+'/' are not handled", async (t) => {
     }),
   );
   assert.deepEqual(prevented, [false, false, false, false]);
-  await page.waitForTimeout(200);
+  await nextPaint(page);
   assert.equal(await page.locator("dialog[open]").count(), 0);
 });
 
@@ -805,7 +816,7 @@ test("E and S do nothing in a text box or an open item", async (t) => {
   }, name);
   await page.keyboard.press("e");
   await page.keyboard.press("s");
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await doneToast().count(), 0);
   assert.equal(await snooze().count(), 0);
   assert.equal(await page.locator("[data-inbox-row] h3 a:visible").first().getAttribute("aria-expanded"), "true");
@@ -834,7 +845,7 @@ test("E and S do nothing on another row while an item is open", async (t) => {
   assert.equal(await page.evaluate(() => document.activeElement?.closest(".home-inline-review") !== null), true);
   await page.keyboard.press("e");
   await page.keyboard.press("s");
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await page.locator(".toast").filter({ hasText: "Marked done" }).count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0);
 });
@@ -849,7 +860,7 @@ test("E and S do nothing on a focused row whose buttons are hidden", async (t) =
   });
   await page.keyboard.press("e");
   await page.keyboard.press("s");
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await page.locator(".toast").filter({ hasText: "Marked done" }).count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0);
 });
@@ -862,7 +873,7 @@ test("g then e or s is swallowed and acts on no row", async (t) => {
     await page.keyboard.press("g");
     await page.keyboard.press(key);
   }
-  await page.waitForTimeout(400);
+  await nextPaint(page);
   assert.equal(await page.locator(".toast").filter({ hasText: "Marked done" }).count(), 0);
   assert.equal(await page.getByRole("dialog", { name: "Snooze cards" }).count(), 0);
   await stays(page, "/");

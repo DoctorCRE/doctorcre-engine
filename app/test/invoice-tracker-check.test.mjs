@@ -30,13 +30,18 @@ test('invoice dates use the shared calendar rule with strict date-only inputs',a
   await assert.rejects(adapter.markInvoicePaid({commission_id:data.entries[0].commission_id,base_version:1,received_on:day,idempotency_key:day}),e=>e.payload.error==='invalid_received_on',day);
  }
 });
-test('receipt transport bounds a hung fetch and hung body without replay',async()=>{
+test('receipt transport bounds a hung fetch and hung body without replay',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
  for(const phase of ['fetch','body']){
   let writes=0,signal;
+   const bodyStarted = Promise.withResolvers();
   const client=createLiveClient({writeTimeoutMs:20,fetchImpl:async(_,init)=>{writes++;signal=init.signal;
-   return phase==='fetch'?new Promise(()=>{}):{ok:true,json:()=>new Promise(()=>{})};}});
-  const outcome=await Promise.race([client.markInvoicePaid({commission_id:'demo',base_version:1,received_on:today,idempotency_key:'hung'}).then(()=> 'success',()=> 'bounded'),new Promise(resolve=>setTimeout(()=>resolve('hung'),150))]);
-  assert.equal(outcome,'bounded',phase);assert.equal(writes,1);assert.equal(signal.aborted,true);
+    return phase==='fetch'?new Promise(()=>{}):{ok:true,json:()=>{bodyStarted.resolve();return new Promise(()=>{});}};}});
+   const pending=client.markInvoicePaid({commission_id:'demo',base_version:1,received_on:today,idempotency_key:'hung'});
+   if(phase==='body') await bodyStarted.promise;
+   t.mock.timers.tick(20);
+   await assert.rejects(pending);
+   assert.equal(writes,1);assert.equal(signal.aborted,true);
  }
 });
 test('awaiting is a normal closed-deal state; commission amounts remain separate from benefits',()=>{
