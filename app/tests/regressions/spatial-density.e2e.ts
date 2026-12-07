@@ -288,10 +288,6 @@ async function stubHome(app: App, browser: Browser, dashboard = homeDashboard, m
     meetings: { state: "ready", items: meetings },
     reminders: { state: "empty", late: [], upcoming: [] },
   });
-  await stubJson(app, browser, /\/api\/engine\/weekly-reviews\?/, {
-    items: [],
-    open_deals: { count: 160, parked_count: 0, unit: "deals", revision: 1 },
-  });
 }
 /** Every Home tile over-full: more rows than any tile's frame holds. */
 async function stubHeavyHome(app: App, browser: Browser) {
@@ -394,8 +390,18 @@ type HomeFit = Awaited<ReturnType<typeof homeFit>>;
 function homeFit(browser: Browser) {
   return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
-    const grid = document.querySelector(".home-bento-grid")?.getBoundingClientRect();
+    const gridElement = document.querySelector(".home-bento-grid");
+    const grid = gridElement?.getBoundingClientRect();
+    const gaps = gridElement && getComputedStyle(gridElement);
+    const halfRow = gaps ? (Number.parseFloat(gaps.rowGap) || 0) / 2 : 0;
+    const halfColumn = gaps ? (Number.parseFloat(gaps.columnGap) || 0) / 2 : 0;
     const tiles = [...document.querySelectorAll(".home-bento-grid > *")].map((tile) => tile.getBoundingClientRect());
+    // Each tile owns half of the gap around it, so separated cards still tile the grid without holes.
+    const footprint = (tile: DOMRect) =>
+      grid
+        ? Math.max(0, Math.min(tile.right + halfColumn, grid.right) - Math.max(tile.left - halfColumn, grid.left)) *
+          Math.max(0, Math.min(tile.bottom + halfRow, grid.bottom) - Math.max(tile.top - halfRow, grid.top))
+        : 0;
     const box = slot?.getBoundingClientRect();
     const style = slot && getComputedStyle(slot);
     const left = box && style ? box.left + Number.parseFloat(style.paddingLeft) : 0;
@@ -407,8 +413,8 @@ function homeFit(browser: Browser) {
       gridHeight: grid?.height ?? 0,
       gutter: grid ? Math.max(grid.left - left, right - grid.right) : Number.POSITIVE_INFINITY,
       spill: Math.max(0, ...tiles.map((tile) => tile.bottom - (grid?.bottom ?? 0))),
-      // Tiles cover the grid but for its hairline seams: an omitted tile leaves no hole.
-      cover: grid ? tiles.reduce((sum, tile) => sum + tile.width * tile.height, 0) / (grid.width * grid.height) : 0,
+      // Tiles and their shared gaps cover the grid: an omitted tile leaves a hole.
+      cover: grid ? tiles.reduce((sum, tile) => sum + footprint(tile), 0) / (grid.width * grid.height) : 0,
     };
   });
 }

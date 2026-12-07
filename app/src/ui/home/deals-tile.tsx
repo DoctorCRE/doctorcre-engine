@@ -1,10 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { pageScroller, TOUCH_LAYOUT } from "../../../js/touch-layout.js";
 import { mountRecordPanel } from "../record-panel";
 import { BoardSnapshot, type SnapshotCount } from "./board-snapshot.tsx";
-import { dealsAtAGlance, reviewCounts, reviewWeek } from "./deal-tiles";
+import { dealsAtAGlance } from "./deal-tiles";
 
 const sibling = (path: string) => import(new URL(path, import.meta.url).href);
 
@@ -18,52 +18,16 @@ async function readDeals(signal: AbortSignal) {
   return dealsAtAGlance(board, Object.assign({}, ...rules));
 }
 
-async function readDealReview(week: string, signal: AbortSignal) {
-  const { sessionFetch } = await sibling("./private-session.js");
-  const response: Response = await sessionFetch(`/api/engine/weekly-reviews?week_of=${week}`, {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-  });
-  if (!response.ok) throw Error("Monday review unavailable");
-  return reviewCounts(await response.json());
-}
-
-export type HomeDealsData = Awaited<ReturnType<typeof readDeals>> & {
-  /** Undefined while the Monday review loads, null when it failed before any read landed. */
-  review: Awaited<ReturnType<typeof readDealReview>> | null | undefined;
-  /** The last Monday review read failed, so a review shown is the one before it. */
-  reviewFailed: boolean;
-};
+export type HomeDealsData = Awaited<ReturnType<typeof readDeals>>;
 export type AttentionDeal = HomeDealsData["attention"][number];
 
-export function homeDealsQueryKey(today: string) {
-  return ["home-deals", reviewWeek(today)] as const;
-}
-
-export function homeDealReviewQueryKey(today: string) {
-  return [...homeDealsQueryKey(today), "review"] as const;
-}
-
-export function useHomeDeals(enabled: boolean, today: string) {
+export function useHomeDeals(enabled: boolean) {
   const board = useQuery({
     enabled,
-    queryKey: homeDealsQueryKey(today),
+    queryKey: ["home-deals"],
     queryFn: ({ signal }) => readDeals(signal),
   });
-  const review = useQuery({
-    enabled,
-    queryKey: homeDealReviewQueryKey(today),
-    queryFn: ({ queryKey: [, week], signal }) => readDealReview(week, signal),
-  });
-  const data = useMemo<HomeDealsData | undefined>(
-    () =>
-      board.data && {
-        ...board.data,
-        review: review.data ?? (review.isError ? null : undefined),
-        reviewFailed: review.isError,
-      },
-    [board.data, review.data, review.isError],
-  );
-  return { data, isError: board.isError, isPending: board.isPending };
+  return { data: board.data, isError: board.isError, isPending: board.isPending };
 }
 
 const noAttention: readonly AttentionDeal[] = [];
@@ -190,14 +154,13 @@ export function DealBoardSnapshot({
     };
   }, [controller, loaded, panelRef, partner, readItem]);
 
-  const review = data?.review;
-  // The engine's open-deal count and Monday review parked count arrive with the review; the rest come from the board.
+  // The board's active, non-parked Local Deals from Research onward; Active is the other three's sum.
   const counts: SnapshotCount[] = data
     ? [
-        ...(review?.open == null ? [] : ([["active", review.open]] as const)),
-        ["need attention", data.attention.length],
-        ["no next step", data.missingNextStep],
-        ...(review ? ([["parked", review.parked]] as const) : []),
+        ["Active", data.stages.active],
+        ["Negotiating", data.stages.negotiating],
+        ["Site Selection", data.stages.siteSelection],
+        ["Closing Soon", data.stages.closingSoon],
       ]
     : [];
 
@@ -208,15 +171,7 @@ export function DealBoardSnapshot({
         icon="deals"
         href="/deals"
         status={data ? null : unavailable ? "Deals unavailable." : isPending ? "Loading deals…" : null}
-        note={
-          data && unavailable
-            ? "Counts may be out of date."
-            : review === null
-              ? "Active and parked counts unavailable."
-              : data?.reviewFailed
-                ? "Counts may be out of date."
-                : null
-        }
+        note={data && unavailable ? "Counts may be out of date." : null}
         counts={counts}
         sectionRef={section}
         headingRef={heading}

@@ -160,33 +160,17 @@ const deals = [
   deal(4, "Research", { operating_state: "parked", attention: true }),
   deal(5, "Research", { workspace_kind: "national_account" }),
 ];
-const reviewDeal = (state: string, workspace_kind: string, operating_state: string) => ({
-  deal_id: id(500),
-  state,
-  workspace_kind,
-  operating_state,
-  reviewed: null,
-});
-const reviewItems = [
-  { ...reviewDeal("open", "team", "active"), reviewed: { by: "joe" } },
-  reviewDeal("open", "team", "active"),
-  reviewDeal("open", "team", "active"),
-  reviewDeal("open", "team", "parked"),
-  reviewDeal("open", "national_account", "active"),
-  reviewDeal("lost", "team", "active"),
-  { party_id: id(401), state: "open", reviewed: null },
-  { party_id: id(402), state: "open", reviewed: null },
-];
-const reviewDeals = (count: number, state: string, workspace: string, operating: string) =>
-  Array.from({ length: count }, () => reviewDeal(state, workspace, operating));
-const busyReview = [
-  ...reviewDeals(37, "open", "team", "active"),
-  ...reviewDeals(27, "open", "team", "parked"),
-  ...reviewDeals(16, "open", "national_account", "active"),
-  reviewDeal("lost", "team", "active"),
-  ...Array.from({ length: 12 }, (_, n) => ({ party_id: id(410 + n), state: "open", reviewed: null })),
-  { party_id: id(430), state: "dropped", reviewed: null },
-];
+// Ten active Local Deals across the stages, plus a Prospect, a parked deal, a closed deal and a National Account.
+const stagedDeals = [
+  ...["Research", "Site selection", "Site selection", "Negotiation", "Negotiation", "Negotiation"],
+  ...["Legal", "Diligence", "Closing", "Closing"],
+  "On Deck",
+].map((phase, n) => deal(10 + n, phase));
+stagedDeals.push(
+  deal(30, "Negotiation", { operating_state: "parked" }),
+  deal(31, "Closed"),
+  deal(32, "Legal", { workspace_kind: "national_account" }),
+);
 const criticalDate = (n: number, due_on: string) => ({
   id: id(300 + n),
   deal_id: id(101),
@@ -216,11 +200,9 @@ async function openHome(
     meetings?: (typeof sampleMeeting)[];
     touch?: boolean;
     classicScrollbars?: boolean;
-    weeklyReview?: typeof reviewItems;
     theme?: "light" | "dark";
     actor?: "joe" | "dell";
     reviewReads?: ReadonlyMap<string, unknown>;
-    openDealCount?: number | null;
     failedRead?: "deals board" | "critical dates";
     now?: string;
     timezone?: string;
@@ -279,17 +261,6 @@ async function openHome(
         schema_version: "calendar-meetings.v1",
         meetings: [{ partner: "joe", name: "Joe", state: "empty", items: [] }],
         tours: { state: tours.length ? "ready" : "empty", reason: null, items: tours },
-      },
-    }),
-  );
-  await page.route("**/api/engine/weekly-reviews?week_of=2026-11-23", (route) =>
-    route.fulfill({
-      json: {
-        items: right.weeklyReview ?? reviewItems,
-        open_deals:
-          right.openDealCount === null
-            ? { status: "unavailable" }
-            : { count: right.openDealCount ?? 3, parked_count: 1, unit: "deals", revision: 2 },
       },
     }),
   );
@@ -398,7 +369,9 @@ for (const [width, height] of [
       const utility = page.getByRole("region", { name: "Home actions" });
       assert.equal(await utility.getByRole("heading", { name: "Home", exact: true }).count(), 0);
       assert.equal(await utility.locator("time").getAttribute("datetime"), today);
-      assert.match((await utility.locator("time").textContent()) ?? "", /Wednesday, Nov 25/);
+      // The calendar page beside it shows the month and day, so the visible words name only the weekday.
+      assert.equal(await utility.locator("time").textContent(), "Wednesday");
+      await utility.getByRole("heading", { name: "Wednesday, Nov 25", exact: true }).waitFor();
       assert.doesNotMatch((await utility.textContent()) ?? "", /Good morning|Good afternoon|Good evening/);
       // The date row holds only the date and its calendar page; Cover, Catch me up and Home's own Add are gone.
       const calendar = utility.getByRole("link", { name: "Calendar, Nov 25", exact: true });
@@ -424,7 +397,7 @@ for (const [width, height] of [
         .waitFor();
       await page
         .getByRole("region", { name: "Deal Board", exact: true })
-        .getByText("3 active", { exact: true })
+        .getByText("3 Active", { exact: true })
         .waitFor();
       await page
         .getByRole("region", { name: "Today's Schedule" })
@@ -905,24 +878,16 @@ for (const [width, height] of [
   [1440, 900],
   [390, 844],
 ] as const)
-  test(`The Deal Board snapshot uses the engine open-deal count and Monday review parked count at ${width}px`, async (t) => {
-    const placed = deals.map((row) => (row.id === id(103) ? { ...row, phase: "" } : row));
-    const page = await openHome(t, width, height, [], comingUpDates, dashboard, undefined, {
-      deals: placed,
-      openDealCount: 2,
-    });
-    assert.deepEqual(await dealCounts(page), ["2 active", "2 need attention", "1 no next step", "1 parked"]);
+  test(`The Deal Board counts active Local Deals from Research onward by stage at ${width}px`, async (t) => {
+    const page = await openHome(t, width, height, [], comingUpDates, dashboard, undefined, { deals: stagedDeals });
+    // Active is the sum of the other three; the Prospect, parked, closed and National Account deals count nowhere.
+    assert.deepEqual(await dealCounts(page), ["10 Active", "3 Negotiating", "3 Site Selection", "4 Closing Soon"]);
   });
 
-test("An unavailable open-deal count leaves the Deal Board's other counts in place", async (t) => {
-  const page = await openHome(t, 390, 844, [], comingUpDates, dashboard, undefined, { openDealCount: null });
-  assert.deepEqual(await dealCounts(page), ["2 need attention", "1 no next step", "1 parked"]);
-});
-
-test("The Deal Board counts what the board flags and opens Deals, and critical dates for the next 14 days open their Calendar day", async (t) => {
+test("The Deal Board opens Deals, and critical dates for the next 14 days open their Calendar day", async (t) => {
   const page = await openHome(t, 1440, 900);
-  // A stored attention flag is not attention: only the two deals with a reason count.
-  assert.deepEqual(await dealCounts(page), ["3 active", "2 need attention", "1 no next step", "1 parked"]);
+  // Research and two Legal deals count; the parked deal and the National Account do not.
+  assert.deepEqual(await dealCounts(page), ["3 Active", "0 Negotiating", "1 Site Selection", "2 Closing Soon"]);
   assert.equal(
     await page.getByRole("region", { name: "Deal Board", exact: true }).getByRole("link").getAttribute("href"),
     "/deals",
@@ -1000,22 +965,24 @@ for (const [width, height] of [
   [1440, 900],
   [1280, 640],
 ] as const)
-  test(`At ${width}x${height} busy Deal Board counts each fit on their own line`, async (t) => {
+  test(`At ${width}x${height} each Deal Board figure fits on one line inside its well`, async (t) => {
     const page = await openHome(t, width, height, [], comingUpDates, dashboard, undefined, {
       theme: "light",
-      weeklyReview: busyReview,
-      openDealCount: 37,
+      deals: stagedDeals,
     });
-    assert.deepEqual(await dealCounts(page), ["37 active", "2 need attention", "1 no next step", "27 parked"]);
+    assert.deepEqual(await dealCounts(page), ["10 Active", "3 Negotiating", "3 Site Selection", "4 Closing Soon"]);
     const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
     for (const count of await snapshot.locator(".home-snapshot-count").all())
       assert.ok(
-        await count.evaluate(
-          (node) =>
+        await count.evaluate((node) => {
+          const figure = node.querySelector("strong");
+          return (
+            !!figure &&
             node.scrollWidth <= node.clientWidth &&
-            node.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(node).lineHeight),
-        ),
-        `${await count.textContent()} fits on one line`,
+            figure.getBoundingClientRect().height < 1.5 * parseFloat(getComputedStyle(figure).lineHeight)
+          );
+        }),
+        `${await count.textContent()} fits its well`,
       );
     assert.ok(await snapshot.evaluate((node) => node.scrollWidth <= node.clientWidth));
   });
@@ -1041,8 +1008,9 @@ for (const [width, height] of [
     const meeting = page.getByRole("region", { name: "Today's Schedule" }).locator("summary");
     const dates = dateRows(page).filter({ hasText: label });
     for (const row of [meeting, dates]) {
-      await row.scrollIntoViewIfNeeded();
+      // A full title can make its row taller than the screen, so the context line itself scrolls into view.
       const context = row === dates ? row.getByText(label, { exact: true }) : row.getByText(label, { exact: false });
+      await context.scrollIntoViewIfNeeded();
       assert.ok(
         await context.evaluate((node) => {
           const { x, y, width, height } = node.getBoundingClientRect();
@@ -1132,8 +1100,6 @@ for (const [width, height, touch, classicScrollbars, startWidth = width] of [
         meetings: [sampleMeeting],
         touch,
         classicScrollbars,
-        weeklyReview: busyReview,
-        openDealCount: 37,
       },
     );
     if (classicScrollbars) await page.addStyleTag({ content: ".home-slice::-webkit-scrollbar { width: 15px; }" });
@@ -1193,16 +1159,17 @@ test("At 1280x599 with touch both board snapshots are full touch targets", async
     touch: true,
     meetings: [sampleMeeting],
   });
-  // The title link covers its card, so the card's edges are the link's edges.
+  // The title link covers its card, so the card's edges inside its hairline border are the link's edges.
   for (const name of ["Deal Board", "Lead Board"]) {
     const card = page.getByRole("region", { name, exact: true });
     const hit = await card.evaluate((card) => {
       const link = card.querySelector("a");
       const box = card.getBoundingClientRect();
       const x = box.left + box.width / 2;
+      const edge = card.clientTop + 1;
       return (
         box.height >= 44 &&
-        [box.top + 1, box.bottom - 1].every((y) => Boolean(link?.contains(document.elementFromPoint(x, y))))
+        [box.top + edge, box.bottom - edge].every((y) => Boolean(link?.contains(document.elementFromPoint(x, y))))
       );
     });
     assert.ok(hit, `Both edges of ${name} are tappable`);
@@ -1242,7 +1209,7 @@ test("At 1280x599 wheel and touch scroll only the Focus Modal list while the pag
   }
 });
 
-test("Home caps a 959-character title and reason at one line each at 1280x599", async (t) => {
+test("Home shows a 959-character title and reason in full on their row at 1280x599", async (t) => {
   const title = "Confirm the sample practice's next site visit and the revised lease terms. ".repeat(14).slice(0, 959);
   const reason = "The practice requested further estimates for parking and the second floor. ".repeat(14).trim();
   assert.equal(title.length, 959);
@@ -1269,29 +1236,21 @@ test("Home caps a 959-character title and reason at one line each at 1280x599", 
       const row = inbox.getByRole("article").filter({ has: page.getByRole("link", { name: title, exact: true }) });
       const target = row.getByRole("link", { name: title, exact: true });
       await row.getByRole("heading", { name: title, exact: true }).waitFor();
-      const preview = await row.evaluate((node) => {
-        const fields = Array.from(node.querySelectorAll("h3 a, .inbox-why"));
-        return fields.map((field) => {
-          const style = getComputedStyle(field);
-          // The title link pads or holds open its touch target around the text; count only the text's lines.
-          const text =
-            field.getBoundingClientRect().height -
-            Number.parseFloat(style.paddingTop) -
-            Number.parseFloat(style.paddingBottom);
-          const heldOpen = field.getBoundingClientRect().height <= (Number.parseFloat(style.minHeight) || 0) + 0.5;
-          return {
-            lines: heldOpen ? 1 : text / Number.parseFloat(style.lineHeight),
-            clamp: style.webkitLineClamp,
-            overflow: style.textOverflow,
-          };
-        });
-      });
+      // An email reads without being opened: its whole title and reason wrap inside the row (owner, 2026-12-07).
+      const preview = await row.evaluate((node) =>
+        Array.from(node.querySelectorAll("h3 a, .inbox-why")).map((field) => ({
+          lines: field.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(field).lineHeight),
+          hidden: field.scrollHeight > field.clientHeight + 1 || field.scrollWidth > field.clientWidth + 1,
+          clamp: getComputedStyle(field).webkitLineClamp,
+        })),
+      );
       assert.equal(preview.length, 2);
-      for (const { lines, clamp, overflow } of preview) {
-        assert.ok(lines <= 1.05, `the preview takes ${lines} lines`);
-        assert.equal(clamp, "1");
-        assert.equal(overflow, "ellipsis");
+      for (const { lines, hidden, clamp } of preview) {
+        assert.ok(lines > 2, `the field wraps over ${lines} lines`);
+        assert.equal(hidden, false, "no words are cut off");
+        assert.equal(clamp, "none");
       }
+      assert.ok(await row.evaluate((node) => node.scrollWidth <= node.clientWidth), "the row does not overflow");
       assert.equal(await inbox.getByRole("article", { name: reason }).count(), 1);
       await target.click();
       const opened = page.getByRole("region", { name: `Details for ${title}` });
@@ -1500,7 +1459,7 @@ for (const [width, height] of [
   [1440, 900],
   [1280, 640],
 ] as const)
-  test(`At ${width}x${height} a long reminder stays short and shows its full instruction when opened`, async (t) => {
+  test(`At ${width}x${height} a long reminder shows its whole title on the row and its full instruction when opened`, async (t) => {
     const page = await openHome(t, width, height);
     const row = page
       .getByRole("region", { name: "Your Moves", exact: true })
@@ -1513,8 +1472,12 @@ for (const [width, height] of [
     assert.ok(
       await title
         .locator("a")
-        .evaluate((node) => Math.abs(node.clientHeight - parseFloat(getComputedStyle(node).lineHeight)) <= 0.5),
-      "the clamped title shows one line and none of the next",
+        .evaluate(
+          (node) =>
+            node.getBoundingClientRect().height > 1.5 * parseFloat(getComputedStyle(node).lineHeight) &&
+            node.scrollHeight <= node.clientHeight + 1,
+        ),
+      "the title wraps in full rather than cut to one line",
     );
     await row.getByRole("link", { name: longTitle }).click({ position: { x: 8, y: 8 } });
     const details = page.getByRole("region", { name: `Details for ${longTitle}` });

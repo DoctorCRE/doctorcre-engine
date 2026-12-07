@@ -123,6 +123,7 @@
   transition: background-color var(--duration-hover) var(--ease-out);
 }
 .home-snapshot > .home-tile-head { position: static; }
+.home-columns > .home-snapshot { padding-bottom: var(--space-4); }
 .home-snapshot-link {
   display: inline-flex;
   align-items: center;
@@ -139,27 +140,190 @@
 .home-snapshot-link:focus-visible { outline: none; }
 .home-snapshot:has(.home-snapshot-link:focus-visible) { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .home-snapshot > :is(.home-tile-status, .home-snapshot-note) {
-  padding: var(--space-1) var(--space-3) var(--space-2);
+  padding: var(--space-1) var(--space-4) var(--space-2);
   color: var(--fg-muted);
   font-size: var(--font-size-1);
 }
+
+/* Each count is a well: a large figure over a quiet caption. A late count turns red only while it is above zero. */
 .home-snapshot-counts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2) var(--space-3);
-  padding: var(--space-1) var(--space-3) var(--space-2);
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) 0;
 }
+.home-snapshot-counts[data-size="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .home-snapshot-count {
-  color: var(--fg-muted);
+  --tone: var(--fg);
+  display: grid;
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-3);
+  border: var(--hairline-width) solid var(--hairline);
+  border-radius: var(--radius-2);
+  background: var(--ground);
+  color: var(--fg-quiet);
   font-size: var(--font-size-1);
-  overflow-wrap: anywhere;
+  line-height: 1.3;
+  transition: border-color var(--duration-hover) var(--ease-out);
 }
+.home-snapshot:hover .home-snapshot-count { border-color: var(--hairline-strong); }
 .home-snapshot-count > strong {
-  color: var(--fg);
-  font-size: var(--font-size-2);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--tone);
+  font-size: var(--font-size-4);
   font-weight: var(--font-weight-strong);
   font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: var(--line-height-heading);
 }
+.home-snapshot-label { overflow-wrap: break-word; }
+.home-snapshot-label::first-letter { text-transform: uppercase; }
+.home-snapshot-count[data-tone="danger"] {
+  --tone: var(--status-danger-ink);
+  border-color: color-mix(in srgb, var(--tone) 32%, var(--hairline));
+  background: color-mix(in srgb, var(--tone) 7%, var(--ground));
+}
+/* A status dot beside the figure carries the tone as a shape as well as a colour. */
+.home-snapshot-count[data-tone="danger"] > strong::after {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-round);
+  background: var(--tone);
+}
+/* A tile's quiet link to its full screen, at the end of its header. */
+.home-tile-head > .home-tile-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-height: var(--touch);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-1);
+  color: var(--fg-quiet);
+  font-size: var(--font-size-1);
+  font-weight: 500;
+  text-decoration: none;
+  transition: color var(--duration-hover) var(--ease-out);
+}
+.home-tile-head > a.home-tile-link:hover,
+.home-snapshot:hover .home-tile-link { color: var(--fg); }
+a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 2px; }
+.home-tile-link > .home-tile-icon { width: 12px; height: 12px; color: inherit; }
+
+/* Home tiles are separate cards on the page ground, each with a header band over its rows. */
+.home-redesigned .home-bento-grid.home-columns {
+  gap: var(--space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.home-redesigned .home-columns > .home-bento-tile {
+  border: var(--hairline-width) solid var(--hairline);
+  border-radius: var(--panel-radius);
+  background: var(--surface-1);
+  box-shadow: var(--shadow-raised);
+}
+.home-columns > .home-bento-tile > .home-tile-head {
+  min-height: 44px;
+  padding-inline: var(--space-4) var(--space-3);
+  border-bottom: var(--hairline-width) solid var(--hairline);
+  border-start-start-radius: inherit;
+  border-start-end-radius: inherit;
+}
+.home-columns > .home-bento-tile > .home-tile-head h2 { letter-spacing: -0.01em; }
+.home-columns > .home-bento-tile > .home-tile-head .home-tile-icon { color: var(--fg-muted); }
+.home-columns > .home-bento-tile > .home-tile-status { padding: var(--space-3) var(--space-4); }
+
+/* Rows are discrete: a hairline between them, a bright title over a quieter context line. */
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row {
+  --rail: transparent;
+  margin: 0;
+  padding-inline: var(--space-4) var(--space-3);
+  border-radius: 0;
+  box-shadow: inset 3px 0 0 var(--rail);
+  transition: background-color var(--duration-hover) var(--ease-out);
+}
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row + .inbox-row {
+  border-top: var(--hairline-width) solid var(--hairline);
+}
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row:hover { background: var(--surface-2); }
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row { padding-block: var(--space-3); }
+.home-columns .inbox-row > .inbox-copy h3 { margin-block-end: 2px; color: var(--fg); font-weight: 500; }
+.home-columns .inbox-row > .inbox-copy > .inbox-why { color: var(--fg-quiet); font-size: var(--font-size-1); }
+/* An email or a move shows its whole title and context, wrapping as needed, so it reads without being opened (owner, 2026-12-07). */
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-copy :is(h3:not(:has(> a)), h3 > a, .inbox-why) {
+  display: block;
+  -webkit-line-clamp: none;
+  line-clamp: none;
+  overflow: visible;
+  text-wrap: pretty;
+}
+/* The context line sits beside its floated tag, so a wrapped line stays aligned with the first. */
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-copy > .inbox-why { display: flow-root; }
+/* Snooze and Drop overlay a row's end with the row's own square corners. */
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-actions { border-radius: inherit; }
+/* Doc's questions, late steps and ready drafts carry a rail in their tag's colour, so the eye lands on them first. */
+.home-columns .inbox-row:has(> .inbox-copy > .home-tag-doc) { --rail: var(--status-warn); }
+.home-columns .inbox-row:has(> .inbox-copy > .home-tag-danger) { --rail: var(--status-danger); }
+.home-columns .inbox-row:has(> .inbox-copy > .home-tag-reply) { --rail: var(--accent); }
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row:is(:has(> .inbox-copy > :is(.home-tag-doc, .home-tag-danger))) {
+  background: color-mix(in srgb, var(--rail) 4%, transparent);
+}
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row:is(:has(> .inbox-copy > :is(.home-tag-doc, .home-tag-danger))):hover {
+  background: color-mix(in srgb, var(--rail) 10%, var(--surface-2));
+}
+
+/* Today's Schedule: each event is a bordered row; an ended one drops its fill and quiets its words, and its badge says so. */
+.home-columns > .home-today > .home-today-list {
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-3) var(--space-2);
+}
+.home-columns > .home-today .home-today-row > summary,
+.home-columns > .home-today .home-tour {
+  align-items: start;
+  padding: var(--space-2) var(--space-3);
+  border: var(--hairline-width) solid var(--hairline);
+  background: var(--surface-2);
+  font-size: var(--font-size-2);
+  transition: background-color var(--duration-hover) var(--ease-out);
+}
+.home-columns > .home-today .home-today-row[data-ended] > summary { background: transparent; }
+.home-columns > .home-today .home-today-row[data-ended] .home-today-title { color: var(--fg-muted); }
+.home-columns > .home-today .home-today-row > summary:hover,
+.home-columns > .home-today .home-tour:is(a):hover { background: var(--surface-3); }
+.home-columns > .home-today .home-today-title { color: var(--fg); font-weight: 500; line-height: 20px; }
+.home-columns > .home-today .home-today-time { min-width: 64px; line-height: 20px; }
+.home-columns > .home-today .home-today-context { color: var(--fg-quiet); line-height: 18px; }
+.home-columns > .home-today .home-today-mark { align-self: center; }
+.home-columns > .home-today .home-today-row[data-ended] .home-today-mark,
+.home-columns > .home-today .home-today-next {
+  padding: 2px 7px;
+  border-radius: var(--radius-round);
+  font-size: 0.75rem;
+  font-weight: var(--font-weight-strong);
+  line-height: 1.3;
+}
+.home-columns > .home-today .home-today-row[data-ended] .home-today-mark {
+  background: var(--surface-3);
+  color: var(--fg-quiet);
+}
+.home-columns > .home-today .home-today-next {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--accent-ink);
+}
+.home-columns > .home-today .home-now-line { padding: var(--space-1) var(--space-1) var(--space-1) 0; }
+.home-columns > .home-today .home-now-dot {
+  width: 8px;
+  height: 8px;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+}
+.home-columns > .home-today .home-now-rule { opacity: 1; }
 
 /*
  * On a computer Home is three equal columns: Email, Your Moves, and Today's Schedule above the
@@ -168,8 +332,18 @@
 @container home (min-width: 936px) {
   .home-bento-grid.home-columns {
     grid-template-columns: repeat(3, minmax(0, 1fr));
-    grid-template-rows: repeat(3, minmax(0, 1fr));
+    /* The schedule takes the column's spare height; the board snapshots keep their counts' height. */
+    grid-template-rows: minmax(0, 1fr) auto auto;
   }
+  /* On a short screen the Deal Board's wells sit in one row, so the schedule keeps room for its rows. */
+  @media (max-height: 760px) {
+    .home-deals-snapshot > .home-snapshot-counts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .home-columns > .home-snapshot .home-snapshot-count { padding: var(--space-2); }
+    .home-columns > .home-snapshot .home-snapshot-count > strong { font-size: var(--font-size-3); }
+  }
+  /* A tile's scrollbar stays out of sight until the pointer is over the tile. */
+  .home-redesigned .home-columns > .home-bento-tile { scrollbar-color: transparent transparent; }
+  .home-redesigned .home-columns > .home-bento-tile:hover { scrollbar-color: var(--hairline-strong) transparent; }
   .home-bento-grid.home-columns > .home-email-tile { grid-area: 1 / 1 / 4 / 2; }
   .home-bento-grid.home-columns > .home-work-tile { grid-area: 1 / 2 / 4 / 3; }
   .home-bento-grid.home-columns > .home-today { grid-area: 1 / 3 / 2 / 4; }

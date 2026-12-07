@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   type BentoInboxItem,
   filterMoves,
+  formatCentralWeekday,
   formatFullCentralDate,
   isEmailItem,
   isReplyQueueItem,
@@ -23,6 +24,12 @@ const baseItem = (overrides: Partial<BentoInboxItem> = {}): BentoInboxItem => ({
 test("formatFullCentralDate formats YYYY-MM-DD as full weekday with short month and day", () => {
   assert.equal(formatFullCentralDate("2026-11-30"), "Monday, Nov 30");
   assert.equal(formatFullCentralDate("2026-11-25"), "Wednesday, Nov 25");
+});
+
+test("formatCentralWeekday names only the weekday, since the calendar page beside it shows the month and day", () => {
+  assert.equal(formatCentralWeekday("2026-11-25"), "Wednesday");
+  assert.equal(formatCentralWeekday("2026-11-30"), "Monday");
+  assert.equal(formatCentralWeekday("not a day"), "not a day");
 });
 
 test("Home splits email items from every other item and tags each row by its kind", () => {

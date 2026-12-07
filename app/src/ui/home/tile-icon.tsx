@@ -4,6 +4,7 @@ const paths = {
   deals: "M3 3h2.5v10H3zM6.75 3h2.5v7h-2.5zM10.5 3H13v4.5h-2.5z",
   leads: "M8 8a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM3 13.5a5 5 0 0 1 10 0",
   schedule: "M8 2.5a5.5 5.5 0 1 1 0 11 5.5 5.5 0 0 1 0-11zM8 5v3l2 1.5",
+  open: "M5.5 10.5l5-5M6.5 5.5h4v4",
 } as const;
 
 /** A 14px line mark drawn in the text colour; decoration only, so screen readers skip it. */

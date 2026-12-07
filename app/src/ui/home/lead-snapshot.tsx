@@ -42,7 +42,7 @@ export function LeadBoardSnapshot({ enabled }: { enabled: boolean }) {
         counts
           ? [
               ["new from email", counts.new_from_email],
-              [counts.follow_ups_late === 1 ? "follow-up late" : "follow-ups late", counts.follow_ups_late],
+              [counts.follow_ups_late === 1 ? "follow-up late" : "follow-ups late", counts.follow_ups_late, "danger"],
               ["active outreach", counts.outreach_active],
             ]
           : []

@@ -88,7 +88,12 @@ function MeetingLine({ row: { meeting }, now, isNext }: { row: MeetingRow; now: 
           {formatMeetingTime(meeting)}
         </time>
         <span className="home-today-title">{meeting.title}</span>
-        {text(meeting.context_label) && <span className="home-today-context"> · {meeting.context_label}</span>}
+        {text(meeting.context_label) && (
+          <span className="home-today-context">
+            <span className="sr-only"> · </span>
+            {meeting.context_label}
+          </span>
+        )}
         {past ? (
           <span className="home-today-mark">Ended</span>
         ) : (
@@ -187,6 +192,12 @@ export function TodayMeetings({
             )}
           </h2>
         </div>
+        {onOpenModal && (
+          <a className="home-tile-link" href={calendar}>
+            Calendar
+            <TileIcon name="open" />
+          </a>
+        )}
       </header>
       {toursError && (
         <p className="home-tile-status" role="status">
@@ -202,8 +213,11 @@ export function TodayMeetings({
               <>
                 <span className="home-today-time">Tour</span>
                 <span className="home-tour-copy">
-                  <span className="home-today-title">{tour.records[0]?.name}</span>{" "}
-                  <span className="home-today-context">· {tour.label}</span>
+                  <span className="home-today-title">{tour.records[0]?.name}</span>
+                  <span className="home-today-context">
+                    <span className="sr-only"> · </span>
+                    {tour.label}
+                  </span>
                 </span>
               </>
             );

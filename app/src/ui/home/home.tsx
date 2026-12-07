@@ -41,7 +41,7 @@ import {
   takeCoveredStep,
   undoAutomaticCompletion,
 } from "./dashboard-read";
-import { DealBoardSnapshot, homeDealReviewQueryKey, homeDealsQueryKey, useHomeDeals } from "./deals-tile";
+import { DealBoardSnapshot, useHomeDeals } from "./deals-tile";
 import { createDraftEdits, type DraftEdits } from "./draft-edits.ts";
 import { DropReason } from "./drop-reason.tsx";
 import { dropCategoryForItem } from "./drop-reasons.ts";
@@ -130,8 +130,7 @@ const liveTileKeys = [
   [queryKey[0]],
   ["home-meetings"],
   ["home-tours", homeToursQueryKey],
-  ["home-deals", homeDealsQueryKey],
-  ["home-deals", homeDealReviewQueryKey],
+  ["home-deals"],
   ["home-leads"],
   ["home-coming-up"],
 ] as const;
@@ -552,7 +551,7 @@ function Inbox({
     enabled: home && engineHome,
   });
   const [meetingDay, setMeetingDay] = useState(() => day(new Date()));
-  const deals = useHomeDeals(redesigned, meetingDay);
+  const deals = useHomeDeals(redesigned);
   const comingUpDates = useComingUpDates(redesigned, meetingDay);
   const todayTours = useTodayTours(redesigned, meetingDay);
   const [focusModal, setFocusModal] = useState<{ kind: FocusModalKind; source: "tile" | "item" } | null>(null);
