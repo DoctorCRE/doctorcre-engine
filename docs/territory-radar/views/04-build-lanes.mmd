@@ -1,0 +1,35 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	l1(["Owner approves this drawing"])
+	l2["One shared shape for every piece"]
+	l3["Tables, source list, read access for Signal Radar"]
+	l4["Source readers on the office Mac"]
+	l5["Sorting, grouping and the Sunday delivery"]
+	l6["Monday snapshot and email"]
+	l7["Saving deliveries, radar feed, watch and pin"]
+	l8["Ask Doc territory search"]
+	l9{{"Whole build checked: tests, replay, probes"}}
+	l10(["One fresh review and one fix round"])
+	l11{{"Owner approves the merge"}}
+	l12(["App batch builds the screen and Home card"])
+	l1 -->|Builder 1| l2
+	l2 -->|Then| l3
+	l2 -->|Builder 2| l4
+	l4 -->|Then| l5
+	l3 -->|Builder 3| l6
+	l6 -->|Then| l7
+	l3 -->|Builder 4| l8
+	l5 -->|Ready| l9
+	l7 -->|Ready| l9
+	l8 -->|Ready| l9
+	l9 -->|Pass| l10
+	l10 -->|Checked head| l11
+	l11 -->|Merged and checked live| l12
+	class l1,l10,l12 terminal
+	class l2,l3,l4,l5,l6,l7,l8 stage
+	class l9,l11 gate
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939

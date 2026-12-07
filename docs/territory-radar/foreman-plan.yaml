@@ -1,0 +1,28 @@
+base: "5508a06139e076e138a66c721810f64d5881be99"
+brief: "docs/territory-radar/README.md"
+drawing: "docs/territory-radar/flows.md"
+glossary: "docs/territory-radar/glossary.md"
+decisions: "docs/territory-radar/decisions.md"
+projection: "docs/territory-radar/verification.md"
+keep_or_drop: "docs/territory-radar/current-state.md"
+slices: "docs/territory-radar/slices.yaml"
+fixture: "docs/territory-radar/replay-fixture.json"
+starting_state: "docs/territory-radar/replay-starting-state.json"
+lanes:
+  - id: "contract-schema"
+    slices:
+      - "Collector, Engine and App share one Territory Radar contract"
+      - "The database keeps radar sources, runs, items, weekly snapshots, deliveries and partner states"
+  - id: "collector"
+    slices:
+      - "The collector reads each verified source with six adapters and never passes a gate"
+      - "The collector places, classifies, groups and posts one batch every Sunday evening"
+  - id: "engine"
+    slices:
+      - "Partners get one Monday 6:30 a.m. Central email with the week's snapshot"
+      - "The Engine saves weekly batches and serves the partner feed, snapshot and watch states"
+  - id: "doc-search"
+    slices:
+      - "Ask Doc answers territory questions from stored radar items"
+integration:
+  projection_check: "repository_check"
