@@ -6,28 +6,28 @@ Every step has a stable ID. "Prospect" means the person who fills in the form; "
 
 Shared state:
 
-| State                | Where                                                     | Written by            | Read by                 |
-| -------------------- | --------------------------------------------------------- | --------------------- | ----------------------- |
-| Offers               | `next.inquiry_offer` (new)                                | reviewed SQL (D-9)    | MI-1, MI-4, MI-6, MI-8  |
-| Offer link           | `next.tracked_link.offer` (new column)                    | MI-1                  | MI-2, MI-4, MI-6, MI-9  |
-| Click                | `next.link_click` (exists)                                | MI-2, unchanged       | MI-9                    |
-| Inquiry              | `next.marketing_inquiry` (new), insert only               | MI-6                  | MI-8, MI-9, MI-10       |
-| Seen mark            | `next.marketing_inquiry_seen` (new), insert only          | MI-10                 | MI-8, MI-10             |
-| Prospect and lead    | `party`, `party_email`, `party_phone`, `party_role` (exist) | MI-6                | Leads board             |
-| Lead attribution     | `next.marketing_attribution` (exists)                     | MI-6                  | Scorecard, Paid ads     |
-| Form cookie          | `__Host-inquiry_form`, sealed, 30 minutes                 | MI-4, MI-5            | MI-5                    |
+| State             | Where                                                       | Written by         | Read by                |
+| ----------------- | ----------------------------------------------------------- | ------------------ | ---------------------- |
+| Offers            | `next.inquiry_offer` (new)                                  | reviewed SQL (D-9) | MI-1, MI-4, MI-6, MI-8 |
+| Offer link        | `next.tracked_link.offer` (new column)                      | MI-1               | MI-2, MI-4, MI-6, MI-9 |
+| Click             | `next.link_click` (exists)                                  | MI-2, unchanged    | MI-9                   |
+| Inquiry           | `next.marketing_inquiry` (new), insert only                 | MI-6               | MI-8, MI-9, MI-10      |
+| Seen mark         | `next.marketing_inquiry_seen` (new), insert only            | MI-10              | MI-8, MI-10            |
+| Prospect and lead | `party`, `party_email`, `party_phone`, `party_role` (exist) | MI-6               | Leads board            |
+| Lead attribution  | `next.marketing_attribution` (exists)                       | MI-6               | Scorecard, Paid ads    |
+| Form cookie       | `__Host-inquiry_form`, sealed, 30 minutes                   | MI-4, MI-5         | MI-5                   |
 
 ## MI-1 An offer link is minted
 
-Friday intake and the ad draft accept `{ placeholder, offer }` in place of `{ placeholder, destination }` ([contracts](contracts.md#offer-link-input-mi-1)). In the same transaction that mints the code, the Engine writes `tracked_link (code, post_id, destination, offer[, ad_id])` with `destination = <CLIENT_WEBSITE_ORIGIN>/inquire/<code>`. `tracked_link_offer_page` refuses any other destination. The code rule and the `/go/` URL in the post text or Meta ad are the pin's.
+Friday intake and the ad draft accept `{ placeholder, offer }` in place of `{ placeholder, destination }` ([contracts](contracts.md#offer-link-input-mi-1)). In the same transaction that mints the code, the Engine writes `tracked_link (code, post_id, destination, offer[, ad_id])` with `destination = <MARKETING_INQUIRY_ORIGIN>/inquire/<code>`. `tracked_link_offer_page` refuses any other destination. The code rule and the `/go/` URL in the post text or Meta ad are the pin's.
 
 ## MI-2 The prospect clicks
 
-`GET /go/<code>` is unchanged: it records `link_click` (with `is_bot` from the user agent) and answers `302` to the destination, which for an offer link is `/inquire/<code>` on the share host. The code is now in the page's own path (D-2). A prospect who copies the inquiry URL and opens it later is still attributed to that link, as a repeated click would be.
+`GET /go/<code>` is unchanged: it records `link_click` (with `is_bot` from the user agent) and answers `302` to the destination, which for an offer link is `/inquire/<code>` on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The code is now in the page's own path (D-2). A prospect who copies the inquiry URL and opens it later is still attributed to that link, as a repeated click would be.
 
-## MI-3 The share host forwards
+## MI-3 The inquiry host forwards
 
-`handleShareHost` in `app/src/share-host.js` checks, before the website slug lookup: when the first path segment is `inquire`, it returns `env.MARKETING_INQUIRY.fetch(request)`, passing the original request so `Origin`, `Cookie` and `CF-Connecting-IP` arrive unchanged, as the `ClientPortal` binding receives them today. A missing binding answers the existing `503` share response. No other share path changes. `deal_client_website_slug_not_inquire` keeps a website from taking the path.
+`app/src/worker.js` checks the request origin alongside `CLIENT_PORTAL_ORIGIN`: when `url.origin === env.MARKETING_INQUIRY_ORIGIN`, it returns `env.MARKETING_INQUIRY.fetch(request)`, passing the original request so `Origin`, `Cookie` and `CF-Connecting-IP` arrive unchanged, as the `ClientPortal` binding receives them today. A missing binding answers `503`. The share host (`app/src/share-host.js`) and `deal_client_website` stay completely untouched.
 
 ## MI-4 The inquiry page
 
@@ -35,7 +35,7 @@ Friday intake and the ad draft accept `{ placeholder, offer }` in place of `{ pl
 
 ## MI-5 The prospect submits
 
-The gates run in the order in [contracts](contracts.md#post-inquirecode-mi-5-mi-6), all before the database, cheapest first, so a flood spends one rate-limit call per request and no Turnstile or database call. `verifyTurnstile` gains an `action` parameter (the portal passes `portal_magic_link`, unchanged); the inquiry passes `marketing_inquiry` and checks `hostname` against `CLIENT_WEBSITE_ORIGIN` and `cdata` against the cookie nonce. A failed challenge or expired form re-renders the form with the prospect's typed values and a new cookie, so nothing they typed is lost. The honeypot answers as success and saves nothing (D-8).
+The gates run in the order in [contracts](contracts.md#post-inquirecode-mi-5-mi-6), all before the database, cheapest first, so a flood spends one rate-limit call per request and no Turnstile or database call. `verifyTurnstile` gains an `action` parameter (the portal passes `portal_magic_link`, unchanged); the inquiry passes `marketing_inquiry` and checks `hostname` against `MARKETING_INQUIRY_ORIGIN` and `cdata` against the cookie nonce. A failed challenge or expired form re-renders the form with the prospect's typed values and a new cookie, so nothing they typed is lost. The honeypot answers as success and saves nothing (D-8).
 
 ![Submit gates and matching](views/02-submit-and-match.svg)
 
@@ -74,7 +74,7 @@ Leads gains an **Inquiries** button with the unseen count. It opens a pane listi
 
 ## Access and security boundaries
 
-- The public routes are reachable only through the share host's service binding; `MarketingInquiry` has no route on the Engine's own hostname, so `workers.dev` and preview URLs cannot serve the form.
+- The public routes are reachable only through the dedicated `go` host's service binding (`MARKETING_INQUIRY`); `MarketingInquiry` has no route on the Engine's own hostname, so `workers.dev` and preview URLs cannot serve the form.
 - The public path holds no session, reads no partner data and writes only the rows in MI-6. It cannot read an existing party's details: a prospect learns nothing about whether their email was known, because every accepted submission answers the same thanks page.
 - The partner routes use the pin's `partnerApi` session. Any partner can list and mark seen; there is no per-partner scope, as Leads has none.
 - Prospect contact details live only in `next` rows and partner responses. They never reach logs, error bodies, `marketing_week`, Studio intake or Meta.

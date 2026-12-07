@@ -93,14 +93,6 @@ create table marketing_inquiry_seen (
 );
 ```
 
-## deal_client_website
-
-```sql
-alter table deal_client_website add constraint deal_client_website_slug_not_inquire check (slug <> 'inquire');
-```
-
-The share host reads `/inquire/` before any website slug (MI-3); this keeps the two from ever meeting. [Before dispatch](verification.md#before-dispatch) confirms no production row has that slug.
-
 ## Grants
 
 To `engine`: select on `inquiry_offer`; select and insert on `marketing_inquiry` and `marketing_inquiry_seen`; update (`party_id`) on `marketing_inquiry` (for the merge only, held by the trigger). To `engine_reader`: select on all three. No delete anywhere. Rows added to `party`, `party_email`, `party_phone`, `party_role` and `marketing_attribution` use grants that exist at the pin.

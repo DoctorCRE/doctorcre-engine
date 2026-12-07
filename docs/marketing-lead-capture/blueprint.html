@@ -44,7 +44,7 @@ p { margin: 0 0 12px; }
 .phone h3 { font-size: 20px; margin: 10px 0 4px; }
 .phone .ask { color: var(--muted); font-size: 14px; }
 .field { margin-top: 10px; }
-.field label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px; }
+.field .lbl { display: block; font-size: 13px; font-weight: 600; margin-bottom: 3px; }
 .field .box { height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
 .hint { font-size: 12px; color: var(--muted); margin-top: 6px; }
 .challenge { margin-top: 12px; height: 54px; border: 1px dashed var(--line); border-radius: 8px; display: grid; place-items: center; color: var(--muted); font-size: 12px; }
@@ -90,20 +90,20 @@ footer { margin-top: 48px; color: var(--muted); font-size: 13px; }
   <div class="grid">
     <div>
       <h3>The inquiry page, on a phone</h3>
-      <div class="phone" aria-label="Preview of the inquiry page">
+      <section class="phone" aria-label="Preview of the inquiry page">
         <div class="brand">DOCTORCRE</div>
         <h3>Lease timeline audit</h3>
         <div class="ask">Tell us about your lease and we'll map every date that matters before your renewal window closes.</div>
-        <div class="field"><label>Your name</label><div class="box"></div></div>
-        <div class="field"><label>Email</label><div class="box"></div></div>
-        <div class="field"><label>Phone</label><div class="box"></div></div>
+        <div class="field"><span class="lbl">Your name</span><div class="box"></div></div>
+        <div class="field"><span class="lbl">Email</span><div class="box"></div></div>
+        <div class="field"><span class="lbl">Phone</span><div class="box"></div></div>
         <div class="hint">Email or phone — whichever you prefer.</div>
-        <div class="field"><label>Practice name</label><div class="box"></div></div>
-        <div class="field"><label>When does your lease end?</label><div class="box"></div></div>
+        <div class="field"><span class="lbl">Practice name</span><div class="box"></div></div>
+        <div class="field"><span class="lbl">When does your lease end?</span><div class="box"></div></div>
         <div class="challenge">Cloudflare check</div>
         <div class="send">Send</div>
         <div class="hint">By sending this you agree that DoctorCRE may contact you about your request.</div>
-      </div>
+      </section>
     </div>
     <div>
       <h3>A new lead on the Leads board</h3>

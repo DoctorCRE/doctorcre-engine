@@ -1,17 +1,17 @@
 # Contracts
 
-Wire shapes for every route and binding this drawing adds or changes. Status codes and error strings are exact; tests assert them. Examples use made-up data: the share host is `share.example.test`, the prospect is `Dr. Example Prospect` of `Oak Dental` in `Harbor City`, and every ID is invented.
+Wire shapes for every route and binding this drawing adds or changes. Status codes and error strings are exact; tests assert them. Examples use made-up data: the inquiry host is `go.example.test`, the prospect is `Dr. Example Prospect` of `Oak Dental` in `Harbor City`, and every ID is invented.
 
 ## Bindings and secrets
 
-| Name                       | Where                           | Kind                                                                    | Notes                                                                    |
-| -------------------------- | ------------------------------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `MarketingInquiry`         | `engine/worker-entry.ts` export | `WorkerEntrypoint` with `fetch` only                                    | Sibling of `ClientPortal` (D-3).                                         |
-| `MARKETING_INQUIRY`        | `app/wrangler.jsonc` services   | Service binding to `doctorcre-engine`, entrypoint `MarketingInquiry`    | Staging binds `doctorcre-engine-staging`.                                |
-| `INQUIRY_SUBMIT_LIMIT`     | `wrangler.jsonc` `ratelimits`   | `simple: { limit: 5, period: 60 }`, new `namespace_id`                  | Keyed by the IP digest (Q4).                                             |
-| `INQUIRY_TURNSTILE_SITE_KEY`, `INQUIRY_TURNSTILE_SECRET` | `wrangler.jsonc` `secrets.required` | Worker secrets | A widget whose only hostname is the share host (Q4). |
-| `INQUIRY_FORM_SECRET`      | `wrangler.jsonc` `secrets.required` | Worker secret, 32 random bytes                                      | Seals the form cookie and keys the IP digest.                            |
-| `CLIENT_WEBSITE_ORIGIN`    | exists at the pin               | Engine var                                                              | The inquiry page's origin; offer links are minted on it.                |
+| Name                                                     | Where                                        | Kind                                                                               | Notes                                                      |
+| -------------------------------------------------------- | -------------------------------------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| `MarketingInquiry`                                       | `engine/worker-entry.ts` export              | `WorkerEntrypoint` with `fetch` only                                               | Sibling of `ClientPortal` (D-3).                           |
+| `MARKETING_INQUIRY`                                      | `app/wrangler.jsonc` services                | Service binding to `doctorcre-engine`, entrypoint `MarketingInquiry`               | Staging binds `doctorcre-engine-staging`.                  |
+| `INQUIRY_SUBMIT_LIMIT`                                   | `wrangler.jsonc` `ratelimits`                | `simple: { limit: 5, period: 60 }`, `namespace_id` `208403` / `208404`             | Keyed by the IP digest (Q4).                               |
+| `INQUIRY_TURNSTILE_SITE_KEY`, `INQUIRY_TURNSTILE_SECRET` | `wrangler.jsonc` `secrets.required`          | Worker secrets                                                                     | A widget whose only hostname is the `go` host (Q4).        |
+| `INQUIRY_FORM_SECRET`                                    | `wrangler.jsonc` `secrets.required`          | Worker secret, 32 random bytes                                                     | Seals the form cookie and keys the IP digest.              |
+| `MARKETING_INQUIRY_ORIGIN`                               | `wrangler.jsonc` & `app/wrangler.jsonc` vars | Engine & App var (`https://go.doctorcre.com` / `https://go-staging.doctorcre.com`) | Dedicated inquiry host; offer links are minted on it (Q1). |
 
 No value of any secret appears in this repository, a log line, a response or a database row.
 
@@ -24,18 +24,18 @@ Friday intake (`POST /intake/posts`, `links[]`) and the ad draft (`POST /api/eng
 { "placeholder": "{{audit}}", "offer": "lease_timeline_audit" }
 ```
 
-`link` in `engine/marketing/links.ts` becomes a `z.union` of the two strict objects. For an ad, the body has `offer` in place of `destination`, exactly one of the two. An unknown or inactive `offer` refuses with `422 {"error":"unknown_offer"}` in both routes, before any row is written. The minted `destination` is `${CLIENT_WEBSITE_ORIGIN}/inquire/<code>`. A missing or non-`https` `CLIENT_WEBSITE_ORIGIN` refuses with `503 {"error":"inquiry_origin_unavailable"}`.
+`link` in `engine/marketing/links.ts` becomes a `z.union` of the two strict objects. For an ad, the body has `offer` in place of `destination`, exactly one of the two. An unknown or inactive `offer` refuses with `422 {"error":"unknown_offer"}` in both routes, before any row is written. The minted `destination` is `${MARKETING_INQUIRY_ORIGIN}/inquire/<code>`. A missing or non-`https` `MARKETING_INQUIRY_ORIGIN` refuses with `503 {"error":"inquiry_origin_unavailable"}`.
 
 ## GET /inquire/:code (MI-4)
 
-Served on `CLIENT_WEBSITE_ORIGIN` through the share host. `HEAD` answers the same headers without a body.
+Served on `MARKETING_INQUIRY_ORIGIN` through the dedicated `go` host. `HEAD` answers the same headers without a body.
 
-| Case                                                                        | Response                                                                  |
-| --------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| `:code` not `^[a-z0-9]{7}$`, extra path segments, or request origin is not `CLIENT_WEBSITE_ORIGIN` | `404` plain page "This page isn't available."              |
-| No `DATABASE` (the reader)                                                 | `503` plain page "This page isn't available right now."                   |
-| Unknown code, a link with no `offer`, or an inactive offer                  | `404` plain page                                                          |
-| Otherwise                                                                   | `200` the form (below) and the form cookie                                |
+| Case                                                                                                  | Response                                                |
+| ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `:code` not `^[a-z0-9]{7}$`, extra path segments, or request origin is not `MARKETING_INQUIRY_ORIGIN` | `404` plain page "This page isn't available."           |
+| No `DATABASE` (the reader)                                                                            | `503` plain page "This page isn't available right now." |
+| Unknown code, a link with no `offer`, or an inactive offer                                            | `404` plain page                                        |
+| Otherwise                                                                                             | `200` the form (below) and the form cookie              |
 
 The form page: the offer `label` as its heading, its `ask`, then fields `name` (required), `email`, `phone`, `practice_name`, `city`, `timing` (select), `note` (textarea), a hidden `nonce`, a visually hidden honeypot `website`, the Turnstile widget (`data-sitekey` the inquiry site key, `data-action="marketing_inquiry"`, `data-cdata` the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
 
@@ -47,30 +47,30 @@ Headers on every response: `Cache-Control: no-store`, `Referrer-Policy: no-refer
 
 Gates run in this order; the first that fails answers.
 
-| Order | Gate                                                                                                   | Refusal                                                               |
-| ----- | ------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| 1     | `:code` shape and path, as GET                                                                         | `404` plain page                                                      |
-| 2     | `Origin` header equals `CLIENT_WEBSITE_ORIGIN`                                                         | `403` plain page "This form can't be sent from here."                 |
-| 3     | `INQUIRY_SUBMIT_LIMIT.limit({ key: keyedDigest(INQUIRY_FORM_SECRET, "ip", cf-connecting-ip) })`      | `429` form page with "Too many tries. Wait a minute and send again." |
-| 4     | Form cookie opens, is unexpired, its `code` equals `:code` and its `nonce` equals the posted `nonce`   | `422` form page with "This form expired. Send it again." and a new cookie |
-| 5     | `cf-turnstile-response` present, at most 2048 characters, and `verifyTurnstile` passes with action `marketing_inquiry`, the share hostname and the nonce | `422` form page with "We couldn't confirm you're a person. Try again." and a new cookie |
-| 6     | Honeypot `website` empty                                                                               | `303` to the thanks page; nothing is saved                           |
-| 7     | `inquiryInput` parses (below)                                                                          | `400` form page with field messages and the visitor's typed values   |
-| 8     | `DATABASE_WRITER` present                                                                              | `503` form page "We couldn't save this. Try again in a few minutes." |
-| 9     | MI-6 transaction                                                                                       | see MI-6 refusals in [flows](flows.md#mi-6-record-the-inquiry)       |
+| Order | Gate                                                                                                                                                    | Refusal                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 1     | `:code` shape and path, as GET                                                                                                                          | `404` plain page                                                                        |
+| 2     | `Origin` header equals `MARKETING_INQUIRY_ORIGIN`                                                                                                       | `403` plain page "This form can't be sent from here."                                   |
+| 3     | `INQUIRY_SUBMIT_LIMIT.limit({ key: keyedDigest(INQUIRY_FORM_SECRET, "ip", cf-connecting-ip) })`                                                         | `429` form page with "Too many tries. Wait a minute and send again."                    |
+| 4     | Form cookie opens, is unexpired, its `code` equals `:code` and its `nonce` equals the posted `nonce`                                                    | `422` form page with "This form expired. Send it again." and a new cookie               |
+| 5     | `cf-turnstile-response` present, at most 2048 characters, and `verifyTurnstile` passes with action `marketing_inquiry`, the `go` hostname and the nonce | `422` form page with "We couldn't confirm you're a person. Try again." and a new cookie |
+| 6     | Honeypot `website` empty                                                                                                                                | `303` to the thanks page; nothing is saved                                              |
+| 7     | `inquiryInput` parses (below)                                                                                                                           | `400` form page with field messages and the visitor's typed values                      |
+| 8     | `DATABASE_WRITER` present                                                                                                                               | `503` form page "We couldn't save this. Try again in a few minutes."                    |
+| 9     | MI-6 transaction                                                                                                                                        | see MI-6 refusals in [flows](flows.md#mi-6-record-the-inquiry)                          |
 
 `inquiryInput` (`engine/marketing/inquiries/input.ts`, `z.strictObject` over the form fields, after trimming):
 
-| Field           | Rule                                                                                                                              |
-| --------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `name`          | 1–120 characters                                                                                                                  |
-| `email`         | Optional; at most 254 characters; lowercased; must satisfy the `email_address` domain's pattern                                   |
-| `phone`         | Optional; digits extracted; ten digits, or eleven starting with `1`, become `+1` and ten digits; must satisfy `phone_number`      |
-| at least one    | `email` or `phone`, else the message "Add an email or a phone number."                                                            |
-| `practice_name` | Optional, 1–120 characters                                                                                                        |
-| `city`          | Optional, 1–80 characters                                                                                                         |
-| `timing`        | Optional, one of the four `marketing_inquiry.timing` values                                                                       |
-| `note`          | Optional, at most 2000 characters                                                                                                 |
+| Field           | Rule                                                                                                                         |
+| --------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `name`          | 1–120 characters                                                                                                             |
+| `email`         | Optional; at most 254 characters; lowercased; must satisfy the `email_address` domain's pattern                              |
+| `phone`         | Optional; digits extracted; ten digits, or eleven starting with `1`, become `+1` and ten digits; must satisfy `phone_number` |
+| at least one    | `email` or `phone`, else the message "Add an email or a phone number."                                                       |
+| `practice_name` | Optional, 1–120 characters                                                                                                   |
+| `city`          | Optional, 1–80 characters                                                                                                    |
+| `timing`        | Optional, one of the four `marketing_inquiry.timing` values                                                                  |
+| `note`          | Optional, at most 2000 characters                                                                                            |
 
 Success: `303 Location: /inquire/<code>/thanks`, clearing the form cookie. A repeated submit of the same form (same `submission_id`) answers the same `303` and writes nothing (D-5).
 
@@ -90,13 +90,29 @@ Mounted on `partnerApi` under `/api/engine` as router `marketingInquiries` in `e
 		{
 			"id": "00000000-0000-4000-8000-000000000701",
 			"received_at": "2027-01-12T15:04:00Z",
-			"offer": { "slug": "lease_timeline_audit", "label": "Lease timeline audit" },
-			"source": { "post_id": "00000000-0000-4000-8000-000000000201", "platform": "facebook", "ad_id": "00000000-0000-4000-8000-000000000301", "ad_name": "Harbor City dental suites" },
+			"offer": {
+				"slug": "lease_timeline_audit",
+				"label": "Lease timeline audit"
+			},
+			"source": {
+				"post_id": "00000000-0000-4000-8000-000000000201",
+				"platform": "facebook",
+				"ad_id": "00000000-0000-4000-8000-000000000301",
+				"ad_name": "Harbor City dental suites"
+			},
 			"outcome": "needs_review",
 			"party": null,
 			"matches": [
-				{ "party_id": "00000000-0000-4000-8000-000000000801", "name": "Oak Dental", "matched_on": "phone" },
-				{ "party_id": "00000000-0000-4000-8000-000000000802", "name": "Dr. Example Prospect", "matched_on": "email" }
+				{
+					"party_id": "00000000-0000-4000-8000-000000000801",
+					"name": "Oak Dental",
+					"matched_on": "phone"
+				},
+				{
+					"party_id": "00000000-0000-4000-8000-000000000802",
+					"name": "Dr. Example Prospect",
+					"matched_on": "email"
+				}
 			],
 			"name": "Dr. Example Prospect",
 			"email": "prospect@example.test",

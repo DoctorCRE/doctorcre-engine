@@ -137,28 +137,28 @@ insert into tracked_link (code, post_id, destination, offer) values
 
 The build's tests replay these rows against the integrated head with Turnstile, the rate limiter and the clock stubbed (no network, no sleeps). Start state for every row: offer links `aud0001` (organic Facebook post) and `aud0003` (ad `Harbor City dental suites`), both `lease_timeline_audit`; an existing lead `Pine Family Dental` with `office@pine.example.test`; an existing vendor `Example Builder` with phone `+12025550188`; an existing client `Cedar Smiles` with phone `+12025550177`.
 
-| ID   | Action                                                                                              | Expected answer                       | Expected rows                                                                                     |
-| ---- | --------------------------------------------------------------------------------------------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| R-1  | `GET /go/aud0001`                                                                                    | `302` to `https://share.example.test/inquire/aud0001` | one `link_click`                                                              |
-| R-2  | `GET /inquire/aud0001`                                                                               | `200` form, form cookie set           | none                                                                                              |
-| R-3  | `GET /inquire/zzzzzzz` (unknown)                                                                     | `404`                                 | none                                                                                              |
-| R-4  | `GET /inquire/<code of a link with no offer>`                                                        | `404`                                 | none                                                                                              |
-| R-5  | `POST /inquire/aud0001`, new prospect `prospect@example.test`, valid cookie and token                 | `303` to `/inquire/aud0001/thanks`    | party (`marketing_post`), email, lead `new` unowned, attribution `tracked_link aud0001`, inquiry `new_lead` |
-| R-6  | R-5's exact form sent again (same `submission_id`)                                                   | `303` to thanks                       | none added                                                                                        |
-| R-7  | Two R-5 submits of one form racing                                                                   | both `303`                            | exactly the R-5 rows                                                                              |
-| R-8  | New form, same email as R-5, via `aud0003`                                                           | `303`                                 | inquiry `known_contact` for R-5's party; no party, no attribution                                 |
-| R-9  | New form via `aud0003`, `office@pine.example.test`                                                   | `303`                                 | inquiry `known_contact` for Pine Family Dental                                                    |
-| R-10 | New form via `aud0001`, email `office@pine.example.test`, phone `+12025550188`                       | `303`                                 | inquiry `needs_review`, `party_id` null                                                           |
-| R-11 | New form via `aud0003`, phone `(202) 555-0177` only                                                   | `303`                                 | inquiry `known_contact` for Cedar Smiles (phone canonicalized to `+12025550177`)                  |
-| R-12 | Two different new forms, same new email, racing                                                       | both `303`                            | one new party and lead; one `new_lead` and one `known_contact` inquiry                            |
-| R-13 | POST with `Origin: https://evil.example.test`                                                        | `403`                                 | none; no limiter, Turnstile or database call                                                      |
-| R-14 | Sixth POST from one IP within 60 s                                                                   | `429` form page                       | none; no Turnstile or database call                                                               |
-| R-15 | POST with no cookie, or nonce mismatch, or Turnstile `success: false`, or wrong `action`              | `422` form page, new cookie           | none; no database call                                                                            |
-| R-16 | POST with honeypot `website` filled                                                                  | `303` to thanks                       | none                                                                                              |
-| R-17 | POST with name only                                                                                  | `400` form page "Add an email or a phone number." | none                                                                                  |
-| R-18 | POST while the offer was made inactive after the form loaded                                         | `404`                                 | none                                                                                              |
-| R-19 | Paid ads month read with only R-5 and R-8 replayed                                                                 | `200`                                 | ad's `leads` unchanged by R-8; `paid.inquiries` `{new_lead: 0, known_contact: 1, needs_review: 0}`; organic `{1, 0, 0}` |
-| R-20 | `POST /api/engine/marketing/inquiries/<R-10 id>/seen` twice with one key, then with a new key         | `200`, `200`, `200`                   | one `marketing_inquiry_seen`; R-10 leaves the unseen list                                          |
+| ID   | Action                                                                                        | Expected answer                                    | Expected rows                                                                                                           |
+| ---- | --------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| R-1  | `GET /go/aud0001`                                                                             | `302` to `https://go.example.test/inquire/aud0001` | one `link_click`                                                                                                        |
+| R-2  | `GET /inquire/aud0001`                                                                        | `200` form, form cookie set                        | none                                                                                                                    |
+| R-3  | `GET /inquire/zzzzzzz` (unknown)                                                              | `404`                                              | none                                                                                                                    |
+| R-4  | `GET /inquire/<code of a link with no offer>`                                                 | `404`                                              | none                                                                                                                    |
+| R-5  | `POST /inquire/aud0001`, new prospect `prospect@example.test`, valid cookie and token         | `303` to `/inquire/aud0001/thanks`                 | party (`marketing_post`), email, lead `new` unowned, attribution `tracked_link aud0001`, inquiry `new_lead`             |
+| R-6  | R-5's exact form sent again (same `submission_id`)                                            | `303` to thanks                                    | none added                                                                                                              |
+| R-7  | Two R-5 submits of one form racing                                                            | both `303`                                         | exactly the R-5 rows                                                                                                    |
+| R-8  | New form, same email as R-5, via `aud0003`                                                    | `303`                                              | inquiry `known_contact` for R-5's party; no party, no attribution                                                       |
+| R-9  | New form via `aud0003`, `office@pine.example.test`                                            | `303`                                              | inquiry `known_contact` for Pine Family Dental                                                                          |
+| R-10 | New form via `aud0001`, email `office@pine.example.test`, phone `+12025550188`                | `303`                                              | inquiry `needs_review`, `party_id` null                                                                                 |
+| R-11 | New form via `aud0003`, phone `(202) 555-0177` only                                           | `303`                                              | inquiry `known_contact` for Cedar Smiles (phone canonicalized to `+12025550177`)                                        |
+| R-12 | Two different new forms, same new email, racing                                               | both `303`                                         | one new party and lead; one `new_lead` and one `known_contact` inquiry                                                  |
+| R-13 | POST with `Origin: https://evil.example.test`                                                 | `403`                                              | none; no limiter, Turnstile or database call                                                                            |
+| R-14 | Sixth POST from one IP within 60 s                                                            | `429` form page                                    | none; no Turnstile or database call                                                                                     |
+| R-15 | POST with no cookie, or nonce mismatch, or Turnstile `success: false`, or wrong `action`      | `422` form page, new cookie                        | none; no database call                                                                                                  |
+| R-16 | POST with honeypot `website` filled                                                           | `303` to thanks                                    | none                                                                                                                    |
+| R-17 | POST with name only                                                                           | `400` form page "Add an email or a phone number."  | none                                                                                                                    |
+| R-18 | POST while the offer was made inactive after the form loaded                                  | `404`                                              | none                                                                                                                    |
+| R-19 | Paid ads month read with only R-5 and R-8 replayed                                            | `200`                                              | ad's `leads` unchanged by R-8; `paid.inquiries` `{new_lead: 0, known_contact: 1, needs_review: 0}`; organic `{1, 0, 0}` |
+| R-20 | `POST /api/engine/marketing/inquiries/<R-10 id>/seen` twice with one key, then with a new key | `200`, `200`, `200`                                | one `marketing_inquiry_seen`; R-10 leaves the unseen list                                                               |
 
 For every failing row, the captured log lines contain no name, email, phone, IP address, token or cookie (asserted by scanning the test's console capture for each fixture value).
 
@@ -167,17 +167,16 @@ For every failing row, the captured log lines contain no name, email, phone, IP 
 - `npm run check` passes.
 - `marketing_week` output for the fixture contains no `@` and no `+1` in `demand.inquiries`.
 - `verifyTurnstile` portal tests still pass with `action: "portal_magic_link"`.
-- The share host routes `/inquire/aud0001` to `MARKETING_INQUIRY` and every other existing share-host test is unchanged.
+- The dedicated `go` host routes `/inquire/aud0001` to `MARKETING_INQUIRY` in `app/src/worker.js` and `app/src/share-host.js` is untouched.
 - The code probe (`scripts/code-probe/code-probe.mjs`) shows no new idempotent-mutation or transaction-atomicity finding for `engine/marketing/inquiries/`.
 
 ## Before dispatch
 
 The coordinator confirms, read-only:
 
-1. No production `deal_client_website` row has slug `inquire`.
-2. The share host answers today on its production and staging origins, and `CLIENT_WEBSITE_ORIGIN` is `https` with no path in both Engine environments.
-3. A Turnstile widget for the share host exists or can be created; its site key and secret are set as `INQUIRY_TURNSTILE_SITE_KEY` and `INQUIRY_TURNSTILE_SECRET`, and `INQUIRY_FORM_SECRET` is set, in both environments.
-4. A free rate-limit `namespace_id` is chosen for `INQUIRY_SUBMIT_LIMIT` in each environment.
+1. `MARKETING_INQUIRY_ORIGIN` is `https://go.doctorcre.com` (production) and `https://go-staging.doctorcre.com` (staging) with Cloudflare Custom Domains in `app/wrangler.jsonc`.
+2. A Turnstile widget for `go.doctorcre.com` / `go-staging.doctorcre.com` is created; its site key and secret are set as `INQUIRY_TURNSTILE_SITE_KEY` and `INQUIRY_TURNSTILE_SECRET`, and `INQUIRY_FORM_SECRET` is set, in both environments before enabling live offer links.
+3. Free rate-limit `namespace_id`s (`208403` production, `208404` staging) are configured for `INQUIRY_SUBMIT_LIMIT`.
 
 ## After deploy
 
