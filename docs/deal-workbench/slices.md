@@ -406,7 +406,7 @@ Implement [T3-24 and DW-01](flows.md#history-and-shared-record-controls).
 
 ### Files
 
-- App. `src/ui/saved-list-views.ts`, `js/pipeline.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `test/deals-list.browser.ts`, `test/leads-first-screen.browser.ts`, `test/client-tiles.browser.ts`, `test/vendor-tiles.browser.ts`. Read `js/search-model.js`.
+- App. `js/pipeline.js`, `js/workspace-business.js`, `js/leads-workspace-app.js`, `test/deals-list.browser.ts`, `test/leads-first-screen.browser.ts`, `test/client-tiles.browser.ts`, `test/vendor-tiles.browser.ts`. Read `js/search-model.js`.
 
 ### Depends on
 

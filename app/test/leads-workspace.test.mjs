@@ -4,7 +4,7 @@ import {createLeadBoardClient,validateLeadDetail,validateLeadWorkspace} from '..
 import {chromium, settles} from './browser-harness.mjs';
 import {routeLeads} from './leads-browser-fixture.mjs';
 const tick=()=>new Promise(r=>setTimeout(r,10));
-async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}}),configure=()=>{}){
+async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}}),configure=()=>{},locationFactory){
  const dom=new JSDOM(await readFile(new URL('../leads.html',import.meta.url),'utf8'),{url:'https://example.test/leads',pretendToBeVisual:true});const w=dom.window,d=w.document;
  w.HTMLDialogElement.prototype.showModal=function(){this.open=true};w.HTMLDialogElement.prototype.close=function(){if(this.open){this.open=false;this.dispatchEvent(new w.Event('close'))}};
  let board=workspace(),actor='example-partner',writes=[];
@@ -13,7 +13,7 @@ async function setup(overrides={},mapFactory=async()=>({update(){},dispose(){}})
  linkClient:async(l,clientId,key)=>{writes.push({l,clientId,key});board.leads.find(x=>x.id===l.id).client_id=clientId;return{ok:true}},
  claimLead:async(l,key)=>{writes.push({l,key});board.leads.find(x=>x.id===l.id).owner=actor;return{ok:true}},...overrides};
  configure(w);
- const app=mountLeadsWorkspace(d,client,{mapFactory});await tick();
+ const app=mountLeadsWorkspace(d,client,{mapFactory,...(locationFactory&&{locationFactory})});await tick();
  return{dom,w,d,app,client,board,writes,setActor:a=>{actor=a},close:()=>{app.dispose();w.close()}};
 }
 test('Leads renders markup-like names and notes as text', async t => {
@@ -96,6 +96,21 @@ test('territory reveal coalesces repeated activation while filters remain usable
   assert.deepEqual([...s.d.querySelectorAll('#leadBoard .lead-card')].map(node=>node.dataset.leadId),before);
   assert.ok(updates.length>0);assert.ok(updates.at(-1).every(group=>group.key==='Mobile, AL'));
  }finally{s.close()}
+});
+test('the Where picture reads its map data only once half of it is on screen',async()=>{
+  let watch,drawn=0;
+  const s=await setup({},undefined,w=>{
+    w.IntersectionObserver=class{constructor(callback,options){watch={callback,options,observer:this,targets:[]}}observe(node){watch.targets.push(node)}disconnect(){watch.disconnected=true}};
+  },async root=>{drawn++;root.textContent='Picture'});
+  try{
+    s.d.querySelector('#leadBoard .lead-open').click();await tick();
+    const body=s.d.querySelector('#detailBody [data-lead-location] .lead-location-body');
+    assert.deepEqual([watch.targets[0]===body,watch.options.threshold,drawn],[true,0.5,0]);
+    watch.callback([{intersectionRatio:0.2}],watch.observer);await tick();
+    assert.equal(drawn,0,'a sliver at the fold reads nothing');
+    watch.callback([{intersectionRatio:0.6}],watch.observer);await tick();
+    assert.deepEqual([drawn,watch.disconnected,body.textContent],[1,true,'Picture']);
+  }finally{s.close()}
 });
 test('Show territory opens, hides and reopens the map it loaded once',async()=>{
  let calls=0,resized=0;

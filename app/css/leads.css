@@ -205,9 +205,6 @@ dialog::backdrop { background: var(--scrim); }
 .lead-location-map .area { fill: var(--accent); fill-opacity: .18; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .lead-location-map .spot { fill: var(--accent-ink, var(--fg)); stroke: var(--surface-1); stroke-width: 2; vector-effect: non-scaling-stroke; }
 .lead-location .empty { padding: 0; align-self: center; }
-/* The Updated time is a quiet line under the board, not part of its title. */
-.leads-footer { margin-top: var(--space-2); color: var(--fg-quiet); font-size: var(--font-size-1); text-align: right; }
-.leads-footer time { font-variant-numeric: tabular-nums; }
 .detail-panel { min-width: 0; padding-top: var(--space-4); border-top: var(--hairline-width) solid var(--hairline); }
 .detail-panel h3 { margin-bottom: var(--space-3); }
 .detail-panel dl { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 0; }

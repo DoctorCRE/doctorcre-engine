@@ -1170,12 +1170,22 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const slot = $("detailBody").querySelector("[data-lead-location]");
     const key = [detail.id, detail.city, detail.state].join("|");
     if (leadLocation?.key === key) { slot.replaceWith(leadLocation.node); return; }
+    leadLocation?.observer?.disconnect();
     leadLocation = { key, node: slot };
     const body = slot.querySelector(".lead-location-body");
-    locationFactory(body, detail).catch(() => {
+    const draw = () => locationFactory(body, detail).catch(() => {
       body.replaceChildren(fragment(el("p", { "class": "empty" }, "Map unavailable")));
       if (leadLocation?.node === slot) leadLocation = null;
     });
+    // The picture reads its map data once half of it is on screen, so a phone that opens a lead to call never pays for it.
+    const Observer = doc.defaultView?.IntersectionObserver;
+    if (!Observer) return void draw();
+    leadLocation.observer = new Observer((entries, observer) => {
+      if (!entries.some(entry => entry.intersectionRatio >= 0.5)) return;
+      observer.disconnect();
+      draw();
+    }, { threshold: 0.5 });
+    leadLocation.observer.observe(body);
   }
 
   function leadDetailActions(detail, move, undo) {

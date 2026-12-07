@@ -92,3 +92,28 @@ for (const width of [390, 1440]) {
     assert.ok(close.x + close.width <= width, "Close stays on screen");
   });
 }
+
+test("the Where picture marks the lead's market once it is on screen, and a phone reads its map data only then", async (t) => {
+  const { page, dialog } = await openLeadDrawer(t);
+  const picture = dialog.getByRole("img", { name: "Pensacola, FL on the territory map" });
+  await picture.waitFor();
+  await dialog.getByText("Pensacola, FL · Market area only").waitFor();
+
+  const reads: string[] = [];
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname.startsWith("/data/leads-")) reads.push(request.url());
+  });
+  await page.setViewportSize({ width: 390, height: 600 });
+  await page.reload();
+  await dialog.getByRole("heading", { name: "Dr. Example 1" }).waitFor();
+  const where = dialog.locator("[data-lead-location] .lead-location-body");
+  assert.equal(
+    await where.evaluate((node) => node.getBoundingClientRect().top > innerHeight),
+    true,
+    "Where sits below the fold",
+  );
+  assert.deepEqual(reads, [], "no map data before the picture shows");
+  await where.scrollIntoViewIfNeeded();
+  await picture.waitFor();
+  assert.equal(reads.length, 2);
+});

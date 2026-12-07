@@ -387,7 +387,7 @@ function categoryFit(browser: Browser) {
       inset: frame && slot ? Math.round(frame.top - slot.getBoundingClientRect().top) : null,
       barRows: strips.map((strip) => {
         const box = rect(strip);
-        return box ? [box[1], box[3]] : null;
+        return box ? [box[1] ?? 0, box[3] ?? 0] : null;
       }),
       stripRows: strips.map(
         (strip) =>
