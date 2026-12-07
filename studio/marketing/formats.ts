@@ -233,6 +233,7 @@ export function renderVisualHtml(
 	options?: {
 		brandMarkDataUri?: string | undefined;
 		brandLabel?: string | undefined;
+		slideIndex?: number | undefined;
 	},
 ) {
 	const spec = visualSpec.parse(input);
@@ -247,12 +248,13 @@ export function renderVisualHtml(
 	const panels =
 		spec.kind === "carousel"
 			? spec.slides
-					.map(
-						({ tag, headline, stat, body, source }, index) =>
-							`<section class="carousel" data-marketing-slide>${header(tag, headline)}
+					.map(({ tag, headline, stat, body, source }, index) =>
+						options?.slideIndex === undefined || options.slideIndex === index
+							? `<section class="carousel" data-marketing-slide>${header(tag, headline)}
 				<div class="story">${stat ? `<p class="stat">${escapeHtml(stat)}</p>` : ""}<p>${escapeHtml(body)}</p></div>
 				${footer(source, mark, `<span>${index + 1} / ${spec.slides.length}</span>`)}
-			</section>`,
+			</section>`
+							: "",
 					)
 					.join("")
 			: `<section data-marketing-slide>${header(spec.eyebrow, spec.headline, spec.subtitle)}
