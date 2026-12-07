@@ -251,7 +251,7 @@ test("deal Activity separates tabs, opens call notes and follows Overview Commun
         "Activity",
         "Tours",
         "Documents",
-        "Client website",
+        "Client portal",
       ]);
       assert.equal(await panel.getByText("Dated events", { exact: true }).count(), 0);
       assert.equal(await panel.getByText("Phase timeline", { exact: true }).count(), 0);

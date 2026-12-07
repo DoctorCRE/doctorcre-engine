@@ -169,11 +169,11 @@ async function openDeal(
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
   await page.locator(".deal-path").waitFor();
   await page.waitForLoadState("networkidle");
-  assert.deepEqual(portalReads, [], "the Overview does not load the Client website tab");
+  assert.deepEqual(portalReads, [], "the Overview does not load the Client portal tab");
   return { page, writes, path: page.getByRole("region", { name: "Deal path" }), releaseMove: () => releaseMove?.() };
 }
 
-test("the desktop path keeps the three nearby phases visible and opens the others by count", async (t) => {
+test("the desktop path starts at the phase before the current one and opens later phases by count", async (t) => {
   const { page, path } = await openDeal(t, { width: 1440, height: 772 });
   assert.equal(await page.locator("#detailPhase").count(), 0, "the phase dropdown is gone");
   const tiles = path.locator(".deal-path-tile");
@@ -192,12 +192,7 @@ test("the desktop path keeps the three nearby phases visible and opens the other
     "Negotiating",
     "Legal",
   ]);
-  const pathRow = path.locator(".deal-path");
-  const height = (await pathRow.boundingBox())?.height;
-  await path.getByText("2 earlier phases").click();
-  assert.equal(await path.getByText("Prospective Client", { exact: true }).isVisible(), true);
-  assert.equal((await pathRow.boundingBox())?.height, height);
-  await path.getByText("2 earlier phases").click();
+  assert.equal(await path.getByText("2 earlier phases").isVisible(), false, "earlier phases stay off the path");
   await path.getByText("3 later phases").click();
   assert.equal(await path.getByText("Closed", { exact: true }).isVisible(), true);
   await path.getByText("3 later phases").click();
@@ -218,8 +213,14 @@ test("the desktop path keeps the three nearby phases visible and opens the other
     "a critical date shows only in its own row",
   );
   assert.equal(await path.locator('[data-phase="closed"] [data-todo="invoice_recorded"]').count(), 1);
-  assert.match((await page.locator("#workspacePhaseMove").textContent()) ?? "", /Moved automatically.*Nov 23.*Undo/);
-  assert.equal(await current.getByText(/Moved automatically/).count(), 0);
+  assert.equal(
+    await page
+      .locator("#recordPanel")
+      .getByText(/Moved automatically/)
+      .count(),
+    0,
+    "automatic moves stay off the deal page",
+  );
   await path.getByText("Market survey", { exact: true }).click();
   assert.equal(await path.getByText("Market survey filed").isVisible(), true, "a to-do opens to what is filed");
 });
@@ -367,11 +368,11 @@ test("unavailable checklist says so instead of Nothing listed, and deals without
   assert.equal(await path.locator(".deal-path-tile").count(), 8);
 });
 
-test("Park is a quiet line at the bottom and a parked deal shows Revive at the top", async (t) => {
+test("Park is a button at the bottom and a parked deal shows Revive at the top", async (t) => {
   const open = await openDeal(t, { width: 1440, height: 772 });
   const overview = open.page.locator("#workspace-overview");
   const park = overview.locator(".deal-park-line");
-  assert.equal(await park.locator("summary").textContent(), "Park deal");
+  assert.equal(await park.locator("button[data-open-park]").textContent(), "Park deal");
   const last = await overview.evaluate(
     (section) => section.lastElementChild?.lastElementChild?.lastElementChild?.className,
   );

@@ -46,9 +46,9 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
           "Activity",
           "Tours",
           "Documents",
-          "Client website",
+          "Client portal",
         ]);
-        await page.getByRole("tab", { name: "Client website" }).click();
+        await page.getByRole("tab", { name: "Client portal" }).click();
         await page.screenshot({ path: `${shots}/deal-header-${width}-${theme}.png` });
 
         const phone = width < 651;
@@ -62,7 +62,7 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
           assert.equal(new Set(boxes.map(([top]) => top)).size, 1, "the tabs keep one row");
           assert.equal(new Set(boxes.map(([, height]) => height)).size, 1, "every tab name reads on one line");
           assert.equal(await strip.evaluate((strip) => getComputedStyle(strip).overflowX), "auto", "the tabs scroll");
-          await strip.getByRole("tab", { name: "Client website" }).scrollIntoViewIfNeeded();
+          await strip.getByRole("tab", { name: "Client portal" }).scrollIntoViewIfNeeded();
         } else
           assert.equal(
             await strip.evaluate((strip) => strip.scrollWidth <= strip.clientWidth),
@@ -79,7 +79,7 @@ test("a deal page puts the deal in the top bar and the full tab row beside its f
             .map((tab) => tab.textContent);
         });
         if (phone) {
-          assert.equal(outside.includes("Client website"), false, "the last tab scrolls into view whole");
+          assert.equal(outside.includes("Client portal"), false, "the last tab scrolls into view whole");
           return;
         }
         assert.deepEqual(outside, [], "every tab shows whole");

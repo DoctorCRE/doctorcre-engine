@@ -189,9 +189,18 @@ function parkFormHtml(nextDealSaves) {
       ),
     ), el("label", null, "Parking note (optional)", el("textarea", { "name": "note", "maxlength": "500" }))]
     : el("label", null, "Park reason", el("input", { "name": "reason", "maxlength": "500", "required": "" }));
-  return el("details", { "class": "park-options" },
-    el("summary", { "class": "park-control" }, "Park deal"),
-    el("form", { "id": "detailParkForm" }, fields, el("button", { "class": "btn park-control", "type": "submit" }, "Park")),
+  return el("div", { "class": "park-options" },
+    el("button", { "class": "btn park-control", "type": "button", "data-open-park": "", "aria-haspopup": "dialog", "aria-controls": "detailParkDialog" }, "Park deal"),
+    el("dialog", { "id": "detailParkDialog", "class": "dialog deal-park-dialog", "aria-labelledby": "detailParkTitle" },
+      el("form", { "id": "detailParkForm" },
+        el("header", null, el("h2", { "id": "detailParkTitle" }, "Park deal")),
+        el("div", { "class": "dialog-body" }, fields),
+        el("footer", null,
+          el("button", { "class": "btn", "type": "button", "data-close-park": "" }, "Cancel"),
+          el("button", { "class": "btn btn-primary", "type": "submit" }, "Park"),
+        ),
+      ),
+    ),
   );
 }
 function dealOwnerFirstSteps(deal, actions) {
@@ -3094,7 +3103,7 @@ async function completeDealStep(button) {
   notice.textContent = saved
     ? $('detailReadStatus').textContent ? 'Step marked done. Refresh to update this deal.' : 'Step marked done.'
     : changed ? 'This step changed. Review the latest version.'
-    : result.status === 'unknown' ? 'Could not confirm this step is done. Choose Done again to check.'
+    : result.status === 'unknown' ? 'Could not confirm this step is done. Choose Mark done again to check.'
     : 'Could not mark this step done. Try again.';
 }
 
@@ -4603,6 +4612,8 @@ function wire() {
   $('panelBody').addEventListener('click', event => {
     const opener = event.target.closest('button[data-open-call-review]');
     if (opener) void openPanelCallReview(opener);
+    if (event.target.closest('button[data-open-park]')) $('detailParkDialog').showModal();
+    event.target.closest('button[data-close-park]')?.closest('dialog').close();
   });
   $('callReviewClose').addEventListener('click', () => $('callReviewDialog').close());
   $('workspaceSigning').addEventListener('click', event => {
@@ -4814,6 +4825,7 @@ function wire() {
       });
     }
     if (e.target.id === 'detailParkForm') {
+      e.target.closest('dialog').close();
       const reason = String(form.get('reason') || '');
       if (form.has('note')) {
         if (!PARKING_REASONS.has(reason)) return;

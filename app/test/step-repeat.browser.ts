@@ -255,7 +255,7 @@ for (const [width, height] of [
 
             await page.goto(recordUrl);
             await panel.getByText("Repeats · Every year", { exact: true }).waitFor();
-            await panel.getByRole("button", { name: "Done", exact: true }).click();
+            await panel.getByRole("button", { name: screen === "deals" ? "Mark done" : "Done", exact: true }).click();
             await panel.getByText("Repeats · Every year", { exact: true }).waitFor();
             await panel.locator(`time[datetime="${later}"]`).waitFor();
             assert.deepEqual(writes.at(-1), [`${exact}/end`, { resolution: "done", base_version: 8 }]);

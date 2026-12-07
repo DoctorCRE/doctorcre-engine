@@ -103,7 +103,7 @@ for(const width of [390,1280]) test(`a set link shows on the deal page and opens
  const card=page.locator('.kanban-card[data-id="d14"]');
  assert.equal(await page.locator('#kanban .client-portal-link').count(),0);
  await card.locator('.card-open').click();
- const link=page.locator('#recordPanel').getByRole('link',{name:/Client website/});
+ const link=page.locator('#recordPanel').getByRole('link',{name:/Client portal/});
  assert.equal(await link.getAttribute('href'),PORTAL);
  assert.equal(await link.getAttribute('target'),'_blank');
  assert.match(await link.getAttribute('rel'),/noopener/);
@@ -136,7 +136,7 @@ for (const width of [390, 1280]) {
    await page.locator('.kanban-card[data-id="d14"] .card-open').click();
    const snapshot = page.getByRole('region', {name:'Deal snapshot', exact:true});
    await snapshot.waitFor();
-   const link = snapshot.getByRole('link', {name:/Client website/});
+   const link = snapshot.getByRole('link', {name:/Client portal/});
    if (portal === PORTAL) {
     assert.equal(await link.getAttribute('href'), PORTAL);
     assert.equal(await link.getAttribute('target'), '_blank');
@@ -144,7 +144,7 @@ for (const width of [390, 1280]) {
     assert.equal(await page.locator('#recordPanel .client-portal-link').count(), 1);
    } else {
     assert.equal(await snapshot.getByRole('link').count(), 0);
-    if (portal) await snapshot.getByText('Client website link is invalid.', {exact:true}).waitFor();
+    if (portal) await snapshot.getByText('Client portal link is invalid.', {exact:true}).waitFor();
     else assert.equal(await snapshot.getByText('No client website linked.', {exact:true}).count(), 0);
    }
    assert.equal(await page.locator('#detailClientPortalForm').count(), 0);

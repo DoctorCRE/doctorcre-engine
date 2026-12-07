@@ -23,6 +23,7 @@ const section = (id: string, title: string, ...body: (Node | string)[]) =>
   el("section", { class: "deal-client-portal", "aria-labelledby": id }, el("h3", { id }, title), ...body);
 const note = (message: string) => el("p", { class: "deal-client-portal-none" }, message);
 const rows = (items: HTMLElement[]) => el("ul", { class: "deal-client-portal-list" }, ...items);
+const column = (...sections: HTMLElement[]) => el("div", { class: "deal-client-portal-column" }, ...sections);
 const unavailable = (what: string) => note(`Couldn’t load ${what}. Refresh the deal to try again.`);
 
 /** The client's portal as the client reads it: the website, what was shared, requested files, tours and messages. */
@@ -51,83 +52,87 @@ export function clientViewNodes(view: ClientViewState) {
           ? `Seen by ${seenBy.join(", ")}`
           : "No one is in the portal yet.",
     ),
-    section("client-view-website", "Website", site),
-    section(
-      "client-view-shared",
-      "Shared with you",
-      !shared
-        ? unavailable("what is shared")
-        : shared.length
-          ? rows(
-              shared.map(({ kind, label, due }) =>
-                el("li", {}, el("span", {}, `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`)),
-              ),
-            )
-          : note("Nothing shared yet."),
+    column(
+      section("client-view-website", "Website", site),
+      section(
+        "client-view-shared",
+        "Shared with you",
+        !shared
+          ? unavailable("what is shared")
+          : shared.length
+            ? rows(
+                shared.map(({ kind, label, due }) =>
+                  el("li", {}, el("span", {}, `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`)),
+                ),
+              )
+            : note("Nothing shared yet."),
+      ),
     ),
-    section(
-      "client-view-requests",
-      "Documents we need",
-      !requests
-        ? unavailable("document requests")
-        : requests.length
-          ? rows(
-              requests.map(({ label, due, state }) =>
-                el(
-                  "li",
-                  {},
-                  el("span", {}, label),
+    column(
+      section(
+        "client-view-requests",
+        "Documents we need",
+        !requests
+          ? unavailable("document requests")
+          : requests.length
+            ? rows(
+                requests.map(({ label, due, state }) =>
                   el(
-                    "span",
-                    { class: "deal-client-portal-none" },
-                    `${due ? `Due ${due} · ` : ""}${requestStatus(state)}`,
+                    "li",
+                    {},
+                    el("span", {}, label),
+                    el(
+                      "span",
+                      { class: "deal-client-portal-none" },
+                      `${due ? `Due ${due} · ` : ""}${requestStatus(state)}`,
+                    ),
                   ),
                 ),
-              ),
-            )
-          : note("No documents requested."),
-    ),
-    section(
-      "client-view-tours",
-      "Tours",
-      !tours
-        ? unavailable("tours")
-        : tours.length
-          ? rows(
-              tours.map(({ day, stops }) =>
-                el(
-                  "li",
-                  {},
-                  el("span", {}, day),
+              )
+            : note("No documents requested."),
+      ),
+      section(
+        "client-view-tours",
+        "Tours",
+        !tours
+          ? unavailable("tours")
+          : tours.length
+            ? rows(
+                tours.map(({ day, stops }) =>
                   el(
-                    "ol",
-                    { class: "deal-client-portal-stops" },
-                    ...stops.map(({ address, time }) => el("li", {}, time ? `${time} · ${address}` : address)),
+                    "li",
+                    {},
+                    el("span", {}, day),
+                    el(
+                      "ol",
+                      { class: "deal-client-portal-stops" },
+                      ...stops.map(({ address, time }) => el("li", {}, time ? `${time} · ${address}` : address)),
+                    ),
                   ),
                 ),
-              ),
-            )
-          : note("No tours shared yet."),
-    ),
-    section(
-      "client-view-messages",
-      "Messages",
-      !messages
-        ? unavailable("messages")
-        : messages.length
-          ? el(
-              "ol",
-              { class: "deal-client-portal-list" },
-              ...messages.map(({ author, broker, body }) =>
-                el(
-                  "li",
-                  {},
-                  el("p", {}, el("strong", {}, author), broker ? " · Broker" : ""),
-                  el("p", { class: "deal-client-portal-message" }, body),
+              )
+            : note("No tours shared yet."),
+      ),
+      section(
+        "client-view-messages",
+        "Messages",
+        !messages
+          ? unavailable("messages")
+          : messages.length
+            ? el(
+                "ol",
+                { class: "deal-client-portal-list" },
+                ...messages.map(({ author, broker, body }) =>
+                  el(
+                    "li",
+                    {},
+                    el("p", {}, el("strong", {}, author), broker ? " · Broker" : ""),
+                    el("p", { class: "deal-client-portal-message" }, body),
+                  ),
                 ),
-              ),
-            )
-          : note("No messages yet."),
+              )
+            : note("No messages yet."),
+      ),
     ),
   ];
 }

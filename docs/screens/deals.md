@@ -42,7 +42,7 @@ National accounts appear in a horizontal row of tiles. The plus tile opens Add n
 
 The deal page is the working record. Its header identifies one deal and makes its place in the board or review clear. Use the record name once and preserve where the partner came from.
 
-Tabs are Overview, Plan, Activity, Tours, Documents and Client portal. Beside the tabs a summary card lists the client, phase, owner, deal kind, deal reason and market, each label over its value. Automatic phase moves stay off the deal page. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, facts and tabs each keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
+Tabs are Overview, Plan, Activity, Tours, Documents and Client portal. Beside the tabs a summary card lists the client, phase, owner, deal kind, deal reason and market, each label over its value. Automatic phase moves stay off the deal page. Empty Tours and Documents fold into Overview actions; direct tab links still open them. Tours waits for its read before joining the strip. Leaving an empty tab, or cancelling the last planned tour with no past tour, folds it back. Tab headings, tools and updated time share one row. On a phone, upright or turned, the facts show their values without labels and wrap so every fact shows, the tabs keep one line and scroll horizontally with the open tab in view, and Quick add is in the deal top bar or the board bottom menu.
 
 <a name="L201"></a>
 
@@ -52,7 +52,7 @@ Overview answers which dates matter, where the work stands, who should act and w
 
 On a computer Overview is one flush surface that never scrolls the page: the dates band ends with the update time, then the phase path, then panes for the work, the deal's details and Communication, each scrolling itself. On a phone it reads top to bottom: dates, path, the work, Communication, then the details. An empty critical-date row is a quiet Add date line, sharing the update time on a phone when it fits. The phase path is content-height up to four lines and starts at the phase before the current one; a phase with no to-dos says Nothing listed.
 
-The details pane holds Ask Doc to, Deal contacts and, once it applies, Invoice. Ask Doc to offers Build client portal, Compare LOIs and Draft email. Each opens Ask Doc linked to the deal with the request typed and waits for Enter; a chat already started opens where it stopped. Deal contacts lists the client and every other party with their role, such as client contact, lender, general contractor and the landlord's broker.
+The details pane holds Ask Doc to, Deal contacts and, once it applies, Invoice. Ask Doc to offers Build client portal, Compare LOIs and Draft email. Each opens Ask Doc linked to the deal with the request typed and waits for Enter; a chat already started opens where it stopped. Deal contacts lists the client and every other party with their role, such as client contact, lender, general contractor and the landlord's broker. The pane ends with a Park deal button that opens the park form in a dialog; Cancel or Escape leaves it.
 
 #### Next steps
 
@@ -98,7 +98,7 @@ Below 1024px the page scrolls in the same order, every control is a 44px touch t
 
 ### Client portal
 
-The **Client portal** bar offers **Portal view** and **Client view**, **Copy client link** and **View as [contact]**. Portal view manages the website, who is in the portal, what is shared, document requests, tours and messages. Client view shows what the client's portal holds, read only: the website, what is shared, the documents requested, tours and messages. The website opens from either view, and View as opens the live portal as that contact. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
+The **Client portal** bar offers **Portal view** and **Client view**, **Copy client link** and **View as [contact]**. Portal view manages the website, who is in the portal, what is shared, document requests, tours and messages. Client view shows what the client's portal holds, read only: the website and what is shared in one column, the documents requested, tours and messages in the other. On a computer each column scrolls itself and the page never scrolls; on a phone the bar's controls wrap and the columns stack. The website opens from either view, and View as opens the live portal as that contact. A partner reviews the exact client-facing website revision before publishing it. The approved publication is independent of later edits. [Website publication](../new-database.md#open-a-client-website)
 
 On a phone the website starts with the site line; the tab strip names it.
 

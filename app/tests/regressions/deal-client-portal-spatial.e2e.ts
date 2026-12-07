@@ -206,7 +206,7 @@ function expectFits(fit: Fit, report: string) {
 }
 
 for (const [state, portal] of Object.entries(states))
-  test(`B3 Client website fills a computer screen without scrolling when ${state}`, spec, async ({ app, browser }) => {
+  test(`B3 Client portal fills a computer screen without scrolling when ${state}`, spec, async ({ app, browser }) => {
     if (await isPhone(browser)) return;
     await stubPortal(app, browser, portal);
     for (const viewport of computerSizes) {
@@ -221,7 +221,7 @@ for (const [state, portal] of Object.entries(states))
   });
 
 test(
-  "B3 Client website keeps every partner control and open state inside a computer screen",
+  "B3 Client portal keeps every partner control and open state inside a computer screen",
   spec,
   async ({ app, browser }) => {
     if (await isPhone(browser)) return;
@@ -255,7 +255,7 @@ test(
   },
 );
 
-test("B3 Client website reads a prepared client copy inside the client's pane", spec, async ({ app, browser }) => {
+test("B3 Client portal reads a prepared client copy inside the client's pane", spec, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
   await stubPortal(app, browser, full);
   for (const viewport of computerSizes) {
@@ -323,7 +323,7 @@ test("B3 Client website reads a prepared client copy inside the client's pane", 
   }
 });
 
-test("B3 Client website styles stay on their own tab", spec, async ({ app, browser }) => {
+test("B3 Client portal styles stay on their own tab", spec, async ({ app, browser }) => {
   if (await isPhone(browser)) return;
   await stubPortal(app, browser, full);
   await openPortal(app, browser, full);
@@ -353,7 +353,7 @@ test("B3 Client website styles stay on their own tab", spec, async ({ app, brows
     walk(sheet.cssRules);
     return selectors.map((selector) => selector.trim()).filter((selector) => !own.test(selector));
   });
-  expect(leaks, "every rule names the Client website tab or its own parts").toEqual([]);
+  expect(leaks, "every rule names the Client portal tab or its own parts").toEqual([]);
   // Leaving the tab hands the deal page back to each sibling tab's own layout, as if the portal never opened.
   for (const sibling of ["overview", "activity"]) {
     await app.open(`/deals?deal=${full.id}&tab=${sibling}&mode=live`);
@@ -364,7 +364,7 @@ test("B3 Client website styles stay on their own tab", spec, async ({ app, brows
     await browser.locator(`#tab-${sibling}`).click();
     await expect(browser.locator(`#workspace-${sibling}`)).toBeVisible();
     await settled(browser);
-    expect(await shellStyles(browser, sibling), `${sibling} after the Client website tab`).toEqual(direct);
+    expect(await shellStyles(browser, sibling), `${sibling} after the Client portal tab`).toEqual(direct);
   }
 });
 
@@ -389,7 +389,7 @@ for (const [theme, assist] of [
   ["light", "on"],
 ] as const)
   test(
-    `B3 Client website holds WCAG AA contrast in ${theme} with Color Assist ${assist}`,
+    `B3 Client portal holds WCAG AA contrast in ${theme} with Color Assist ${assist}`,
     spec,
     async ({ app, browser }) => {
       const phone = await isPhone(browser);
@@ -444,7 +444,7 @@ for (const [theme, assist] of [
     },
   );
 
-test("B3 Client website reads top to bottom on a phone and a small touch screen", spec, async ({ app, browser }) => {
+test("B3 Client portal reads top to bottom on a phone and a small touch screen", spec, async ({ app, browser }) => {
   if (!(await isPhone(browser))) return;
   await stubPortal(app, browser, full);
   for (const viewport of touchSizes) {

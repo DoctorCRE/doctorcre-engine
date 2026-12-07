@@ -492,7 +492,7 @@ export const dealSkillSession = z.object({
   completed_at: z.iso.datetime({ offset: true }).nullable(),
 });
 export const dealSkillNames = {
-  client_website: "Client website",
+  client_website: "Client portal",
   compare_lois: "LOI comparison",
   requirement_email: "Requirement email",
 };

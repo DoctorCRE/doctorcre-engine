@@ -316,8 +316,9 @@ export function portalAccessBody({ portalUrl, contacts }: Pick<SharingState, "po
   const copy = /^https:\/\/[^/]/.test(portalUrl)
     ? `<button class="btn" type="button" data-copy-client-link="${esc(portalUrl)}">${COPY_LABEL}</button>`
     : "";
+  const actions = copy || views ? `<div class="deal-client-portal-actions">${copy}${views}</div>` : "";
   return `<section class="deal-client-portal" aria-labelledby="deal-portal-access-title">
-  <div class="deal-client-portal-line"><h2 id="deal-portal-access-title">Client portal</h2>${copy}${views}</div>
+  <div class="deal-client-portal-line"><h2 id="deal-portal-access-title">Client portal</h2>${actions}</div>
   ${views ? "" : '<p class="deal-client-portal-none">Add a contact to the portal to view it as them.</p>'}
   <p role="status" class="deal-client-portal-status"></p>
 </section>`;
@@ -334,13 +335,12 @@ function mountPortalAccess(host: HTMLElement, deal: string) {
     try {
       host.innerHTML = portalAccessBody(await readSharing(deal));
     } catch {
-      host.innerHTML =
-        '<p class="deal-client-portal-none">Couldn’t load the client portal. Refresh the deal to try again.</p>';
+      host.innerHTML = `<section class="deal-client-portal" aria-labelledby="deal-portal-access-title">
+  <div class="deal-client-portal-line"><h2 id="deal-portal-access-title">Client portal</h2></div>
+  <p class="deal-client-portal-none">Couldn’t load the client portal. Refresh the deal to try again.</p>
+</section>`;
     }
-    const toggle = viewToggle(host.ownerDocument, deal);
-    const heading = host.querySelector("#deal-portal-access-title");
-    if (heading) heading.after(toggle);
-    else host.prepend(toggle);
+    host.querySelector("#deal-portal-access-title")?.after(viewToggle(host.ownerDocument, deal));
   };
   host.addEventListener("click", (event) => {
     const toggle =
@@ -362,7 +362,10 @@ function mountPortalAccess(host: HTMLElement, deal: string) {
   });
   // The browser leaves a focused button that is partly shown in the sliding bar partly hidden, ring and all.
   host.addEventListener("focusin", (event) => {
-    if (event.target instanceof Element && event.target.parentElement?.matches(".deal-client-portal-line"))
+    if (
+      event.target instanceof Element &&
+      event.target.parentElement?.matches(".deal-client-portal-line, .deal-client-portal-actions")
+    )
       event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   host.parentElement?.addEventListener("deal-client-portal-changed", () => void render());

@@ -429,7 +429,7 @@
 .deal-note details { margin-top: var(--space-2); }
 .deal-note summary { cursor: pointer; color: var(--fg-muted); min-height: var(--touch); }
 .note-original { white-space: pre-wrap; overflow-wrap: anywhere; }
-.park-control { color: var(--status-danger-ink); background: transparent; border: 0; margin-top: var(--space-4); }
+.park-control { color: var(--status-danger-ink); }
 @media(max-width:650px) { .kanban-column:not(:has(.kanban-card)) { min-height: 0; } .detail-controls { grid-template-columns: 1fr; } }
 @media(prefers-reduced-motion:reduce) { .kanban-card, .kanban-card:hover, .kanban-card[data-lifted="true"] { transition: none; transform: none; } }
 :root[data-motion="reduced"] :is(.kanban-card, .kanban-card:hover, .kanban-card[data-lifted="true"]) { transition: none; transform: none; }
@@ -439,8 +439,9 @@
 .deal-detail :is(select,input,textarea):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .detail-controls { margin-bottom: var(--space-4); align-items: start; }
 .detail-controls label { color: var(--fg-muted); font-size: var(--font-size-1); }
-.park-options summary { cursor: pointer; min-width: var(--touch); min-height: var(--touch); }
-#detailParkForm { display: grid; gap: var(--space-3); }
+/* Parking is one reason and a note; the shell sizes dialogs for wide forms. */
+.has-app-layout dialog.deal-park-dialog { width: min(440px, calc(100vw - 32px)); }
+.has-app-layout dialog.deal-park-dialog h2 { font-size: var(--font-size-3); }
 #detailParkForm label { display: grid; gap: var(--space-2); }
 .shell { padding-top: var(--space-4); }
 @media(max-width:650px) { .hero h1 { font-size: var(--font-size-3); } .board-toolbar { gap: var(--space-2); margin-top: var(--space-3); } }
@@ -564,13 +565,13 @@ button.client-portal-link:disabled { cursor: wait; }
 .deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); padding: var(--space-1) var(--space-3); background: var(--ground); }
 #workspaceFacts { flex: 0 1 auto; min-width: 0; }
 /* The deal's summary card: each fact is a short label over its value, cells split by faint seams. */
-.workspace-facts { display: flex; flex-wrap: wrap; inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: var(--space-1); border-radius: var(--radius-3); background: var(--surface-1); }
+.workspace-facts { display: flex; flex-wrap: wrap; inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: calc(var(--space-1) / 2); border-radius: var(--radius-3); background: var(--surface-1); }
 .workspace-facts > div { display: grid; align-content: center; min-width: 0; padding-inline: var(--space-3); white-space: nowrap; }
 /* Only the client name gives way when the facts run out of room. */
 .workspace-facts > div:not(.workspace-client) { flex: none; }
 .workspace-facts > div + div { border-inline-start: var(--hairline-width) solid var(--hairline); }
-.workspace-facts dt { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.3; }
-.workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--fg); font-size: var(--font-size-2); line-height: 1.4; text-overflow: ellipsis; }
+.workspace-facts dt { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.2; }
+.workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--fg); font-size: var(--font-size-2); line-height: 1.3; text-overflow: ellipsis; }
 .workspace-facts a { color: inherit; text-decoration: none; }
 .workspace-facts a:hover { color: var(--fg); text-decoration: underline; }
 #workspaceTabs { display: flex; flex-wrap: wrap; gap: var(--space-1); }
@@ -637,11 +638,16 @@ button.client-portal-link:disabled { cursor: wait; }
   #workspaceTabs { flex: 1 1 100%; gap: 0; min-width: 0; }
   .workspace-tab { padding-inline: var(--space-2); }
 }
-/* On a phone, upright or turned, facts and tabs each keep one line and scroll sideways; the facts keep their hidden labels inside the header. */
+/* On a phone, upright or turned, the facts wrap so every fact shows, their labels kept for screen readers; the tabs keep one line and scroll sideways. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .workspace-facts { position: relative; flex-wrap: nowrap; margin-inline-start: 0; overflow-x: auto; scrollbar-width: none; }
-  .workspace-facts > .workspace-client { flex: none; }
-  .workspace-facts .workspace-client dd { max-inline-size: none; overflow: visible; }
+  .workspace-facts { align-items: center; gap: 0 var(--space-2); inline-size: auto; margin-inline-start: 0; padding: 0 var(--space-3); font-size: var(--font-size-1); line-height: 1.3; }
+  .workspace-facts > div { display: flex; align-items: center; padding: 0; }
+  .workspace-facts > div + div { border-inline-start: 0; }
+  .workspace-facts > div + div::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-quiet); }
+  .workspace-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .workspace-facts dd { font-size: var(--font-size-1); }
+  /* A long client name may take two lines; its link is already a full touch target tall. */
+  .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
   #workspaceTabs { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
 }
 @media (hover: none) and (pointer: coarse) and (max-width: 1023px) {
@@ -665,6 +671,11 @@ button.client-portal-link:disabled { cursor: wait; }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }
   .tour-editor [data-tour-layout].field-grid { grid-template-columns: minmax(0, 1fr); }
   .tour-editor [data-tour-layout].field-grid > [data-linked-properties] { order: 0; }
+}
+/* On an upright phone the facts usually take two lines under the client's name; with the tabs they fill about three touch rows. */
+@media (max-width: 650px) {
+  :root { --deal-header-rows: 3; }
+  :root:has(#workspaceSigning > .deal-plan-signing-link) { --deal-header-rows: 4; }
 }
 
 @media (min-width: 651px) {

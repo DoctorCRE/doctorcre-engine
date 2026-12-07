@@ -353,8 +353,8 @@ test('deal card controls meet the 44px target floor at phone and desktop widths'
   const undersized=[];
   for(const expanded of [false,true]){
    if(expanded){
-    await page.locator('.park-options > summary').click();
     await page.locator('.updates-history > summary').click();
+    await page.locator('button[data-open-park]').click();
    }
    await animationsSettled(page);
    const controls=await page.locator('#recordPanel :is(button,a,input,select,textarea,summary,[role="button"]):visible').evaluateAll(nodes=>nodes.map(n=>{

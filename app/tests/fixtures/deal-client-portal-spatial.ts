@@ -1,4 +1,4 @@
-// Made-up portal records for the Client website tab's spatial specs. Every name, address and email is invented.
+// Made-up portal records for the Client portal tab's spatial specs. Every name, address and email is invented.
 import type { JsonValue } from "e2e";
 import { populatedDealRoom } from "./spatial-records.ts";
 

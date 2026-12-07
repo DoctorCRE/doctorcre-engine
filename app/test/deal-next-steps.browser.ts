@@ -5,12 +5,7 @@ import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
 import { chromium } from "./browser-harness.mjs";
-import {
-  stepItemProgressFixture,
-  verifyStepEnded,
-  verifyStepItemLayout,
-  verifyStepItemSaves,
-} from "./step-item-progress-fixture.ts";
+import { stepItemProgressFixture } from "./step-item-progress-fixture.ts";
 
 const shots = "out/test-artifacts/deal-next-steps";
 await mkdir(shots, { recursive: true });
@@ -470,7 +465,7 @@ for (const [width, height] of [
       assert.ok(overflow <= 0, "no sideways page scroll");
     });
 
-test("Edit changes a suggestion's wording and date before Accept, and the circle marks a step done", async (t) => {
+test("Edit changes a suggestion's wording and date before Accept, and Mark done ends a step", async (t) => {
   const { tile, writes } = await openDeal(t, { width: 1440, height: 772 }, "dark");
   const suggestion = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
   assert.equal(await suggestion.getByLabel("Next step").isVisible(), false, "wording shows only after Edit");
@@ -484,7 +479,7 @@ test("Edit changes a suggestion's wording and date before Accept, and the circle
   await suggestion.waitFor({ state: "detached" });
   await tile.getByRole("listitem", { name: "File Morgan's email" }).getByRole("button", { name: "Dismiss" }).click();
   await tile.getByText("Suggested", { exact: true }).waitFor({ state: "detached" });
-  await tile.getByRole("button", { name: "Done" }).click();
+  await tile.getByRole("button", { name: "Mark done" }).click();
   await tile.getByText("No next step set.", { exact: true }).waitFor();
   assert.deepEqual(writes, [
     [
@@ -814,60 +809,35 @@ for (const width of [390, 1440])
     assert.equal(payload.due_on, "2027-01-02");
   });
 
-test("Deal checklist saves an untick after refresh finds a tick whose reply was lost", async (t) => {
-  const progress = stepItemProgressFixture(stepId);
-  const { page, tile } = await openDeal(t, { width: 1440, height: 900 }, "light", { progress });
-  const open = tile.getByRole("list", { name: "Open steps", exact: true });
-  const item = open.getByRole("checkbox", { name: "Send the sample plan", exact: true }).first();
-
-  progress.loseResponse();
-  await item.click();
-  await page.getByText("Could not confirm this item changed. Try again.", { exact: true }).waitFor();
-  assert.equal(await item.isChecked(), false);
-
-  await page.getByRole("button", { name: "Refresh deal" }).dispatchEvent("click");
-  await open.getByText("1 of 3 done", { exact: true }).waitFor();
-  assert.equal(await item.isChecked(), true);
-  const untickResponse = page.waitForResponse((response) => new URL(response.url()).pathname.startsWith(progress.path));
-  await item.click();
-  await untickResponse;
-
-  const [tick, untick] = progress.writes;
-  assert.ok(tick && untick);
-  assert.equal(untick.body.completed, false);
-  assert.equal(untick.body.base_version, 4);
-  assert.notEqual(untick.body.idempotency_key, tick.body.idempotency_key);
-  await open.getByText("0 of 3 done", { exact: true }).waitFor();
-  assert.equal(await item.isChecked(), false);
-});
-
+// Overview lists a step's checklist as text; Home's moves save item progress.
 for (const [width, height] of [
   [1440, 900],
   [1280, 640],
   [390, 844],
 ] as const)
   for (const theme of ["light", "dark"] as const)
-    test(`Deal step items fit at ${width}x${height} in ${theme}`, async (t) => {
+    test(`Deal step items read as a plain list at ${width}x${height} in ${theme}`, async (t) => {
       const progress = stepItemProgressFixture(stepId);
       const repeat = width === 1440 && theme === "light";
-      const { page, tile, writes, successor } = await openDeal(t, { width, height }, theme, { progress, repeat });
+      const { page, tile, writes } = await openDeal(t, { width, height }, theme, { progress, repeat });
       const open = tile.getByRole("list", { name: "Open steps", exact: true });
-      await verifyStepItemLayout(page, open, width, theme);
-      if (successor)
-        await verifyStepItemSaves(page, open, progress, async () => {
-          assert.deepEqual(writes, []);
-          await open.getByRole("button", { name: "Done", exact: true }).click();
-          await open.getByText("0 of 3 done", { exact: true }).waitFor();
-          assert.deepEqual(writes, [[`/api/engine/next-steps/${stepId}/end`, { resolution: "done", base_version: 9 }]]);
-          await open.getByRole("checkbox", { name: "Send the sample plan", exact: true }).first().click();
-          await open.getByText("1 of 3 done", { exact: true }).waitFor();
-          assert.equal(successor.writes[0]?.item, successor.firstId);
-          assert.equal(progress.read().item_progress.completed, 3);
-        });
-      if (width === 1440 && theme === "dark") await verifyStepEnded(page, open, progress);
+      await open.getByText("0 of 3 done", { exact: true }).waitFor();
+      assert.equal(await open.locator("[data-step-item]").count(), 3);
+      assert.equal(await open.getByRole("checkbox").count(), 0, "no tick to change by accident");
+      assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+      if (repeat) {
+        await open.getByRole("button", { name: "Mark done", exact: true }).click();
+        await open.getByText("0 of 3 done", { exact: true }).waitFor();
+        assert.deepEqual(
+          writes.map(([path]) => path),
+          [`/api/engine/next-steps/${stepId}/end`],
+        );
+      }
+      assert.deepEqual(progress.writes, []);
     });
 
-test("Same-title Deal steps show their own instructions and save each checklist independently", async (t) => {
+test("Same-title Deal steps show their own instructions and checklists", async (t) => {
   const progress = stepItemProgressFixture(stepId);
   const secondProgress = stepItemProgressFixture(secondStepId, 91);
   const { tile } = await openDeal(t, { width: 1440, height: 900 }, "light", { progress, secondProgress });
@@ -879,31 +849,10 @@ test("Same-title Deal steps show their own instructions and save each checklist 
     "inspector instruction",
   );
   const packet = (instruction: string) => open.getByRole("listitem").filter({ hasText: instruction });
-  const broker = packet(firstPacketInstruction);
-  const inspector = packet(secondPacketInstruction);
-  const firstItem = (row: typeof broker) =>
-    row.getByRole("checkbox", { name: "Send the sample plan", exact: true }).first();
-  assert.equal(await broker.getByRole("checkbox").count(), 3);
-  assert.equal(await inspector.getByRole("checkbox").count(), 3);
-
-  await firstItem(broker).click();
-  await broker.getByText("1 of 3 done", { exact: true }).waitFor();
-  assert.equal(await firstItem(broker).isChecked(), true);
-  assert.equal(await firstItem(inspector).isChecked(), false);
-  assert.equal(secondProgress.writes.length, 0);
-
-  await firstItem(inspector).click();
-  await inspector.getByText("1 of 3 done", { exact: true }).waitFor();
-  assert.equal(await firstItem(inspector).isChecked(), true);
-  assert.equal(await firstItem(broker).isChecked(), true);
-  assert.deepEqual(
-    progress.writes.map(({ item }) => item),
-    [progress.firstId],
-  );
-  assert.deepEqual(
-    secondProgress.writes.map(({ item }) => item),
-    [secondProgress.firstId],
-  );
+  for (const row of [packet(firstPacketInstruction), packet(secondPacketInstruction)]) {
+    assert.equal(await row.locator("[data-step-item]").count(), 3);
+    assert.equal(await row.getByRole("checkbox").count(), 0);
+  }
 });
 
 test("Deal shows the holder and pending ask on the exact suggestion until it is settled", async (t) => {

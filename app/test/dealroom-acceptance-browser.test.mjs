@@ -321,12 +321,14 @@ for (const width of [1440, 390]) {
     await button(late.name).click();
     await panel.getByRole('list', { name: 'Open steps' }).getByText(date, { exact: false }).waitFor();
     await panel.getByRole('list', { name: 'Suggested steps' }).getByText(date, { exact: false }).waitFor();
-    const attention = panel.getByRole('region', { name: 'Next steps' }).getByText('Needs attention. A next step is late.', { exact: true });
-    await attention.waitFor();
+    // The board badge carries the engine's attention; the deal page has no attention banner.
+    const attention = panel.getByRole('region', { name: 'Next steps' }).getByText(/Needs attention/);
+    assert.equal(await attention.count(), 0);
 
     savesOn = true;
     await page.reload();
-    await attention.waitFor({ timeout: 3000 });
+    await panel.getByRole('list', { name: 'Open steps' }).getByText(date, { exact: false }).waitFor({ timeout: 3000 });
+    assert.equal(await attention.count(), 0);
     assert.equal(await panel.getByRole('button', { name: /needs attention/i }).count(), 0, 'no partner sets or clears it');
     await page.screenshot({ path: join(evidence, `phase-attention-${width}-detail.png`) });
 
@@ -1000,7 +1002,7 @@ for (const width of [1440, 390]) {
     const stepRows = snapshot.getByRole('list', { name: 'Open steps' }).getByRole('listitem');
     assert.match(await stepRows.first().innerText(), /Send the floor plan\s+Dell · Due Wed, Nov 18, 2026 · 1 day late/);
     assert.match(await stepRows.nth(1).innerText(), /Call the architect\s+Joe · Due Sun, Nov 15, 2026 · 4 days late/);
-    assert.equal(await page.locator('#workspacePhaseMove').getByRole('button', { name: 'Undo', exact: true }).isVisible(), true);
+    assert.equal(await page.locator('#workspacePhaseMove').count(), 0, 'automatic moves stay off the deal page');
     assert.equal(await snapshot.getByText('Also open:', { exact: true }).count(), 0);
     const task = snapshot.getByRole('listitem').filter({ hasText: item.title });
     assert.match(await task.innerText(), /Check the plans.*Joe.*Wed, Nov 18, 2026/s);
@@ -1181,7 +1183,7 @@ test('Undoing an invoice close restores late steps to the deal page', async t =>
   assert.deepEqual(oldReads, []);
 });
 
-for (const width of [1440, 390]) test(`a fresh automatic call move shows its evidence and can be undone at ${width}px`, async t => {
+for (const width of [1440, 390]) test(`a fresh automatic call move shows its evidence in List and stays off the deal page at ${width}px`, async t => {
   const page = await dealPages(t).newPage({ viewport: { width, height: 900 }, timezoneId: 'Asia/Tokyo' });
   await page.clock.setFixedTime(new Date('2026-11-19T18:00:00Z'));
   await page.request.post(`${origin}/api/test/seed`, { data: { namespace: `call-move-${width}`, viewer: 'joe', reset: true } });
@@ -1229,14 +1231,6 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
     assert.match(await mark.innerText(), /Oct 18, 9:30 PM/);
   };
   const card = page.locator(`.kanban-card[data-id="${deal.id}"]`);
-  const snapshot = page.locator('#workspacePhaseMove');
-  await page.goto(`${origin}/deals?mode=live`);
-  await card.waitFor();
-  assert.equal(await caption(card).count(), 0);
-  await card.getByRole('button', { name: deal.name, exact: true }).click();
-  await hasCall(snapshot);
-  await undo(snapshot).waitFor();
-
   await page.goto(`${origin}/deals?mode=live`);
   await card.waitFor();
   assert.equal(await caption(card).count(), 0);
@@ -1247,296 +1241,9 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
   await hasCall(row);
   assert.equal(await undo(row).count(), 0);
   await row.getByRole('button', { name: deal.name, exact: true }).click();
-  await hasCall(snapshot);
-  await undo(snapshot).waitFor();
-  await snapshot.screenshot({ path: join(evidence, `call-move-detail-${width}.png`) });
-  await undo(snapshot).press('Enter');
-  await caption(snapshot).waitFor({ state: 'detached', timeout: 5000 });
-  assert.equal(await page.locator('.deal-path [aria-current]').getAttribute('data-phase'), 'research');
-  assert.equal(writes.length, 1);
-  assert.match(writes[0].idempotency_key, /^[a-f\d-]{36}$/i);
-  assert.deepEqual(writes[0], { idempotency_key: writes[0].idempotency_key, event_id: receipt.event_id, base_version: 24 });
-  await page.getByRole('button', { name: 'Back to deals' }).click();
-  await page.locator('#dealView').selectOption('Board');
-  assert.equal(await card.locator('xpath=ancestor::*[@data-column]').getAttribute('data-column'), 'research');
-  assert.equal(await caption(card).count(), 0);
-});
-
-test('keyboard Undo on the deal page returns the deal to the previous phase', async t => {
-  /** @type {PromiseWithResolvers<void>} */
-  const staleRefresh = Promise.withResolvers();
-  t.after(() => staleRefresh.resolve());
-  const page = await dealPages(t).newPage({ timezoneId: 'America/Los_Angeles' });
-  await page.request.post(`${origin}/api/test/seed`, { data: { namespace: 'automatic-phase-undo', viewer: 'joe', reset: true } });
-  const row = (name, prior_phase = 'research', automatic = true) => ({
-    id: crypto.randomUUID(), name, owner: 'joe', phase: 'legal', seen: 23,
-    phase_change: { source: 'copied', automatic, event_id: crypto.randomUUID(), phase: 'legal', prior_phase,
-      evidence_date: '2026-10-19', recorded_at: '2026-10-20T00:00:00Z' },
-  });
-  const success = row('Example Restored Deal');
-  Object.assign(success.phase_change, {
-    source: 'call_capture', call: { activity_id: crypto.randomUUID(), happened_at: '2026-10-19T15:00:00Z' },
-  });
-  const closed = row('Example Formerly Closed Deal', 'closed');
-  const lost = row('Example Formerly Lost Deal', 'dead');
-  const invoiced = row('Example Formerly Invoiced Deal', 'invoiced');
-  const refused = row('Example Refused Undo Deal');
-  const stale = row('Example Changed Deal');
-  const manual = row('Example Manual Deal', 'research', false);
-  const parked = { ...row('Example Parked Deal'), operating_state: 'parked', parking_reason: 'client_paused' };
-  const deals = [success, closed, lost, invoiced, refused, stale, manual, parked];
-  const board = () => ({ schema_version: 'local-deals-board.v2', actor: 'joe', deals });
-  const writes = [], oldReads = [];
-  let switches = new Set();
-  const env = {
-    ENGINE_ROUTING: { get: async key => switches.has(key) ? 'on' : null },
-    PARTNER_APP: { fetch: async request => {
-      const path = new URL(request.url).pathname;
-      if (request.method === 'GET') {
-        if (path === '/api/engine/deals') return Response.json(board());
-        const deal = deals.find(item => path === `/api/engine/deals/${item.id}`);
-        assert.ok(deal);
-        if (deal === stale && !deal.phase_change) await staleRefresh.promise;
-        return Response.json({ ...deal, deal_id: deal.id, email_follow_ups: [] });
-      }
-      const deal = deals.find(item => path === `/api/engine/deals/${item.id}/phase/undo`);
-      assert.ok(deal);
-      const body = await request.json();
-      writes.push(body.idempotency_key);
-      assert.match(body.idempotency_key, /^[a-f\d-]{36}$/i);
-      assert.deepEqual(body, { idempotency_key: body.idempotency_key, event_id: deal.phase_change.event_id, base_version: deal.seen });
-      if (deal === refused) return Response.json({
-        error: 'version_conflict', current_version: deal.seen,
-        hint: 'Undo would return this deal to Closed deals or Lost deals.',
-      }, { status: 409 });
-      deal.seen++;
-      deal.phase = deal === stale ? 'negotiation' : 'research';
-      deal.phase_change = null;
-      return deal === stale
-        ? Response.json({ error: 'version_conflict', current_version: deal.seen }, { status: 409 })
-        : Response.json({ deal_id: deal.id, phase: deal.phase, phase_changed_at: '2026-11-18T18:00:00Z' });
-    } },
-    CARR: { fetch: async request => {
-      const { id, params } = await request.json();
-      oldReads.push(params.name);
-      return Response.json({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(board()) }] } });
-    } },
-  };
-  await page.route('**/mcp', async route => {
-    const request = route.request(), body = request.postDataJSON();
-    if (!['deal-room-board', 'get-deal-room', 'undo-automatic-phase-move'].includes(body?.params?.name)) return route.continue();
-    const response = await handleDoctorcreRequest(new Request(request.url(), {
-      method: request.method(), headers: await request.allHeaders(), body: JSON.stringify(body),
-    }), env);
-    return route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
-  });
-  const card = deal => page.locator('.kanban-card').filter({ has: page.getByRole('button', { name: deal.name, exact: true }) });
-  const snapshot = page.locator('#workspacePhaseMove');
-  const undo = snapshot.getByRole('button', { name: 'Undo', exact: true });
-  const open = deal => card(deal).getByRole('button', { name: deal.name, exact: true }).click();
-  const back = () => page.getByRole('button', { name: 'Back to deals' }).click();
-  for (const keys of [[], ['deals-from-engine'], ['deals-from-engine', 'deals-saves-from-engine']]) {
-    switches = new Set(keys);
-    await page.goto(`${origin}/deals?mode=live`);
-    await card(success).waitFor();
-    assert.equal(await card(success).getByRole('button', { name: 'Undo', exact: true }).count(), 0);
-  }
-  assert.deepEqual(oldReads, []);
-  await open(manual);
-  await page.locator(".deal-path").waitFor();
-  assert.equal(await snapshot.getByText('Moved automatically', { exact: true }).count(), 0);
-  assert.equal(await undo.count(), 0);
-  await back();
-  await open(success);
-  await snapshot.getByText('Moved automatically', { exact: true }).waitFor();
-  assert.equal(await snapshot.locator('time[datetime="2026-10-19"]').textContent(), 'Mon, Oct 19, 2026');
-  await undo.press('Enter');
-  await page.waitForFunction(() => document.querySelector('.deal-path [aria-current]')?.dataset.phase === 'research');
-  const restored = page.locator('[data-column="research"]').getByRole('button', { name: success.name, exact: true });
-  await back();
-  await restored.waitFor();
-  assert.equal(await card(success).count(), 1);
-  assert.equal(await restored.evaluate(node => node === document.activeElement || node.closest('article') === document.activeElement), true);
-
-  const refusal = snapshot.getByText('Undo would return this deal to Closed deals or Lost deals.', { exact: true });
-  for (const deal of [closed, lost, invoiced, refused]) {
-    await open(deal);
-    if (deal === refused) await undo.click();
-    await refusal.waitFor();
-    assert.equal(await undo.count(), 0, deal.name);
-    assert.equal(await page.locator('.deal-path [aria-current]').getAttribute('data-phase'), 'legal');
-    await back();
-  }
-  await open(stale);
-  const refreshed = snapshot.getByText('This deal changed. The deal page was refreshed.', { exact: true });
-  try {
-    await Promise.all([
-      page.waitForRequest(request => {
-        const params = request.method() === 'POST' && request.postDataJSON()?.params;
-        return !stale.phase_change && params?.name === 'get-deal-room' && params.arguments.deal === stale.id;
-      }),
-      undo.press('Space'),
-    ]);
-    assert.deepEqual({ notices: await refreshed.count(), undoEnabled: await undo.isEnabled() }, { notices: 0, undoEnabled: false });
-  } finally {
-    staleRefresh.resolve();
-  }
-  await refreshed.waitFor();
-  assert.equal(await undo.count(), 0);
-  assert.equal(await page.locator('.deal-path [aria-current]').getAttribute('data-phase'), 'negotiation');
-  await page.screenshot({ path: join(evidence, 'automatic-phase-undo.png') });
-  await back();
-  await page.locator('[data-column="negotiation"]').getByRole('button', { name: stale.name, exact: true }).waitFor();
-  await page.getByRole('button', { name: 'Parked', exact: true }).click();
-  await open(parked);
-  await undo.click();
-  await snapshot.getByText('Moved automatically', { exact: true }).waitFor({ state: 'detached' });
-  await back();
-  assert.equal(await card(parked).count(), 1);
-  assert.equal(writes.length, 4);
-  assert.equal(new Set(writes).size, 4);
-  await restored.click();
-  await page.getByRole('heading', { name: success.name, exact: true }).waitFor();
-  assert.deepEqual(oldReads, []);
-});
-
-async function openDealForUndoConflict(t, { archived = false } = {}) {
-  /** @type {Array<() => void>} */
-  const releaseDetails = [];
-  t.after(() => {
-    for (const release of releaseDetails) release();
-  });
-  const page = await dealPages(t).newPage();
-  await page.request.post(`${origin}/api/test/seed`, { data: { namespace: 'undo-refresh-conflict', viewer: 'joe', reset: true } });
-  const id = crypto.randomUUID();
-  const name = 'Example Undo Refresh Deal';
-  const eventId = crypto.randomUUID();
-  let changed = false;
-  let unavailable = false;
-  let nextDetail;
-  const deal = () => ({ id, deal_id: id, name, owner: 'joe', seen: changed ? 24 : 23,
-    phase: changed ? 'negotiation' : archived ? 'closed' : 'legal',
-    ...(!changed && archived ? { outcome: 'won', closed_on: '2026-10-20' } : {}),
-    phase_change: changed ? null : { source: 'copied', automatic: true, event_id: eventId, prior_phase: 'research',
-      phase: archived ? 'closed' : 'legal', evidence_date: '2026-10-19', recorded_at: '2026-10-20T00:00:00Z' },
-    email_follow_ups: [] });
-  const env = {
-    ENGINE_ROUTING: { get: async key => ['deals-from-engine', 'deals-saves-from-engine'].includes(key) ? 'on' : null },
-    PARTNER_APP: { fetch: async request => {
-      const path = new URL(request.url).pathname;
-      if (path === '/api/engine/deals') {
-        return Response.json({ schema_version: 'local-deals-board.v2', actor: 'joe',
-          deals: archived && !changed ? [] : [deal()], closed_deals: archived && !changed ? [deal()] : [], lost_deals: [] });
-      }
-      if (path === `/api/engine/deals/${id}/phase/undo`) {
-        changed = true;
-        return Response.json({ error: 'version_conflict', current_version: 24 }, { status: 409 });
-      }
-      assert.equal(path, `/api/engine/deals/${id}`);
-      const response = unavailable ? new Response(null, { status: 502 }) : Response.json(deal());
-      if (nextDetail) {
-        const { started, release } = nextDetail;
-        nextDetail = undefined;
-        started.resolve();
-        await release.promise;
-      }
-      return response;
-    } },
-  };
-  await page.route('**/mcp', async route => {
-    const request = route.request(), body = request.postDataJSON();
-    if (!['deal-room-board', 'get-deal-room', 'undo-automatic-phase-move'].includes(body?.params?.name)) return route.continue();
-    const response = await handleDoctorcreRequest(new Request(request.url(), {
-      method: request.method(), headers: await request.allHeaders(), body: JSON.stringify(body),
-    }), env);
-    await route.fulfill({ status: response.status, contentType: 'application/json', body: await response.text() });
-  });
-  const snapshot = page.locator('#workspacePhaseMove');
-  const undo = snapshot.getByRole('button', { name: 'Undo', exact: true });
-  const open = () => page.getByRole('button', { name, exact: true }).click();
-  await page.goto(`${origin}/deals?mode=live`);
-  if (archived) await page.locator('#dealView').selectOption('Closed deals');
-  await open();
-  await undo.waitFor();
-  return {
-    page, undo, open,
-    refresh: page.getByRole('button', { name: 'Refresh deal', exact: true }),
-    refreshed: snapshot.getByText('This deal changed. The deal page was refreshed.', { exact: true }),
-    warning: snapshot.getByText('This deal changed. Refresh Deals to see the current phase.', { exact: true }),
-    phase: page.locator('.deal-path [aria-current]'),
-    setDetailUnavailable(value) { unavailable = value; },
-    holdNextDetail() {
-      const started = Promise.withResolvers();
-      /** @type {PromiseWithResolvers<void>} */
-      const release = Promise.withResolvers();
-      nextDetail = { started, release };
-      releaseDetails.push(release.resolve);
-      return { started: started.promise, release: release.resolve };
-    },
-  };
-}
-
-test('Undo on the deal page waits for a read newer than the conflict', async t => {
-  const { page, undo, refresh, refreshed, phase, holdNextDetail } = await openDealForUndoConflict(t, { archived: true });
-  const older = holdNextDetail();
-  await refresh.click();
-  await older.started;
-  await undo.press('Space');
-  await page.locator('#closedDealsList').getByText('Example Undo Refresh Deal', { exact: true }).waitFor({ state: 'detached' });
-  older.release();
-  await refreshed.waitFor();
-  assert.equal(await undo.count(), 0, 'the refresh notice must not accompany a stale Undo');
-  assert.equal(await phase.getAttribute('data-phase'), 'negotiation');
-});
-
-test('Undo on the deal page discards feedback after leaving the deal', async t => {
-  const { page, undo, open, phase, warning, holdNextDetail } = await openDealForUndoConflict(t);
-  const pending = holdNextDetail();
-  await undo.press('Space');
-  await pending.started;
-  await page.getByRole('button', { name: 'Back to deals' }).click();
-  await page.locator('#recordPanel').waitFor({ state: 'hidden' });
-  pending.release();
-  await open();
-  await phase.waitFor();
-  assert.equal(await phase.getAttribute('data-phase'), 'negotiation');
-  assert.deepEqual({
-    announcement: await page.locator('#dragLive').textContent(),
-    warnings: await warning.count(),
-  }, { announcement: '', warnings: 0 });
-});
-
-test('Undo on the deal page clears the warning after a successful refresh retry', async t => {
-  const { page, undo, refresh, warning, holdNextDetail, setDetailUnavailable } = await openDealForUndoConflict(t);
-  setDetailUnavailable(true);
-  await undo.press('Space');
-  await warning.waitFor();
-  setDetailUnavailable(false);
-  const pending = holdNextDetail();
-  await refresh.click();
-  await pending.started;
-  pending.release();
-  await page.waitForFunction(() => document.querySelector('.deal-path [aria-current]')?.dataset.phase === 'negotiation');
-  assert.equal(await undo.count(), 0);
-  assert.equal(await warning.count(), 0, 'a successful retry must clear the refresh warning');
-});
-
-test('Undo on the deal page times out without blocking the workspace', async t => {
-  const { page, undo, warning, holdNextDetail } = await openDealForUndoConflict(t, { archived: true });
-  await page.clock.install();
-  const pending = holdNextDetail();
-  await undo.press('Space');
-  await pending.started;
-
-  const timeline = page.getByRole('tab', { name: 'Activity', exact: true });
-  await timeline.click();
-  assert.equal(await timeline.getAttribute('aria-selected'), 'true');
-  await page.getByRole('tab', { name: 'Overview', exact: true }).click();
-  await page.clock.fastForward(11_000);
-
-  await warning.waitFor();
-  assert.equal(await undo.isEnabled(), false);
-  pending.release();
+  await page.locator('.deal-path').waitFor();
+  assert.equal(await page.locator('#workspacePhaseMove, #recordPanel .auto-move').count(), 0, 'automatic moves stay off the deal page');
+  assert.deepEqual(writes, []);
 });
 
 for (const width of [1440, 390]) {
@@ -1718,13 +1425,13 @@ for (const width of [1440, 390]) test(`National account cards open the deal and 
   assert.equal(undoModuleReads, 0);
   await first.getByRole('button', { name: deal.name, exact: true }).click();
   const panel = page.locator('#recordPanel');
-  await panel.getByRole('button', { name: 'Undo', exact: true }).press('Enter');
-  await panel.getByRole('button', { name: 'Undo', exact: true }).waitFor({ state: 'detached' });
-  assert.equal(undos.length, 1);
-  assert.equal(undoModuleReads, 1);
+  await panel.locator('.deal-path').waitFor();
+  // Automatic moves stay off the deal page, so it offers no Undo and never loads the Undo module.
+  assert.equal(await panel.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
+  assert.equal(undos.length, 0);
+  assert.equal(undoModuleReads, 0);
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
   await first.waitFor();
-  assert.equal(await first.locator('xpath=parent::*').getAttribute('data-column'), 'research');
   await page.getByRole('button', { name: /All national accounts/ }).click();
   assert.equal(new URL(page.url()).searchParams.has('account'), false);
   await page.reload();
@@ -2369,7 +2076,7 @@ for (const [blocked, toast] of [
       return route.fulfill({ status: 404, json: { error: 'not_found' } });
     });
     await page.goto(`${origin}/deals?deal=${deal}&tab=client-portal&mode=live`);
-    await websitePreview(page.getByRole('tabpanel', { name: 'Client website' }), website).click();
+    await websitePreview(page.getByRole('tabpanel', { name: 'Client portal' }), website).click();
     await page.getByText(toast, { exact: true }).waitFor();
     assert.deepEqual(requests, blocked ? [] : ['POST']);
     assert.equal(page.context().pages().length, 1);
@@ -2384,13 +2091,13 @@ for (const width of [1440, 390]) {
     await page.goto(`${origin}/deals?mode=live`);
     const card = page.locator('.kanban-card').getByRole('button', { name: 'Example Website Deal', exact: true });
     await card.waitFor();
-    assert.equal(await page.locator('#kanban').getByText('Client website', { exact: false }).count(), 0);
+    assert.equal(await page.locator('#kanban').getByText('Client portal', { exact: false }).count(), 0);
     assert.ok(enginePaths.includes('/api/engine/deals'));
     const grants = () => enginePaths.filter(path => path.endsWith('/client-website/open'));
     assert.deepEqual(grants(), []);
     await card.click();
-    await page.getByRole('tab', { name: 'Client website', exact: true }).click();
-    const open = websitePreview(page.getByRole('tabpanel', { name: 'Client website' }), website);
+    await page.getByRole('tab', { name: 'Client portal', exact: true }).click();
+    const open = websitePreview(page.getByRole('tabpanel', { name: 'Client portal' }), website);
     await open.focus();
     const popupOpened = page.waitForEvent('popup');
     await page.keyboard.press('Enter');
@@ -3339,23 +3046,23 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`a 
   const capture = (region, stage) => region.screenshot({ path: join(evidence, `deal-step-${stage}-${width}-${theme}.png`), animations: 'disabled' });
   await capture(snapshot, 'open');
   assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-  const done = steps.getByRole('button', { name: 'Done', exact: true });
+  const done = steps.getByRole('button', { name: 'Mark done', exact: true });
   assert.equal(await done.count(), 2);
   for (const button of await done.all()) {
     await button.scrollIntoViewIfNeeded();
     assert.ok(await button.evaluate((el, floor) => {
       const { x, y, width, height } = el.getBoundingClientRect();
       return width >= floor && height >= floor && el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    }, controlFloor(width)), 'Done has an unobstructed full-size target');
+    }, controlFloor(width)), 'Mark done has an unobstructed full-size target');
   }
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  const otherDone = steps.getByRole('button', { name: 'Done', exact: true, description: /Dell/ });
-  await steps.getByRole('button', { name: 'Done', exact: true, description: /Joe/ }).focus();
+  const otherDone = steps.getByRole('button', { name: 'Mark done', exact: true, description: /Dell/ });
+  await steps.getByRole('button', { name: 'Mark done', exact: true, description: /Joe/ }).focus();
   await page.keyboard.press('Tab');
   assert.ok(await otherDone.evaluate(el => {
     const { outlineStyle, outlineWidth } = getComputedStyle(el);
     return el.matches(':focus-visible') && outlineStyle === 'solid' && parseFloat(outlineWidth) > 0;
-  }), 'Tab reaches Done and shows a focus ring');
+  }), 'Tab reaches Mark done and shows a focus ring');
   await capture(page, 'focus');
 
   other.change_id = 15;
@@ -3372,7 +3079,7 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`a 
   assert.equal(own.status, 'open');
   assert.equal(await stepRows.count(), 1);
   assert.equal(await ownRow.getByText(own.description, { exact: true }).count(), 1);
-  await ownRow.getByRole('button', { name: 'Done', exact: true, description: /Joe/ }).waitFor();
+  await ownRow.getByRole('button', { name: 'Mark done', exact: true, description: /Joe/ }).waitFor();
   await page.getByRole('tab', { name: 'Activity' }).click();
   const timeline = page.getByRole('tabpanel', { name: 'Activity' });
   await timeline.getByRole('button', { name: 'Changes', exact: true }).click();
@@ -3386,9 +3093,9 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`a 
   const ended = steps.getByRole('heading', { name: 'Open before this deal ended', exact: true });
   await ended.waitFor();
   await capture(steps, 'ended');
-  await steps.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByText('Could not confirm this step is done. Choose Done again to check.', { exact: true }).waitFor();
-  await steps.getByRole('button', { name: 'Done', exact: true }).click();
+  await steps.getByRole('button', { name: 'Mark done', exact: true }).click();
+  await page.getByText('Could not confirm this step is done. Choose Mark done again to check.', { exact: true }).waitFor();
+  await steps.getByRole('button', { name: 'Mark done', exact: true }).click();
   await ended.waitFor({ state: 'hidden' });
   await snapshot.getByText('No next step set.', { exact: true }).waitFor();
   await page.getByRole('tab', { name: 'Activity' }).click();
@@ -3634,18 +3341,18 @@ for (const width of [1440, 390]) {
     await page.locator('#detailNextStepEditor[open]').getByRole('textbox', { name: /next step/i }).waitFor();
   });
 
-  test(`Client website opens the other partner's website at ${width}px`, async t => {
+  test(`Client portal opens the other partner's website at ${width}px`, async t => {
     const fixture = await startDealFixture(t);
     const { page, deal, website, grant, enginePaths } = await clientWebsitePage(fixture, { width });
     await page.context().route(`${website}/?grant=${grant}`, route =>
       route.fulfill({ body: '<h1>Example client website</h1>', contentType: 'text/html' }));
     await page.goto(`${fixture.origin}/deals?deal=${deal}&tab=client-portal&mode=live`);
-    const view = page.getByRole('tabpanel', { name: 'Client website' });
+    const view = page.getByRole('tabpanel', { name: 'Client portal' });
     const open = websitePreview(view, website);
     await open.waitFor();
     await settles(async () => {
-      assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 2),
-        ['Copy client link', 'View as Example Contact (opens in a new tab)']);
+      assert.deepEqual((await view.getByRole('button').allTextContents()).slice(0, 4),
+        ['Portal view', 'Client view', 'Copy client link', 'View as Example Contact (opens in a new tab)']);
     });
     await page.route('http://127.0.0.1:4682/api/state', route => route.fulfill({ json: { state: 'idle' } }));
     await page.getByRole('button', { name: /account and settings/i }).click();
@@ -3665,7 +3372,7 @@ for (const width of [1440, 390]) {
   test(`Old tab links open the tab that took over at ${width}px`, async t => {
     const fixture = await startDealFixture(t);
     const { page, deal } = await clientWebsitePage(fixture, { width });
-    for (const [old, name] of [['client-view', 'Client website'], ['timeline', 'Activity'], ['correspondence', 'Activity'], ['market-terms', 'Overview']]) {
+    for (const [old, name] of [['client-view', 'Client portal'], ['timeline', 'Activity'], ['correspondence', 'Activity'], ['market-terms', 'Overview']]) {
       await page.goto(`${fixture.origin}/deals?deal=${deal}&tab=${old}&mode=live`);
       await page.getByRole('tab', { name, exact: true }).and(page.locator('[aria-selected="true"]')).waitFor();
     }

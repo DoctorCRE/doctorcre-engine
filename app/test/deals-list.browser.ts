@@ -244,7 +244,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       const parkedRow = list.locator(".deal-row").filter({ hasText: parked.name });
       assert.equal(await parkedRow.getByText(parked.parking_note, { exact: true }).isVisible(), true);
       assert.equal(await parkedRow.getByRole("button", { name: "Revive" }).isVisible(), true);
-      assert.equal(await parkedRow.getByRole("button", { name: /Client website/ }).isVisible(), true);
+      assert.equal(await parkedRow.getByRole("button", { name: /Client portal/ }).isVisible(), true);
       assert.equal(await parkedRow.getByText("Moved automatically", { exact: true }).isVisible(), true);
       const parkedVendor = parkedRow.getByRole("link", { name: /Example Finance/ });
       assert.equal(await parkedVendor.isVisible(), true);
@@ -252,7 +252,7 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
       if (!hasTouch && width === 390) {
         await parkedRow.getByRole("button", { name: parked.name, exact: true }).click({ button: "right" });
         const menu = page.getByRole("menu", { name: `Actions for ${parked.name}` });
-        assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Open", "Revive", "Client website"]);
+        assert.deepEqual(await menu.getByRole("menuitem").allTextContents(), ["Open", "Revive", "Client portal"]);
         await page.keyboard.press("Escape");
       }
 
