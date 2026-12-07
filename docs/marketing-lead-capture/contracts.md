@@ -76,7 +76,7 @@ Success: `303 Location: /inquire/<code>/thanks`, clearing the form cookie. A rep
 
 ## GET /inquire/:code/thanks (MI-7)
 
-`200` page: the offer label and "Thanks. A DoctorCRE partner will be in touch." It holds no submitted value. Unknown or offer-less code: `404` plain page.
+`200` page: the offer label and "Thanks. Your advisor will be in touch." and, when `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure line. It holds no submitted value. Unknown or offer-less code: `404` plain page.
 
 ## Partner routes (MI-8, MI-10)
 

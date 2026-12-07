@@ -4,9 +4,9 @@ What partners and prospects see. The build adds **Leads from marketing** to the 
 
 ## Inquiry page (public)
 
-Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). One column, the brokerage mark, the offer label as the heading and its one-sentence ask under it. Fields in this order, each with a visible label: **Your name**, **Email**, **Phone**, **Practice name**, **City**, **When does your lease end?** (Within 12 months, 1–3 years, More than 3 years, Not sure), **Anything we should know?**. A line under Email and Phone says "Email or phone — whichever you prefer." The Turnstile widget sits above **Send**. A short consent line sits under the button (wording is Q5).
+Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). One column, the offer label as the heading and its one-sentence ask under it. Fields in this order, each with a visible label: **Your name**, **Email**, **Phone**, **Practice name**, **City**, **When does your lease end?** (Within 12 months, 1–3 years, More than 3 years, Not sure), **Anything we should know?**. A line under Email and Phone says "Email or phone — whichever you prefer." The Turnstile widget sits above **Send**. A short consent line sits under the button (wording is Q5).
 
-On a phone the whole form fits a scroll of the page with no sideways scroll; inputs are at least 16 pixels so iOS does not zoom. Errors appear in place under each field and in a summary at the top that takes focus. After sending, the thanks page says "Thanks. A DoctorCRE partner will be in touch." and nothing else that the prospect typed.
+On a phone the whole form fits a scroll of the page with no sideways scroll; inputs are at least 16 pixels so iOS does not zoom. Errors appear in place under each field and in a summary at the top that takes focus. After sending, the thanks page says "Thanks. Your advisor will be in touch." and nothing else that the prospect typed. When `MARKETING_INQUIRY_DISCLOSURE` is set, the form and thanks pages end with that brokerage disclosure line; DoctorCRE is software, not a brokerage, so the pages never name it as one.
 
 Error pages never name the database, Turnstile or the reason a submission matched. Every accepted submission gets the same thanks page.
 

@@ -323,6 +323,54 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 	assert.deepEqual(await counts(), before);
 });
 
+test("the inquiry pages stay brokerage-neutral without a disclosure", async () => {
+	for (const path of ["/inquire/aud0001", "/inquire/aud0001/thanks"]) {
+		const body = await (await send(path)).text();
+		assert.ok(!body.includes("<footer"), path);
+		assert.doesNotMatch(body, /DoctorCRE|brokerage|partner/i, path);
+	}
+	const blank = { ...env, MARKETING_INQUIRY_DISCLOSURE: "  " };
+	const page = await routeInquiry(
+		new Request(`${origin}/inquire/aud0001`),
+		blank,
+	);
+	assert.ok(!(await page.text()).includes("<footer"));
+});
+
+test("a brokerage disclosure renders escaped in the footer of the form and thanks pages", async () => {
+	const disclosure =
+		"Example Brokerage LLC, Licensed Real Estate Broker <script>alert(1)</script> & Co";
+	const disclosed = { ...env, MARKETING_INQUIRY_DISCLOSURE: ` ${disclosure} ` };
+	for (const path of ["/inquire/aud0001", "/inquire/aud0001/thanks"]) {
+		const response = await routeInquiry(
+			new Request(`${origin}${path}`),
+			disclosed,
+		);
+		assert.equal(response.status, 200, path);
+		const body = await response.text();
+		assert.ok(
+			body.includes(
+				'<footer class="disclosure">Example Brokerage LLC, Licensed Real Estate Broker &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co</footer></main>',
+			),
+			path,
+		);
+		assert.ok(!body.includes("<script>alert"), path);
+		const styleNonce = /<style nonce="([^"]+)">/.exec(body)?.[1];
+		assert.equal(
+			response.headers.get("content-security-policy"),
+			`default-src 'none'; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; style-src 'nonce-${styleNonce}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'`,
+			path,
+		);
+		assert.equal(response.headers.get("cache-control"), "no-store", path);
+		assert.equal(response.headers.get("referrer-policy"), "no-referrer", path);
+		assert.equal(
+			response.headers.get("x-content-type-options"),
+			"nosniff",
+			path,
+		);
+	}
+});
+
 test("R-3 R-4 unknown, offer-less, inactive or off-host pages are not available", async () => {
 	await db.query(`insert into inquiry_offer (slug, label, ask, active)
 		values ('retired_offer', 'Retired offer', 'Example ask.', false)`);
