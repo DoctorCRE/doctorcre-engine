@@ -3059,7 +3059,8 @@ for (const [width, height] of [
           );
         } else {
           await expect(table).toHaveCount(0);
-          await expect(turn.getByText(comparisonSections, { exact: true })).toBeVisible();
+          for (const section of comparisonSections.split("\n\n"))
+            await expect(turn.getByText(section, { exact: true })).toBeVisible();
         }
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       }

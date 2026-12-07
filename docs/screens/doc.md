@@ -12,7 +12,7 @@ Ask Doc is one flush surface, like Home and a deal's tabs: the chats, the conver
 
 The chats pane searches every chat's name, questions and answers, and switches to Archived chats. Each chat's actions button renames, pins, archives or restores it and marks it read or unread; the chat's title in the heading also renames it. Clearing a name returns the first question. Pinned chats stay on top with a quiet pin, Archive offers Undo, and a still dot marks an answer the partner has not opened.
 
-Typing or pasting outside a field goes into the composer, and `/` focuses it. A file pasted there waits with the question; only the filing control files a document on a record. ⌘/Ctrl+Shift+O starts a new chat and ⌘/Ctrl+Shift+S moves between the chats and the composer; the buttons' tooltips name these keys.
+Typing or pasting outside a field goes into the composer, and `/` focuses it. Inside the composer, type `/` to find an approved quick action. Use the arrow keys to move, Enter or Tab to choose, and Escape to close. The action stays in a removable chip while the partner drafts. Use @ to pick the deal or lead when the action needs one. A file pasted there waits with the question; only the filing control files a document on a record. ⌘/Ctrl+Shift+O starts a new chat and ⌘/Ctrl+Shift+S moves between the chats and the composer; the buttons' tooltips name these keys.
 
 ## On a phone
 
@@ -22,13 +22,15 @@ Lead jobs fold to one line above the composer, with how many need an answer, so 
 
 ## A new chat
 
-Start with the partner's question and the exact active record when one was intentionally selected. Make that context visible. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
+Start with the partner's question and the exact active record when one was intentionally selected. Show the linked record’s name above the composer. A clean chat is a separate work surface. Draft text should not become a submitted question without the partner's action.
 
 An empty chat shows “What do you need?” at the top and the composer at the bottom, with a suggested prompt; after the first question its hint reads “Ask Doc”. On a phone the composer sits above the bottom menu. Chat uses three text sizes.
 
 ## Ask a question
 
 Answer from exact authorized sources. Distinguish current facts, suggested work, approved guidance and historical lessons. If the records disagree or several people or deals match, show the ambiguity or ask what the partner meant. A missing answer deserves a plain statement about what is missing. Use a table, chart or diagram when it explains the evidence and keep the text readable.
+
+Answers use light Markdown for headings, emphasis, inline code, lists and links. Up to three suggested follow-ups appear under an answer when available. Choosing one fills the composer for review before sending. Read-only copies omit follow-up controls.
 
 Copy answer sits beside the Doc label and Copy table above each table; a table pastes into Outlook or Word as a real table. Selecting answer text offers Ask about this, which quotes it into the composer without sending. A photo or scan shows as a thumbnail before sending and opens larger.
 
