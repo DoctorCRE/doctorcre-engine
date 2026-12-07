@@ -13,11 +13,9 @@ const expect = baseExpect.configure({ timeout: WAIT_MS });
 const root = fileURLToPath(new URL("../", import.meta.url));
 const app = "https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev";
 const calendarRead = "/api/engine/calendar/critical-dates";
-const stepTitle = "Send revised offer for ExampleLeaseRenewalPackageRevision20261020";
-const upcomingTitle = "Confirm the proposed suite dimensions with the property manager and the tenant in writing.";
-const stepWhy = "The owner asked for an update on <Suite A> & parking.";
+const dateTitle = "LeaseOptionNoticeForExampleLeaseRenewalPackageRevision20261020";
 
-test("Calendar reads once and shows dates and next steps in the visible period", async (t) => {
+test("Calendar reads once and shows critical dates in the visible period", async (t) => {
   const outDir = await temporaryDirectory("calendar-one-read-");
   t.after(() => rm(outDir, { recursive: true, force: true }));
   await buildArtifact({ root, outDir, commit: "0".repeat(40) });
@@ -71,6 +69,15 @@ test("Calendar reads once and shows dates and next steps in the visible period",
                     done: false,
                   },
                   {
+                    id: "long",
+                    deal_id: "qa-deal-1",
+                    deal_name: "Example lease",
+                    kind: dateTitle,
+                    owner: "joe",
+                    due_on: "2026-10-20",
+                    done: false,
+                  },
+                  {
                     id: "c",
                     deal_id: "qa-deal-2",
                     deal_name: "Example expansion",
@@ -79,43 +86,6 @@ test("Calendar reads once and shows dates and next steps in the visible period",
                     due_on: "2026-11-01",
                     done: false,
                   },
-                ],
-                next_steps: [
-                  {
-                    id: "step-a",
-                    what: stepTitle,
-                    why: stepWhy,
-                    owner: "joe",
-                    record_kind: "deal",
-                    record_label: "Example lease",
-                    due_on: "2026-10-17",
-                    display_on: "2026-10-20",
-                    days_late: 3,
-                    open_url: "/deals?deal=qa-deal-1&focus=next-step&step=step-a",
-                  },
-                  {
-                    id: "step-parking",
-                    what: "Confirm parking",
-                    owner: "dell",
-                    record_kind: "deal",
-                    record_label: "Example lease",
-                    due_on: "2026-10-19",
-                    display_on: "2026-10-20",
-                    days_late: 1,
-                    open_url: "/relationships?node=party:example-clinic",
-                  },
-                  ...["22", "24", "26", "30"].map((day) => ({
-                    id: `step-${day}`,
-                    what: day === "30" ? upcomingTitle : "Confirm suite availability",
-                    ...(day === "22" ? { why: null } : {}),
-                    owner: "dell",
-                    record_kind: "vendor",
-                    record_label: "Example clinic",
-                    due_on: `2026-10-${day}`,
-                    display_on: `2026-10-${day}`,
-                    days_late: 0,
-                    open_url: "/relationships?node=party:example-clinic",
-                  })),
                 ],
               },
             });
@@ -180,8 +150,8 @@ test("Calendar reads once and shows dates and next steps in the visible period",
             assert.equal(sheet.width, viewport.width, "the day sheet spans the phone");
           }
           const panel = page.locator("#dayPanelBody");
-          const step = panel.locator(".cal-day-entry").filter({ hasText: stepTitle });
-          const title = step.getByRole("heading", { name: stepTitle });
+          const date = panel.locator(".cal-day-entry").filter({ hasText: dateTitle });
+          const title = date.getByRole("heading", { name: dateTitle });
           await expect(title).toBeVisible();
           assert.equal(
             await title.evaluate((node) => {
@@ -192,57 +162,24 @@ test("Calendar reads once and shows dates and next steps in the visible period",
               );
             }),
             true,
-            "The full step title fits inside the selected-day panel",
+            "The full critical date title fits inside the selected-day panel",
           );
-          await t.test("the reason appears as plain muted text beneath the title", async () => {
-            const reason = title.locator("+ p").filter({ hasText: stepWhy });
-            await expect(reason).toBeVisible();
-            await expect(reason).toHaveText(stepWhy);
-            await expect(reason).toHaveCSS("color", await panel.evaluate((node) => getComputedStyle(node).color));
-          });
-          await expect(step).toContainText("Next step · Joe");
-          await expect(step).toContainText("3 days late");
-          await t.test("late steps appear before today's dates and also on their own due day", async () => {
-            const late = panel.getByRole("region", { name: "Late" });
-            await expect(late.getByRole("heading", { name: stepTitle })).toBeVisible();
-            await expect(late.getByRole("heading", { name: "Confirm parking" })).toBeVisible();
-            await expect(late.getByText(/1 day late/)).toBeVisible();
-            await expect(late.getByText("LOI expiry")).toHaveCount(0);
-            assert.equal(await panel.getByRole("heading").first().textContent(), "Late");
-            await page.keyboard.press("Escape");
-            await page.locator('[data-select-day="2026-10-17"]').click();
-            await expect(late).toHaveCount(0);
-            await expect(panel.getByRole("heading", { name: stepTitle })).toBeVisible();
-            await page.keyboard.press("Escape");
-            const lateChips = page.locator('#calGrid .cal-day[data-day="2026-10-20"] .cal-chip[data-band="overdue"]');
-            await expect(lateChips.locator(".cal-chip-label")).toHaveText([stepTitle, "Confirm parking"]);
-            await expect(lateChips.first()).toBeVisible();
-            await lateChips.first().click();
-          });
-          await expect(step.getByRole("link")).toHaveAttribute(
-            "href",
-            "/deals?deal=qa-deal-1&focus=next-step&step=step-a",
-          );
+          await expect(date.getByRole("link")).toHaveAttribute("href", "/deals?deal=qa-deal-1");
           await expect(panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" })).toContainText(
             "Critical date · Joe",
           );
           assert.deepEqual(reads, [calendarRead]);
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-          await expect(page.locator("#calCount")).toHaveText("6 next steps · 2 critical dates");
+          await expect(page.locator("#calCount")).toHaveText("3 critical dates");
           await t.test("the period total appears once", async () => {
-            const total = page.getByText("6 next steps · 2 critical dates", { exact: true });
+            const total = page.getByText("3 critical dates", { exact: true });
             await expect(total).toHaveCount(1);
             await expect(total).toBeVisible();
             await expect(total).toHaveAttribute("aria-live", "polite");
           });
-          await expect(page.locator("#calGrid .cal-chip")).toHaveCount(10);
-          if (width === 1440) {
-            const chip = page.getByRole("button", { name: new RegExp(upcomingTitle) }).locator(".cal-chip-label");
-            await expect(chip).toBeVisible();
-            assert.ok(await chip.evaluate((node) => node.scrollHeight <= node.clientHeight));
-          }
-          await expect(page.locator("#calAgenda .cal-agenda-item")).toHaveCount(5);
-          await expect(page.locator("#dayPanelBody .cal-day-entry")).toHaveCount(3);
+          await expect(page.locator("#calGrid .cal-chip")).toHaveCount(3);
+          await expect(page.locator("#calAgenda .cal-agenda-item time")).toHaveText(["Oct 26", "Nov 1"]);
+          await expect(page.locator("#dayPanelBody .cal-day-entry")).toHaveCount(2);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           await page.screenshot({ path: join(evidence, `month-${width}-${theme}.png`), fullPage: true });
           await page.locator("#dayPanel").screenshot({ path: join(evidence, `day-${width}-${theme}.png`) });
@@ -253,33 +190,12 @@ test("Calendar reads once and shows dates and next steps in the visible period",
             width === 390
               ? comingUpPanel.getByRole("button", { name: new RegExp(`^${day}\\b`) })
               : page.locator(`.cal-day-open[data-select-day="2026-10-${day.slice(4)}"]`);
-          if (width === 390)
-            await t.test("Coming up names every item due", async () => {
-              await expect(upcoming("Oct 22")).toContainText("Confirm suite availability");
-              await expect(upcoming("Oct 22")).toContainText("Dell");
-              const twoItems = upcoming("Oct 26");
-              await expect(twoItems).toContainText("Confirm suite availability");
-              await expect(twoItems).toContainText("Option notice");
-            });
+          if (width === 390) await expect(upcoming("Oct 26")).toContainText("Option notice");
           else await expect(comingUpPanel).toBeHidden();
           await page.keyboard.press("Escape");
-          await upcoming("Oct 22").click();
-          await expect(panel).toContainText("Confirm suite availability");
-          await expect(panel).toContainText("Next step · Dell");
-          await expect(panel.getByRole("link", { name: "Example clinic" })).toHaveAttribute(
-            "href",
-            "/relationships?node=party:example-clinic",
-          );
-          await t.test("a short step appears once when the engine omits its body", async () => {
-            await expect(panel).toHaveText(
-              "Next step · Dell Confirm suite availability Vendor Example clinic Due Oct 22",
-            );
-            await page.keyboard.press("Escape");
-            await upcoming("Oct 24").click();
-            await expect(panel).toHaveText(
-              "Next step · Dell Confirm suite availability Vendor Example clinic Due Oct 24",
-            );
-          });
+          await upcoming("Oct 26").click();
+          await expect(panel).toContainText("Option notice");
+          await expect(panel).toContainText("Critical date · Dell");
           await page.keyboard.press("Escape");
           const todayButton = page.getByRole("button", { name: "Today", exact: true });
           const todayCell = page.locator('.cal-day-open[data-select-day="2026-10-20"]');
@@ -290,7 +206,7 @@ test("Calendar reads once and shows dates and next steps in the visible period",
             await expect(todayCell).toBeFocused();
             await expect(page.locator("#dayPanel")).toBeHidden();
             await page.keyboard.press("Enter");
-            await expect(step).toBeVisible();
+            await expect(date).toBeVisible();
             await page.keyboard.press("Escape");
             await page.getByRole("button", { name: "Month", exact: true }).click();
           });
@@ -304,11 +220,8 @@ test("Calendar reads once and shows dates and next steps in the visible period",
           }
           await week.click();
           await expect(week).toHaveAttribute("aria-pressed", "true");
-          await expect(page.locator("#calCount")).toHaveText("4 next steps · 1 critical date");
-          await expect(page.locator("#calGrid .cal-chip")).toHaveCount(6);
-          await expect(
-            page.getByRole("button", { name: /^Next step · Confirm parking · Deal Example lease · Dell/ }),
-          ).toHaveCount(2);
+          await expect(page.locator("#calCount")).toHaveText("2 critical dates");
+          await expect(page.locator("#calGrid .cal-chip")).toHaveCount(2);
           await page.getByRole("button", { name: "Month", exact: true }).click();
           await page.getByRole("button", { name: "Next month" }).click();
           await expect(page.locator("#calCount")).toHaveText("1 critical date");
@@ -321,12 +234,12 @@ test("Calendar reads once and shows dates and next steps in the visible period",
           await page.getByRole("button", { name: "Previous month" }).click();
           await page.getByRole("button", { name: "Previous month" }).click();
           const updated = page.locator("#calAsOf");
-          const record = step.getByRole("link");
+          const record = date.getByRole("link");
           const focusRetained: boolean[] = [];
           await todayCell.click();
           for (const minute of [1, 2, 3, 4, 5]) {
             if (minute === 2) await page.keyboard.press("Escape");
-            const focused = minute === 1 ? record : upcoming("Oct 22");
+            const focused = minute === 1 ? record : upcoming("Oct 26");
             await focused.focus();
             const previous = await updated.textContent();
             await page.clock.setSystemTime(new Date(Date.UTC(2026, 9, 20, 15, minute)));
@@ -342,7 +255,7 @@ test("Calendar reads once and shows dates and next steps in the visible period",
           await t.test("a sixth focus keeps the last data until the deferred read", async () => {
             const previous = await updated.textContent();
             await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-            await expect(upcoming("Oct 22")).toBeVisible({ timeout: 500 });
+            await expect(upcoming("Oct 26")).toBeVisible({ timeout: 500 });
             await expect(updated).toHaveText(previous ?? "");
             assert.equal(reads.length, 6);
             await page.clock.fastForward(120_000);
@@ -400,7 +313,7 @@ test("Calendar reads once and shows dates and next steps in the visible period",
             await page.locator("#calRefresh").click();
             await expect(page.getByRole("heading", { name: "Session ended" })).toBeVisible();
             await expect(page.locator("#calGrid .cal-chip")).toHaveCount(0);
-            await expect(updated).toHaveCount(0);
+            await expect(updated).toBeHidden();
           });
         } finally {
           await close();

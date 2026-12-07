@@ -307,8 +307,7 @@ export function timelineBlocks(entries) {
 
 /* ---------------------------------------------------------------- template */
 
-const RECORD_WORDS = { deal: "Deal", lead: "Lead", vendor: "Vendor", building: "Building" };
-const stepUrl = value => typeof value === "string" && /^\/(?:deals\?|relationships\?|leads\?lead=)/.test(value);
+const RECORD_WORDS = { deal: "Deal" };
 const dealRecord = (id, name) => ({ kind: "deal", name, url: id ? `/deals?deal=${encodeURIComponent(id)}` : null });
 
 /** "Joe", or "Joe and Dell" for a meeting both partners attend. */
@@ -322,7 +321,7 @@ export function recordsFor(entry) {
   return { word: kind ? `${RECORD_WORDS[kind]}${records.length > 1 ? "s" : ""}` : "", records };
 }
 
-/** When an entry happens: a step's or date's due day and how late it is, a meeting's time, nothing for a tour. */
+/** When an entry happens: a critical date's due day and how late it is, a meeting's time, nothing for a tour. */
 export function entryWhen(entry, today) {
   if (entry.type === "meeting") return entry.all_day ? "All day" : meetingTime(entry.at, BUSINESS_TIME_ZONE);
   if (entry.type === "tour") return "";
@@ -345,7 +344,7 @@ export async function readCalendar(client, {
   const empty = { entries: [], undated: [], failed: [], dealCount: 0, readCount: 0 };
   if (client.getCalendarItems) {
     try {
-      const { critical_dates, next_steps } = await client.getCalendarItems();
+      const { critical_dates } = await client.getCalendarItems();
       const entries = critical_dates.flatMap(row => {
         const day = toDay(row.due_on);
         if (!day || !row.id || !row.deal_id || typeof row.deal_name !== "string" ||
@@ -358,27 +357,7 @@ export async function readCalendar(client, {
           label: row.kind, owner: row.owner, type: "date", status: row.status ?? "confirmed", settled: false,
         }];
       });
-      entries.push(...(next_steps || []).map(row => {
-        if (!isCalendarDay(row.due_on) || !isText(row.id) ||
-            typeof row.what !== "string" || typeof row.record_label !== "string" || typeof row.owner !== "string" ||
-            !Number.isInteger(row.days_late) || row.days_late < 0 ||
-            !(row.open_url === null || stepUrl(row.open_url)))
-          throw new Error("Calendar step unreadable");
-        const label = row.what.trim().replace(/\s+/g, " ");
-        const why = typeof row.why === "string" ? row.why.trim().replace(/\s+/g, " ") : "";
-        const kind = Object.hasOwn(RECORD_WORDS, row.record_kind) ? row.record_kind : null;
-        const step = row.movable === true && kind && isText(row.record_id) &&
-          Number.isSafeInteger(row.change_id) && row.change_id >= 0
-          ? { id: row.id, version: row.change_id }
-          : null;
-        return {
-          key: `step:${row.id}`, type: "step", day: row.due_on, label, step,
-          why,
-          owner: row.owner, days_late: row.days_late, settled: false,
-          records: [{ id: row.record_id, kind, name: row.record_label, url: row.open_url }],
-        };
-      }));
-      return { ...empty, status: "ready", entries, stepActions: Array.isArray(next_steps) };
+      return { ...empty, status: "ready", entries };
     } catch (error) {
       if (error?.status !== 404) return { ...empty, status: endedSession(error) ? "unauthorized" : "unavailable" };
     }

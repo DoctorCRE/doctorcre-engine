@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="description" content="Deal deadlines, next steps and meetings by month, week, day and list">
+  <meta name="description" content="Meetings, tours and critical deal dates">
   <title>Calendar · DoctorCRE</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/dealroom-192.png">
@@ -46,7 +46,6 @@
         <button class="cal-undated-chip" type="button" id="calUndated" hidden></button>
         <div class="cal-actions">
           <div class="cal-status">
-            <span class="cal-updated" id="calAsOf"></span>
             <button class="cal-icon" type="button" id="calRefresh" aria-label="Refresh Calendar" title="Refresh Calendar"><span aria-hidden="true">↻</span></button>
           </div>
           <div class="cal-view-switch" id="calViewSwitch" role="group" aria-label="Calendar view">
@@ -91,6 +90,7 @@
           <ol class="cal-agenda" id="calAgenda"></ol>
         </section>
       </div>
+      <footer class="cal-updated" id="calAsOf"></footer>
       <dialog class="dialog cal-day-sheet" id="dayPanel" aria-labelledby="dayPanelTitle">
         <header>
           <h2 id="dayPanelTitle">Choose a day</h2>
