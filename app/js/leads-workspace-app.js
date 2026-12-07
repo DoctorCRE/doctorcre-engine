@@ -1859,11 +1859,10 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     command({ kind: "stage", lead: p.lead, stage: p.target, review: p.undoEventId ? undoReview(p.lead, answer).stage_review : { reason: p.review.reason || answer,
       evidence_ids: p.review.evidence.map(entry => entry.id), ...(answer ? { human_quote: answer } : {}) } });
   });
-  function clickLeadAction(target) {
-    const undo = target.closest("[data-undo]"); if (undo) { const lead = state.detail, review = lead && undoReview(lead); if (review) openReview(lead.id, review.stage, { undoEventId: review.stage_review.undo_event_id }); return true; }
-    const link = target.closest("[data-link]"); if (link) { const lead = state.detail; if (lead) command({ kind: "link", lead, clientId: link.dataset.clientId }); return true; }
-    const claim = target.closest("[data-claim]"); if (claim) { const lead = $("leadDetail").contains(claim) ? state.detail : leadById(claim.dataset.claim); if (lead) command({ kind: "claim", lead }); return true; }
-    return false;
+  function clickLeadAction(action) {
+    if (action.hasAttribute("data-undo")) { const lead = state.detail, review = lead && undoReview(lead); if (review) openReview(lead.id, review.stage, { undoEventId: review.stage_review.undo_event_id }); return; }
+    if (action.hasAttribute("data-link")) { const lead = state.detail; if (lead) command({ kind: "link", lead, clientId: action.dataset.clientId }); return; }
+    if (action.hasAttribute("data-claim")) { const lead = $("leadDetail").contains(action) ? state.detail : leadById(action.dataset.claim); if (lead) command({ kind: "claim", lead }); }
   }
 
   function clickLead(event) {
@@ -1874,7 +1873,8 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     if (expand) { const key = expand.dataset.expandStage; if (expandedStages.has(key)) expandedStages.delete(key); else expandedStages.add(key); render(); return; }
     const reachOut = event.target.closest("[data-reach-out]");
     if (reachOut) { void openOutreach(reachOut.dataset.reachOut); return; }
-    if (clickLeadAction(event.target)) return;
+    const action = event.target.closest("[data-undo]") || event.target.closest("[data-link]") || event.target.closest("[data-claim]");
+    if (action) { clickLeadAction(action); return; }
     const card = event.target.closest("[data-lead-id]"); if (card && !event.target.closest("[data-drag-handle]")) readDetail(card.dataset.leadId);
   }
   $("detailBody").addEventListener("click", clickLead);
