@@ -866,18 +866,19 @@ test("Deal shows the holder and pending ask on the exact suggestion until it is 
   assert.equal(await tile.getByText("Pending partner ask", { exact: true }).count(), 0);
 });
 
-test("Deal handoff sends the reviewed proposal revision and refreshes its holder", async (t) => {
+test("Deal handoff sends the reviewed revision and shows holders only on visible suggestions", async (t) => {
   const { page, tile, writes } = await openDeal(t, { width: 1440, height: 900 }, "light", {
     attention: true,
     handoff: true,
+    secondEmail: true,
   });
   const selected = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
   page.once("dialog", (dialog) => dialog.accept());
   await selected.getByRole("button", { name: "Hand off" }).click({ timeout: 5000 });
-  for (const reference of [suggestionId, secondSuggestionId]) {
-    const row = tile.getByRole("listitem").filter({ hasText: reference });
-    await row.getByText("With Other partner", { exact: true }).waitFor({ timeout: 5000 });
-  }
+  const remaining = tile.getByRole("listitem", { name: "Review Taylor's request" });
+  await remaining.getByText("With Other partner", { exact: true }).waitFor({ timeout: 5000 });
+  assert.equal(await page.getByText(`Proposal ${suggestionId}`, { exact: true }).count(), 0);
+  assert.equal(await tile.getByText("With Other partner", { exact: true }).count(), 1);
   assert.equal(await selected.count(), 0);
   assert.deepEqual(writes, [
     [
