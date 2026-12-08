@@ -1,6 +1,6 @@
 # The system
 
-DoctorCRE serves a two-partner brokerage. The partners use the App for shared work and private tasks. The Engine owns the business records and decides what each caller can read or change.
+DoctorCRE is business-management software used by commercial real estate partners to run their practice. It currently serves a two-partner brokerage. The partners use the App for shared work and private tasks. The Engine owns the business records and decides what each caller can read or change.
 
 ## How they connect
 

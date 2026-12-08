@@ -1,5 +1,7 @@
 # DoctorCRE
 
+DoctorCRE is business-management software used by commercial real estate partners to run their practice.
+
 See [the system docs](docs/system.md) for record ownership and the [App README](app/README.md) for frontend setup.
 
 Run `npm ci` and `npm --prefix app ci` using the version in [`.node-version`](.node-version). The Engine check needs `psql` and a disposable PostgreSQL 18 server with `pgcrypto` and `pg_trgm`. Give concurrent checks separate servers to avoid sharing the connection limit. The test login must be able to create databases and extensions.
