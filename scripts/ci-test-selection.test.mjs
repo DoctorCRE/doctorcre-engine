@@ -9,7 +9,12 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
-import { changedFiles, runApp, selectTests } from "./ci-test-selection.mjs";
+import {
+	changedFiles,
+	runApp,
+	runEngine,
+	selectTests,
+} from "./ci-test-selection.mjs";
 import { matrices } from "./ci-test-shards.mjs";
 
 const full = {
@@ -42,7 +47,7 @@ function select(root, changes, event = "pull_request") {
 	return selectTests({ ...full, root, event, changes });
 }
 
-test("follows Engine re-exports and App browser-case loaders", async () => {
+test("follows App browser-case loaders while keeping every Engine test", async () => {
 	using directory = mkdtempDisposableSync(join(tmpdir(), "ci-selection-"));
 	fixture(directory.path);
 	const both = await select(directory.path, [
@@ -50,13 +55,16 @@ test("follows Engine re-exports and App browser-case loaders", async () => {
 		edit("app/test/list.test.mjs"),
 	]);
 	assert.deepEqual(both, {
-		engine: [full.engine[0]],
+		engine: full.engine,
 		browser: [full.browser[0]],
 	});
 	const engine = await select(directory.path, [edit("engine/deal/price.ts")]);
-	assert.deepEqual(engine, { engine: [full.engine[0]], browser: [] });
+	assert.deepEqual(engine, { engine: full.engine, browser: [] });
 	const plan = matrices(engine.engine, engine.browser);
-	assert.equal(plan.engine.filter(({ files }) => files.length === 0).length, 3);
+	assert.deepEqual(
+		plan.engine.flatMap(({ files }) => files).sort(),
+		full.engine,
+	);
 	assert.ok(
 		plan.browser
 			.filter(({ lane }) => lane === "shard")
@@ -115,7 +123,7 @@ test("an unchanged opaque App test stays in a focused selection", async () => {
 	const selected = await select(directory.path, [
 		edit("app/test/list.test.mjs"),
 	]);
-	assert.deepEqual(selected, { engine: [], browser: full.browser });
+	assert.deepEqual(selected, full);
 	assert.deepEqual(
 		await select(directory.path, [edit("app/test/other.browser.ts")]),
 		full,
@@ -159,7 +167,7 @@ test("deleting or renaming a tracked module selects the full suite", async () =>
 	assert.equal(changedFiles("0".repeat(40), directory.path), null);
 });
 
-test("root agent and docs edits skip App without selecting away Engine tests", async () => {
+test("selects App jobs by event and changed path", () => {
 	const changes = [
 		"AGENTS.md",
 		"CLAUDE.md",
@@ -167,11 +175,44 @@ test("root agent and docs edits skip App without selecting away Engine tests", a
 		"docs/screens/home.md",
 	].map(edit);
 	assert.equal(runApp("pull_request", changes), false);
-	assert.deepEqual(await select(".", changes), full);
 	assert.equal(runApp("pull_request", [edit("engine/deal/price.ts")]), false);
 	assert.equal(runApp("pull_request", [edit("app/test/list.test.mjs")]), true);
 	assert.equal(runApp("pull_request", [edit("schema/next.sql")]), true);
 	assert.equal(runApp("merge_group", [edit("engine/deal/price.ts")]), true);
 	assert.equal(runApp("push", [edit("engine/deal/price.ts")]), true);
 	assert.equal(runApp("pull_request", null), true);
+});
+
+test("skips Engine jobs on pull requests limited to App and documentation", () => {
+	const changes = [
+		"app/src/ui/deal.tsx",
+		"docs/system.md",
+		"README.md",
+		"AGENTS.md",
+		"CLAUDE.md",
+	].map(edit);
+	assert.equal(runEngine("pull_request", changes), false);
+	assert.equal(runEngine("merge_group", changes), true);
+	assert.equal(runEngine("push", changes), true);
+	assert.equal(runEngine("pull_request", null), true);
+});
+
+test("keeps Engine jobs when any pull request path is outside App and documentation", () => {
+	for (const path of [
+		"shared/types.ts",
+		"schema/next.sql",
+		"engine/deal/price.ts",
+		"studio/mail/README.md",
+		"scripts/ci-test-shards.mjs",
+		"package.json",
+		"package-lock.json",
+		".github/workflows/check.yml",
+		".node-version",
+	]) {
+		assert.equal(
+			runEngine("pull_request", [edit("app/README.md"), edit(path)]),
+			true,
+			path,
+		);
+	}
 });

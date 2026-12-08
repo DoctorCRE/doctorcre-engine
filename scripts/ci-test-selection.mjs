@@ -25,16 +25,26 @@ export function changedFiles(base, root = process.cwd()) {
 	return changes;
 }
 
+function isDocumentation(path) {
+	return (
+		["AGENTS.md", "CLAUDE.md", "README.md"].includes(path) ||
+		path.startsWith("docs/")
+	);
+}
+
 export function runApp(event, changes) {
 	if (!changes) return true;
-	const productChanges = changes.filter(
-		({ path }) =>
-			!["AGENTS.md", "CLAUDE.md", "README.md"].includes(path) &&
-			!path.startsWith("docs/"),
-	);
+	const productChanges = changes.filter(({ path }) => !isDocumentation(path));
 	return productChanges.some(
 		({ path }) =>
 			event !== "pull_request" || !/^(?:engine|scripts)\//.test(path),
+	);
+}
+
+export function runEngine(event, changes) {
+	if (event !== "pull_request" || !changes) return true;
+	return changes.some(
+		({ path }) => !path.startsWith("app/") && !isDocumentation(path),
 	);
 }
 
@@ -187,7 +197,8 @@ export async function selectTests({
 		.filter((path) => path.startsWith("app/"));
 	const inventory = (pattern) =>
 		globSync(pattern, { cwd: root }).filter((path) => !path.endsWith(".d.ts"));
-	const engineSelected = engineChanges.length
+	// An uncertain Engine dependency also prevents narrowing the browser suite.
+	const affectedEngineTests = engineChanges.length
 		? reachable(
 				importGraph({
 					files: inventory("engine/**/*.{ts,tsx,js,mjs,cjs,mts,cts}"),
@@ -216,11 +227,11 @@ export async function selectTests({
 			)?.map((file) => file.slice("app/".length))
 		: [];
 	if (
-		!engineSelected ||
-		(engineChanges.length && engineSelected.length === 0) ||
+		!affectedEngineTests ||
+		(engineChanges.length && affectedEngineTests.length === 0) ||
 		!browserSelected
 	) {
 		return full;
 	}
-	return { engine: engineSelected, browser: browserSelected };
+	return { engine, browser: browserSelected };
 }
