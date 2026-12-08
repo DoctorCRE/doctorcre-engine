@@ -70,16 +70,9 @@ function queuedWallMilliseconds(files, timings, workers) {
 }
 
 function nativeShards(files, timings) {
-	// A file this long can use the runner without competing with a second file.
-	const long = files.filter((file) => timings[file] > 220_000);
-	const regular = files.filter((file) => !long.includes(file));
-	const jobs = [
-		...long.map((file) => [file]),
-		...balance(regular, timings, 18).map((shard) => shard.files),
-	];
-	return jobs
-		.filter((files) => files.length)
-		.map((files, index) => ({
+	return balance(files, timings, 30)
+		.filter((shard) => shard.files.length)
+		.map(({ files }, index) => ({
 			lane: "shard",
 			shard: index + 1,
 			files,

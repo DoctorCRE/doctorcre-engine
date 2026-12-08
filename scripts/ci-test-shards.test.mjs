@@ -46,8 +46,7 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		[...new Set([...unit, ...originalBrowser])].sort(),
 	);
 	for (const shard of native) {
-		if (shard.wallMilliseconds > 220_000) assert.equal(shard.files.length, 1);
-		assert.ok(shard.wallMilliseconds < 280_000, shard.wallMilliseconds);
+		assert.ok(shard.wallMilliseconds <= 200_000, shard.wallMilliseconds);
 	}
 });
 
