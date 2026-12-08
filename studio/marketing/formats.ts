@@ -51,7 +51,7 @@ export const visualSpec = z.discriminatedUnion("kind", [
 		corridors: z
 			.array(
 				z.strictObject({
-					label: line.max(48),
+					label: line.max(60),
 					count: z.int().nonnegative(),
 					stage: line.max(35),
 					category: line.max(35),

@@ -114,6 +114,7 @@ const recentPost = z.object({
 	text: z.string().nullish(),
 	url: z.string().nullish(),
 	source_url: z.string().nullish(),
+	story_key: z.string().nullish(),
 	citation_sources: z.array(z.string()).nullish(),
 	links: z
 		.array(z.union([z.string(), z.object({ destination: z.string() })]))
@@ -133,6 +134,7 @@ const recentPost = z.object({
 function recentKeys(posts: readonly unknown[]) {
 	const topics = new Set<string>();
 	const sources = new Set<string>();
+	const stories = new Set<string>();
 	for (const post of posts) {
 		const parsed = recentPost.safeParse(post);
 		if (!parsed.success) continue;
@@ -143,10 +145,12 @@ function recentKeys(posts: readonly unknown[]) {
 			text,
 			url,
 			source_url,
+			story_key,
 			links,
 			idea,
 			citation_sources,
 		} = parsed.data;
+		if (story_key) stories.add(story_key);
 		for (const topic of [
 			angle,
 			title,
@@ -172,7 +176,7 @@ function recentKeys(posts: readonly unknown[]) {
 			if (key) sources.add(key);
 		}
 	}
-	return { topics, sources };
+	return { topics, sources, stories };
 }
 
 function recency(date: string | undefined, now: number) {
@@ -262,8 +266,7 @@ export function rankFreshSignals({
 			story: undefined,
 		})),
 	];
-	const { topics, sources } = recentKeys(recentPosts);
-	const stories = new Set<string>();
+	const { topics, sources, stories } = recentKeys(recentPosts);
 	const fresh_signals: FreshSignal[] = [];
 	for (const { signal, title, source, story } of candidates.sort(
 		(a, b) => b.score - a.score,

@@ -891,6 +891,7 @@ export async function weeklyContent(
 			recentPosts,
 			now,
 		});
+		const lead = ranked.fresh_signals[0];
 		const recentFormats =
 			presentations.get(planned.social_account_id) ??
 			presentations.get(undefined) ??
@@ -924,7 +925,7 @@ export async function weeklyContent(
 			recordedHistory: history.slice(0, recordedPostCount).filter(isPrior),
 			draftedHistory: history.slice(recordedPostCount).filter(isPrior),
 			weekSlotIndex: week * accountWeek.count + position,
-			signal: ranked.fresh_signals[0],
+			signal: lead,
 		});
 		const scope = {
 			platform: planned.platform,
@@ -999,6 +1000,7 @@ export async function weeklyContent(
 		recentPosts.push({
 			...tracked,
 			source_url: slot_ticket.primary_signal_id,
+			story_key: lead?.source_type === "territory" ? lead.story_key : undefined,
 			links: output.links.flatMap((link) =>
 				"destination" in link ? [link.destination] : [],
 			),

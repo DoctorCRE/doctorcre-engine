@@ -1506,6 +1506,48 @@ test("later weekly drafts skip signals cited by a paraphrased earlier draft", as
 	assert.equal(posts.length, 2);
 });
 
+test("a later slot in the same weekly run skips another filing of an already drafted story", async () => {
+	const filing = (slug: string) => ({
+		...radarSignal,
+		category: "medical",
+		story_key: "b".repeat(64),
+		title: `Clinic ${slug}`,
+		source_url: `https://records.example.test/clinic-${slug}`,
+	});
+	const filings = [filing("site plan"), filing("permit")];
+	const plan = {
+		...weeklyPlan,
+		slots: ["2026-12-08T17:00:00Z", "2026-12-10T17:00:00Z"].map(
+			(scheduled_at, index) =>
+				slot.parse({
+					id: id(250 + index),
+					social_account_id: id(8),
+					scheduled_at,
+					platform: "linkedin",
+					format: "text",
+				}),
+		),
+	};
+	const leads: unknown[] = [];
+	await weeklyContent(
+		draftingIntake(brief, [], []).intake,
+		plan,
+		{
+			...cleanAdapters,
+			territorySignals: async () => filings,
+			doc: async ({ context }: { context: { fresh_signals: unknown[] } }) => {
+				leads.push(context.fresh_signals[0]);
+				return shortDraft;
+			},
+		},
+		instant,
+	);
+	assert.deepEqual(leads, [
+		{ ...filings[0], source_type: "territory" },
+		undefined,
+	]);
+});
+
 test("runtime sends radar to Doc and supplies the configured mark to brokerage visuals only", async () => {
 	const platforms = ["linkedin", "instagram", "facebook", "x"];
 	const exemplars = platforms.map((platform) => ({
