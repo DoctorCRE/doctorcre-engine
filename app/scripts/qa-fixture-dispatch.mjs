@@ -172,7 +172,7 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
     }
     const homeReads = {
       '/api/engine/updates/count': { unread_count: 0 },
-      '/api/engine/leads/counts': { schema_version: 'lead-counts.v1', new_from_email: 0, follow_ups_late: 0, outreach_active: 0 },
+      '/api/engine/leads/counts': { schema_version: 'lead-counts.v1', new_from_email: 0, follow_ups_late: 0, outreach_active: 0, hot_leads: 0, engaged: 0, etl_sent: 0 },
       '/api/engine/home/held-steps': { automatic_resolutions: [] },
       '/api/engine/calendar/critical-dates': { schema_version: 'calendar-critical-dates.v1', critical_dates: [] },
       '/api/engine/weekly-reviews': { items: [] },

@@ -23,6 +23,16 @@ after(async () => {
 
 const today = "2026-11-30";
 const id = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+const leadCounts = {
+  schema_version: "lead-counts.v1",
+  new_from_email: 9,
+  follow_ups_late: 3,
+  outreach_active: 4,
+  hot_leads: 7,
+  engaged: 5,
+  etl_sent: 2,
+};
+const leadSnapshot = ["7 Hot Leads", "5 Engaged", "2 ETL Sent"];
 
 type CardRecord = Record<string, unknown> & {
   item_id: string;
@@ -360,12 +370,7 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
   );
   await page.route("**/api/engine/leads/counts", (route) =>
     route.fulfill({
-      json: options.leadCounts ?? {
-        schema_version: "lead-counts.v1",
-        new_from_email: 9,
-        follow_ups_late: 3,
-        outreach_active: 4,
-      },
+      json: options.leadCounts ?? leadCounts,
     }),
   );
   await page.route("**/api/engine/home/marks", async (route) => {
@@ -1138,15 +1143,13 @@ test("Deal Board snapshot shows the board's real counts and the whole card opens
   await page.waitForURL((url) => url.pathname === "/deals");
 });
 
-test("Lead Board snapshot shows the Leads badges' counts and the whole card opens Leads", async (t) => {
+test("Lead Board snapshot shows funnel counts and clicking a metric opens Leads", async (t) => {
   const page = await openBentoHome(t, { width: 1440, height: 900 });
   const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
-  assert.deepEqual(await snapshot.locator(".home-snapshot-count").allTextContents(), [
-    "9 new from email",
-    "3 follow-ups late",
-    "4 active outreach",
-  ]);
-  await snapshot.getByRole("heading", { name: "Lead Board" }).click();
+  const counts = snapshot.locator(".home-snapshot-count");
+  await expect(counts).toHaveText(leadSnapshot);
+  const count = (await counts.first().boundingBox()) ?? assert.fail("counts drawn");
+  await page.mouse.click(count.x + 4, count.y + count.height / 2);
   await page.waitForURL((url) => url.pathname === "/leads");
 });
 
@@ -1169,18 +1172,16 @@ test("A failed Lead Board refresh keeps the counts it had and says they may be o
   const { page, reread } = await rereadEveryTile(t, (page) =>
     page.route("**/api/engine/leads/counts", (route) =>
       ++reads === 1
-        ? route.fulfill({
-            json: { schema_version: "lead-counts.v1", new_from_email: 9, follow_ups_late: 3, outreach_active: 4 },
-          })
+        ? route.fulfill({ json: leadCounts })
         : route.fulfill({ status: 503, json: { error: "temporary_failure" } }),
     ),
   );
   const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
   const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(["9 new from email", "3 follow-ups late", "4 active outreach"]);
+  await expect(counts).toHaveText(leadSnapshot);
   await reread();
   await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
-  await expect(counts).toHaveText(["9 new from email", "3 follow-ups late", "4 active outreach"]);
+  await expect(counts).toHaveText(leadSnapshot);
 });
 
 test("A failed Deal Board refresh keeps its counts and says they may be out of date", async (t) => {

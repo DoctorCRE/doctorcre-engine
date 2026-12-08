@@ -226,7 +226,15 @@ async function openHomePage(
   );
   await page.route("**/api/engine/leads/counts", (route) =>
     route.fulfill({
-      json: { schema_version: "lead-counts.v1", new_from_email: 0, follow_ups_late: 0, outreach_active: 0 },
+      json: {
+        schema_version: "lead-counts.v1",
+        new_from_email: 0,
+        follow_ups_late: 0,
+        outreach_active: 0,
+        hot_leads: 0,
+        engaged: 0,
+        etl_sent: 0,
+      },
     }),
   );
   await page.route("**/api/engine/weekly-reviews*", (route) =>

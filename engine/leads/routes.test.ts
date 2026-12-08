@@ -87,6 +87,9 @@ test("lead counts take no fields and answer only a known partner", () =>
 			new_from_email: 0,
 			follow_ups_late: 1,
 			outreach_active: 0,
+			hot_leads: 0,
+			engaged: 0,
+			etl_sent: 0,
 		});
 	}, process.env.TEST_COPY_SNAPSHOT));
 

@@ -189,7 +189,7 @@ async function openHome(
   tours: unknown[] = [],
   dates: DateRow[] = comingUpDates,
   home: typeof dashboard = dashboard,
-  leadCounts: unknown = { schema_version: "lead-counts.v1", new_from_email: 2, follow_ups_late: 1, outreach_active: 1 },
+  leadCounts: unknown = { schema_version: "lead-counts.v1", hot_leads: 2, engaged: 1, etl_sent: 0 },
   right: {
     deals?: typeof deals;
     meetings?: (typeof sampleMeeting)[];
