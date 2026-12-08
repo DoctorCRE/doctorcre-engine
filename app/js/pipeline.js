@@ -1,5 +1,5 @@
 import { dom, sameChildren } from "./ui-dom.generated.js";
-import { saveStepItemProgress, stepChecklist } from './ui-step-item-progress.generated.js';
+import { stepChecklist } from './ui-step-item-progress.generated.js';
 import { repeatDateMessage, repeatMark, repeatOptionNodes, writeStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNotesOn } from './leads-workspace-app.js';
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
@@ -17,7 +17,7 @@ import { workCardNode } from './work-card.js';
 import { bindCardQuickMenu } from './ui-card-menu.generated.js';
 import { cardDueLabel } from './ui-card-due.generated.js';
 import {
-  attentionLine, automaticMoveNode, automaticPhaseReceipt, dealDueDate, dealNextStep, dealTypeFacts, lossReasonLabel, dealFactNodes, dealItemButton,
+  automaticMoveNode, automaticPhaseReceipt, dealDueDate, dealNextStep, dealTypeFacts, lossReasonLabel, dealFactNodes, dealItemButton,
   missingNextStep, dealItemNodes, renderEndedDealList, invoiceCloseNodes, overdueFlagNode, phaseReceiptNodes, stepText,
 } from './deal-items.js';
 import { mountDealItemSheet } from './deal-item-sheet.js';
@@ -28,7 +28,7 @@ import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { foldEmailBody } from './ui-email-fold.generated.js';
 import { mountActivityEmailQuote, openActivityFind, renderDealActivity, renderLatestActivity, renderOverviewNoteForm, showActivityFilter } from './ui-deal-activity.generated.js';
 import { filedSendOutcome } from './ui-send-outcome.generated.js';
-import { dealInvoiceSection, dealOverviewCatchUpSlot, dealPeopleSection, dealProposalHolders, hasPendingProposalAsk, mountDealCatchUp, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
+import { dealInvoiceSection, dealPeopleSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
 import { dealVendorNodes } from './deal-vendors.js';
 import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
@@ -65,7 +65,7 @@ import {
 } from './pipeline-model.js';
 import { attentionReason, isClosedDeal, localDeals, overdueLabel, overdueSince } from './deal-review-model.js';
 import {
-  lostDeals, closedDeals, dealsNeedingAttention, urgencyOrder, concise, invoiceClose, isPhaseMoveReceipt, isEngineDealDetail,
+  lostDeals, closedDeals, dealsNeedingAttention, urgencyOrder, concise, invoiceClose, isEngineDealDetail,
   dealNoteArgs, dealStepVersion, dealUpdateKey, nextStepKey, prepareNextStep,
   nationalMarketLabel, ordinaryOpenSteps, partnerDealStep, PARKING_REASONS, PHASE_TRIGGERS,
 } from './local-deals-model.js';
@@ -157,36 +157,11 @@ function say(text) {
 const dateWords = (value) => (value ? formatCalendarDate(value) || value : 'no date recorded');
 const phaseObserver = createPhaseObserver();
 
+// Automatic phase moves stay off the deal page; only board and closed-deal receipts offer their Undo.
 const automaticPhase = prepareAutomaticPhaseUndo({
   state, performCommand, newKey: uuidv4, render: renderBoard, report: announce,
-  renderDetail: renderPhaseUndo, refreshDetail: () => refreshPanel({ fresh: true }),
   refreshedMessage: 'The deal page was refreshed.',
 });
-
-const phaseReceiptSnapshot = new WeakMap();
-
-function renderPhaseUndo(detail = state.panelDetail) {
-  const host = $('workspacePhaseMove');
-  if (!host || !detail) return;
-  const deal = detail.deal;
-  const content = fragment(isEngineDealDetail(detail)
-    ? phaseReceiptNodes(el, deal, automaticPhaseReceipt(deal, automaticPhase.detailFeedback(deal.id), {
-        showEngineMoves: isPhaseMoveReceipt(deal.phase_change), canUndo: detail.next_deal_saves === true,
-      }), null, true)
-    : null);
-  if (phaseReceiptSnapshot.get(host)?.isEqualNode(content)) return;
-  const previous = host.querySelector('details');
-  const focused = host.contains(document.activeElement);
-  const toggle = focused && document.activeElement.matches('summary');
-  phaseReceiptSnapshot.set(host, content.cloneNode(true));
-  host.replaceChildren(content);
-  const next = host.querySelector('details');
-  if (next && previous?.open) next.open = true;
-  if (focused) {
-    const target = toggle ? next?.querySelector('summary') : host.querySelector('button');
-    (target || $('panelBody').querySelector('[data-refresh-detail]'))?.focus({ preventScroll: true });
-  }
-}
 
 const dealTitle = (deal) => dealName(deal.name);
 function parkingAttributionHtml(deal) {
@@ -214,9 +189,18 @@ function parkFormHtml(nextDealSaves) {
       ),
     ), el("label", null, "Parking note (optional)", el("textarea", { "name": "note", "maxlength": "500" }))]
     : el("label", null, "Park reason", el("input", { "name": "reason", "maxlength": "500", "required": "" }));
-  return el("details", { "class": "park-options" },
-    el("summary", { "class": "park-control" }, "Park deal"),
-    el("form", { "id": "detailParkForm" }, fields, el("button", { "class": "btn park-control", "type": "submit" }, "Park")),
+  return el("div", { "class": "park-options" },
+    el("button", { "class": "btn park-control", "type": "button", "data-open-park": "", "aria-haspopup": "dialog", "aria-controls": "detailParkDialog" }, "Park deal"),
+    el("dialog", { "id": "detailParkDialog", "class": "dialog deal-park-dialog", "aria-labelledby": "detailParkTitle" },
+      el("form", { "id": "detailParkForm" },
+        el("header", null, el("h2", { "id": "detailParkTitle" }, "Park deal")),
+        el("div", { "class": "dialog-body" }, fields),
+        el("footer", null,
+          el("button", { "class": "btn", "type": "button", "data-close-park": "" }, "Cancel"),
+          el("button", { "class": "btn btn-primary", "type": "submit" }, "Park"),
+        ),
+      ),
+    ),
   );
 }
 function dealOwnerFirstSteps(deal, actions) {
@@ -1749,13 +1733,21 @@ let panelCallReview = null;
 function disposePanelCallReview() {
   panelCallReview?.dispose();
   panelCallReview = null;
+  $('callReviewBody').replaceChildren();
+  if ($('callReviewDialog').open) $('callReviewDialog').close();
 }
-async function openPanelCallReview(disclosure) {
-  if (!disclosure.open || panelCallReview) return;
-  const container = disclosure.querySelector('div'), id = state.panelDeal;
+// Review calls reads in a full-screen dialog; closing it drops the review so the next open reads afresh.
+async function openPanelCallReview(opener) {
+  const dialog = $('callReviewDialog'), container = $('callReviewBody'), id = state.panelDeal;
+  if (dialog.open) return;
+  dialog.showModal();
+  dialog.addEventListener('close', () => {
+    disposePanelCallReview();
+    if (opener.isConnected) opener.focus({ preventScroll: true });
+  }, { once: true });
   try {
     const { mountEngineCallReview } = await import('./ui-call.generated.js');
-    if (!container.isConnected || !disclosure.open || panelCallReview || state.panelDeal !== id) return;
+    if (!dialog.open || panelCallReview || state.panelDeal !== id) return;
     panelCallReview = mountEngineCallReview(container, {
       dealIds: [id], client: state.client, dateLabel: formatCalendarDate,
       phaseLabel: phase => columnBySlug(phase)?.label || phase,
@@ -1763,7 +1755,7 @@ async function openPanelCallReview(disclosure) {
     });
     void panelCallReview.refresh();
   } catch {
-    if (container.isConnected) container.textContent = 'Could not open call review. Close and reopen it to try again.';
+    if (dialog.open) container.textContent = 'Could not open call review. Close and try again.';
   }
 }
 let panelEmailFollowups = null;
@@ -1785,13 +1777,86 @@ async function mountPanelEmailFollowups(id) {
     if (sequence === emailMountSequence && container?.isConnected) container.replaceChildren(fragment([el("p", { "role": "status" }, "Could not load email follow-ups."), el("button", { "class": "btn", "type": "button", "data-refresh-detail": "" }, "Retry email follow-ups")]));
   }
 }
+// A click outside the path's open phase list or move question closes it.
+function dismissPathPopovers(event) {
+  const more = $('panelBody')?.querySelector('.deal-path-more[open]');
+  if (more && (event.target.closest('[data-path-less]') || !more.contains(event.target))) {
+    const restoreFocus = event.target.closest('[data-path-less]') || document.activeElement === document.body;
+    more.open = false;
+    if (restoreFocus) more.querySelector('summary').focus();
+  }
+  if ($('panelBody')?.querySelector('.deal-path-ask')
+      && !event.target.closest('.deal-path-ask, button[data-path-phase]')) {
+    const interactive = event.target.closest('button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])');
+    closePathQuestion({ focus: !interactive });
+  }
+}
+async function openClientWebsiteFrom(website) {
+  const id = website.dataset.openClientWebsite;
+  const onDealPage = $('panelBody').contains(website);
+  website.disabled = true;
+  const message = await openEngineClientWebsite(id);
+  website.disabled = false;
+  if (message && (!onDealPage || state.panelDeal === id)) showToast(message, { error: true });
+}
+function activityClick(e) {
+  if (e.target.closest('[data-activity-find]')) showActivityFind();
+  const chip = e.target.closest('[data-activity-filter]');
+  if (chip && $('workspace-activity')?.contains(chip)) {
+    activityFilter = showActivityFilter($('workspace-activity'), chip.dataset.activityFilter);
+  }
+  const latest = e.target.closest('[data-latest-activity], [data-all-activity]');
+  if (latest) {
+    selectWorkspaceTab('activity');
+    if (latest.dataset.latestActivity) showActivityItem(latest.dataset.latestActivity);
+  }
+  const opener = e.target.closest('[data-activity-open]');
+  if (opener) showActivityItem(opener.dataset.activityOpen);
+  if (e.target.closest('[data-activity-close]')) showActivityItem(null);
+  const handoff = e.target.closest('[data-proposal-handoff]');
+  if (handoff) void handoffProposal(handoff);
+  if (e.target.closest('[data-activity-retry]') && state.panelDetail) void loadActivityThread(state.panelDetail);
+  if (e.target.closest('[data-activity-full]') && state.panelDetail) {
+    activityFullEmails = !activityFullEmails;
+    const slot = $('panelBody').querySelector('[data-activity-thread]');
+    slot.replaceChildren(fragment(activityThreadHtml(activityThreads.get(threadKey(state.panelDetail, slot.dataset.activityThread)))));
+    slot.querySelector('[data-activity-full]')?.focus();
+  }
+}
+async function decideSuggestion(suggestion, form, id, proposal, choice) {
+  const fresh = deferredSuggestions.get(suggestion.closest('[data-detail-read="suggested"]'));
+  if (fresh && !(suggestionFormMarkup.get(suggestion) ?? suggestion).isEqualNode(suggestionReplacement(suggestion, fresh))) {
+    showToast('This suggestion changed while you were editing.', { error: true });
+    return;
+  }
+  let edits;
+  const owner = suggestion.elements.owner_party_id;
+  const ownerEdit = suggestionOwnerEdit(owner);
+  if (choice === 'accept' && form.has('what')) {
+    const what = String(form.get('what')).trim();
+    if (!what) {
+      showToast('Enter a next step before accepting.', {error:true});
+      setSuggestionEdit(suggestion, true);
+      return;
+    }
+    const dueOn = resolvedDealDate(suggestion.elements.due_on);
+    if (dueOn === undefined) { suggestion.elements.due_on.reportValidity(); return; }
+    edits = { what, due_on: dueOn, ...(ownerEdit && { owner_party_id: ownerEdit }) };
+  }
+  const result = await runFollowUp(`deal-email:${id}:${proposal}`, {
+    verb:'decide-engine-deal-email',
+    args:{ deal:id, proposal_id:proposal, decision:choice, ...(edits && { edits }) },
+    summary:'Deal suggestion',
+  });
+  if (result?.status === 'ok' && suggestion.isConnected && suggestion.elements.what?.value === form.get('what')
+      && suggestion.elements.due_on?.value === form.get('due_on')
+      && suggestionOwnerEdit(owner) === ownerEdit) closeSuggestionEdit(suggestion, false);
+}
 let panelReadSequence = 0;
 let panelRead = null;
 let updateDraft = null;
 const updateDrafts = new Map();
 const dealSharedNotes = new Map();
-const requirementDrafts = new Map();
-const requirementFields = [['use','Use'],['size','Size'],['location','Location'],['timing','Timing'],['budget','Budget'],['requirements','Approved requirements']];
 let draftActor = null;
 function bindDraftActor(actor) {
   if (draftActor === actor) return;
@@ -1799,7 +1864,6 @@ function bindDraftActor(actor) {
   clearPrivateTextDrafts(window, draftActor);
   draftActor = actor;
   updateDrafts.clear();
-  requirementDrafts.clear();
   activityNoteDrafts = new Map();
   dealSharedNotes.clear();
   updateDraft = null;
@@ -1817,7 +1881,6 @@ function discardUpdate(id) {
 function refusePanelDetail(error) {
   if (![401,403].includes(error?.status) && !['unauthorized','not_authenticated','forbidden'].includes(error?.payload?.error)) return false;
   ++panelReadSequence;
-  automaticPhase.setOpenDeal(state.panelDeal);
   state.panelDetail = null;
   closeWorkflowTodo?.(); closeWorkflowTodo = null;
   disposeOverviewPanels();
@@ -1875,8 +1938,6 @@ function syncUpdateForm() {
   const pending = pendingCommand(commandState, updateKey(state.panelDeal));
   const pendingStep = pendingCommand(commandState, nextStepKey(state.panelDeal));
   bindDraftActor(state.selfActor);
-  const requirementFieldset = $('requirementEmailForm')?.querySelector('fieldset');
-  if (requirementFieldset) requirementFieldset.disabled = !state.selfActor;
   if (!updateDraft || updateDraft.id !== state.panelDeal) {
     const reviewed = reviewedDealStep(state.panelDetail);
     updateDraft = updateDrafts.get(state.panelDeal) || {id:state.panelDeal,text:updateTextDraft(state.panelDeal).read(), step:noteText(reviewed.next_step), date:editableStepDate(reviewed), cadence:reviewed.currentStep?.repeat_cadence ?? '', reviewed, noteSaved:false};
@@ -2072,55 +2133,6 @@ async function saveActivityNote(id, formId) {
     if (state.panelDeal === id) await refreshPanel();
   } finally { activityNoteSending = false; }
 }
-function requirementEmailHtml(deal) {
-  const draft = requirementDrafts.get(deal.id) || {};
-  return el("details", { "id": "requirementEmail" },
-    el("summary", null, "Draft requirement email"),
-    el("p", null, "Unsent draft · kept while this page is open."),
-    el("p", null, "Enter only requirements approved for sharing. Client details are never added automatically."),
-    el("form", { "id": "requirementEmailForm", "class": "deal-update-form" },
-      el("fieldset", { "class": "add-deal-fields", ...(state.selfActor ? null : { "disabled": "" }) },
-        "\n      ",
-        requirementFields.map(([name,label]) => el("div", { "class": "field" },
-            el("label", { "for": `requirement-${name}` }, label),
-            name === 'requirements' ? el("textarea", { "id": `requirement-${name}`, "name": name, "rows": "3", "maxlength": "2000" }, draft[name] || '') : el("input", { "id": `requirement-${name}`, "name": name, "maxlength": "2000", "value": draft[name] || '', ...(['use','location'].includes(name) ? { "required": "" } : null) }),
-          )),
-        "\n      ",
-        el("button", { "class": "btn", "type": "button", "data-generate-requirement": "" }, "Generate email preview"),
-        el("div", { "class": "field" },
-          el("label", { "for": "requirementSubject" }, "Email subject"),
-          el("input", { "id": "requirementSubject", "name": "subject", "maxlength": "500", "value": draft.subject || '' }),
-        ),
-        el("div", { "class": "field" },
-          el("label", { "for": "requirementMessage" }, "Email message"),
-          el("textarea", { "id": "requirementMessage", "name": "message", "rows": "10", "maxlength": "15000" }, draft.message || ''),
-        ),
-        el("button", { "class": "btn", "type": "button", "data-copy-requirement": "" }, "Copy email draft"),
-        el("button", { "class": "btn btn-quiet", "type": "button", "data-discard-requirement": "" }, "Discard email draft"),
-        el("p", { "id": "requirementEmailStatus", "role": "status" }, "Preview and copy only. Nothing is sent."),
-      ),
-    ),
-  );
-}
-async function copyRequirementDraft() {
-  const form = $('requirementEmailForm');
-  const status = $('requirementEmailStatus');
-  const actor = state.selfActor;
-  const id = state.panelDeal;
-  const draft = requirementDrafts.get(id);
-  if (!form || !actor || draftActor !== actor) return;
-  const subject = form.elements.subject.value.trim();
-  const message = form.elements.message.value.trim();
-  if (!subject || !message) { status.textContent = 'Generate or enter a subject and message first.'; return; }
-  try {
-    await navigator.clipboard.writeText(`Subject: ${subject}\n\n${message}`);
-    if (form.isConnected && state.selfActor === actor && draftActor === actor && requirementDrafts.get(id) === draft) status.textContent = 'Email draft copied. Nothing sent.';
-  } catch {
-    if (!form.isConnected || state.selfActor !== actor || draftActor !== actor || requirementDrafts.get(id) !== draft) return;
-    status.textContent = 'Copy unavailable. Select the subject and message to copy manually.';
-    form.elements.message.focus(); form.elements.message.select();
-  }
-}
 let workspaceTab = 'overview', pendingWorkspaceTab = null, pendingActivityFocus = false;
 let boardScroll = 0;
 let timelineType = '';
@@ -2174,7 +2186,6 @@ function renderWorkspaceFacts(detail) {
     host.replaceChildren(markup);
     restoreDetailFocus(host, focused);
   }
-  renderPhaseUndo(detail);
   const signing = signingCaption(detail.plan, businessDay());
   if ($('workspaceSigning').textContent !== signing) $('workspaceSigning').replaceChildren(fragment(signing ? el("button", { "class": "btn btn-quiet deal-plan-signing-link", "type": "button", "data-open-deal-plan": "", "title": signing },
     signing,
@@ -2246,7 +2257,6 @@ function selectWorkspaceTab(id) {
   foldEmptyTabs();
   dealSinceLastVisitPanel?.setVisible(!$('recordPanel').hidden && id === 'overview');
   if (id === 'overview') {
-    void dealCatchUpPanel?.refresh();
     void heldInvoicePanel?.refresh();
     refreshDealInstallments();
   }
@@ -2305,7 +2315,7 @@ function workspaceEventsHtml(detail, nextItem) {
   ), events.length ? '' : el("p", null, "No dated events recorded.")];
 }
 let dealToursPanel, dealDocumentsPanel, heldInvoicePanel, dealInstallmentPanel;
-let checklistPanel, dealCatchUpPanel, dealSkillsPanel, dealFieldHistoryPanel, dealSinceLastVisitPanel;
+let checklistPanel, dealSkillsPanel, dealSinceLastVisitPanel;
 function refreshDealInstallments() {
   if (state.panelDetail?.invoice?.payments?.length) void dealInstallmentPanel?.refresh();
 }
@@ -2356,13 +2366,21 @@ function mountDealInvoiceInstallments(host, { client, deal, today, canSave, onSa
   return { refresh, dispose() { disposed = true; read?.abort(); } };
 }
 
+function mountDealInstallment(detail) {
+  const installment = $('dealInstallment');
+  dealInstallmentPanel?.dispose();
+  dealInstallmentPanel = installment && mountDealInvoiceInstallments(installment, {
+    client: state.client, deal: detail.deal.id, today: businessDay,
+    canSave: detail.next_deal_saves && state.client.recordCommissionInstallment,
+    onSaved: () => void refreshPanel({ fresh: true }),
+  });
+}
+
 function disposeOverviewPanels() {
   heldInvoicePanel?.dispose(); heldInvoicePanel = null;
   dealInstallmentPanel?.dispose(); dealInstallmentPanel = null;
   checklistPanel?.dispose(); checklistPanel = null;
-  dealCatchUpPanel?.dispose(); dealCatchUpPanel = null;
   dealSkillsPanel?.dispose(); dealSkillsPanel = null;
-  dealFieldHistoryPanel?.dispose(); dealFieldHistoryPanel = null;
   dealSinceLastVisitPanel?.dispose(); dealSinceLastVisitPanel = null;
 }
 const focusedChecklistItem = dealId => {
@@ -2969,30 +2987,24 @@ function stepOrigin(step) {
 
 let repeatUndo;
 const completeStepKey = id => `complete-step:${state.selfActor}:${id}`;
-const savingStepItems = new Set();
 
-function dealStepChecklistHtml(checklist, canSave, saving) {
+// Overview lists a step's checklist without ticks; Home's moves save item progress.
+function dealStepChecklistHtml(checklist) {
   if (!checklist) return '';
   return el("div", { "class": "step-checklist" },
-    el("p", { "aria-live": "polite" }, checklist.summary),
-    "\n    ",
-    checklist.items.map(({id, text, date, checked}) => el("label", null,
-        el("input", { "type": "checkbox", "data-step-item": id, "data-detail-focus": `step-item-${id}`, ...(checked ? { "checked": "" } : null), ...(canSave ? null : { "disabled": "" }), ...(saving ? { "aria-disabled": "true" } : null) }),
-        el("span", null, date ? [el("time", { "datetime": date }, date), " · "] : '', text),
-      )),
-    "\n  ",
+    el("p", null, checklist.summary),
+    el("ul", null, checklist.items.map(({ id, text, date, checked }) => el("li", { "data-step-item": id, ...(checked ? { "data-done": "" } : null) },
+      date ? [el("time", { "datetime": date }, date), " · "] : '', text, checked ? el("span", { "class": "sr-only" }, " (done)") : '',
+    ))),
   );
 }
 
 function openStepOwnerHtml(step, textId, canSave, today) {
   const id = step.id;
   const canFinish = canSave && dealStepVersion(step);
-  const savingItems = savingStepItems.has(step.id);
-  const saving = savingItems || pendingCommand(commandState, completeStepKey(step.id))?.status === 'pending';
+  const saving = pendingCommand(commandState, completeStepKey(step.id))?.status === 'pending';
   const repeat = repeatMark(step.repeat_cadence);
   return el("div", { "class": "deal-step-owner", "role": "group", "aria-labelledby": `${textId} step-owner-${id}`, "data-open-step": id, ...stepFocusAttrs(step) },
-    "\n    ",
-    canFinish ? el("button", { "class": "deal-step-done", "type": "button", "data-complete-step": id, "data-detail-focus": `done-${id}`, "aria-label": "Done", "title": "Mark done", "aria-describedby": `${textId} step-owner-${id}`, ...(saving ? { "aria-disabled": "true" } : null) }) : '',
     "\n    ",
     el("div", null,
       el("p", { "id": `step-owner-${id}` },
@@ -3003,8 +3015,9 @@ function openStepOwnerHtml(step, textId, canSave, today) {
       ),
       "\n      ",
       stepOrigin(step),
-      dealStepChecklistHtml(stepChecklist(step), canFinish, savingItems),
+      dealStepChecklistHtml(stepChecklist(step)),
     ),
+    canFinish ? el("button", { "class": "btn btn-quiet deal-step-done", "type": "button", "data-complete-step": id, "data-detail-focus": `done-${id}`, "aria-describedby": `${textId} step-owner-${id}`, ...(saving ? { "aria-disabled": "true" } : null) }, "Mark done") : '',
   );
 }
 
@@ -3036,12 +3049,11 @@ function openDealStepsHtml(detail, steps, today) {
   return [el("h3", { "class": "deal-steps-group" }, label), "\n    ", rows.length ? el("ul", { "aria-label": "Open steps", "role": "list" }, rows) : el("p", null, "No next step set."), undo];
 }
 
-function dealNextStepsHtml(detail, today, { addStep, callReview, askDoc }) {
+function dealNextStepsHtml(detail, today, { addStep, callReview }) {
   const openSteps = dealOwnerFirstSteps(detail.deal, detail.next_actions);
   const checklists = (detail.next_actions ?? []).filter(step => step.title && step.status === 'open' && stepChecklist(step));
   return el("section", { "class": "deal-next-steps", "aria-labelledby": "deal-next-steps-heading" },
     el("h2", { "id": "deal-next-steps-heading" }, "Next steps"),
-    el("div", { "data-detail-read": "step-attention" }, attentionLine(el, detail.deal)),
     addStep,
     "\n    ",
     el("div", { "class": "deal-open-steps", "data-detail-read": "open-steps" },
@@ -3050,7 +3062,6 @@ function dealNextStepsHtml(detail, today, { addStep, callReview, askDoc }) {
     el("div", { "data-detail-read": "suggested" }, dealSuggestionsHtml(detail, openSteps, today)),
     "\n    ",
     callReview,
-    askDoc,
     "\n  ",
   );
 }
@@ -3059,45 +3070,11 @@ function displayedDealStep(id) {
   return state.panelDetail?.next_actions?.find(row => row.id === id && (row.status === 'open' || row.status === undefined));
 }
 
-async function changeDealStepItem(input) {
-  const group = input.closest('[data-open-step]');
-  const id = group?.dataset.openStep;
-  const step = displayedDealStep(id);
-  const item = stepChecklist(step)?.items.find(item => item.id === input.dataset.stepItem);
-  if (!item) return;
-  const completed = input.checked;
-  input.checked = item.checked;
-  if (!state.panelDetail?.next_deal_saves || !dealStepVersion(step) ||
-      savingStepItems.has(id) || pendingCommand(commandState, completeStepKey(id))?.status === 'pending') return;
-
-  const notice = $('detailStepStatus');
-  const controls = '[data-step-item], [data-complete-step]';
-  savingStepItems.add(id);
-  group.querySelectorAll(controls).forEach(control => control.setAttribute('aria-disabled', 'true'));
-  notice.textContent = 'Saving…';
-  try {
-    const result = await saveStepItemProgress(state.selfActor, id, item.id, {
-      base_version: step.change_id, completed,
-    }, sessionFetch);
-    if (!notice.isConnected) return;
-    const refreshed = !result.refresh || await refreshPanel({ changed: true });
-    if (notice.isConnected) notice.textContent = refreshed
-      ? result.message
-      : 'Could not refresh this step. Reload the deal to see the latest progress.';
-  } catch {
-    if (notice.isConnected) notice.textContent = 'Could not confirm this item changed. Try again.';
-  } finally {
-    savingStepItems.delete(id);
-    $('panelBody').querySelector(`[data-open-step="${CSS.escape(id)}"]`)?.querySelectorAll(controls)
-      .forEach(control => control.removeAttribute('aria-disabled'));
-  }
-}
-
 async function completeDealStep(button) {
   const detail = state.panelDetail;
   const step = displayedDealStep(button.dataset.completeStep);
   const version = dealStepVersion(step);
-  if (!detail?.next_deal_saves || !version || savingStepItems.has(step.id) || button.getAttribute('aria-disabled') === 'true') return;
+  if (!detail?.next_deal_saves || !version || button.getAttribute('aria-disabled') === 'true') return;
   const operationKey = completeStepKey(step.id);
   const actor = state.selfActor;
   const notice = $('detailStepStatus');
@@ -3131,7 +3108,7 @@ async function completeDealStep(button) {
   notice.textContent = saved
     ? $('detailReadStatus').textContent ? 'Step marked done. Refresh to update this deal.' : 'Step marked done.'
     : changed ? 'This step changed. Review the latest version.'
-    : result.status === 'unknown' ? 'Could not confirm this step is done. Choose Done again to check.'
+    : result.status === 'unknown' ? 'Could not confirm this step is done. Choose Mark done again to check.'
     : 'Could not mark this step done. Try again.';
 }
 
@@ -3165,7 +3142,7 @@ async function undoRepeatStep(button) {
     $('panelBody').querySelector(`[data-complete-step="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
 
-const callReviewHtml = () => el("details", { "id": "panelCallReview" }, el("summary", null, "Review calls"), el("div", null));
+const callReviewHtml = () => el("button", { "class": "btn", "type": "button", "data-open-call-review": "", "aria-haspopup": "dialog", "aria-controls": "callReviewDialog" }, "Review calls");
 function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const fromEngine = isEngineDealDetail(detail);
   const planTours = dealToursFromEngine();
@@ -3207,7 +3184,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const stepsHtml = (tail = '') => el("section", { "class": "deal-opening-snapshot", "aria-label": "Deal snapshot" },
     el("div", { "data-detail-read": "step-overview" },
       "\n      ",
-      invoiceCloseNodes(el, d, state.nextDealSaves),
+      fromEngine ? '' : invoiceCloseNodes(el, d, state.nextDealSaves),
       "\n      ",
       !fromEngine && phaseMove ? el("div", { "data-phase-move": "", "aria-live": "polite" }, phaseMove) : '',
       "\n      ",
@@ -3230,10 +3207,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
           el("summary", null, "Add step"),
           dealUpdateFormHtml(true, true),
         ) : '',
-        callReview: engineMode ? callReviewHtml() : '',
-        askDoc: engineMode ? el("a", { "class": "btn btn-quiet", "href": `/doc-chats?deal=${encodeURIComponent(d.id)}&workflow=deal_follow_up` },
-          "Ask Doc for an update",
-        ) : '' }) : ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
+        callReview: engineMode ? callReviewHtml() : '' }) : ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
       el("summary", null, "Add next step"),
       dealUpdateFormHtml(true),
     ) : '',
@@ -3247,7 +3221,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     "\n      ",
     renderSnapshotFacts(d, fromEngine),
     "\n      ",
-    !fromEngine && d.client_portal_url ? clientPortalLink(el, d.client_portal_url) || el("p", null, "Client website link is invalid.") : '',
+    !fromEngine && d.client_portal_url ? clientPortalLink(el, d.client_portal_url) || el("p", null, "Client portal link is invalid.") : '',
     "\n      ",
   );
   const ownerHtml = el("div", { "data-detail-read": "board-controls", "data-available": controlsAvailable },
@@ -3315,9 +3289,6 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       el("div", { "class": "deal-overview-side" },
         el("div", { "data-empty-tabs": "" }, emptyTabRowsHtml()),
         el("div", { "data-detail-read": "latest" }, renderLatestActivity(document, detail, { planTours, ports: activityPorts })),
-        "\n        ",
-        dealOverviewCatchUpSlot(document, { id: d.id, name: dealTitle(d) }, Boolean(engineMode)),
-        "\n      ",
       ),
       el("div", { "class": "deal-overview-details" },
         "\n        ",
@@ -3326,22 +3297,15 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
           el("div", { "id": "dealSkills" }),
         ) : '',
         "\n        ",
-        el("div", { "data-detail-read": "invoice" }, dealInvoiceSection(document, detail.invoice, dateCaption,
-          Boolean(engineMode && state.client.getInvoiceTracker))),
+        el("div", { "data-detail-read": "vendors" }, dealPeopleSection(document, d, detail.participants)),
+        "\n        ",
+        el("div", { "data-detail-read": "invoice" }, ended || invoiceStarted(detail.invoice)
+          ? dealInvoiceSection(document, detail.invoice, dateCaption, Boolean(engineMode && state.client.getInvoiceTracker)) : ''),
         "\n        ",
         engineMode ? el("div", { "id": "dealHeldInvoices" }) : '',
         "\n        ",
-        el("div", { "data-detail-read": "vendors" }, dealPeopleSection(document, d, detail.participants)),
-        "\n        ",
         ownerHtml,
         prospectHtml,
-        requirementEmailHtml(d),
-        "\n        ",
-        detail.next_deal_saves ? el("details", { "class": "deal-side-tile deal-field-history-disclosure", "id": "dealFieldHistoryDetails" },
-          el("summary", null, "Earlier values & restore"),
-          el("div", { "id": "dealFieldHistory" }),
-        ) : '',
-        "\n        ",
         el("div", { "class": "deal-park-line", "data-detail-read": "parking", "data-parked": parked, "data-next-parking": nextParking, "data-available": controlsAvailable },
           controlsAvailable && !parked ? parkFormHtml(nextParking) : '',
         ),
@@ -3365,8 +3329,6 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
         ),
         "\n      ",
         engineMode ? [callReviewHtml(), "\n      "] : '',
-        requirementEmailHtml(d),
-        "\n      ",
         el("div", { "data-detail-read": "vendors" }, dealVendorNodes(el, d.vendors)),
         ownerHtml,
         prospectHtml,
@@ -3731,7 +3693,6 @@ async function readPanel(id) {
     const wasEngineDetail = isEngineDealDetail(state.panelDetail);
     const savesChanged = state.panelDetail?.next_deal_saves !== detail.next_deal_saves;
     state.panelDetail = detail;
-    automaticPhase.detailReadApplied(id);
     const contextRead = pageDocContext?.begin('getDeal', [id]);
     pageDocContext?.finish(contextRead, detail);
     selectDocRecord('deal', id);
@@ -3790,6 +3751,7 @@ async function readPanel(id) {
           } else current.replaceWith(fresh);
           if (fresh.dataset.detailRead === 'client-website' && workspaceTab === 'client-portal') mountClientPortal();
           if (fresh.dataset.detailRead === 'add-critical-date') enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
+          if (fresh.dataset.detailRead === 'invoice') mountDealInstallment(detail);
           if (fresh.dataset.detailRead === 'updates') mountPanelActivityAttribution();
           if (fresh.dataset.detailRead === 'activity') mountActivityPane(detail);
           fresh.scrollLeft = oldScroll;
@@ -3819,7 +3781,6 @@ async function readPanel(id) {
       renderPlan(detail);
       void dealToursPanel?.refresh();
       void dealDocumentsPanel?.refresh();
-      void dealCatchUpPanel?.refresh();
       void dealSkillsPanel?.refresh();
       if (workspaceTab === 'overview') {
         void heldInvoicePanel?.refresh();
@@ -3857,64 +3818,6 @@ async function refreshEvidence(detail, id, seq) {
   root.querySelectorAll('details').forEach(n => { if (expanded.has(n.querySelector('summary')?.textContent)) n.open = true; });
 }
 
-let fieldHistoryUsersCache = null;
-let fieldHistoryMarketsCache = null;
-
-function clearFieldHistoryLabelCaches() {
-  fieldHistoryUsersCache = null;
-  fieldHistoryMarketsCache = null;
-}
-
-async function loadFieldHistoryLabels(detail) {
-  const users = { joe: 'Joe', dell: 'Dell', ...(fieldHistoryUsersCache || {}) };
-  const markets = { ...(fieldHistoryMarketsCache || {}) };
-  for (const deal of state.deals.values()) {
-    if (deal.market_id && deal.market) markets[deal.market_id] = deal.market;
-  }
-  if (detail.deal.market_id && detail.deal.market) {
-    markets[detail.deal.market_id] = detail.deal.market;
-  }
-  const reads = [];
-  if (!fieldHistoryUsersCache) {
-    reads.push(
-      sessionFetch('/api/engine/deals/step-owners')
-        .then(res => (res.ok ? res.json() : null))
-        .then(rows => {
-          if (!Array.isArray(rows)) return;
-          const next = {};
-          for (const row of rows) {
-            const label = typeof row?.label === 'string' && row.label ? row.label : actorName(row?.slug);
-            if (typeof row?.owner_party_id === 'string' && label) next[row.owner_party_id] = label;
-            if (typeof row?.slug === 'string' && label) next[row.slug] = label;
-          }
-          fieldHistoryUsersCache = next;
-          Object.assign(users, next);
-        })
-        .catch(error => reportDealFailure('read field history authors', error)),
-    );
-  }
-  if (!fieldHistoryMarketsCache) {
-    reads.push(
-      sessionFetch('/api/engine/markets')
-        .then(res => (res.ok ? res.json() : null))
-        .then(rows => {
-          if (!Array.isArray(rows)) return;
-          const next = {};
-          for (const row of rows) {
-            if (typeof row?.market_id === 'string' && typeof row?.name === 'string' && row.name) {
-              next[row.market_id] = row.name;
-            }
-          }
-          fieldHistoryMarketsCache = next;
-          Object.assign(markets, next);
-        })
-        .catch(error => reportDealFailure('read field history markets', error)),
-    );
-  }
-  if (reads.length) await Promise.all(reads);
-  return { users, ...(Object.keys(markets).length ? { markets } : {}) };
-}
-
 function mountPanelClientCopy(detail) {
   const host = $('deal-client-copy');
   const canPrepare = detail.checklist?.workflow?.state === 'current';
@@ -3947,14 +3850,7 @@ function paintPanel(detail) {
   enhanceDealDate($('detailAddDateForm')?.elements.due_on, 'Date');
   mountPanelClientCopy(detail);
   mountChecklist(detail);
-  const installment = $('dealInstallment');
-  if (installment) {
-    dealInstallmentPanel = mountDealInvoiceInstallments(installment, {
-      client: state.client, deal: detail.deal.id, today: businessDay,
-      canSave: detail.next_deal_saves && state.client.recordCommissionInstallment,
-      onSaved: () => void refreshPanel({ fresh: true }),
-    });
-  }
+  mountDealInstallment(detail);
   const heldInvoices = $('dealHeldInvoices');
   if (heldInvoices && state.client.getHeldInvoices) {
     const client = state.client;
@@ -3969,23 +3865,18 @@ function paintPanel(detail) {
       },
     });
   }
-  const catchUp = $('dealCatchUp');
+  const skills = $('dealSkills');
   const session = privateSession();
-  if (catchUp && session) {
+  if (skills && session) {
     const docRequest = async (path, init) => {
-      const waitForBudget = init.method === 'POST';
-      if (waitForBudget) await session.verify({ fresh: true, waitForBudget });
-      init.signal?.throwIfAborted();
-      const response = await session.fetch(path, init, { waitForBudget });
-      await session.verify({ fresh: true, waitForBudget });
+      const response = await session.fetch(path, init);
+      await session.verify({ fresh: true });
       return response;
     };
-    dealCatchUpPanel = mountDealCatchUp(catchUp, detail.deal.id, docRequest);
-    const skills = $('dealSkills');
-    if (skills) dealSkillsPanel = mountDealSkills({
+    dealSkillsPanel = mountDealSkills({
       overview: skills,
       website: [$('dealPortalWebsiteSkill'), property ? null : $('dealToursWebsiteSkill')].filter(Boolean),
-    }, detail.deal.id, () => Boolean(state.panelDetail?.deal.client_portal_url), docRequest);
+    }, { dealId: detail.deal.id, actor: () => state.selfActor }, () => Boolean(state.panelDetail?.deal.client_portal_url), docRequest);
   }
   const sinceLastVisitHost = $('dealSinceLastVisit');
   if (sinceLastVisitHost && isEngineDealDetail(detail) && engineMode && session) {
@@ -4013,37 +3904,6 @@ function paintPanel(detail) {
     }).catch(error => {
       if (!retired && !session.revoked) reportDealFailure('open visit history', error);
     });
-  }
-  const fieldHistoryDetails = $('dealFieldHistoryDetails');
-  const fieldHistoryHost = $('dealFieldHistory');
-  if (fieldHistoryDetails && fieldHistoryHost && isEngineDealDetail(detail) && detail.next_deal_saves) {
-    let retired = false, loading = false, mounted;
-    const openHistory = async () => {
-      if (retired || loading || mounted || !fieldHistoryDetails.open) return;
-      loading = true;
-      try {
-        const [{ mountDealFieldHistory }, labels] = await Promise.all([
-          import('./ui-deal-field-history.generated.js'),
-          loadFieldHistoryLabels(detail),
-        ]);
-        if (retired || !fieldHistoryDetails.open) return;
-        mounted = mountDealFieldHistory(fieldHistoryHost, {
-          dealId: detail.deal.id,
-          fetchImpl: sessionFetch,
-          labels,
-          onMutated() {
-            state.boardSync.requestRefresh('deal-update');
-            if (state.panelDeal === detail.deal.id) void refreshPanel({ changed: true });
-          },
-        });
-      } catch {
-        if (!retired) fieldHistoryHost.textContent = 'Field history unavailable.';
-      } finally { loading = false; }
-    };
-    fieldHistoryDetails.addEventListener('toggle', () => { if (fieldHistoryDetails.open) void openHistory(); });
-    dealFieldHistoryPanel = {
-      dispose() { retired = true; mounted?.dispose(); mounted = null; },
-    };
   }
   loadSuggestionEmails(detail);
   readProposalAsks(detail);
@@ -4278,7 +4138,6 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   activityFullEmails = false;
   activityChipScroll = 0;
   ++panelReadSequence;
-  automaticPhase.setOpenDeal(dealId);
   state.panelDeal = dealId; state.panelDetail = null; updateDraft = null;
   const url = new URL(location.href);
   if (!fromHistory && url.searchParams.get('deal') !== dealId) {
@@ -4294,8 +4153,6 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   document.title = 'Deal · DoctorCRE';
   $('panelBody').replaceChildren(dealPlaceholder(document));
   $('workspaceFacts').replaceChildren();
-  $('workspacePhaseMove').replaceChildren();
-  phaseReceiptSnapshot.delete($('workspacePhaseMove'));
   $('workspaceSigning').replaceChildren();
   $('workspaceTabs').replaceChildren(...dealTabs(document, linkedTab));
   emptyDealTabs.clear();
@@ -4388,7 +4245,6 @@ async function closeWorkspace({ fromHistory = false } = {}) {
   $('recordPanel').hidden = true; $('main').hidden = false;
   document.body.classList.remove('workspace-open');
   document.title = 'Deals · DoctorCRE';
-  automaticPhase.setOpenDeal(null);
   dealSharedNotes.get(state.panelDeal)?.unmount();
   pendingWorkspaceTab = null;
   pendingActivityFocus = false;
@@ -4514,7 +4370,7 @@ function wireBoard() {
 
   // Right-click or long-press on a card offers that card's own controls.
   const quickControls = [
-    ['Open', '.card-open'], ['Revive', '[data-revive]'], ['Undo', '[data-undo-phase]'], ['Client website', '[data-open-client-website]'],
+    ['Open', '.card-open'], ['Revive', '[data-revive]'], ['Undo', '[data-undo-phase]'], ['Client portal', '[data-open-client-website]'],
   ];
   bindCardQuickMenu(board, {
     card: '.kanban-card',
@@ -4653,31 +4509,12 @@ function wire() {
   window.addEventListener('resize', repositionPathList);
   document.addEventListener('scroll', repositionPathList, true);
 
+  document.addEventListener('click', dismissPathPopovers);
   document.addEventListener('click', async (event) => {
-    const more = $('panelBody')?.querySelector('.deal-path-more[open]');
-    if (more && (event.target.closest('[data-path-less]') || !more.contains(event.target))) {
-      const restoreFocus = event.target.closest('[data-path-less]') || document.activeElement === document.body;
-      more.open = false;
-      if (restoreFocus) more.querySelector('summary').focus();
-    }
-
-    if ($('panelBody')?.querySelector('.deal-path-ask')
-        && !event.target.closest('.deal-path-ask, button[data-path-phase]')) {
-      const interactive = event.target.closest('button, a, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])');
-      closePathQuestion({ focus: !interactive });
-    }
     const copyLink = event.target.closest('button[data-copy-client-link]');
     if (copyLink) { copyClientLink(copyLink, navigator.clipboard); return; }
     const website = event.target.closest('[data-open-client-website]');
-    if (website) {
-      const id = website.dataset.openClientWebsite;
-      const onDealPage = $('panelBody').contains(website);
-      website.disabled = true;
-      const message = await openEngineClientWebsite(id);
-      website.disabled = false;
-      if (message && (!onDealPage || state.panelDeal === id)) showToast(message, { error: true });
-      return;
-    }
+    if (website) { await openClientWebsiteFrom(website); return; }
     const workflowTodo = event.target.closest('[data-workflow-todo]');
     if (workflowTodo) { void showWorkflowTodo(workflowTodo.dataset.workflowTodo, workflowTodo); return; }
     const item = event.target.closest('[data-deal-item]');
@@ -4701,7 +4538,7 @@ function wire() {
     if (retry) { retryFieldWrite(retry.dataset.retryWrite); return; }
     const phaseUndo = event.target.closest('button[data-undo-phase], #closedDealsView button[data-undo-invoice]');
     if (phaseUndo) {
-      await automaticPhase.undo(phaseUndo, $('recordPanel').contains(phaseUndo));
+      await automaticPhase.undo(phaseUndo);
       return;
     }
     const undo = event.target.closest('button[data-undo]');
@@ -4771,6 +4608,13 @@ function wire() {
     else closeWorkspace({fromHistory:true});
   });
   $('panelClose')?.addEventListener('click', () => closeWorkspace());
+  $('panelBody').addEventListener('click', event => {
+    const opener = event.target.closest('button[data-open-call-review]');
+    if (opener) void openPanelCallReview(opener);
+    if (event.target.closest('button[data-open-park]')) $('detailParkDialog').showModal();
+    event.target.closest('button[data-close-park]')?.closest('dialog').close();
+  });
+  $('callReviewClose').addEventListener('click', () => $('callReviewDialog').close());
   $('workspaceSigning').addEventListener('click', event => {
     if (event.target.closest('[data-open-deal-plan]')) { selectWorkspaceTab('plan'); $('tab-plan').focus(); }
   });
@@ -4848,39 +4692,15 @@ function wire() {
   } },true);
   $('panelBody').addEventListener('toggle', event => {
     if (event.target.matches('.deal-path-more') && event.target.open) positionPathList(event.target);
-    if (event.target.id === 'panelCallReview') return void openPanelCallReview(event.target);
     if (event.target.id !== 'panelEvidenceSection') return;
     if (event.target.open && state.panelDetail) void refreshEvidence(state.panelDetail, state.panelDeal, panelReadSequence);
   }, true);
   showScrollThumbs($('panelBody'), '.activity-list, .activity-pane, .deal-overview-grid > *');
   showScrollThumbs(document.body, '#appMainSlot:has(#workspace-overview:not([hidden]) > .deal-overview-grid)');
+  $('panelBody').addEventListener('click', activityClick);
   $('panelBody').addEventListener('click', async e => {
-    if (e.target.closest('[data-activity-find]')) return showActivityFind();
     const emptyTab = e.target.closest('[data-open-tab]')?.dataset.openTab;
     if (emptyTab) { $(`tab-${emptyTab}`).hidden = false; selectWorkspaceTab(emptyTab); return $(`tab-${emptyTab}`).focus(); }
-    const chip = e.target.closest('[data-activity-filter]');
-    if (chip && $('workspace-activity')?.contains(chip)) {
-      activityFilter = showActivityFilter($('workspace-activity'), chip.dataset.activityFilter);
-      return;
-    }
-    const latest = e.target.closest('[data-latest-activity], [data-all-activity]');
-    if (latest) {
-      selectWorkspaceTab('activity');
-      if (latest.dataset.latestActivity) showActivityItem(latest.dataset.latestActivity);
-      return;
-    }
-    const opener = e.target.closest('[data-activity-open]');
-    if (opener) return showActivityItem(opener.dataset.activityOpen);
-    if (e.target.closest('[data-activity-close]')) return showActivityItem(null);
-    const handoff = e.target.closest('[data-proposal-handoff]');
-    if (handoff) return void handoffProposal(handoff);
-    if (e.target.closest('[data-activity-retry]') && state.panelDetail) return void loadActivityThread(state.panelDetail);
-    if (e.target.closest('[data-activity-full]') && state.panelDetail) {
-      activityFullEmails = !activityFullEmails;
-      const slot = $('panelBody').querySelector('[data-activity-thread]');
-      slot.replaceChildren(fragment(activityThreadHtml(activityThreads.get(threadKey(state.panelDetail, slot.dataset.activityThread)))));
-      return slot.querySelector('[data-activity-full]')?.focus();
-    }
     const documentText = e.target.closest('[data-open-document-text]');
     if (documentText) return openFiledDocumentText(documentText.dataset.openDocumentText);
     if (e.target.closest('[data-undo-invoice]')) void undoInvoiceClose();
@@ -4916,24 +4736,6 @@ function wire() {
       if (panelEmailFollowups) void panelEmailFollowups.refresh();
       else if (state.panelDetail) void mountPanelEmailFollowups(state.panelDeal);
     }
-    if (e.target.closest('[data-generate-requirement]') && state.selfActor && draftActor === state.selfActor) {
-      const form = $('requirementEmailForm');
-      if (!form.reportValidity()) return;
-      const id = state.panelDeal;
-      const draft = Object.assign(requirementDrafts.get(id) || {}, Object.fromEntries(new FormData(form)));
-      const subject = `Space requirement · ${draft.use.trim()} · ${draft.location.trim()}`.slice(0, form.elements.subject.maxLength);
-      const message = `Hello,\n\nWe are looking for space with the following requirements:\n\n${requirementFields.map(([name,label]) => `${label}: ${draft[name].trim() || 'Not specified'}`).join('\n')}\n\nPlease share matching spaces and availability. Thank you.`;
-      Object.assign(draft, {subject,message}); requirementDrafts.set(id,draft);
-      form.elements.subject.value = subject;
-      form.elements.message.value = message;
-      $('requirementEmailStatus').textContent = 'Email preview generated. Review and edit before copying.';
-    }
-    if (e.target.closest('[data-copy-requirement]')) void copyRequirementDraft();
-    if (e.target.closest('[data-discard-requirement]')) {
-      requirementDrafts.delete(state.panelDeal);
-      for (const input of $('requirementEmailForm').querySelectorAll('input,textarea')) input.value = '';
-      $('requirementEmailStatus').textContent = 'Email draft discarded.';
-    }
 
   });
   document.addEventListener('doctorcre:deal-activity-saved', ({ detail }) =>
@@ -4968,11 +4770,6 @@ function wire() {
     if (submit) submitOnEnter(event, () => form.requestSubmit(submit));
   });
   $('panelBody').addEventListener('input', e => {
-    if (e.target.closest('#requirementEmailForm') && state.selfActor && draftActor === state.selfActor) {
-      const draft = requirementDrafts.get(state.panelDeal) || {};
-      Object.assign(draft, Object.fromEntries(new FormData($('requirementEmailForm'))));
-      requirementDrafts.set(state.panelDeal, draft);
-    }
     if (state.panelDeal && state.selfActor && ['activityNote', 'overviewNote'].includes(e.target.id) && !e.target.form.dataset.sharedNote)
       writeActivityNoteDraft(state.panelDeal, e.target.value);
     if (e.target.closest('#detailUpdateForm') && updateDraft && ['text','step','cadence'].includes(e.target.name)) {
@@ -4982,7 +4779,6 @@ function wire() {
     }
   });
   $('panelBody').addEventListener('change', async e => {
-    if (e.target.matches('[data-step-item]')) return changeDealStepItem(e.target);
     if (e.target.id === 'timelineType') {
       timelineType = e.target.value;
       $('workspace-activity').querySelectorAll('[data-event-type]').forEach(row => { row.hidden = Boolean(e.target.value && row.dataset.eventType !== e.target.value); });
@@ -5006,34 +4802,7 @@ function wire() {
     const proposal = e.target.dataset.suggestionDecision;
     const choice = e.submitter?.value;
     if (proposal && state.panelDetail?.next_deal_saves && ['accept', 'dismiss'].includes(choice)) {
-      const suggestion = e.target;
-      const fresh = deferredSuggestions.get(suggestion.closest('[data-detail-read="suggested"]'));
-      if (fresh && !(suggestionFormMarkup.get(suggestion) ?? suggestion).isEqualNode(suggestionReplacement(suggestion, fresh))) {
-        showToast('This suggestion changed while you were editing.', { error: true });
-        return;
-      }
-      let edits;
-      const owner = suggestion.elements.owner_party_id;
-      const ownerEdit = suggestionOwnerEdit(owner);
-      if (choice === 'accept' && form.has('what')) {
-        const what = String(form.get('what')).trim();
-        if (!what) {
-          showToast('Enter a next step before accepting.', {error:true});
-          setSuggestionEdit(e.target, true);
-          return;
-        }
-        const dueOn = resolvedDealDate(e.target.elements.due_on);
-        if (dueOn === undefined) { e.target.elements.due_on.reportValidity(); return; }
-        edits = { what, due_on: dueOn, ...(ownerEdit && { owner_party_id: ownerEdit }) };
-      }
-      const result = await runFollowUp(`deal-email:${id}:${proposal}`, {
-        verb:'decide-engine-deal-email',
-        args:{ deal:id, proposal_id:proposal, decision:choice, ...(edits && { edits }) },
-        summary:'Deal suggestion',
-      });
-      if (result?.status === 'ok' && suggestion.isConnected && suggestion.elements.what?.value === form.get('what')
-          && suggestion.elements.due_on?.value === form.get('due_on')
-          && suggestionOwnerEdit(owner) === ownerEdit) closeSuggestionEdit(suggestion, false);
+      await decideSuggestion(e.target, form, id, proposal, choice);
       return;
     }
     if (e.target.id === 'detailAddDateForm') {
@@ -5055,6 +4824,7 @@ function wire() {
       });
     }
     if (e.target.id === 'detailParkForm') {
+      e.target.closest('dialog').close();
       const reason = String(form.get('reason') || '');
       if (form.has('note')) {
         if (!PARKING_REASONS.has(reason)) return;
@@ -5121,7 +4891,6 @@ async function boot() {
   window.addEventListener('doctorcre-session-invalidated', () => {
     requestedAdd = null;
     quickAddDeals.forms = undefined;
-    clearFieldHistoryLabelCaches();
     closeActivityFind?.();
     disposeOverviewPanels();
   }, { once: true });

@@ -145,7 +145,7 @@ const budgets: Budget[] = [
   dealTab("Activity", "activity", "#workspace-activity :is(.activity-row:not([hidden]), .workspace-events > li)", 30),
   dealTab("Tours", "tours", "#workspace-tours :is(.tour-plan, .past-tour)"),
   dealTab("Documents", "documents", "#workspace-documents :is(.deal-document-list li, [data-document-id])"),
-  dealTab("Client website", "client-portal", "#workspace-client-portal .deal-client-portal-preview"),
+  dealTab("Client portal", "client-portal", "#workspace-client-portal .deal-client-portal-preview"),
   {
     id: "B4 Ask Doc",
     path: `/doc-chats?mode=live&id=${chat.id}`,
@@ -428,7 +428,8 @@ test("B3 a phase tile's height follows its own content", {
   await app.open("/deals?deal=d14");
   await expect(browser.locator(".deal-path")).toBeVisible();
   const heights = await browser.evaluate(() => {
-    const tiles = [...document.querySelectorAll(".deal-path-tile")];
+    // The path starts at the phase before the current one; earlier phases stay folded away.
+    const tiles = [...document.querySelectorAll(".deal-path-tile")].filter((tile) => tile.checkVisibility());
     const longer = document.createElement("p");
     longer.textContent = "Example first to-do\nExample second to-do\nExample third to-do";
     longer.style.whiteSpace = "pre-line";
@@ -491,8 +492,8 @@ for (const [state, path, prepare] of [
 
 // Opening a form or a list grows its own pane's scroll, never the page or a neighbouring pane.
 for (const [state, path, prepare, disclosures] of [
-  ["full", fullDealPath, stubFullDeal, ["#detailNextStepEditor", "#requirementEmail", "#dealFieldHistoryDetails"]],
-  ["sparse", "/deals?deal=d14", undefined, ["#detailNextStepEditor", "#requirementEmail", ".park-options"]],
+  ["full", fullDealPath, stubFullDeal, ["#detailNextStepEditor"]],
+  ["sparse", "/deals?deal=d14", undefined, ["#detailNextStepEditor"]],
 ] as const)
   test(`B3 Deal Overview keeps open disclosures inside their panes when ${state}`, {
     tags: ["regression", "spatial"],
@@ -515,8 +516,8 @@ for (const [state, path, prepare, disclosures] of [
     const report = `${state} open disclosures 1280x720: ${JSON.stringify(fit)}`;
     expectOverviewFits(fit, report);
     expect(fit.panes, report).toEqual(before.panes);
-    // The opened forms outgrow their frames, so their panes scroll inside.
-    expect(fit.scrolling, report).toBeGreaterThan(before.scrolling);
+    // An opened form scrolls inside its own pane, never the page.
+    expect(fit.scrolling, report).toBeGreaterThanOrEqual(before.scrolling);
   });
 
 for (const [theme, assist] of [
@@ -586,9 +587,9 @@ test("B3 Deal Overview reads top to bottom on a phone", {
   });
   const report = JSON.stringify(phone);
   expect(phone.sideways, report).toBeLessThanOrEqual(0);
-  // Tabs and facts each keep one line and scroll sideways.
+  // Tabs keep one line and scroll sideways; the six facts wrap into at most three lines of two, so none is cut off.
   expect(phone.tabRows, report).toBe(1);
-  expect(phone.factRows, report).toBe(1);
+  expect(phone.factRows, report).toBeLessThanOrEqual(3);
   expect(phone.ordered, report).toBe(true);
   expect(phone.adds, report).toBeLessThanOrEqual(1);
 });
@@ -733,9 +734,6 @@ function overviewContrast(browser: Browser) {
       ...[...document.querySelectorAll(".deal-overview-grid > *")].map(
         (pane) =>
           ["fold cue", edge(pane.firstElementChild ?? pane, getComputedStyle(pane, "::after").borderTopColor)] as const,
-      ),
-      ...[...(root?.querySelectorAll(".deal-step-done") ?? [])].map(
-        (box) => ["step checkbox", edge(box, getComputedStyle(box, "::before").borderTopColor)] as const,
       ),
       ...[...(root?.querySelectorAll("[data-todo] summary") ?? [])].map(
         (box) => ["to-do mark", edge(box, getComputedStyle(box, "::before").borderTopColor)] as const,

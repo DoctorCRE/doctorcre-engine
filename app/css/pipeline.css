@@ -429,7 +429,7 @@
 .deal-note details { margin-top: var(--space-2); }
 .deal-note summary { cursor: pointer; color: var(--fg-muted); min-height: var(--touch); }
 .note-original { white-space: pre-wrap; overflow-wrap: anywhere; }
-.park-control { color: var(--status-danger-ink); background: transparent; border: 0; margin-top: var(--space-4); }
+.park-control { color: var(--status-danger-ink); }
 @media(max-width:650px) { .kanban-column:not(:has(.kanban-card)) { min-height: 0; } .detail-controls { grid-template-columns: 1fr; } }
 @media(prefers-reduced-motion:reduce) { .kanban-card, .kanban-card:hover, .kanban-card[data-lifted="true"] { transition: none; transform: none; } }
 :root[data-motion="reduced"] :is(.kanban-card, .kanban-card:hover, .kanban-card[data-lifted="true"]) { transition: none; transform: none; }
@@ -439,8 +439,9 @@
 .deal-detail :is(select,input,textarea):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .detail-controls { margin-bottom: var(--space-4); align-items: start; }
 .detail-controls label { color: var(--fg-muted); font-size: var(--font-size-1); }
-.park-options summary { cursor: pointer; min-width: var(--touch); min-height: var(--touch); }
-#detailParkForm { display: grid; gap: var(--space-3); }
+/* Parking is one reason and a note; the shell sizes dialogs for wide forms. */
+.has-app-layout dialog.deal-park-dialog { width: min(440px, calc(100vw - 32px)); }
+.has-app-layout dialog.deal-park-dialog h2 { font-size: var(--font-size-3); }
 #detailParkForm label { display: grid; gap: var(--space-2); }
 .shell { padding-top: var(--space-4); }
 @media(max-width:650px) { .hero h1 { font-size: var(--font-size-3); } .board-toolbar { gap: var(--space-2); margin-top: var(--space-3); } }
@@ -524,9 +525,6 @@
 }
 
 
-#requirementEmail > summary { cursor:pointer; min-height:var(--touch); }
-#requirementEmailForm fieldset { display:grid; gap:var(--space-3); }
-#requirementEmailForm input { width:100%; box-sizing:border-box; }
 
 #panelEmailFollowups { overflow-wrap: anywhere; }
 
@@ -566,45 +564,43 @@ button.client-portal-link:disabled { cursor: wait; }
 .deal-crumb h1::before { content: "/" / ""; margin-inline-end: var(--space-2); color: var(--fg-quiet); font-weight: var(--font-weight-regular); }
 .deal-detail > .workspace-header { position: sticky; top: var(--scroll-edge, var(--tabbar-height)); z-index: 70; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 var(--space-5); padding: var(--space-1) var(--space-3); background: var(--ground); }
 #workspaceFacts { flex: 0 1 auto; min-width: 0; }
-.workspace-facts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 var(--space-2); margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
-.workspace-facts div { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+/* The deal's summary card: each fact is a short label over its value, cells split by faint seams. */
+.workspace-facts { display: flex; flex-wrap: wrap; inline-size: fit-content; max-inline-size: 100%; margin: 0 0 0 auto; padding-block: calc(var(--space-1) / 2); border-radius: var(--radius-3); background: var(--surface-1); }
+.workspace-facts > div { display: grid; align-content: center; min-width: 0; padding-inline: var(--space-3); white-space: nowrap; }
 /* Only the client name gives way when the facts run out of room. */
 .workspace-facts > div:not(.workspace-client) { flex: none; }
-.workspace-facts div + div::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-quiet); }
-.workspace-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; }
+.workspace-facts > div + div { border-inline-start: var(--hairline-width) solid var(--hairline); }
+.workspace-facts dt { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.2; }
+.workspace-facts dd { min-width: 0; margin: 0; overflow: hidden; color: var(--fg); font-size: var(--font-size-2); line-height: 1.3; text-overflow: ellipsis; }
 .workspace-facts a { color: inherit; text-decoration: none; }
 .workspace-facts a:hover { color: var(--fg); text-decoration: underline; }
 #workspaceTabs { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 #workspaceStatus { flex-basis: 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
 #workspaceStatus:not(:has(button, summary, [role=status])), #workspaceStatus > :empty, #recordPanel:not(:has(#workspace-plan:not([hidden]))) #workspacePlanStatus { display: none; }
 #workspacePlanStatus { scroll-margin-block-start: var(--topbar-height); flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
-#workspacePhaseMove { flex: 1; min-width: 0; }
 #workspaceSigning { min-width: 0; }
-#workspacePhaseMove .auto-move { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--space-1); }
-#workspacePhaseMove details { flex: 1; min-width: var(--touch); min-height: var(--touch); }
-#workspacePhaseMove button { flex: none; }
-#workspacePhaseMove .phase-move-notice { flex-basis: 100%; margin: 0; }
-#workspacePhaseMove summary span { display: inline; overflow: visible; }
-#workspacePhaseMove summary { padding-block: var(--space-1); align-content: center; line-height: var(--line-height-body); }
-#workspacePhaseMove details:not([open]) .phase-move-evidence { display: none; }
 .deal-plan-signing-link { display: block; max-width: 100%; padding-block: 0; white-space: normal; }
 /* One deal header row (flows B3): the tabs, then the client and facts, then the deal's status, wrapping only when they run out of room. */
 @media (min-width: 651px) {
   .deal-detail > .workspace-header { gap: 0 var(--space-4); }
   #workspaceTabs { flex: none; }
   #workspaceFacts { flex: 1 1 0; }
-  .workspace-facts { flex-wrap: nowrap; justify-content: flex-start; }
+  .workspace-facts { flex-wrap: nowrap; }
   .workspace-facts .workspace-client dd { max-inline-size: 18rem; }
   #workspaceStatus { flex: 0 1 auto; }
-  #workspaceStatus:has(#workspacePhaseMove:not(:empty), #workspacePlanStatus:not(:empty)) { flex-basis: 100%; }
+  #workspaceStatus:has(#workspacePlanStatus:not(:empty)) { flex-basis: 100%; }
 }
 @media (min-width: 651px) and (max-width: 1199px) {
   #workspaceFacts { flex-basis: 100%; }
   .workspace-facts { flex-wrap: wrap; }
 }
-@media (width < 760px) {
-  #workspacePhaseMove { flex-basis: 100%; }
+/* Below a wide screen the facts take their own line, so they show values only; screen readers keep the labels. */
+@media (max-width: 1199px) {
+  .workspace-facts { align-items: center; gap: 0 var(--space-2); margin-inline-start: 0; padding-inline: var(--space-3); }
+  .workspace-facts > div { display: flex; align-items: center; padding: 0; }
+  .workspace-facts > div + div { border-inline-start: 0; }
+  .workspace-facts > div + div::before { content: "·" / ""; margin-inline-end: var(--space-2); color: var(--fg-quiet); }
+  .workspace-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
 .workspace-tab { flex: none; min-height: var(--touch); min-width: var(--touch); padding: 0 var(--space-3); color: var(--fg-muted); background: transparent; border: 0; border-radius: var(--radius-2); font: inherit; white-space: nowrap; cursor: pointer; }
@@ -641,20 +637,21 @@ button.client-portal-link:disabled { cursor: wait; }
   #panelClose { font-size: 0; }
   .deal-crumb h1::before { content: none; }
   #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
-  /* A signing date shares the facts line; a phase move or the Plan status keeps a row of its own under the tabs. */
+  /* A signing date shares the facts line; the Plan status keeps a row of its own under the tabs. */
   #workspaceStatus { order: -1; flex: none; max-inline-size: 60%; }
   #workspaceStatus .deal-plan-signing-link { white-space: nowrap; }
   /* The refresh stays; the time it reads is for screen readers, so the first row keeps its room. */
   #panelBody > .deal-freshness:first-child time { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  #workspaceStatus:has(#workspacePhaseMove:not(:empty), #workspacePlanStatus:not(:empty)) { order: 1; flex-basis: 100%; max-inline-size: none; }
+  #workspaceStatus:has(#workspacePlanStatus:not(:empty)) { order: 1; flex-basis: 100%; max-inline-size: none; }
   #workspaceTabs { flex: 1 1 100%; gap: 0; min-width: 0; }
   .workspace-tab { padding-inline: var(--space-2); }
 }
-/* On a phone, upright or turned, facts and tabs each keep one line and scroll sideways; the facts keep their hidden labels inside the header. */
+/* On a phone, upright or turned, the facts wrap so every fact shows; the tabs keep one line and scroll sideways. */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .workspace-facts { position: relative; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
-  .workspace-facts > .workspace-client { flex: none; }
-  .workspace-facts .workspace-client dd { max-inline-size: none; overflow: visible; }
+  .workspace-facts { inline-size: auto; padding-block: 0; font-size: var(--font-size-1); line-height: 1.3; }
+  .workspace-facts dd { font-size: var(--font-size-1); }
+  /* A long client name may take two lines; its link is already a full touch target tall. */
+  .workspace-facts .workspace-client dd { white-space: normal; overflow-wrap: anywhere; }
   #workspaceTabs { flex-wrap: nowrap; max-inline-size: 100%; overflow-x: auto; scrollbar-width: none; }
 }
 @media (hover: none) and (pointer: coarse) and (max-width: 1023px) {
@@ -678,6 +675,11 @@ button.client-portal-link:disabled { cursor: wait; }
   .deal-detail > .workspace-header { top: var(--mobile-topbar-height); scroll-margin-block-start: var(--mobile-topbar-height); }
   .tour-editor [data-tour-layout].field-grid { grid-template-columns: minmax(0, 1fr); }
   .tour-editor [data-tour-layout].field-grid > [data-linked-properties] { order: 0; }
+}
+/* On an upright phone the facts usually take two lines under the client's name; with the tabs they fill about three touch rows. */
+@media (max-width: 650px) {
+  :root { --deal-header-rows: 3; }
+  :root:has(#workspaceSigning > .deal-plan-signing-link) { --deal-header-rows: 4; }
 }
 
 @media (min-width: 651px) {

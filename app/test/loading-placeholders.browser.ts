@@ -453,10 +453,10 @@ test("A Plan deep link waits for the engine deal before showing optional tabs", 
       assert.deepEqual(await tabLabels(), always);
       assert.deepEqual(await selection(), [requested === "activity" ? "Activity" : "Overview"]);
       details.resolve();
-      await tabs.getByRole("tab", { name: "Client website" }).waitFor();
+      await tabs.getByRole("tab", { name: "Client portal" }).waitFor();
       assert.deepEqual(
         await tabLabels(),
-        hasPlan ? ["Overview", "Plan", "Activity", "Tours", "Client website"] : [...always, "Client website"],
+        hasPlan ? ["Overview", "Plan", "Activity", "Tours", "Client portal"] : [...always, "Client portal"],
       );
       await page.getByRole("tabpanel", { name: selected }).waitFor();
       assert.deepEqual(await selection(), [selected]);

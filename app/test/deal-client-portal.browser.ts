@@ -317,8 +317,8 @@ async function openPortal(
   const mode = fixture ? "fixture" : "live";
   const id = fixture ? "00000000-0000-4000-8000-000000000101" : dealId;
   await page.goto(`${server.origin}/deals?mode=${mode}&deal=${id}`);
-  await page.getByRole("tab", { name: "Client website" }).click();
-  await page.getByRole("tabpanel", { name: "Client website", exact: true }).waitFor();
+  await page.getByRole("tab", { name: "Client portal" }).click();
+  await page.getByRole("tabpanel", { name: "Client portal", exact: true }).waitFor();
   return {
     page,
     grants,
@@ -383,15 +383,15 @@ test("the client website opens unlocked and the portal copies its link and opens
 
 test("a deal with no client website says so in one line", async (t) => {
   const { page } = await openPortal(t, { url: null });
-  const panel = page.getByRole("tabpanel", { name: "Client website" });
+  const panel = page.getByRole("tabpanel", { name: "Client portal" });
   await panel.getByText("No client website yet.", { exact: true }).waitFor();
-  assert.equal(await panel.getByRole("button", { name: "Build client website" }).count(), 1);
+  assert.equal(await panel.getByRole("link", { name: "Build client portal" }).count(), 1);
   assert.equal(await panel.getByRole("button", { name: "Open as client" }).count(), 0);
 });
 
 test("a website without a client name uses Client website as its heading", async (t) => {
   const { page } = await openPortal(t, { clientName: null });
-  const panel = page.getByRole("tabpanel", { name: "Client website", exact: true });
+  const panel = page.getByRole("tabpanel", { name: "Client portal", exact: true });
   await panel.getByRole("heading", { name: "Client website", exact: true }).waitFor();
 });
 
@@ -509,7 +509,7 @@ test("the synthetic deal can prepare, approve and download without an engine", a
   const download = copy.getByRole("button", { name: "Download" });
   assert.deepEqual(await downloadBytes(page, download), Buffer.from(expected));
   await page.reload();
-  await page.getByRole("tab", { name: "Client website" }).click();
+  await page.getByRole("tab", { name: "Client portal" }).click();
   await download.waitFor({ timeout: 4000 });
   assert.deepEqual(await downloadBytes(page, download), Buffer.from(expected));
 });
@@ -523,7 +523,7 @@ test("a fresh portal downloads the saved copy even without a current workflow", 
   const preview = copy.getByLabel("Client copy preview");
   const reopen = async () => {
     await page.reload();
-    await page.getByRole("tab", { name: "Client website" }).click();
+    await page.getByRole("tab", { name: "Client portal" }).click();
     await download.waitFor({ timeout: 4000 });
   };
 

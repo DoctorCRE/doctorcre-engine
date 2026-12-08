@@ -206,12 +206,12 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test.des
       for (const value of ['Demo Long Client Name Medical Practice Associates', 'Legal', 'Joe']) await expect(page.locator('#workspaceFacts').getByText(value, {exact:false}).first()).toBeVisible();
       if (width === 390) {
         const facts = page.locator('#workspaceFacts');
-        expect(await facts.evaluate(el => el.getBoundingClientRect().height)).toBeLessThanOrEqual(48);
-        // The facts keep one line and scroll sideways; each fact scrolls into view whole inside the header.
+        // The facts wrap onto short lines; every value sits whole inside the header without scrolling.
         const clip = await header.boundingBox();
-        expect(await facts.locator('.workspace-facts').evaluate(el => getComputedStyle(el).overflowX)).toBe('auto');
+        const list = facts.locator('.workspace-facts');
+        expect(await list.evaluate(el => getComputedStyle(el).flexWrap)).toBe('wrap');
+        expect(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
         for (const fact of await facts.locator('.workspace-facts > div').all()) {
-          await fact.evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
           const box = await fact.boundingBox();
           expect(box.x).toBeGreaterThanOrEqual(clip.x - 1);
           expect(box.x + box.width).toBeLessThanOrEqual(clip.x + clip.width + 1);

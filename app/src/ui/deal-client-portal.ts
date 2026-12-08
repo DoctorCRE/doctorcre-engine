@@ -1,3 +1,4 @@
+import "./client-portal/client-view.ts";
 import { messagesSection } from "./client-portal/messages.ts";
 import { requestsSection } from "./client-portal/requests.ts";
 import { defineSection, readSharing, type SharingState, sharingSection } from "./client-portal/sharing.ts";
@@ -29,9 +30,15 @@ export function clientPortalHtml(view: ClientPortalView): string {
   return `${portalAccessHtml(view)}<div class="deal-client-portal-pane">${publish.join("")}</div><div class="deal-client-portal-pane">${client.join("")}</div>`;
 }
 
+type PortalView = "portal" | "client";
+/** Each deal's chosen view, so a refreshed tab opens the way the partner left it. */
+const portalViews = new Map<string, PortalView>();
+
 export function clientPortalNodes(document: Document, view: ClientPortalView) {
   const { el } = dom(document);
   const subject = { "data-deal": view.deal };
+  const client = portalViews.get(view.deal) === "client";
+  const managed = client ? { hidden: "" } : null;
   const slot = (holds: string) => el("deal-client-portal-slot", { "data-holds": holds });
   const source = typeof view.url === "string" && /^https:\/\/[^/]/i.test(view.url) ? view.url : null;
   const title =
@@ -51,10 +58,10 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
       )
     : el("p", { class: "deal-client-portal-none" }, "No client website yet.");
   return [
-    el("deal-client-portal-access", subject),
+    el("deal-client-portal-access", { ...subject, "data-url": source }),
     el(
       "div",
-      { class: "deal-client-portal-pane" },
+      { class: "deal-client-portal-pane", ...managed },
       site,
       el("deal-client-portal-website-parity", subject),
       el("deal-client-portal-sharing", subject),
@@ -62,7 +69,7 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
     ),
     el(
       "div",
-      { class: "deal-client-portal-pane" },
+      { class: "deal-client-portal-pane", ...managed },
       el(
         "section",
         { "aria-label": "Document requests" },
@@ -78,7 +85,52 @@ export function clientPortalNodes(document: Document, view: ClientPortalView) {
       el("deal-client-portal-messages", subject),
       slot("deal-client-copy"),
     ),
+    client ? clientViewPane(document, view) : "",
   ];
+}
+
+function clientViewPane(document: Document, { deal, url }: ClientPortalView) {
+  const { el } = dom(document);
+  return el("deal-client-portal-client-view", {
+    class: "deal-client-portal-pane deal-client-portal-client",
+    role: "region",
+    "aria-label": "Client view",
+    "data-deal": deal,
+    "data-url": typeof url === "string" ? url : "",
+  });
+}
+
+/** Portal view manages what the client gets; Client view shows the portal as the client reads it. */
+function viewToggle(document: Document, deal: string) {
+  const { el } = dom(document);
+  const current = portalViews.get(deal) ?? "portal";
+  const button = (value: PortalView, label: string) =>
+    el(
+      "button",
+      { class: "btn btn-quiet", type: "button", "data-portal-view": value, "aria-pressed": String(current === value) },
+      label,
+    );
+  return el(
+    "div",
+    { class: "deal-client-portal-views", role: "group", "aria-label": "Portal view or client view" },
+    button("portal", "Portal view"),
+    button("client", "Client view"),
+  );
+}
+
+function showPortalView(access: HTMLElement, deal: string, next: PortalView) {
+  portalViews.set(deal, next);
+  const root = access.parentElement;
+  if (!root) return;
+  for (const button of access.querySelectorAll<HTMLButtonElement>("[data-portal-view]"))
+    button.setAttribute("aria-pressed", String(button.dataset.portalView === next));
+  for (const pane of root.querySelectorAll<HTMLElement>(":scope > div.deal-client-portal-pane"))
+    pane.hidden = next === "client";
+  const existing = root.querySelector(":scope > deal-client-portal-client-view");
+  if (next === "client" && !existing) {
+    root.append(clientViewPane(root.ownerDocument, { deal, url: access.dataset.url, clientName: null }));
+  }
+  if (next === "portal") existing?.remove();
 }
 
 const slotHtml = (holds: string) => `<deal-client-portal-slot data-holds="${holds}"></deal-client-portal-slot>`;
@@ -264,8 +316,9 @@ export function portalAccessBody({ portalUrl, contacts }: Pick<SharingState, "po
   const copy = /^https:\/\/[^/]/.test(portalUrl)
     ? `<button class="btn" type="button" data-copy-client-link="${esc(portalUrl)}">${COPY_LABEL}</button>`
     : "";
+  const actions = copy || views ? `<div class="deal-client-portal-actions">${copy}${views}</div>` : "";
   return `<section class="deal-client-portal" aria-labelledby="deal-portal-access-title">
-  <div class="deal-client-portal-line"><h2 id="deal-portal-access-title">Client portal</h2>${copy}${views}</div>
+  <div class="deal-client-portal-line"><h2 id="deal-portal-access-title">Client portal</h2>${actions}</div>
   ${views ? "" : '<p class="deal-client-portal-none">Add a contact to the portal to view it as them.</p>'}
   <p role="status" class="deal-client-portal-status"></p>
 </section>`;
@@ -282,11 +335,20 @@ function mountPortalAccess(host: HTMLElement, deal: string) {
     try {
       host.innerHTML = portalAccessBody(await readSharing(deal));
     } catch {
-      host.innerHTML =
-        '<p class="deal-client-portal-none">Couldn’t load the client portal. Refresh the deal to try again.</p>';
+      host.innerHTML = `<section class="deal-client-portal" aria-labelledby="deal-portal-access-title">
+  <div class="deal-client-portal-line"><h2 id="deal-portal-access-title">Client portal</h2></div>
+  <p class="deal-client-portal-none">Couldn’t load the client portal. Refresh the deal to try again.</p>
+</section>`;
     }
+    host.querySelector("#deal-portal-access-title")?.after(viewToggle(host.ownerDocument, deal));
   };
   host.addEventListener("click", (event) => {
+    const toggle =
+      event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-portal-view]") : null;
+    if (toggle) {
+      showPortalView(host, deal, toggle.dataset.portalView === "client" ? "client" : "portal");
+      return;
+    }
     const button =
       event.target instanceof Element ? event.target.closest<HTMLButtonElement>("button[data-view-as]") : null;
     const party = button?.dataset.viewAs;
@@ -300,7 +362,10 @@ function mountPortalAccess(host: HTMLElement, deal: string) {
   });
   // The browser leaves a focused button that is partly shown in the sliding bar partly hidden, ring and all.
   host.addEventListener("focusin", (event) => {
-    if (event.target instanceof Element && event.target.parentElement?.matches(".deal-client-portal-line"))
+    if (
+      event.target instanceof Element &&
+      event.target.parentElement?.matches(".deal-client-portal-line, .deal-client-portal-actions")
+    )
       event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
   host.parentElement?.addEventListener("deal-client-portal-changed", () => void render());

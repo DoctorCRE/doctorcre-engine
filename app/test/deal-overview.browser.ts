@@ -355,217 +355,6 @@ const box = async (locator: Locator) => {
   return bounds;
 };
 
-test("Next steps opens Ask Doc for this deal's follow-up", async (t) => {
-  const { page, writes } = await openDeal(t, 1280, 720, [], fourDates(), {});
-  const action = page.getByRole("region", { name: "Next steps" }).getByRole("link", { name: "Ask Doc for an update" });
-  await action.waitFor({ timeout: 5000 });
-  const url = new URL((await action.getAttribute("href")) ?? "", page.url());
-  assert.equal(url.pathname, "/doc-chats");
-  assert.equal(url.searchParams.get("deal"), dealId);
-  assert.equal(url.searchParams.get("workflow"), "deal_follow_up");
-  assert.deepEqual(writes, []);
-});
-
-const tourStops = [
-  ["status", "Current status", "The deal is in Site Selection."],
-  ["last_offer", "Last offer", "The owner sent a revised offer."],
-  ["late_work", "Late work", "Reviewing the offer is overdue."],
-  ["look_closely", "Look closely", "Check the parking terms."],
-] as const;
-const tourTurn = "00000000-0000-4000-8000-00000000d151";
-const rewrittenTurn = "00000000-0000-4000-8000-00000000d152";
-const dellTurn = "00000000-0000-4000-8000-00000000d153";
-const tourOtherDealId = "00000000-0000-4000-8000-00000000d154";
-const tourHref = `/deals?deal=${dealId}`;
-
-for (const [width, height, theme, askStop] of [
-  [1440, 900, "light", 0],
-  [1440, 900, "dark", 1],
-  [390, 844, "light", 2],
-  [390, 844, "dark", 3],
-] as const) {
-  test(`Catch me up keeps the exact deal and each partner's saved tour at ${width}×${height} in ${theme}`, async (t) => {
-    let actor: "joe" | "dell" = "joe";
-    let newActivity = false;
-    const tourWrites: unknown[] = [];
-    const asks: unknown[] = [];
-    const saved = new Map<string, string>();
-    const working = new Map<string, string>();
-    const { page, origin, writes } = await openDeal(
-      t,
-      width,
-      height,
-      [],
-      fourDates(),
-      {},
-      {},
-      {
-        actor: () => actor,
-        async respond(request) {
-          const { pathname } = new URL(request.url);
-          if (pathname === `/api/engine/deals/${tourOtherDealId}`) {
-            return Response.json({
-              id: tourOtherDealId,
-              deal_id: tourOtherDealId,
-              name: "Example Cedar Dental Relocation",
-              phase: "site_selection",
-              owner: "dell",
-              critical_dates: [],
-              email_follow_ups: [],
-            });
-          }
-          if (pathname === "/api/engine/doc/conversations")
-            return Response.json({ conversations: [], next_before: null });
-          if (pathname === "/api/engine/doc/turns") {
-            const ask = await request.json();
-            asks.push(ask);
-            return Response.json({
-              conversation_id: dellTurn,
-              turn: {
-                ...ask,
-                id: tourTurn,
-                position: 1,
-                created_at: "2026-11-25T17:00:00Z",
-                state: "queued",
-                answer: null,
-                confirmation: null,
-                draft_review: null,
-                waiting_reason: null,
-              },
-            });
-          }
-          const match = /^\/api\/engine\/doc\/skill-sessions\/deal\/([^/]+)\/catch_me_up$/.exec(pathname);
-          if (!match) return;
-          const id = match[1];
-          const key = `${actor}/${id}`;
-          if (request.method === "POST") {
-            const body = await request.json();
-            assert.match(body.idempotency_key, /^[\da-f-]{36}$/);
-            tourWrites.push({ actor, id, rerun: body.rerun === true });
-            assert.equal(id, dealId);
-            assert.equal(
-              request.headers.get("x-carr-csrf"),
-              actor === "joe" ? "synthetic-csrf" : "synthetic-csrf-dell",
-            );
-            working.set(key, actor === "dell" ? dellTurn : body.rerun ? rewrittenTurn : tourTurn);
-          }
-          const turn = saved.get(key);
-          return Response.json({
-            skill: "catch_me_up",
-            state: working.has(key) ? "working" : turn ? "done" : "not_started",
-            conversation_id: turn || working.get(key) ? dellTurn : null,
-            completed_at: turn ? "2026-11-25T17:00:00Z" : null,
-            record: { ref: { kind: "deal", id }, label: "Example Cedar Dental Relocation", href: `/deals?deal=${id}` },
-            tour: turn
-              ? {
-                  turn_id: turn,
-                  saved_at: "2026-11-25T17:00:00Z",
-                  rewrite_suggested: turn === tourTurn && newActivity,
-                  stops: tourStops.map(([kind, label, text]) => ({
-                    kind,
-                    text: `${turn === dellTurn ? "Dell" : turn === rewrittenTurn ? "Updated" : "Joe"}: ${text}`,
-                    sources: [{ ref: { kind: "deal", id }, label: `${label} source`, href: tourHref }],
-                    ask_about_this: { kind: "deal", id, tour_turn_id: turn, tour_stop: kind },
-                  })),
-                }
-              : null,
-          });
-        },
-      },
-    );
-    await page.addInitScript((theme) => {
-      localStorage.setItem(
-        "doctorcre.visual-preferences",
-        JSON.stringify({ theme, walkthroughSeen: { joe: true, dell: true } }),
-      );
-    }, theme);
-    const dealUrl = `${origin}/deals?mode=live&deal=${dealId}`;
-    await page.reload();
-    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-    const panel = page.getByRole("region", { name: "Catch me up" });
-    const status = panel.getByRole("status");
-    const start = panel.getByRole("button", { name: "Catch me up", exact: true });
-    const rewrite = panel.getByRole("button", { name: "Rewrite", exact: true });
-    async function finishTour(turn: string, refresh = true) {
-      const key = `${actor}/${dealId}`;
-      await expect.poll(() => working.get(key)).toBe(turn);
-      saved.set(key, turn);
-      working.delete(key);
-      if (refresh) await page.getByRole("button", { name: "Refresh deal" }).click();
-    }
-    async function verifyTour(prefix: string, turn: string) {
-      await expect(panel.getByText(`${prefix}: ${tourStops[0][2]}`, { exact: true })).toBeVisible({ timeout: 8500 });
-      assert.deepEqual(
-        await panel.getByRole("heading", { level: 3 }).allTextContents(),
-        tourStops.map(([, label]) => label),
-      );
-      const followUps = panel.getByRole("link", { name: "Ask about this", exact: true });
-      for (const [index, [kind, label, text]] of tourStops.entries()) {
-        await expect(panel.getByText(`${prefix}: ${text}`, { exact: true })).toBeVisible();
-        await expect(panel.getByRole("link", { name: `${label} source` })).toHaveAttribute("href", tourHref);
-        const href = new URL((await followUps.nth(index).getAttribute("href")) ?? "", origin);
-        assert.equal(href.pathname, "/doc-chats");
-        assert.equal(href.searchParams.get("deal"), dealId);
-        assert.equal(href.searchParams.get("tour_turn"), turn);
-        assert.equal(href.searchParams.get("tour_stop"), kind);
-      }
-    }
-
-    await start.click({ timeout: 5000 });
-    await expect(status).toHaveText("Preparing your tour…");
-    await finishTour(tourTurn, askStop !== 0);
-    await verifyTour("Joe", tourTurn);
-    await page.reload();
-    await verifyTour("Joe", tourTurn);
-    await expect(rewrite).toHaveCount(0);
-    newActivity = true;
-    await page.getByRole("button", { name: "Refresh deal" }).click();
-    await rewrite.click();
-    await expect(status).toHaveText("Rewriting your tour…");
-    await verifyTour("Joe", tourTurn);
-    assert.equal(page.url(), dealUrl);
-    await finishTour(rewrittenTurn);
-    await verifyTour("Updated", rewrittenTurn);
-
-    actor = "dell";
-    await page.reload();
-    await expect(start).toBeVisible();
-    await expect(panel.getByRole("heading", { level: 3 })).toHaveCount(0);
-    await start.click();
-    await expect(status).toHaveText("Preparing your tour…");
-    await finishTour(dellTurn);
-    await page.reload();
-    await verifyTour("Dell", dellTurn);
-
-    await page.goto(`${origin}/deals?mode=live&deal=${tourOtherDealId}`);
-    await expect(start).toBeVisible();
-    await expect(panel.getByRole("heading", { level: 3 })).toHaveCount(0);
-    await page.goto(dealUrl);
-    await verifyTour("Dell", dellTurn);
-    await panel.getByRole("link", { name: "Ask about this", exact: true }).nth(askStop).click();
-    const [kind, label] = tourStops[askStop];
-    const question = `Tell me more about the “${label}” stop on this deal.`;
-    await expect(page.getByRole("link", { name: "Open this deal" })).toHaveAttribute("href", `${tourHref}&mode=live`);
-    await expect(page.getByRole("textbox", { name: "Question for Doc" })).toHaveValue(question);
-    assert.deepEqual(asks, []);
-    await page.getByRole("button", { name: "Send", exact: true }).click();
-    await expect
-      .poll(() => asks)
-      .toMatchObject([{ question, context: { kind: "deal", id: dealId, tour_turn_id: dellTurn, tour_stop: kind } }]);
-    await expect(page).toHaveURL(new RegExp(`[?&]chat=${dellTurn}`));
-
-    actor = "joe";
-    await page.goto(dealUrl);
-    await verifyTour("Updated", rewrittenTurn);
-    assert.deepEqual(writes, []);
-    assert.deepEqual(tourWrites, [
-      { actor: "joe", id: dealId, rerun: false },
-      { actor: "joe", id: dealId, rerun: true },
-      { actor: "dell", id: dealId, rerun: false },
-    ]);
-  });
-}
-
 for (const [width, height] of laptops) {
   test(`the overview's first screen shows the deal's facts and next step at ${width}`, async (t) => {
     const { page } = await openDeal(t, width, height);
@@ -799,8 +588,8 @@ for (const [width, height] of laptops)
     assert.equal(new Set(factTops).size, 1, "the header's facts share one line");
 
     const step = await box(page.locator(".deal-open-steps li strong").first());
-    const done = await box(page.locator(".deal-open-steps").getByRole("button", { name: "Done" }).first());
-    assert.ok(done.x + done.width <= step.x, "the Done circle opens the step's row");
+    const done = await box(page.locator(".deal-open-steps").getByRole("button", { name: "Mark done" }).first());
+    assert.ok(done.x >= step.x + step.width, "Mark done ends the step's row");
 
     const body = await page.locator("body").evaluate((body) => getComputedStyle(body).fontSize);
     const refresh = page.getByRole("button", { name: "Refresh deal" });
@@ -945,17 +734,9 @@ for (const [width, height] of laptops)
     ];
     assert.ok(noteBox.y >= steps.y + steps.height - 2, "the note box follows Next steps in main");
     assert.ok(commBox.x >= steps.x + steps.width, "Communication sits right of Next steps");
-    assert.ok(commBox.x >= invoiceBox.x + invoiceBox.width, "Communication sits right of Invoice and People");
+    assert.ok(commBox.x >= invoiceBox.x + invoiceBox.width, "Communication sits right of Invoice and Deal contacts");
 
-    const slot = overview.locator('[data-overview-slot="pre-call-catch-up"]');
-    assert.equal(await slot.getAttribute("data-deal-id"), dealId, "empty catch-up slot carries the exact deal id");
-    assert.equal(
-      await slot.getAttribute("data-deal-name"),
-      "Example Cedar Dental Relocation",
-      "empty catch-up slot carries the exact deal name",
-    );
-
-    const people = overview.getByRole("region", { name: "People" });
+    const people = overview.getByRole("region", { name: "Deal contacts" });
     assert.deepEqual(await people.getByRole("listitem").allTextContents(), [
       "Example Cedar Dental Client",
       "Dr. Example Client contact",
@@ -1063,7 +844,7 @@ test("the Plan header uses the singular for one step", async (t) => {
 });
 
 for (const width of [390, 1440]) {
-  test(`Overview opens both same-name, same-role People records at ${width}px`, async (t) => {
+  test(`Overview opens both same-name, same-role Deal contacts at ${width}px`, async (t) => {
     const parties = ["b011", "b012"].map((suffix) => ({
       role: "client_contact",
       name: "Sample Contact",
@@ -1072,7 +853,7 @@ for (const width of [390, 1440]) {
     const { page } = await openDeal(t, width, 900, [], fourDates(), { participants: parties });
     const dealUrl = page.url();
     await page.route(/\/relationships\?node=party:/, (route) => route.fulfill({ body: "Sample relationship" }));
-    const people = page.getByRole("tabpanel", { name: "Overview" }).getByRole("region", { name: "People" });
+    const people = page.getByRole("tabpanel", { name: "Overview" }).getByRole("region", { name: "Deal contacts" });
     const links = people.getByRole("link", { name: /Sample Contact/ });
     await links.first().waitFor();
     assert.equal(await links.count(), 2);
@@ -1086,10 +867,10 @@ for (const width of [390, 1440]) {
   });
 }
 
-test("Overview People omits website setup when the deal has no site", async (t) => {
+test("Overview Deal contacts omits website setup when the deal has no site", async (t) => {
   const { page } = await openDeal(t, 1440, 900, [], [], { client_portal_url: null });
   const overview = page.getByRole("tabpanel", { name: "Overview" });
-  await overview.getByRole("heading", { name: "People", exact: true }).waitFor();
+  await overview.getByRole("heading", { name: "Deal contacts", exact: true }).waitFor();
   assert.equal(await overview.getByText("Set up client website", { exact: true }).count(), 0);
 });
 
@@ -1104,19 +885,11 @@ const automaticMove = {
   call: { happened_at: "2026-11-23T18:00:00Z" },
 };
 
-test("at 320x568 the move receipt, Undo and forecast each have their own tap target", async (t) => {
+test("at 320x568 an automatic move leaves the deal header and the forecast has its own tap target", async (t) => {
   const { page } = await openDeal(t, 320, 568, [], [], { plan: signingPlan, phase_change: automaticMove });
   const status = page.locator("#workspaceStatus");
-  const receipt = status.locator("summary");
-  const undo = status.getByRole("button", { name: "Undo" });
-  await receipt.tap({ timeout: 3000 });
-  await status
-    .locator("details[open]")
-    .getByText(/Call on /)
-    .waitFor();
-  await receipt.tap();
-  await undo.tap({ trial: true });
   await status.getByRole("button", { name: "Lease signing expected Dec 5" }).tap();
+  assert.equal(await page.locator("#workspacePhaseMove, #workspaceStatus summary").count(), 0);
   assert.equal(await page.getByRole("tabpanel", { name: "Plan" }).isVisible(), true);
 });
 
@@ -1270,11 +1043,7 @@ for (const [width, height] of [
         }
         return issues;
       }, state);
-    const receipt = page.locator("#workspacePhaseMove summary");
     const closed = await geometryProblems("top");
-    await receipt.click();
-    const open = await geometryProblems("top");
-    await receipt.click();
     await item.click();
     const itemOpen = await geometryProblems("item");
     const reset = page.getByRole("button", { name: "Reset to typical", exact: true });
@@ -1283,7 +1052,7 @@ for (const [width, height] of [
       await reset.click();
       confirming = await geometryProblems("reset");
     }
-    assert.deepEqual({ closed, open, itemOpen, confirming }, { closed: [], open: [], itemOpen: [], confirming: [] });
+    assert.deepEqual({ closed, itemOpen, confirming }, { closed: [], itemOpen: [], confirming: [] });
   });
 
 for (const height of [599, 640])
@@ -1301,7 +1070,7 @@ for (const height of [599, 640])
       "Activity",
       "Tours",
       "Documents",
-      "Client website",
+      "Client portal",
     ]);
     const outer = page.locator("#appMainSlot");
     const fits = () => outer.evaluate((node) => node.scrollHeight <= node.clientHeight && node.scrollTop === 0);
@@ -1313,17 +1082,7 @@ for (const height of [599, 640])
       `the forecast button is ${controlHeight}px high with a mouse`,
     );
     assert.equal(await fits(), true, "the forecast and all six tabs fit with Overview");
-    const status = page.locator("#workspaceStatus");
-    const receipt = status.locator("summary");
-    await receipt.getByText("Moved automatically", { exact: true }).waitFor();
-    const statusHeight = await status.evaluate((node) => node.clientHeight);
-    await receipt.click();
-    assert.equal(
-      await status.evaluate((node) => node.clientHeight),
-      statusHeight,
-      "reading the receipt keeps the status height",
-    );
-    await receipt.click();
+    assert.equal(await page.locator("#workspaceStatus summary").count(), 0, "automatic moves stay off the deal page");
     const tile = page.locator('.deal-path-tile[data-place="current"]');
     const more = tile.getByText("6 more", { exact: true });
     assert.ok(
@@ -1605,7 +1364,7 @@ test("on a phone Overview is one column in the design's order with 16px text", a
   const { page } = await openDeal(t, 390, 844, [], fourDates(), sideFacts);
   const order = await page
     .locator(
-      '.deal-overview-grid :is(#deal-next-steps-heading, #overviewNote, #deal-latest-heading, [aria-label="Ask Doc about this deal"] > h2, #deal-invoice-heading, #deal-people-heading)',
+      '.deal-overview-grid :is(#deal-next-steps-heading, #overviewNote, #deal-latest-heading, [aria-label="Ask Doc about this deal"] > h2, #deal-contacts-heading, #deal-invoice-heading)',
     )
     .evaluateAll((all) =>
       all.map((node) => ({
@@ -1616,7 +1375,7 @@ test("on a phone Overview is one column in the design's order with 16px text", a
     );
   assert.deepEqual(
     order.map(({ name }) => name),
-    ["Next steps", "Deal note", "Communication", "Ask Doc to", "Invoice", "People"],
+    ["Next steps", "Deal note", "Communication", "Ask Doc to", "Deal contacts", "Invoice"],
   );
   for (let index = 1; index < order.length; index++) {
     const current = order[index];
@@ -1694,10 +1453,29 @@ test("Quick add saves a critical date on the open Deal", async (t) => {
   ]);
 });
 
+// Each skill: its button, the request it types into Ask Doc, its chat's title and its chat.
 const docSkillFixtures = [
-  ["client_website", "Build client website", "Build client website", "00000000-0000-4000-8000-000000000081"],
-  ["compare_lois", "Compare LOIs", "Compare LOIs", "00000000-0000-4000-8000-000000000082"],
-  ["requirement_email", "Draft requirement email", "Draft requirement email", "00000000-0000-4000-8000-000000000083"],
+  [
+    "client_website",
+    "Build client portal",
+    "Build the client portal website for this deal.",
+    "Build client website",
+    "00000000-0000-4000-8000-000000000081",
+  ],
+  [
+    "compare_lois",
+    "Compare LOIs",
+    "Compare the LOIs on this deal.",
+    "Compare LOIs",
+    "00000000-0000-4000-8000-000000000082",
+  ],
+  [
+    "requirement_email",
+    "Draft email",
+    "Draft a requirement email for this deal.",
+    "Draft requirement email",
+    "00000000-0000-4000-8000-000000000083",
+  ],
 ] as const;
 
 async function openDealWithDocSkills(
@@ -1706,6 +1484,7 @@ async function openDealWithDocSkills(
   clientPortalUrl: string | null = null,
 ) {
   const launches: string[] = [];
+  const turns: unknown[] = [];
   const states = new Map<string, "working" | "waiting_on_you" | "done">();
   const created_at = "2026-11-25T17:00:00Z";
   const { page, origin } = await openDeal(
@@ -1722,7 +1501,11 @@ async function openDealWithDocSkills(
         const { pathname } = new URL(request.url);
         if (pathname === "/api/engine/doc/conversations")
           return Response.json({ conversations: [], next_before: null });
-        for (const [skill, title, , chat] of skills) {
+        if (pathname === "/api/engine/doc/turns" && request.method === "POST") {
+          turns.push(await request.json());
+          return Response.json({ error: "unavailable" }, { status: 503 });
+        }
+        for (const [skill, , , title, chat] of skills) {
           if (pathname === `/api/engine/doc/conversations/${chat}`)
             return Response.json({
               conversation: { id: chat, title, created_at },
@@ -1762,55 +1545,65 @@ async function openDealWithDocSkills(
       },
     },
   );
-  return { page, origin, launches, states };
+  return { page, origin, launches, states, turns };
 }
 
-test("Deal Overview launches and reopens all three exact Doc skill sessions", async (t) => {
+test("Deal Overview types each Doc skill request into Ask Doc and reopens each started chat", async (t) => {
   const skills = docSkillFixtures;
   const { page, origin, launches, states } = await openDealWithDocSkills(t, skills);
   const dealPage = `${origin}/deals?mode=live&deal=${dealId}`;
   const actions = page.getByRole("region", { name: "Ask Doc about this deal" });
-  await page.getByText("Draft requirement email", { exact: true }).first().waitFor();
-  for (const [skill, title, doneTitle, chat] of skills) {
-    await actions.getByRole("button", { name: title, exact: true }).click({ timeout: 5000 });
-    await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
-    await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
+  for (const [skill, action, prompt, title, chat] of skills) {
+    await actions.getByRole("link", { name: action, exact: true }).click({ timeout: 5000 });
+    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
+    // The request waits typed for Enter; nothing starts on its own.
+    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
     for (const [state, label] of [
-      ["working", /Started/],
-      ["waiting_on_you", /Needs your input/],
-      ["done", new RegExp(`${doneTitle}.*Nov 25`)],
+      ["working", "Started"],
+      ["waiting_on_you", "Needs your input"],
+      ["done", /(Built|Filed|Sent) Nov 25/],
     ] as const) {
       states.set(skill, state);
       await page.goto(dealPage);
-      const link = actions.getByRole("link", { name: label });
-      await link.click();
+      const name = typeof label === "string" ? `${action} · ${label}` : new RegExp(`^${action} · ${label.source}$`);
+      await actions.getByRole("link", { name }).click({ timeout: 5000 });
       await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
       await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
     }
+    states.delete(skill);
     await page.goto(dealPage);
   }
-  assert.deepEqual(
-    launches,
-    skills.map(([skill]) => skill),
-  );
-  await page.locator("#requirementEmail summary").click();
-  await expect(page.getByRole("button", { name: "Copy email draft" })).toBeVisible();
+  assert.deepEqual(launches, [], "no skill starts without Enter");
+});
+
+test("Enter in Ask Doc starts the Doc skill the partner chose on the deal", async (t) => {
+  const { page, turns } = await openDealWithDocSkills(t, docSkillFixtures);
+  const [skill, action, prompt] = docSkillFixtures[2];
+  await page
+    .getByRole("region", { name: "Ask Doc about this deal" })
+    .getByRole("link", { name: action, exact: true })
+    .click({ timeout: 5000 });
+  const question = page.getByLabel("Question for Doc");
+  await expect(question).toHaveValue(prompt);
+  await question.press("Enter");
+  await expect.poll(() => turns.length).toBe(1);
+  assert.partialDeepStrictEqual(turns[0], { question: prompt, context: { kind: "deal", id: dealId, skill } });
 });
 
 for (const [tab, name] of [
-  ["client-portal", "Client website"],
+  ["client-portal", "Client portal"],
   ["tours", "Tours"],
 ] as const) {
-  test(`${name} launches and reopens the exact client website skill session`, async (t) => {
+  test(`${name} types the client portal request into Ask Doc and reopens its chat`, async (t) => {
     const website = docSkillFixtures[0];
-    const [skill, title, , chat] = website;
+    const [skill, action, prompt, title, chat] = website;
     const { page, origin, launches, states } = await openDealWithDocSkills(t, [website]);
     const panel = page.getByRole("tabpanel", { name });
     await page.getByRole("tab", { name, exact: true }).click();
     if (tab === "tours") await expect(panel.getByRole("button", { name: "Plan tour" })).toBeVisible();
-    await panel.getByRole("button", { name: title, exact: true }).click({ timeout: 5000 });
-    await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
-    await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
+    await panel.getByRole("link", { name: action, exact: true }).click({ timeout: 5000 });
+    await page.waitForURL(`**/doc-chats?deal=${dealId}*`);
+    await expect(page.getByLabel("Question for Doc")).toHaveValue(prompt);
     for (const [state, label] of [
       ["working", "Started"],
       ["waiting_on_you", "Needs your input"],
@@ -1818,29 +1611,29 @@ for (const [tab, name] of [
     ] as const) {
       states.set(skill, state);
       await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=${tab}`);
-      await panel.getByRole("link", { name: `${title} · ${label}`, exact: true }).click({ timeout: 5000 });
+      await panel.getByRole("link", { name: `${action} · ${label}`, exact: true }).click({ timeout: 5000 });
       await page.waitForURL(`**/doc-chats?*chat=${chat}*`);
       await expect(page.getByText(`Exact ${title} chat`)).toBeVisible();
     }
     await page.goto(`${origin}/deals?mode=live&deal=${dealId}`);
-    await expect(page.getByRole("link", { name: `${title} · Built Nov 25`, exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: `${action} · Built Nov 25`, exact: true })).toBeVisible();
     states.set(skill, "waiting_on_you");
     await page.getByRole("tab", { name, exact: true }).click();
-    await expect(panel.getByRole("link", { name: `${title} · Needs your input`, exact: true })).toBeVisible();
-    assert.deepEqual(launches, [skill]);
+    await expect(panel.getByRole("link", { name: `${action} · Needs your input`, exact: true })).toBeVisible();
+    assert.deepEqual(launches, []);
   });
 }
 
 test("a deal with a published website offers the update skill only in Overview", async (t) => {
   const { page } = await openDealWithDocSkills(t, [docSkillFixtures[0]], "https://example.com/portal/cedar");
-  await expect(page.getByRole("button", { name: "Update client website", exact: true })).toBeEnabled();
-  for (const name of ["Client website", "Tours"]) {
+  await expect(page.getByRole("link", { name: "Update client portal", exact: true })).toBeVisible();
+  for (const name of ["Client portal", "Tours"]) {
     await page.getByRole("tab", { name, exact: true }).click();
     const panel = page.getByRole("tabpanel", { name });
     await expect(
       panel.getByRole("button", { name: name === "Tours" ? "Plan tour" : "Copy client link" }),
     ).toBeVisible();
-    await expect(panel.getByRole("button", { name: /client website/i })).toHaveCount(0);
+    await expect(panel.getByRole("link", { name: /^(Build|Update) client portal/ })).toHaveCount(0);
   }
 });
 
@@ -2096,16 +1889,16 @@ for (const [width, height] of [
   [390, 844],
   [320, 568],
 ] as const)
-  test(`a phone opened on Client website at ${width}x${height} shows that tab in the strip`, async (t) => {
+  test(`a phone opened on Client portal at ${width}x${height} shows that tab in the strip`, async (t) => {
     const { page, origin } = await openDeal(t, width, height, [], fourDates(), { ...sideFacts, plan: signingPlan });
     await page.goto(`${origin}/deals?mode=live&deal=${dealId}&tab=client-portal`);
     await page.waitForLoadState("networkidle");
     const strip = page.locator("#workspaceTabs");
-    const tab = strip.getByRole("tab", { name: "Client website", exact: true });
+    const tab = strip.getByRole("tab", { name: "Client portal", exact: true });
     await expect(tab).toHaveAttribute("aria-selected", "true");
     assert.deepEqual(
       await strip.getByRole("tab").allTextContents(),
-      ["Overview", "Plan", "Activity", "Tours", "Documents", "Client website"],
+      ["Overview", "Plan", "Activity", "Tours", "Documents", "Client portal"],
       "all six tabs are offered",
     );
     const [tabBox, stripBox] = [await tab.boundingBox(), await strip.boundingBox()];
@@ -2116,7 +1909,7 @@ for (const [width, height] of [
     );
   });
 
-// A landscape touch phone reads the deal header like a portrait one: one line of facts that scrolls sideways.
+// A touch phone, upright or turned, wraps the deal facts into short lines; a long client name wraps inside its fact.
 for (const [width, height] of [
   [390, 844],
   [700, 390],
@@ -2133,16 +1926,13 @@ for (const [width, height] of [
       const tops = [...node.children].map((fact) => Math.round(fact.getBoundingClientRect().top));
       return { rows: new Set(tops).size, overflow: getComputedStyle(node).overflowX };
     });
-    assert.deepEqual(rows, { rows: 1, overflow: "auto" }, "the facts keep one line and scroll sideways");
-    // The name may be wider than the screen, so each end in turn scrolls into the strip.
-    for (const inline of ["end", "start"] as const) {
-      const ends = await name.evaluate((node, inline) => {
-        node.scrollIntoView({ block: "nearest", inline });
-        const [box, strip] = [node.getBoundingClientRect(), node.closest(".workspace-facts")?.getBoundingClientRect()];
-        return strip ? { start: box.left - strip.left, end: strip.right - box.right } : null;
-      }, inline);
-      assert.ok(ends && ends[inline] >= -1, `the client name's ${inline} scrolls into view: ${JSON.stringify(ends)}`);
-    }
+    assert.ok(rows.rows <= 3, `the facts wrap into at most three lines: ${JSON.stringify(rows)}`);
+    assert.equal(rows.overflow, "visible", "no fact hides off to the side");
+    const inside = await name.evaluate((node) => {
+      const [box, strip] = [node.getBoundingClientRect(), node.closest(".workspace-facts")?.getBoundingClientRect()];
+      return strip !== undefined && box.left >= strip.left - 1 && box.right <= strip.right + 1;
+    });
+    assert.equal(inside, true, "the long client name wraps inside the facts");
     const nameBox = await name.boundingBox();
     assert.ok(nameBox);
     assert.ok(nameBox.height >= 44, `the client link is a ${nameBox.height}px touch target`);
@@ -2206,6 +1996,32 @@ for (const width of [360, 1280]) {
     assert.ok(inset >= 0 && inset <= 12, `Refresh aligns with the right edge, measured ${inset}px in`);
   });
 }
+
+test("an invoice that starts while the deal is open offers Record installment on refresh", async (t) => {
+  const invoice: { trigger: string; triggered_on: string | null; payments: never[] } = {
+    trigger: "lease_signed",
+    triggered_on: null,
+    payments: [],
+  };
+  const { page } = await openDeal(
+    t,
+    1440,
+    900,
+    [],
+    [],
+    { invoice },
+    {},
+    { actor: () => "joe", respond: async () => undefined },
+  );
+  await expect(page.getByRole("heading", { name: "Deal contacts" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toHaveCount(0);
+  invoice.triggered_on = "2026-11-25";
+  await page.evaluate((deal) => {
+    document.dispatchEvent(new CustomEvent("doctorcre:deal-activity-saved", { detail: deal }));
+  }, dealId);
+  await expect(page.getByRole("heading", { name: "Invoice", exact: true })).toBeVisible();
+  await expect(page.getByText("Record installment", { exact: true })).toBeVisible();
+});
 
 test("Overview records an installment and shows the Engine's pending split", async (t) => {
   const id = "00000000-0000-4000-8000-000000002141";

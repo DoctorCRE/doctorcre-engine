@@ -9,12 +9,9 @@
 .deal-steps-group { margin: var(--space-2) 0 var(--space-1); padding-inline: var(--space-4); color: var(--fg-quiet); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 .deal-next-steps .deal-open-steps li, .deal-suggestion { padding: var(--space-2) var(--space-4); }
 .deal-next-steps .deal-open-steps > p { margin: 0; padding-inline: var(--space-4); color: var(--fg-muted); }
-.deal-next-steps .deal-step-owner { display: flex; align-items: center; gap: var(--space-2); }
-.deal-next-steps .deal-step-owner:has(> .deal-step-done) { margin-inline-start: calc(var(--touch) * -1 - var(--space-2)); }
-.deal-next-steps .deal-open-steps li { padding-inline-start: calc(var(--space-4) + var(--touch) + var(--space-2)); }
-.deal-step-done { flex: none; width: var(--touch); height: var(--touch); padding: 0; border: 0; border-radius: var(--radius-round); background: transparent; cursor: pointer; }
-.deal-step-done::before { content: ""; display: block; width: 18px; height: 18px; margin: auto; border: 1.5px solid var(--fg-quiet); border-radius: var(--radius-round); }
-@media (hover: hover) { .deal-step-done:hover::before { border-color: var(--status-ok-ink); background: color-mix(in srgb, var(--status-ok-ink) 18%, transparent); } }
+.deal-next-steps .deal-step-owner { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.deal-next-steps .deal-step-owner > div { flex: 1 1 auto; min-width: 0; }
+.deal-next-steps .deal-step-owner > .deal-step-done { flex: none; color: var(--fg-muted); font-size: var(--font-size-1); }
 .deal-suggestions { list-style: none; margin: 0; padding: 0; }
 .deal-suggestion { overflow-wrap: anywhere; }
 .deal-suggestion + .deal-suggestion { border-top: var(--hairline-width) solid var(--hairline); }
@@ -31,5 +28,5 @@
 .deal-suggestion-email p { margin: 0; max-width: 72ch; }
 .deal-suggestion-email p + p { margin-top: var(--space-2); }
 .deal-suggestion-email .deal-suggestion-from { color: var(--fg-quiet); font-size: var(--font-size-1); }
-.deal-next-steps > #panelCallReview { margin: var(--space-2) var(--space-4) 0; }
+.deal-next-steps > [data-open-call-review] { margin: var(--space-2) var(--space-4) 0; }
 @media (min-width: 720px) { .deal-suggestion-actions .deal-next-step-fields { grid-template-columns: minmax(0, 1fr) auto; } }

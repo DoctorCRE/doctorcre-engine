@@ -472,7 +472,8 @@ test("an open deal refreshes phase, new steps and dates while keeping the select
   data.attention = "A next step is late.";
   notice("next_step", stepId);
   await expect(page.getByRole("list", { name: "Open steps" })).toContainText(nextStep, immediate);
-  await expect(page.getByRole("region", { name: "Next steps" })).toContainText("A next step is late.", immediate);
+  // The engine's attention shows on the board card, not as a banner on the deal page.
+  await expect(page.getByRole("region", { name: "Next steps" })).not.toContainText("A next step is late.");
   await page.getByRole("button", { name: "Add date" }).click();
   const dialog = page.getByRole("dialog", { name: "Add critical date" });
   const source = dialog.getByLabel("Where did this date come from?");

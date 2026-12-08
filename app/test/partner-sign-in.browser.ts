@@ -2843,7 +2843,7 @@ async function openCallReview(t: TestContext, callReview: (request: Request) => 
   const { server, context } = await app(t, { callReview });
   const page = await context.newPage();
   await page.goto(server.origin + dealPage);
-  await page.getByText("Review calls", { exact: true }).click({ timeout: 5_000 });
+  await page.getByRole("button", { name: "Review calls", exact: true }).click({ timeout: 5_000 });
   return page.getByRole("region", { name: "Review recorded calls" });
 }
 
@@ -3325,16 +3325,17 @@ test("an uncertain call decision keeps its key after leaving and reopening the d
   const page = await context.newPage();
   await page.goto(server.origin + "/deals?mode=live");
   const openDeal = page.getByRole("heading", { name: dealName });
-  const disclosure = page.getByText("Review calls", { exact: true });
+  const opener = page.getByRole("button", { name: "Review calls", exact: true });
   const review = page.getByRole("region", { name: "Review recorded calls" });
   const accept = review.getByRole("button", { name: "Accept", exact: true });
   await openDeal.click();
-  await disclosure.click();
+  await opener.click();
   await accept.click();
   await review.getByRole("button", { name: "Check outcome", exact: true }).waitFor();
+  await page.getByRole("dialog", { name: "Review calls" }).getByRole("button", { name: "Close" }).click();
   await page.getByRole("button", { name: "Back to deals" }).click();
   await openDeal.click();
-  await disclosure.click();
+  await opener.click();
   await accept.click();
   await review.getByText("Accepted", { exact: true }).waitFor();
   assert.equal(writes.length, 2);

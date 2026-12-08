@@ -64,10 +64,10 @@ for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
     });
 
     test('built deal Park controls meet the control size floor', async ({ page }) => {
-      const park = page.locator('.park-options > summary');
+      const park = page.locator('button[data-open-park]');
       const collapsed = await park.boundingBox();
       await park.click();
-      const sizes = await page.locator('.park-options > summary, #detailParkForm input').evaluateAll(nodes => nodes.map(node => {
+      const sizes = await page.locator('button[data-open-park], #detailParkForm input').evaluateAll(nodes => nodes.map(node => {
         const { width, height } = node.getBoundingClientRect();
         return { control: node.tagName, width, height };
       }));

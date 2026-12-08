@@ -26,7 +26,6 @@
   <link rel="stylesheet" href="/css/timeline.css">
   <link rel="stylesheet" href="/css/deal-path.css">
   <link rel="stylesheet" href="/css/deal-client-portal.css">
-  <link rel="stylesheet" href="/css/deal-attention.css">
   <link rel="stylesheet" href="/css/deal-activity.css">
   <link rel="stylesheet" href="/css/deal-overview.css">
   <link rel="stylesheet" href="/css/deal-tours.css">
@@ -120,7 +119,7 @@
   </dialog>
 
   <main id="recordPanel" class="deal-workspace deal-detail" aria-label="Deal Workspace" hidden>
-    <header class="workspace-header"><nav id="workspaceTabs" role="tablist" aria-label="Deal workspace tabs"></nav><div id="workspaceFacts"></div><div id="workspaceStatus" aria-label="Deal status"><div id="workspacePhaseMove" aria-live="polite"></div><div id="workspaceSigning"></div><div id="workspacePlanStatus"></div></div></header>
+    <header class="workspace-header"><nav id="workspaceTabs" role="tablist" aria-label="Deal workspace tabs"></nav><div id="workspaceFacts"></div><div id="workspaceStatus" aria-label="Deal status"><div id="workspaceSigning"></div><div id="workspacePlanStatus"></div></div></header>
     <div id="panelBody"></div>
   </main>
 
@@ -181,6 +180,14 @@
         <button class="btn btn-primary" type="submit">Keep the selected value</button>
       </footer>
     </form>
+  </dialog>
+
+  <dialog id="callReviewDialog" class="dialog deal-call-review-dialog" aria-labelledby="callReviewTitle">
+    <header>
+      <h2 id="callReviewTitle">Review calls</h2>
+      <button class="btn icon-btn" type="button" id="callReviewClose" aria-label="Close">×</button>
+    </header>
+    <div class="dialog-body" id="callReviewBody"></div>
   </dialog>
 
   <dialog id="receiptsDialog" class="dialog" aria-labelledby="receiptsDialogTitle">

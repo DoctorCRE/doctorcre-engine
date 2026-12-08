@@ -3,7 +3,7 @@ import { sessionFetch } from './private-session.js';
 
 export function renderClientPortalLink(url, grantDeal) {
   if (typeof url !== 'string' || !/^https:\/\//i.test(url)) return '';
-  const label = 'Client website<span class="sr-only"> (opens in a new tab)</span>';
+  const label = 'Client portal<span class="sr-only"> (opens in a new tab)</span>';
   return grantDeal
     ? `<button class="client-portal-link" type="button" data-open-client-website="${esc(grantDeal)}">${label}</button>`
     : `<a class="client-portal-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer">${label}</a>`;
@@ -11,7 +11,7 @@ export function renderClientPortalLink(url, grantDeal) {
 
 export function clientPortalLink(el, url, grantDeal) {
   if (typeof url !== "string" || !/^https:\/\//i.test(url)) return null;
-  const label = ["Client website", el("span", { class: "sr-only" }, " (opens in a new tab)")];
+  const label = ["Client portal", el("span", { class: "sr-only" }, " (opens in a new tab)")];
   return grantDeal
     ? el("button", { class: "client-portal-link", type: "button", "data-open-client-website": grantDeal }, label)
     : el("a", { class: "client-portal-link", href: url, target: "_blank", rel: "noopener noreferrer" }, label);

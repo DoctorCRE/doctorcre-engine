@@ -58,7 +58,7 @@ export const workspaceTabs = [
   { id: "activity", label: "Activity" },
   { id: "tours", label: "Tours" },
   { id: "documents", label: "Documents" },
-  { id: "client-portal", label: "Client website" },
+  { id: "client-portal", label: "Client portal" },
 ] as const;
 type WorkspaceTab = (typeof workspaceTabs)[number]["id"];
 

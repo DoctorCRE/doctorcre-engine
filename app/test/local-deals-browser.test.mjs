@@ -326,13 +326,13 @@ test('W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   await page.locator('#completionConfirm').click();
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Legal');
   await page.locator('.kanban-column [data-id="d14"] .card-open').click(); await page.waitForSelector('.deal-path');
-  await page.getByText('3 earlier phases',{exact:true}).click();
-  await page.locator('.deal-path button[data-path-phase="site_selection"]').click();
+  // Overview's path starts at the phase before the current one.
+  await page.locator('.deal-path button[data-path-phase="negotiation"]').click();
   await page.locator('.deal-path-ask').waitFor();
   assert.equal(await page.locator('.deal-path [aria-current="step"]').getAttribute('data-phase'), 'legal');
   await page.locator('.deal-path-ask button[type="submit"]').click();
-  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Site selection');
-  await page.locator('.park-options summary').click(); await page.locator('#detailParkForm input').fill('Demo unverified import'); await page.locator('#detailParkForm button').click();
+  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Negotiation');
+  await page.locator('button[data-open-park]').click(); await page.locator('#detailParkForm input').fill('Demo unverified import'); await page.locator('#detailParkForm button[type=submit]').click();
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').operating_state === 'parked');
   assert.equal(await page.locator('.kanban-column [data-id="d14"]').count(), 0);
   await page.locator('#parkedToggle').click(); await page.locator('.parked-lane [data-id="d14"] .card-open').click();
@@ -341,7 +341,7 @@ test('W4 drag and keyboard phase writes, manual phase, park, revive and undo rec
   const revived = await page.evaluate(async () => (await (await import('/js/pipeline.js')).state.client.getChanges(null)).events.filter(e => e.field === 'operating_state').at(-1));
   assert.equal(revived.actor, 'joe'); assert.equal(revived.new_value.state, 'active');
   await page.locator('[data-id="d14"]').focus(); await page.keyboard.press('Enter'); await page.keyboard.press('ArrowRight'); await page.keyboard.press('Enter'); await page.locator('#completionConfirm').click();
-  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Negotiation');
+  await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').phase === 'Legal');
   assert.deepEqual(errors, []);
 });
 
@@ -400,9 +400,9 @@ test('W4 lost park response retries the original field exactly once; next-step e
     };
   });
   await page.locator('[data-id="d14"] .card-open').click();
-  await page.locator('.park-options summary').click();
+  await page.locator('button[data-open-park]').click();
   await page.locator('#detailParkForm input').fill('Demo duplicate import');
-  await page.locator('#detailParkForm button').click();
+  await page.locator('#detailParkForm button[type=submit]').click();
   await page.getByRole('button', { name: 'Back to deals', exact: true }).click();
   await page.locator('[data-retry-write]').click();
   await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').operating_state === 'parked');
@@ -844,10 +844,10 @@ test('successful deal updates disappear from the DOM after five seconds in both 
   for (const reducedMotion of ['no-preference', 'reduce']) await t.test(reducedMotion, async t => {
     const {page, errors} = await open(t, {reducedMotion});
     await page.locator('.kanban-column [data-id="d14"] .card-open').click();
-    await page.locator('.park-options summary').click();
+    await page.locator('button[data-open-park]').click();
     await page.locator('#detailParkForm input').fill('Demo review later');
     await freezeClock(page);
-    await page.locator('#detailParkForm button').click();
+    await page.locator('#detailParkForm button[type=submit]').click();
     await waitForAsync(page, async () => (await import('/js/pipeline.js')).state.deals.get('d14').operating_state === 'parked');
     assert.equal(await page.locator('.toast').textContent(), 'Deal parked');
     assert.equal(await page.locator('.toast button').count(), 0, 'a save with no reverse route offers no Undo');
@@ -1257,7 +1257,7 @@ test('Park and Revive keep the reason, note, date and original phase on the new 
     const header = page.locator('#recordPanel header.workspace-header');
     const parkedStatus = header.getByText(/ · Parked$/);
     const form = page.locator('#detailParkForm');
-    await page.getByText('Park deal', { exact: true }).click();
+    await page.getByRole('button', { name: 'Park deal' }).click();
     const reason = form.getByLabel('Park reason');
     await reason.waitFor({ timeout: 3000 });
     assert.equal(await parkedStatus.count(), 0);
@@ -1292,7 +1292,7 @@ test('Park and Revive keep the reason, note, date and original phase on the new 
     assert.equal(await parked.count(), 0);
 
     await openDeal.click();
-    await page.getByText('Park deal', { exact: true }).click();
+    await page.getByRole('button', { name: 'Park deal' }).click();
     await reason.selectOption({ label: 'Client paused' });
     await form.getByRole('button', { name: 'Park', exact: true }).click();
     await parked.getByText('Client paused', { exact: true }).waitFor();
