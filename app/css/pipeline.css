@@ -176,7 +176,7 @@
 #prospectRecords > .column-add { display: flex; flex: none; align-items: center; gap: var(--space-1); width: 100%; min-height: var(--touch); padding: 0 var(--card-inset); border: 0; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); font: inherit; font-size: var(--font-size-1); text-align: left; cursor: pointer; }
 #prospectRecords > .column-add:hover { background: var(--surface-2); color: var(--fg); }
 .kanban-column > h3 button::before { content: ""; display: var(--phase-ring, none); flex: none; box-sizing: border-box; width: 12px; height: 12px; border: 1.5px solid var(--phase); border-radius: var(--radius-round); }
-.kanban-column[data-column="pending"] > h3 button::before { border-style: dashed; }
+.kanban-column[data-column="pending"] > h3 button::before { display: block; border-style: dashed; }
 .kanban-column[data-column="closing"] > h3 button::before { background: var(--phase); }
 /* The phase ring needs room the name and count don't have on narrower screens. */
 @media (min-width: 1680px) { .kanban { --phase-ring: block; } }
@@ -256,17 +256,18 @@
 @media (min-width: 761px) {
   :is(.closed-column, .prospects-column) { align-self: stretch; }
   .closed-cards { overflow-y: auto; scrollbar-width: none; }
-  :is(.closed-column, .prospects-column) > h3 button > :is(span, small) { position: absolute; top: 50%; transform: translateY(-50%); }
-  :is(.closed-column, .prospects-column) > h3 button > span { left: calc(var(--space-1) + var(--card-inset)); }
-  :is(.closed-column, .prospects-column) > h3 small { left: calc(var(--space-1) + var(--card-inset) + 3.25rem); }
+  .closed-column > h3 button > :is(span, small) { position: absolute; top: 50%; transform: translateY(-50%); }
+  .closed-column > h3 button > span { left: calc(var(--space-1) + var(--card-inset)); }
+  .closed-column > h3 small { left: calc(var(--space-1) + var(--card-inset) + 3.25rem); }
   :is(.closed-column, .prospects-column)[data-collapsed="true"] > h3 button { min-height: 6rem; }
-  #prospectsLane.prospects-column > h3 button > small { left: 5.75rem; }
-  #prospectsLane.prospects-column[data-collapsed="true"] > h3 button > small { left: 50%; top: 5.25rem; }
-  #prospectsLane.prospects-column[data-collapsed="true"] > h3 button > span { top: 2.5rem; }
-  :is(.closed-column, .prospects-column)[data-collapsed="true"] > h3 button > span {
+  .closed-column[data-collapsed="true"] > h3 button > span {
     top: 2rem; left: 50%; transform: translate(-50%, -50%) rotate(-90deg);
   }
-  :is(.closed-column, .prospects-column)[data-collapsed="true"] > h3 small { top: 4.5rem; left: 50%; transform: translate(-50%, -50%); }
+  .closed-column[data-collapsed="true"] > h3 small { top: 4.5rem; left: 50%; transform: translate(-50%, -50%); }
+  .prospects-column > h3 button { padding-inline: 0; }
+  .prospects-column[data-collapsed="true"] > h3 { padding-inline-start: 0; }
+  .prospects-column[data-collapsed="true"] > h3 button { flex-direction: column; padding-block: var(--space-2); }
+  .prospects-column[data-collapsed="true"] > h3 button > span { writing-mode: vertical-rl; transform: rotate(180deg); }
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-motion="reduced"]) .kanban:has(> [data-column="closed"]) {
@@ -277,7 +278,7 @@
   @media (min-width: 761px) {
     :root:not([data-motion="reduced"]) .kanban:has(> [data-column="closed"]) { transition: grid-template-columns var(--closed-motion); }
     :root:not([data-motion="reduced"]) :is(.closed-column, .prospects-column) > h3 button { transition: min-height var(--closed-motion); }
-    :root:not([data-motion="reduced"]) :is(.closed-column, .prospects-column) > h3 button > :is(span, small) {
+    :root:not([data-motion="reduced"]) .closed-column > h3 button > :is(span, small) {
       transition: top var(--closed-motion), left var(--closed-motion), transform var(--closed-motion);
     }
     :root:not([data-motion="reduced"]) .closed-cards {

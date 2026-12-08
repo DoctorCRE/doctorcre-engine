@@ -274,6 +274,59 @@ test("the Deals board keeps deals in reach on a phone and fits one screen on lap
       });
 });
 
+test("the Prospects status ring, label and count have room in both board states", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height] of [
+    [390, 844],
+    [1024, 768],
+    [1440, 900],
+    [1920, 1080],
+  ] as const) {
+    for (const theme of ["light", "dark"]) {
+      await t.test(`${width}x${height} ${theme}`, async (t) => {
+        const page = await browser.newPage({ viewport: { width, height }, reducedMotion: "reduce" });
+        t.after(() => page.context().close());
+        await page.addInitScript((theme) => localStorage.setItem("dealroom-theme", theme), theme);
+        const server = await openBoard(page);
+        t.after(() => server.close());
+        assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
+
+        const heading = "#prospectsLane > h3 button";
+        const button = page.locator(heading);
+        const cdp = await page.context().newCDPSession(page);
+        for (const expanded of [true, false]) {
+          if (!expanded) await button.click();
+          assert.equal(await button.getAttribute("aria-expanded"), String(expanded));
+          await t.test(expanded ? "expanded" : "collapsed", async () => {
+            const { root } = await cdp.send("DOM.getDocument");
+            const { nodeId } = await cdp.send("DOM.querySelector", { nodeId: root.nodeId, selector: heading });
+            const { node } = await cdp.send("DOM.describeNode", { nodeId, depth: 1 });
+            const ring = node.pseudoElements?.find((element) => element.pseudoType === "before");
+            const label = node.children?.find((element) => element.localName === "span");
+            const count = node.children?.find((element) => element.localName === "small");
+            assert.ok(ring && label && count, "the status ring, label and count are present");
+
+            const vertical = width > 760 && !expanded;
+            const bounds = async (backendNodeId: number) => {
+              const { model } = await cdp.send("DOM.getBoxModel", { backendNodeId });
+              const edges = model.border.filter((_, index) => index % 2 === Number(vertical));
+              return { start: Math.min(...edges), end: Math.max(...edges) };
+            };
+            const [ringBounds, labelBounds, countBounds] = await Promise.all([
+              bounds(ring.backendNodeId),
+              bounds(label.backendNodeId),
+              bounds(count.backendNodeId),
+            ]);
+            assert.ok(ringBounds.end < labelBounds.start, "the status ring has a gap before the Prospects label");
+            assert.ok(labelBounds.end < countBounds.start, "the count has a gap after the Prospects label");
+          });
+        }
+      });
+    }
+  }
+});
+
 test("narrow computer screens slide the board sideways before a phase heading or badge clips", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
@@ -293,6 +346,14 @@ test("narrow computer screens slide the board sideways before a phase heading or
           await page.locator('[data-column="closed"][data-collapsed="false"] .closed-cards').waitFor();
           await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
         }
+        const closedHeading = page.locator('[data-collapse-stage="closed"]');
+        await closedHeading.waitFor();
+        const countFollowsLabel = await closedHeading.evaluate((button, expanded) => {
+          const label = button.querySelector("span")?.getBoundingClientRect();
+          const count = button.querySelector("small")?.getBoundingClientRect();
+          return label?.width && count?.width && (expanded ? label.right < count.left : label.bottom < count.top);
+        }, closed === "expanded");
+        assert.ok(countFollowsLabel, "the count follows the Closed label");
         const fit = await page.evaluate(() => {
           const slot = document.getElementById("appMainSlot");
           return {
