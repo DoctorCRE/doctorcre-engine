@@ -245,6 +245,92 @@ test("undated confirmed proof is distinct from unrelated evidence and open work"
 	);
 });
 
+for (const { todo_key, source_kind } of [
+	{ todo_key: "plan_tour_route", source_kind: "tour_plan" },
+	{ todo_key: "tour_notes", source_kind: "tour_activity" },
+]) {
+	test(`${todo_key} is proved on the latest of two tour dates`, () => {
+		const earlier = {
+			source_kind,
+			source_id: "earlier-tour",
+			occurred_on: "2026-11-02",
+		};
+		const latest = {
+			source_kind,
+			source_id: "later-tour",
+			occurred_on: "2026-11-09",
+		};
+		for (const sources of [
+			[earlier, latest],
+			[latest, earlier],
+		]) {
+			assert.deepEqual(
+				settleSteps({
+					today: "2026-12-04",
+					steps: [
+						{
+							todo_key,
+							phase: "site_selection",
+							track: "main",
+							completion_mode: "evidence",
+						},
+					],
+					evidence: sources.map((source) => ({
+						...source,
+						todo_key,
+						detail: "Example tour",
+					})),
+					progress: [],
+				}),
+				[
+					{
+						todo_key,
+						state: "proved_on_day",
+						source: latest,
+						corroborating: [earlier],
+					},
+				],
+			);
+		}
+	});
+}
+
+test("different execution dates for a lease remain in conflict", () => {
+	const todo_key = "executed_lease";
+	const sources = [
+		{
+			source_kind: "current_lease",
+			source_id: "first",
+			occurred_on: "2026-11-02",
+		},
+		{
+			source_kind: "current_lease",
+			source_id: "second",
+			occurred_on: "2026-11-09",
+		},
+	];
+	assert.deepEqual(
+		settleSteps({
+			today: "2026-12-04",
+			steps: [
+				{
+					todo_key,
+					phase: "legal",
+					track: "main",
+					completion_mode: "evidence",
+				},
+			],
+			evidence: sources.map((source) => ({
+				...source,
+				todo_key,
+				detail: "Example lease",
+			})),
+			progress: [],
+		}),
+		[{ todo_key, state: "conflict", sources }],
+	);
+});
+
 test("separate installment dates prove invoicing at the first date", () => {
 	const todo_key = "invoice_recorded";
 	const first = {
