@@ -24,7 +24,7 @@ body[data-directory="vendors"]:not([data-directory-view="meetings"], [data-recor
 body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .directory-tile-grid {
   flex: none;
   align-content: start;
-  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr));
   gap: var(--hairline-width);
 }
 /* A tile draws the seams on its right and below; an empty cell after the last tile draws none. */

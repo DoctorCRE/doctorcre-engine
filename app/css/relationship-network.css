@@ -95,20 +95,24 @@
 .relationship-tabs [aria-selected="true"] { color: var(--fg); background: var(--surface-3); border-color: transparent; box-shadow: inset 0 -2px 0 var(--fg-quiet); }
 
 /* Panes: each a heading row, a body and, for the network and directory, a footer action. */
-.relationship-graph-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
-.relationship-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--fg-muted); font-size: var(--font-size-1); }
+.relationship-graph-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.relationship-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
 /* Each legend mark takes its node's icon colour; the words stay in text colour. */
 .relationship-legend [data-kind="vendor"] > [aria-hidden] { color: var(--data-1); }
 .relationship-legend [data-kind="client"] > [aria-hidden] { color: var(--data-2); }
 .relationship-legend [data-kind="deal"] > [aria-hidden] { color: var(--data-3); }
 .relationship-legend [data-kind="lead"] > [aria-hidden] { color: var(--data-4); }
-.relationship-legend .legend-edge { display: inline-flex; align-items: center; gap: 5px; }
-.relationship-legend .legend-edge > [aria-hidden] { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--fg-quiet); }
+.relationship-legend .legend-edge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.relationship-legend .legend-edge > [aria-hidden] { display: inline-block; width: 12px; height: 0; border-top: 2px solid var(--fg-quiet); }
 .relationship-legend .legend-edge[data-edge="referred"] > [aria-hidden] { border-top: 2.5px solid var(--data-3); }
-.relationship-legend .legend-edge[data-edge="can_introduce"] > [aria-hidden] { border-top: 2px dashed var(--data-2); }
-.relationship-legend .legend-edge[data-edge="referred"] { margin-inline-start: var(--space-1); padding-inline-start: var(--space-2); border-inline-start: var(--hairline-width) solid var(--hairline); }
-@media (max-width: 1180px) { .relationship-legend .legend-edge { display: none; } }
-.relationship-graph-tools { display: flex; gap: var(--space-1); }
+.relationship-legend .legend-edge[data-edge="can_introduce"] > [aria-hidden] { width: 16px; border-top: 2px dashed var(--data-2); }
+.relationship-legend .legend-edge[data-edge="connection"] { margin-inline-start: 2px; padding-inline-start: var(--space-2); border-inline-start: var(--hairline-width) solid var(--hairline); }
+@media (max-width: 1360px) { .relationship-legend { gap: var(--space-1) 6px; font-size: 0.75rem; } }
+@media (max-width: 1200px) { .relationship-legend .legend-edge { display: none; } }
+.relationship-graph-tools { display: flex; flex: none; gap: var(--space-1); }
+.relationship-graph-tools button { padding-inline: var(--space-2); }
+#networkZoomOut, #networkZoomIn { font-size: 16px; font-weight: 500; line-height: 1; }
+#networkRefresh { font-size: 1.125rem; line-height: 1; }
 #networkSummary, .relationship-footer { color: var(--fg-muted); font-size: var(--font-size-1); }
 #networkSummary { flex: none; margin: 0; padding: var(--space-2) var(--space-3) 0; }
 #networkSummary:empty { display: none; }
@@ -119,12 +123,15 @@
 .relationship-node .node-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; white-space: normal; overflow-wrap: break-word; font: var(--font-weight-strong) var(--font-size-2)/18px var(--font-text); color: var(--fg); }
 .relationship-node .node-territory { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--font-size-1)/16px var(--font-text); color: var(--fg-muted); }
 .relationship-arrow { fill: var(--fg-muted); }
-.relationship-edge-halo { fill: none; stroke: var(--surface-1); stroke-width: 6; stroke-linecap: round; pointer-events: none; }
+.relationship-arrow-referred { fill: var(--data-3); }
+.relationship-arrow-intro { fill: var(--data-2); }
+.relationship-arrow-active { fill: var(--fg); }
+.relationship-edge-halo { fill: none; stroke: var(--surface-1); stroke-width: 4; stroke-linecap: round; pointer-events: none; }
 .relationship-edge { fill: none; stroke: var(--fg-quiet); stroke-width: 1.5; }
 .relationship-edge[data-kind="can_introduce"] { stroke: var(--data-2); stroke-width: 2; stroke-dasharray: 5 5; }
 .relationship-edge[data-kind="referred"],
 .relationship-edge[data-kind="referral"] { stroke: var(--data-3); stroke-width: 2.5; }
-.relationship-edge.active { stroke: var(--fg); }
+.relationship-edge.active { stroke: var(--fg); marker-end: url(#relationshipArrowActive); }
 
 .relationship-node { cursor: pointer; outline: none; }
 .relationship-node rect {

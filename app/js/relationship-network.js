@@ -192,14 +192,16 @@ export function mountRelationshipNetwork({
     // As many columns as the pane fits at full size, so the network never slides sideways.
     // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
     const cols = networkColumns(),
-      height = Math.max(NODE_HEIGHT + 72, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 38),
+      height = Math.max(NODE_HEIGHT + 72, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 52),
       width = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
     drawnWidth = $("networkCanvas").clientWidth;
     const visiblePositions = canvasPositions({ nodes: graph.nodes, cols, width, positions });
     const cx = NODE_WIDTH / 2,
       cy = NODE_HEIGHT / 2;
-    const straightLines = [];
-    const curvedLines = [];
+    const neutralStraightLines = [];
+    const neutralCurvedLines = [];
+    const semanticCurvedLines = [];
+    const semanticStraightLines = [];
     for (const e of graph.edges) {
         const a = visiblePositions.get(e.from),
           b = visiblePositions.get(e.to),
@@ -239,6 +241,13 @@ export function mountRelationshipNetwork({
         }
         const label = EDGE_LABELS[e.kind];
         const introducer = e.via && view.nodes.find((node) => node.id === e.via)?.name;
+        const isReferred = e.kind === "referred" || e.kind === "referral";
+        const isIntro = e.kind === "can_introduce";
+        const markerEnd = isReferred
+          ? "url(#relationshipArrowReferred)"
+          : isIntro
+            ? "url(#relationshipArrowIntro)"
+            : "url(#relationshipArrow)";
         const edge = svg("path", {
           class: "relationship-edge",
           "data-kind": e.kind,
@@ -246,21 +255,24 @@ export function mountRelationshipNetwork({
           "data-edge-to": e.to,
           "data-edge-via": e.via || "",
           d,
-          "marker-end": "url(#relationshipArrow)",
+          "marker-end": markerEnd,
         }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
-        const bucket = curved ? curvedLines : straightLines;
-        if (curved) bucket.push(svg("path", { class: "relationship-edge-halo", "aria-hidden": "true", d }));
+        const isSemantic = isReferred || isIntro;
+        const bucket = isSemantic
+          ? (curved ? semanticCurvedLines : semanticStraightLines)
+          : (curved ? neutralCurvedLines : neutralStraightLines);
+        if (curved || isSemantic) bucket.push(svg("path", { class: "relationship-edge-halo", "aria-hidden": "true", d }));
         bucket.push(edge);
         if (e.via) {
           const v = visiblePositions.get(e.via);
-          straightLines.push(svg("path", {
+          neutralStraightLines.push(svg("path", {
             class: "relationship-edge",
             d: `M${v.x + cx},${v.y + cy}L${(a.x + b.x) / 2 + cx},${(a.y + b.y) / 2 + cy}`,
             "stroke-dasharray": "3 5",
           }, svg("title", null, "Introducer")));
         }
     }
-    const lines = [...straightLines, ...curvedLines];
+    const lines = [...neutralStraightLines, ...neutralCurvedLines, ...semanticCurvedLines, ...semanticStraightLines];
     const nodes = graph.nodes.map((n) => {
       const p = visiblePositions.get(n.id);
       const territory = n.territory || "";
@@ -290,6 +302,15 @@ export function mountRelationshipNetwork({
           svg("defs", null,
             svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 10.5, markerHeight: 10.5, orient: "auto-start-reverse" },
               svg("path", { class: "relationship-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" }),
+            ),
+            svg("marker", { id: "relationshipArrowReferred", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 10.5, markerHeight: 10.5, orient: "auto-start-reverse" },
+              svg("path", { class: "relationship-arrow relationship-arrow-referred", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" }),
+            ),
+            svg("marker", { id: "relationshipArrowIntro", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 10.5, markerHeight: 10.5, orient: "auto-start-reverse" },
+              svg("path", { class: "relationship-arrow relationship-arrow-intro", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" }),
+            ),
+            svg("marker", { id: "relationshipArrowActive", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 10.5, markerHeight: 10.5, orient: "auto-start-reverse" },
+              svg("path", { class: "relationship-arrow relationship-arrow-active", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" }),
             ),
           ),
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
@@ -392,7 +413,9 @@ export function mountRelationshipNetwork({
   };
   const paintOwners = () => {
     const host = $("networkOwner");
-    const owners = [...new Set((snapshot?.nodes || []).map((n) => n.owner).filter(Boolean))].sort();
+    const partnerRank = { joe: 0, dell: 1 };
+    const owners = [...new Set((snapshot?.nodes || []).map((n) => n.owner).filter(Boolean))]
+      .sort((a, b) => (partnerRank[a] ?? 9) - (partnerRank[b] ?? 9) || a.localeCompare(b));
     if (currentFilters.owner && !owners.includes(currentFilters.owner)) owners.push(currentFilters.owner);
     // Rebuilding only when the owners change keeps focus on a chosen chip across refreshes.
     if (host.dataset.owners !== owners.join(",")) {
