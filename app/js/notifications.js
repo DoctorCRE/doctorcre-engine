@@ -146,7 +146,11 @@ function showPreferenceMessage(text) {
 }
 
 const preferenceModel = () => source === sources.engine ? view.preference.payload : preferenceView(view.preference.payload);
-const savedZone = () => preferenceModel()?.timezone || BUSINESS_TIME_ZONE;
+const savedZone = () => {
+  const pref = preferenceModel();
+  // An unsaved preference row carries a default UTC placeholder; show business Central time until a partner saves a zone.
+  return (pref?.exists === false ? null : pref?.timezone) || BUSINESS_TIME_ZONE;
+};
 const asOf = (read) => {
   const clock = read.state === "read" && Number.isFinite(Date.parse(read.observed_at)) ? meetingTime(read.observed_at, savedZone()) : "";
   return clock ? `As of ${clock}` : "";
