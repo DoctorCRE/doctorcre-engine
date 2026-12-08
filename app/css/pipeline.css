@@ -563,7 +563,7 @@ button.client-portal-link:disabled { cursor: wait; }
   .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 0 0 auto; min-width: max-content; flex-wrap: nowrap; gap: var(--space-1); padding-inline-end: 0; }
   .app-layout-tabs .board-toolbar .chip-bar { flex: none; flex-wrap: nowrap; gap: 2px; }
   .app-layout-tabs .board-toolbar .chip,
-  .app-layout-tabs .board-toolbar select { padding-inline: var(--space-2); white-space: nowrap; }
+  .app-layout-tabs .board-toolbar select { padding-inline: var(--space-1); font-size: var(--font-size-1); white-space: nowrap; }
   /* One row as tall as What counts?, so the columns hold still when the first read lands. */
   .board-header > #boardSummary:not([hidden]) { flex-wrap: nowrap; min-block-size: var(--touch); font-size: var(--font-size-1); white-space: nowrap; }
   .board-header > #boardSummary #boardLive { margin-block: 0; }

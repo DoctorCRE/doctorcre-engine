@@ -204,16 +204,22 @@ export function mountRelationshipNetwork({
           b = visiblePositions.get(e.to),
           dx = b.x - a.x,
           dy = b.y - a.y,
-          tStart = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1),
-          tEnd = 1 / Math.max(Math.abs(dx) / (HALF_X + 2), Math.abs(dy) / (HALF_Y + 2), 1),
-          start = { x: a.x + cx + dx * tStart, y: a.y + cy + dy * tStart },
-          end = { x: b.x + cx - dx * tEnd, y: b.y + cy - dy * tEnd },
-          isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5,
-          midX = (start.x + end.x) / 2,
-          midY = (start.y + end.y) / 2,
-          d = isLongDiag
-            ? `M${start.x},${start.y} Q${midX},${midY + (dy > 0 ? -24 : 24)} ${end.x},${end.y}`
-            : `M${start.x},${start.y} L${end.x},${end.y}`;
+          isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5;
+        let d;
+        if (isLongDiag) {
+          const sxDir = Math.sign(dx),
+            syDir = Math.sign(dy),
+            start = { x: a.x + cx + sxDir * HALF_X, y: a.y + cy + syDir * (HALF_Y - 10) },
+            end = { x: b.x + cx - sxDir * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 10) },
+            corrY = (a.y + b.y) / 2 + cy + (syDir > 0 ? -7 : 7);
+          d = `M${start.x},${start.y} C${start.x + sxDir * 26},${corrY} ${end.x - sxDir * 26},${corrY} ${end.x},${end.y}`;
+        } else {
+          const tStart = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1),
+            tEnd = 1 / Math.max(Math.abs(dx) / (HALF_X + 2), Math.abs(dy) / (HALF_Y + 2), 1),
+            start = { x: a.x + cx + dx * tStart, y: a.y + cy + dy * tStart },
+            end = { x: b.x + cx - dx * tEnd, y: b.y + cy - dy * tEnd };
+          d = `M${start.x},${start.y} L${end.x},${end.y}`;
+        }
         const label = EDGE_LABELS[e.kind];
         const introducer = e.via && view.nodes.find((node) => node.id === e.via)?.name;
         const edge = svg("path", {
