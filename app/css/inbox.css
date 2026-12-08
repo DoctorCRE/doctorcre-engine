@@ -84,12 +84,26 @@ body{margin:0;min-height:100vh;background:var(--ground);color:var(--fg);font-fam
   }
   .home-slice:is([aria-label="Reminders"], [aria-label="Your Moves"]) .inbox-row:not(:hover, :focus-within) > .inbox-actions { opacity: 0; pointer-events: none; }
 }
-/* By touch, Snooze and Drop sit under the row's text. */
+/* By touch, Snooze and Drop sit under the row's text, flush with its left edge. */
 @media (max-width: 999px), (hover: none) {
+  .home-slice .inbox-row { min-height: var(--touch); }
   .home-slice .inbox-row > .inbox-copy h3 a { min-height: var(--touch); }
+  .home-redesigned .home-columns > .home-slice:is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-copy h3 > a {
+    display: flex;
+    align-items: flex-end;
+    padding-block: 2px;
+    margin-block-start: calc(-1 * var(--space-2));
+  }
 }
 @media (hover: none) {
-  .home-slice:is([aria-label="Reminders"], [aria-label="Your Moves"], [aria-label="Inbox"], [aria-label="Action Queue"]) .inbox-row > .inbox-actions { flex-basis: 100%; padding-left: calc(var(--touch) - var(--space-4) + var(--space-3)); }
+  .home-slice:is([aria-label="Reminders"], [aria-label="Your Moves"], [aria-label="Inbox"], [aria-label="Action Queue"]) .inbox-row > .inbox-actions {
+    flex-basis: 100%;
+    padding-left: calc(var(--touch) - var(--space-4) + var(--space-3));
+    margin-top: var(--space-2);
+  }
+  .home-redesigned .home-slice:is([aria-label="Reminders"], [aria-label="Your Moves"], [aria-label="Inbox"], [aria-label="Action Queue"]) .inbox-row > .inbox-actions {
+    padding-left: 0;
+  }
 }
 .home-late { color: var(--status-danger-ink); }
 .home-tile-status { color: var(--fg-muted); font-size: 12px; }

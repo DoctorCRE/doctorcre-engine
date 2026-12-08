@@ -165,6 +165,7 @@ export function TodayMeetings({
 
   const tourRows = toursData ?? [];
   const count = tourRows.length + rows.length;
+  const showCount = !toursError || count > 0;
   const calendar = `/calendar?${new URLSearchParams({ view: "day", d: today })}`;
   const line = nowLine(rows, now);
   const timed = rows.some(({ meeting }) => meeting.all_day !== true);
@@ -182,12 +183,12 @@ export function TodayMeetings({
                 onClick={(event) => onOpenModal(event.currentTarget)}
               >
                 <TileIcon name="schedule" />
-                Today's Schedule <span className="home-count-pill">{count}</span>
+                Today's Schedule {showCount && <span className="home-count-pill">{count}</span>}
               </button>
             ) : (
               <>
                 <TileIcon name="schedule" />
-                <a href={calendar}>Today's Schedule</a> <span className="home-count-pill">{count}</span>
+                <a href={calendar}>Today's Schedule</a> {showCount && <span className="home-count-pill">{count}</span>}
               </>
             )}
           </h2>

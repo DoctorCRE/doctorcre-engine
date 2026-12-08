@@ -19,7 +19,8 @@ body[data-directory="vendors"]:not([data-directory-view="meetings"], [data-recor
   overflow: clip;
 }
 body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .directory-tile-grid {
-  flex: 1 0 auto;
+  flex: none;
+  align-content: start;
   grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
   gap: var(--hairline-width);
 }
@@ -35,8 +36,13 @@ body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryT
     var(--hairline-width) var(--hairline-width) 0 var(--vendors-edge);
 }
 body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles a.directory-tile:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
-body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .tile-head { flex-wrap: nowrap; align-items: start; }
-body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .tile-name { flex: 1; font-size: var(--font-size-2); }
+body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .tile-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 0 var(--space-2);
+}
+body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .tile-name { font-size: var(--font-size-2); }
 body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .tile-count { font-size: var(--font-size-3); line-height: 1; }
 /* Wider than a phone, the relationship counts pack side by side, each a shape, a number and a word that never breaks. */
 @media (min-width: 768px) {
@@ -180,12 +186,9 @@ body[data-directory="vendors"][data-directory-view="meetings"] .vendor-meetings-
 }
 
 /* --- the toggles and search that lead into both views ---------------------------------------------------------- */
-/*
- * The chosen view and owner carry an edge, not only a tint, so they read as chosen in every theme. The edge is a
- * shadow so the focus outline still draws over it; the top bar clears chosen tabs' shadows with !important.
- */
+/* The chosen view and owner share the app shell's borderless neutral fill and bottom selection mark. */
 body[data-directory="vendors"]:is([data-directory-view="meetings"], :has(#directoryTiles:not([hidden]))) :is(#directoryViews, #scopeSwitch) [aria-pressed="true"] {
-  box-shadow: inset 0 0 0 var(--hairline-width) var(--vendors-edge) !important;
+  box-shadow: inset 0 -2px 0 var(--fg-quiet) !important;
 }
 /* The New vendor dialog and the tiles' Refresh after a failed load: each field and button keeps a 3:1 edge. */
 body[data-directory="vendors"]:is([data-directory-view="meetings"], :has(#directoryTiles:not([hidden])))
@@ -275,8 +278,6 @@ body[data-directory="vendors"]:not([data-directory-view="meetings"]):has(#direct
 }
 @media (max-width: 767px) {
   body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .directory-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .tile-head { flex-wrap: wrap; }
-  body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles .tile-name { flex: 0 1 auto; }
 }
 @media (hover: none) and (pointer: coarse) {
   body[data-directory="vendors"]:not([data-directory-view="meetings"]) #directoryTiles a.directory-tile { min-height: var(--touch); }

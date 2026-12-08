@@ -28,6 +28,12 @@ import { mountRelationshipDialog, preserveRelationshipFocus } from "./relationsh
 
 const DIRECTORY_PAGE = 50;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const NODE_WIDTH = 168;
+const NODE_HEIGHT = 94;
+const COL_STEP = 204;
+const ROW_STEP = 140;
+const HALF_X = NODE_WIDTH / 2 + 5;
+const HALF_Y = NODE_HEIGHT / 2 + 5;
 
 function canvasSummary({ connected, edges, nodes }) {
   if (!connected) return nodes.length ? "No relationships among these records" : "";
@@ -39,12 +45,12 @@ function hasMoreCanvasRecords(view, graph) {
 }
 
 function canvasPositions({ nodes, cols, width, positions }) {
-  const left = (width - cols * 200 + 40) / 2;
+  const left = (width - cols * COL_STEP + (COL_STEP - NODE_WIDTH)) / 2;
   return new Map(nodes.map((node, index) => {
     const row = Math.floor(index / cols);
     // Turn at the end of each row so neighbors on either side of the turn still sit together.
     const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
-    const x = left + column * 200, y = 35 + row * 125;
+    const x = left + column * COL_STEP, y = 28 + row * ROW_STEP;
     return [node.id, positions.get(`${cols}:${node.id}`) || { x, y }];
   }));
 }
@@ -74,7 +80,7 @@ export function mountRelationshipNetwork({
     zoom = 1,
     drawnWidth = 0,
     positions = new Map();
-  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / 200));
+  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / COL_STEP));
   const params = new URLSearchParams(window.location.search);
   const currentFilters = {
     q: params.get("q") || "",
@@ -186,19 +192,21 @@ export function mountRelationshipNetwork({
     // As many columns as the pane fits at full size, so the network never slides sideways.
     // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
     const cols = networkColumns(),
-      height = Math.max(155, Math.ceil(graph.nodes.length / cols) * 125 + 30),
-      width = Math.max(cols * 200 + 20, $("networkCanvas").clientWidth);
+      height = Math.max(NODE_HEIGHT + 60, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 24),
+      width = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
     drawnWidth = $("networkCanvas").clientWidth;
     const visiblePositions = canvasPositions({ nodes: graph.nodes, cols, width, positions });
+    const cx = NODE_WIDTH / 2,
+      cy = NODE_HEIGHT / 2;
     const lines = graph.edges
       .map((e) => {
         const a = visiblePositions.get(e.from),
           b = visiblePositions.get(e.to),
           dx = b.x - a.x,
           dy = b.y - a.y,
-          t = 1 / Math.max(Math.abs(dx) / 84, Math.abs(dy) / 40, 1),
-          start = { x: a.x + 80 + dx * t, y: a.y + 35 + dy * t },
-          end = { x: b.x + 80 - dx * t, y: b.y + 35 - dy * t };
+          t = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1),
+          start = { x: a.x + cx + dx * t, y: a.y + cy + dy * t },
+          end = { x: b.x + cx - dx * t, y: b.y + cy - dy * t };
         const label = EDGE_LABELS[e.kind];
         const introducer = e.via && view.nodes.find((node) => node.id === e.via)?.name;
         const edge = svg("path", {
@@ -214,7 +222,7 @@ export function mountRelationshipNetwork({
         const v = visiblePositions.get(e.via);
         return [edge, svg("path", {
           class: "relationship-edge",
-          d: `M${v.x + 80},${v.y + 35}L${(a.x + b.x) / 2 + 80},${(a.y + b.y) / 2 + 35}`,
+          d: `M${v.x + cx},${v.y + cy}L${(a.x + b.x) / 2 + cx},${(a.y + b.y) / 2 + cy}`,
           "stroke-dasharray": "3 5",
         }, svg("title", null, "Introducer"))];
       });
@@ -230,11 +238,11 @@ export function mountRelationshipNetwork({
         "aria-label": `Open ${[NODE_LABELS[n.kind], n.name, territory].filter(Boolean).join(", ")}`,
         transform: `translate(${p.x} ${p.y})`,
       },
-        svg("rect", { width: 160, height: 74, rx: 12 }),
-        svg("text", { "aria-hidden": "true", class: "node-icon", x: 12, y: 24 },
+        svg("rect", { width: NODE_WIDTH, height: NODE_HEIGHT, rx: 12 }),
+        svg("text", { "aria-hidden": "true", class: "node-icon", x: 12, y: 23 },
           { vendor: "◇", client: "○", lead: "◎", deal: "▣", contact: "◉" }[n.kind]),
-        svg("text", { class: "node-kind", x: 39, y: 23 }, `${NODE_LABELS[n.kind]} `),
-        svg("foreignObject", { x: 12, y: 32, width: 136, height: 38 },
+        svg("text", { class: "node-kind", x: 34, y: 22 }, `${NODE_LABELS[n.kind]} `),
+        svg("foreignObject", { x: 12, y: 28, width: NODE_WIDTH - 24, height: NODE_HEIGHT - 34 },
           el("div", { xmlns: "http://www.w3.org/1999/xhtml" },
             el("div", { class: "node-name", title: n.name }, `${n.name} `),
             el("div", { class: "node-territory", title: territory }, territory),
@@ -245,8 +253,8 @@ export function mountRelationshipNetwork({
     $("networkCanvas").replaceChildren(nodes.length
       ? svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-labelledby": "networkHeading", "aria-describedby": "networkSummary" },
           svg("defs", null,
-            svg("marker", { id: "relationshipArrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" },
-              svg("path", { class: "relationship-arrow", d: "M0 0L10 5L0 10" }),
+            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 8 8", refX: 8, refY: 4, markerWidth: 8, markerHeight: 8, orient: "auto-start-reverse" },
+              svg("path", { class: "relationship-arrow", d: "M0 0.75L7.5 4L0 7.25Z" }),
             ),
           ),
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
@@ -323,8 +331,8 @@ export function mountRelationshipNetwork({
               dy = ((event.clientY - start.y) * height) / rect.height / zoom;
             if (Math.abs(dx) + Math.abs(dy) > 5) g.dataset.dragged = "true";
             const next = {
-              x: Math.max(0, Math.min(width - 160, p.x + dx)),
-              y: Math.max(0, Math.min(height - 74, p.y + dy)),
+              x: Math.max(0, Math.min(width - NODE_WIDTH, p.x + dx)),
+              y: Math.max(0, Math.min(height - NODE_HEIGHT, p.y + dy)),
             };
             positions.set(`${cols}:${g.dataset.node}`, next);
             g.setAttribute("transform", `translate(${next.x} ${next.y})`);

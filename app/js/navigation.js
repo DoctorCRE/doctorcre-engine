@@ -277,10 +277,27 @@ export function mountNavigation(root = document, pathname = root.defaultView?.lo
   host.querySelectorAll("[data-calendar-day]").forEach(day => { day.setAttribute("data-calendar-day", today); day.setAttribute("d", digits); });
   const moreButton = host.querySelector(".app-shell-more-toggle");
   const moreList = host.querySelector(".app-shell-more-list");
+  const win = root.defaultView;
+  const positionMoreList = () => {
+    if (moreList.hidden || !win) return;
+    const trigger = moreButton.getBoundingClientRect();
+    const listHeight = moreList.offsetHeight || 180;
+    const margin = 8;
+    const maxTop = Math.max(margin, win.innerHeight - listHeight - margin);
+    let top = trigger.top;
+    if (top + listHeight > win.innerHeight - margin) {
+      top = trigger.bottom - listHeight;
+    }
+    top = Math.min(maxTop, Math.max(margin, top));
+    moreList.style.setProperty("--more-top", `${Math.round(top)}px`);
+  };
   moreButton.addEventListener("click", () => {
     moreList.hidden = !moreList.hidden;
     moreButton.setAttribute("aria-expanded", String(!moreList.hidden));
+    positionMoreList();
   });
+  win?.addEventListener("resize", positionMoreList);
+  host.querySelector(".app-shell-menu")?.addEventListener("scroll", positionMoreList, { passive: true });
   host.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     if (!moreList.hidden) { moreList.hidden = true; moreButton.setAttribute("aria-expanded", "false"); moreButton.focus(); }

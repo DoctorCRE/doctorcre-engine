@@ -288,7 +288,6 @@ for (const [theme, assist] of [
       expect.arrayContaining([
         "placeholder",
         "field edge",
-        "chip edge",
         "chosen owner",
         "chosen tab",
         "button edge Retry",
@@ -587,8 +586,14 @@ function contrast(browser: Browser) {
         edge(`button edge ${button.textContent?.trim().split(":")[0]}`, button),
       ),
       ...all("[type='submit']").flatMap((button) => edge("primary edge", button)),
-      ...all(".chip").flatMap((chip) => edge("chip edge", chip)),
-      ...all("[role='tab'][aria-selected='true']").flatMap((tab) => edge("chosen tab", tab)),
+      ...all("[role='tab'][aria-selected='true']").map(
+        (tab): Mark => [
+          "chosen tab",
+          getComputedStyle(tab).outlineStyle === "none" || tab === document.activeElement
+            ? ratio(channels(shadow(tab)), backdrop(tab))
+            : 0,
+        ],
+      ),
       ...all(".relationship-edge").map((mark): Mark => {
         const style = getComputedStyle(mark);
         const color = channels(style.stroke);

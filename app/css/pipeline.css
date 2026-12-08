@@ -59,7 +59,7 @@
 .pipeline-layout:has(> #kanban:not([hidden])) { margin-top: 0; }
 :root:has(.dealroom-page) { --phase-heading-size: max(40px, var(--touch)); }
 /* A phase column never narrows past its name, count and Needs attention badge; the board slides sideways first. */
-.kanban { --phase-columns: var(--prospects-track, minmax(11rem, 1fr)) repeat(6, minmax(7.5rem, 1fr)); grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: var(--phase-columns); gap: var(--space-2); align-items: start; }
+.kanban { --phase-columns: var(--prospects-track, minmax(9.5rem, 1fr)) repeat(6, minmax(7.5rem, 1fr)); grid-auto-flow: row; grid-auto-columns: auto; grid-template-columns: var(--phase-columns); gap: var(--space-2); align-items: start; }
 /* The board is one flush surface whose columns meet at hairline seams, as Home's tiles do. */
 .kanban:not(:has(> .deal-list)) {
   gap: var(--hairline-width);
@@ -184,10 +184,13 @@
 /* Counts read as Home's tile pills. */
 :is(.kanban-column, .closed-column) > h3 small { padding: 1px 7px; border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg-muted); font-size: 0.75rem; font-weight: var(--font-weight-strong); line-height: 1.4; font-variant-numeric: tabular-nums; }
 /* A deal card is one line with a pointer (40px) and one touch target tall on touch; a badge adds a line only when there is a reason. */
-.kanban-card.work-card--tile { gap: 0; padding: 0 var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); }
+.kanban-card.work-card--tile { gap: 0; padding: 0 var(--space-2) var(--space-3); border-radius: var(--radius-2); background: var(--surface-2); transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
 .kanban-card.work-card--tile:not(.deal-card) .work-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); grid-column: 1 / -1; min-height: 22px; font-size: 12px; }
 .kanban-card.deal-card { grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--space-1); padding: calc(var(--space-1) - var(--hairline-width)) var(--space-1) calc(var(--space-1) - var(--hairline-width)) var(--space-2); }
-.kanban-card.work-card--tile:hover { border-color: var(--hairline-strong); }
+@media (hover: hover) {
+  .kanban-card.work-card--tile:hover { background: var(--surface-3); border-color: var(--hairline-strong); }
+}
+.kanban-card.work-card--tile .card-open:hover { text-decoration: none; }
 .kanban-card.work-card--tile[data-lifted="true"] { box-shadow: 0 0 0 2px var(--fg-muted), var(--shadow-overlay); }
 .kanban-card.work-card--tile .work-card-title { font-size: var(--font-size-2); font-weight: 500; line-height: 1.35; }
 .kanban-card.deal-card[data-lifted="true"]::before { grid-column: 1 / -1; grid-row: 3; }
@@ -218,6 +221,8 @@
 .attention-flag:hover { text-decoration-color: currentColor; }
 /* Below a wide screen, and beside an open Closed until a little wider, a count is plain text so every phase name stays whole. */
 @media (min-width: 761px) and (max-width: 1439.98px) {
+  .kanban { --card-inset: calc(var(--space-1) + var(--hairline-width)); }
+  .kanban-card.deal-card { padding-inline: var(--space-1); }
   .kanban-column > h3 button { gap: var(--space-1); }
   .kanban-column > h3 small { padding: 0; background: transparent; }
 }
@@ -536,19 +541,29 @@ button.client-portal-link:disabled { cursor: wait; }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .app-layout-tabs:has(.board-toolbar) { flex: 1; overflow-x: auto; }
-  .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 1 0 auto; min-width: 0; flex-wrap: nowrap; }
-  .app-layout-tabs .board-toolbar .chip-bar { flex: none; flex-wrap: nowrap; }
+  .app-layout-tabs:has(.board-toolbar) { flex: 1; overflow-x: auto; container-type: scroll-state; }
+  .app-layout-tabs:has(.board-toolbar)::after {
+    content: "";
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    display: none;
+    flex: none;
+    align-self: stretch;
+    width: var(--hairline-width);
+    margin-inline-start: calc(-1 * var(--hairline-width));
+    border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+  }
+  @container scroll-state(scrollable: inline-end) {
+    .app-layout-tabs:has(.board-toolbar)::after { display: block; }
+  }
+  .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 0 0 auto; min-width: max-content; flex-wrap: nowrap; gap: var(--space-1); padding-inline-end: var(--space-3); }
+  .app-layout-tabs .board-toolbar .chip-bar { flex: none; flex-wrap: nowrap; gap: var(--space-1); }
+  .app-layout-tabs .board-toolbar .chip { white-space: nowrap; }
   /* One row as tall as What counts?, so the columns hold still when the first read lands. */
   .board-header > #boardSummary:not([hidden]) { flex-wrap: nowrap; min-block-size: var(--touch); font-size: var(--font-size-1); white-space: nowrap; }
   .board-header > #boardSummary #boardLive { margin-block: 0; }
   body.dealroom-page:not(.workspace-open) #appMainSlot:has(#kanban:not([hidden])) { padding-block-start: var(--space-1); }
-}
-
-@media (max-width: 480px) {
-  .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 1 1 100%; flex-wrap: wrap; gap: var(--space-1); }
-  .app-layout-tabs .board-toolbar .chip-bar { gap: var(--space-1); }
-  .app-layout-tabs .board-toolbar .chip { white-space: nowrap; }
 }
 
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }

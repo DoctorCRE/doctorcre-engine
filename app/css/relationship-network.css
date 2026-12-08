@@ -83,13 +83,16 @@
 #networkFilters > summary { display: none; }
 #networkFilters > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 #networkOwner:not([hidden]) { display: flex; flex: none; gap: var(--space-1); }
-.relationship-filters .chip { border-color: var(--relationship-edge); }
-/* The chosen owner carries an inset edge, not only a tint, and its focus ring still shows around it. */
-.relationship-filters .chip[aria-pressed="true"] { box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
+.relationship-filters .chip { border-color: transparent; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); }
+@media (hover: hover) {
+  .relationship-filters .chip:hover { background: var(--surface-2); color: var(--fg); }
+}
+/* The chosen owner matches the shared borderless fill and bottom selection mark. */
+.relationship-filters .chip[aria-pressed="true"] { background: var(--surface-3); color: var(--fg); border-color: transparent; box-shadow: inset 0 -2px 0 var(--fg-quiet); }
 
-.relationship-tabs { display: flex; gap: var(--space-2); }
+.relationship-tabs { display: flex; gap: var(--space-1); }
 .relationship-tabs button { font-size: var(--font-size-1); background: transparent; border-color: transparent; color: var(--fg-muted); white-space: nowrap; }
-.relationship-tabs [aria-selected="true"] { color: var(--fg); background: var(--surface-2); border-color: var(--relationship-edge); }
+.relationship-tabs [aria-selected="true"] { color: var(--fg); background: var(--surface-3); border-color: transparent; box-shadow: inset 0 -2px 0 var(--fg-quiet); }
 
 /* Panes: each a heading row, a body and, for the network and directory, a footer action. */
 .relationship-graph-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
@@ -103,12 +106,12 @@
 #networkSummary, .relationship-footer { color: var(--fg-muted); font-size: var(--font-size-1); }
 #networkSummary { flex: none; margin: 0; padding: var(--space-2) var(--space-3) 0; }
 #networkSummary:empty { display: none; }
-.relationship-page .relationship-footer { display: block; flex: none; padding: var(--space-1) var(--space-3); }
+.relationship-page .relationship-footer { display: block; flex: none; padding: var(--space-2) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
+.app-layout-center:has(#networkUpdated) > .app-freshness { display: none; }
 .relationship-canvas { min-width: 0; touch-action: pan-y; }
 .relationship-canvas svg { display: block; width: 100%; height: auto; }
-.relationship-node .node-name,
-.relationship-node .node-territory { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 13px/18px var(--font-text); color: var(--fg); }
-.relationship-node .node-territory { color: var(--fg-muted); }
+.relationship-node .node-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; white-space: normal; overflow-wrap: break-word; font: var(--font-weight-strong) var(--font-size-2)/18px var(--font-text); color: var(--fg); }
+.relationship-node .node-territory { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--font-size-1)/16px var(--font-text); color: var(--fg-muted); }
 .relationship-arrow { fill: var(--fg-quiet); }
 .relationship-edge { fill: none; stroke: var(--fg-quiet); stroke-width: 1.5; }
 .relationship-edge[data-kind="can_introduce"] { stroke: var(--data-2); stroke-dasharray: 5 6; }
@@ -154,7 +157,7 @@
 }
 @media (hover: hover) { .relationship-card:hover { background: var(--surface-2); } }
 .relationship-card[aria-current="true"] { background: var(--surface-2); box-shadow: inset 3px 0 0 var(--fg); }
-.relationship-card strong { font-size: var(--font-size-1); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
+.relationship-card strong { font-size: var(--font-size-2); font-weight: var(--font-weight-strong); overflow-wrap: anywhere; }
 .relationship-card span,
 .relationship-card small { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.45; }
 .relationship-card .intro-route { color: var(--fg); }
@@ -358,6 +361,10 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   /* Focus scrolled into view lands clear of the sticky tab bar. */
   html:has(.relationship-page) { scroll-padding-block-start: calc(var(--tabbar-height) + var(--focus-width)); }
+  .app-layout-main:has(> .relationship-page) { padding-top: var(--space-2); }
+  .relationship-page { gap: var(--space-2); }
+  :is(.relationship-intros, .relationship-directory, #referralsView) { padding: var(--space-2) 0; }
+  :is(.relationship-intros, .relationship-directory, #referralsView) > h2 { margin-bottom: var(--space-1); }
   .relationship-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); width: 100%; }
   #networkSearch { flex: 1 1 0; }
   #networkFilters > summary { display: flex; align-items: center; min-width: var(--touch); min-height: var(--touch); padding-inline: var(--space-2); color: var(--fg); cursor: pointer; }
