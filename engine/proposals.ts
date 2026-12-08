@@ -13,6 +13,7 @@ import {
 	decidableCallProposal,
 	lockOpenDealStep,
 } from "./deals/call-review.ts";
+import { emailConfirmsRecordedEvent } from "./deals/confirmed-event-mail.ts";
 import { readWorkflowSuggestionStep } from "./deals/workflow-suggestion-read.ts";
 import {
 	decisionKey,
@@ -367,8 +368,22 @@ export const proposalJobs = new Hono<NextSaveEnv>()
 			"proposal-store",
 			(b) =>
 				fit(b, shape, ["idempotency_key", "kind", "activity_id", "evidence"]),
-			storeProposal,
-			(result) => (result.existing ? 200 : 201),
+			async (tx, r) => {
+				if (
+					c.get("stamp").job === "mail_capture" &&
+					r.kind === "next_step" &&
+					r.deal_id &&
+					r.what &&
+					(await emailConfirmsRecordedEvent(tx, {
+						activity_id: r.activity_id,
+						deal_id: r.deal_id,
+						what: r.what,
+					}))
+				)
+					return { status: "already_confirmed" };
+				return storeProposal(tx, r);
+			},
+			(result) => (result.proposal_id && !result.existing ? 201 : 200),
 		);
 	})
 	.post("/proposals/:id/decision", (c) =>
