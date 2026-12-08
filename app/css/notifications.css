@@ -20,8 +20,8 @@
 .as-of { color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
 .panel-head .as-of::after { content: none; }
 .as-of:empty { display: none; }
-.title-count { color: var(--fg-muted); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
-.title-count:not(:empty)::before { content: "· "; }
+.title-count { display: inline-flex; align-items: center; margin-inline-start: var(--space-1); padding: 1px 7px; border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg-muted); font-size: 0.75rem; font-weight: var(--font-weight-strong); line-height: 1.4; font-variant-numeric: tabular-nums; }
+.title-count:empty { display: none; }
 
 /* A field, button or chip edge that holds 3:1 against the surface or the ground in every theme; the hairline would not. */
 .updates-shell, #updatesTabs { --updates-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)); }
@@ -77,6 +77,7 @@
 .row-toggle:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-1); }
 /* The time is the last column, so it ends at the same edge on every row whatever the actions hold. */
 .row-meta { grid-area: meta; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); color: var(--fg-quiet); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#feedList .row-meta .row-clock { min-width: 7.5ch; text-align: end; }
 .update-row > .severity-chip { grid-area: chip; }
 .note-subject { grid-area: detail; min-width: 0; margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .row-act { grid-area: act; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-3); }

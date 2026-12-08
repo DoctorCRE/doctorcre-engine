@@ -305,7 +305,7 @@ function notificationRow(card) {
       : null,
     title: card.reason,
     detail: card.subject,
-    meta: [unreadRow ? unreadDot() : null, quiet, el("span", { class: "row-clock" }, card.clock)],
+    meta: [quiet, unreadRow ? unreadDot() : null, el("span", { class: "row-clock" }, card.clock)],
     actions: [notificationLink(card, beside, unread), notificationAction(card, unread), readMark(card, unread)],
     more: [
       deliveryList(card.delivery),

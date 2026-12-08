@@ -68,17 +68,21 @@ function Cell({
   label,
   value,
   detail,
+  tone,
   onClick,
 }: {
   label: string;
   value: string;
   detail: string;
+  tone?: Badge["tone"] | undefined;
   onClick: () => void;
 }) {
   return (
     <button type="button" className="marketing-cell" onClick={onClick}>
       <span className="marketing-cell-label">{label}</span>
-      <span className="marketing-cell-value">{value}</span>
+      <span className="marketing-cell-value" data-tone={tone}>
+        {value}
+      </span>
       <span className="marketing-cell-detail">{detail}</span>
     </button>
   );
@@ -116,6 +120,7 @@ export function StatusStrip({
       : syncs.state === "failed"
         ? "Unavailable"
         : (syncBadges[sync?.outcome ?? "no_run"]?.label ?? words(sync?.outcome));
+  const syncTone = syncs.state === "ready" ? syncBadges[sync?.outcome ?? "no_run"]?.tone : undefined;
   return (
     <section className="marketing-strip" aria-label="Your status">
       <Cell
@@ -136,6 +141,7 @@ export function StatusStrip({
         label="Your LinkedIn sync"
         value={syncValue}
         detail={sync ? ranOn(sync.run_on, today) : "LinkedIn day 7"}
+        tone={syncTone}
         onClick={onSync}
       />
       <Cell

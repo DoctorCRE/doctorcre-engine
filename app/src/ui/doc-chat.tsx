@@ -5053,7 +5053,12 @@ function LeadJobs({
                   </button>
                 )}
                 {activeChild(job) && (
-                  <button className="btn" type="button" disabled={busy} onClick={() => change(job, { kind: "cancel" })}>
+                  <button
+                    className="btn btn-quiet"
+                    type="button"
+                    disabled={busy}
+                    onClick={() => change(job, { kind: "cancel" })}
+                  >
                     Cancel
                   </button>
                 )}
@@ -6308,7 +6313,7 @@ function DocChat() {
                     (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
                   return (
                     <button
-                      className="btn doc-chat__model-trigger"
+                      className="btn btn-quiet doc-chat__model-trigger"
                       ref={modelPickerButton}
                       type="button"
                       aria-label={`Choose Doc model: ${modelLabel}`}
@@ -6324,7 +6329,7 @@ function DocChat() {
                 <>
                   {childParent && (
                     <button
-                      className="btn"
+                      className="btn btn-quiet"
                       type="button"
                       aria-expanded={!!addingJobsFor}
                       onClick={() => setAddingJobsFor(addingJobsFor ? undefined : childParent)}
@@ -6332,7 +6337,12 @@ function DocChat() {
                       {addingJobsFor ? "Close lead job form" : "Add lead jobs"}
                     </button>
                   )}
-                  <button className="btn" type="button" aria-haspopup="dialog" onClick={() => setSharing(true)}>
+                  <button
+                    className="btn btn-quiet"
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={() => setSharing(true)}
+                  >
                     Share read-only copy
                   </button>
                 </>

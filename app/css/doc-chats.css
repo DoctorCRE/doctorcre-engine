@@ -118,6 +118,10 @@
   background: var(--surface-2);
   color: var(--fg);
 }
+.doc-chat__job-queue .doc-chat__job-actions button.btn[aria-expanded] {
+  background: var(--surface-3);
+  color: var(--fg);
+}
 .doc-chat__chat-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .doc-chat__time-short { display: none; }
 .doc-chat__chats time { flex: none; order: 2; color: var(--fg-quiet); font-size: var(--font-size-1); }
@@ -148,6 +152,10 @@
 .doc-chat__older[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; color: var(--fg-quiet); background: transparent; }
 .doc-chat__scrim { display: none; }
 .doc-chat__empty { margin: 0; color: var(--fg-muted); }
+.doc-chat__toolbar .btn-quiet {
+  font-weight: var(--font-weight-regular);
+  padding-inline: var(--space-2);
+}
 .doc-chat__actions {
   display: flex;
   align-items: center;
@@ -948,7 +956,7 @@
   }
   .doc-chat__scroll { padding-inline: var(--space-4); }
   .doc-chat__scroll::before, .doc-chat__scroll::after { margin-inline: calc(-1 * var(--space-4)); }
-  .doc-chat__turns { padding-block: var(--space-4); }
+  .doc-chat__turns { padding-block: var(--space-5) var(--space-4); }
   .doc-chat__layout > section > :is(.doc-chat__empty, [role="status"]:not(:empty), .doc-chat__actions:not(.doc-chat__toolbar):not(:empty)) { padding-inline: var(--space-4); }
   .doc-chat__scroll > .doc-chat__empty { padding-block-start: var(--space-4); }
   .doc-chat__dock { padding: var(--space-2) var(--space-4) var(--space-3); }

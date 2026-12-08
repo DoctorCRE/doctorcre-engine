@@ -37,6 +37,10 @@
 @media (pointer: coarse) {
   .home-date-icon { inline-size: 44px; block-size: 44px; }
 }
+@media (max-width: 600px) {
+  .home-utility { display: flex; justify-content: flex-start; align-items: center; gap: var(--space-3); }
+  .home-utility-date { display: flex; align-items: center; gap: var(--space-2); }
+}
 
 /* A row's category tag leads its context line, so the title keeps the row's full width; the clamped line flows beside it. */
 .inbox-row > .inbox-copy > .home-tag {

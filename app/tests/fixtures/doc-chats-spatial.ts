@@ -32,7 +32,7 @@ const suiteA = deal(1, "Example suite A");
 const suiteB = deal(2, "Example suite B");
 const suiteC = deal(3, "Example suite C with a long made-up building name");
 const paragraph = (index: number) =>
-  `Example paragraph ${index}. The sample landlord offered a made-up rent with an example escalation, and the demo tenant asked for a longer free-rent period before the example permit review closes. The fixture broker expects a signed letter within two weeks.`;
+  `Example paragraph ${index}. The sample landlord offered a made-up rent with an example escalation, and the demo tenant asked for a longer free-rent period before the example permit review closes. The fixture advisor expects a signed letter within two weeks.`;
 
 const turn = (index: number, question: string, answer: Json): Json => ({
   id: uuid(9100 + index),
