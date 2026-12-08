@@ -75,22 +75,22 @@ test("the old Tours index leads to the Deals board", async () => {
   assert.equal(response.headers.get("location"), "/deals?tours-moved=1");
 });
 
-test("the menu shows Calendar once, between Leads and Vendors, and marks it current on Calendar", () => {
+test("the menu marks More and Calendar current on the Calendar route", () => {
   const shell = appShellMarkup("/calendar");
   const menu = shell.slice(shell.indexOf('aria-label="Primary navigation"'), shell.indexOf('class="app-shell-more-list"'));
   assert.deepEqual([...menu.matchAll(/(?:data-app-nav-item|app-shell-more-toggle)[^>]*aria-label="([^"]+)"/g)].map(match => match[1]),
-    ["Home", "Deals", "Leads", "Calendar", "Vendors", "More"]);
-  const calendar = [...shell.matchAll(/<a data-app-nav-item aria-label="Calendar"[^>]*>/g)].map(match => match[0]);
-  assert.equal(calendar.length, 1);
-  assert.match(calendar[0], /href="\/calendar" aria-current="page"/);
-  assert.doesNotMatch(shell, /app-shell-more-current/);
+    ["Home", "Deals", "Leads", "Marketing", "Vendors", "More"]);
+  assert.match(menu, /app-shell-more-toggle app-shell-more-current/);
+  const more = shell.match(/<div class="app-shell-more-list" hidden>(.*?)<\/div>/s)[1];
+  assert.deepEqual([...more.matchAll(/data-app-nav-item[^>]*aria-label="([^"]+)"/g)].map(match => match[1]),
+    ["Calendar", "Clients", "Relationships", "Invoices", "Closing anniversaries", "Updates"]);
+  assert.match(more, /aria-label="Calendar"[^>]*href="\/calendar" aria-current="page"/);
 });
 
-test("the shell lists secondary destinations under More", () => {
-  const shell = appShellMarkup("/calendar");
-  for (const name of ["Updates", "Relationships", "Invoices", "Closing anniversaries"]) {
-    assert.match(shell, new RegExp(`aria-label="${name}"[^>]*href="[^"]+".*?<span class="app-shell-nav-label">${name}</span>`));
-  }
+test("the menu marks Marketing current on the Marketing route", () => {
+  const shell = appShellMarkup("/marketing");
+  assert.match(shell, /aria-label="Marketing"[^>]*href="\/marketing" aria-current="page"/);
+  assert.doesNotMatch(shell, /app-shell-more-current/);
 });
 
 test("legacy search and board links retain the query after redirection", async () => {

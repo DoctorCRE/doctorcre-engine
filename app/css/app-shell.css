@@ -137,7 +137,7 @@ body.has-app-layout, html[data-first-paint] body { margin: 0; padding: 0 0 var(-
 .app-shell-brand svg { width: 30px !important; height: 30px !important; }
 .app-shell-menu { order: 0 !important; flex: 1 !important; width: 100%; min-height: 0; }
 .app-shell-navigation { display: flex !important; flex-direction: column; align-items: center; gap: var(--space-1); padding: 0; overflow: visible; max-height: none; background: transparent; position: static !important; border: 0; box-shadow: none; width: 100%; }
-.app-shell-navigation > a, .app-shell-more-toggle { display: grid; place-items: center; width: calc(var(--layout-rail) - 12px - var(--space-2)); min-height: var(--touch); height: var(--touch); padding: 2px 0 !important; align-content: center; gap: 2px; color: var(--fg-muted); border: 0; border-radius: var(--radius-2); background: transparent; cursor: pointer; position: relative; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
+.app-shell-navigation > a, .app-shell-more-toggle { display: grid; place-items: center; width: calc(var(--layout-rail) - 12px - var(--space-1)); min-height: var(--touch); height: var(--touch); padding: 2px 0 !important; align-content: center; gap: 2px; color: var(--fg-muted); border: 0; border-radius: var(--radius-2); background: transparent; cursor: pointer; position: relative; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
 .app-shell-nav-label { font: var(--font-weight-strong) 10px/1.15 var(--font-text); }
 @media (hover: hover) { .app-shell-navigation > a:hover, .app-shell-more-toggle:hover { color: var(--fg); background: var(--surface-2); } }
 /* Current location: a filled tone step and a short ink bar, never the accent. */
@@ -172,6 +172,7 @@ html[data-first-paint] #appShell :is(.app-shell-search, [data-pref="theme"], #co
 .app-layout-sidebar-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 48px; box-sizing: border-box; border-bottom: var(--hairline-width) solid var(--hairline); margin-bottom: var(--space-4); }
 .app-layout-sidebar-head h2 { margin: 0; font: var(--font-weight-strong) var(--font-size-2)/1.2 var(--font-text); letter-spacing: 0; color: var(--fg); }
 .app-layout button:focus-visible, .app-layout a:focus-visible, .app-shell-header :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
+.app-shell-navigation > a:focus-visible, .app-shell-more-toggle:focus-visible { outline-offset: calc(var(--focus-width) * -1); }
 .app-layout-sidebar-head button, :is(#appSidebarToggle, #appTodayToggle) { display: grid; place-items: center; flex: none; width: var(--touch); height: var(--touch); border: var(--hairline-width) solid transparent; border-radius: var(--radius-2); background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out), transform var(--duration-press) var(--ease-out); }
 @media (hover: hover) { .app-layout-sidebar-head button:hover, :is(#appSidebarToggle, #appTodayToggle):hover { background: var(--surface-2); color: var(--fg); } }
 .app-layout-sidebar-head button:active, :is(#appSidebarToggle, #appTodayToggle):active { transform: scale(var(--press-scale)); }
@@ -368,13 +369,11 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-shell-brand { display: none; }
   .app-shell-menu { grid-column: 1; grid-row: 1; min-width: 0; flex: none !important; }
   .app-shell-navigation { flex-direction: row; justify-content: space-between; gap: 0; overflow-x: auto; }
-  .app-shell-navigation > a { flex: 1 1 0; }
+  .app-shell-navigation > a { flex: 1 0 auto; }
   .app-shell-more { flex: none; }
   .app-shell-navigation > a, .app-shell-more-toggle { width: auto; min-width: var(--touch); height: var(--touch); min-height: var(--touch); font-size: var(--font-size-3); padding: var(--space-1) !important; grid-template-rows: auto auto; align-content: center; gap: 0; }
-  .app-shell-navigation > a .app-shell-nav-label, .app-shell-more-toggle .app-shell-nav-label { font-size: 12px; }
+  .app-shell-navigation > a .app-shell-nav-label, .app-shell-more-toggle .app-shell-nav-label { font-size: 0.75rem; }
   .app-shell-navigation > a[aria-current=page]::before, .app-shell-more-current::before { left: 10px; right: 10px; top: auto; bottom: -3px; width: auto; height: 2px; }
-  /* The bar scrolls sideways and clips anything drawn outside it, so each focus ring sits inside its button. */
-  .app-shell-navigation > a:focus-visible, .app-shell-more-toggle:focus-visible { outline-offset: calc(var(--focus-width) * -1); }
   /* The shared bar sticks to the top of the page, so keyboard focus scrolls clear of it. */
   html:has(.app-layout-tabbar :is(a, button, input, select, textarea)) { scroll-padding-block-start: var(--tabbar-height); }
   .app-shell-controls { flex-direction: row; grid-column: 2; grid-row: 1; gap: var(--space-1) !important; }
@@ -413,14 +412,19 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
 
 /* Keep controls visible while navigation scrolls at short viewport heights. */
 @media (min-width: 761px) and (not ((hover: none) and (pointer: coarse) and (max-width: 1023px))) {
-  .app-shell-menu { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; padding: 4px; scroll-padding-block: 4px; }
+  .app-shell-menu { overflow-y: auto; overflow-x: hidden; scrollbar-width: thin; padding: 4px 2px; scroll-padding-block: 4px; }
   .app-shell-brand, .app-shell-navigation > a, .app-shell-more-toggle, .app-shell-search { flex-shrink: 0; }
   .app-shell-menu { flex: 1 1 0 !important; min-height: 0; }
 }
 
 @media (max-width: 360px) {
-  .app-shell-header { padding-inline: var(--space-1) !important; }
+  .app-shell-header { padding-inline: 2px !important; }
   .app-shell-navigation > a, .app-shell-more-toggle { padding-inline: 0 !important; }
+}
+
+@media (max-width: 330px) {
+  .app-shell-header { padding-inline: 0 !important; }
+  .app-shell-navigation > a .app-shell-nav-label, .app-shell-more-toggle .app-shell-nav-label { letter-spacing: -0.04em; }
 }
 
 .app-shell-control[hidden] { display: none; }
