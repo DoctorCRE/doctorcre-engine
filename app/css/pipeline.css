@@ -564,6 +564,7 @@ button.client-portal-link:disabled { cursor: wait; }
     .app-layout-tabs:has(.board-toolbar)::after { display: block; }
   }
   .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 0 0 auto; min-width: max-content; flex-wrap: nowrap; gap: var(--space-1); padding-inline-end: 0; }
+  .app-layout-tabs > .board-toolbar[data-layout-slot]:has(#boardTimelineTools:not([hidden])) { flex: 1 1 auto; min-width: 0; flex-wrap: wrap; }
   .app-layout-tabs .board-toolbar .chip-bar { flex: none; flex-wrap: nowrap; gap: 2px; }
   .app-layout-tabs .board-toolbar .chip,
   .app-layout-tabs .board-toolbar select { padding-inline: var(--space-1); font-size: var(--font-size-1); white-space: nowrap; }

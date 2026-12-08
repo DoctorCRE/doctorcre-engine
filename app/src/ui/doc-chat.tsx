@@ -6301,19 +6301,25 @@ function DocChat() {
                   <Icon path={icons.find} />
                 </button>
               )}
-              {modelPicker && (
-                <button
-                  className="btn doc-chat__model-trigger"
-                  ref={modelPickerButton}
-                  type="button"
-                  title="Choose Doc model"
-                  aria-haspopup="dialog"
-                  onClick={() => setModelPickerOpen(true)}
-                >
-                  {chosenModel?.label ??
-                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model")}
-                </button>
-              )}
+              {modelPicker &&
+                (() => {
+                  const modelLabel =
+                    chosenModel?.label ??
+                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
+                  return (
+                    <button
+                      className="btn doc-chat__model-trigger"
+                      ref={modelPickerButton}
+                      type="button"
+                      aria-label={`Choose Doc model: ${modelLabel}`}
+                      title="Choose Doc model"
+                      aria-haspopup="dialog"
+                      onClick={() => setModelPickerOpen(true)}
+                    >
+                      {modelLabel}
+                    </button>
+                  );
+                })()}
               {id && (
                 <>
                   {childParent && (

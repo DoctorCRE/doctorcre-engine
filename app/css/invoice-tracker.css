@@ -212,6 +212,7 @@ body { background: var(--ground); color: var(--fg); }
   .invoice-controls input { flex: none; width: 6.5rem; padding-inline: var(--space-2); }
   .invoice-controls :is(select, button) { flex: none; padding-inline: var(--space-2); }
   .invoice-controls .invoice-chip { flex: none; gap: 3px; padding-inline: 5px; }
+  .invoice-controls .invoice-chip:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 }
 @media (min-width: 1024px) {
   /* The frame's top edge is the seam under the filters. */

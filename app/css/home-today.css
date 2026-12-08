@@ -772,7 +772,7 @@ details.home-today-row > :not(summary) {
 
 @media (pointer: fine) and (max-height: 700px) {
   .home-redesigned .home-columns > .home-today > .home-today-list { padding: var(--space-1) var(--space-3); gap: 2px; }
-  .home-redesigned .home-columns > .home-today .home-today-row > summary { padding: 2px var(--space-2); min-height: 26px; }
+  .home-redesigned .home-columns > .home-today .home-today-row > summary { padding: 2px var(--space-2); min-height: 34px; }
   .home-redesigned .home-columns > .home-today .home-today-title { line-height: 17px; }
   .home-redesigned .home-columns > .home-today .home-now-line { padding-block: 0; }
 }

@@ -55,6 +55,13 @@ function canvasPositions({ nodes, cols, width, positions }) {
   }));
 }
 
+function cubicMidpoint(p0, p1, p2, p3) {
+  return {
+    x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8,
+    y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8,
+  };
+}
+
 function computeEdgePath(a, b, width) {
   const cx = NODE_WIDTH / 2;
   const cy = NODE_HEIGHT / 2;
@@ -66,7 +73,9 @@ function computeEdgePath(a, b, width) {
     const start = { x: a.x + cx + sxDir * (HALF_X - 24), y: a.y };
     const end = { x: b.x + cx - sxDir * (HALF_X - 24), y: b.y - 2 };
     const archY = Math.max(6, Math.min(a.y, b.y) - 28);
-    return { d: `M${start.x},${start.y} C${start.x + sxDir * 32},${archY} ${end.x - sxDir * 32},${archY} ${end.x},${end.y}`, curved: true };
+    const c1 = { x: start.x + sxDir * 32, y: archY };
+    const c2 = { x: end.x - sxDir * 32, y: archY };
+    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
   }
   const isSameColSkip = Math.abs(dy) > ROW_STEP * 1.1 && Math.abs(dx) <= COL_STEP * 0.5;
   if (isSameColSkip) {
@@ -75,7 +84,9 @@ function computeEdgePath(a, b, width) {
     const start = { x: a.x + cx + side * HALF_X, y: a.y + cy + syDir * (HALF_Y - 14) };
     const end = { x: b.x + cx + side * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 14) };
     const archX = Math.max(8, Math.min(width - 8, start.x + side * 26));
-    return { d: `M${start.x},${start.y} C${archX},${start.y + syDir * 24} ${archX},${end.y - syDir * 24} ${end.x},${end.y}`, curved: true };
+    const c1 = { x: archX, y: start.y + syDir * 24 };
+    const c2 = { x: archX, y: end.y - syDir * 24 };
+    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
   }
   const isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5;
   if (isLongDiag) {
@@ -84,13 +95,15 @@ function computeEdgePath(a, b, width) {
     const start = { x: a.x + cx + sxDir * HALF_X, y: a.y + cy + syDir * (HALF_Y - 10) };
     const end = { x: b.x + cx - sxDir * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 10) };
     const corrY = (a.y + b.y) / 2 + cy + (syDir > 0 ? -7 : 7);
-    return { d: `M${start.x},${start.y} C${start.x + sxDir * 26},${corrY} ${end.x - sxDir * 26},${corrY} ${end.x},${end.y}`, curved: true };
+    const c1 = { x: start.x + sxDir * 26, y: corrY };
+    const c2 = { x: end.x - sxDir * 26, y: corrY };
+    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
   }
   const tStart = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1);
   const tEnd = 1 / Math.max(Math.abs(dx) / (HALF_X + 2), Math.abs(dy) / (HALF_Y + 2), 1);
   const start = { x: a.x + cx + dx * tStart, y: a.y + cy + dy * tStart };
   const end = { x: b.x + cx - dx * tEnd, y: b.y + cy - dy * tEnd };
-  return { d: `M${start.x},${start.y} L${end.x},${end.y}`, curved: false };
+  return { d: `M${start.x},${start.y} L${end.x},${end.y}`, curved: false, mid: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } };
 }
 
 function edgeMarkerEnd(kind) {
@@ -111,7 +124,7 @@ function buildGraphLines({ edges, visiblePositions, viewNodes, width, svg }) {
   for (const e of edges) {
     const a = visiblePositions.get(e.from);
     const b = visiblePositions.get(e.to);
-    const { d, curved } = computeEdgePath(a, b, width);
+    const { d, curved, mid } = computeEdgePath(a, b, width);
     const label = EDGE_LABELS[e.kind];
     const introducer = e.via && viewNodes.find((node) => node.id === e.via)?.name;
     const isSemantic = e.kind === "referred" || e.kind === "referral" || e.kind === "can_introduce";
@@ -131,7 +144,7 @@ function buildGraphLines({ edges, visiblePositions, viewNodes, width, svg }) {
       const v = visiblePositions.get(e.via);
       buckets.neutralStraight.push(svg("path", {
         class: "relationship-edge",
-        d: `M${v.x + cx},${v.y + cy}L${(a.x + b.x) / 2 + cx},${(a.y + b.y) / 2 + cy}`,
+        d: `M${v.x + cx},${v.y + cy}L${mid.x},${mid.y}`,
         "stroke-dasharray": "3 5",
       }, svg("title", null, "Introducer")));
     }
