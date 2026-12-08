@@ -602,6 +602,140 @@ test("a deal without linked properties returns an empty list", async () => {
 	assert.partialDeepStrictEqual(await response.json(), { properties: [] });
 });
 
+test("Deal Detail leaves unrecorded channels, vitals, and status empty", async () => {
+	const response = await get(`/deals/${id(34)}`, "next");
+	assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(await response.json(), {
+		client_phone: null,
+		client_email: null,
+		participants: [],
+		vitals: {
+			target_size_min_sf: null,
+			target_size_max_sf: null,
+			target_move_in_on: null,
+			estimated_fee: null,
+		},
+		stand_summary: null,
+	});
+});
+
+test("Deal Detail reads saved contacts, actual visits, targets, and current status", async (t) => {
+	const fixture = copyTest();
+	await fixture.setup();
+	t.after(fixture.cleanup);
+	const owner = id(900);
+	const client = id(901);
+	const contact = id(902);
+	const noChannels = id(903);
+	const deal = id(904);
+	const otherDeal = id(905);
+	const visited = id(906);
+	const skipped = id(907);
+	const cancelled = id(908);
+	await fixture.db.query(`
+		begin;
+		set local engine.job = 'old_system';
+		insert into role (slug, label) values ('client', 'Client'), ('listing_agent', 'Listing agent') on conflict do nothing;
+		insert into deal_kind (slug, label) values ('lease', 'Lease') on conflict do nothing;
+		insert into phase (slug, label) values ('negotiation', 'Negotiating') on conflict do nothing;
+		insert into how_found (slug, label) values ('referral', 'Referral') on conflict do nothing;
+		insert into party (id, kind, name, how_found) values
+			('${owner}', 'person', 'Example Partner', null), ('${client}', 'person', 'Example Client', 'referral'),
+			('${contact}', 'person', 'Example Contact', null), ('${noChannels}', 'person', 'Example Other Contact', null);
+		insert into app_user (id, slug, is_account_partner) values ('${owner}', 'partner_one', true);
+		insert into party_role (party_id, role) values ('${client}', 'client');
+		insert into deal (id, name, kind, owner_user_id) values
+			('${deal}', 'Example Search', 'lease', '${owner}'), ('${otherDeal}', 'Example Other Search', 'lease', '${owner}');
+		insert into deal_party (deal_id, party_id, role) values
+			('${deal}', '${client}', 'client'), ('${deal}', '${contact}', 'listing_agent'), ('${deal}', '${noChannels}', 'listing_agent');
+		insert into party_phone (party_id, number, label, is_primary, created_at) values
+			('${contact}', '+12025550101', 'work', true, '2025-01-01'), ('${contact}', '+12025550102', 'mobile', false, '2025-01-02');
+		insert into party_email (id, party_id, address, label, created_at) values
+			('${id(910)}', '${contact}', 'older@example.test', 'work', '2025-01-01'),
+			('${id(911)}', '${contact}', 'alternate@example.test', 'personal', '2025-01-02'),
+			('${id(912)}', '${contact}', 'current@example.test', 'work', '2025-01-02'),
+			('${id(913)}', '${client}', 'client@example.test', 'work', '2025-01-02');
+		insert into property (id, address) values
+			('${visited}', '100 Example Way'), ('${skipped}', '200 Example Way'), ('${cancelled}', '300 Example Way');
+		insert into deal_property (deal_id, property_id) values ('${deal}', '${visited}'), ('${deal}', '${skipped}'), ('${deal}', '${cancelled}');
+		insert into activity (id, kind, happened_at) values
+			('${id(914)}', 'meeting', '2025-01-15T16:00Z'), ('${id(915)}', 'meeting', '2025-01-17T17:00Z'),
+			('${id(916)}', 'meeting', '2025-01-18T17:00Z'), ('${id(917)}', 'email', '2025-01-16T17:00Z');
+		insert into activity_about (activity_id, deal_id, property_id) values
+			('${id(914)}', '${deal}', null), ('${id(914)}', null, '${visited}'),
+			('${id(915)}', '${deal}', null), ('${id(915)}', null, '${visited}'),
+			('${id(916)}', '${otherDeal}', null), ('${id(916)}', null, '${skipped}'), ('${id(917)}', '${deal}', null);
+		insert into tour_plan (id, deal_id, planned_on) values
+			('${id(918)}', '${deal}', '2025-01-14'), ('${id(919)}', '${deal}', '2025-01-16'),
+			('${id(920)}', '${deal}', '2025-01-18'), ('${id(921)}', '${otherDeal}', '2025-01-18'),
+			('${id(922)}', '${deal}', '2025-01-19');
+		insert into tour_stop (tour_plan_id, property_id, position) values
+			('${id(918)}', '${skipped}', 1), ('${id(919)}', '${visited}', 1), ('${id(920)}', '${cancelled}', 1),
+			('${id(921)}', '${skipped}', 1), ('${id(922)}', '${skipped}', 1);
+		update tour_plan set completed_activity_id = '${id(914)}' where id = '${id(918)}';
+		update tour_plan set completed_activity_id = '${id(915)}' where id = '${id(919)}';
+		update tour_plan set completed_activity_id = '${id(916)}' where id = '${id(921)}';
+		update tour_plan set cancelled_at = '2025-01-16' where id = '${id(920)}';
+		insert into email (activity_id, message_id, sender, subject, body, conversation_id)
+		values ('${id(917)}', '<status@example.test>', 'sender@example.test', 'Example update', 'Example message', 'example-status');
+		insert into email_mailbox (activity_id, user_id) values ('${id(917)}', '${owner}');
+		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2025-01-16T18:00Z', 'negotiation');
+		insert into offer (deal_id, property_id, round, from_party_id, from_role, offered_at)
+		values ('${deal}', '${visited}', 1, '${contact}', 'listing_agent', '2025-01-16T17:00Z');
+		insert into space_need (deal_id, name, min_sf, max_sf, created_at) values
+			('${deal}', 'Example prior search', 800, 900, '2025-01-01'), ('${deal}', 'Example revised search', 1200.5, 1600, '2025-01-02'),
+			('${deal}', 'Example parking requirement', null, null, '2025-01-03');
+		insert into commission (deal_id, expected) values ('${deal}', 1234.56);
+		insert into next_step (deal_id, what) values ('${deal}', 'Review proposal ${id(923)}');
+		set local engine.job = '';
+		set local engine.user_id = '${owner}';
+		insert into deal_plan_date (deal_id, todo, target_on) values ('${deal}', 'move_in', '2025-06-01');
+		insert into critical_date (id, deal_id, kind, due_on, source) values ('${id(924)}', '${deal}', 'due_diligence', '2025-02-01', 'Example offer');
+		update critical_date set status = 'open' where id = '${id(924)}';
+		commit;
+	`);
+	const page = await nextPartnerRead(
+		fixture.connectionString,
+		"partner_one",
+		(tx, viewer) => readNextDealDetail(tx, deal, viewer),
+	);
+	assert.partialDeepStrictEqual(page, {
+		client_phone: null,
+		client_email: "client@example.test",
+		participants: [
+			{
+				role: "listing_agent",
+				party_id: contact,
+				actor: null,
+				name: "Example Contact",
+				phone: "+12025550101",
+				email: "current@example.test",
+			},
+			{
+				role: "listing_agent",
+				party_id: noChannels,
+				actor: null,
+				name: "Example Other Contact",
+				phone: null,
+				email: null,
+			},
+		],
+		properties: [
+			{ id: visited, toured: true, toured_at: "2025-01-17T17:00:00.000Z" },
+			{ id: skipped, toured: false, toured_at: null },
+			{ id: cancelled, toured: false, toured_at: null },
+		],
+		vitals: {
+			target_size_min_sf: 1200.5,
+			target_size_max_sf: 1600,
+			target_move_in_on: "2025-06-01",
+			estimated_fee: 1234.56,
+		},
+		stand_summary:
+			"The deal is in the Negotiating phase. The record shows 1 open offer, 1 open next step, a due diligence deadline on 2025-02-01, and the latest email dated 2025-01-16.",
+	});
+});
+
 test("both partners see a deal's active client website", async () => {
 	for (const partner of ["partner_one", "partner_two"]) {
 		const response = await get(`/deals/${id(30)}`, "next", partner);
