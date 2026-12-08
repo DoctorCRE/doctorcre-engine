@@ -36,16 +36,19 @@ const HALF_X = NODE_WIDTH / 2 + 5;
 const HALF_Y = NODE_HEIGHT / 2 + 5;
 
 function estimateNodeHeight(node) {
+  const charWidth = (ch) => (/[ilIjt1.,' ]/.test(ch) ? 4.5 : /[mwMWGDOQ@]/.test(ch) ? 9.8 : 7.8);
+  const wordWidth = (word) => [...word].reduce((sum, ch) => sum + charWidth(ch), 0);
   const words = String(node?.name || "").trim().split(/\s+/).filter(Boolean);
   let lines = 1;
-  let lineLen = 0;
+  let lineWidth = 0;
   for (const word of words) {
-    const next = lineLen ? lineLen + 1 + word.length : word.length;
-    if (lineLen && next > 19) {
+    const w = wordWidth(word);
+    const next = lineWidth ? lineWidth + 4.5 + w : w;
+    if (lineWidth && next > 138) {
       lines = 2;
       break;
     }
-    lineLen = next;
+    lineWidth = next;
   }
   const hasTerritory = Boolean(node?.territory);
   return 28 + lines * 18 + (hasTerritory ? 18 : 0) + 10;
