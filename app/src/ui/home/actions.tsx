@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { formatFullCentralDate, formatShortCentralDate, isReplyQueueItem, type MovesFilter } from "./bento.ts";
+import { formatCentralWeekday, formatFullCentralDate, isReplyQueueItem, type MovesFilter } from "./bento.ts";
 import type { InboxItem } from "./inbox";
 
 // On a computer the date and actions join the top bar, so the first task starts in the fold (flows B1).
@@ -46,11 +46,9 @@ export function HomeActions({ today, inert = false }: { today: string; inert?: b
   const actions = (
     <section aria-label="Home actions" className="home-utility" inert={inert || undefined}>
       <div className="home-utility-date">
+        {/* The calendar page beside it shows the month and day, so the visible words name only the weekday. */}
         <h1 tabIndex={-1} aria-label={formatFullCentralDate(today)}>
-          <time dateTime={today}>
-            <span className="home-phone-hide">{formatFullCentralDate(today)}</span>
-            <span className="home-phone-only">{formatShortCentralDate(today)}</span>
-          </time>
+          <time dateTime={today}>{formatCentralWeekday(today)}</time>
         </h1>
         <CalendarDateIcon today={today} />
       </div>

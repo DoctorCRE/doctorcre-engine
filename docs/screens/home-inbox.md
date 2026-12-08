@@ -6,11 +6,11 @@ Home answers what the partner can do, decide or wait for today. The Dashboard pu
 
 Each tile owns an independent read. If one fails, keep its last successful view visible with a specific retry message. Peers can still update. On a phone, preserve the same exact work and decisions in reading order. An empty tile and unavailable work require different treatments.
 
-The top bar shows the Central date beside a calendar page with today's month and day, which opens Calendar. Cover sits in the account menu's Workspace group, not the top bar. Home draws no summary strip, sweep strip, critical-date status or lead line: column headers carry counts and open the full Focus Window. On a computer Home is three equal columns and never scrolls (owner, 2026-12-04 and 2026-12-07): Email, Your Moves, and Today's Schedule in the top third of the last column above the Deal Board and Lead Board snapshots. Tiles meet flush, each keeps its frame and scrolls its own rows, and an omitted column's place goes to its neighbour. On a phone the tiles stack in that order; Email previews four rows and Your Moves five steps. A confirmed empty Email or Your Moves is omitted.
+The top bar shows the Central weekday beside a calendar page with today's month and day, which opens Calendar; the heading's accessible name carries the full date (owner, 2026-12-07). Cover sits in the account menu's Workspace group, not the top bar. Home draws no summary strip, sweep strip, critical-date status or lead line: column headers carry counts and open the full Focus Window. On a computer Home is three equal columns and never scrolls (owner, 2026-12-04 and 2026-12-07): Email, Your Moves, and Today's Schedule above the Deal Board and Lead Board snapshots in the last column, where the snapshots keep their counts' height and the schedule takes the rest. Each tile is a separate card on the page ground with its own header band, scrolls its own rows, and an omitted column's place goes to its neighbour. On a phone the tiles stack in that order; Email previews four rows and Your Moves five steps. A confirmed empty Email or Your Moves is omitted.
 
 ## Rows
 
-Every row is a title over a context line led by a colour-coded category tag, and a click anywhere on it opens the item; a right-click or a long-press opens the row's quick menu. No row expands in place or carries a checkbox: choosing a deal for an email, checklist items and other decisions happen in the opened item. Snooze and Drop show on hover or focus, and a step's Mark done shows on keyboard focus or by touch; with a pointer, Mark done is in the opened item.
+Every row is a title over a context line led by a colour-coded category tag, both shown in full and wrapping rather than cut short, so an item reads without being opened (owner, 2026-12-07). Doc questions, overdue steps and ready drafts carry a left bar in their tag's colour so the eye lands on them first. A click anywhere on a row opens the item; a right-click or a long-press opens the row's quick menu. No row expands in place or carries a checkbox: choosing a deal for an email, checklist items and other decisions happen in the opened item. Snooze and Drop show on hover or focus, and a step's Mark done shows on keyboard focus or by touch; with a pointer, Mark done is in the opened item.
 
 ## Email
 
@@ -26,11 +26,11 @@ Waiting means the partner cannot act yet. Keep the reason or expected return vis
 
 ## Today's Schedule
 
-Use Central time. A meeting that runs past midnight stays on its start day. An ended meeting can need outcome review without becoming an overdue step. Access to a shared meeting does not imply access to unrelated mail.
+Use Central time. Each event is an evenly bordered row; an ended one drops its fill and says Ended, and the next shows how soon it starts. A meeting that runs past midnight stays on its start day. An ended meeting can need outcome review without becoming an overdue step. Access to a shared meeting does not imply access to unrelated mail.
 
 ## Deal Board and Lead Board
 
-The Deal Board snapshot counts the engine's active deals, the deals needing attention, those with no next step and the Monday review's parked deals, and opens Deals. The full Deals Needing Attention list lives on Deals. The Lead Board snapshot counts the Leads board's New from email and Follow-up late badges and its Outreach Active leads, and opens Leads. An unavailable count is left out or said to be unavailable, never guessed; a failed refresh keeps the last counts and says they may be out of date.
+The Deal Board snapshot counts the board's active, non-parked Local Deals from Research onward in four tiles (owner, 2026-12-07): Active, Negotiating, Site Selection (Research and Site Selection) and Closing Soon (Legal, Due Diligence and Closing), where Active is the sum of the other three. Prospects, parked and closed deals and National Accounts are left out. The whole card opens Deals. The full Deals Needing Attention list lives on Deals. The Lead Board snapshot counts the Leads board's New from email and Follow-up late badges and its Outreach Active leads, and opens Leads. An unavailable count is left out or said to be unavailable, never guessed; a failed refresh keeps the last counts and says they may be out of date.
 
 ## Coming up
 

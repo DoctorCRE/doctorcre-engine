@@ -2187,7 +2187,7 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
 });
 
 for (const width of [390, 1440]) {
-  test(`Home limits a 90-character Reminders action to ${width === 390 ? 'two lines' : 'one line'} and shows it in full when opened at ${width}px`, async t => {
+  test(`Home shows a 90-character Reminders action in full on its row and when opened at ${width}px`, async t => {
     const { page, open, state } = await dashboard(t, width, 'light');
     const title = 'Send the revised floor plan to the practice manager before the lease review next Thursday.';
     state.items[0] = step(1, title);
@@ -2196,14 +2196,12 @@ for (const width of [390, 1440]) {
       .getByRole('heading', { level: 3, name: title, exact: true });
     await heading.waitFor();
     const link = heading.getByRole('link', { name: title, exact: true });
-    const preview = await link.evaluate(node => {
-      const style = getComputedStyle(node);
-      const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-      return { lineClamp: style.webkitLineClamp, text: node.getBoundingClientRect().height - padding, floor: parseFloat(style.minHeight) - padding || 0, lineHeight: parseFloat(style.lineHeight) };
-    });
-    const lines = width === 390 ? 2 : 1;
-    assert.equal(preview.lineClamp, String(lines));
-    assert.ok(preview.text <= Math.max(lines * preview.lineHeight, preview.floor) + 0.5, JSON.stringify(preview));
+    // A move reads without being opened: its whole title wraps on the row (owner, 2026-12-07).
+    const preview = await link.evaluate(node => ({
+      lineClamp: getComputedStyle(node).webkitLineClamp,
+      hidden: node.scrollHeight > node.clientHeight + 1 || node.scrollWidth > node.clientWidth + 1,
+    }));
+    assert.deepEqual(preview, { lineClamp: 'none', hidden: false });
     await link.click();
     const details = page.getByRole('region', { name: `Details for ${title}` });
     await details.waitFor();
@@ -2472,7 +2470,8 @@ for (const [width, height] of [[1280, 800], [1440, 779]]) test(`Home shows a gro
   await row('Send the tour notes').getByText(/Maya Example, Sam Example and 1 more/).waitFor();
   await row('Send the parking survey').getByText(/Maya Example and 2 more/).waitFor();
   assert.equal(await reminders.getByText(/Covers \d+ reminders/).count(), 4, 'a card without covers is one reminder');
-  assert.equal(await reminders.evaluate(node => node.scrollHeight <= node.clientHeight + 1), true, 'preview tile has zero inner scrollbars');
+  // Rows show in full, so a long list scrolls inside its tile while the page stays put.
+  assert.equal(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight + 1), true, 'the page does not scroll');
 
   const writes = [];
   let refused = id(82);
@@ -3524,10 +3523,11 @@ test('Home reviews a review-only meeting in Inbox and keeps its row after the an
   const review = inboxReview(page, scheduledMeeting.key);
   const confirm = review.getByRole('button', { name: `Confirm ${title}`, exact: true });
   const preview = confirm.locator('span');
-  const clamp = () => preview.evaluate(node => getComputedStyle(node).webkitLineClamp);
-  assert.equal(await clamp(), '2');
+  // Your Moves reads a long meeting title in full, before and after it opens.
+  const whole = () => preview.evaluate(node => getComputedStyle(node).webkitLineClamp === 'none' && node.scrollHeight <= node.clientHeight + 1);
+  assert.ok(await whole(), 'the closed review shows its whole title');
   await confirm.press('Enter');
-  assert.equal(await clamp(), 'none');
+  assert.ok(await whole(), 'the opened review shows its whole title');
   await review.getByRole('combobox', { name: 'Deal', exact: true }).selectOption(meetingDeal.id);
   await review.getByRole('button', { name: 'It happened', exact: true }).click();
   await page.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();
@@ -3788,9 +3788,9 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) test(`Ho
   assert.equal(await rows.filter({ hasText: earlier.title }).count(), 0);
   assert.equal(await meetings.getByText('7:30 AM', { exact: true }).count(), 1);
   assert.equal(await meetings.getByRole('button', { name: 'It happened', exact: true }).count(), 0);
-  // The header is the tile's one way into its Focus Window; the tile has no second Calendar door.
+  // The header's title opens the tile's Focus Window and its one Calendar link opens today's day view.
   assert.equal(await meetings.locator('.home-tile-title-btn').count(), 1);
-  assert.equal(await meetings.getByRole('link', { name: /Calendar/ }).count(), 0);
+  assert.match(await meetings.getByRole('link', { name: /Calendar/ }).getAttribute('href'), /^\/calendar\?view=day&d=\d{4}-\d{2}-\d{2}$/);
   assert.equal(await page.locator('#appToday').isVisible(), false);
   assert.equal(await page.locator('.app-shell-search').count(), 1);
   assert.equal(await page.getByRole('button', { name: 'Search and quick switcher' }).isVisible(), true);

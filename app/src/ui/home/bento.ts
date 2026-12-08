@@ -29,17 +29,12 @@ const fullCentralDate = new Intl.DateTimeFormat("en-US", {
   day: "numeric",
 });
 
-const shortCentralDate = new Intl.DateTimeFormat("en-US", {
-  timeZone: "UTC",
-  weekday: "short",
-  month: "short",
-  day: "numeric",
-});
+const centralWeekday = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", weekday: "long" });
 export function formatFullCentralDate(today: string, format = fullCentralDate): string {
   const parsed = Date.parse(today);
   return Number.isFinite(parsed) ? format.format(new Date(parsed)) : today;
 }
-export const formatShortCentralDate = (today: string) => formatFullCentralDate(today, shortCentralDate);
+export const formatCentralWeekday = (today: string) => formatFullCentralDate(today, centralWeekday);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

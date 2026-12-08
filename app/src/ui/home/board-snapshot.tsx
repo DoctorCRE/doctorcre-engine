@@ -1,7 +1,8 @@
 import type { ReactNode, Ref } from "react";
 import { TileIcon } from "./tile-icon.tsx";
 
-export type SnapshotCount = readonly [label: string, count: number];
+/** A count marked late turns red only while it is above zero. */
+export type SnapshotCount = readonly [label: string, count: number, tone?: "danger"];
 
 /** A board's counts as one card; its title link covers the card, so the whole card opens the board. */
 export function BoardSnapshot({
@@ -36,16 +37,21 @@ export function BoardSnapshot({
             {title}
           </a>
         </h2>
+        {/* The title link already opens the board; this only shows that the card does. */}
+        <span className="home-tile-link" aria-hidden="true">
+          Open
+          <TileIcon name="open" />
+        </span>
       </header>
       {status ? (
         <span className="home-tile-status" role="status">
           {status}
         </span>
       ) : (
-        <span className="home-snapshot-counts">
-          {counts.map(([label, count]) => (
-            <span key={label} className="home-snapshot-count">
-              <strong>{count}</strong> {label}
+        <span className="home-snapshot-counts" data-size={counts.length}>
+          {counts.map(([label, count, tone]) => (
+            <span key={label} className="home-snapshot-count" data-tone={(count > 0 && tone) || undefined}>
+              <strong>{count}</strong> <span className="home-snapshot-label">{label}</span>
             </span>
           ))}
         </span>

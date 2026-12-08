@@ -368,23 +368,6 @@ async function openBentoHome(t: TestContext, options: OpenOptions): Promise<Page
       },
     }),
   );
-  await page.route("**/api/engine/weekly-reviews*", (route) =>
-    route.fulfill({
-      json: {
-        open_deals: { count: 37 },
-        items: [
-          {
-            deal_id: id(101),
-            state: "open",
-            workspace_kind: "team",
-            operating_state: "active",
-            reviewed: { by: "joe" },
-          },
-          { deal_id: id(102), state: "open", workspace_kind: "team", operating_state: "parked", reviewed: null },
-        ],
-      },
-    }),
-  );
   await page.route("**/api/engine/home/marks", async (route) => {
     const body = asRecord(route.request().postDataJSON());
     options.onMark?.(body);
@@ -543,10 +526,9 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   const meetings = "/api/engine/home/today";
   const tours = "/api/engine/calendar/meetings";
   const board = "deal-room-board";
-  const review = "/api/engine/weekly-reviews";
   const leads = "/api/engine/leads/counts";
   const dates = "/api/engine/calendar/critical-dates";
-  const tiles = [dashboard, meetings, tours, board, review, leads, dates];
+  const tiles = [dashboard, meetings, tours, board, leads, dates];
   const reads: string[] = [];
   let inboxReads = 0;
   let connections = 0;
@@ -614,25 +596,25 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   try {
     await snapshotTaken;
     inbox.push(replyDraftCard(101, "Review revised availability"));
-    const refreshedDealsAndDates = Promise.all([dates, board, review].map(readResponse));
+    const refreshedDealsAndDates = Promise.all([dates, board].map(readResponse));
     sendNotice(2, "reply_draft");
     sendNotice(3, "reply_draft");
     sendNotice(4, "critical_date");
     await refreshedDealsAndDates;
-    assert.deepEqual(reads.toSorted(), [dashboard, dates, board, review].sort());
+    assert.deepEqual(reads.toSorted(), [dashboard, dates, board].sort());
   } finally {
     releaseRead();
   }
   await dialog.getByRole("link", { name: "Review revised availability" }).waitFor({ timeout: 5000 });
-  assert.deepEqual(reads.toSorted(), [dashboard, dates, board, review, dashboard].sort());
+  assert.deepEqual(reads.toSorted(), [dashboard, dates, board, dashboard].sort());
   await expect(editor).toHaveValue("Unsaved reply");
   await expect(editor).toBeFocused();
 
   for (const [seq, topic, expected] of [
-    [5, "deal", [dashboard, meetings, board, review, dates, tours, leads]],
+    [5, "deal", [dashboard, meetings, board, dates, tours, leads]],
     [6, "calendar_agenda", [dashboard, meetings]],
     [7, "tour_plan", [tours]],
-    [8, "lead", [dashboard, leads, board, review]],
+    [8, "lead", [dashboard, leads, board]],
     [9, "candidate", [leads]],
   ] as const) {
     reads.length = 0;
@@ -673,7 +655,7 @@ test("Home live notices refresh matching tiles and preserve an open draft until 
   socket = await reconnected;
   assert.equal(new URL(socket.url()).searchParams.get("after"), "test:10");
   await Promise.all(onlineReads);
-  const replayReads = [board, review, dates, tours].map(readResponse);
+  const replayReads = [board, dates, tours].map(readResponse);
   sendNotice(11, "deal");
   socket.send(JSON.stringify({ type: "hello", epoch: "test", seq: 11 }));
   await Promise.all(replayReads);
@@ -698,7 +680,7 @@ for (const [event, frame] of [
   ["day notice", { type: "notice", seq: 1, topic: "day", id: "2026-11-30", version: null }],
   ["reset", { type: "reset", epoch: "reset", seq: 1 }],
 ] as const) {
-  test(`Home live ${event} reads the new Central day and review week`, async (t) => {
+  test(`Home live ${event} reads the new Central day`, async (t) => {
     const { promise: connected, resolve: connect } = Promise.withResolvers<WebSocketRoute>();
     const page = await openBentoHome(t, {
       width: 1440,
@@ -718,13 +700,11 @@ for (const [event, frame] of [
     await (await first.response())?.finished();
 
     await page.clock.setSystemTime(new Date("2026-11-30T06:00:00Z"));
-    const afterMidnight = Promise.all([read("/api/engine/calendar/meetings"), read("/api/engine/weekly-reviews")]);
+    const afterMidnight = read("/api/engine/calendar/meetings");
     socket.send(JSON.stringify(frame));
-    const [tours, deals] = await afterMidnight;
-    const range = new URL(tours.url()).searchParams;
+    const range = new URL((await afterMidnight).url()).searchParams;
     assert.equal(range.get("from"), "2026-11-30");
     assert.equal(range.get("to"), "2026-11-30");
-    assert.equal(new URL(deals.url()).searchParams.get("week_of"), "2026-11-30");
   });
 }
 
@@ -786,7 +766,7 @@ for (const [width, height] of [
         assert.ok(tile.bottom <= fit.gridBottom + 1, `${tile.label} spills below the grid`);
       }
 
-      // 4. Three equal columns; the schedule takes the top third of the last, above the two board snapshots.
+      // 4. Three equal columns; the schedule takes what the two board snapshots below it leave of the last.
       const box = async (name: string) =>
         (await page.getByRole("region", { name, exact: true }).boundingBox()) ?? assert.fail(`${name} is not drawn`);
       const [email, moves, schedule, deals, leads] = await Promise.all([
@@ -798,8 +778,9 @@ for (const [width, height] of [
       ]);
       for (const column of [moves, schedule]) assert.ok(Math.abs(column.width - email.width) <= 2);
       assert.ok(Math.abs(moves.height - email.height) <= 1, "Email and Your Moves fill the full height");
-      assert.ok(schedule.height <= email.height / 3 + 2, `schedule ${schedule.height} of ${email.height}`);
       assert.ok(deals.y >= schedule.y + schedule.height - 1 && leads.y >= deals.y + deals.height - 1);
+      assert.ok(Math.abs(schedule.y - email.y) <= 1, "the schedule starts level with Email");
+      assert.ok(Math.abs(leads.y + leads.height - (email.y + email.height)) <= 1, "Lead Board ends level with Email");
       assert.equal(await page.getByRole("link", { name: /^Deal Board/ }).getAttribute("href"), "/deals");
       assert.equal(await page.getByRole("link", { name: /^Lead Board/ }).getAttribute("href"), "/leads");
       assert.equal(await page.getByRole("alert").count(), 0);
@@ -1142,11 +1123,12 @@ test("Focus Modal traps Tab and Shift+Tab inside the dialog and restores focus o
 test("Deal Board snapshot shows the board's real counts and the whole card opens Deals", async (t) => {
   const page = await openBentoHome(t, { width: 1440, height: 900 });
   const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
+  // Research, Negotiation, Legal and Closing count; Prospects, parked deals and National Accounts do not.
   assert.deepEqual(await snapshot.locator(".home-snapshot-count").allTextContents(), [
-    "37 active",
-    "4 need attention",
-    "1 no next step",
-    "1 parked",
+    "4 Active",
+    "1 Negotiating",
+    "1 Site Selection",
+    "2 Closing Soon",
   ]);
   // The full Deals Needing Attention list is no longer on Home.
   assert.equal(await page.getByRole("region", { name: "Deals Needing Attention" }).count(), 0);
@@ -1212,25 +1194,10 @@ test("A failed Deal Board refresh keeps its counts and says they may be out of d
   );
   const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
   const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
+  await expect(counts).toHaveText(["4 Active", "1 Negotiating", "1 Site Selection", "2 Closing Soon"]);
   await reread();
   await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
-  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
-});
-
-test("A failed Monday review refresh keeps the Deal Board's active and parked counts", async (t) => {
-  let reads = 0;
-  const { page, reread } = await rereadEveryTile(t, (page) =>
-    page.route("**/api/engine/weekly-reviews*", (route) =>
-      ++reads === 1 ? route.fallback() : route.fulfill({ status: 503, json: { error: "temporary_failure" } }),
-    ),
-  );
-  const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
-  const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
-  await reread();
-  await expect(snapshot.getByRole("status")).toHaveText("Counts may be out of date.");
-  await expect(counts).toHaveText(["37 active", "4 need attention", "1 no next step", "1 parked"]);
+  await expect(counts).toHaveText(["4 Active", "1 Negotiating", "1 Site Selection", "2 Closing Soon"]);
 });
 
 test("Lead Board snapshot says counts are unavailable rather than showing wrong numbers", async (t) => {
@@ -1238,34 +1205,6 @@ test("Lead Board snapshot says counts are unavailable rather than showing wrong 
   const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
   await expect(snapshot.locator(".home-tile-status")).toHaveText("Lead counts unavailable.");
   assert.equal(await snapshot.locator(".home-snapshot-count").count(), 0);
-});
-
-test("Home shows live deals while Monday review is pending and after it fails", async (t) => {
-  const review = Promise.withResolvers<void>();
-  t.after(() => review.resolve());
-  const page = await openBentoHome(t, {
-    width: 1440,
-    height: 900,
-    deals: [makeDeal(1, "Research", { next_step_required: true, open_actions: [] })],
-    prepare: async (page) => {
-      await page.route("**/api/engine/weekly-reviews*", async (route) => {
-        await review.promise;
-        await route.fulfill({ status: 500, json: { error: "temporary_failure" } });
-      });
-    },
-  });
-  const snapshot = page.getByRole("region", { name: "Deal Board", exact: true });
-  const counts = snapshot.locator(".home-snapshot-count");
-  await expect(counts).toHaveText(["1 need attention", "1 no next step"]);
-
-  const response = page.waitForResponse(
-    (response) => new URL(response.url()).pathname === "/api/engine/weekly-reviews",
-  );
-  review.resolve();
-  assert.equal((await response).status(), 500);
-  await expect(counts).toHaveText(["1 need attention", "1 no next step"]);
-  await expect(snapshot.getByRole("status")).toHaveText("Active and parked counts unavailable.");
-  await expect(page.getByText("Deals unavailable.", { exact: true })).toHaveCount(0);
 });
 
 test("Home reports deals unavailable when the board read fails", async (t) => {
