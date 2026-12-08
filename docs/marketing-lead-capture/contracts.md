@@ -1,6 +1,6 @@
 # Contracts
 
-Wire shapes for every route and binding this drawing adds or changes. Status codes and error strings are exact; tests assert them. Examples use made-up data: the inquiry host is `go.example.test`, the prospect is `Dr. Example Prospect` of `Oak Dental` in `Harbor City`, and every ID is invented.
+Wire shapes for every route and binding this drawing adds or changes. Tests assert the status codes and error strings. Examples use made-up data. The inquiry host is `go.example.test`, and the prospect is `Dr. Example Prospect` of `Example Dental Practice` in `Example City`.
 
 ## Bindings and secrets
 
@@ -37,7 +37,7 @@ Served on `MARKETING_INQUIRY_ORIGIN` through the dedicated `go` host. `HEAD` ans
 | Unknown code, a link with no `offer`, or an inactive offer                                            | `404` plain page                                        |
 | Otherwise                                                                                             | `200` the form (below) and the form cookie              |
 
-The form page: the offer `label` as its heading, its `ask`, then fields `name` (required), `email`, `phone`, `practice_name`, `city`, `timing` (select), `note` (textarea), a hidden `nonce`, a visually hidden honeypot `website`, the Turnstile widget (`data-sitekey` the inquiry site key, `data-action="marketing_inquiry"`, `data-cdata` the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
+The form page shows the offer `label` as its heading, followed by the offer's `ask`. Its fields are `name` (required), `email`, `phone`, `practice_name`, `city`, `timing` (select), `note` (textarea), `heard_about` (text), and `sms_opt_in` (checkbox). The form also includes a hidden `nonce`, a visually hidden `website` honeypot, the Turnstile widget (`data-sitekey` holds the inquiry site key, `data-action="marketing_inquiry"`, and `data-cdata` holds the nonce), and one submit button. It posts to its own URL as `application/x-www-form-urlencoded` and works without JavaScript beyond the widget.
 
 Form cookie: `__Host-inquiry_form`, sealed with `INQUIRY_FORM_SECRET` (the portal's `sealCookie` format), `{ nonce, submission_id, code }`, `Max-Age=1800`, `Path=/`, `Secure`, `HttpOnly`, `SameSite=Strict`. `submission_id` is a fresh UUID v4 and becomes `marketing_inquiry.id`.
 
@@ -71,6 +71,8 @@ Gates run in this order; the first that fails answers.
 | `city`          | Optional, 1–80 characters                                                                                                    |
 | `timing`        | Optional, one of the four `marketing_inquiry.timing` values                                                                  |
 | `note`          | Optional, at most 2000 characters                                                                                            |
+| `heard_about`   | Optional, at most 300 characters after trimming                                                                              |
+| `sms_opt_in`    | Optional. Checked submits the consent version `v1`. Unchecked omits the field.                                               |
 
 Success: `303 Location: /inquire/<code>/thanks`, clearing the form cookie. A repeated submit of the same form (same `submission_id`) answers the same `303` and writes nothing (D-5).
 
@@ -99,14 +101,14 @@ Mounted on `partnerApi` under `/api/engine` as router `marketingInquiries` in `e
 				"platform": "facebook",
 				"post_name": "Lease renewal timing",
 				"ad_id": "00000000-0000-4000-8000-000000000301",
-				"ad_name": "Harbor City dental suites"
+				"ad_name": "Example City dental suites"
 			},
 			"outcome": "needs_review",
 			"party": null,
 			"matches": [
 				{
 					"party_id": "00000000-0000-4000-8000-000000000801",
-					"name": "Oak Dental",
+					"name": "Example Dental Practice",
 					"matched_on": "phone"
 				},
 				{
@@ -118,10 +120,11 @@ Mounted on `partnerApi` under `/api/engine` as router `marketingInquiries` in `e
 			"name": "Dr. Example Prospect",
 			"email": "prospect@example.test",
 			"phone": "+12025550143",
-			"practice_name": "Oak Dental",
-			"city": "Harbor City",
+			"practice_name": "Example Dental Practice",
+			"city": "Example City",
 			"timing": "one_to_three_years",
-			"note": "Renewal is next spring."
+			"note": "Renewal is next spring.",
+			"heard_about": "A colleague shared the link."
 		}
 	]
 }
