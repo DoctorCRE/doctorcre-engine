@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
+import { centralDate } from "./intake.ts";
 
 const text = z.string().trim().min(1);
 const httpsUrl = z.url({ protocol: /^https$/ });
@@ -49,6 +50,17 @@ type FreshSignal =
 	| (TerritorySignal & { source_type: "territory" })
 	| (ExternalSignal & { source_type: "external" })
 	| (Spike & { source_type: "spike" });
+
+function signalId(signal: FreshSignal) {
+	switch (signal.source_type) {
+		case "territory":
+			return signal.source_url;
+		case "external":
+			return signal.url;
+		case "spike":
+			return signal.spike_key;
+	}
+}
 
 const categoryWeight = new Map([
 	["healthcare", 24],
@@ -259,6 +271,141 @@ export const presentation = z.enum([
 	"video",
 ]);
 type Presentation = z.infer<typeof presentation>;
+export const platform = z.enum(["linkedin", "instagram", "facebook", "x"]);
+type Platform = z.infer<typeof platform>;
+
+const hookArchetypes = [
+	"self_selection",
+	"math_teardown",
+	"territory_signal",
+	"clause_redline",
+	"contrarian_tradeoff",
+	"caller_qa",
+	"open_question",
+	"strategy_postmortem",
+] as const;
+export const hookArchetype = z.enum(hookArchetypes);
+const salesRungs = [
+	"rung_1_diagnostic",
+	"rung_2_review",
+	"rung_3_call",
+] as const;
+export const offerRung = z.enum(["none", ...salesRungs]);
+const clinicVerticals = [
+	"dental",
+	"optometry",
+	"physical_therapy",
+	"dermatology",
+	"orthodontics",
+	"veterinary",
+] as const;
+const awarenessStages = [
+	"unaware",
+	"problem_aware",
+	"solution_aware",
+	"offer_aware",
+] as const;
+const seasonalTriggers = [
+	["Q1", "Annual budgets and lease notice deadlines"],
+	["Q2", "Permit lead times and summer buildouts"],
+	["Q3", "Fall openings and next-year site searches"],
+	["Q4", "Year-end budgets and renewal decisions"],
+] as const;
+
+type SlotMemory = {
+	hook_archetype?: z.infer<typeof hookArchetype> | undefined;
+	offer_rung?: z.infer<typeof offerRung> | undefined;
+};
+
+export type SlotTicket = {
+	platform: Platform;
+	vertical: (typeof clinicVerticals)[number] | "referral_partner";
+	awareness_stage: (typeof awarenessStages)[number];
+	hook_archetype: z.infer<typeof hookArchetype>;
+	presentation_format: Presentation | "text";
+	seasonal_quarter: (typeof seasonalTriggers)[number][0];
+	quarter_trigger_hint: string;
+	offer_rung: z.infer<typeof offerRung>;
+	primary_signal_id?: string;
+};
+
+function rotate<const Values extends readonly [unknown, ...unknown[]]>(
+	values: Values,
+	index: number,
+): Values[number] {
+	return values.at(index % values.length) ?? values[0];
+}
+
+export function selectSlotTicket({
+	platform,
+	scheduled_at,
+	social_account_id,
+	presentation,
+	recordedHistory,
+	draftedHistory,
+	weekSlotIndex,
+	signal,
+}: {
+	platform: Platform;
+	scheduled_at: string;
+	social_account_id: string;
+	presentation: Presentation | undefined;
+	recordedHistory: readonly SlotMemory[];
+	draftedHistory: readonly SlotMemory[];
+	weekSlotIndex: number;
+	signal: FreshSignal | undefined;
+}): SlotTicket {
+	const accountOffset = [...social_account_id].reduce(
+		(hash, character) => (Math.imul(31, hash) + character.charCodeAt(0)) >>> 0,
+		0,
+	);
+	const rotationIndex = weekSlotIndex + accountOffset;
+	const history = [...recordedHistory, ...draftedHistory];
+	const hooks = history.flatMap(({ hook_archetype }) =>
+		hook_archetype ? [hook_archetype] : [],
+	);
+	const recentSelfSelection = hooks.slice(-4).includes("self_selection");
+	const hookRank = (hook: SlotTicket["hook_archetype"]) =>
+		hook === hooks.at(-1) || (hook === "self_selection" && recentSelfSelection)
+			? Number.POSITIVE_INFINITY
+			: hooks.lastIndexOf(hook);
+	const hook_archetype = recordedHistory.some(
+		({ hook_archetype }) => hook_archetype,
+	)
+		? hookArchetypes.reduce((best, candidate) =>
+				hookRank(candidate) < hookRank(best) ? candidate : best,
+			)
+		: rotate(hookArchetypes, rotationIndex);
+	const offerIndex = recordedHistory.some(({ offer_rung }) => offer_rung)
+		? history.length
+		: rotationIndex;
+	const recentOffer = history
+		.slice(-3)
+		.some(({ offer_rung }) => offer_rung && offer_rung !== "none");
+	const offer_rung =
+		(offerIndex + 1) % 4 === 0 && !recentOffer
+			? rotate(salesRungs, Math.floor(offerIndex / 4))
+			: "none";
+	const month = Number(centralDate.format(new Date(scheduled_at)).slice(5, 7));
+	const [seasonal_quarter, quarter_trigger_hint] = rotate(
+		seasonalTriggers,
+		Math.floor((month - 1) / 3),
+	);
+	return {
+		platform,
+		vertical:
+			platform === "linkedin"
+				? "referral_partner"
+				: rotate(clinicVerticals, history.length),
+		awareness_stage: rotate(awarenessStages, history.length),
+		hook_archetype,
+		presentation_format: presentation ?? "text",
+		seasonal_quarter,
+		quarter_trigger_hint,
+		offer_rung,
+		...(signal && { primary_signal_id: signalId(signal) }),
+	};
+}
 const photoFormats: readonly Presentation[] = [
 	"chart",
 	"corridor_map",
@@ -288,7 +435,7 @@ export function selectPresentationFormat({
 	hasTerritorySignals,
 }: {
 	recentFormats: readonly Presentation[];
-	platform: "linkedin" | "instagram" | "facebook" | "x";
+	platform: Platform;
 	format: PostFormat;
 	hasVideoMedia: boolean;
 	hasTerritorySignals: boolean;

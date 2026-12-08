@@ -8,6 +8,8 @@ import { z } from "zod";
 import { intakeClient } from "./intake.ts";
 import { collectLinkedIn, linkedInSnapshot } from "./linkedin.ts";
 import {
+	checkBeatOneRedundancy,
+	facebookHookFindings,
 	linkFindings,
 	writingDetector,
 	writingFindings,
@@ -16,11 +18,13 @@ import {
 import { runWeeklyPlan } from "./runtime.ts";
 import {
 	externalSignal,
+	hookArchetype,
 	rankFreshSignals,
+	type SlotTicket,
 	selectPresentationFormat,
 	territorySignal,
 } from "./signals.ts";
-import { draft, slot, weeklyContent } from "./weekly.ts";
+import { draft, scopeKnowledgeForSlot, slot, weeklyContent } from "./weekly.ts";
 
 const origin = "https://example.invalid";
 const instant = new Date("2026-12-03T12:30:00Z");
@@ -536,6 +540,7 @@ test("a short caption with a declared numbered link passes writing checks and au
 			case "/intake/marketing-spikes":
 				return Response.json({ spikes: [spike] });
 			case "/intake/posts": {
+				if (!request?.body) return Response.json({ posts: [] });
 				const submitted = body(request);
 				assert.equal(Object.hasOwn(submitted, "external_publisher"), false);
 				assert.equal(submitted.text, text);
@@ -1392,6 +1397,17 @@ test("later weekly drafts skip signals cited by a paraphrased earlier draft", as
 
 test("runtime sends radar to Doc and supplies the configured mark to brokerage visuals only", async () => {
 	const platforms = ["linkedin", "instagram", "facebook", "x"];
+	const exemplars = platforms.map((platform) => ({
+		platform,
+		post: `Example ${platform} post`,
+		edits: [
+			{
+				before: "Check the terms.",
+				after: "Read the renewal clause.",
+				note: "Name the clause.",
+			},
+		],
+	}));
 	const territory = platforms.map((platform) => ({
 		...radarSignal,
 		title: `${radarSignal.title} ${platform}`,
@@ -1419,6 +1435,10 @@ if (mode === "external" || mode === "territory") {
 	assert.equal(input.files.length, 1);
 	assert.equal(input.files[0].content_type, "image/jpeg");
 	console.log(JSON.stringify({ provider: "example-critic", findings: [] }));
+} else if (mode === "copy-critic") {
+	assert.ok(input.slot_ticket.primary_signal_id);
+	assert.equal(input.draft.caption.text, "Check the renewal option.");
+	console.log(JSON.stringify(${JSON.stringify(goodCritique)}));
 } else if (mode === "render.py") {
 	const brokerage = input.html.includes("Brokerage comparison");
 	assert.equal(input.html.includes('<img src="data:image/svg+xml;base64,'), brokerage);
@@ -1427,7 +1447,9 @@ if (mode === "external" || mode === "territory") {
 	console.log(JSON.stringify([{ clearance: 50, overflow: false, min_contrast: 8 }]));
 } else {
 	assert.equal(input.context.recommended_presentation, "corridor_map");
+	assert.deepEqual(input.context.exemplars, ${JSON.stringify(exemplars)}.filter(({ platform }) => platform === input.slot.platform));
 	const signal = input.context.fresh_signals[0];
+	assert.equal(input.slot.slot_ticket.primary_signal_id, signal.source_url);
 	assert.equal(signal.title, ${JSON.stringify(radarSignal.title)} + " " + input.slot.platform);
 	assert.equal(input.context.corridor_summary[0].corridor, "North Corridor");
 	assert.ok(input.visual_schema.oneOf || input.visual_schema.anyOf);
@@ -1459,6 +1481,7 @@ if (mode === "external" || mode === "territory") {
 			case "/intake/media":
 				return Response.json({ document_id: id(80) });
 			case "/intake/posts": {
+				if (!request?.body) return Response.json({ posts: [] });
 				const post = body(request);
 				submitted.push(post);
 				return Response.json({
@@ -1491,6 +1514,8 @@ if (mode === "external" || mode === "territory") {
 			doc: { provider: "claude", binary: runner },
 			external_signals: [runner, "external"],
 			territory_signals: [runner, "territory"],
+			copy_critic: [runner, "copy-critic"],
+			exemplars,
 			visual_critic: [runner, "critic"],
 			brand_mark: mark,
 			brand_terms: ["Example Brokerage"],
@@ -1504,4 +1529,720 @@ if (mode === "external" || mode === "territory") {
 		]),
 		platforms.map((_, index) => [id(81 + index), []]),
 	);
+});
+
+const shortDraft = {
+	...copy,
+	caption: { text: "Check the renewal clause today.", citations: [] },
+	slides: [],
+};
+const weeklyPlan = {
+	owner: "partner_a",
+	week: "2026-12-07",
+	knowledge: [],
+	voice: [],
+	threshold: 0.5,
+};
+const cleanAdapters = {
+	signals: async () => [],
+	render: async () => ({ files: [], slides: [] }),
+	detect: async () => [{ start: 0, end: 90, tokens: 90, score: 0.1 }],
+	imageDetect: async () => ({ score: 0, threshold: 0.5 }),
+	critic: async () => ({ provider: "fixture", findings: [] }),
+};
+function draftingIntake(weekly: object = brief, monthHistory: unknown[] = []) {
+	const submissions: ReturnType<typeof body>[] = [];
+	const intake = intakeClient(env, async (input, request) => {
+		switch (new URL(String(input)).pathname) {
+			case "/intake/marketing-week":
+				return Response.json(weekly);
+			case "/intake/marketing-spikes":
+				return Response.json({ spikes: [] });
+			case "/intake/media":
+				return Response.json({ document_id: id(800) });
+			case "/intake/posts": {
+				if (!request?.body) return Response.json({ posts: monthHistory });
+				const post = body(request);
+				submissions.push(post);
+				return Response.json({
+					id: post.id,
+					status: "drafted",
+					approval_mode: "explicit_required",
+				});
+			}
+		}
+		throw new Error(String(input));
+	});
+	return { intake, submissions };
+}
+
+test("slot tickets rotate by account and use Central quarters, scoped signals, and non-sales memory", async () => {
+	const first = new Date("2026-10-01T04:50:00Z");
+	const slots = Array.from({ length: 22 }, (_, index) =>
+		slot.parse({
+			id: id(100 + index),
+			social_account_id: id(index === 1 ? 9 : 8),
+			scheduled_at: new Date(first.getTime() + index * 60_000).toISOString(),
+			platform: index === 1 ? "linkedin" : "x",
+			format: "text",
+		}),
+	);
+	const history = [
+		{
+			social_account_id: id(8),
+			scheduled_at: "2026-09-30T17:00:00Z",
+			hook_archetype: "self_selection",
+			offer_rung: "rung_1_diagnostic",
+		},
+	];
+	const source = {
+		title: "Example zoning notice",
+		notes: "A public hearing has been announced.",
+		url: `${origin}/zoning`,
+	};
+	const tickets: SlotTicket[] = [];
+	await weeklyContent(
+		draftingIntake({ ...brief, posts: history }).intake,
+		{ ...weeklyPlan, slots: slots.toReversed() },
+		{
+			...cleanAdapters,
+			signals: async () => [source],
+			doc: async ({ slot }) => {
+				tickets.push(slot.slot_ticket);
+				return shortDraft;
+			},
+		},
+		instant,
+	);
+	const account = tickets.filter(({ platform }) => platform === "x");
+	const [firstX, secondX] = account;
+	const linkedin = tickets[1];
+	assert.ok(firstX && secondX && linkedin);
+	assert.equal(firstX.seasonal_quarter, "Q3");
+	assert.match(firstX.quarter_trigger_hint, /Fall/);
+	assert.equal(account.at(-1)?.seasonal_quarter, "Q4");
+	assert.equal(firstX.primary_signal_id, source.url);
+	assert.equal(secondX.primary_signal_id, undefined);
+	assert.equal(firstX.presentation_format, "text");
+	assert.equal(linkedin.vertical, "referral_partner");
+	assert.ok(new Set(account.map(({ vertical }) => vertical)).size > 1);
+	assert.deepEqual(
+		new Set(account.map(({ awareness_stage }) => awareness_stage)),
+		new Set(["unaware", "problem_aware", "solution_aware", "offer_aware"]),
+	);
+	const hooks = [
+		"self_selection",
+		...account.map(({ hook_archetype }) => hook_archetype),
+	];
+	assert.deepEqual(new Set(hooks), new Set(hookArchetype.options));
+	for (let index = 1; index < hooks.length; index++) {
+		assert.notEqual(hooks[index], hooks[index - 1]);
+		assert.ok(
+			hooks
+				.slice(Math.max(0, index - 4), index + 1)
+				.filter((hook) => hook === "self_selection").length <= 1,
+		);
+	}
+	const offers = [
+		"rung_1_diagnostic",
+		...account.map(({ offer_rung }) => offer_rung),
+	];
+	assert.deepEqual(
+		new Set(offers),
+		new Set(["none", "rung_1_diagnostic", "rung_2_review", "rung_3_call"]),
+	);
+	for (let index = 3; index < offers.length; index++)
+		assert.ok(
+			offers.slice(index - 3, index + 1).filter((offer) => offer !== "none")
+				.length <= 1,
+		);
+});
+
+for (const cadence of [1, 2, 3]) {
+	test(`slot tickets rotate across weeks with ${cadence} weekly posts per account and Engine history`, async () => {
+		const accounts = [id(230), id(231)];
+		const tickets = new Map<string, SlotTicket[]>();
+		const history = [];
+		for (let weekIndex = 0; weekIndex < 8; weekIndex++) {
+			const monday = Date.UTC(2026, 11, 14 + weekIndex * 7);
+			const week = new Date(monday).toISOString().slice(0, 10);
+			const slots = accounts.flatMap((social_account_id, accountIndex) =>
+				[15, 89, 173.5].slice(0, cadence).map((hours, position) =>
+					slot.parse({
+						id: id(1_000 + weekIndex * 6 + accountIndex * 3 + position),
+						social_account_id,
+						scheduled_at: new Date(monday + hours * 3_600_000).toISOString(),
+						platform: "linkedin",
+						format: "text",
+					}),
+				),
+			);
+			await weeklyContent(
+				draftingIntake({
+					...brief,
+					posts: history.slice(-4 * cadence * accounts.length),
+				}).intake,
+				{ ...weeklyPlan, week, slots: slots.toReversed() },
+				{
+					...cleanAdapters,
+					doc: async ({ slot: { social_account_id, slot_ticket } }) => {
+						const accountTickets = tickets.get(social_account_id) ?? [];
+						accountTickets.push(slot_ticket);
+						tickets.set(social_account_id, accountTickets);
+						return shortDraft;
+					},
+				},
+				new Date(monday),
+			);
+			history.push(
+				...slots.map(
+					({ id, social_account_id, scheduled_at, platform, format }) => ({
+						id,
+						social_account_id,
+						scheduled_at,
+						platform,
+						format,
+						status: "published",
+						text: { body: shortDraft.caption.text },
+					}),
+				),
+			);
+		}
+
+		assert.notEqual(
+			tickets.get(id(230))?.[0]?.hook_archetype,
+			tickets.get(id(231))?.[0]?.hook_archetype,
+		);
+		for (const accountTickets of tickets.values()) {
+			assert.equal(accountTickets.length, 8 * cadence);
+			const hooks = accountTickets.map(({ hook_archetype }) => hook_archetype);
+			assert.deepEqual(new Set(hooks), new Set(hookArchetype.options));
+			assert.ok(hooks.every((hook, index) => hook !== hooks[index - 1]));
+			assert.ok(
+				hooks.filter((hook) => hook === "self_selection").length <=
+					hooks.length * 0.2,
+			);
+
+			const offers = accountTickets.map(({ offer_rung }) => offer_rung);
+			assert.ok(
+				offers.filter((offer) => offer === "none").length >=
+					offers.length * 0.7,
+			);
+			assert.ok(offers.some((offer) => offer !== "none"));
+			assert.ok(
+				offers.every(
+					(offer, index) =>
+						offer === "none" ||
+						offers
+							.slice(Math.max(0, index - 3), index)
+							.every((prior) => prior === "none"),
+				),
+			);
+		}
+	});
+}
+
+test("approved knowledge is sliced by job, channel, media, and partner before Doc sees it", async () => {
+	const entry = (
+		n: number,
+		title: string,
+		fields?: Partial<Parameters<typeof scopeKnowledgeForSlot>[0][number]>,
+	) => ({
+		item_id: id(n),
+		title,
+		version: 1,
+		notes: null,
+		status: "approved" as const,
+		...fields,
+	});
+	const claims = entry(201, "Claims", { topic: "marketing_claims" });
+	const voice = entry(202, "Example Voice", {
+		topic: "marketing_voice",
+		owner: weeklyPlan.owner,
+	});
+	const visuals = entry(203, "Visual rubric", { topic: "marketing_visuals" });
+	const instagram = entry(204, "Instagram playbook", {
+		topic: "marketing_playbook",
+	});
+	const linkedin = entry(205, "Professional feed", { platforms: ["linkedin"] });
+	const general = entry(206, "Organic hook playbook");
+	const paid = entry(207, "Paid ads playbook");
+	const dm = entry(208, "Message playbook", { jobs: ["dm"] });
+	const gbp = entry(209, "GBP playbook");
+	const conversion = entry(210, "Conversion handbook");
+	const other = entry(211, "Team voice", {
+		topic: "marketing_voice",
+		owner: "partner_b",
+	});
+	const learning = { topic: "marketing_learning" } as const;
+	const generalLearning = entry(212, "Renewal examples", learning);
+	const instagramLearning = entry(213, "Instagram opening lesson", learning);
+	const xLearning = entry(214, "Short openings", {
+		...learning,
+		platforms: ["x"],
+		jobs: ["organic"],
+	});
+	const paidLearning = entry(215, "Paid ads lesson", learning);
+	const paidOnlyLearning = entry(216, "Budget lesson", {
+		...learning,
+		jobs: ["paid_ads"],
+	});
+	const learnings = [
+		generalLearning,
+		instagramLearning,
+		xLearning,
+		paidLearning,
+		paidOnlyLearning,
+	];
+	assert.deepEqual(
+		scopeKnowledgeForSlot(learnings, { platform: "instagram", job: "organic" }),
+		[generalLearning, instagramLearning],
+	);
+	assert.deepEqual(
+		scopeKnowledgeForSlot(learnings, { platform: "x", job: "organic" }),
+		[generalLearning, xLearning],
+	);
+	const fuel = [instagram, linkedin, paid, gbp, conversion];
+	const knowledge = [claims, voice, visuals, general, dm, other];
+	assert.deepEqual(
+		scopeKnowledgeForSlot([...fuel, ...knowledge], {
+			platform: "x",
+			job: "paid_ads",
+			hasMedia: true,
+		}),
+		[paid, claims, voice, visuals, general, other],
+	);
+	assert.deepEqual(
+		scopeKnowledgeForSlot([dm, gbp, conversion], {
+			platform: "instagram",
+			job: "dm",
+		}),
+		[dm],
+	);
+	const { intake } = draftingIntake({
+		...brief,
+		fuel,
+		lessons: { ...brief.lessons, revisions: [paid, general, ...learnings] },
+	});
+	await weeklyContent(
+		intake,
+		{
+			...weeklyPlan,
+			knowledge,
+			slots: [
+				{
+					...planned,
+					id: id(220),
+					platform: "instagram",
+					format: "photo",
+					template: undefined,
+				},
+				{
+					...planned,
+					id: id(221),
+					platform: "x",
+					format: "text",
+					template: undefined,
+				},
+			],
+		},
+		{
+			...cleanAdapters,
+			doc: async ({ context, slot }) => {
+				const isInstagram = slot.platform === "instagram";
+				assert.deepEqual(context.brief.fuel, isInstagram ? [instagram] : []);
+				const activeLearning = isInstagram ? instagramLearning : xLearning;
+				assert.deepEqual(context.brief.lessons.revisions, [
+					general,
+					generalLearning,
+					activeLearning,
+				]);
+				assert.deepEqual(
+					new Set(context.knowledge),
+					new Set([
+						general,
+						generalLearning,
+						activeLearning,
+						claims,
+						voice,
+						...(isInstagram ? [instagram, visuals] : []),
+					]),
+				);
+				return shortDraft;
+			},
+			render: async (slot) =>
+				slot.format === "text"
+					? { files: [], slides: [] }
+					: {
+							files: [
+								{
+									name: "example.jpg",
+									bytes: new Uint8Array([1]),
+									contentType: "image/jpeg",
+									origin: "local",
+								},
+							],
+							slides: [{ clearance: 48, overflow: false, min_contrast: 6 }],
+						},
+		},
+		instant,
+	);
+});
+
+const goodCritique = {
+	passed: true,
+	checks: {
+		scroll_stop: true,
+		rule_of_one: true,
+		specificity: true,
+		platform_native: true,
+		counterpart_respect: true,
+	},
+	findings: [],
+};
+
+test("the copy critic waits for lint, retries binary failures, and records them in the writing receipt", async () => {
+	const { intake, submissions } = draftingIntake();
+	let attempts = 0;
+	let critiques = 0;
+	await weeklyContent(
+		intake,
+		{
+			...weeklyPlan,
+			slots: [{ ...planned, format: "text", template: undefined }],
+		},
+		{
+			...cleanAdapters,
+			doc: async ({ previous }) => {
+				attempts++;
+				if (attempts === 1)
+					return {
+						...shortDraft,
+						caption: { text: "Read clause 7.", citations: [] },
+					};
+				assert.deepEqual(
+					previous?.findings,
+					attempts === 2 ? ["Caption: cite 7"] : ["Make one argument"],
+				);
+				return shortDraft;
+			},
+			copyCritic: async ({ slot_ticket, draft }) => {
+				assert.equal(slot_ticket.platform, "linkedin");
+				assert.deepEqual(draft.caption, shortDraft.caption);
+				critiques++;
+				return critiques === 1
+					? {
+							...goodCritique,
+							checks: { ...goodCritique.checks, rule_of_one: false },
+							findings: ["Make one argument"],
+						}
+					: goodCritique;
+			},
+		},
+		instant,
+	);
+	assert.equal(attempts, 3);
+	assert.equal(critiques, 2);
+	const saved = submissions[0];
+	assert.ok(saved);
+	assert.deepEqual(saved.approval_reasons, []);
+	const checks = z
+		.array(
+			z.object({
+				check_kind: z.string(),
+				attempt: z.number(),
+				provider: z.string(),
+				result: z.string(),
+			}),
+		)
+		.parse(saved.quality_checks);
+	assert.deepEqual(
+		checks.filter(({ check_kind }) => check_kind === "writing_lint"),
+		[
+			{
+				check_kind: "writing_lint",
+				attempt: 1,
+				provider: "studio/lint",
+				result: "flagged",
+			},
+			{
+				check_kind: "writing_lint",
+				attempt: 2,
+				provider: "studio/lint+copy-critic",
+				result: "flagged",
+			},
+			{
+				check_kind: "writing_lint",
+				attempt: 3,
+				provider: "studio/lint+copy-critic",
+				result: "passed",
+			},
+		],
+	);
+});
+
+test("beat-one token overlap flags at exactly 0.55 and ignores case, punctuation, and repetitions", () => {
+	const headline = "a b c d e f g h i j k";
+	assert.equal(
+		checkBeatOneRedundancy(
+			headline,
+			"A, a! B c d e f g h i j k l m n o p q r s t",
+		),
+		true,
+	);
+	assert.equal(
+		checkBeatOneRedundancy(headline, "A B C D E F G H I J l m n o p q r s t"),
+		false,
+	);
+	assert.equal(checkBeatOneRedundancy("...", ""), false);
+});
+
+test("Facebook checks the visible lead before the mobile cutoff", () => {
+	assert.deepEqual(
+		facebookHookFindings(
+			`Who pays for the buildout? ${"Body copy follows. ".repeat(12)}`,
+		),
+		[],
+	);
+	assert.deepEqual(facebookHookFindings("Check the renewal clause"), []);
+	assert.equal(
+		facebookHookFindings(
+			"This opening keeps going without a stopping point ".repeat(3),
+		).length,
+		1,
+	);
+	assert.equal(facebookHookFindings("Wow! {{link}}", ["{{link}}"]).length, 1);
+	assert.equal(
+		facebookHookFindings("https://example.invalid/longer-path").length,
+		1,
+	);
+});
+
+test("Facebook counts distinct active link posts across the Central month and blocks a third after retries", async () => {
+	const facebook = slot.parse({
+		...planned,
+		platform: "facebook",
+		format: "text",
+		template: undefined,
+	});
+	const scheduled = (
+		n: number,
+		at: string,
+		account = facebook.social_account_id,
+	) => ({
+		...facebook,
+		id: id(n),
+		scheduled_at: at,
+		social_account_id: account,
+	});
+	const linked = {
+		...shortDraft,
+		caption: {
+			text: "Check how the renewal clause works. {{link}}",
+			citations: [],
+		},
+		links: [{ placeholder: "{{link}}", destination: `${origin}/guide` }],
+	};
+	const existing = {
+		...scheduled(300, "2026-12-02T19:00:00Z"),
+		text: { body: "Read the guide https://example.invalid/guide" },
+	};
+	const offerCode = "a123456";
+	const alreadySaved = [
+		existing,
+		{ ...existing, id: id(301), status: "cancelled" },
+		{
+			...existing,
+			id: id(302),
+			text: { body: `Read the offer ${origin}/go/${offerCode}` },
+		},
+		{ ...existing, id: id(303), social_account_id: id(803) },
+		{ ...existing, id: id(304), scheduled_at: "2026-12-01T05:30:00Z" },
+	];
+	const weekly = {
+		...brief,
+		posts: [existing],
+		demand: {
+			links: [
+				{
+					post_id: id(302),
+					code: offerCode,
+					destination: `${origin}/inquire/${offerCode}`,
+				},
+			],
+		},
+	};
+	const slots = [
+		scheduled(310, "2026-12-08T17:00:00Z"),
+		scheduled(311, "2027-01-01T05:30:00Z"),
+		scheduled(312, "2027-01-01T06:00:00Z"),
+		scheduled(313, "2027-01-01T06:05:00Z", id(804)),
+	];
+	const { intake, submissions } = draftingIntake(weekly, alreadySaved);
+	let corrected = false;
+	await weeklyContent(
+		intake,
+		{ ...weeklyPlan, slots },
+		{
+			...cleanAdapters,
+			doc: async ({ slot, previous }) => {
+				if (!previous) return linked;
+				assert.equal(slot.id, id(311));
+				assert.match(previous.findings.join(), /two external-link posts/);
+				corrected = true;
+				return shortDraft;
+			},
+		},
+		instant,
+	);
+	assert.equal(corrected, true);
+	assert.deepEqual(
+		submissions.map(({ links }) => links),
+		[linked.links, [], linked.links, linked.links],
+	);
+	assert.deepEqual(
+		submissions.map(({ approval_reasons }) => approval_reasons),
+		[[], [], [], []],
+	);
+
+	const capped = draftingIntake({
+		...weekly,
+		posts: [
+			existing,
+			{
+				...existing,
+				id: id(305),
+				text: linked.caption.text,
+				links: linked.links,
+			},
+		],
+	});
+	let attempts = 0;
+	await assert.rejects(
+		weeklyContent(
+			capped.intake,
+			{ ...weeklyPlan, slots: slots.slice(0, 1) },
+			{
+				...cleanAdapters,
+				doc: async () => {
+					attempts++;
+					return linked;
+				},
+			},
+			instant,
+		),
+		/two external-link posts/,
+	);
+	assert.equal(attempts, 3);
+	assert.deepEqual(capped.submissions, []);
+});
+
+for (const scenario of [
+	{
+		planned: slot.parse({
+			...planned,
+			platform: "instagram",
+			format: "photo_set",
+		}),
+		slides: [
+			"Read the renewal clause.",
+			" READ the renewal clause!\nNegotiate timing.",
+		],
+		fixed: ["Read the renewal clause.", "Who controls the notice date?"],
+		contentType: "image/jpeg",
+		finding: "Instagram slide 2 needs its own standalone headline",
+	},
+	{
+		planned: slot.parse({
+			...planned,
+			platform: "instagram",
+			format: "video",
+			template: undefined,
+		}),
+		slides: ["Check the renewal clause today"],
+		fixed: ["Start with the landlord's deadline"],
+		contentType: "video/mp4",
+		finding: "Video beat one repeats the caption opener in on-screen text",
+	},
+]) {
+	test(`weekly drafting retries: ${scenario.finding}`, async () => {
+		const { intake, submissions } = draftingIntake();
+		const revised: string[] = [];
+		await weeklyContent(
+			intake,
+			{ ...weeklyPlan, slots: [scenario.planned] },
+			{
+				...cleanAdapters,
+				doc: async ({ previous }) => {
+					if (previous) revised.push(...previous.findings);
+					return {
+						...shortDraft,
+						slides: (previous ? scenario.fixed : scenario.slides).map(
+							(text) => ({ text, citations: [] }),
+						),
+					};
+				},
+				render: async (_slot, draft) => ({
+					files: draft.slides.map((_, index) => ({
+						name: `example-${index}`,
+						bytes: new Uint8Array([1]),
+						contentType: scenario.contentType,
+						origin: "local",
+					})),
+					slides: draft.slides.map(() => ({
+						clearance: 48,
+						overflow: false,
+						min_contrast: 6,
+					})),
+				}),
+			},
+			instant,
+		);
+		assert.deepEqual(revised, [scenario.finding]);
+		assert.equal(submissions.length, 1);
+	});
+}
+
+test("prepared Instagram carousels save without slide headline findings", async () => {
+	const { intake, submissions } = draftingIntake();
+	const media = ["first.jpg", "second.jpg"].map((file) => ({
+		file,
+		content_type: "image/jpeg",
+		origin: "local",
+	}));
+	const carousel = slot.parse({
+		...planned,
+		platform: "instagram",
+		format: "photo_set",
+		media,
+	});
+	let attempts = 0;
+	await weeklyContent(
+		intake,
+		{ ...weeklyPlan, slots: [carousel] },
+		{
+			...cleanAdapters,
+			doc: async () => {
+				attempts++;
+				return shortDraft;
+			},
+			render: async ({ media }) => ({
+				files: media.map(({ file, content_type, origin }) => ({
+					name: file,
+					bytes: new Uint8Array([1]),
+					contentType: content_type,
+					origin,
+				})),
+				slides: media.map(() => ({
+					clearance: 48,
+					overflow: false,
+					min_contrast: 6,
+				})),
+			}),
+		},
+		instant,
+	);
+	assert.equal(attempts, 1);
+	assert.equal(submissions.length, 1);
+	assert.deepEqual(submissions[0]?.approval_reasons, []);
 });

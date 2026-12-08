@@ -25,6 +25,7 @@ GEOMETRY = """(selector) => [...document.querySelectorAll(selector)].map((panel)
     let clearance = Math.max(bounds.width, bounds.height);
     let overflow = panel.scrollWidth > panel.clientWidth || panel.scrollHeight > panel.clientHeight;
     let min_contrast = 21;
+    let text_bounds;
     const channels = (value) => value.match(/[\\d.]+/g)?.map(Number) ?? [];
     const luminance = (rgb) => rgb.slice(0, 3).map((value) => {
         const x = value / 255;
@@ -55,6 +56,12 @@ GEOMETRY = """(selector) => [...document.querySelectorAll(selector)].map((panel)
         const rects = [...range.getClientRects()];
         if (!rects.length || getComputedStyle(element).visibility !== "visible") overflow = true;
         for (const rect of rects) {
+            const left = rect.left - bounds.left, right = rect.right - bounds.left;
+            const top = rect.top - bounds.top, bottom = rect.bottom - bounds.top;
+            text_bounds = text_bounds ? {
+                left: Math.min(text_bounds.left, left), top: Math.min(text_bounds.top, top),
+                right: Math.max(text_bounds.right, right), bottom: Math.max(text_bounds.bottom, bottom),
+            } : { left, top, right, bottom };
             clearance = Math.min(clearance, inside(rect, bounds));
             for (let parent = element; parent; parent = parent.parentElement) {
                 const style = getComputedStyle(parent);
@@ -68,7 +75,10 @@ GEOMETRY = """(selector) => [...document.querySelectorAll(selector)].map((panel)
         }
         min_contrast = Math.min(min_contrast, contrast(element));
     }
-    return { clearance, overflow: overflow || clearance < 0, min_contrast };
+    return {
+        clearance, overflow: overflow || clearance < 0, min_contrast,
+        frame: { width: bounds.width, height: bounds.height, text_bounds },
+    };
 })"""
 
 
