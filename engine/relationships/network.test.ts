@@ -231,6 +231,20 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 	const unconnectedLead = id(832);
 	const unconnectedDeal = id(833);
 	const invalidConnection = id(834);
+	const participantDeal = id(835);
+	const placeholder = id(836);
+	const automatedMailboxes = [
+		"noreply",
+		"no-reply",
+		"donotreply",
+		"mailer-daemon",
+		"postmaster",
+		"notifications",
+		"noreply+weekly",
+	];
+	const automatedParties = automatedMailboxes.map((_, index) =>
+		id(840 + index),
+	);
 	const introducer = id(902);
 	const clientId = id(302);
 	await db.query(`begin;
@@ -259,7 +273,15 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			('${future}', 'person', 'Future Link Contact', null), ('${invalidConnection}', 'person', 'Invalid Connection Contact', null),
 			('${unconnectedVendor}', 'person', 'Unconnected Vendor', null),
 			('${unconnectedClient}', 'person', 'Unconnected Client', 'referral'),
-			('${unconnectedLead}', 'person', 'Unconnected Lead', 'referral');
+			('${unconnectedLead}', 'person', 'Unconnected Lead', 'referral'),
+			('${placeholder}', 'person', '(TBD - enrich)', null);
+		insert into party (id, kind, name) values ${automatedParties.map((party, index) => `('${party}', 'person', 'Example Mailbox ${index + 1}')`).join(", ")};
+		insert into party_email (party_id, address, label) values
+			${automatedMailboxes.map((mailbox, index) => `('${automatedParties[index]}', '${mailbox}@example.test', 'work')`).join(", ")},
+			('${orphan}', 'unconnected@example.test', 'work'),
+			('${linkFrom}', 'noreply@example.test', 'work'),
+			('${linkFrom}', 'connected@example.test', 'personal'),
+			('${linkTo}', 'notifications.team@example.test', 'work');
 		update party set city = 'Example City' where id = '${person}';
 		insert into party_company (person_id, company_id, started_on, ended_on) values
 			('${person}', '${copied}', current_date - 60, current_date - 30),
@@ -296,14 +318,17 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 			('${newClient}', 'Example active hold', current_date + 7);
 		insert into deal (id, name, owner_user_id) values
 			('${deal}', 'New Deal', '${ME}'), ('${blankDeal}', ' ' || chr(9), '${ME}'),
-			('${unconnectedDeal}', 'Unconnected Deal', '${ME}');
+			('${unconnectedDeal}', 'Unconnected Deal', '${ME}'),
+			('${participantDeal}', 'Example Active Deal', '${ME}');
 		insert into phase (slug, label) values ('closed', 'Closed');
 		insert into deal_phase_change (deal_id, happened_at, phase) values ('${deal}', '2026-01-02', 'closed');
 		insert into deal_party (deal_id, party_id, role, created_at) values
 			('${deal}', '${newClient}', 'client', '2026-01-01'), ('${deal}', '${vendor}', 'lender', '2026-01-03'),
 			('${deal}', '${vendor}', 'contractor', '2026-01-04'), ('${blankDeal}', '${vendor}', 'lender', '2026-01-03'),
-			('${deal}', '${credited}', 'contractor', '2026-01-04'),
+			('${participantDeal}', '${credited}', 'contractor', '2026-01-04'),
 			('${blankDeal}', '${invalidConnection}', 'contractor', '2026-01-04');
+		insert into party_link (party_id, other_party_id, kind) values
+			${automatedParties.map((party) => `('${party}', '${vendor}', 'knows')`).join(", ")};
 		insert into party_link (party_id, other_party_id, kind, note, ended_on) values
 			('${vendor}', '${lead}', 'can_introduce', 'Can make the introduction', null),
 			('${copied}', '${lead}', 'can_introduce', 'Offer expired', '2020-01-01'),
@@ -372,10 +397,32 @@ test("the switched graph shows current owners and opens Home steps and notes", a
 	assert.ok(Array.isArray(referrals));
 	const linksByKind = (kind: string) =>
 		edges.filter(isArguments).filter((row) => row.kind === kind);
+	await t.test("linked automated mailboxes stay out of the directory", () => {
+		const visible = automatedParties.filter((party) => node(`party:${party}`));
+		assert.deepEqual(visible, []);
+	});
 	await t.test("the directory omits contacts without a graph edge", () => {
 		assert.equal(node(`party:${orphan}`), undefined);
 		assert.equal(node(`party:${invalidConnection}`), undefined);
+		assert.equal(node(`party:${placeholder}`), undefined);
 	});
+	await t.test(
+		"Global Search finds a disconnected person by name and email",
+		async () => {
+			for (const query of ["Unconnected Contact", "unconnected@example.test"]) {
+				const response = await request(
+					caller,
+					`find?${new URLSearchParams({ query })}`,
+					{ method: "GET", headers: { "x-doctorcre-search": "search.v1" } },
+					{ SEARCH_READ_SCHEMA: "next" },
+				);
+				assert.equal(response.status, 200);
+				assert.partialDeepStrictEqual(await response.json(), {
+					parties: [{ id: orphan, name: "Unconnected Contact" }],
+				});
+			}
+		},
+	);
 	await t.test("ended and future links do not keep contacts visible", () => {
 		assert.equal(node(`party:${ended}`), undefined);
 		assert.equal(node(`party:${future}`), undefined);

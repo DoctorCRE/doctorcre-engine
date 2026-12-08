@@ -5,7 +5,7 @@ import { isPhone, settled, spatialTest } from "./spatial.ts";
 const test = spatialTest();
 type Screen = { name: string; path: string; ready: string; phone?: (browser: Browser) => Promise<void> };
 const screens: Screen[] = [
-  { name: "home", path: "/", ready: ".home-slice" },
+  { name: "home", path: "/", ready: ".home-leads-snapshot .home-snapshot-count" },
   { name: "deals", path: "/deals", ready: ".kanban-card" },
   { name: "deal-overview", path: "/deals?deal=d14", ready: ".deal-path" },
   { name: "clients", path: "/clients", ready: "#directoryTiles > *" },

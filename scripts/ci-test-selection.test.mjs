@@ -1,136 +1,218 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-	mkdirSync,
-	mkdtempDisposableSync,
-	renameSync,
-	writeFileSync,
-} from "node:fs";
+import { mkdtempDisposableSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { test } from "node:test";
 import {
 	changedFiles,
+	regressionFiles,
 	runApp,
 	runEngine,
-	selectTests,
+	selectTests as select,
 } from "./ci-test-selection.mjs";
-import { matrices } from "./ci-test-shards.mjs";
+import { browserFiles, engineFiles, matrices } from "./ci-test-shards.mjs";
 
-const full = {
-	engine: ["engine/deal/sale.test.ts", "engine/vendor/other.test.ts"],
-	browser: ["test/list.browser.ts", "test/other.browser.ts"],
-};
-
-function write(root, path, content) {
-	const file = join(root, path);
-	mkdirSync(dirname(file), { recursive: true });
-	writeFileSync(file, content);
-}
-
-function fixture(root) {
-	write(root, "engine/deal/price.ts", "export const price = 10;");
-	write(root, "engine/deal/terms.ts", "export { price } from './price.ts';");
-	write(root, full.engine[0], "import './terms.ts';");
-	write(root, full.engine[1], "export {};");
-	write(root, "app/test/list.test.mjs", "export const browserCases = [];");
-	write(
-		root,
-		"app/test/list.browser.ts",
-		"loadBrowserCases('./list.test.mjs');",
-	);
-	write(root, "app/test/other.browser.ts", "export {};");
-}
+const selectTests = (options) =>
+	select({
+		engine: engineFiles(),
+		browser: browserFiles(),
+		...options,
+	});
 
 const edit = (path) => ({ status: "M", path });
-function select(root, changes, event = "pull_request") {
-	return selectTests({ ...full, root, event, changes });
-}
 
-test("follows App browser-case loaders while keeping every Engine test", async () => {
-	using directory = mkdtempDisposableSync(join(tmpdir(), "ci-selection-"));
-	fixture(directory.path);
-	const both = await select(directory.path, [
-		edit("engine/deal/price.ts"),
-		edit("app/test/list.test.mjs"),
-	]);
-	assert.deepEqual(both, {
-		engine: full.engine,
-		browser: [full.browser[0]],
+test("Home pulls only its browser cases, regressions and shared smoke", () => {
+	const selection = selectTests({
+		event: "pull_request",
+		changes: [
+			edit("app/css/home-dashboard.css"),
+			edit("app/src/ui/home/today-panel.ts"),
+		],
 	});
-	const engine = await select(directory.path, [edit("engine/deal/price.ts")]);
-	assert.deepEqual(engine, { engine: full.engine, browser: [] });
-	const plan = matrices(engine.engine, engine.browser);
-	assert.deepEqual(
-		plan.engine.flatMap(({ files }) => files).sort(),
-		full.engine,
+	assert.equal(selection.screen, "home");
+	for (const file of [
+		"test/home-sections-browser.test.mjs",
+		"test/inbox-freshness-feedback-browser.test.mjs",
+		"test/app-shell-navigation.browser.ts",
+	])
+		assert.ok(selection.browser.includes(file), file);
+	assert.ok(!selection.browser.includes("test/leads-final-browser.test.mjs"));
+	assert.ok(
+		selection.regressions.includes(
+			"tests/regressions/qa-002-light-titles.e2e.ts",
+		),
 	);
 	assert.ok(
-		plan.browser
-			.filter(({ lane }) => lane === "shard")
-			.every(({ files }) => files.length === 0),
+		!selection.regressions.includes(
+			"tests/regressions/calendar-spatial.e2e.ts",
+		),
 	);
-});
 
-test("keeps the whole suite for shared paths, configuration, runtime surfaces and non-PR events", async () => {
-	for (const path of [
-		".github/workflows/check.yml",
-		"engine/deal/core.ts",
-		"engine/deal/shared.ts",
-		"engine/test-database.ts",
-		"app/test/browser-helper.ts",
-		"app/test/fixture-data.ts",
-		"app/src/ui/deal.tsx",
-		"schema/next.sql",
-		"app/tsconfig.worker.json",
-		"package-lock.json",
-		"docs/system.md",
-	]) {
-		assert.deepEqual(await select(".", [edit(path)]), full, path);
-	}
-	for (const event of ["merge_group", "push"]) {
+	const { browser } = matrices(selection);
+	assert.ok(
+		browser.every(({ lane }) => lane === "shard" || lane === "regressions"),
+	);
+	const regressionJobs = browser.filter(({ lane }) => lane === "regressions");
+	assert.equal(new Set(regressionJobs.map(({ target }) => target)).size, 4);
+	for (const target of new Set(regressionJobs.map((job) => job.target))) {
 		assert.deepEqual(
-			await select(".", [edit("engine/deal/price.ts")], event),
-			full,
-		);
-	}
-	assert.deepEqual(await select(".", null), full);
-});
-
-test("an unresolved relative or computed Engine import forces the full suite", async () => {
-	using directory = mkdtempDisposableSync(join(tmpdir(), "ci-selection-"));
-	fixture(directory.path);
-	for (const source of [
-		"import './absent.ts';",
-		"await import(runtimePath);",
-	]) {
-		write(directory.path, full.engine[0], source);
-		assert.deepEqual(
-			await select(directory.path, [edit("engine/deal/price.ts")]),
-			full,
+			regressionJobs
+				.filter((job) => job.target === target)
+				.flatMap(({ files }) => files)
+				.sort(),
+			selection.regressions,
 		);
 	}
 });
 
-test("an unchanged opaque App test stays in a focused selection", async () => {
-	using directory = mkdtempDisposableSync(join(tmpdir(), "ci-selection-"));
-	fixture(directory.path);
-	write(
-		directory.path,
-		"app/test/other.browser.ts",
-		"await import(browserURL);",
+test("single-screen paths select the owning specs for each supported screen", () => {
+	for (const [path, screen, native, regression] of [
+		[
+			"app/js/pipeline.js",
+			"deals",
+			"deal-overview.browser.ts",
+			"deal-documents-spatial.e2e.ts",
+		],
+		[
+			"app/src/ui/client-portal/sharing.ts",
+			"deals",
+			"deal-client-portal.browser.ts",
+			"deal-client-portal-spatial.e2e.ts",
+		],
+		[
+			"app/css/leads.css",
+			"leads",
+			"leads-first-screen.browser.ts",
+			"spatial-leads.e2e.ts",
+		],
+		[
+			"app/css/vendors-overview.css",
+			"vendors",
+			"vendors-fit.browser.ts",
+			"vendors-overview-spatial.e2e.ts",
+		],
+		[
+			"app/css/calendar.css",
+			"calendar",
+			"calendar-rail-fit-browser.test.mjs",
+			"calendar-spatial.e2e.ts",
+		],
+		[
+			"app/js/relationship-network.js",
+			"relationships",
+			"relationships-first-screen.browser.ts",
+			"relationships-spatial.e2e.ts",
+		],
+		[
+			"app/src/ui/marketing-queue.tsx",
+			"marketing",
+			"marketing.browser.ts",
+			"marketing-spatial.e2e.ts",
+		],
+	]) {
+		const selected = selectTests({
+			event: "pull_request",
+			changes: [edit(path)],
+		});
+		assert.equal(selected.screen, screen, path);
+		assert.ok(selected.browser.includes(`test/${native}`), native);
+		assert.ok(
+			selected.regressions.includes(`tests/regressions/${regression}`),
+			regression,
+		);
+		const jobs = matrices(selected).browser.filter(
+			({ lane }) => lane === "regressions",
+		);
+		assert.ok(
+			jobs.every(({ wallMilliseconds }) => wallMilliseconds <= 220_000),
+		);
+		for (const target of new Set(jobs.map((job) => job.target))) {
+			const files = jobs
+				.filter((job) => job.target === target)
+				.flatMap((job) => job.files);
+			assert.deepEqual([...new Set(files)].sort(), selected.regressions);
+		}
+	}
+});
+
+test("Doc selects both chat suites and gives each its own native shard", () => {
+	const selection = selectTests({
+		event: "pull_request",
+		changes: [
+			edit("app/css/doc-chats.css"),
+			edit("app/src/ui/doc-chat-composer.ts"),
+		],
+	});
+	assert.equal(selection.screen, "doc");
+	assert.ok(
+		selection.regressions.includes(
+			"tests/regressions/doc-chats-spatial.e2e.ts",
+		),
 	);
-	const selected = await select(directory.path, [
-		edit("app/test/list.test.mjs"),
-	]);
-	assert.deepEqual(selected, full);
+	const { browser } = matrices(selection);
+	const shards = [
+		"test/doc-chat.browser.ts",
+		"test/doc-chat-review.browser.ts",
+	].map((file) =>
+		browser.filter(
+			({ lane, files }) => lane === "shard" && files.includes(file),
+		),
+	);
 	assert.deepEqual(
-		await select(directory.path, [edit("app/test/other.browser.ts")]),
-		full,
+		shards.map(({ length }) => length),
+		[1, 1],
 	);
+	assert.notEqual(shards[0][0].shard, shards[1][0].shard);
 });
 
-test("deleting or renaming a tracked module selects the full suite", async () => {
+test("shared, uncertain and mixed-scope PRs keep all browser and regression files", () => {
+	const cases = [
+		".github/workflows/check.yml",
+		"app/css/tokens.css",
+		"app/css/app-shell.css",
+		"app/js/routes.js",
+		"app/js/client.js",
+		"app/js/leads-client.js",
+		"app/js/pipeline-model.js",
+		"app/js/workspace-business.js",
+		"app/css/workspace-business.css",
+		"app/src/ui/home/routes.tsx",
+		"app/src/ui/home/fixture.tsx",
+		"app/tests/fixtures/inbox.spec.mjs",
+		"app/css/unknown.css",
+		"engine/deal/price.ts",
+	].map((path) => [edit(path)]);
+	cases.push([edit("app/css/home-dashboard.css"), edit("app/css/leads.css")]);
+	for (const changes of cases) {
+		const path = changes.map((change) => change.path).join(", ");
+		const selected = selectTests({ event: "pull_request", changes });
+		assert.equal(selected.screen, undefined, path);
+		assert.deepEqual(selected.browser, browserFiles(), path);
+		assert.deepEqual(selected.regressions, regressionFiles(), path);
+	}
+});
+
+test("merge group and main push keep the full matrix for any diff", () => {
+	for (const event of ["merge_group", "push"]) {
+		for (const changes of [
+			[edit("app/css/home-dashboard.css")],
+			[edit("README.md")],
+			[],
+			null,
+		]) {
+			const selected = selectTests({ event, changes });
+			assert.deepEqual(selected.engine, engineFiles());
+			assert.deepEqual(selected.browser, browserFiles());
+			assert.deepEqual(selected.regressions, regressionFiles());
+			assert.equal(runApp(event, changes), true);
+			assert.equal(runEngine(event, changes), true);
+			assert.deepEqual(matrices(selected), matrices());
+		}
+	}
+});
+
+test("reads committed CI changes and includes uncommitted files only for local checks", () => {
 	using directory = mkdtempDisposableSync(join(tmpdir(), "ci-selection-git-"));
 	const git = (...args) =>
 		execFileSync(
@@ -147,23 +229,24 @@ test("deleting or renaming a tracked module selects the full suite", async () =>
 			{ cwd: directory.path, encoding: "utf8" },
 		);
 	git("init", "-q", "--template=");
-	fixture(directory.path);
+	const put = (file, value) => writeFileSync(join(directory.path, file), value);
+	put("tracked", "original");
 	git("add", ".");
 	git("commit", "-qm", "Synthetic baseline");
 	const base = git("rev-parse", "HEAD").trim();
-	renameSync(
-		join(directory.path, "engine/deal/price.ts"),
-		join(directory.path, "engine/deal/value.ts"),
-	);
-	git("add", ".");
-	git("commit", "-qm", "Rename a module");
-	const changes = changedFiles(base, directory.path);
-	assert.deepEqual(changes, [
-		{ status: "D", path: "engine/deal/price.ts" },
-		{ status: "A", path: "engine/deal/value.ts" },
+	put("committed", "committed");
+	git("add", "committed");
+	git("commit", "-qm", "Synthetic change");
+	put("tracked", "edited");
+	put("new file", "new");
+	assert.deepEqual(changedFiles(base, directory.path), [
+		{ status: "A", path: "committed" },
 	]);
-	assert.deepEqual(await select(directory.path, changes), full);
-	assert.deepEqual(await select(directory.path, changes.slice(0, 1)), full);
+	assert.deepEqual(changedFiles(base, directory.path, { worktree: true }), [
+		{ status: "A", path: "committed" },
+		{ status: "M", path: "tracked" },
+		{ status: "A", path: "new file" },
+	]);
 	assert.equal(changedFiles("0".repeat(40), directory.path), null);
 });
 

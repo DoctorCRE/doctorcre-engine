@@ -3,15 +3,16 @@ import * as z from "zod";
 import { LEAD_COUNTS_VERSION, type LeadCounts } from "../../../../shared/leads.ts";
 import { BoardSnapshot } from "./board-snapshot.tsx";
 
+type LeadFunnelCounts = Pick<LeadCounts, "schema_version" | "hot_leads" | "engaged" | "etl_sent">;
+
 const leadCountsSchema = z.object({
   schema_version: z.literal(LEAD_COUNTS_VERSION),
-  new_from_email: z.int().nonnegative(),
-  follow_ups_late: z.int().nonnegative(),
-  outreach_active: z.int().nonnegative(),
-}) satisfies z.ZodType<LeadCounts>;
+  hot_leads: z.int().nonnegative(),
+  engaged: z.int().nonnegative(),
+  etl_sent: z.int().nonnegative(),
+}) satisfies z.ZodType<LeadFunnelCounts>;
 
-// The engine counts the Leads board's New from email and Follow-up late badges and its Outreach Active column.
-async function readLeadCounts(signal: AbortSignal): Promise<LeadCounts> {
+async function readLeadCounts(signal: AbortSignal): Promise<LeadFunnelCounts> {
   const { sessionFetch } = await import(new URL("./private-session.js", import.meta.url).href);
   const response: Response = await sessionFetch("/api/engine/leads/counts", {
     signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
@@ -23,7 +24,6 @@ async function readLeadCounts(signal: AbortSignal): Promise<LeadCounts> {
   return counts.data;
 }
 
-/** The Leads board's badges and active outreach as a card that opens Leads. */
 export function LeadBoardSnapshot({ enabled }: { enabled: boolean }) {
   const leads = useQuery({
     queryKey: ["home-leads"],
@@ -41,9 +41,9 @@ export function LeadBoardSnapshot({ enabled }: { enabled: boolean }) {
       counts={
         counts
           ? [
-              ["new from email", counts.new_from_email],
-              [counts.follow_ups_late === 1 ? "follow-up late" : "follow-ups late", counts.follow_ups_late, "danger"],
-              ["active outreach", counts.outreach_active],
+              ["Hot Leads", counts.hot_leads],
+              ["Engaged", counts.engaged],
+              ["ETL Sent", counts.etl_sent],
             ]
           : []
       }

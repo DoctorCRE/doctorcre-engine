@@ -23,6 +23,7 @@ export const chicagoDay = (instant: Expression<unknown>) =>
 
 // An import can seed the phase at the last observed time without move evidence.
 export const seededWithoutMove = sql`(p.changed_by_job is not distinct from 'old_system' and p.happened_at = p.changed_at
+	and p.source_event_id is null
 	and not exists (select from deal_phase_change prior
 		where prior.deal_id = p.deal_id and prior.happened_at < p.happened_at))`;
 

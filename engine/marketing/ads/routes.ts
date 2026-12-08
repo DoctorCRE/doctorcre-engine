@@ -21,6 +21,7 @@ import { costPerLead, metaDailyBudget } from "./money.ts";
 import {
 	type AdVersionInput,
 	adVersionInput,
+	checkAdUrlNeutrality,
 	checkAdVersion,
 } from "./rules.ts";
 import { moveAd } from "./transitions.ts";
@@ -328,6 +329,8 @@ async function writeDraft(
 	)
 		throw new AdRefusal("post_not_promotable");
 	requireAdRules(version, post.format);
+	if ("destination" in target && !checkAdUrlNeutrality(target.destination))
+		throw new AdRefusal("ad_rules", ["destination_not_neutral"]);
 	const link = await prepareAdLink(db, target, inquiryOrigin);
 
 	const { id } = await db

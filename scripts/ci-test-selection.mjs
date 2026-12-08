@@ -1,18 +1,107 @@
 import { spawnSync } from "node:child_process";
-import { globSync, readFileSync, statSync } from "node:fs";
-import { isBuiltin } from "node:module";
-import { join, posix } from "node:path";
+import { globSync } from "node:fs";
+import { join } from "node:path";
+import { regressionPattern } from "../app/scripts/regression-settings.ts";
 
-const moduleExtension = /\.(?:[cm]?[jt]s|[jt]sx)$/;
-const appTest = /^app\/test\/[^/]+\.(?:test\.(?:ts|mjs)|browser\.ts)$/;
-const shared = /(?:^|[/-])(?:core|shared|fixtures?|helpers?)(?:[./-]|$)/;
+const screens = {
+	home: {
+		source:
+			/^app\/(?:src\/ui\/home\/.+\.[jt]sx?$|js\/home-[^/]+\.js$|css\/home-[^/]+\.css$)/,
+		browser:
+			/^(?:home-|inbox-|email-source-disclosure-retention-|prove-(?:home-|inbox-|reply-)|reply-|task-completion-event-required-)/,
+		regression: /^(?:qa-002-light-titles|spatial-journeys)\.e2e\.ts$/,
+	},
+	deals: {
+		source:
+			/^app\/(?:js\/pipeline(?:-[^/]+)?\.js$|css\/deal-[^/]+\.css$|src\/ui\/(?:deal-[^/]+\.[jt]sx?$|client-portal\/.+\.[jt]sx?$))/,
+		browser:
+			/^(?:deals?[-.]|dealroom-|local-deals-|pipeline-|portal-|tour[s.-]|timeline\.|prospects\.|card-(?:shape|quick-menu)|party-editor\.|prove-(?:deal-|checklist-))/,
+		regression:
+			/^(?:deal-.*-spatial|qa-003-deals-failure|qa-027-deal-owner-reload)\.e2e\.ts$/,
+	},
+	leads: {
+		source:
+			/^app\/(?:js\/leads-[^/]+\.js|css\/leads\.css|src\/ui\/lead-[^/]+\.[jt]sx?)$/,
+		browser: /^(?:leads?-|opportunity-timing\.|quiet-lead-owner-pages-)/,
+		regression:
+			/^(?:spatial-(?:leads|journeys)|qa-016-leads-sign-in|qa-021-singular-lead-count)\.e2e\.ts$/,
+	},
+	vendors: {
+		source: /^app\/(?:css\/vendors-[^/]+\.css|src\/ui\/vendor-[^/]+\.[jt]sx?)$/,
+		browser:
+			/^(?:vendors?-|quiet-vendors-toggle\.|business-copy-link\.|prove-vendor-)/,
+		regression:
+			/^(?:vendors-.*-spatial|qa-013-vendor-title|qa-017-vendor-error-semantics)\.e2e\.ts$/,
+	},
+	calendar: {
+		source:
+			/^app\/(?:js\/calendar(?:-[^/]+)?\.js|css\/calendar(?:-[^/]+)?\.css|src\/ui\/calendar-[^/]+\.[jt]sx?)$/,
+		browser:
+			/^(?:calendar-|agenda-disabled-record-controls-|prove-agenda-disabled-record-controls\.)/,
+		regression: /^calendar-spatial\.e2e\.ts$/,
+	},
+	doc: {
+		source:
+			/^app\/(?:css\/doc-chats\.css|src\/ui\/doc-chat(?:-[^/]+)?\.[jt]sx?)$/,
+		browser: /^(?:doc-|answer-(?:blocks|source-safe-version)-)/,
+		regression:
+			/^(?:doc-chats-spatial|qa-009-conversation-idle|spatial-(?:density|parity|surfaces))\.e2e\.ts$/,
+	},
+	relationships: {
+		source:
+			/^app\/(?:js\/relationship-[^/]+\.js|css\/relationship-[^/]+\.css|src\/ui\/relationship-[^/]+\.[jt]sx?)$/,
+		browser:
+			/^(?:relationships?-|network-kind-focus-|prove-network-kind-focus\.|w14-relationship-)/,
+		regression: /^relationships-spatial\.e2e\.ts$/,
+	},
+	marketing: {
+		source:
+			/^app\/(?:css\/marketing(?:-[^/]+)?\.css|src\/ui\/marketing(?:-[^/]+)?\.[jt]sx?)$/,
+		browser: /^marketing[-.]/,
+		regression: /^marketing-spatial\.e2e\.ts$/,
+	},
+};
 
-export function changedFiles(base, root = process.cwd()) {
+const sharedSource =
+	/(?:^|[/-])(?:adapter|core|fixtures?|helpers?|shared)(?:[./-]|$)|-client\./;
+const crossScreenSource = new Set([
+	"app/css/deal-items.css",
+	"app/js/calendar-model.js",
+	"app/js/leads-model.js",
+	"app/js/pipeline-model.js",
+	"app/js/relationship-network-model.js",
+	"app/js/home-call-tasks.js",
+	"app/js/workspace-business-model.js",
+	"app/src/ui/deal-cutover.ts",
+	"app/src/ui/deal-picker.tsx",
+	"app/src/ui/home/dashboard-read.ts",
+	"app/src/ui/home/email-quote.ts",
+	"app/src/ui/home/email-thread.ts",
+	"app/src/ui/home/inbox.tsx",
+	"app/src/ui/home/reply-schedule-panel.tsx",
+	"app/src/ui/home/routes.tsx",
+	"app/src/ui/home/source-excerpt.ts",
+	"app/src/ui/vendor-link.ts",
+]);
+const browserSmoke = "test/app-shell-navigation.browser.ts";
+const regressionSmoke = "tests/regressions/spatial-navigation.e2e.ts";
+
+export function changedFiles(
+	base,
+	root = process.cwd(),
+	{ worktree = false } = {},
+) {
 	if (!/^[a-f0-9]{40}$/.test(base ?? "")) return null;
-	const diff = spawnSync(
-		"git",
-		["diff", "--no-renames", "--name-status", "-z", base, "HEAD", "--"],
-		{ cwd: root, encoding: "utf8" },
+	const git = (...args) =>
+		spawnSync("git", args, { cwd: root, encoding: "utf8" });
+	const diff = git(
+		"diff",
+		"--no-renames",
+		"--name-status",
+		"-z",
+		base,
+		...(worktree ? [] : ["HEAD"]),
+		"--",
 	);
 	if (diff.status !== 0) return null;
 	const fields = diff.stdout.split("\0");
@@ -21,6 +110,12 @@ export function changedFiles(base, root = process.cwd()) {
 	const changes = [];
 	for (let index = 0; index < fields.length; index += 2) {
 		changes.push({ status: fields[index], path: fields[index + 1] });
+	}
+	if (worktree) {
+		const untracked = git("ls-files", "--others", "--exclude-standard", "-z");
+		if (untracked.status !== 0) return null;
+		for (const path of untracked.stdout.split("\0").filter(Boolean))
+			changes.push({ status: "A", path });
 	}
 	return changes;
 }
@@ -33,11 +128,9 @@ function isDocumentation(path) {
 }
 
 export function runApp(event, changes) {
-	if (!changes) return true;
-	const productChanges = changes.filter(({ path }) => !isDocumentation(path));
-	return productChanges.some(
-		({ path }) =>
-			event !== "pull_request" || !/^(?:engine|scripts)\//.test(path),
+	if (event !== "pull_request" || !changes) return true;
+	return changes.some(
+		({ path }) => !isDocumentation(path) && !/^(?:engine|scripts)\//.test(path),
 	);
 }
 
@@ -48,190 +141,45 @@ export function runEngine(event, changes) {
 	);
 }
 
-function focusedPath({ path, status }) {
-	return (
-		(status === "A" || status === "M") &&
-		moduleExtension.test(path) &&
-		!shared.test(path) &&
-		(/^engine\/(?:[^/]+\/|[^/]+\.test\.ts$)/.test(path) || appTest.test(path))
-	);
-}
+export const regressionFiles = (root = process.cwd()) =>
+	globSync(regressionPattern, { cwd: join(root, "app") }).sort();
 
-function localImport(file, specifier, exists) {
-	if (!specifier.startsWith(".")) return undefined;
-	const path = posix.normalize(
-		posix.join(posix.dirname(file), specifier.split(/[?#]/, 1)[0]),
-	);
-	if (exists(path)) return path;
-	for (const suffix of [
-		".ts",
-		".tsx",
-		".js",
-		".mjs",
-		"/index.ts",
-		"/index.js",
-	]) {
-		if (exists(path + suffix)) return path + suffix;
-	}
-	return null;
-}
-
-function importGraph({ files, root, parse, Visitor, browser }) {
-	const importers = new Map();
-	const opaque = new Set();
-	const exists = (path) =>
-		statSync(join(root, path), { throwIfNoEntry: false })?.isFile();
-	const manifest = browser ? "app/package.json" : "package.json";
-	const { dependencies, devDependencies } = exists(manifest)
-		? JSON.parse(readFileSync(join(root, manifest), "utf8"))
-		: {};
-	const packages = new Set([
-		...Object.keys(dependencies ?? {}),
-		...Object.keys(devDependencies ?? {}),
-	]);
-	for (const file of files) {
-		const source = readFileSync(join(root, file), "utf8");
-		const { module, program, errors } = parse(file, source);
-		if (errors.length) return null;
-		let unresolved = false;
-		const add = (specifier) => {
-			if (!specifier.startsWith(".")) {
-				if (isBuiltin(specifier) || specifier === "cloudflare:workers") return;
-				if (browser && /^(?:\/|data:|https?:)/.test(specifier)) {
-					opaque.add(file);
-					return;
-				}
-				const packageName = specifier
-					.split("/")
-					.slice(0, specifier.startsWith("@") ? 2 : 1)
-					.join("/");
-				if (!packages.has(packageName)) unresolved = true;
-				return;
-			}
-			const dependency = localImport(file, specifier, exists);
-			if (dependency === null) unresolved = true;
-			if (!dependency) return;
-			if (!importers.has(dependency)) importers.set(dependency, new Set());
-			importers.get(dependency).add(file);
-		};
-		for (const { moduleRequest, entries } of module.staticImports) {
-			if (entries.length === 0 || entries.some(({ isType }) => !isType)) {
-				add(moduleRequest.value);
-			}
-		}
-		for (const { entries } of module.staticExports) {
-			for (const { isType, moduleRequest } of entries) {
-				if (!isType && moduleRequest) add(moduleRequest.value);
-			}
-		}
-		if (
-			module.dynamicImports.length ||
-			/\b(?:require|loadBrowserCases)\b/.test(source)
-		) {
-			const load = (target) => {
-				if (target?.type === "Literal" && typeof target.value === "string") {
-					add(target.value);
-				} else {
-					opaque.add(file);
-				}
-			};
-			new Visitor({
-				ImportExpression(node) {
-					load(node.source);
-				},
-				CallExpression(node) {
-					const { callee } = node;
-					if (
-						callee.type === "Identifier" &&
-						(callee.name === "require" ||
-							(browser && callee.name === "loadBrowserCases"))
-					) {
-						load(node.arguments[0]);
-					}
-				},
-			}).visit(program);
-		}
-		if (unresolved) return null;
-	}
-	return { importers, opaque };
-}
-
-function reachable(graph, changes, tests, browser) {
-	if (
-		!graph ||
-		(!browser && graph.opaque.size) ||
-		changes.some((file) => graph.opaque.has(file))
-	)
-		return null;
-	// Computed browser imports can refer to URL-served modules and generated bundles.
-	// Keep their owning tests in test-file-only changes.
-	const affected = new Set([...changes, ...graph.opaque]);
-	for (const file of affected) {
-		for (const importer of graph.importers.get(file) ?? [])
-			affected.add(importer);
-	}
-	return tests.filter((test) => affected.has(test));
-}
-
-export async function selectTests({
+export function selectTests({
 	event,
 	changes,
 	engine,
 	browser,
-	root = process.cwd(),
+	regressions = regressionFiles(),
 }) {
-	const full = { engine, browser };
+	const full = { engine, browser, regressions };
 	if (
 		event !== "pull_request" ||
 		!changes?.length ||
-		!changes.every(focusedPath)
-	) {
+		changes.some(
+			({ path, status }) =>
+				!["A", "M"].includes(status) ||
+				sharedSource.test(path) ||
+				crossScreenSource.has(path),
+		)
+	)
 		return full;
+
+	for (const [screen, ownership] of Object.entries(screens)) {
+		if (!changes.every(({ path }) => ownership.source.test(path))) continue;
+		return {
+			screen,
+			engine,
+			browser: browser.filter(
+				(file) =>
+					file === browserSmoke ||
+					ownership.browser.test(file.split("/").at(-1)),
+			),
+			regressions: regressions.filter(
+				(file) =>
+					file === regressionSmoke ||
+					ownership.regression.test(file.split("/").at(-1)),
+			),
+		};
 	}
-	const { parseSync: parse, Visitor } = await import("oxc-parser");
-	const engineChanges = changes
-		.map(({ path }) => path)
-		.filter((path) => path.startsWith("engine/"));
-	const browserChanges = changes
-		.map(({ path }) => path)
-		.filter((path) => path.startsWith("app/"));
-	const inventory = (pattern) =>
-		globSync(pattern, { cwd: root }).filter((path) => !path.endsWith(".d.ts"));
-	// An uncertain Engine dependency also prevents narrowing the browser suite.
-	const affectedEngineTests = engineChanges.length
-		? reachable(
-				importGraph({
-					files: inventory("engine/**/*.{ts,tsx,js,mjs,cjs,mts,cts}"),
-					root,
-					parse,
-					Visitor,
-					browser: false,
-				}),
-				engineChanges,
-				engine,
-				false,
-			)
-		: [];
-	const browserSelected = browserChanges.length
-		? reachable(
-				importGraph({
-					files: inventory("app/test/**/*.{ts,tsx,js,mjs,cjs,mts,cts}"),
-					root,
-					parse,
-					Visitor,
-					browser: true,
-				}),
-				browserChanges,
-				browser.map((file) => `app/${file}`),
-				true,
-			)?.map((file) => file.slice("app/".length))
-		: [];
-	if (
-		!affectedEngineTests ||
-		(engineChanges.length && affectedEngineTests.length === 0) ||
-		!browserSelected
-	) {
-		return full;
-	}
-	return { engine, browser: browserSelected };
+	return full;
 }

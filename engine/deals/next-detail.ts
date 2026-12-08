@@ -1,4 +1,9 @@
-import { type Expression, sql, type Transaction } from "kysely";
+import {
+	type Expression,
+	type InferResult,
+	sql,
+	type Transaction,
+} from "kysely";
 import {
 	jsonArrayFrom,
 	jsonBuildObject,
@@ -17,6 +22,7 @@ import type {
 	DocumentTextRequest,
 } from "../../shared/documents.ts";
 import { filingReviewNeeded } from "../activity/filing-evidence.ts";
+import { isoMillis } from "../answer.ts";
 import {
 	decisionPosition,
 	mailGroup,
@@ -41,7 +47,7 @@ import {
 	recordLinks,
 } from "../old-record-names.ts";
 import { asText } from "../reader.ts";
-import { checklistType } from "./checklist.ts";
+import { checklistType, criticalDateLabel } from "./checklist.ts";
 import { invoiceOf } from "./invoice.ts";
 import {
 	checkInNextStep,
@@ -88,6 +94,26 @@ type ImportedDealEvent = Omit<
 	new_value: JsonObject | null;
 };
 
+const dealPhoneOf = (db: Transaction<DB>, party: Expression<string | null>) =>
+	db
+		.selectFrom("party_phone")
+		.select("number")
+		.where("party_id", "=", party)
+		.orderBy("is_primary", "desc")
+		.orderBy("created_at", "desc")
+		.orderBy("id", "desc")
+		.limit(1);
+
+const dealEmailOf = (db: Transaction<DB>, party: Expression<string | null>) =>
+	db
+		.selectFrom("party_email")
+		.select("address")
+		.where("party_id", "=", party)
+		.orderBy("is_primary", "desc")
+		.orderBy("created_at", "desc")
+		.orderBy("id", "desc")
+		.limit(1);
+
 export function nextDealDetailQuery(
 	db: Transaction<DB>,
 	deal: string,
@@ -116,6 +142,31 @@ export function nextDealDetailQuery(
 			clientWebsiteOf(db, eb.ref("d.id"), eb.ref("c.party_id")).as(
 				"client_portal_url",
 			),
+			dealPhoneOf(db, eb.ref("c.party_id")).as("client_phone"),
+			dealEmailOf(db, eb.ref("c.party_id")).as("client_email"),
+			eb
+				.selectFrom("phase")
+				.select("label")
+				.whereRef("slug", "=", "state.phase")
+				.as("phase_label"),
+			jsonObjectFrom(
+				eb
+					.selectFrom("space_need as n")
+					.select((eb) => [
+						eb.ref("n.min_sf").$castTo<number | null>().as("min_sf"),
+						eb.ref("n.max_sf").$castTo<number | null>().as("max_sf"),
+					])
+					.whereRef("n.deal_id", "=", "d.id")
+					.where(sql`num_nonnulls(n.min_sf, n.max_sf)`, ">", 0)
+					.orderBy("n.created_at", "desc")
+					.orderBy("n.id", "desc")
+					.limit(1),
+			).as("target_size"),
+			eb
+				.selectFrom("commission")
+				.select(sql<number | null>`expected::float8`.as("expected"))
+				.whereRef("deal_id", "=", "d.id")
+				.as("estimated_fee"),
 			asText(sql`(now() at time zone 'America/Chicago')::date`)
 				.$notNull()
 				.as("today"),
@@ -124,7 +175,40 @@ export function nextDealDetailQuery(
 				eb
 					.selectFrom("deal_property as dp")
 					.innerJoin("property as p", "p.id", "dp.property_id")
-					.select(["p.id", "p.name", "p.address"])
+					.leftJoinLateral(
+						(query) =>
+							query
+								.selectFrom("tour_plan as tour")
+								.innerJoin(
+									"activity as visit",
+									"visit.id",
+									"tour.completed_activity_id",
+								)
+								.innerJoin(
+									"activity_about as visited",
+									"visited.activity_id",
+									"visit.id",
+								)
+								.select("visit.happened_at")
+								.whereRef("tour.deal_id", "=", "dp.deal_id")
+								.whereRef("visited.property_id", "=", "dp.property_id")
+								.where("tour.cancelled_at", "is", null)
+								.orderBy("visit.happened_at", "desc")
+								.limit(1)
+								.as("latest_visit"),
+						(join) => join.onTrue(),
+					)
+					.select((eb) => [
+						"p.id",
+						"p.name",
+						"p.address",
+						eb("latest_visit.happened_at", "is not", null)
+							.$castTo<boolean>()
+							.as("toured"),
+						isoMillis(eb.ref("latest_visit.happened_at"))
+							.$castTo<string | null>()
+							.as("toured_at"),
+					])
 					.whereRef("dp.deal_id", "=", "d.id")
 					.orderBy("p.address")
 					.orderBy("p.id"),
@@ -153,7 +237,14 @@ export function nextDealDetailQuery(
 			sql<TodoHistoryEntry[]>`deal_todo_history(d.id)`.as("todo_history"),
 			jsonArrayFrom(
 				selectDealParties(db, eb.ref("d.id"))
-					.select(["dp.role", "p.name", "u.slug as actor", "dp.party_id"])
+					.select((eb) => [
+						"dp.role",
+						"p.name",
+						"u.slug as actor",
+						"dp.party_id",
+						dealPhoneOf(db, eb.ref("dp.party_id")).as("phone"),
+						dealEmailOf(db, eb.ref("dp.party_id")).as("email"),
+					])
 					.where("dp.role", "<>", "client"),
 			).as("participants"),
 			jsonArrayFrom(
@@ -267,6 +358,61 @@ export function nextDealDetailQuery(
 			) e)`.as("events"),
 		])
 		.where("d.id", "=", deal);
+}
+
+const summaryList = new Intl.ListFormat("en-US");
+
+function standSummary({
+	phase_label,
+	parked,
+	offers,
+	next_actions,
+	next_critical_date,
+	correspondence,
+}: Pick<
+	InferResult<ReturnType<typeof nextDealDetailQuery>>[number],
+	| "phase_label"
+	| "parked"
+	| "offers"
+	| "next_actions"
+	| "next_critical_date"
+	| "correspondence"
+>): string | null {
+	const phase = phase_label?.trim();
+	const status = [parked && "parked", phase && `in the ${phase} phase`]
+		.filter(Boolean)
+		.join(" ");
+	const count = (total: number, noun: string) =>
+		total > 0 ? `${total} ${noun}${total === 1 ? "" : "s"}` : null;
+	const openOffers = count(
+		offers.filter(({ status }) => status === "open").length,
+		"open offer",
+	);
+	const accepted = offers.some(({ status }) => status === "accepted");
+	const latestEmail = correspondence.find(({ kind }) => kind === "email");
+	const facts = [
+		accepted ? "an accepted offer" : null,
+		openOffers,
+		!accepted && !openOffers ? count(offers.length, "recorded offer") : null,
+		count(
+			next_actions.filter(({ status }) => status === "open").length,
+			"open next step",
+		),
+		next_critical_date?.due_on
+			? `the next deadline (${criticalDateLabel(next_critical_date.kind)}) on ${next_critical_date.due_on}`
+			: null,
+		latestEmail
+			? `the latest email dated ${latestEmail.happened_at.slice(0, 10)}`
+			: null,
+	].filter((fact) => fact !== null);
+	return (
+		[
+			status ? `The deal is ${status}.` : null,
+			facts.length ? `The record shows ${summaryList.format(facts)}.` : null,
+		]
+			.filter(Boolean)
+			.join(" ") || null
+	);
 }
 
 export async function readNextDealDocumentText(
@@ -481,6 +627,9 @@ async function readDealTimeline(
 	if (!record) return null;
 	const {
 		today,
+		phase_label,
+		target_size,
+		estimated_fee,
 		commissions,
 		critical_dates,
 		email_follow_ups,
@@ -579,6 +728,13 @@ async function readDealTimeline(
 	const named = (text: string | null) => text && nameOldRecords(text, names);
 	const timeline = {
 		...checkInNextStep(names)(detail),
+		vitals: {
+			target_size_min_sf: target_size?.min_sf ?? null,
+			target_size_max_sf: target_size?.max_sf ?? null,
+			target_move_in_on: own_dates.move_in ?? null,
+			estimated_fee,
+		},
+		stand_summary: standSummary({ ...detail, phase_label }),
 		market:
 			detail.market === "Market unspecified in source" ? null : detail.market,
 		attention,
