@@ -6198,8 +6198,9 @@ create function check_knowledge_measure(item_kind text, r knowledge_revision) re
 language plpgsql as $$
 begin
 	if item_kind not in ('rule_of_thumb', 'market_observation', 'lender_term') then
+		-- A generated lesson may expire so a stale tactic stops guiding posts on its own.
 		if num_nonnulls(r.measure, r.unit, r.amount, r.upper_amount, r.denominator, r.denominator_unit,
-			r.age_band, r.vendor_party_id, r.loan_program, r.expires_on) = 0 then
+			r.age_band, r.vendor_party_id, r.loan_program) = 0 and (r.expires_on is null or item_kind = 'lesson') then
 			return;
 		end if;
 	elsif r.amount is not null and valid_knowledge_amounts(r.measure, r.amount, r.upper_amount, r.denominator)
@@ -7424,6 +7425,9 @@ declare
 	item uuid;
 	prior knowledge_revision;
 	proposal integer;
+	-- A performance lesson's tactic goes stale: paid after 60 days, organic after 90, macro or attribution after 180.
+	expires date := knowledge_business_day() + case split_part(lesson_key, ':', 3)
+		when 'paid' then 60 when 'organic' then 90 when 'macro' then 180 end;
 begin
 	if lesson_key = 'edit' then
 		if partner is null or owner_id is distinct from partner or cardinality(locators) <> 1
@@ -7437,6 +7441,11 @@ begin
 	elsif lesson_key ~ '^detector:[0-9]{4}-[0-9]{2}-[0-9]{2}:[a-f0-9]{64}$' then
 		if current_setting('engine.job', true) is distinct from 'review_close' or cardinality(locators) < 2 then
 			raise exception 'Marketing detector lesson requires the weekly sweep' using errcode = 'insufficient_privilege';
+		end if;
+	elsif lesson_key ~ '^performance:(linkedin|instagram|facebook|x):(paid|organic|macro):[a-f0-9]{64}$' then
+		if partner is null or owner_id is not null or cardinality(locators) < 2 then
+			raise exception 'Marketing performance lesson requires a partner and a shared cohort'
+				using errcode = 'insufficient_privilege';
 		end if;
 	else
 		raise exception 'Unknown marketing lesson key' using errcode = 'invalid_parameter_value';
@@ -7461,8 +7470,8 @@ begin
 		proposal := prior.version;
 	else
 		proposal := coalesce(prior.version, 0) + 1;
-		insert into knowledge_revision (item_id, version, title, notes, import_key)
-		values (item, proposal, lesson_title, lesson_notes, item_key || ':' || proposal);
+		insert into knowledge_revision (item_id, version, title, notes, import_key, expires_on)
+		values (item, proposal, lesson_title, lesson_notes, item_key || ':' || proposal, expires);
 		insert into knowledge_revision_topic (item_id, version, topic)
 		values (item, proposal, case when owner_id is null then 'marketing_learning' else 'marketing_voice' end);
 	end if;
@@ -12886,6 +12895,8 @@ end $$;
 
 revoke execute on function marketing_week(uuid,date) from public;
 grant execute on function marketing_week(uuid,date) to engine, engine_reader;
+-- Marketing Brain ranks each channel's mature posts from the same day-7 readings.
+grant execute on function post_day_7(timestamptz) to engine_reader;
 
 -- A partner can pause a post or ask for a slide to be redrawn; either keeps it drafted until a partner approves it again.
 alter table post add column paused_at timestamptz,
