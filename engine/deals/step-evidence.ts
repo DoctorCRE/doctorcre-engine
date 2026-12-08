@@ -52,8 +52,14 @@ const rules: ReadonlyMap<string, EvidenceRule> = new Map([
 			latest: true,
 		},
 	],
-	["plan_tour_route", { sourceKinds: ["tour_plan"] }],
-	["tour_notes", { sourceKinds: ["tour_activity"] }],
+	[
+		"plan_tour_route",
+		{ sourceKinds: ["tour_plan"], conflicts: () => false, latest: true },
+	],
+	[
+		"tour_notes",
+		{ sourceKinds: ["tour_activity"], conflicts: () => false, latest: true },
+	],
 	["introduce_lenders", { sourceKinds: ["introduction"] }],
 	["vendor_introductions", { sourceKinds: ["introduction"] }],
 	["business_terms", { sourceKinds: ["offer_round"] }],
