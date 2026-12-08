@@ -97,11 +97,12 @@
 /* Panes: each a heading row, a body and, for the network and directory, a footer action. */
 .relationship-graph-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .relationship-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-/* Each legend mark takes its node's icon colour; the words stay in text colour. */
-.relationship-legend [data-kind="vendor"] > [aria-hidden] { color: var(--data-1); }
-.relationship-legend [data-kind="client"] > [aria-hidden] { color: var(--data-2); }
-.relationship-legend [data-kind="deal"] > [aria-hidden] { color: var(--data-3); }
-.relationship-legend [data-kind="lead"] > [aria-hidden] { color: var(--data-4); }
+/* Each legend mark takes its node's icon colour and optical size; the words stay in text colour. */
+.relationship-legend [data-kind] > [aria-hidden] { display: inline-flex; align-items: center; justify-content: center; width: 14px; line-height: 1; }
+.relationship-legend [data-kind="vendor"] > [aria-hidden] { color: var(--data-1); font-size: 13px; }
+.relationship-legend [data-kind="client"] > [aria-hidden] { color: var(--data-2); font-size: 15px; }
+.relationship-legend [data-kind="deal"] > [aria-hidden] { color: var(--data-3); font-size: 12px; }
+.relationship-legend [data-kind="lead"] > [aria-hidden] { color: var(--data-4); font-size: 11px; }
 .relationship-legend .legend-edge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .relationship-legend .legend-edge > [aria-hidden] { display: inline-block; width: 12px; height: 0; border-top: 2px solid var(--fg-quiet); }
 .relationship-legend .legend-edge[data-edge="referred"] > [aria-hidden] { border-top: 2.5px solid var(--data-3); }
@@ -146,11 +147,11 @@
 .relationship-node:focus-visible rect { stroke: var(--focus-ring); stroke-width: 3; }
 .relationship-node text { fill: var(--fg); font-family: var(--font-text); font-size: var(--font-size-1); pointer-events: none; }
 .relationship-node .node-kind { fill: var(--fg-muted); font-size: var(--font-size-1); }
-.relationship-node .node-icon { fill: var(--data-1); font-size: var(--font-size-3); }
-.relationship-node[data-kind="client"] .node-icon { fill: var(--data-2); }
-.relationship-node[data-kind="deal"] .node-icon { fill: var(--data-3); }
+.relationship-node .node-icon { fill: var(--data-1); font-size: 15px; }
+.relationship-node[data-kind="client"] .node-icon { fill: var(--data-2); font-size: 18px; }
+.relationship-node[data-kind="deal"] .node-icon { fill: var(--data-3); font-size: 13.5px; }
 .relationship-node[data-kind="lead"] .node-icon,
-.relationship-node[data-kind="contact"] .node-icon { fill: var(--data-4); }
+.relationship-node[data-kind="contact"] .node-icon { fill: var(--data-4); font-size: 12px; }
 
 /* Rows: a name, then what it is; the opened record is tinted and marked at its start. */
 .relationship-card {
@@ -175,6 +176,8 @@
 .relationship-card span,
 .relationship-card small { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.45; }
 .relationship-card .intro-route { color: var(--fg); }
+#networkIntroductions .relationship-card .intro-route { font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.35; }
+#networkIntroductions .relationship-card strong { font-size: var(--font-size-1); font-weight: var(--font-weight-regular); color: var(--fg-muted); line-height: 1.45; }
 #networkIntroductions, #networkNodes { display: flex; flex-direction: column; }
 :is(#networkIntroductions, #networkNodes) > .relationship-card { flex: none; border-block-end: var(--hairline-width) solid var(--hairline); }
 #networkReferrals { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: var(--space-2); align-content: start; }
