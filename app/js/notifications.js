@@ -979,15 +979,26 @@ async function sendPreference(form) {
   const model = preferenceModel();
   const retained = commandState[PREFERENCE_OPERATION_KEY];
   const built = retained ? { ok: true, args: retained.request } : source.preferenceArgs(form, preferenceSaveView(model, draftBaseVersion));
+  for (const id of Object.values(preferenceInputs)) {
+    const input = $(id);
+    input.removeAttribute("aria-invalid");
+    if (id === "quietStart" || id === "quietEnd") input.setAttribute("aria-describedby", "quietHoursHint");
+  }
   if (!built.ok) {
-    if (built.field) $(preferenceInputs[built.field]).setAttribute("aria-invalid", "true");
+    const invalidFields = built.fields ?? (built.field ? [built.field] : []);
+    for (const field of invalidFields) {
+      const id = preferenceInputs[field];
+      if (!id) continue;
+      const input = $(id);
+      input.setAttribute("aria-invalid", "true");
+      if (id === "quietStart" || id === "quietEnd") input.setAttribute("aria-describedby", "quietHoursHint prefMessage");
+    }
     showPreferenceMessage(built.message);
     return built;
   }
   saving = true;
   showPreferenceMessage("");
   renderPreference();
-  for (const id of Object.values(preferenceInputs)) $(id).removeAttribute("aria-invalid");
   if (source === sources.fixture && !retained) {
     try {
       const payload = await source.preference(), current = preferenceView(payload);

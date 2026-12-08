@@ -248,7 +248,6 @@
 #calListPane { min-width: 0; }
 .cal-list-filters, .cal-list-footer { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .cal-list-filters { margin-block-end: var(--space-1); }
-.cal-list-filters .cal-segments { border: var(--hairline-width) solid var(--cal-edge); border-radius: var(--radius-2); }
 .cal-list-filters .cal-segments button { width: auto; padding-inline: var(--space-3); }
 .cal-list { max-block-size: min(65dvh, calc(100dvh - 13rem)); overflow: auto; overscroll-behavior: contain; }
 .cal-list h3 { margin: var(--space-3) 0 var(--space-1); font-size: var(--font-size-2); }

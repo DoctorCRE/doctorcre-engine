@@ -354,8 +354,8 @@ function calendarContrast(browser: Browser) {
       ...pick(".btn:not(.btn-quiet, .btn-primary), #calListRecord > header button").map(
         (node) => [`${node.textContent?.trim()} edge`, edge(node, getComputedStyle(node).borderTopColor)] as const,
       ),
-      ...pick(".cal-list-filters .cal-segments").map(
-        (node) => ["filter edge", edge(node, getComputedStyle(node).borderTopColor)] as const,
+      ...pick('.cal-list-filters .cal-segments button[aria-pressed="true"]').map(
+        (node) => ["filter edge", edge(node, shadow(node))] as const,
       ),
       ...pick('.cal-grid:not([data-view="day"]) .cal-day[aria-selected="true"]')
         .filter((node) => shadow(node) !== "transparent")

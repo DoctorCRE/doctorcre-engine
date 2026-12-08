@@ -47,7 +47,6 @@
     <section class="updates-panel" data-section="feed" id="feedBlock" aria-labelledby="feedTitle">
       <div class="panel-head">
         <h2 id="feedTitle">Notifications</h2>
-        <span class="as-of" id="feedAsOf"></span>
         <button class="btn icon-btn" type="button" data-layout-refresh id="retryRead" aria-label="Refresh" title="Refresh">↻</button>
         <button class="btn" type="button" id="unreadOnly" aria-pressed="false">Unread only</button>
         <button class="btn" type="button" id="markAllRead" hidden>Mark all read</button>
@@ -65,6 +64,7 @@
         <button class="btn" type="button" id="reopenUpdate" hidden>Reopen last record</button>
         <p class="caption" id="feedMoreState" role="status"></p>
       </div>
+      <p class="as-of feed-as-of" id="feedAsOf"></p>
     </section>
 
     <section class="updates-panel" data-section="activity" id="activityBlock" aria-labelledby="activityTitle" hidden>

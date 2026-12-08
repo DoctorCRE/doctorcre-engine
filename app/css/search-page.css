@@ -103,7 +103,9 @@
   .search-views { padding-top: var(--space-3); border-top: var(--hairline-width) solid var(--hairline); }
 }
 @media (pointer: coarse) {
-  :is(.search-state, .search-deal-links, .search-row h3) a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
+  :is(.search-state, .search-deal-links) a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
+  /* Inline text flow preserves spaces around <mark> highlights while still giving a 44px touch target. */
+  .search-row h3 a { display: block; box-sizing: border-box; min-height: var(--touch); padding-block: 10px; }
   :is(#searchChips, #recentSearches, #savedViewList) .chip { justify-content: center; min-width: var(--touch); }
 }
 

@@ -255,7 +255,7 @@
 #boardTimelineTools .timeline-tools svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; }
 #boardTimelineTools :is(.timeline-tools button, select) { padding-inline: 6px; }
 @media (max-width: 760px) {
-  #boardTimeline:not([hidden]) { height: max(380px, calc(100dvh - 214px)); }
+  #boardTimeline:not([hidden]) { height: max(320px, calc(100dvh - var(--layout-bottom, 56px) - 208px)); }
 }
 #workspace-plan .timeline :is(.timeline-name, .timeline-label, .timeline-bar, .timeline-date-mark) { min-height: 0; min-width: 0; }
 

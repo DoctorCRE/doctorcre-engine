@@ -31,8 +31,8 @@
 .updates-shell :is(input, textarea, select):focus-within { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 /* A chosen view or toggle carries a strong edge and a fill, never an outline, so the focus ring always reads apart from it. */
 .updates-shell .btn[aria-pressed="true"], #updatesTabs .btn[aria-pressed="true"] { border-color: var(--fg); background: var(--surface-3); color: var(--fg); }
-/* The shell paints a chosen top-bar tab's lower edge transparent with !important; Updates keeps all four edges. */
-#updatesTabs .btn[aria-pressed="true"] { border-bottom-color: var(--fg) !important; }
+/* The shell paints a uniform inset ring on borderless tabs; Updates tabs keep their own 1px full-perimeter border. */
+#updatesTabs .btn[aria-pressed="true"] { border-color: var(--fg) !important; box-shadow: none !important; }
 /* The reply or step form's save is the panel's primary action. */
 .updates-shell #updateRecord form button[type="submit"] { border-color: var(--accent-ink); background: var(--accent); color: var(--on-accent); }
 
@@ -49,6 +49,7 @@
 @media (hover: hover) { :is(.panel-head .icon-btn, .row-act .icon-act):hover { background: var(--surface-2); color: var(--fg); } }
 .panel-more { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .panel-more:not(:has(.btn:not([hidden]), .caption:not(:empty))) { display: none; }
+.feed-as-of { margin: 0; text-align: end; }
 
 /* ---------------------------------------------------------------- the rows */
 .update-list { margin: 0; padding: 0; list-style: none; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-3); background: var(--surface-1); }
@@ -68,6 +69,10 @@
 .row-title { grid-area: title; min-width: 0; margin: 0; font: var(--font-weight-regular) var(--font-size-2)/1.3 var(--font-text); }
 [data-unread] .row-title { font-weight: var(--font-weight-strong); }
 .row-toggle { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* Collapsible notification rows show a quiet disclosure chevron at rest so partners can tell they expand. */
+#feedList .row-toggle[aria-expanded]::before { content: ""; display: inline-block; width: 5px; height: 5px; margin-inline-end: var(--space-2); border-right: 1.5px solid var(--fg-quiet); border-bottom: 1.5px solid var(--fg-quiet); vertical-align: 0.14em; transform: rotate(-45deg); transition: transform var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
+#feedList .row-toggle[aria-expanded="true"]::before { transform: rotate(45deg); vertical-align: 0.24em; }
+@media (hover: hover) { .update-row[data-row]:hover .row-toggle[aria-expanded]::before { border-color: var(--fg); } }
 .row-toggle:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; border-radius: var(--radius-1); }
 /* The time is the last column, so it ends at the same edge on every row whatever the actions hold. */
 .row-meta { grid-area: meta; display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); color: var(--fg-quiet); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -231,6 +236,7 @@ a.row-lead { font-weight: var(--font-weight-strong); }
     .has-app-layout .updates-shell .update-list::after { display: block; visibility: visible; }
   }
   .has-app-layout .updates-shell .panel-more { flex: none; min-height: 48px; padding: var(--space-1) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
+  .has-app-layout .updates-shell .feed-as-of { flex: none; box-sizing: border-box; height: 28px; line-height: 19px; padding: var(--space-1) var(--space-3); border-block-start: var(--hairline-width) solid var(--hairline); }
   .has-app-layout #updateRecord { grid-row: 1; inline-size: auto; height: 100%; max-height: 100%; border-block: 0; border-inline-end: 0; border-radius: 0; }
   .has-app-layout #updateRecord > header { min-height: 48px; padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3); }
   .has-app-layout #updateRecord .shared-record-panel-body { flex: 1; min-height: 0; padding: var(--space-3); overscroll-behavior: contain; }

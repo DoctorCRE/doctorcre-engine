@@ -33,10 +33,10 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-tabs button { font-size: var(--font-size-1); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid transparent; background: transparent; color: var(--fg-muted); white-space: nowrap; }
 .invoice-tabs button:focus-visible { outline-color: var(--fg); outline-offset: calc(-1 * var(--focus-width)); }
 .invoice-tabs button:hover { background: var(--surface-2); color: var(--fg); }
-/* The chosen tab carries an edge, not only a tint. */
-.invoice-tabs button[aria-pressed="true"] { border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-3); color: var(--fg); }
+/* The chosen tab carries a uniform 1px hairline border, not a double shadow. */
+.invoice-tabs button[aria-pressed="true"] { border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-3); color: var(--fg); box-shadow: none !important; }
 .invoice-updated, .invoice-updated > div { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.invoice-updated button { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: var(--font-size-2); }
+.invoice-updated button { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: 18px; line-height: 1; }
 .invoice-updated button:hover { background: var(--surface-2); color: var(--fg); }
 /* Desktop shows the update time beside Refresh in the top bar; suppress the duplicate shell freshness footer. */
 @media (min-width: 1024px) {
@@ -53,8 +53,8 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-aging-chips { display: contents; }
 .invoice-controls .invoice-chip { --age: var(--data-1); padding-block: 0; padding-inline: var(--space-2); background: transparent; color: var(--fg); }
 .invoice-controls .invoice-chip:hover { background: var(--surface-2); }
-/* The chosen age reads by a heavier edge in the text's own ink, not by a tint alone. */
-.invoice-controls .invoice-chip[aria-pressed="true"] { border-color: var(--fg); background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
+/* The chosen age carries a uniform 1px hairline ring matching the active status tab, distinct from focus. */
+.invoice-controls .invoice-chip[aria-pressed="true"] { border-color: transparent; background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--invoice-edge); }
 .invoice-age .age-label { color: var(--fg-muted); }
 .age-count { min-width: 18px; padding: 0 var(--space-1); border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .invoice-chip[aria-pressed="true"] .age-count { background: var(--surface-1); }
@@ -94,12 +94,12 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-row { position: relative; width: 100%; min-height: 50px; max-height: 64px; padding: var(--space-1) var(--space-3); border: 0; border-bottom: var(--hairline-width) solid var(--hairline); border-radius: 0; background: transparent; color: var(--fg); text-align: left; transition: background-color var(--duration-hover) var(--ease-out); }
 .invoice-row:hover { background: var(--surface-2); }
 .invoice-row:focus-visible { outline-offset: calc(var(--focus-width) * -1); }
-/* The row whose payment is open beside the table is tinted and marked at its start in the text's ink. */
-.invoice-row[aria-current="true"] { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--fg); }
+/* The row whose payment is open beside the table carries a tint and uniform 1px hairline ring. */
+.invoice-row[aria-current="true"] { background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-muted); }
 .invoice-row > span { min-width: 0; }
 .invoice-row > span:first-child { display: grid; gap: 2px; }
-.invoice-row strong { display: block; min-width: 0; font-size: var(--font-size-1); font-weight: var(--font-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.invoice-row :is(.invoice-sub, .row-date) { display: block; min-width: 0; color: var(--fg-muted); font-size: var(--font-size-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invoice-row strong { display: block; min-width: 0; font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.invoice-row :is(.invoice-sub, .row-date) { display: block; min-width: 0; color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.3; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .invoice-row .invoice-split, .invoice-detail .invoice-split { color: var(--status-warn-ink); }
 .invoice-row .row-date { font-variant-numeric: tabular-nums; text-align: right; }
 .invoice-row .row-money { display: block; max-width: 100%; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; text-align: right; overflow-wrap: anywhere; }
@@ -203,6 +203,16 @@ body { background: var(--ground); color: var(--fg); }
  * (owner, 2026-11-24 and 2026-12-04). The table scrolls under its column names; an opened payment takes the surface's
  * right side on a hairline seam and scrolls itself, while the table keeps its place beside it.
  */
+@media (min-width: 1200px) {
+  /* Keep the full filter toolbar and age chips on one 48px row from 1280px up; heavy totals scroll inside the chip strip with zero page overflow. */
+  #appToolsSlot .invoice-controls { flex-wrap: nowrap; width: 100%; max-width: 100%; gap: var(--space-1); }
+  #appToolsSlot .invoice-controls .invoice-summary { flex: 1 1 0; min-width: 0; flex-wrap: nowrap; overflow: auto hidden; overscroll-behavior-x: contain; scrollbar-width: none; }
+  #appToolsSlot .invoice-controls .invoice-summary::-webkit-scrollbar { display: none; }
+  #appToolsSlot .invoice-controls .invoice-aging { flex-wrap: nowrap; }
+  .invoice-controls input { flex: none; width: 6.5rem; padding-inline: var(--space-2); }
+  .invoice-controls :is(select, button) { flex: none; padding-inline: var(--space-2); }
+  .invoice-controls .invoice-chip { flex: none; gap: 3px; padding-inline: 5px; }
+}
 @media (min-width: 1024px) {
   /* The frame's top edge is the seam under the filters. */
   .app-layout-center:has(> .app-layout-main > .invoice-workspace) > .app-layout-tools { border-bottom-color: transparent; }
