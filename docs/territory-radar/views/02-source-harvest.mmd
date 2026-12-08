@@ -1,0 +1,48 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	s1(["Sunday, 8 p.m. Central"])
+	s2["Reads this week's list of approved sources"]
+	s3(["11 city and county meeting calendars"])
+	s4(["State permit and health filings"])
+	s5(["Land sale records, a small page at a time"])
+	s6(["Local news headlines and feeds"])
+	s7(["Agenda, EDC and firm web pages"])
+	s8{{"Did the page answer openly?"}}
+	s9(["Marked blocked until a person looks"])
+	s10["Agenda PDFs split into one signal per project"]
+	s11["Placed in one of ten areas"]
+	s12["Kind, stage and how sure, by fixed rules"]
+	s13["Repeats dropped, matching projects joined"]
+	s14["One delivery, safe to send twice"]
+	s15(["Saved; a project that moved gets a badge"])
+	s16["Waits five minutes"]
+	s1 -->|Starts| s2
+	s2 -->|Agendas| s3
+	s2 -->|Filings| s4
+	s2 -->|Land| s5
+	s2 -->|News| s6
+	s2 -->|Pages| s7
+	s3 --> s8
+	s4 --> s8
+	s5 --> s8
+	s6 --> s8
+	s7 --> s8
+	s8 -->|Blocked, paywall or puzzle| s9
+	s8 -->|Yes| s10
+	s10 -->|Each line| s11
+	s11 -->|Then| s12
+	s12 -->|Then| s13
+	s13 -->|Then| s14
+	s14 -->|Received| s15
+	s14 -.->|Network hiccup| s16
+	s16 -.->|Same delivery, up to three times| s14
+	class s1,s9,s15 terminal
+	class s2,s14 stage
+	class s3,s4,s5,s6,s7 worker
+	class s8 gate
+	class s10,s11,s12,s13,s16 step
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
