@@ -300,14 +300,14 @@ jobs:
           name: browser-results-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.shard }}
           path: app/out/browser-results/
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 3
       - if: ${{ !cancelled() && matrix.lane == 'shard' && matrix.files[0] && github.event_name == 'pull_request' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: deal-items-${{ github.sha }}-${{ matrix.shard }}
           path: app/out/test-artifacts/deal-items/*.png
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
       - name: Run Playwright fixtures and e2e journeys
         if: matrix.lane == 'journeys'
         env:
@@ -325,7 +325,7 @@ jobs:
             app/.e2e/report.json
             app/.e2e/results/
             app/.e2e/logs/
-          retention-days: 7
+          retention-days: 2
       - name: Run e2e regressions
         if: matrix.lane == 'regressions'
         timeout-minutes: 5
@@ -347,19 +347,20 @@ jobs:
             app/.e2e/regressions/report.json
             app/.e2e/regressions/results/
             app/.e2e/logs/
-          retention-days: 7
-      - if: matrix.lane == 'performance'
+          retention-days: 2
+      - id: performance-check
+        if: matrix.lane == 'performance'
         run: npm run performance:check
         continue-on-error: true
         env:
           PERFORMANCE_PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-      - if: ${{ !cancelled() && matrix.lane == 'performance' }}
+      - if: ${{ !cancelled() && matrix.lane == 'performance' && steps.performance-check.outcome == 'failure' }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: performance-${{ github.sha }}-${{ github.run_attempt }}
           path: app/test-artifacts/performance/
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 2
       - name: Publish performance summary
         if: ${{ !cancelled() && matrix.lane == 'performance' }}
         run: |
@@ -377,7 +378,7 @@ jobs:
           name: live-journeys-${{ github.sha }}-${{ github.run_attempt }}
           include-hidden-files: true
           path: app/.e2e/live-playwright/
-          retention-days: 7
+          retention-days: 2
 
   check:
     if: always()

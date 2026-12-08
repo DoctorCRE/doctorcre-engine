@@ -59,7 +59,7 @@ jobs:
           name: doctorcre-backup-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/doctorcre-backup.dump.age
           if-no-files-found: error
-          retention-days: 90
+          retention-days: 3
           compression-level: 0
 
       - name: Archive and verify encrypted backup in R2
