@@ -608,7 +608,7 @@
 }
 /* Touch: links standing alone in tables and saved lines are full tap targets; a link inside a sentence keeps its line. */
 @media (pointer: coarse) {
-  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a, .doc-chat__sources a, .doc-chat__proposal-for a) {
+  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a, .doc-chat__sources a) {
     display: inline-flex;
     align-items: center;
     min-block-size: 44px;
@@ -956,7 +956,7 @@
   }
   .doc-chat__scroll { padding-inline: var(--space-4); }
   .doc-chat__scroll::before, .doc-chat__scroll::after { margin-inline: calc(-1 * var(--space-4)); }
-  .doc-chat__turns { padding-block: var(--space-5) var(--space-4); }
+  .doc-chat__turns { padding-block: var(--space-4); }
   .doc-chat__layout > section > :is(.doc-chat__empty, [role="status"]:not(:empty), .doc-chat__actions:not(.doc-chat__toolbar):not(:empty)) { padding-inline: var(--space-4); }
   .doc-chat__scroll > .doc-chat__empty { padding-block-start: var(--space-4); }
   .doc-chat__dock { padding: var(--space-2) var(--space-4) var(--space-3); }

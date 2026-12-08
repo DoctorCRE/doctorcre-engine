@@ -479,7 +479,7 @@ function PlanScreen(props: Inputs) {
           <fieldset aria-label="Step owner">
             {["", "dell", "joe"].map((slug) => (
               <button type="button" key={slug} aria-pressed={owner === slug} onClick={() => setOwner(slug)}>
-                {partner(slug) ?? "All"}
+                {partner(slug) ?? "Both"}
               </button>
             ))}
           </fieldset>

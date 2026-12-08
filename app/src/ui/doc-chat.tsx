@@ -5027,7 +5027,7 @@ function LeadJobs({
           {jobs.map((job) => (
             <li key={job.id}>
               <div className="doc-chat__job-heading">
-                <strong>Job {job.queue_position}</strong>
+                <strong>#{job.queue_position}</strong>
                 <span className="doc-chat__job-state" data-state={job.state}>
                   {childStatus[job.state]}
                 </span>

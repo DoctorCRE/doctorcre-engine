@@ -155,10 +155,8 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
   const cx = NODE_WIDTH / 2;
   const cy = NODE_HEIGHT / 2;
   const buckets = {
-    neutralStraight: [],
-    neutralCurved: [],
-    semanticCurved: [],
-    semanticStraight: [],
+    neutral: [],
+    semantic: [],
   };
   edges.forEach((e, index) => {
     const a = visiblePositions.get(e.from);
@@ -179,13 +177,13 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
       d,
       "marker-end": edgeMarkerEnd(e.kind),
     }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
-    const key = `${isSemantic ? "semantic" : "neutral"}${curved ? "Curved" : "Straight"}`;
-    if (curved || isSemantic) buckets[key].push(svg("path", { class: "relationship-edge-halo", "aria-hidden": "true", d }));
-    buckets[key].push(edge);
+    const bucket = isSemantic ? buckets.semantic : buckets.neutral;
+    if (curved || isSemantic) bucket.push(svg("path", { class: "relationship-edge-halo", "aria-hidden": "true", d }));
+    bucket.push(edge);
     if (e.via) {
       const v = visiblePositions.get(e.via);
       if (v) {
-        buckets.neutralStraight.push(svg("path", {
+        buckets.neutral.push(svg("path", {
           class: "relationship-edge",
           d: `M${v.x + cx},${v.y + cy}L${mid.x},${mid.y}`,
           "stroke-dasharray": "3 5",
@@ -193,12 +191,7 @@ function buildGraphLines({ edges, visiblePositions, elkRoutes, draggedIds, viewN
       }
     }
   });
-  return [
-    ...buckets.neutralStraight,
-    ...buckets.neutralCurved,
-    ...buckets.semanticCurved,
-    ...buckets.semanticStraight,
-  ];
+  return [...buckets.neutral, ...buckets.semantic];
 }
 
 function buildGraphDefs(svg) {
@@ -416,12 +409,13 @@ export function mountRelationshipNetwork({
     if (disposed || !snapshot) return;
     const phone = window.matchMedia(TOUCH_LAYOUT).matches;
     if (phone) return;
+    const canvas = $("networkCanvas");
+    if (!canvas || !canvas.isConnected) return;
     const view = filterNetwork(snapshot, currentFilters);
     const graph = focusedNetwork(view, focus, limit);
     const cols = networkColumns();
-    const paneWidth = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
+    const paneWidth = Math.max(cols * COL_STEP + 20, canvas.clientWidth);
     if (layoutTopologyKey(paneWidth, graph) !== key) return;
-    const canvas = $("networkCanvas");
     const svgEl = canvas.querySelector("svg");
     const sceneEl = canvas.querySelector("#networkScene");
     const edgesEl = canvas.querySelector("#networkEdges");

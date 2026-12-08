@@ -375,17 +375,17 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-layout-tabs a, .app-layout-tabs button { padding: var(--space-1) var(--space-2); font-size: var(--font-size-1); }
   #appShell { inset: auto 0 0; width: 100%; height: calc(56px + env(safe-area-inset-bottom)); }
   #appShell::before { display: none; }
-  .app-shell-header { background: var(--surface-1); display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 44px; align-items: center; gap: var(--space-1) !important; padding: var(--space-1) 4px !important; border: 0; border-top: var(--hairline-width) solid var(--hairline); height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: max(var(--space-1), env(safe-area-inset-bottom)) !important; }
+  .app-shell-header { background: var(--surface-1); display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: 44px; align-items: center; gap: var(--space-1) !important; padding: var(--space-1) var(--space-2) !important; border: 0; border-top: var(--hairline-width) solid var(--hairline); height: calc(56px + env(safe-area-inset-bottom)); padding-bottom: max(var(--space-1), env(safe-area-inset-bottom)) !important; }
   .app-shell-brand { display: none; }
   .app-shell-menu { grid-column: 1; grid-row: 1; min-width: 0; flex: none !important; }
-  .app-shell-navigation { flex-direction: row; justify-content: space-between; gap: 2px; overflow-x: auto; }
+  .app-shell-navigation { flex-direction: row; justify-content: space-between; gap: 0; overflow-x: auto; }
   .app-shell-navigation > a { flex: 1 0 auto; }
   .app-shell-more { flex: none; }
-  .app-shell-navigation > a, .app-shell-more-toggle { width: auto; min-width: var(--touch); height: var(--touch); min-height: var(--touch); font-size: var(--font-size-3); padding: 2px !important; grid-template-rows: auto auto; align-content: center; gap: 2px; }
-  .app-shell-navigation > a .app-shell-nav-label, .app-shell-more-toggle .app-shell-nav-label { font-size: 0.6875rem; letter-spacing: -0.02em; }
+  .app-shell-navigation > a, .app-shell-more-toggle { width: auto; min-width: var(--touch); height: var(--touch); min-height: var(--touch); font-size: var(--font-size-3); padding: var(--space-1) !important; grid-template-rows: auto auto; align-content: center; gap: 0; }
+  .app-shell-navigation > a .app-shell-nav-label, .app-shell-more-toggle .app-shell-nav-label { font-size: 0.75rem; }
   /* The shared bar sticks to the top of the page, so keyboard focus scrolls clear of it. */
   html:has(.app-layout-tabbar :is(a, button, input, select, textarea)) { scroll-padding-block-start: var(--tabbar-height); }
-  .app-shell-controls { flex-direction: row; grid-column: 2; grid-row: 1; gap: var(--space-1) !important; padding-inline-start: var(--space-1); border-inline-start: var(--hairline-width) solid var(--hairline); }
+  .app-shell-controls { flex-direction: row; grid-column: 2; grid-row: 1; gap: var(--space-1) !important; }
   .app-shell-account-menu #callModeButton.recording::after { content: "Recording"; }
   body:has(#callModeButton.recording) #selfAvatar::after { content: ""; position: absolute; top: 0; right: 0; width: 8px; height: 8px; border-radius: var(--radius-round); background: var(--status-danger); border: 2px solid var(--surface-1); }
   .app-shell-more-list { left: var(--space-2) !important; top: auto !important; bottom: calc(var(--layout-bottom) + 8px); width: calc(100vw - 16px); max-height: calc(100dvh - var(--layout-bottom) - var(--space-5)); grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
