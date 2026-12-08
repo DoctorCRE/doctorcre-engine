@@ -207,7 +207,8 @@
 }
 /* The owner's initial in a ring of the quiet ink, which holds 3:1 against the card in every theme. */
 :is(.kanban-card.work-card--tile, .kanban-card.deal-row) .work-card-meta .owner { display: inline-grid; flex: none; place-items: center; box-sizing: border-box; margin-left: auto; width: 20px; height: 20px; border: var(--hairline-width) solid var(--fg-quiet); border-radius: var(--radius-round); background: transparent; color: var(--fg-muted); font-size: 11px; font-weight: var(--font-weight-strong); line-height: 1; }
-:is(.kanban-card.work-card--tile, .kanban-card.deal-row) .work-card-meta .owner[data-unassigned="true"] { border-style: dashed; color: var(--fg-quiet); }
+:is(.kanban-card.work-card--tile, .kanban-card.deal-row) .work-card-meta .owner[data-unassigned="true"] { border-style: dashed; color: var(--fg-muted); }
+.owner .owner-word { display: none; }
 .kanban-column > h3 button { display: flex; align-items: center; gap: var(--space-2); width: 100%; min-height: var(--touch); padding: 0; border: 0; background: transparent; color: var(--fg); font: inherit; text-align: left; cursor: pointer; }
 .kanban-column > h3 button:hover > span { text-decoration: underline; text-underline-offset: 3px; }
 .work-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; font-variant-numeric: tabular-nums; }
@@ -568,10 +569,13 @@ button.client-portal-link:disabled { cursor: wait; }
   .board-header > #boardSummary:not([hidden]) { flex-wrap: nowrap; min-block-size: var(--touch); font-size: var(--font-size-1); white-space: nowrap; }
   .board-header > #boardSummary #boardLive { margin-block: 0; }
   body.dealroom-page:not(.workspace-open) #appMainSlot:has(#kanban:not([hidden])) { padding-block-start: var(--space-1); }
+  .kanban-card.deal-card .work-card-meta .owner[data-unassigned="true"] { width: auto; height: auto; padding: 3px var(--space-2); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
+  .kanban-card.deal-card .work-card-meta .owner[data-unassigned="true"] .owner-short { display: none; }
+  .kanban-card.deal-card .work-card-meta .owner[data-unassigned="true"] .owner-word { display: inline; }
 }
 
 @keyframes deal-workspace-enter {
-  from { opacity: 0; transform: translateY(4px); }
+  from { opacity: 0.72; transform: translateY(5px); }
   to { opacity: 1; transform: none; }
 }
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }

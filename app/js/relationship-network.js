@@ -198,8 +198,9 @@ export function mountRelationshipNetwork({
     const visiblePositions = canvasPositions({ nodes: graph.nodes, cols, width, positions });
     const cx = NODE_WIDTH / 2,
       cy = NODE_HEIGHT / 2;
-    const lines = graph.edges
-      .map((e) => {
+    const straightLines = [];
+    const curvedLines = [];
+    for (const e of graph.edges) {
         const a = visiblePositions.get(e.from),
           b = visiblePositions.get(e.to),
           dx = b.x - a.x,
@@ -208,6 +209,7 @@ export function mountRelationshipNetwork({
           isSameRowSkip = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) <= ROW_STEP * 0.5,
           isSameColSkip = Math.abs(dy) > ROW_STEP * 1.1 && Math.abs(dx) <= COL_STEP * 0.5;
         let d;
+        const curved = isSameRowSkip || isSameColSkip || isLongDiag;
         if (isSameRowSkip) {
           const sxDir = Math.sign(dx),
             start = { x: a.x + cx + sxDir * (HALF_X - 24), y: a.y },
@@ -246,14 +248,19 @@ export function mountRelationshipNetwork({
           d,
           "marker-end": "url(#relationshipArrow)",
         }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
-        if (!e.via) return edge;
-        const v = visiblePositions.get(e.via);
-        return [edge, svg("path", {
-          class: "relationship-edge",
-          d: `M${v.x + cx},${v.y + cy}L${(a.x + b.x) / 2 + cx},${(a.y + b.y) / 2 + cy}`,
-          "stroke-dasharray": "3 5",
-        }, svg("title", null, "Introducer"))];
-      });
+        const bucket = curved ? curvedLines : straightLines;
+        if (curved) bucket.push(svg("path", { class: "relationship-edge-halo", "aria-hidden": "true", d }));
+        bucket.push(edge);
+        if (e.via) {
+          const v = visiblePositions.get(e.via);
+          straightLines.push(svg("path", {
+            class: "relationship-edge",
+            d: `M${v.x + cx},${v.y + cy}L${(a.x + b.x) / 2 + cx},${(a.y + b.y) / 2 + cy}`,
+            "stroke-dasharray": "3 5",
+          }, svg("title", null, "Introducer")));
+        }
+    }
+    const lines = [...straightLines, ...curvedLines];
     const nodes = graph.nodes.map((n) => {
       const p = visiblePositions.get(n.id);
       const territory = n.territory || "";
@@ -306,7 +313,7 @@ export function mountRelationshipNetwork({
       ? intros.map((s) => el("button", { type: "button", class: "relationship-card", "data-node": s.to },
           el("span", { class: "intro-route" }, introductionRouteLabel(s.path)),
           el("strong", null, s.reason),
-          el("small", null, "Introducer not yet confirmed"),
+          el("small", null, "Introducer willingness unconfirmed"),
         ))
       : [empty("No offered introductions")]));
     const max = Math.max(1, ...view.referrals.map((r) => r.deals));

@@ -96,12 +96,18 @@
 
 /* Panes: each a heading row, a body and, for the network and directory, a footer action. */
 .relationship-graph-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-3); }
-.relationship-legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); color: var(--fg-muted); font-size: var(--font-size-1); }
+.relationship-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); color: var(--fg-muted); font-size: var(--font-size-1); }
 /* Each legend mark takes its node's icon colour; the words stay in text colour. */
 .relationship-legend [data-kind="vendor"] > [aria-hidden] { color: var(--data-1); }
 .relationship-legend [data-kind="client"] > [aria-hidden] { color: var(--data-2); }
 .relationship-legend [data-kind="deal"] > [aria-hidden] { color: var(--data-3); }
 .relationship-legend [data-kind="lead"] > [aria-hidden] { color: var(--data-4); }
+.relationship-legend .legend-edge { display: inline-flex; align-items: center; gap: 5px; }
+.relationship-legend .legend-edge > [aria-hidden] { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--fg-quiet); }
+.relationship-legend .legend-edge[data-edge="referred"] > [aria-hidden] { border-top: 2.5px solid var(--data-3); }
+.relationship-legend .legend-edge[data-edge="can_introduce"] > [aria-hidden] { border-top: 2px dashed var(--data-2); }
+.relationship-legend .legend-edge[data-edge="referred"] { margin-inline-start: var(--space-1); padding-inline-start: var(--space-2); border-inline-start: var(--hairline-width) solid var(--hairline); }
+@media (max-width: 1279px) { .relationship-legend .legend-edge { display: none; } }
 .relationship-graph-tools { display: flex; gap: var(--space-1); }
 #networkSummary, .relationship-footer { color: var(--fg-muted); font-size: var(--font-size-1); }
 #networkSummary { flex: none; margin: 0; padding: var(--space-2) var(--space-3) 0; }
@@ -113,6 +119,7 @@
 .relationship-node .node-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; white-space: normal; overflow-wrap: break-word; font: var(--font-weight-strong) var(--font-size-2)/18px var(--font-text); color: var(--fg); }
 .relationship-node .node-territory { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--font-size-1)/16px var(--font-text); color: var(--fg-muted); }
 .relationship-arrow { fill: var(--fg-muted); }
+.relationship-edge-halo { fill: none; stroke: var(--surface-1); stroke-width: 6; stroke-linecap: round; pointer-events: none; }
 .relationship-edge { fill: none; stroke: var(--fg-quiet); stroke-width: 1.5; }
 .relationship-edge[data-kind="can_introduce"] { stroke: var(--data-2); stroke-dasharray: 5 6; }
 .relationship-edge[data-kind="referred"],
@@ -366,16 +373,38 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
   .relationship-page { gap: var(--space-2); }
   :is(.relationship-intros, .relationship-directory, #referralsView) { padding: var(--space-2) 0; }
   :is(.relationship-intros, .relationship-directory, #referralsView) > h2 { margin-bottom: var(--space-1); }
-  .relationship-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); width: 100%; }
-  #networkSearch { flex: 1 1 0; }
-  #networkFilters > summary { display: flex; align-items: center; min-width: var(--touch); min-height: var(--touch); padding-inline: var(--space-2); color: var(--fg); cursor: pointer; }
+  .relationship-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); width: 100%; }
+  #networkSearch { flex: 1 1 0; padding-inline: var(--space-2); font-size: var(--font-size-1); }
+  #networkFilters > summary { display: flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); padding-inline: var(--space-1); color: var(--fg); font-size: var(--font-size-1); cursor: pointer; }
   #networkFilters[open] { flex-basis: 100%; order: 1; }
   #networkFilters > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block-end: var(--space-2); }
   #networkFilters > div > :is(#networkKindFilter, #networkOwner) { grid-column: 1 / -1; }
   #networkFilters #networkKind { width: 100%; }
   #networkOwner:not([hidden]) { flex-wrap: wrap; }
-  .relationship-filters [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-2); }
+  .relationship-filters [data-layout-slot="status"] { display: flex; align-items: center; gap: var(--space-1); }
   .relationship-graph-panel { display: none; }
+}
+/* At 375px+ touch widths, tabs and search/filter share one compact toolbar row; opening Filter expands cleanly full-width. */
+@media ((min-width: 375px) and (max-width: 760px)), ((hover: none) and (pointer: coarse) and (min-width: 375px) and (max-width: 1023px)) {
+  .app-layout-center:has(.relationship-page) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: start; }
+  .app-layout-center:has(.relationship-page) > :is(.app-layout-topbar, .app-layout-main, .app-freshness) { grid-column: 1 / -1; }
+  .app-layout-center:has(.relationship-page) > .app-layout-tabbar {
+    grid-column: 1;
+    grid-row: 2;
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+    border-bottom: var(--hairline-width) solid var(--hairline);
+  }
+  .app-layout-center:has(.relationship-page) > .app-layout-tools {
+    grid-column: 2;
+    grid-row: 2;
+    position: sticky;
+    top: 0;
+    z-index: 80;
+    padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1);
+    border-bottom: var(--hairline-width) solid var(--hairline);
+  }
+  .app-layout-center:has(.relationship-page):has(#networkFilters[open]) > .app-layout-tabbar { grid-column: 1 / -1; grid-row: 2; padding-inline: var(--space-3); }
+  .app-layout-center:has(.relationship-page):has(#networkFilters[open]) > .app-layout-tools { grid-column: 1 / -1; grid-row: 3; position: static; padding: var(--space-2) var(--space-3) 0; border-bottom: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .relationship-page *,

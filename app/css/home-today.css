@@ -770,6 +770,12 @@ details.home-today-row > :not(summary) {
   .home-bento-grid > .home-today { grid-area: 1 / 10 / 6 / 13; }
 }
 
+@media (pointer: fine) and (max-height: 700px) {
+  .home-columns > .home-today > .home-today-list { padding: var(--space-2) var(--space-3); gap: var(--space-1); }
+  .home-columns > .home-today .home-today-row > summary { padding: 3px var(--space-2); min-height: 28px; }
+  .home-columns > .home-today .home-now-line { padding-block: 1px; }
+}
+
 @media (pointer: fine) {
   @container home (min-width: 936px) {
     /* With a pointer a row is 50px: the title link keeps its 32px target by reaching into the row's padding. */
