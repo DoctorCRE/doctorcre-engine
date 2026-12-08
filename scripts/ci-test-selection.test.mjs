@@ -136,6 +136,36 @@ test("single-screen paths select the owning specs for each supported screen", ()
 	}
 });
 
+test("Doc selects both chat suites and gives each its own native shard", () => {
+	const selection = selectTests({
+		event: "pull_request",
+		changes: [
+			edit("app/css/doc-chats.css"),
+			edit("app/src/ui/doc-chat-composer.ts"),
+		],
+	});
+	assert.equal(selection.screen, "doc");
+	assert.ok(
+		selection.regressions.includes(
+			"tests/regressions/doc-chats-spatial.e2e.ts",
+		),
+	);
+	const { browser } = matrices(selection);
+	const shards = [
+		"test/doc-chat.browser.ts",
+		"test/doc-chat-review.browser.ts",
+	].map((file) =>
+		browser.filter(
+			({ lane, files }) => lane === "shard" && files.includes(file),
+		),
+	);
+	assert.deepEqual(
+		shards.map(({ length }) => length),
+		[1, 1],
+	);
+	assert.notEqual(shards[0][0].shard, shards[1][0].shard);
+});
+
 test("shared, uncertain and mixed-scope PRs keep all browser and regression files", () => {
 	const cases = [
 		".github/workflows/check.yml",

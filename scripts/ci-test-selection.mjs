@@ -40,6 +40,13 @@ const screens = {
 			/^(?:calendar-|agenda-disabled-record-controls-|prove-agenda-disabled-record-controls\.)/,
 		regression: /^calendar-spatial\.e2e\.ts$/,
 	},
+	doc: {
+		source:
+			/^app\/(?:css\/doc-chats\.css|src\/ui\/doc-chat(?:-[^/]+)?\.[jt]sx?)$/,
+		browser: /^(?:doc-|answer-(?:blocks|source-safe-version)-)/,
+		regression:
+			/^(?:doc-chats-spatial|qa-009-conversation-idle|spatial-(?:density|parity|surfaces))\.e2e\.ts$/,
+	},
 	relationships: {
 		source:
 			/^app\/(?:js\/relationship-[^/]+\.js|css\/relationship-[^/]+\.css|src\/ui\/relationship-[^/]+\.[jt]sx?)$/,
