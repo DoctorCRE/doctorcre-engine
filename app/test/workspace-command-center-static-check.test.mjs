@@ -21,7 +21,7 @@ test("workspace surfaces share navigation and standalone pages use dedicated rea
     assert.equal((nav.match(/data-app-nav-item/g) || []).length, navigationItems.length, `${route}: same destinations`);
   }
   assert.deepEqual(navigationItems.filter(item => !item.secondary).map(({ label }) => label),
-    ["Home", "Deals", "Leads", "Calendar", "Vendors"]);
+    ["Home", "Deals", "Leads", "Marketing", "Vendors"]);
 });
 
 test("People offers both directories in the shared shell", () => {

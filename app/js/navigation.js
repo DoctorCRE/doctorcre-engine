@@ -54,7 +54,7 @@ const destinationIcons = {
   "/relationships": "M10 13a4 4 0 0 0 6 1l4-4a4 4 0 0 0-6-6l-2 2m2 5a4 4 0 0 0-6-1l-4 4a4 4 0 0 0 6 6l2-2",
   "/invoices": "M5 3h14v18l-3-2-4 2-4-2-3 2zM9 8h6m-6 4h6m-6 4h3",
   "/leases": "M5 3h10l4 4v14H5zM14 3v5h5M9 12h6m-6 4h6",
-  "/marketing": "M3 10v4h3l6 4V6L6 10zm13-2a5 5 0 0 1 0 8m3-11a9 9 0 0 1 0 14",
+  "/marketing": "M3 10h4l8-4v12l-8-4H3zM7 14l2 6h3l-1.5-4.25M19 9l2-1m-2 4h2m-2 3 2 1",
   "/updates": "M18 8a6 6 0 0 0-12 0c0 6-1 7-3 9h18c-2-2-3-3-3-9m-8 12a2 2 0 0 0 4 0",
 };
 

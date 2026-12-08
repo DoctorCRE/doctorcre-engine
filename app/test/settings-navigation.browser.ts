@@ -105,6 +105,12 @@ test("Opening page settings work at desktop and phone widths", async (t) => {
       assert.equal(await selected(), launchPage);
       await page.goto(home, { waitUntil: "commit" });
       await page.waitForURL(destination);
+      if (launchPage === "Calendar") {
+        await primary
+          .getByRole("button", { name: "More", exact: true })
+          .and(page.locator(".app-shell-more-current"))
+          .click();
+      }
       await primary
         .getByRole("link", { name: launchPage, exact: true })
         .and(page.locator('[aria-current="page"]'))

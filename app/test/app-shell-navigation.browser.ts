@@ -9,6 +9,8 @@ const screens = [
   { path: "/deals", name: "Deals", ready: ".card-open" },
   { path: "/leads", name: "Leads", ready: "#leadBoard .lead-card" },
 ];
+const primaryDestinations = ["Home", "Deals", "Leads", "Marketing", "Vendors"];
+const moreDestinations = ["Calendar", "Clients", "Relationships", "Invoices", "Closing anniversaries", "Updates"];
 const captures = "out/test-artifacts/app-shell-navigation";
 
 test("Shared shell navigation and controls work on real fixture pages at desktop and phone widths", async (t) => {
@@ -40,13 +42,7 @@ test("Shared shell navigation and controls work on real fixture pages at desktop
           await page.locator(screen.ready).first().waitFor({ state: "attached" });
           const primary = page.getByRole("navigation", { name: "Primary navigation" });
           const links = primary.locator(":scope > a");
-          assert.deepEqual(await links.evaluateAll((nodes) => nodes.map((node) => node.textContent?.trim())), [
-            "Home",
-            "Deals",
-            "Leads",
-            "Calendar",
-            "Vendors",
-          ]);
+          assert.deepEqual(await links.allTextContents(), primaryDestinations);
           assert.equal(
             await primary.getByRole("link", { name: screen.name, exact: true }).getAttribute("aria-current"),
             "page",
@@ -73,13 +69,13 @@ test("Shared shell navigation and controls work on real fixture pages at desktop
           await page.screenshot({ path: `${captures}/${screen.name.toLowerCase()}-${width}-${theme}.png` });
 
           await links.first().focus();
-          for (const destination of ["Home", "Deals", "Leads", "Calendar", "Vendors", "More"]) {
+          for (const destination of [...primaryDestinations, "More"]) {
             assert.equal(await page.evaluate(() => document.activeElement?.getAttribute("aria-label")), destination);
             if (destination !== "More") await page.keyboard.press("Tab");
           }
           await page.keyboard.press("Enter");
           const more = primary.locator(".app-shell-more-list");
-          assert.equal(await more.getByRole("link", { name: "Clients" }).getAttribute("href"), "/clients");
+          assert.deepEqual(await more.locator("a > .app-shell-nav-label").allTextContents(), moreDestinations);
           assert.equal(await more.getByRole("link", { name: "Knowledge", exact: true }).count(), 0);
           assert.equal(await primary.locator('a[href="/tours"]').count(), 0);
           assert.equal(await primary.locator("a:not(:has(svg))").count(), 0);
@@ -94,6 +90,25 @@ test("Shared shell navigation and controls work on real fixture pages at desktop
           assert.ok(await page.getByRole("button", { name: "Check call recorder status" }).isVisible());
           await page.keyboard.press("Escape");
         }
+        const primary = page.getByRole("navigation", { name: "Primary navigation" });
+        const marketing = primary.getByRole("link", { name: "Marketing", exact: true });
+        const more = primary.getByRole("button", { name: "More", exact: true });
+        const calendar = primary.getByRole("link", { name: "Calendar", exact: true });
+        await marketing.click();
+        await page.waitForURL("**/marketing");
+        await marketing.locator("svg").waitFor();
+        assert.equal(await marketing.getAttribute("aria-current"), "page");
+        assert.equal(await more.evaluate((node) => node.classList.contains("app-shell-more-current")), false);
+        assert.equal(await calendar.isVisible(), false);
+        await more.click();
+        await calendar.click();
+        await page.waitForURL("**/calendar");
+        await more.waitFor();
+        assert.equal(await more.evaluate((node) => node.classList.contains("app-shell-more-current")), true);
+        await more.click();
+        assert.equal(await calendar.getAttribute("aria-current"), "page");
+        await page.keyboard.press("Escape");
+
         const search = page.getByRole("button", { name: /Search.*Quick switcher/i });
         await search.focus();
         await page.keyboard.press("ControlOrMeta+K");

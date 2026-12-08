@@ -8,6 +8,8 @@ The address keeps only values the screen can use. An unknown `partner`, `tab`, `
 
 ## Layout
 
+Open **Marketing** from the sidebar or the phone's bottom navigation.
+
 On a computer (1024px and wider) Marketing is one bordered surface under the tabs, and the page never scrolls. The partner buttons and the week sit in one bar, then the sync notice, then Mine's four cells or the team snapshot, then the tab's own filters. These rows hold their place when a post opens. The work fills the rest: each calendar day, the List, an open post, the LinkedIn posts, the Campaign Book, each scorecard section and each brain column scrolls itself, and a hairline marks more below. Below 1024px the page scrolls, sections stack, and the partner, view and filter choices each keep one row that slides sideways. On a touch screen every control is at least 44px tall.
 
 ## Status strip and team snapshot

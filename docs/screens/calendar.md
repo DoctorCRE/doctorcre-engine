@@ -4,6 +4,8 @@ Calendar shows when either partner's commitments happen in Central time. Month, 
 
 ## What a partner sees and does
 
+Open **More**, then **Calendar**, from the sidebar or the phone's bottom navigation. On Home, the calendar icon beside the date also opens Calendar.
+
 A phone defaults to List and a computer to Month unless the address names a view. On a phone List keeps its controls on one row without a period or count; Month, Week and Day keep navigation, period, Today and the view switcher on one row. Below 360px wide the view switcher takes its own row.
 
 The Calendar toolbar deliberately retains the period count by item type in Month, Week and Day. On a computer the toolbar is one row; a narrow one shows the views as icons. The footer shows when Calendar was last updated. [Header design rule](../design-principles.md#2-header-height-one-bar-and-one-toolbar-row)

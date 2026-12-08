@@ -249,10 +249,21 @@ for (const width of [320, 390]) test(`phone destinations are named, separate 44p
   const { page } = await open(t, { width, minimal: true });
   const bar = await page.locator('.app-shell-navigation > a, .app-shell-more-toggle').evaluateAll(nodes => nodes.map(node => {
     const label = node.querySelector('.app-shell-nav-label'), box = node.getBoundingClientRect(), text = label.getBoundingClientRect();
-    return { name: node.getAttribute('aria-label'), shown: label.innerText.trim(), labelVisible: text.width > 8 && text.height > 8 && getComputedStyle(label).clipPath === 'none', left: box.left, right: box.right, width: box.width, height: box.height, bottom: box.bottom };
+    return {
+      name: node.getAttribute('aria-label'),
+      shown: label.innerText.trim(),
+      labelVisible: text.width > 8 && text.height > 8 && getComputedStyle(label).clipPath === 'none',
+      labelFits: text.left >= box.left && text.right <= box.right,
+      left: box.left,
+      right: box.right,
+      width: box.width,
+      height: box.height,
+      bottom: box.bottom,
+    };
   }));
-  assert.deepEqual(bar.map(item => item.shown), ['Home', 'Deals', 'Leads', 'Calendar', 'Vendors', 'More']);
+  assert.deepEqual(bar.map(item => item.shown), ['Home', 'Deals', 'Leads', 'Marketing', 'Vendors', 'More']);
   assert.ok(bar.every(item => item.labelVisible), 'every phone destination shows its name');
+  assert.deepEqual(bar.filter(item => !item.labelFits).map(item => item.name), [], 'labels fit their targets');
   assert.ok(bar.every(item => item.width >= 44 && item.height >= 44), 'each target is at least 44px');
   for (const [i, item] of bar.entries()) if (i) assert.ok(item.left >= bar[i - 1].right, `${item.name} does not overlap ${bar[i - 1].name}`);
   const avatar = await page.locator('#selfAvatar').boundingBox();
@@ -262,7 +273,7 @@ for (const width of [320, 390]) test(`phone destinations are named, separate 44p
   await page.locator('.app-shell-navigation > a').first().focus();
   const order = [await page.evaluate(() => document.activeElement.getAttribute('aria-label'))];
   for (let i = 0; i < bar.length - 1; i++) { await page.keyboard.press('Tab'); order.push(await page.evaluate(() => document.activeElement.getAttribute('aria-label'))); }
-  assert.deepEqual(order, ['Home', 'Deals', 'Leads', 'Calendar', 'Vendors', 'More'], 'keyboard order follows the visible order');
+  assert.deepEqual(order, ['Home', 'Deals', 'Leads', 'Marketing', 'Vendors', 'More'], 'keyboard order follows the visible order');
 });
 
 // 200% browser zoom on a 1280x960 window is a 640x480 CSS-pixel viewport.
@@ -410,7 +421,7 @@ for (const [width, height] of [[390, 960], [1440, 960], [390, 600], [390, 700]])
   assert.equal(await guide.getByRole('button', { name: 'Back', exact: true }).isDisabled(), true);
   const steps = [
     ['Home', '[data-app-nav-item][href="/"]'], ['Deals', '[data-app-nav-item][href="/deals"]'],
-    ['Leads', '[data-app-nav-item][href="/leads"]'], ['Calendar', '[data-app-nav-item][href="/calendar"]'],
+    ['Leads', '[data-app-nav-item][href="/leads"]'], ['Marketing', '[data-app-nav-item][href="/marketing"]'],
     ['Call mode', '#callModeButton'],
   ];
   for (const [index, [title, selector]] of steps.entries()) {
@@ -673,12 +684,22 @@ for (const height of [340, 360]) test(`rail footer stays visible at 1280x${heigh
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     const home = page.locator('.app-shell-navigation > a').first();
     await home.focus();
-    assert.ok(await home.evaluate(node => {
+    await page.keyboard.press('Shift+Tab');
+    await page.keyboard.press('Tab');
+    const outline = await home.evaluate(node => {
       const menu = node.closest('.app-shell-menu').getBoundingClientRect();
       const rect = node.getBoundingClientRect();
       const style = getComputedStyle(node);
-      return rect.top - parseFloat(style.outlineWidth) - parseFloat(style.outlineOffset) >= menu.top;
-    }), 'Home focus outline fits inside the scrolling menu');
+      const reach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+      return {
+        visible: node.matches(':focus-visible') && style.outlineStyle !== 'none',
+        top: rect.top - reach - menu.top,
+        left: rect.left - reach - menu.left,
+        right: menu.right - rect.right - reach,
+      };
+    });
+    assert.ok(outline.visible && outline.top >= 0 && outline.left >= 0 && outline.right >= 0,
+      `Home focus outline fits inside the scrolling menu: ${JSON.stringify(outline)}`);
     const boxes = await page.locator('.app-shell-controls :is(.quick-add-trigger, #selfAvatar)').evaluateAll(nodes => nodes.map(node => {
       const r = node.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
