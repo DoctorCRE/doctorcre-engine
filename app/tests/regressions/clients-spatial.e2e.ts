@@ -500,7 +500,12 @@ function clientsContrast(browser: Browser) {
       ] as const,
     ];
     const alert = document.querySelector<HTMLElement>('#directoryTiles [role="alert"]');
-    const warned = alert ? Number.parseFloat(getComputedStyle(alert).borderInlineStartWidth) >= 2 : false;
+    const alertStyle = alert ? getComputedStyle(alert) : null;
+    const warned = alertStyle
+      ? Number.parseFloat(alertStyle.borderTopWidth) >= 1 &&
+        alertStyle.borderInlineStartWidth === alertStyle.borderTopWidth &&
+        alertStyle.borderTopStyle !== "none"
+      : false;
     return {
       text: [...new Set(text)],
       marks: [...new Set(marks.filter(([, value]) => value < 3).map(([name, value]) => `${name} ${value.toFixed(2)}`))],
