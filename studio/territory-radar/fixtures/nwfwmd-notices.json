@@ -1,0 +1,30 @@
+[
+	{
+		"fullAppNo": "NW-2027-0001",
+		"projectName": "Example Pointe retail outparcels",
+		"county": "Okaloosa",
+		"appType": "ERP Individual",
+		"receivedDate": "2026-12-29"
+	},
+	{
+		"fullAppNo": "NW-2027-0002",
+		"projectName": "Example residence well",
+		"county": "Walton",
+		"appType": "Water Well",
+		"receivedDate": "2026-12-29"
+	},
+	{
+		"fullAppNo": "NW-2027-0003",
+		"projectName": "Example farm pond",
+		"county": "Jackson",
+		"appType": "ERP General",
+		"receivedDate": "2026-12-30"
+	},
+	{
+		"fullAppNo": "NW-2027-0004",
+		"projectName": "Example Commons stormwater",
+		"county": "Escambia",
+		"appType": "ERP Exemption",
+		"receivedDate": "2026-12-31"
+	}
+]
