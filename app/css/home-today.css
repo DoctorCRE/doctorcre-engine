@@ -344,7 +344,7 @@ details.home-today-row > :not(summary) {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-round);
-  background: var(--accent);
+  background: var(--accent-ink);
   flex: none;
 }
 .home-now-label {
@@ -359,8 +359,8 @@ details.home-today-row > :not(summary) {
   height: 1px;
   margin: 0;
   border: 0;
-  background: var(--accent);
-  opacity: 0.7;
+  background: var(--accent-ink);
+  opacity: 0.85;
 }
 
 .home-date-urgency {
@@ -764,8 +764,8 @@ details.home-today-row > :not(summary) {
     line-clamp: 1;
   }
   .home-redesigned .home-bento-tile .home-today-title {
-    -webkit-line-clamp: 1;
-    line-clamp: 1;
+    -webkit-line-clamp: 2;
+    line-clamp: 2;
   }
   .home-bento-grid > .home-today { grid-area: 1 / 10 / 6 / 13; }
 }

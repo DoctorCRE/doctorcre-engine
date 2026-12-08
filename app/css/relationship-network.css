@@ -361,7 +361,7 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   /* Focus scrolled into view lands clear of the sticky tab bar. */
   html:has(.relationship-page) { scroll-padding-block-start: calc(var(--tabbar-height) + var(--focus-width)); }
-  .app-layout-tools:has(.relationship-filters) { border-bottom: 0; padding: var(--space-2) var(--pad) 0; }
+  .app-layout-tools:has(.relationship-filters) { border-bottom: 0; padding: var(--space-2) var(--space-3) 0; }
   .app-layout-main:has(> .relationship-page) { padding-top: var(--space-2); }
   .relationship-page { gap: var(--space-2); }
   :is(.relationship-intros, .relationship-directory, #referralsView) { padding: var(--space-2) 0; }

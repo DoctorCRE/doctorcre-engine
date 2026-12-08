@@ -50,7 +50,7 @@ function canvasPositions({ nodes, cols, width, positions }) {
     const row = Math.floor(index / cols);
     // Turn at the end of each row so neighbors on either side of the turn still sit together.
     const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
-    const x = left + column * COL_STEP, y = 28 + row * ROW_STEP;
+    const x = left + column * COL_STEP, y = 34 + row * ROW_STEP;
     return [node.id, positions.get(`${cols}:${node.id}`) || { x, y }];
   }));
 }
@@ -192,7 +192,7 @@ export function mountRelationshipNetwork({
     // As many columns as the pane fits at full size, so the network never slides sideways.
     // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
     const cols = networkColumns(),
-      height = Math.max(NODE_HEIGHT + 60, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 24),
+      height = Math.max(NODE_HEIGHT + 72, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 38),
       width = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
     drawnWidth = $("networkCanvas").clientWidth;
     const visiblePositions = canvasPositions({ nodes: graph.nodes, cols, width, positions });
@@ -204,9 +204,24 @@ export function mountRelationshipNetwork({
           b = visiblePositions.get(e.to),
           dx = b.x - a.x,
           dy = b.y - a.y,
-          isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5;
+          isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5,
+          isSameRowSkip = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) <= ROW_STEP * 0.5,
+          isSameColSkip = Math.abs(dy) > ROW_STEP * 1.1 && Math.abs(dx) <= COL_STEP * 0.5;
         let d;
-        if (isLongDiag) {
+        if (isSameRowSkip) {
+          const sxDir = Math.sign(dx),
+            start = { x: a.x + cx + sxDir * (HALF_X - 24), y: a.y },
+            end = { x: b.x + cx - sxDir * (HALF_X - 24), y: b.y - 2 },
+            archY = Math.max(6, Math.min(a.y, b.y) - 28);
+          d = `M${start.x},${start.y} C${start.x + sxDir * 32},${archY} ${end.x - sxDir * 32},${archY} ${end.x},${end.y}`;
+        } else if (isSameColSkip) {
+          const syDir = Math.sign(dy),
+            side = a.x + cx > width / 2 ? 1 : -1,
+            start = { x: a.x + cx + side * HALF_X, y: a.y + cy + syDir * (HALF_Y - 14) },
+            end = { x: b.x + cx + side * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 14) },
+            archX = Math.max(8, Math.min(width - 8, start.x + side * 26));
+          d = `M${start.x},${start.y} C${archX},${start.y + syDir * 24} ${archX},${end.y - syDir * 24} ${end.x},${end.y}`;
+        } else if (isLongDiag) {
           const sxDir = Math.sign(dx),
             syDir = Math.sign(dy),
             start = { x: a.x + cx + sxDir * HALF_X, y: a.y + cy + syDir * (HALF_Y - 10) },
@@ -291,7 +306,7 @@ export function mountRelationshipNetwork({
       ? intros.map((s) => el("button", { type: "button", class: "relationship-card", "data-node": s.to },
           el("span", { class: "intro-route" }, introductionRouteLabel(s.path)),
           el("strong", null, s.reason),
-          el("small", null, "Willingness unconfirmed"),
+          el("small", null, "Introducer not yet confirmed"),
         ))
       : [empty("No offered introductions")]));
     const max = Math.max(1, ...view.referrals.map((r) => r.deals));

@@ -144,8 +144,9 @@ body.has-app-layout, html[data-first-paint] body { margin: 0; padding: 0 0 var(-
 .app-shell-navigation > a[aria-current=page], .app-shell-more-current { background: var(--surface-3); color: var(--fg); }
 .app-shell-navigation > a[aria-current=page]::before, .app-shell-more-current::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 2px; border-radius: var(--radius-1); background: var(--fg); }
 @keyframes app-more-open {
-  from { opacity: 0; transform: translateX(-4px); }
-  to { opacity: 1; transform: none; }
+  0% { opacity: 0; transform: translateX(-6px) scale(0.98); }
+  25% { opacity: 1; }
+  100% { opacity: 1; transform: none; }
 }
 .app-shell-more { margin: 0; position: relative; }
 .app-shell-more-list { position: fixed !important; left: calc(var(--layout-rail) + 8px); top: var(--more-top, var(--space-4)); right: auto !important; bottom: auto; min-width: 0 !important; width: min(380px, calc(100vw - 96px)); max-height: calc(100dvh - 75px); grid-template-columns: repeat(2, minmax(0, 1fr)) !important; overflow: auto; border: var(--hairline-width) solid var(--hairline-strong); background: var(--surface-2); box-shadow: var(--shadow-overlay); z-index: 1200; animation: app-more-open var(--duration-menu) var(--ease-out); }

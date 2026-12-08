@@ -240,7 +240,7 @@ function dealAttentionHtml(deal) {
   return el("span", { "class": "deal-attention-label", "title": reason }, "Needs attention");
 }
 function ownerMarkHtml(name) {
-  return el("span", { "class": "owner", "title": `Owner: ${name}` },
+  return el("span", { "class": "owner", "title": `Owner: ${name}`, ...(name === 'Unassigned' ? { "data-unassigned": "true" } : null) },
     el("span", { "aria-hidden": "true" }, name === 'Unassigned' ? '?' : name.slice(0, 1)),
     el("span", { "class": "sr-only" }, "Owner: ", name),
   );
