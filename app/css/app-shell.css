@@ -139,7 +139,7 @@ body.has-app-layout, html[data-first-paint] body { margin: 0; padding: 0 0 var(-
 .app-shell-menu { order: 0 !important; flex: 1 !important; width: 100%; min-height: 0; }
 .app-shell-navigation { display: flex !important; flex-direction: column; align-items: center; gap: var(--space-1); padding: 0; overflow: visible; max-height: none; background: transparent; position: static !important; border: 0; box-shadow: none; width: 100%; }
 .app-shell-navigation > a, .app-shell-more-toggle { display: grid; place-items: center; width: calc(var(--layout-rail) - 12px - var(--space-1)); min-height: var(--touch); height: var(--touch); padding: 2px 0 !important; align-content: center; gap: 2px; color: var(--fg-muted); border: 0; border-radius: var(--radius-2); background: transparent; cursor: pointer; position: relative; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
-.app-shell-nav-label { font: var(--font-weight-strong) 9.5px/1.15 var(--font-text); letter-spacing: -0.01em; }
+.app-shell-nav-label { font: var(--font-weight-strong) 10.5px/1.15 var(--font-text); letter-spacing: -0.015em; }
 @media (hover: hover) { .app-shell-navigation > a:hover, .app-shell-more-toggle:hover { color: var(--fg); background: var(--surface-2); } }
 /* Current location: a filled tone step and uniform 1px hairline ring, never the accent or a side stripe. */
 .app-shell-navigation > a[aria-current=page], .app-shell-more-current { background: var(--surface-3); color: var(--fg); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
@@ -212,7 +212,7 @@ html[data-first-paint] #appShell :is(.app-shell-search, [data-pref="theme"], #co
 .app-layout-main > main, .app-layout-main > .shell { max-width: none !important; width: 100% !important; padding: 0 !important; margin: 0 !important; box-sizing: border-box; }
 .app-layout-main .hero { margin-top: 0; }
 .app-layout-main footer { display: none; }
-.app-layout-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-4); background: var(--ground); border-bottom: var(--hairline-width) solid var(--hairline); }
+.app-layout-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-4); background: var(--ground); border-bottom: var(--hairline-width) solid var(--hairline); }
 #appToolsSlot > [data-layout-slot=sidebar] { display: flex; flex-flow: row wrap; align-items: center; gap: var(--space-1) var(--space-2); width: auto; max-width: none; min-width: 0; margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; position: static; }
 #appToolsSlot :is([data-layout-slot] > div, .hero-meta, .controls) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
 #appToolsSlot :is(input, select) { width: auto; max-width: 10rem; }

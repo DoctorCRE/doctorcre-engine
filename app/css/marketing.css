@@ -49,7 +49,7 @@
 .marketing-week { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
 .marketing-week .btn { padding-inline: var(--space-2); font-weight: var(--font-weight-regular); color: var(--fg-muted); }
 .marketing-week .btn:hover { color: var(--fg); }
-.marketing-week-current { padding-inline: var(--space-2); color: var(--fg); font-weight: var(--font-weight-strong); }
+.marketing-week-current { display: inline-flex; align-items: center; min-height: var(--touch); padding-inline: var(--space-3); border-radius: var(--radius-2); background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
 .marketing-count, .marketing-toolbar > p { margin: 0; }
 .marketing-notice { margin: 0; padding: var(--space-1) var(--space-3); background: color-mix(in srgb, var(--status-warn) 8%, var(--surface-1)); color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.4; }
 
@@ -83,7 +83,8 @@
 /* Calendar days and List rows: two-line rows on hairline seams; the opened post is tinted and marked at its start. */
 .marketing-calendar-day { min-inline-size: 0; background: var(--surface-1); }
 .marketing-calendar-day :is(h2, h3), .marketing-day { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
-.marketing-calendar-day[aria-current="date"] :is(h2, h3) { color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 10%, var(--surface-1)); box-shadow: inset 0 0 0 var(--hairline-width) var(--marketing-edge); }
+.marketing-calendar-day[aria-current="date"] { background: color-mix(in srgb, var(--accent) 4%, var(--surface-1)); }
+.marketing-calendar-day[aria-current="date"] :is(h2, h3) { color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 8%, var(--surface-1)); box-shadow: inset 0 calc(-1 * var(--hairline-width)) 0 var(--accent-ink); }
 .marketing-calendar-day > p { margin: 0; padding: 0 var(--space-3) var(--space-2); }
 .marketing-calendar-day ul, .marketing-list ul { margin: 0; }
 .marketing-calendar-day li + li, .marketing-list li + li { border-block-start: var(--hairline-width) solid var(--hairline); }

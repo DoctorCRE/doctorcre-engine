@@ -1,6 +1,6 @@
 import type { ELK, ElkExtendedEdge, ElkNode } from "elkjs/lib/elk.bundled.js";
 
-type RelationshipGraphNodeInput = { id: string };
+type RelationshipGraphNodeInput = { id: string; height?: number };
 type RelationshipGraphEdgeInput = { from: string; to: string; kind: string; via?: string | null };
 type RelationshipPoint = { x: number; y: number };
 type RelationshipEdgeRoute = { points: RelationshipPoint[]; mid: RelationshipPoint };
@@ -112,20 +112,20 @@ function buildElkInput({
       "elk.layered.nodePlacement.strategy": "BRANDES_KOEPF",
       "elk.layered.considerModelOrder.strategy": "NODES_AND_EDGES",
       "elk.separateConnectedComponents": "true",
-      "elk.spacing.componentComponent": "22",
-      "elk.spacing.nodeNode": "18",
+      "elk.spacing.componentComponent": "20",
+      "elk.spacing.nodeNode": "14",
       "elk.layered.spacing.nodeNodeBetweenLayers": "60",
-      "elk.spacing.edgeNode": "20",
+      "elk.spacing.edgeNode": "18",
       "elk.layered.spacing.edgeNodeBetweenLayers": "22",
       "elk.spacing.edgeEdge": "12",
       "elk.layered.spacing.edgeEdgeBetweenLayers": "12",
-      "elk.padding": "[top=16,left=20,bottom=16,right=20]",
+      "elk.padding": "[top=12,left=16,bottom=12,right=16]",
       "elk.aspectRatio": String(Math.max(1.5, Math.min(2.2, maxWidth / 340))),
     },
     children: nodes.map((node) => ({
       id: node.id,
       width: nodeWidth,
-      height: nodeHeight,
+      height: node.height ?? nodeHeight,
     })),
     edges: elkEdges,
   };

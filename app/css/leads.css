@@ -138,7 +138,8 @@
 .lead-card .work-card-actions { display: contents; }
 .lead-card-tools, .lead-card-outreach { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .lead-card { grid-template-columns: var(--card-columns, minmax(0, 1fr) auto); column-gap: var(--space-2); }
-.lead-card > .lead-open, .lead-card .work-card-title { grid-column: 1 / -1; }
+.lead-card > .lead-open, .lead-card .work-card-title { grid-column: 1 / -1; align-self: start; }
+.lead-card .lead-open { display: flex; align-items: flex-start; padding-block: var(--space-1); text-align: left; }
 .lead-card-tools { grid-column: var(--tools-column, 2); grid-row: 2; align-self: center; }
 .lead-card-outreach { grid-column: var(--outreach-column, 1 / -1); grid-row: var(--outreach-row, 3); align-self: center; margin-top: var(--outreach-gap, var(--space-1)); }
 .lead-card:has([data-claim]) .lead-card-outreach [data-reach-out] { margin-inline-start: calc(-1 * var(--space-3)); }
@@ -302,11 +303,11 @@ dialog::backdrop { background: var(--scrim); }
  * the bottom; each lane scrolls its own cards and the page never scrolls (owner, 2026-11-24 and 2026-12-04).
  */
 @media (min-width: 1024px) {
-  .leads-body .app-layout-main { display: flex; flex-direction: column; }
-  .leads-workspace { flex: 1; min-height: 0; }
+  .leads-body .app-layout-main { display: flex; flex-direction: column; padding-top: var(--space-2); }
+  .leads-workspace { flex: 1; min-height: 0; padding-top: 0; }
   .leads-workspace > * { flex: none; }
   /* One toolbar row: search, the filters (which slide sideways when the row runs out), Stage and refresh. */
-  .leads-toolbar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); }
+  .leads-toolbar { display: flex; align-items: center; gap: var(--space-2); margin-bottom: var(--space-2); }
   .leads-toolbar > .search { flex: 1 1 0; min-width: 10rem; max-width: 22rem; }
   :is(.controls > label, .stage-nav) > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .stage-nav { flex: 0 1 9rem; width: auto; margin: 0; }

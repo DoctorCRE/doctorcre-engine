@@ -29,11 +29,27 @@ import { mountRelationshipDialog, preserveRelationshipFocus } from "./relationsh
 const DIRECTORY_PAGE = 50;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const NODE_WIDTH = 168;
-const NODE_HEIGHT = 94;
+const NODE_HEIGHT = 92;
 const COL_STEP = 204;
 const ROW_STEP = 140;
 const HALF_X = NODE_WIDTH / 2 + 5;
 const HALF_Y = NODE_HEIGHT / 2 + 5;
+
+function estimateNodeHeight(node) {
+  const words = String(node?.name || "").trim().split(/\s+/).filter(Boolean);
+  let lines = 1;
+  let lineLen = 0;
+  for (const word of words) {
+    const next = lineLen ? lineLen + 1 + word.length : word.length;
+    if (lineLen && next > 19) {
+      lines = 2;
+      break;
+    }
+    lineLen = next;
+  }
+  const hasTerritory = Boolean(node?.territory);
+  return 28 + lines * 18 + (hasTerritory ? 18 : 0) + 10;
+}
 
 function canvasSummary({ connected, edges, nodes }) {
   if (!connected) return nodes.length ? "No relationships among these records" : "";
@@ -206,6 +222,7 @@ function buildGraphNodes({ nodes, visiblePositions, svg, el }) {
   return nodes.map((n) => {
     const p = visiblePositions.get(n.id);
     const territory = n.territory || "";
+    const height = estimateNodeHeight(n);
     return svg("g", {
       class: "relationship-node",
       "data-node": n.id,
@@ -215,10 +232,10 @@ function buildGraphNodes({ nodes, visiblePositions, svg, el }) {
       "aria-label": `Open ${[NODE_LABELS[n.kind], n.name, territory].filter(Boolean).join(", ")}`,
       transform: `translate(${p.x} ${p.y})`,
     },
-      svg("rect", { width: NODE_WIDTH, height: NODE_HEIGHT, rx: 12 }),
+      svg("rect", { width: NODE_WIDTH, height, rx: 12 }),
       buildNodeKindIcon(n.kind, svg),
       svg("text", { class: "node-kind", x: 30, y: 22 }, `${NODE_LABELS[n.kind]} `),
-      svg("foreignObject", { x: 12, y: 28, width: NODE_WIDTH - 24, height: NODE_HEIGHT - 34 },
+      svg("foreignObject", { x: 12, y: 28, width: NODE_WIDTH - 24, height: height - 32 },
         el("div", { xmlns: "http://www.w3.org/1999/xhtml" },
           el("div", { class: "node-name", title: n.name }, `${n.name} `),
           el("div", { class: "node-territory", title: territory }, territory),
@@ -399,7 +416,7 @@ export function mountRelationshipNetwork({
     if (cached || elkInFlight === key) return cached || null;
     elkInFlight = key;
     void layoutRelationshipGraph({
-      nodes: graph.nodes,
+      nodes: graph.nodes.map((n) => ({ id: n.id, height: estimateNodeHeight(n) })),
       edges: graph.edges,
       nodeWidth: NODE_WIDTH,
       nodeHeight: NODE_HEIGHT,
@@ -477,7 +494,14 @@ export function mountRelationshipNetwork({
     });
     const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, svg, el });
     $("networkCanvas").replaceChildren(nodes.length
-      ? svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-labelledby": "networkHeading", "aria-describedby": "networkSummary" },
+      ? svg("svg", {
+          viewBox: `0 0 ${width} ${height}`,
+          preserveAspectRatio: "xMidYMid meet",
+          ...(zoom === 1 ? { "data-fitted": "true" } : {}),
+          role: "group",
+          "aria-labelledby": "networkHeading",
+          "aria-describedby": "networkSummary",
+        },
           buildGraphDefs(svg),
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
         )
