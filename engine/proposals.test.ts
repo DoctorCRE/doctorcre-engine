@@ -63,6 +63,124 @@ const decide = (p: unknown, args: object, user = "partner_a") =>
 		...args,
 	});
 
+test("client email skips only redundant confirmation of a recorded deal event", async (t) => {
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into property (id, address) values ('${id(80)}', '1 Example Way');
+		with plans as (
+			insert into tour_plan (deal_id, planned_on) values
+				('${DEAL}', '2027-11-08'), ('${DEAL}', '2027-11-10'), ('${DEAL}', '2027-11-10')
+			returning id
+		)
+		insert into tour_stop (tour_plan_id, property_id, position)
+		select id, '${id(80)}', 1 from plans;
+		insert into activity (id, kind, happened_at) values ('${id(81)}', 'meeting', '2027-11-06T15:00Z');
+		insert into activity_about (activity_id, deal_id) values ('${id(81)}', '${DEAL}');
+		insert into critical_date (deal_id, kind, due_on, source) values
+			('${DEAL}', 'lease_commencement', '2027-12-01', 'Example lease'),
+			('${DEAL}', 'lease_commencement', '2027-12-02', 'Example proposal');
+		set local engine.job = '';
+		set local engine.user_id = '${USER}';
+		update critical_date set status = 'open' where deal_id = '${DEAL}' and due_on = '2027-12-01';
+		commit;`);
+	const confirmation = "November 8 works for the tour.";
+	for (const example of [
+		{ label: "confirmed tour", body: confirmation, skip: true },
+		{
+			label: "confirmed recorded meeting",
+			body: "I confirm the meeting on 2027-11-06.",
+			what: "Confirm the meeting",
+			skip: true,
+		},
+		{
+			label: "already confirmed lease commencement",
+			body: "The lease commencement date is confirmed for December 1.",
+			what: "Confirm the lease commencement date",
+			skip: true,
+		},
+		{
+			label: "proposed lease commencement",
+			body: "The lease commencement date is confirmed for December 2.",
+			what: "Confirm the lease commencement date",
+		},
+		{ label: "conditional reply", body: "November 8 might work for the tour." },
+		{ label: "reschedule", body: "November 9 works for the tour." },
+		{ label: "two possible tours", body: "November 10 works for the tour." },
+		{
+			label: "new meeting",
+			body: "I confirm the meeting on 2027-11-09.",
+			what: "Confirm the meeting",
+		},
+		{
+			label: "quoted confirmation",
+			body: `Could we change the date?\n\n> ${confirmation}`,
+		},
+		{
+			label: "additional request",
+			body: `${confirmation} Could you call about access?`,
+		},
+		{
+			label: "unknown sender",
+			body: confirmation,
+			sender: "unknown@example.test",
+		},
+		{
+			label: "separate action",
+			body: confirmation,
+			what: "Send the tour itinerary",
+		},
+	]) {
+		await t.test(example.label, async () => {
+			const email = randomUUID();
+			await db.query("begin; set local engine.job = 'old_system'");
+			try {
+				await db.query(
+					"insert into activity (id, kind, happened_at) values ($1, 'email', '2027-11-05T15:00Z')",
+					[email],
+				);
+				await db.query(
+					`insert into email (activity_id, message_id, sender, subject, body)
+					values ($1, $1::uuid::text || '@example.test', $2, 'Example event', $3)`,
+					[email, example.sender ?? "clinic@example.test", example.body],
+				);
+				await db.query(
+					"insert into activity_about (activity_id, deal_id) values ($1, $2)",
+					[email, DEAL],
+				);
+				await db.query(
+					"insert into email_mailbox (activity_id, user_id) values ($1, $2)",
+					[email, USER],
+				);
+				await db.query("commit");
+			} catch (error) {
+				await db.query("rollback");
+				throw error;
+			}
+			const args = {
+				kind: "next_step",
+				deal_id: DEAL,
+				activity_id: email,
+				evidence: example.body,
+				what: example.what ?? "Confirm the tour",
+			};
+			const [status, result] = await propose(args);
+			const { rows } = await db.query(
+				"select status from proposal where activity_id = $1",
+				[email],
+			);
+			if (example.skip) {
+				assert.deepEqual(
+					[status, result, rows],
+					[200, { status: "already_confirmed" }, []],
+				);
+				assert.deepEqual(await propose(args), [status, result]);
+			} else {
+				assert.equal(status, 201, JSON.stringify(result));
+				assert.deepEqual(rows, [{ status: "pending" }]);
+			}
+		});
+	}
+});
+
 test("a requirement draft line uses its exact existing deal and releases nothing on plan approval", async () => {
 	const partnerA = USER;
 	const partnerB = PARTNER;
