@@ -12,14 +12,28 @@ type TodoRow = Extract<PlanRow, { kind: "todo" }>;
 type StepRow = Extract<PlanRow, { kind: "step" }>;
 type OfferStatus = "unknown" | "open" | "countered" | "accepted" | "rejected" | "withdrawn" | "superseded";
 
-/** The Deal Detail read fields the Command Center shows; every one is optional so an older read still renders. */
-export type CommandCenterInput = {
-  today: string;
-  deal: PeopleDeal & {
-    id: string;
-    name: string;
-    phase: string | null;
+type DealFacts = {
+  vitals?: {
+    target_size_min_sf: number | null;
+    target_size_max_sf: number | null;
+    target_move_in_on: string | null;
+    estimated_fee: number | null;
   };
+  stand_summary?: string | null;
+};
+
+/**
+ * The Deal Detail read fields the Command Center shows; every one is optional so an older read still renders.
+ * The live client nests the read's deal fields under `deal`, so client channels, vitals and the summary are read from either level.
+ */
+export type CommandCenterInput = DealFacts & {
+  today: string;
+  deal: PeopleDeal &
+    DealFacts & {
+      id: string;
+      name: string;
+      phase: string | null;
+    };
   plan?: Plan | null;
   next_actions?: readonly {
     id: string | null;
@@ -80,13 +94,6 @@ export type CommandCenterInput = {
   }[];
   client_phone?: string | null;
   client_email?: string | null;
-  vitals?: {
-    target_size_min_sf: number | null;
-    target_size_max_sf: number | null;
-    target_move_in_on: string | null;
-    estimated_fee: number | null;
-  };
-  stand_summary?: string | null;
   /** The step a Home link opens the deal on, which stays on screen even past each list's few rows. */
   focus_step?: string | null;
   /** Whether the deal can be parked or revived here; an ended deal can be neither. */
@@ -509,7 +516,11 @@ function propertyCards(input: CommandCenterInput) {
 
 function contacts(input: CommandCenterInput) {
   const parties = (input.participants ?? []).flatMap(({ name, ...party }) => (name ? [{ ...party, name }] : []));
-  const client = { ...input.deal, client_phone: input.client_phone ?? null, client_email: input.client_email ?? null };
+  const client = {
+    ...input.deal,
+    client_phone: input.client_phone ?? input.deal.client_phone ?? null,
+    client_email: input.client_email ?? input.deal.client_email ?? null,
+  };
   const people = dealPeople(client, parties);
   return { shown: people.slice(0, CONTACTS_SHOWN), rest: people.slice(CONTACTS_SHOWN) };
 }
@@ -590,7 +601,7 @@ function sizeText(min: number | null, max: number | null) {
 }
 
 function vitals(input: CommandCenterInput): VitalView[] {
-  const facts = input.vitals;
+  const facts = input.vitals ?? input.deal.vitals;
   if (!facts) return [];
   const size = sizeText(facts.target_size_min_sf, facts.target_size_max_sf);
   return [
@@ -656,7 +667,8 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
     currentPhase,
     openPhase: focusPhase(phaseViews, input.focus_step) ?? currentPhase,
     stand: {
-      summary: plainText(input.stand_summary, 400) || summary(stage, active, leading, recent[0]),
+      summary:
+        plainText(input.stand_summary ?? input.deal.stand_summary, 400) || summary(stage, active, leading, recent[0]),
       vitals: vitals(input),
       ballInCourt: holders.length ? holders.join(", ") : null,
       dates: criticalDates(plan, input.today),

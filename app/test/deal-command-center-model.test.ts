@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import type { NextDealTimeline } from "../../shared/deals.ts";
 import {
   type CommandCenterInput,
   dealCommandCenter,
@@ -710,4 +711,51 @@ test("plain text strips ids, tidies spacing and shortens long text", () => {
   assert.equal(plainText(`Approve ${proposal} today .`), "Approve today.");
   assert.equal(plainText("a".repeat(200), 10), `${"a".repeat(9)}…`);
   assert.equal(plainText(null), "");
+});
+
+test("the live client's Deal Detail keeps the client channels, summary, vitals and tours in the Command Center", async () => {
+  const { createLiveClient } = await import("../js/" + "live-client.js");
+  const wire = {
+    schema_version: "deal-timeline.v1",
+    deal_id: "deal-demo",
+    name: "Demo Dental Relocation",
+    phase: "negotiation",
+    client_phone: "+15555550100",
+    client_email: "office@example.com",
+    properties: [
+      { id: "p1", name: "Suite 140", address: "140 Example Way", toured: true, toured_at: "2026-12-03T22:30:00.000Z" },
+    ],
+    vitals: {
+      target_size_min_sf: 2400,
+      target_size_max_sf: 3200,
+      target_move_in_on: "2027-03-01",
+      estimated_fee: 18250.4,
+    },
+    stand_summary: "The deal is in the Negotiating phase. The record shows 1 open offer.",
+    email_follow_ups: [],
+  } satisfies Partial<NextDealTimeline>;
+  // The Engine's deal reads also carry the board's client name.
+  const read = { ...wire, client_name: "Demo Dental Group" };
+  const client = createLiveClient({
+    fetchImpl: async (_path: string, init: { body: string }) => {
+      const { id } = JSON.parse(init.body);
+      return Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(read) }] } });
+    },
+  });
+  const detail = await client.getDeal("deal-demo");
+  const view = dealCommandCenter({ ...detail, today, deal: { ...detail.deal, phase: "negotiation" } });
+  assert.deepEqual(
+    view.contacts.shown.map((contact) => `${contact.name} | ${contact.phone} | ${contact.email}`),
+    ["Demo Dental Group | +15555550100 | office@example.com"],
+  );
+  assert.equal(view.stand.summary, read.stand_summary);
+  assert.deepEqual(view.stand.vitals, [
+    { label: "Target", value: "2,400–3,200 SF" },
+    { label: "Move-in", value: "Mar 1, 2027" },
+    { label: "Est. fee", value: "$18,250" },
+  ]);
+  assert.deepEqual(
+    view.properties.cards.map((card) => card.toured),
+    ["Toured Dec 3"],
+  );
 });

@@ -315,6 +315,17 @@ async function openDeal(
           return Response.json({ error: "unavailable" }, { status: 503 });
         }
         if (path === "/api/engine/doc/conversations") return Response.json({ conversations: [], next_before: null });
+        if (path === `/api/engine/deals/${siteDeal}/tours`)
+          return Response.json({
+            tours: [],
+            past_tours: [
+              {
+                id: id(0xf601),
+                happened_at: "2026-12-03T22:30:00Z",
+                properties: [{ name: "Example Plaza", address: "100 Example Way" }],
+              },
+            ],
+          });
         if (path.endsWith("/tours")) return Response.json({ tours: [], past_tours: [] });
         if (path.endsWith("/held-invoices")) return Response.json({ invoices: [], payments: [] });
         const visits = /^\/api\/engine\/records\/deal\/([^/]+)\/visits$/.exec(path);
@@ -432,7 +443,7 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
         });
 });
 
-test("the deal header's tabs, facts and signing date never overlap, with empty Tours and Documents folded", async (t) => {
+test("the deal header's tabs, facts and signing date never overlap, with all six tabs or empty Tours and Documents folded", async (t) => {
   const browser = await chromium.launch();
   t.after(() => browser.close());
   for (const [width, height] of [
@@ -445,8 +456,14 @@ test("the deal header's tabs, facts and signing date never overlap, with empty T
     ] as const)
       await t.test(`${width}x${height} ${name}`, async (t) => {
         const { page } = await openDeal(t, browser, dealId, { width, height });
-        await expect(page.getByRole("tab", { name: "Tours", exact: true })).toBeHidden();
-        await expect(page.getByRole("button", { name: "Plan a tour" })).toBeVisible();
+        const tabs = page.getByRole("tablist", { name: "Deal workspace tabs" }).getByRole("tab");
+        if (dealId === siteDeal) {
+          await expect(page.getByRole("tab", { name: "Tours", exact: true })).toBeVisible();
+          await expect(tabs).toHaveText(["Overview", "Plan", "Activity", "Tours", "Documents", "Client portal"]);
+        } else {
+          await expect(page.getByRole("tab", { name: "Tours", exact: true })).toBeHidden();
+          await expect(page.getByRole("button", { name: "Plan a tour" })).toBeVisible();
+        }
         const overlap = await page.evaluate(() => {
           const boxes = [
             ...document.querySelectorAll(
