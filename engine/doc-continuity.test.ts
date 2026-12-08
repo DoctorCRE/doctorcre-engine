@@ -1,12 +1,26 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
+import { docContinuityPrefix } from "./doc.ts";
 import {
 	type DocPendingDecision,
 	type DocVerifiedRef,
 	type DocWorkingState,
 	fitDocWorkingState,
+	visibleDocSources,
 } from "./doc-continuity.ts";
+import { docLinkOwnerTransaction } from "./doc-link.ts";
+import {
+	claimOpinion,
+	client,
+	complete,
+	connectionString,
+	db,
+	issue,
+	nonPartner,
+	opinionTool,
+	owner,
+} from "./test-doc.ts";
 
 function id(n: number) {
 	return `2a000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
@@ -165,4 +179,70 @@ test("conflicting markers use a matching authoritative revision or refuse settle
 			state: state([next]),
 		},
 	);
+});
+
+test("a follow-up retains a Radar-cited turn only while the item exists and the caller is a partner", async () => {
+	const ref = { kind: "territory_radar_item", id: id(201) };
+	await db.query(
+		`with run as (
+			insert into territory_radar_run (run_key, collector_version, started_at, finished_at, request_hash, items_received)
+			values (gen_random_uuid(), 'example', now(), now(), repeat('a', 64), 1)
+			returning id
+		)
+		insert into territory_radar_item (id, fingerprint, story_key, source_id, first_run_id, last_run_id,
+			external_id, corridor, jurisdiction, category, stage, signal_tier, confidence, relevance,
+			title, summary, source_url, source_name, detected_at, updated_at)
+		select $1, repeat('a', 64), repeat('b', 64), 'civicclerk-escambiacofl', run.id, run.id,
+			'example-clinic', 'pensacola', 'Example County', 'medical', 'filed', 1, 'official', 80,
+			'Lantern Clinic', 'Example filing', 'https://records.example.test/clinic', 'Example Notices', now(), now()
+		from run`,
+		[ref.id],
+	);
+	const send = client();
+	const credential = await issue(owner);
+	const question = "What is new about Lantern Clinic?";
+	const { conversation_id, turn: prior } = await send("/turns", 202, {
+		idempotency_key: id(202),
+		question,
+	});
+	const work = await claimOpinion(credential);
+	assert.equal(work.turn.id, prior.id);
+	const result = await opinionTool(
+		credential,
+		work.claim_id,
+		"search_territory_radar",
+		{ query: "Lantern Clinic" },
+	);
+	assert.ok(!result.isError, JSON.stringify(result));
+	const text = "Lantern Clinic has a new filing.";
+	const settled = await complete(credential, {
+		kind: "answered",
+		claim_id: work.claim_id,
+		provider: work.run_with.provider,
+		answer: { kind: "answer", text, sources: [`${ref.kind}:${ref.id}`] },
+	});
+	assert.equal(settled.status, 204, await settled.text());
+	const { turn: followUp } = await send("/turns", 202, {
+		conversation_id,
+		idempotency_key: id(203),
+		question: "When was that detected?",
+	});
+	const prefix = () =>
+		docLinkOwnerTransaction(connectionString, owner, (tx) =>
+			docContinuityPrefix(tx, owner, { conversation_id, id: followUp.id }),
+		);
+	assert.partialDeepStrictEqual(await prefix(), {
+		complete: true,
+		turns: [{ id: prior.id, question, answer: { text, sources: [{ ref }] } }],
+	});
+	const nonPartnerSources = await docLinkOwnerTransaction(
+		connectionString,
+		nonPartner,
+		(tx) => visibleDocSources(tx, nonPartner, [ref]),
+	);
+	assert.equal(nonPartnerSources.size, 0);
+	await db.query("delete from territory_radar_item where id = $1", [ref.id]);
+	const missing = await prefix();
+	assert.equal(missing.complete, false);
+	assert.deepEqual(missing.turns, []);
 });

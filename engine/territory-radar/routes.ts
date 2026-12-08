@@ -14,6 +14,7 @@ import { nextPartnerRead, nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { stampNextSave } from "../next-save.ts";
 import { SaveRefusal, type WriterEnv } from "../save.ts";
+import { radarSearchTerms } from "./doc-tool.ts";
 import { partnerStateSchema, saveRadarState } from "./partner-state.ts";
 import {
 	personalSnapshot,
@@ -66,36 +67,12 @@ territoryRadar.onError((error, c) => {
 	return c.json({ error: "database_unavailable" }, 503);
 });
 
-const stopWords = new Set(
-	"what whats is are the a an any new coming to in on at of for near around about there anything developments development projects project going up county city me show tell happening planned plans".split(
-		" ",
-	),
-);
-const streetForms = [
-	["rd", "road"],
-	["st", "street"],
-	["ave", "avenue"],
-	["hwy", "highway"],
-	["blvd", "boulevard"],
-	["dr", "drive"],
-	["pkwy", "parkway"],
-	["ln", "lane"],
-];
-
 function searchFilters(query: string) {
-	const words = new Set(
-		query
-			.toLowerCase()
-			.replace(/['’]/g, "")
-			.match(/[\p{L}\p{N}]{2,}/gu),
-	);
-	return [...words]
-		.filter((word) => !stopWords.has(word))
-		.map((word) => {
-			const forms = streetForms.find((pair) => pair.includes(word)) ?? [word];
-			return sql`concat_ws(' ', i.title, i.summary, i.location_text, i.jurisdiction, i.source_name)
-			ilike any(${forms.map((form) => `%${form}%`)}::text[])`;
-		});
+	return radarSearchTerms({ query }).map((forms) => {
+		const patterns = forms.map((form) => `%${form}%`);
+		return sql`concat_ws(' ', i.title, i.summary, i.location_text, i.jurisdiction, i.source_name)
+			ilike any(${patterns}::text[])`;
+	});
 }
 
 async function feed(
