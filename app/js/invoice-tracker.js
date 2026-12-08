@@ -139,7 +139,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       const count = `${bucket.count} ${bucket.count===1?'invoice':'invoices'}${money ? missingAmounts(bucket.unknown) : ''}`;
       return element('button', {
         class: 'invoice-chip invoice-age', 'data-age': bucket.index, 'data-invoice-key': `age:${bucket.index}`,
-        'aria-pressed': age === bucket.index, 'aria-label': [bucket.label, count, money].filter(Boolean).join(', '),
+        'aria-pressed': age === bucket.index, 'aria-label': [bucket.label, money, count].filter(Boolean).join(', '),
         title: count,
       }, '\n        ', element('span', { class: 'age-label' }, bucket.label, element('b', { class: 'age-count' }, String(bucket.count))),
       '\n        ', ...(money ? [element('strong', {}, money), ...missingNote(bucket.unknown, 'no amount')] : []), '\n      ');

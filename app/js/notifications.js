@@ -1169,7 +1169,11 @@ async function boot() {
   $("prefForm")?.addEventListener("input", (event) => {
     event.target.removeAttribute("aria-invalid");
     if (event.target.id === "quietStart" || event.target.id === "quietEnd") {
-      event.target.setAttribute("aria-describedby", "quietHoursHint");
+      for (const id of ["quietStart", "quietEnd"]) {
+        const input = $(id);
+        input?.removeAttribute("aria-invalid");
+        input?.setAttribute("aria-describedby", "quietHoursHint");
+      }
     }
     if (!dirty) draftBaseVersion = view.preference.state === "read"
       ? preferenceModel()?.version ?? null

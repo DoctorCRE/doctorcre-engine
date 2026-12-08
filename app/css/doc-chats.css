@@ -578,7 +578,7 @@
 }
 /* Touch: links standing alone in tables and saved lines are full tap targets; a link inside a sentence keeps its line. */
 @media (pointer: coarse) {
-  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a, .doc-chat__sources a, .doc-chat__proposal-for a) {
+  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a, .doc-chat__sources a) {
     display: inline-flex;
     align-items: center;
     min-block-size: 44px;

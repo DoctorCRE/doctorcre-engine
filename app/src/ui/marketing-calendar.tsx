@@ -38,6 +38,9 @@ export function Calendar({
                 {post_ids.map((id) => {
                   const post = byId.get(id);
                   if (!post) return null;
+                  const badge = statusBadge(post);
+                  const scheduledTime = centralTime(post.scheduled_at);
+                  const platformLabel = platformLabels[post.platform] ?? words(post.platform);
                   return (
                     <li key={id}>
                       <button
@@ -49,13 +52,11 @@ export function Calendar({
                       >
                         <Thumbnail post={post} />
                         <span className="marketing-row-title">
-                          {post.status === "scheduled" && !post.paused_at
-                            ? (platformLabels[post.platform] ?? words(post.platform))
-                            : `${platformLabels[post.platform] ?? words(post.platform)} · ${centralTime(post.scheduled_at)}`}
+                          {badge.label.includes(scheduledTime) ? platformLabel : `${platformLabel} · ${scheduledTime}`}
                         </span>
                         {allPartners && <span className="marketing-muted">{post.owner.name}</span>}
                         <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
-                        <BadgeView badge={statusBadge(post)} />
+                        <BadgeView badge={badge} />
                       </button>
                     </li>
                   );

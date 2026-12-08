@@ -4072,7 +4072,7 @@ for (const viewport of [
       const verifyCharts = async (reopened: boolean) => {
         const answer = page.getByText(turn.answer.text, { exact: true });
         await expect(answer).toBeVisible();
-        const visuals = page.getByRole("heading", { level: 3 });
+        const visuals = page.getByRole("heading", { level: 2 });
         await expect(visuals).toHaveText([
           areaTable.title,
           areaChart.title,
