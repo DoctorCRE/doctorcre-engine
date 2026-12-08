@@ -7,6 +7,7 @@ import {
   type CommandCenterInput,
   type ContactView,
   dealCommandCenter,
+  type EmptyTab,
   type PhaseView,
   type StepTarget,
   type StepView,
@@ -35,6 +36,13 @@ export type CommandCenterPorts = {
   compareOffers(): void;
   addContact(): void;
   showActivity(): void;
+  /** Opens a Tours or Documents tab folded out of the strip. */
+  openTab(id: EmptyTab): void;
+};
+
+const EMPTY_TABS: Record<EmptyTab, [empty: string, action: string]> = {
+  documents: ["No files", "Add a document"],
+  tours: ["No tours planned", "Plan a tour"],
 };
 
 const ICONS = {
@@ -138,7 +146,7 @@ function Track({
 }
 
 function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  const { summary, ballInCourt, dates, suggested } = view.stand;
+  const { summary, vitals, ballInCourt, dates, suggested } = view.stand;
   return (
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
       <div>
@@ -146,6 +154,16 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           <h2 id="dcc-stand-heading" className="dcc-caption">
             Where we stand
           </h2>
+          {vitals.length > 0 && (
+            <dl className="dcc-vitals">
+              {vitals.map((vital) => (
+                <div key={vital.label}>
+                  <dt>{vital.label}</dt>
+                  <dd>{vital.value}</dd>
+                </div>
+              ))}
+            </dl>
+          )}
           <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.editDeal}>
             <Icon name="edit" />
             Edit details
@@ -295,13 +313,13 @@ function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandC
       </ul>
     );
   } else if (phase.state === "upcoming") {
-    const steps = [...(phase.active ? [phase.active] : []), ...phase.upcoming];
     body = (
       <>
         {phase.startsAfter && <p className="dcc-caption dcc-starts">Starts when {phase.startsAfter} is done.</p>}
         <ul className="dcc-steps">
-          {steps.map((step) => (
-            <li className="dcc-step" key={step.id}>
+          {phase.active && <ActiveStep step={phase.active} ports={ports} canSave={canSave} />}
+          {phase.upcoming.map((step) => (
+            <li className="dcc-step" key={step.id} {...focusTarget(step)}>
               <span className="dcc-mark" />
               <span className="dcc-step-title dcc-muted">{step.title}</span>
               <Due step={step} />
@@ -309,7 +327,7 @@ function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandC
           ))}
         </ul>
         {phase.more > 0 && <p className="dcc-later">+{plural(phase.more, "more step")} in this phase</p>}
-        {!steps.length && <p className="dcc-empty">No steps recorded for this phase yet.</p>}
+        {!phase.active && !phase.upcoming.length && <p className="dcc-empty">No steps recorded for this phase yet.</p>}
       </>
     );
   } else {
@@ -379,6 +397,18 @@ function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandC
   );
 }
 
+function CompletedStep({ step }: { step: StepView }) {
+  return (
+    <section className="dcc-panel dcc-completed" aria-label="Completed step" {...focusTarget(step)}>
+      <span className="dcc-step" data-state="done">
+        <StepMark />
+        <span className="dcc-step-title">{step.title}</span>
+        <Due step={step} />
+      </span>
+    </section>
+  );
+}
+
 function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
   const { cards, more, summary, canCompare } = view.properties;
   return (
@@ -390,6 +420,18 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
             {summary}
             {more > 0 && ` · ${more} not shown`}
           </span>
+        )}
+        {view.emptyTabs.length > 0 && (
+          <div className="dcc-empty-tabs">
+            {view.emptyTabs.map((id) => (
+              <p className="deal-empty-tab" key={id}>
+                {EMPTY_TABS[id][0]} ·{" "}
+                <button className="dcc-link" type="button" onClick={() => ports.openTab(id)}>
+                  {EMPTY_TABS[id][1]}
+                </button>
+              </p>
+            ))}
+          </div>
         )}
         {canCompare && (
           <button className="dcc-link" type="button" onClick={ports.compareOffers}>
@@ -412,7 +454,10 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
                 <span className="dcc-strong">{card.name}</span>
                 {card.place && <span className="dcc-caption">{card.place}</span>}
               </span>
-              <span className="dcc-tag">{card.tag.text}</span>
+              <span className="dcc-tag">
+                {card.tag.text}
+                {card.toured && <span className="dcc-toured"> · {card.toured}</span>}
+              </span>
               {card.rent && (
                 <span className="dcc-big">
                   {card.rent} <small>/SF/yr</small>
@@ -526,7 +571,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
         )}
         {chip("mail", "Draft email", () => ports.draftEmail(null))}
         {chip("note", "Add note", ports.addNote)}
-        {chip("pause", "Park deal", ports.parkDeal)}
+        {view.canPark && chip("pause", "Park deal", ports.parkDeal)}
       </section>
       <Contacts view={view} ports={ports} />
       <section className="dcc-panel" aria-labelledby="dcc-touch-heading">
@@ -563,7 +608,7 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
 
 function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports: CommandCenterPorts }) {
   const view = dealCommandCenter(input);
-  const [selected, setSelected] = useState<TrackPhase>(view.currentPhase);
+  const [selected, setSelected] = useState<TrackPhase>(view.openPhase);
   const [shownFor, setShownFor] = useState(view.currentPhase);
   // A live phase move opens the deal's new phase.
   if (shownFor !== view.currentPhase) {
@@ -577,6 +622,7 @@ function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports:
         <section className="dcc-col" aria-label="Deal plan">
           <Track phases={view.phases} selected={selected} choose={setSelected} />
           <Stand view={view} ports={ports} />
+          {view.completedStep && <CompletedStep step={view.completedStep} />}
           {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} />}
           <Properties view={view} ports={ports} />
         </section>

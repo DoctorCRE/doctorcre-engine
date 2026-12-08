@@ -122,7 +122,7 @@ function detail(dealId: string, phase: "site_selection" | "due_diligence") {
         ...phaseTodos("closing", ["Example keys", "Example move-in"], 0).map((row) => ({ ...row, state: "expected" })),
         {
           kind: "step",
-          id: stepId,
+          id: `step:${stepId}`,
           phase,
           owner: "joe",
           from_on: "2026-12-01",
@@ -315,6 +315,7 @@ async function openDeal(
           return Response.json({ error: "unavailable" }, { status: 503 });
         }
         if (path === "/api/engine/doc/conversations") return Response.json({ conversations: [], next_before: null });
+        if (path.endsWith("/tours")) return Response.json({ tours: [], past_tours: [] });
         if (path.endsWith("/held-invoices")) return Response.json({ invoices: [], payments: [] });
         const visits = /^\/api\/engine\/records\/deal\/([^/]+)\/visits$/.exec(path);
         if (visits)
@@ -429,6 +430,41 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
           }
           assert.deepEqual(errors, []);
         });
+});
+
+test("the deal header's tabs, facts and signing date never overlap, with empty Tours and Documents folded", async (t) => {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  for (const [width, height] of [
+    [1440, 900],
+    [1280, 800],
+  ] as const)
+    for (const [dealId, name] of [
+      [siteDeal, "site"],
+      [bareDeal, "bare"],
+    ] as const)
+      await t.test(`${width}x${height} ${name}`, async (t) => {
+        const { page } = await openDeal(t, browser, dealId, { width, height });
+        await expect(page.getByRole("tab", { name: "Tours", exact: true })).toBeHidden();
+        await expect(page.getByRole("button", { name: "Plan a tour" })).toBeVisible();
+        const overlap = await page.evaluate(() => {
+          const boxes = [
+            ...document.querySelectorAll(
+              "#workspaceTabs > :not([hidden]), .workspace-facts > div, #workspaceSigning > *",
+            ),
+          ].map((node) => ({ text: node.textContent?.trim().slice(0, 24), box: node.getBoundingClientRect() }));
+          const pairs: string[] = [];
+          for (const [index, a] of boxes.entries())
+            for (const b of boxes.slice(index + 1)) {
+              const across = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+              const down = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+              if (across > 0 && down > 0) pairs.push(`${a.text} × ${b.text}: ${Math.round(Math.min(across, down))}px`);
+            }
+          return pairs;
+        });
+        assert.deepEqual(overlap, []);
+        assert.deepEqual(await overflow(page), { vertical: 0, horizontal: 0 });
+      });
 });
 
 test("on a phone the Command Center stacks in one column with no sideways scroll", async (t) => {

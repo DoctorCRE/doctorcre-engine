@@ -2206,6 +2206,34 @@ function placeFreshness(id) {
     heading.after(status);
   } else $('panelBody').prepend(line, status);
 }
+// An empty Tours or Documents tab leaves the strip for one Overview row; a link straight to it still opens it.
+// Only the engine's Overview has that row, so other deal reads keep both tabs.
+const emptyDealTabs = new Set();
+let toursEmpty = null;
+function foldEmptyTabs(detail = state.panelDetail) {
+  if (!detail) return;
+  if (!isEngineDealDetail(detail)) $('tab-tours').hidden = $('tab-documents').hidden = false;
+  else {
+    foldEmptyTab('documents', !detail.documents?.length && !detail.offers?.length);
+    // Tours and Documents wait out of the strip until their reads land, so a tab never shows and then folds.
+    if (toursEmpty === null) $('tab-tours').hidden = (pendingWorkspaceTab ?? workspaceTab) !== 'tours';
+    else foldEmptyTab('tours', toursEmpty);
+  }
+  // A tab that joins the strip can push the open tab out of view.
+  revealSelectedTab();
+  if (commandCenter && state.panelDetail) commandCenter.update(commandCenterInput(state.panelDetail));
+}
+const foldedTabs = () => ['documents', 'tours'].filter(id => emptyDealTabs.has(id) && $(`tab-${id}`)?.hidden);
+function foldEmptyTab(id, empty) {
+  if (empty) emptyDealTabs.add(id);
+  else emptyDealTabs.delete(id);
+  $(`tab-${id}`).hidden = empty && (pendingWorkspaceTab ?? workspaceTab) !== id;
+}
+function openFoldedTab(id) {
+  $(`tab-${id}`).hidden = false;
+  selectWorkspaceTab(id);
+  $(`tab-${id}`).focus();
+}
 function mountClientPortal() {
   const template = $('workspace-client-portal')?.querySelector('[data-detail-read="client-website"] > template');
   if (template) template.replaceWith(template.content);
@@ -2223,6 +2251,8 @@ function selectWorkspaceTab(id) {
   }
   revealSelectedTab();
   placeFreshness(id);
+  // Leaving a tab that is known to be empty folds it back into its Overview row.
+  foldEmptyTabs();
   dealSinceLastVisitPanel?.setVisible(!$('recordPanel').hidden && id === 'overview');
   if (id === 'overview') {
     void heldInvoicePanel?.refresh();
@@ -2352,6 +2382,9 @@ function commandCenterInput(detail) {
     deal: { ...detail.deal, phase: isClosedDeal(detail.deal) ? 'closed' : columnByValue(detail.deal.phase)?.slug ?? null },
     can_save: Boolean(detail.next_deal_saves && Number.isSafeInteger(detail.deal.seen)),
     suggested: $('panelBody').querySelectorAll('[data-detail-read="suggested"] .deal-suggestion').length,
+    focus_step: state.panelStepId,
+    empty_tabs: foldedTabs(),
+    can_park: Boolean($('panelBody').querySelector('#detailParkDialog, [data-detail-read="parked"] [data-revive]')),
   };
 }
 // A control the Command Center does not show waits in an Overview dialog; reaching it opens that dialog.
@@ -2413,6 +2446,7 @@ function commandCenterPorts(engineMode) {
     compareOffers: () => openWorkspaceTab('documents'),
     addContact: () => askDocAboutDeal('Add a contact to this deal: '),
     showActivity: () => openWorkspaceTab('activity'),
+    openTab: openFoldedTab,
     reviewSuggestions: () => openOverviewDialog('dealSuggestionsDialog'),
     reviewCalls: engineMode ? () => void openPanelCallReview(focusedOpener()) : undefined,
   };
@@ -3673,6 +3707,7 @@ async function readPanel(id) {
     updateDetailTimestamp();
     $('tab-client-portal').hidden = !isEngineDealDetail(detail);
     $('tab-plan').hidden = !detail.plan;
+    foldEmptyTabs(detail);
     if (!$('panelBody').querySelector('.deal-opening-snapshot, #dealCommandCenter') || wasEngineDetail !== isEngineDealDetail(detail) || savesChanged) paintPanel(detail);
     else {
       if ($('detailUpdateForm')?.elements.cadence && updateDraft && !updateDraft.sending &&
@@ -3816,6 +3851,8 @@ function paintPanel(detail) {
   disposePanelCallReview();
   $('panelBody').replaceChildren(fragment(workspaceHtml(detail, engineMode)));
   mountCommandCenter(detail, engineMode);
+  // A link to a checklist item opens Deal details, where the Command Center keeps the path.
+  if (focusedChecklistItem(detail.deal.id)) revealOverviewControl($('panelBody').querySelector('.deal-path [data-focused]'));
   const updateForm = $('detailUpdateForm');
   enhanceDealDate(updateForm?.elements.date, 'Next date', raw => {
     if (!updateDraft) return;
@@ -3955,6 +3992,7 @@ function paintPanel(detail) {
             dealId: detail.deal.id, properties: state.panelDetail?.properties, request: sessionFetch,
             initialTourId: new URLSearchParams(location.search).get('tour'),
             tourSaved: () => void refreshPanel({ changed: true }),
+            counted: (count) => { toursEmpty = count === 0; foldEmptyTabs(); },
           });
           return;
         }
@@ -4126,6 +4164,16 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   $('workspaceFacts').replaceChildren();
   $('workspaceSigning').replaceChildren();
   $('workspaceTabs').replaceChildren(...dealTabs(document, linkedTab));
+  emptyDealTabs.clear();
+  if (linkedTab !== 'documents') $('tab-documents').hidden = true;
+  toursEmpty = dealToursFromEngine() ? null : false;
+  if (toursEmpty === null) {
+    if (linkedTab !== 'tours') $('tab-tours').hidden = true;
+    void import('./ui-deal-tour-plans.generated.js')
+      .then(({ dealTourCount }) => dealTourCount(dealId, sessionFetch))
+      .then(count => count === 0, () => false)
+      .then(empty => { if (state.panelDeal === dealId) { toursEmpty = empty; foldEmptyTabs(); } });
+  }
   workspaceTab = $('workspaceTabs').querySelector('[aria-selected="true"]').dataset.workspaceTab;
   pendingWorkspaceTab = linkedTab;
   pendingActivityFocus = Boolean(activityOpen);

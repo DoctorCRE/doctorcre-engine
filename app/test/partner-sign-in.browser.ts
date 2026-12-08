@@ -1906,10 +1906,16 @@ for (const width of [390, 1440])
     assert.equal(await note.inputValue(), "- Bring a floor plan\n- ");
   });
 
-test("a tour's start time saves and clears", async (t) => {
+test("empty Tours and Documents fold into Overview, and a tour's start time saves and clears", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open("joe", { width: 1440, linked: [clinic] });
-  await page.getByRole("tab", { name: "Tours", exact: true }).click();
+  await expect(page.locator(".deal-empty-tab")).toHaveText([
+    "No files · Add a document",
+    "No tours planned · Plan a tour",
+  ]);
+  for (const name of ["Tours", "Documents"]) await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
+  await page.getByRole("button", { name: "Plan a tour" }).click();
+  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
   await tourButton(page, "Plan tour").click();
   await page.getByLabel("Tour date").fill("2026-11-24");
   await page.getByLabel("Start time (optional)").fill("14:30");
@@ -1927,6 +1933,22 @@ test("a tour's start time saves and clears", async (t) => {
   await page.locator("#workspace-tours summary", { hasText: /^November 24, 2026$/ }).waitFor();
   assert.equal(fixture.writes[1]?.planned_start_time, null);
 });
+
+for (const width of [390, 1440])
+  test(`an empty Tours or Documents tab folds back into Overview when left unsaved at ${width}px`, async (t) => {
+    const fixture = tourFixture(t);
+    const page = await fixture.open("joe", { width, linked: [clinic] });
+    for (const [action, name] of [
+      ["Add a document", "Documents"],
+      ["Plan a tour", "Tours"],
+    ] as const) {
+      await page.getByRole("button", { name: action }).click();
+      await expect(page.getByRole("tab", { name, selected: true })).toBeVisible();
+      await page.getByRole("tab", { name: "Overview", exact: true }).click();
+      await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
+      await expect(page.getByRole("button", { name: action })).toBeVisible();
+    }
+  });
 
 test("partners plan, open, and copy a tour using a linked property at phone width", async (t) => {
   const fixture = tourFixture(t);

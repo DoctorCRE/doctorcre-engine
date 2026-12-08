@@ -24,7 +24,7 @@
 .dcc-phase { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--space-3); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
 @media (hover: hover) { .dcc-phase:hover { background: var(--surface-2); } }
 .dcc-phase[aria-selected="true"] { background: var(--surface-3); }
-.dcc-phase-bar { position: relative; height: 4px; border-radius: 2px; background: var(--hairline); }
+.dcc-phase-bar { position: relative; height: 4px; border-radius: var(--radius-round); background: var(--hairline); }
 .dcc-phase[data-state="done"] .dcc-phase-bar { background: var(--dcc-phase); }
 .dcc-phase[data-state="active"] .dcc-phase-bar::before { content: ""; position: absolute; inset: 0 50% 0 0; border-radius: inherit; background: var(--dcc-phase); }
 .dcc-phase-name { overflow: hidden; font-weight: var(--font-weight-strong); line-height: 1.2; white-space: nowrap; text-overflow: ellipsis; }
@@ -37,6 +37,11 @@
 .dcc-stand h2.dcc-caption { font-size: var(--font-size-1); }
 .dcc-stand-head > .dcc-link { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; }
 .dcc-stand-head .dcc-icon { width: 12px; height: 12px; }
+/* The deal's recorded size, move-in and fee share the heading's line, so they add no height. */
+.dcc-vitals { display: flex; gap: var(--space-3); min-width: 0; margin: 0; overflow: hidden; font-size: var(--font-size-1); white-space: nowrap; }
+.dcc-vitals > div { display: flex; gap: 4px; }
+.dcc-vitals dt { color: var(--fg-quiet); }
+.dcc-vitals dd { margin: 0; font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; }
 /* Long record text stays within its rows so the screen never grows; the full text shows on hover. */
 .dcc-stand p { display: -webkit-box; overflow: hidden; line-height: 1.45; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .dcc-court { display: inline-flex; align-items: center; gap: var(--space-2); margin-block-start: 6px; padding: 3px 10px 3px 8px; border-radius: var(--radius-round); background: var(--surface-2); color: var(--fg-muted); font-size: var(--font-size-1); }
@@ -47,7 +52,7 @@
 .dcc-date-when span { color: var(--fg-quiet); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
 .dcc-date-when span[data-soon] { color: var(--status-warn-ink); font-weight: var(--font-weight-strong); }
 
-.dcc-meter { display: inline-block; overflow: hidden; width: 80px; height: 4px; margin-inline-start: var(--space-2); border-radius: 2px; background: var(--hairline); vertical-align: middle; }
+.dcc-meter { display: inline-block; overflow: hidden; width: 80px; height: 4px; margin-inline-start: var(--space-2); border-radius: var(--radius-round); background: var(--hairline); vertical-align: middle; }
 .dcc-meter i { display: block; height: 100%; background: var(--dcc-phase); }
 .dcc-back { display: inline-flex; align-items: center; gap: 6px; }
 .dcc-back .dcc-icon { width: 12px; height: 12px; transform: rotate(180deg); }
@@ -55,14 +60,14 @@
 .dcc-step { display: grid; grid-template-columns: 20px minmax(0, 1fr) auto; align-items: center; gap: var(--space-3); min-height: 28px; padding: 2px var(--space-2); border-radius: var(--radius-2); }
 .dcc-steps > li + li > .dcc-step, .dcc-step + .dcc-step { border-block-start: var(--hairline-width) solid var(--hairline); }
 .dcc-step-title { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.dcc-mark { display: grid; width: 16px; height: 16px; place-items: center; border: 1.5px solid var(--field-border); border-radius: 50%; }
+.dcc-mark { display: grid; width: 16px; height: 16px; place-items: center; border: 1.5px solid var(--field-border); border-radius: var(--radius-round); }
 .dcc-mark .dcc-icon { width: 10px; height: 10px; color: var(--surface-1); }
 .dcc-step[data-state="done"] .dcc-mark, .dcc-step-summary .dcc-mark { border-color: var(--status-ok); background: var(--status-ok); }
 .dcc-step[data-state="done"] .dcc-step-title { color: var(--fg-muted); }
 .dcc-step[data-state="active"] { align-items: start; margin: 0; padding: var(--space-2) var(--space-3); border-block-start: 0; background: var(--surface-2); }
 .dcc-step[data-state="active"] + .dcc-step { border-block-start: 0; }
 .dcc-step[data-state="active"] .dcc-mark { margin-block-start: 2px; border: 2px solid var(--dcc-phase); }
-.dcc-step[data-state="active"] .dcc-mark::after { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--dcc-phase); }
+.dcc-step[data-state="active"] .dcc-mark::after { content: ""; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--dcc-phase); }
 .dcc-step-summary { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 @media (hover: hover) { .dcc-step-summary:hover { background: var(--surface-2); } }
 .dcc-step-summary .dcc-step-title { display: inline-flex; align-items: center; gap: 6px; color: var(--fg-muted); font-weight: var(--font-weight-strong); }
@@ -78,6 +83,8 @@
 .dcc-later { padding: 3px var(--space-2) 0 40px; color: var(--fg-quiet); font-size: var(--font-size-1); }
 .dcc-starts { padding: 0 var(--space-2) 6px; }
 
+.dcc-completed { padding-block: 4px; }
+.dcc-completed:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: -2px; }
 .dcc-popover-wrap { position: relative; }
 .dcc-disclose { display: flex; align-items: center; gap: var(--space-2); margin-block-start: 2px; padding: 2px var(--space-2); color: var(--fg-quiet); font-weight: var(--font-weight-regular); }
 .dcc-disclose .dcc-icon { width: 12px; height: 12px; transition: transform var(--duration-hover) var(--ease-out); }
@@ -92,11 +99,17 @@
 @media (hover: hover) { .dcc-offer:not(:disabled):hover { background: var(--surface-3); } }
 .dcc-offer[data-tag="active"], .dcc-offer[data-tag="accepted"] { outline: var(--hairline-width) solid var(--hairline-strong); }
 .dcc-offer-top { display: flex; align-items: baseline; gap: var(--space-2); overflow: hidden; white-space: nowrap; }
+.dcc-toured { color: var(--fg-quiet); font-weight: var(--font-weight-regular); }
 .dcc-tag { color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
 .dcc-offer:is([data-tag="active"], [data-tag="accepted"]) .dcc-tag { color: var(--status-info-ink); }
 .dcc-offer[data-tag="passed"] :is(.dcc-tag, .dcc-big) { color: var(--fg-quiet); font-weight: var(--font-weight-regular); }
 .dcc-big { font-size: var(--font-size-2); font-weight: var(--font-weight-strong); font-variant-numeric: tabular-nums; line-height: 1.1; }
 .dcc-big small { color: var(--fg-quiet); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
+/* An empty Tours or Documents tab waits here as one quiet line, on the heading's row so it adds no height. */
+.dcc-panel-head > .dcc-caption { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dcc-empty-tabs { display: flex; flex: none; gap: var(--space-3); margin-inline-start: auto; }
+.dcc-empty-tabs + .dcc-link { margin-inline-start: 0; }
+.deal-empty-tab { display: flex; align-items: baseline; gap: 4px; margin: 0; color: var(--fg-quiet); font-size: var(--font-size-1); white-space: nowrap; }
 .dcc-terms { display: flex; flex-wrap: wrap; gap: 1px var(--space-3); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 
 .dcc-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: var(--space-2); }
@@ -162,6 +175,7 @@
   .dcc-quick { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .dcc-popover { min-width: min(320px, calc(100vw - 32px)); }
   .dcc-panel-head { flex-wrap: wrap; row-gap: 2px; }
+  .dcc-empty-tabs { flex: 1 1 100%; flex-wrap: wrap; margin-inline-start: 0; }
   :is(.dcc-link, .dcc-back) { white-space: nowrap; }
   .dcc-step[data-state="active"] { grid-template-columns: 20px minmax(0, 1fr); }
   .dcc-step[data-state="active"] > .dcc-due { grid-column: 2; text-align: start; }

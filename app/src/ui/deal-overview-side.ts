@@ -82,9 +82,22 @@ export type DealInvoice = {
   payments: Payment[];
 };
 /** A deal read party: `actor` is set for the partners, who are never listed under Deal contacts. */
-type Party = { role: string; name: string; party_id?: string; actor?: string | null };
-export type PeopleDeal = { client_id?: string | null; client_name?: string | null };
-type Person = { name: string; role: string; href: string };
+type Party = {
+  role: string;
+  name: string;
+  party_id?: string;
+  actor?: string | null;
+  phone?: string | null;
+  email?: string | null;
+};
+export type PeopleDeal = {
+  client_id?: string | null;
+  client_name?: string | null;
+  client_phone?: string | null;
+  client_email?: string | null;
+};
+type Person = { name: string; role: string; href: string; phone: string | null; email: string | null };
+const channel = (value: string | null | undefined) => value?.trim() || null;
 
 const GOES_OUT = { lease_signed: "the lease is signed", purchase_closed: "the purchase closes" } as const;
 const ROLES: Record<string, string> = {
@@ -132,6 +145,8 @@ export function dealPeople(deal: PeopleDeal, parties: readonly Party[]): Person[
           name: client,
           role: "Client",
           href: deal.client_id ? `/clients?record=${encodeURIComponent(deal.client_id)}` : "",
+          phone: channel(deal.client_phone),
+          email: channel(deal.client_email),
         },
       ]
     : [];
@@ -145,6 +160,8 @@ export function dealPeople(deal: PeopleDeal, parties: readonly Party[]): Person[
       name: party.name.trim(),
       role: roleLabel(party.role),
       href: partyHref(place, party.party_id),
+      phone: channel(party.phone),
+      email: channel(party.email),
     };
     const identity = party.party_id ? `id:${party.party_id}` : `name:${person.name.toLowerCase()}`;
     const key = `${identity}|${party.role}`;

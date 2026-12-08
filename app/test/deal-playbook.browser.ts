@@ -159,7 +159,12 @@ for (const mobile of [false, true]) {
 test("Deal path opens the live board and saves a skip, reopen, completion, and warned move", async (t) => {
   const { page, origin, writes } = await openApp(t, false);
   await page.goto(`${origin}/deals?mode=live&deal=${workflowDealId}`);
-  await page.getByRole("link", { name: "Deal workflow playbook" }).click();
+  // The Command Center keeps the playbook link with the deal's dates in Edit details.
+  await page.getByRole("button", { name: "Edit details" }).click();
+  await page
+    .getByRole("dialog", { name: "Deal details" })
+    .getByRole("link", { name: "Deal workflow playbook" })
+    .click();
   await page.getByText("Live Deal Overlay", { exact: true }).waitFor();
   const board = page.getByRole("region", { name: "Workflow phases" });
   await board.getByRole("region", { name: "Prospective Client" }).getByText("Current phase").waitFor();

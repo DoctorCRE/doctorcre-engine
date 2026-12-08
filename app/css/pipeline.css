@@ -595,6 +595,12 @@ button.client-portal-link:disabled { cursor: wait; }
   #workspaceFacts { flex-basis: 100%; }
   .workspace-facts { flex-wrap: wrap; }
 }
+/* One wide row: the facts and the signing forecast share what the tabs leave, the forecast shortening rather than covering a fact. */
+@media (min-width: 1200px) {
+  .deal-detail > .workspace-header:not(:has(#workspacePlanStatus:not(:empty))) { flex-wrap: nowrap; }
+  #workspaceFacts { flex-basis: auto; }
+  #workspaceStatus .deal-plan-signing-link { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+}
 /* Below a wide screen the facts take their own line, so they show values only; screen readers keep the labels. */
 @media (max-width: 1199px) {
   .workspace-facts { align-items: center; gap: 0 var(--space-2); margin-inline-start: 0; padding-inline: var(--space-3); }

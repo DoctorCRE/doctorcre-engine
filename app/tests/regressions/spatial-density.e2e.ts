@@ -133,9 +133,9 @@ const budgets: Budget[] = [
   dealTab(
     "Overview",
     "overview",
-    "#workspace-overview :is(.critical-date, .deal-path-tile)",
+    "#workspace-overview :is(.dcc-phase, .dcc-step)",
     30,
-    "#workspace-overview :is(.critical-date, .deal-path-tile:has(.deal-path-fold), .deal-next-steps li:not(:empty), .deal-overview-side .activity-row)",
+    "#workspace-overview :is(.dcc-track, .dcc-panel)",
   ),
   dealTab(
     "Plan",
@@ -465,6 +465,9 @@ test("B3 Deal tab strip ends within 200px at 1280×640", {
 // The owner's rule for Deal Overview (2026-12-04): on a computer the page never scrolls, however full the deal.
 // The dates band, the path and the work panes form one flush surface from edge to edge; each pane scrolls itself.
 const fullDealPath = `/deals?deal=${fullDealId}&tab=overview&mode=live`;
+// An Engine deal opens on the Command Center; a deal read without it keeps the Overview grid.
+const overviewPanes = ":is(.deal-overview-grid, .dcc-body)";
+const fullDealReady = '.dcc-phase[aria-selected="true"]';
 for (const [state, path, prepare] of [
   ["sparse", "/deals?deal=d14", undefined],
   ["full", fullDealPath, stubFullDeal],
@@ -484,9 +487,8 @@ for (const [state, path, prepare] of [
     ]) {
       await browser.setViewport(viewport);
       await app.open(path);
-      await expect(browser.locator(".deal-overview-grid > .deal-overview-side")).toBeVisible();
-      if (state === "full")
-        await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+      await expect(browser.locator(`${overviewPanes} > :last-child`)).toBeVisible();
+      if (state === "full") await expect(browser.locator(fullDealReady)).toBeVisible();
       await settled(browser);
       const fit = await overviewFit(browser);
       const report = `${state} ${viewport.width}x${viewport.height}: ${JSON.stringify(fit)}`;
@@ -497,9 +499,10 @@ for (const [state, path, prepare] of [
   });
 
 // Opening a form or a list grows its own pane's scroll, never the page or a neighbouring pane.
+// The Command Center keeps its forms in dialogs; Edit details opens the deal's dates and path over it.
 for (const [state, path, prepare, disclosures] of [
-  ["full", fullDealPath, stubFullDeal, ["#detailNextStepEditor"]],
-  ["sparse", "/deals?deal=d14", undefined, ["#detailNextStepEditor"]],
+  ["full", fullDealPath, stubFullDeal, [[".dcc-stand-head .dcc-link", "#dealDetailsDialog[open]"]]],
+  ["sparse", "/deals?deal=d14", undefined, [["#detailNextStepEditor > summary", "#detailNextStepEditor[open]"]]],
 ] as const)
   test(`B3 Deal Overview keeps open disclosures inside their panes when ${state}`, {
     tags: ["regression", "spatial"],
@@ -510,12 +513,12 @@ for (const [state, path, prepare, disclosures] of [
     await prepare?.(app, browser);
     await browser.setViewport({ width: 1280, height: 720 });
     await app.open(path);
-    await expect(browser.locator(".deal-overview-grid > .deal-overview-side")).toBeVisible();
+    await expect(browser.locator(`${overviewPanes} > :last-child`)).toBeVisible();
     await settled(browser);
     const before = await overviewFit(browser);
-    for (const disclosure of disclosures) {
-      await browser.locator(`${disclosure} > summary`).click();
-      await expect(browser.locator(`${disclosure}[open]`)).toBeAttached();
+    for (const [opener, opened] of disclosures) {
+      await browser.locator(opener).click();
+      await expect(browser.locator(opened)).toBeAttached();
     }
     await settled(browser);
     const fit = await overviewFit(browser);
@@ -540,7 +543,7 @@ for (const [theme, assist] of [
     await stubFullDeal(app, browser);
     if (!(await isPhone(browser))) await browser.setViewport({ width: 1440, height: 900 });
     await app.open(fullDealPath);
-    await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+    await expect(browser.locator(fullDealReady)).toBeVisible();
     await browser.evaluate(
       ([theme, assist]) => {
         document.documentElement.dataset.theme = theme;
@@ -550,7 +553,11 @@ for (const [theme, assist] of [
       [theme, assist] as const,
     );
     await settled(browser);
-    // The Add critical date panel's fields are Overview fields too; only the panel's own opening is awaited.
+    // Edit details holds the deal's dates and path; the Add critical date panel's fields are Overview fields too.
+    await browser.locator(".dcc-stand-head .dcc-link").click();
+    await expect(
+      browser.locator(`#dealDetailsDialog .deal-path-tile[data-place="current"] [data-todo]`).first(),
+    ).toBeVisible();
     await browser.locator('#workspace-overview [popovertarget="addDatePanel"]').first().click();
     await expect(browser.locator("#addDatePanel #criticalDateKind")).toBeVisible();
     await browser.evaluate(async () => {
@@ -571,14 +578,14 @@ test("B3 Deal Overview reads top to bottom on a phone", {
   if (!(await isPhone(browser))) return;
   await stubFullDeal(app, browser);
   await app.open(fullDealPath);
-  await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+  await expect(browser.locator(fullDealReady)).toBeVisible();
   await settled(browser);
   const phone = await browser.evaluate(() => {
     const rows = (selector: string) =>
       new Set([...document.querySelectorAll(selector)].map((node) => Math.round(node.getBoundingClientRect().top)))
         .size;
-    // The design's phone order: the work, then Communication, then the deal's details.
-    const tops = [".deal-next-steps", ".deal-overview-side", ".deal-overview-details"].map(
+    // The design's phone order: the phases, the work, then the deal's context.
+    const tops = [".dcc-track", ".dcc-playbook", '.dcc-col[aria-label="Deal context"]'].map(
       (selector) => document.querySelector(selector)?.getBoundingClientRect().top ?? 0,
     );
     return {
@@ -615,7 +622,7 @@ test("B3 Deal Overview keeps reverse-tabbed controls below the pinned deal heade
   ]) {
     await browser.setViewport(viewport);
     await app.open(fullDealPath);
-    await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+    await expect(browser.locator(fullDealReady)).toBeVisible();
     await settled(browser);
     const walk = await reverseTabCovers(browser, "#workspace-overview");
     const report = `${viewport.width}x${viewport.height}`;
@@ -638,7 +645,7 @@ test("B3 Deal Overview keeps reverse-tabbed controls below each pane's heading o
   ]) {
     await browser.setViewport(viewport);
     await app.open(fullDealPath);
-    await expect(browser.locator(`.deal-path-tile[data-place="current"] [data-todo]`).first()).toBeVisible();
+    await expect(browser.locator(fullDealReady)).toBeVisible();
     await settled(browser);
     const walk = await reverseTabCovers(browser, "#workspace-overview");
     const report = `${viewport.width}x${viewport.height}`;
@@ -652,8 +659,8 @@ function overviewFit(browser: Browser) {
   return browser.evaluate(() => {
     const slot = document.getElementById("appMainSlot");
     const surface = document.getElementById("workspace-overview")?.getBoundingClientRect();
-    const grid = document.querySelector(".deal-overview-grid")?.getBoundingClientRect();
-    const panes = [...document.querySelectorAll(".deal-overview-grid > *")];
+    const grid = document.querySelector(".deal-overview-grid, .dcc-body")?.getBoundingClientRect();
+    const panes = [...document.querySelectorAll(":is(.deal-overview-grid, .dcc-body) > *")];
     const boxes = panes.map((pane) => pane.getBoundingClientRect());
     const box = slot?.getBoundingClientRect();
     const style = slot && getComputedStyle(slot);
@@ -672,7 +679,7 @@ function overviewFit(browser: Browser) {
       scrolling: panes.filter((pane) => pane.scrollHeight > pane.clientHeight).length,
       clipped: [
         ...document.querySelectorAll(
-          "#workspace-overview :is(.deal-overview-grid :is(h2, h3), .critical-date > h3 > *)",
+          "#workspace-overview :is(:is(.deal-overview-grid, .dcc-body) :is(h2, h3), .critical-date > h3 > *)",
         ),
       ]
         .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
@@ -754,7 +761,7 @@ function overviewContrast(browser: Browser) {
       [
         "focus ring",
         edge(
-          root?.querySelector(".deal-overview-grid") ?? document.body,
+          root?.querySelector(".deal-overview-grid, .dcc-body") ?? document.body,
           getComputedStyle(document.documentElement).getPropertyValue("--focus-ring"),
         ),
       ] as const,
@@ -2045,6 +2052,8 @@ dealsTest(
   async ({ browser, openDeals }) => {
     if (!(await isPhone(browser))) return;
     const page = await openDeals({ viewport: narrowPhone, touch: true, tab: "overview" });
+    // The Command Center keeps the date shortcuts with the deal's dates in Edit details.
+    await page.getByRole("button", { name: "Edit details" }).click();
     const shortcuts = page.locator("#workspace-overview .critical-date h3 > button");
     await browserExpect(shortcuts.first()).toBeVisible();
     for (const shortcut of await shortcuts.all())

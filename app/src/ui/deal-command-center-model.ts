@@ -59,8 +59,14 @@ export type CommandCenterInput = {
     | { kind: "meeting"; activity_id: string; happened_at: string; title: string | null }
   )[];
   thread?: readonly { text: string | null; created_at: string | null }[];
-  activities?: readonly { summary: string | null; occurred_at: string | null }[];
-  properties?: readonly { id: string; name: string | null; address: string }[];
+  activities?: readonly { id?: string | null; summary: string | null; occurred_at: string | null }[];
+  properties?: readonly {
+    id: string;
+    name: string | null;
+    address: string;
+    toured?: boolean;
+    toured_at?: string | null;
+  }[];
   offers?: readonly {
     id: string;
     property_id: string | null;
@@ -72,7 +78,23 @@ export type CommandCenterInput = {
     ti_per_sf: number | null;
     free_rent_months: number | null;
   }[];
+  client_phone?: string | null;
+  client_email?: string | null;
+  vitals?: {
+    target_size_min_sf: number | null;
+    target_size_max_sf: number | null;
+    target_move_in_on: string | null;
+    estimated_fee: number | null;
+  };
+  stand_summary?: string | null;
+  /** The step a Home link opens the deal on, which stays on screen even past each list's few rows. */
+  focus_step?: string | null;
+  /** Whether the deal can be parked or revived here; an ended deal can be neither. */
+  can_park?: boolean;
+  /** Tours or Documents tabs folded out of the strip because the deal has none yet. */
+  empty_tabs?: readonly EmptyTab[];
 };
+export type EmptyTab = "documents" | "tours";
 
 export type StepTarget = { kind: "step" | "todo"; id: string };
 export type StepView = {
@@ -102,6 +124,7 @@ export type PhaseView = {
   startsAfter: string | null;
 };
 type CriticalDateView = { id: string; label: string; when: string; relative: string; soon: boolean };
+type VitalView = { label: string; value: string };
 type PropertyCard = {
   id: string;
   propertyId: string | null;
@@ -110,18 +133,31 @@ type PropertyCard = {
   tag: { kind: "accepted" | "active" | "listed" | "passed"; text: string };
   rent: string | null;
   terms: [label: string, value: string][];
+  toured: string | null;
 };
-export type ContactView = { name: string; role: string; href: string; phone: string | null; email: string | null };
+export type ContactView = ReturnType<typeof dealPeople>[number];
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
 export type AskDocSkill = "compare_lois" | "client_website";
 type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
 export type CommandCenter = {
   dealName: string;
   phases: PhaseView[];
+  /** A finished step a Home link opens the deal on. */
+  completedStep: StepView | null;
   currentPhase: TrackPhase;
-  stand: { summary: string; ballInCourt: string | null; dates: CriticalDateView[]; suggested: number };
+  /** The phase tab the deal opens on: the focused step's phase, else the current phase. */
+  openPhase: TrackPhase;
+  stand: {
+    summary: string;
+    vitals: VitalView[];
+    ballInCourt: string | null;
+    dates: CriticalDateView[];
+    suggested: number;
+  };
   canSave: boolean;
+  canPark: boolean;
   properties: { cards: PropertyCard[]; more: number; summary: string; canCompare: boolean };
+  emptyTabs: readonly EmptyTab[];
   contacts: { shown: ContactView[]; rest: ContactView[] };
   touchpoints: TouchpointView[];
   askDoc: AskDocChip[];
@@ -181,6 +217,9 @@ function trackIndex(phase: string | null): number {
 function shownPhase(phase: string | null): TrackPhase {
   return TRACK[Math.min(Math.max(trackIndex(phase), 0), TRACK.length - 1)] ?? "research";
 }
+
+/** Plan rows name a next step `step:<uuid>`; next actions and saves use the bare `<uuid>`. */
+const stepId = (id: string) => (id.startsWith("step:") ? id.slice("step:".length) : id);
 
 type Classified = { phase: TrackPhase | null; view: StepView; state: "done" | "open" | "skipped"; current: boolean };
 
@@ -244,11 +283,12 @@ function classifyStep(
   titles: Map<string, string>,
 ): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : current;
-  const action = input.next_actions?.find((step) => step.id === row.id);
+  const id = stepId(row.id);
+  const action = input.next_actions?.find((step) => step.id === id);
   const view: StepView = {
-    id: row.id,
-    title: plainText(titles.get(row.id) ?? row.label ?? "", 120) || "Next step",
-    target: { kind: "step", id: row.id },
+    id,
+    title: plainText(titles.get(id) ?? row.label ?? "", 120) || "Next step",
+    target: { kind: "step", id },
     owner: personName(row.owner),
     due: null,
     dueSoon: false,
@@ -280,7 +320,7 @@ function classifyStep(
 
 /** An open step the plan does not chart yet, such as one from an older read, still belongs to the current phase. */
 function unplannedSteps(input: CommandCenterInput, rows: readonly PlanRow[]): StepRow[] {
-  const charted = new Set(rows.map((row) => row.id));
+  const charted = new Set(rows.map((row) => (row.kind === "step" ? stepId(row.id) : row.id)));
   return (input.next_actions ?? []).flatMap((step) =>
     step.id && !charted.has(step.id) && (step.status ?? "open") === "open"
       ? [
@@ -331,11 +371,15 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
     const done = mine.filter((row) => row.state === "done").map((row) => row.view);
     const open = mine.filter((row) => row.state === "open");
     const skipped = mine.filter((row) => row.state === "skipped").map((row) => row.view);
-    const lead =
-      state === "active"
-        ? (open.find((row) => row.view.target?.kind === "step") ?? open.find((row) => row.current) ?? open[0])
-        : undefined;
+    // A prospect's open step leads the phase it opens on, so it can be marked done there.
+    const leads = state === "active" || (index < 0 && key === current);
+    const lead = leads
+      ? (open.find((row) => row.view.target?.kind === "step") ?? open.find((row) => row.current) ?? open[0])
+      : undefined;
     const rest = open.filter((row) => row !== lead).map((row) => row.view);
+    const focused = rest.findIndex((step) => step.target?.id === input.focus_step);
+    const shown =
+      focused < UPCOMING_SHOWN ? rest.slice(0, UPCOMING_SHOWN) : [...rest.slice(0, UPCOMING_SHOWN - 1), rest[focused]];
     const total = done.length + open.length;
     const counts = total ? `${done.length} of ${total}` : "";
     return {
@@ -346,7 +390,7 @@ function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
       total,
       done,
       active: lead?.view ?? null,
-      upcoming: rest.slice(0, UPCOMING_SHOWN),
+      upcoming: shown.filter((step) => step !== undefined),
       more: Math.max(0, rest.length - UPCOMING_SHOWN),
       skipped,
       startsAfter: state === "upcoming" && position > 0 ? stageName(TRACK[position - 1] ?? null) : null,
@@ -400,6 +444,11 @@ function offerTerms(offer: NonNullable<CommandCenterInput["offers"]>[number]): [
   return terms;
 }
 
+function toured(property: NonNullable<CommandCenterInput["properties"]>[number] | undefined, today: string) {
+  if (!property?.toured) return null;
+  return property.toured_at ? `Toured ${dayText(touchDayKey(property.toured_at), today)}` : "Toured";
+}
+
 function propertyCards(input: CommandCenterInput) {
   const places = new Map((input.properties ?? []).map((property) => [property.id, property]));
   const latest = new Map<string, NonNullable<CommandCenterInput["offers"]>[number]>();
@@ -427,6 +476,7 @@ function propertyCards(input: CommandCenterInput) {
       tag: { kind, text: `Round ${offer.round} · ${OFFER_LABELS[offer.status]}${sent}` },
       rent: offer.rent_per_sf_yr !== null ? money(offer.rent_per_sf_yr) : null,
       terms: offerTerms(offer),
+      toured: toured(place, input.today),
     };
   });
   for (const property of input.properties ?? []) {
@@ -439,11 +489,11 @@ function propertyCards(input: CommandCenterInput) {
       tag: { kind: "listed", text: "No offer yet" },
       rent: null,
       terms: [],
+      toured: toured(property, input.today),
     });
   }
   cards.sort((a, b) => TAG_ORDER.indexOf(a.tag.kind) - TAG_ORDER.indexOf(b.tag.kind));
   const active = cards.filter((card) => card.tag.kind === "active" || card.tag.kind === "accepted").length;
-  const offered = latest.size;
   return {
     cards: cards.slice(0, CARDS_SHOWN),
     more: Math.max(0, cards.length - CARDS_SHOWN),
@@ -452,20 +502,26 @@ function propertyCards(input: CommandCenterInput) {
           .filter(Boolean)
           .join(" · ")
       : "",
-    canCompare: offered >= 2,
+    // Two rounds on one property compare as well as offers on two properties.
+    canCompare: (input.offers?.length ?? 0) >= 2,
   };
 }
 
 function contacts(input: CommandCenterInput) {
   const parties = (input.participants ?? []).flatMap(({ name, ...party }) => (name ? [{ ...party, name }] : []));
-  const people = dealPeople(input.deal, parties).map((person): ContactView => {
-    const party = parties.find((entry) => !entry.actor && entry.name.trim() === person.name);
-    return { ...person, phone: party?.phone?.trim() || null, email: party?.email?.trim() || null };
-  });
+  const client = { ...input.deal, client_phone: input.client_phone ?? null, client_email: input.client_email ?? null };
+  const people = dealPeople(client, parties);
   return { shown: people.slice(0, CONTACTS_SHOWN), rest: people.slice(CONTACTS_SHOWN) };
 }
 
 type Touch = TouchpointView & { at: string };
+/** The Chicago calendar day of a recorded time, as `YYYY-MM-DD`. */
+const touchDayKey = (at: string) => {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime())
+    ? at.slice(0, 10)
+    : date.toLocaleDateString("en-CA", { timeZone: "America/Chicago" });
+};
 const touchDayOf = (at: string) => {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? "" : touchDay.format(date);
@@ -488,11 +544,22 @@ function recordTouch(kind: "note" | "activity", text: string | null, at: string 
   return plain && at ? { kind, text: plain, at, source: `${label} · ${touchDayOf(at)}` } : null;
 }
 
+/** An activity the correspondence already shows, or a repeat of one, is left out as Activity does. */
+function freshActivities(input: CommandCenterInput) {
+  const seen = new Set((input.correspondence ?? []).map((entry) => entry.activity_id));
+  return (input.activities ?? []).filter(({ id }) => {
+    if (!id) return true;
+    if (seen.has(id)) return false;
+    seen.add(id);
+    return true;
+  });
+}
+
 function touchpoints(input: CommandCenterInput): Touch[] {
   return [
     ...(input.correspondence ?? []).map(correspondenceTouch),
     ...(input.thread ?? []).map((note) => recordTouch("note", note.text, note.created_at)),
-    ...(input.activities ?? []).map((activity) => recordTouch("activity", activity.summary, activity.occurred_at)),
+    ...freshActivities(input).map((activity) => recordTouch("activity", activity.summary, activity.occurred_at)),
   ]
     .filter((touch): touch is Touch => touch !== null)
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
@@ -515,14 +582,63 @@ function summary(
   return [first, second].filter(Boolean).join(" ");
 }
 
+const squareFeet = (value: number) => value.toLocaleString("en-US");
+function sizeText(min: number | null, max: number | null) {
+  if (min !== null && max !== null && min !== max) return `${squareFeet(min)}–${squareFeet(max)} SF`;
+  const only = min ?? max;
+  return only === null ? null : `${squareFeet(only)} SF`;
+}
+
+function vitals(input: CommandCenterInput): VitalView[] {
+  const facts = input.vitals;
+  if (!facts) return [];
+  const size = sizeText(facts.target_size_min_sf, facts.target_size_max_sf);
+  return [
+    size ? { label: "Target", value: size } : null,
+    facts.target_move_in_on ? { label: "Move-in", value: dayText(facts.target_move_in_on, input.today) } : null,
+    facts.estimated_fee !== null
+      ? { label: "Est. fee", value: `$${Math.round(facts.estimated_fee).toLocaleString("en-US")}` }
+      : null,
+  ].filter((vital) => vital !== null);
+}
+
+/** The phase holding the step a Home link focuses, when that step is open on the plan. */
+function focusPhase(phaseViews: PhaseView[], step: string | null | undefined) {
+  if (!step) return null;
+  return (
+    phaseViews.find((phase) => [phase.active, ...phase.upcoming].some((view) => view?.target?.id === step))?.key ?? null
+  );
+}
+
+function completedStep(input: CommandCenterInput): StepView | null {
+  const step = input.focus_step
+    ? input.next_actions?.find((action) => action.id === input.focus_step && action.status === "done")
+    : undefined;
+  if (!step?.id) return null;
+  return {
+    id: step.id,
+    title: plainText(step.description || step.display_title || step.title, 120) || "Next step",
+    target: { kind: "step", id: step.id },
+    owner: personName(step.owner),
+    due: null,
+    dueSoon: false,
+    repeat: null,
+    proof: "Done",
+    nextMove: null,
+    skipReason: null,
+  };
+}
+
 export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
   const plan = input.plan ?? null;
   const phaseViews = phases(input, plan);
   const currentPhase = shownPhase(input.deal.phase);
   // Before or after the tracked phases, the open step still waits on the phase the deal opens on.
+  const opening = phaseViews.find((phase) => phase.key === currentPhase);
   const active =
     phaseViews.find((phase) => phase.state === "active")?.active ??
-    phaseViews.find((phase) => phase.key === currentPhase)?.upcoming.find((step) => step.target?.kind === "step") ??
+    opening?.active ??
+    opening?.upcoming.find((step) => step.target?.kind === "step") ??
     null;
   const properties = propertyCards(input);
   const recent = touchpoints(input)
@@ -536,14 +652,19 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
   return {
     dealName: input.deal.name,
     phases: phaseViews,
+    completedStep: completedStep(input),
     currentPhase,
+    openPhase: focusPhase(phaseViews, input.focus_step) ?? currentPhase,
     stand: {
-      summary: summary(stage, active, leading, recent[0]),
+      summary: plainText(input.stand_summary, 400) || summary(stage, active, leading, recent[0]),
+      vitals: vitals(input),
       ballInCourt: holders.length ? holders.join(", ") : null,
       dates: criticalDates(plan, input.today),
       suggested: input.suggested ?? 0,
     },
     canSave: input.can_save ?? true,
+    canPark: input.can_park ?? true,
+    emptyTabs: input.empty_tabs ?? [],
     properties,
     contacts: contacts(input),
     touchpoints: recent,
