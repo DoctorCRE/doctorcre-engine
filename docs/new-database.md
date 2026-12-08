@@ -355,6 +355,12 @@ Use a sourced table, chart or diagram when it explains an answer better than pro
 
 Search opens the exact authorized identity. Display names are discovery aids and can be shared by distinct people. Recent Activity reflects the partner's actual visits or work. [Search screen](screens/search.md)
 
+## Territory Radar
+
+Use the public source registry to trace a development back to its source. The Monday snapshot is shared. Each partner's watch state applies when the Engine reads that snapshot for them.
+
+[Territory Radar database drawing](database/tables/viewpoint-territory-radar.md)
+
 ## Change history
 
 Keep original observations, corrections, approvals and effects attributable. An activity is evidence that something happened, while change history records how the stored representation evolved. Change identifiers are allocated before commit order is known. A lower identifier can become visible later. [Live channel](live-channel.md)

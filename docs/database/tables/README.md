@@ -31,6 +31,7 @@
 | [Tours](viewpoint-tours.md)                                 | Tables in this area and their foreign keys, including links to other areas. |
 | [Client websites](viewpoint-website.md)                     | Tables in this area and their foreign keys, including links to other areas. |
 | [Client portal](viewpoint-client-portal.md)                 | Enrollment, shared records and client activity.                             |
+| [Territory Radar](viewpoint-territory-radar.md)             | Public development signals, weekly snapshots and partner watch states.      |
 | [Users and jobs](viewpoint-users-jobs.md)                   | Tables in this area and their foreign keys, including links to other areas. |
 | [Changes and preferences](viewpoint-changes-preferences.md) | Tables in this area and their foreign keys, including links to other areas. |
 | [Ontology](viewpoint-ontology.md)                           | Versioned record definitions and publications.                              |
@@ -308,6 +309,12 @@
 | [next.suite](next.suite.md)                                                                   | 12      |         | BASE TABLE |
 | [next.territory](next.territory.md)                                                           | 7       |         | BASE TABLE |
 | [next.territory_piece](next.territory_piece.md)                                               | 12      |         | BASE TABLE |
+| [next.territory_radar_delivery](next.territory_radar_delivery.md)                             | 8       |         | BASE TABLE |
+| [next.territory_radar_item](next.territory_radar_item.md)                                     | 25      |         | BASE TABLE |
+| [next.territory_radar_partner_state](next.territory_radar_partner_state.md)                   | 5       |         | BASE TABLE |
+| [next.territory_radar_run](next.territory_radar_run.md)                                       | 8       |         | BASE TABLE |
+| [next.territory_radar_snapshot](next.territory_radar_snapshot.md)                             | 6       |         | BASE TABLE |
+| [next.territory_radar_source](next.territory_radar_source.md)                                 | 17      |         | BASE TABLE |
 | [next.todo](next.todo.md)                                                                     | 6       |         | BASE TABLE |
 | [next.tour_plan](next.tour_plan.md)                                                           | 14      |         | BASE TABLE |
 | [next.tour_stop](next.tour_stop.md)                                                           | 9       |         | BASE TABLE |

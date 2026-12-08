@@ -3041,6 +3041,42 @@ const CHANGEABLE: Record<string, string[]> = {
 		"resolved_at",
 		"status",
 	],
+	territory_radar_delivery: [
+		"attempts",
+		"claimed_at",
+		"failure_kind",
+		"sent_at",
+		"status",
+	],
+	territory_radar_item: [
+		"category",
+		"confidence",
+		"corridor",
+		"jurisdiction",
+		"last_run_id",
+		"location_text",
+		"market_id",
+		"previous_stage",
+		"published_at",
+		"relevance",
+		"signal_tier",
+		"source_name",
+		"source_url",
+		"stage",
+		"stage_changed_at",
+		"story_key",
+		"summary",
+		"title",
+		"updated_at",
+	],
+	territory_radar_partner_state: ["state", "updated_at"],
+	territory_radar_source: [
+		"items_last_run",
+		"last_error_kind",
+		"last_ok_at",
+		"last_run_id",
+		"last_status",
+	],
 };
 // Columns the engine leaves to their default when it adds a row.
 const STAMP_COLUMNS = [
@@ -3276,6 +3312,7 @@ const REMOVABLE = [
 	"playbook_step",
 	"post_handoff",
 	"post_visual_revision",
+	"territory_radar_partner_state",
 ];
 
 // Each case runs in a transaction it rolls back, so a broken rule leaves nothing behind.
@@ -4912,6 +4949,52 @@ for (const [rule, cases] of Object.entries(RULES))
 for (const [rule, cases] of Object.entries(OWNER_RULES))
 	test(rule, () => asOwner(cases));
 
+const RADAR_TABLES = [
+	"territory_radar_delivery",
+	"territory_radar_item",
+	"territory_radar_partner_state",
+	"territory_radar_run",
+	"territory_radar_snapshot",
+	"territory_radar_source",
+];
+
+test("the partner reader can read all radar tables and the radar jobs are registered", async () => {
+	const reader = await connect("engine_reader");
+	try {
+		for (const table of RADAR_TABLES) {
+			await reader.query(`select * from next.${table} limit 1`);
+			const { rows } = await reader.query(
+				`select has_any_column_privilege($1, 'insert') as insert,
+					has_any_column_privilege($1, 'update') as update,
+					has_table_privilege($1, 'delete') as delete,
+					has_table_privilege($1, 'truncate') as truncate`,
+				[`next.${table}`],
+			);
+			assert.deepEqual(
+				rows,
+				[
+					{
+						insert: false,
+						update: false,
+						delete: false,
+						truncate: false,
+					},
+				],
+				table,
+			);
+		}
+	} finally {
+		await reader.end();
+	}
+	const { rows: jobs } = await db.query(`
+		select slug, label from next.job
+		where slug in ('territory_radar', 'territory_radar_mail') order by slug`);
+	assert.deepEqual(jobs, [
+		{ slug: "territory_radar", label: "Territory Radar collector" },
+		{ slug: "territory_radar_mail", label: "Territory Radar Monday email" },
+	]);
+});
+
 test("the engine adds, changes and removes only what its grants name, and empties no table", async () => {
 	const { rows } = await db.query(
 		`select c.relname as table,
@@ -4978,6 +5061,7 @@ test("the engine adds, changes and removes only what its grants name, and emptie
 				"company_document_template",
 				"knowledge_topic",
 				"practice_stage",
+				"territory_radar_source",
 				"workflow",
 			].includes(table),
 			defaulted: DEFAULTED[table] ?? null,

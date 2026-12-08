@@ -67,8 +67,21 @@ flowchart LR
   center --- n5
   n6["Territory piece"]
   center --- n6
-  n7["Users and jobs (area)"]
+  n7["Territory Radar (area)"]
   center --- n7
+```
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  center["Market"]
+  n0["Users and jobs (area)"]
+  center --- n0
 ```
 
 ### Market city
@@ -305,6 +318,7 @@ flowchart LR
 | [territory_piece](next.territory_piece.md) (`changed_by_job`)                              | [job](next.job.md) (`slug`)                                                     |
 | [territory_piece](next.territory_piece.md) (`market_id`)                                   | [market](next.market.md) (`id`)                                                 |
 | [territory_piece](next.territory_piece.md) (`territory_id`)                                | [territory](next.territory.md) (`id`)                                           |
+| [territory_radar_item](next.territory_radar_item.md) (`market_id`)                         | [market](next.market.md) (`id`)                                                 |
 | [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_user_id`)                  | [app_user](next.app_user.md) (`id`)                                             |
 | [vendor_loan_program](next.vendor_loan_program.md) (`changed_for_user_id`)                 | [app_user](next.app_user.md) (`id`)                                             |
 | [vendor_loan_program](next.vendor_loan_program.md) (`changed_by_job`)                      | [job](next.job.md) (`slug`)                                                     |
@@ -319,7 +333,7 @@ flowchart LR
 
 Numbers count foreign keys between the two areas.
 
-[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Knowledge](viewpoint-knowledge.md) (3) · [Marketing review](viewpoint-marketing-review.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Users and jobs](viewpoint-users-jobs.md) (39)
+[Clients](viewpoint-clients.md) (1) · [Deals](viewpoint-deals.md) (3) · [Home and calendar](viewpoint-home-calendar.md) (1) · [Knowledge](viewpoint-knowledge.md) (3) · [Marketing review](viewpoint-marketing-review.md) (1) · [People](viewpoint-people.md) (2) · [Property](viewpoint-property.md) (2) · [Relationships](viewpoint-relationships.md) (4) · [Territory Radar](viewpoint-territory-radar.md) (1) · [Users and jobs](viewpoint-users-jobs.md) (39)
 
 ## Tables
 
