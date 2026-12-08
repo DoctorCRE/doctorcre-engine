@@ -110,6 +110,7 @@ const docTools = [
 	"read_mail",
 	"read_playbook",
 	"read_guidance",
+	"search_territory_radar",
 	"search_knowledge",
 	"read_knowledge_items",
 	"draft_from_template",
