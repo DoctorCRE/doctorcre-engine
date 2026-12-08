@@ -75,6 +75,7 @@ const accountableKind = z.enum([
 	"knowledge_source",
 	"reply_draft",
 	"doc_email_draft",
+	"territory_radar_item",
 ]);
 const observation = ref.extend({ version: number.optional() });
 const observations = z.array(observation);
@@ -269,6 +270,9 @@ function accessibleSources(owner: string) {
 			where s.id = wanted.id and r.status in ('approved', 'reference')
 				and knowledge_source_accessible_to(${owner}::uuid, s.activity_id, s.document_id, s.deal_id)
 		)
+		when 'territory_radar_item' then
+			exists (select from next.app_user u where u.id = ${owner}::uuid and u.is_account_partner)
+			and exists (select from next.territory_radar_item i where i.id = wanted.id)
 		else false end`;
 }
 
