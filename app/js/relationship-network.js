@@ -241,7 +241,7 @@ export function mountRelationshipNetwork({
         svg("rect", { width: NODE_WIDTH, height: NODE_HEIGHT, rx: 12 }),
         svg("text", { "aria-hidden": "true", class: "node-icon", x: 12, y: 23 },
           { vendor: "◇", client: "○", lead: "◎", deal: "▣", contact: "◉" }[n.kind]),
-        svg("text", { class: "node-kind", x: 34, y: 22 }, `${NODE_LABELS[n.kind]} `),
+        svg("text", { class: "node-kind", x: 38, y: 22 }, `${NODE_LABELS[n.kind]} `),
         svg("foreignObject", { x: 12, y: 28, width: NODE_WIDTH - 24, height: NODE_HEIGHT - 34 },
           el("div", { xmlns: "http://www.w3.org/1999/xhtml" },
             el("div", { class: "node-name", title: n.name }, `${n.name} `),

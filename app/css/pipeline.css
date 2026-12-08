@@ -541,7 +541,8 @@ button.client-portal-link:disabled { cursor: wait; }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
-  .app-layout-tabs:has(.board-toolbar) { flex: 1; overflow-x: auto; container-type: scroll-state; }
+  .app-layout-tabs:has(.board-toolbar) { flex: 1; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
+  .app-layout-tabs:has(.board-toolbar)::-webkit-scrollbar { display: none; }
   .app-layout-tabs:has(.board-toolbar)::after {
     content: "";
     position: sticky;
@@ -552,7 +553,7 @@ button.client-portal-link:disabled { cursor: wait; }
     align-self: stretch;
     width: var(--hairline-width);
     margin-inline-start: calc(-1 * var(--hairline-width));
-    border-inline-end: var(--hairline-width) solid var(--fg-quiet);
+    border-inline-end: var(--hairline-width) solid var(--hairline-strong);
   }
   @container scroll-state(scrollable: inline-end) {
     .app-layout-tabs:has(.board-toolbar)::after { display: block; }
