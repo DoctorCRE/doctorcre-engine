@@ -9,6 +9,29 @@ export const assessment = z.object({
 	provider: z.string().min(1),
 	findings: z.array(finding),
 });
+export const copyCritique = z.strictObject({
+	passed: z.boolean(),
+	checks: z.strictObject({
+		scroll_stop: z.boolean(),
+		rule_of_one: z.boolean(),
+		specificity: z.boolean(),
+		platform_native: z.boolean(),
+		counterpart_respect: z.boolean(),
+	}),
+	findings: z.array(finding),
+});
+
+export function copyCriticFindings(result: z.infer<typeof copyCritique>) {
+	const failed = Object.entries(result.checks)
+		.filter(([, passed]) => !passed)
+		.map(([check]) => `Copy critic: ${check.replaceAll("_", " ")}`);
+	if (result.passed && !failed.length) return [];
+	return result.findings.length
+		? result.findings
+		: failed.length
+			? failed
+			: ["Copy critic rejected the draft"];
+}
 
 type Check =
 	| "writing_lint"
@@ -67,6 +90,71 @@ export function stripLinkPlaceholders(
 	return text.replace(new RegExp(tokens.join("|"), "g"), replacement);
 }
 
+export function normalizedCopy(text: string) {
+	return (
+		text
+			.normalize("NFKC")
+			.toLowerCase()
+			.match(/[\p{L}\p{N}]+/gu) ?? []
+	);
+}
+
+export function checkBeatOneRedundancy(
+	onScreenText: string,
+	spokenOrCaptionOpener: string,
+) {
+	const onScreen = new Set(normalizedCopy(onScreenText));
+	const opener = new Set(normalizedCopy(spokenOrCaptionOpener));
+	const union = new Set([...onScreen, ...opener]);
+	return (
+		union.size > 0 && onScreen.intersection(opener).size / union.size >= 0.55
+	);
+}
+
+export function facebookHookFindings(
+	text: string,
+	placeholders: readonly string[] = [],
+) {
+	const characters = [...text.trimStart()];
+	const lead = characters.slice(0, 125).join("");
+	const prose = postTextLinks(lead).reduce(
+		(body, link) => body.replaceAll(link, " "),
+		stripLinkPlaceholders(lead, placeholders),
+	);
+	const hook = (prose.split(/(?<=[.!?:;])\s|\n/u, 1)[0] ?? "").trim();
+	return normalizedCopy(hook).length >= 4 &&
+		(characters.length <= 125 || /[.!?:;]$/.test(hook) || /\n/u.test(prose))
+		? []
+		: [
+				"Facebook copy needs a substantive hook within its first 125 characters",
+			];
+}
+
+function xBrandFindings(
+	text: string,
+	brandTerms: readonly string[],
+	label: string,
+) {
+	return brandFirewall({
+		platform: "x",
+		text,
+		brand: { company_terms: brandTerms, x_handles: [] },
+	}).map(
+		(finding) =>
+			`${label} contains a brand term: ${finding.slice("company_term:".length)}`,
+	);
+}
+
+export function xVisualCopyFindings(
+	text: string,
+	brandTerms: readonly string[] = [],
+) {
+	return {
+		lint: text.includes("—") ? ["X visual copy contains an em dash"] : [],
+		firewall: xBrandFindings(text, brandTerms, "X visual copy"),
+	};
+}
+
 export function xQualityFindings({
 	text,
 	longPosts,
@@ -94,14 +182,7 @@ export function xQualityFindings({
 	return [
 		...(!longPosts && length > 280 ? ["X caption exceeds 280 characters"] : []),
 		...(text.includes("—") ? ["X copy contains an em dash"] : []),
-		...brandFirewall({
-			platform: "x",
-			text,
-			brand: { company_terms: brandTerms, x_handles: [] },
-		}).map(
-			(finding) =>
-				`X copy contains a brand term: ${finding.slice("company_term:".length)}`,
-		),
+		...xBrandFindings(text, brandTerms, "X copy"),
 		...(figure.test(prose) || timeframe.test(prose) || mechanism.test(prose)
 			? []
 			: [
@@ -221,7 +302,41 @@ export const geometry = z.object({
 	clearance: z.number(),
 	overflow: z.boolean(),
 	min_contrast: z.number(),
+	frame: z
+		.object({
+			width: z.number().nonnegative(),
+			height: z.number().nonnegative(),
+			text_bounds: z
+				.object({
+					left: z.number(),
+					top: z.number(),
+					right: z.number(),
+					bottom: z.number(),
+				})
+				.optional(),
+		})
+		.optional(),
 });
+export const verticalSafeZone = {
+	width: 1080,
+	height: 1920,
+	x: { min: 140, max: 940 },
+	y: { min: 270, max: 1240 },
+} as const;
+
+function outsideVerticalSafeZone({ frame }: z.infer<typeof geometry>) {
+	if (!frame?.text_bounds || frame.width * 16 !== frame.height * 9)
+		return false;
+	const { left, top, right, bottom } = frame.text_bounds;
+	const xScale = frame.width / verticalSafeZone.width;
+	const yScale = frame.height / verticalSafeZone.height;
+	return (
+		left < verticalSafeZone.x.min * xScale ||
+		right > verticalSafeZone.x.max * xScale ||
+		top < verticalSafeZone.y.min * yScale ||
+		bottom > verticalSafeZone.y.max * yScale
+	);
+}
 
 export function layoutFindings(
 	slides: z.infer<typeof geometry>[],
@@ -235,6 +350,9 @@ export function layoutFindings(
 			...(slide.overflow ? [`${name}: overflow or clipping`] : []),
 			...(slide.clearance < minimum
 				? [`${name}: less than ${minimum} px safe-zone clearance`]
+				: []),
+			...(outsideVerticalSafeZone(slide)
+				? [`${name}: copy outside the universal 9:16 safe zone`]
 				: []),
 			...(slide.min_contrast < 4.5
 				? [`${name}: text contrast below 4.5:1`]

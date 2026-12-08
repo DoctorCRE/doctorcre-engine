@@ -1,12 +1,20 @@
 import { z } from "zod";
-import { brandFirewall } from "../../engine/marketing/brand-firewall.ts";
+import { postTextLinks } from "../../engine/marketing/identifier-scan.ts";
 import { postLinks } from "../../engine/marketing/links.ts";
-import { visualCopyBlocks, visualSpec } from "./formats.ts";
+import {
+	instagramCoverFindings,
+	visualCopyBlocks,
+	visualSpec,
+} from "./formats.ts";
 import { centralDate, type Intake, jsonPost } from "./intake.ts";
 import {
 	assessment,
+	checkBeatOneRedundancy,
 	copyBlock,
+	copyCriticFindings,
+	copyCritique,
 	type detectorWindows,
+	facebookHookFindings,
 	type geometry,
 	layoutFindings,
 	linkFindings,
@@ -14,18 +22,24 @@ import {
 	receipt,
 	score,
 	stripLinkPlaceholders,
-	type voiceRule,
+	voiceRule,
 	writingDetector,
 	writingFindings,
 	xQualityFindings,
+	xVisualCopyFindings,
 } from "./quality.ts";
 import {
 	externalSignals,
+	hookArchetype,
 	marketingSpikes,
+	offerRung,
+	platform,
 	presentation,
 	presentationMatches,
 	rankFreshSignals,
+	type SlotTicket,
 	selectPresentationFormat,
+	selectSlotTicket,
 	type TerritorySignal,
 	territorySignal,
 } from "./signals.ts";
@@ -64,7 +78,7 @@ export const slot = z
 		id: z.uuid(),
 		social_account_id: z.uuid(),
 		scheduled_at: z.iso.datetime({ offset: true }),
-		platform: z.enum(["linkedin", "instagram", "facebook", "x"]),
+		platform,
 		format: postFormat,
 		presentation: presentation.optional(),
 		long_posts: z.boolean().optional(),
@@ -92,22 +106,52 @@ export const slot = z
 		},
 	);
 
-const revision = z.object({
+const knowledgeJob = z.enum(["organic", "paid_ads", "dm", "gbp", "conversion"]);
+export const knowledgeEntry = z.object({
 	item_id: z.uuid(),
 	version: z.number(),
 	title: z.string(),
 	notes: z.string().nullable(),
 	status: z.literal("approved"),
+	topic: z
+		.enum([
+			"marketing_voice",
+			"marketing_playbook",
+			"marketing_claims",
+			"marketing_visuals",
+			"marketing_learning",
+		])
+		.optional(),
+	kind: z.string().optional(),
+	owner: z.string().optional(),
+	platforms: z.array(platform).min(1).optional(),
+	jobs: z.array(knowledgeJob).min(1).optional(),
+	voice: voiceRule.optional(),
 });
-const approvedLesson = revision.extend({
+const approvedLesson = knowledgeEntry.extend({
 	status: z.enum(["approved", "proposed"]),
 });
+export const exemplars = z.array(
+	z.strictObject({
+		platform,
+		post: z.string().trim().min(1),
+		edits: z
+			.array(
+				z.strictObject({
+					before: z.string().trim().min(1),
+					after: z.string().trim().min(1),
+					note: z.string().trim().min(1),
+				}),
+			)
+			.optional(),
+	}),
+);
 const brief = z.object({
 	posts: z.array(z.json()),
 	day_7: z.json(),
 	rotation: z.json(),
 	cold: z.json(),
-	fuel: z.array(revision),
+	fuel: z.array(knowledgeEntry),
 	lessons: z.object({
 		revisions: z.array(approvedLesson),
 		edits: z.array(z.json()),
@@ -145,6 +189,25 @@ const historicalPost = z.object({
 	scheduled_at: z.iso.datetime({ offset: true }).optional(),
 	presentation: presentation.optional(),
 	format: postFormat.optional(),
+	platform: platform.optional(),
+	status: z.string().optional(),
+	hook_archetype: hookArchetype.optional(),
+	offer_rung: offerRung.optional(),
+	text: z.union([z.string(), z.object({ body: z.string() })]).nullish(),
+	links: z
+		.array(
+			z.union([
+				z.string(),
+				z.object({ destination: z.string() }),
+				z.object({ offer: z.string() }),
+			]),
+		)
+		.nullish(),
+});
+const trackedLink = z.object({
+	post_id: z.uuid(),
+	code: z.string(),
+	destination: z.string(),
 });
 const hookLocks = z.object({
 	locks: z.array(z.json()),
@@ -163,18 +226,151 @@ function parsedEntries<T>(entries: readonly unknown[], schema: z.ZodType<T>) {
 
 type Draft = z.infer<typeof draft>;
 type Slot = z.infer<typeof slot>;
-type ApprovedKnowledge = z.infer<typeof revision>;
+type ApprovedKnowledge = z.infer<typeof knowledgeEntry>;
+type HistoricalPost = z.infer<typeof historicalPost>;
 type Signals = z.infer<typeof externalSignals>;
+type KnowledgeScope = {
+	platform: Slot["platform"];
+	job: z.infer<typeof knowledgeJob>;
+	hasMedia?: boolean;
+};
+const playbookPlatforms = {
+	linkedin: /\blinked[ -]?in\b/i,
+	instagram: /\binstagram\b/i,
+	facebook: /\bfacebook\b/i,
+	x: /\b(?:twitter|x)\b/i,
+};
+const playbookJobs = {
+	paid_ads:
+		/\b(?:paid[ _-]+(?:ads?|social|media)|(?:meta|facebook|instagram|linkedin) ads?|advertising)\b/i,
+	dm: /\b(?:dms?|direct messaging|direct messages?)\b/i,
+	gbp: /\b(?:gbp|google business profile)\b/i,
+	conversion: /\b(?:conversion|sales funnel)\b/i,
+};
+
+export function scopeKnowledgeForSlot(
+	knowledge: readonly ApprovedKnowledge[],
+	{ platform, job, hasMedia }: KnowledgeScope,
+) {
+	return knowledge.filter((entry) => {
+		if (
+			entry.status !== "approved" ||
+			(entry.platforms && !entry.platforms.includes(platform))
+		)
+			return false;
+		if (entry.jobs && !entry.jobs.includes(job)) return false;
+		if (entry.topic === "marketing_learning") return false;
+		const title = entry.title;
+		const samePlatform =
+			entry.platforms ||
+			playbookPlatforms[platform].test(title) ||
+			!Object.values(playbookPlatforms).some((pattern) => pattern.test(title));
+		if (!samePlatform) return false;
+		if (
+			entry.topic === "marketing_visuals" ||
+			(!entry.topic && entry.kind === "rubric")
+		)
+			return Boolean(hasMedia);
+		if (entry.topic === "marketing_claims" || entry.topic === "marketing_voice")
+			return true;
+		if (
+			!entry.jobs &&
+			Object.entries(playbookJobs).some(
+				([name, pattern]) => name !== job && pattern.test(title),
+			)
+		)
+			return false;
+		return true;
+	});
+}
+
 type Context = ReturnType<typeof rankFreshSignals> & {
 	brief: z.infer<typeof brief>;
 	spikes: z.infer<typeof marketingSpikes>["spikes"];
 	external: Signals;
 	knowledge: ApprovedKnowledge[];
+	exemplars: z.infer<typeof exemplars>;
 	voice: z.infer<typeof voiceRule>[];
 	recommended_presentation: ReturnType<typeof selectPresentationFormat>;
 	recent_edits: z.infer<typeof recentEdit>[];
 	visual_revision_notes: z.infer<typeof visualRevisionNote>[];
 };
+
+function centralMonth(scheduledAt: string) {
+	return centralDate.format(new Date(scheduledAt)).slice(0, 7);
+}
+
+function weeksInMonth(month: string) {
+	const monday = new Date(`${month}-01T00:00:00Z`);
+	monday.setUTCDate(1 - ((monday.getUTCDay() + 6) % 7));
+	const weeks = [];
+	do {
+		weeks.push(monday.toISOString().slice(0, 10));
+		monday.setUTCDate(monday.getUTCDate() + 7);
+	} while (monday.toISOString().startsWith(month));
+	return weeks;
+}
+
+async function facebookHistory(intake: Intake, slots: readonly Slot[]) {
+	const weeks = new Set(
+		slots
+			.filter(({ platform }) => platform === "facebook")
+			.flatMap(({ scheduled_at }) => weeksInMonth(centralMonth(scheduled_at))),
+	);
+	const results = await Promise.all(
+		[...weeks].map((week) =>
+			intake(
+				`/intake/posts?week=${week}`,
+				z.object({ posts: z.array(historicalPost) }),
+			),
+		),
+	);
+	return results.flatMap(({ posts }) =>
+		posts.filter(({ platform }) => platform === "facebook"),
+	);
+}
+
+function hasExternalLink(
+	text: string,
+	links: HistoricalPost["links"],
+	offerCodes: ReadonlySet<string> = new Set(),
+) {
+	return (
+		links?.some((link) => typeof link === "string" || "destination" in link) ||
+		postTextLinks(text).some((link) => {
+			const code = URL.parse(link)?.pathname.match(
+				/^\/go\/([a-z0-9]{7})$/,
+			)?.[1];
+			return !code || !offerCodes.has(code);
+		})
+	);
+}
+
+function facebookLinkCount(
+	planned: Slot,
+	history: readonly HistoricalPost[],
+	offerCodes: ReadonlySet<string>,
+) {
+	const month = centralMonth(planned.scheduled_at);
+	return new Set(
+		history
+			.filter(
+				(post) =>
+					post.social_account_id === planned.social_account_id &&
+					post.id !== planned.id &&
+					post.status !== "cancelled" &&
+					post.status !== "failed" &&
+					post.scheduled_at &&
+					centralMonth(post.scheduled_at) === month &&
+					hasExternalLink(
+						typeof post.text === "string" ? post.text : (post.text?.body ?? ""),
+						post.links,
+						offerCodes,
+					),
+			)
+			.map((post) => post.id ?? post),
+	).size;
+}
 type MediaFile = {
 	name: string;
 	bytes: Uint8Array<ArrayBuffer>;
@@ -190,9 +386,14 @@ type Adapters = {
 		slot: Omit<Slot, "media" | "template"> & {
 			template?: { id: string; approved: boolean };
 			has_prepared_media: boolean;
+			slot_ticket: SlotTicket;
 		};
 		previous?: { draft: Draft; findings: string[] };
 	}) => Promise<Draft>;
+	copyCritic?: (input: {
+		slot_ticket: SlotTicket;
+		draft: Draft;
+	}) => Promise<z.infer<typeof copyCritique>>;
 	render: (slot: Slot, draft: Draft) => Promise<Media>;
 	detect: (text: string) => Promise<z.infer<typeof detectorWindows>>;
 	imageDetect: (
@@ -317,25 +518,50 @@ async function checkVisuals(
 	return checks;
 }
 
+function visualOpeningFindings(
+	planned: Slot,
+	output: Draft,
+	slideCount: number,
+) {
+	const headlines = output.visual
+		? output.visual.kind === "carousel"
+			? output.visual.slides.map(({ headline }) => headline)
+			: [output.visual.headline]
+		: output.slides.map(({ text }) => text.split(/\r?\n/u, 1)[0] ?? "");
+	if (planned.platform === "instagram" && planned.format === "photo_set")
+		return instagramCoverFindings(headlines, slideCount);
+	const opener =
+		output.caption.text.trimStart().split(/(?<=[.!?])\s|\r?\n/u, 1)[0] ?? "";
+	return planned.format === "video" &&
+		checkBeatOneRedundancy(headlines[0] ?? "", opener)
+		? ["Video beat one repeats the caption opener in on-screen text"]
+		: [];
+}
+
 function copyChecks({
 	planned,
 	output,
 	media,
 	voice,
 	knownSources,
+	facebookLinksAtCap,
 }: {
 	planned: Slot;
 	output: Draft;
 	media: Media;
 	voice: Context["voice"];
 	knownSources: ReadonlySet<string>;
+	facebookLinksAtCap: boolean;
 }) {
 	const visualBlocks = output.visual
 		? visualCopyBlocks(output.visual)
 		: output.slides;
 	const blocks = [output.caption, ...visualBlocks];
 	const placeholders = output.links.map(({ placeholder }) => placeholder);
-	const lint = writingFindings(blocks, voice, knownSources, placeholders);
+	const lint = [
+		...writingFindings(blocks, voice, knownSources, placeholders),
+		...visualOpeningFindings(planned, output, media.files.length),
+	];
 	const firewall = [...linkFindings(blocks), ...mediaFindings(planned, media)];
 	if (
 		output.visual &&
@@ -343,6 +569,16 @@ function copyChecks({
 			(planned.presentation && output.visual.kind !== planned.presentation))
 	)
 		firewall.push("Visual presentation must match the planned slot");
+	const linkCapExceeded =
+		planned.platform === "facebook" &&
+		facebookLinksAtCap &&
+		hasExternalLink(output.caption.text, output.links);
+	if (planned.platform === "facebook")
+		lint.push(...facebookHookFindings(output.caption.text, placeholders));
+	if (linkCapExceeded)
+		firewall.push(
+			"Facebook allows two external-link posts per account per Central calendar month",
+		);
 	if (planned.platform === "x") {
 		lint.push(
 			...xQualityFindings({
@@ -352,32 +588,70 @@ function copyChecks({
 				placeholders,
 			}),
 		);
-		const visualText = visualBlocks.map(({ text }) => text).join("\n");
-		if (visualText.includes("—"))
-			lint.push("X visual copy contains an em dash");
-		firewall.push(
-			...brandFirewall({
-				platform: "x",
-				text: visualText,
-				brand: { company_terms: planned.brand_terms ?? [], x_handles: [] },
-			}).map(
-				(finding) =>
-					`X visual copy contains a brand term: ${finding.slice("company_term:".length)}`,
+		const visual = xVisualCopyFindings(
+			visualBlocks.map(({ text }) => text).join("\n"),
+			planned.brand_terms,
+		);
+		lint.push(...visual.lint);
+		firewall.push(...visual.firewall);
+	}
+	return { blocks, placeholders, lint, firewall, linkCapExceeded };
+}
+
+async function assessAttempt(
+	adapters: Adapters,
+	attempt: number,
+	threshold: number,
+	slotTicket: SlotTicket,
+	output: Draft,
+	copy: ReturnType<typeof copyChecks>,
+) {
+	const { lint, firewall, blocks, placeholders } = copy;
+	const clean = !lint.length && !firewall.length;
+	const critique =
+		clean && adapters.copyCritic
+			? copyCritique.parse(
+					await adapters.copyCritic({ slot_ticket: slotTicket, draft: output }),
+				)
+			: undefined;
+	const checks = [
+		receipt(
+			"writing_lint",
+			attempt,
+			critique ? "studio/lint+copy-critic" : "studio/lint",
+			[...lint, ...(critique ? copyCriticFindings(critique) : [])],
+		),
+		receipt("compliance_firewall", attempt, "studio/firewall", firewall),
+	];
+	if (clean)
+		checks.push(
+			await writingDetector(
+				blocks
+					.map(({ text }) => stripLinkPlaceholders(text, placeholders))
+					.join("\n"),
+				attempt,
+				threshold,
+				adapters.detect,
 			),
 		);
-	}
-	return { blocks, placeholders, lint, firewall };
+	return checks;
 }
 
 async function draftSlot(
 	intake: Intake,
 	planned: Slot,
 	context: Context,
+	slot_ticket: SlotTicket,
 	adapters: Adapters,
 	threshold: number,
+	facebookLinksAtCap: boolean,
 ) {
 	const { template, media: _files, ...plan } = planned;
-	const details = { ...plan, has_prepared_media: planned.media.length > 0 };
+	const details = {
+		...plan,
+		slot_ticket,
+		has_prepared_media: planned.media.length > 0,
+	};
 	const docSlot = template
 		? { ...details, template: { id: template.id, approved: template.approved } }
 		: details;
@@ -400,45 +674,40 @@ async function draftSlot(
 			}),
 		);
 		const media = await adapters.render(planned, output);
-		const { blocks, placeholders, lint, firewall } = copyChecks({
+		const checked = copyChecks({
 			planned,
 			output,
 			media,
 			voice: context.voice,
 			knownSources,
+			facebookLinksAtCap,
 		});
-		checks.push(
-			receipt("writing_lint", attempt, "studio/lint", lint),
-			receipt("compliance_firewall", attempt, "studio/firewall", firewall),
+		const assessed = await assessAttempt(
+			adapters,
+			attempt,
+			threshold,
+			slot_ticket,
+			output,
+			checked,
 		);
-		const current = [...lint, ...firewall];
-		if (!current.length) {
-			const detector = await writingDetector(
-				blocks
-					.map(({ text }) => stripLinkPlaceholders(text, placeholders))
-					.join("\n"),
-				attempt,
-				threshold,
-				adapters.detect,
-			);
-			checks.push(detector);
-			current.push(...detector.findings);
-		}
 		if (media.files.length) {
-			const visuals = await checkVisuals(
-				attempt,
-				media,
-				adapters,
-				Boolean(output.visual),
-				planned.media.length,
+			assessed.push(
+				...(await checkVisuals(
+					attempt,
+					media,
+					adapters,
+					Boolean(output.visual),
+					planned.media.length,
+				)),
 			);
-			checks.push(...visuals);
-			current.push(...visuals.flatMap(({ findings }) => findings));
 		}
+		checks.push(...assessed);
+		const current = assessed.flatMap(({ findings }) => findings);
 		if (current.length && attempt < 3) {
 			previous = { draft: output, findings: current };
 			continue;
 		}
+		if (checked.linkCapExceeded) throw new Error(checked.firewall.join("; "));
 		const documents = [];
 		for (const file of media.files) {
 			const uploaded = await intake(
@@ -517,7 +786,7 @@ function weeklyHistory(
 		recent.push(used);
 		presentations.set(post.social_account_id, recent);
 	}
-	return { recentPosts, presentations };
+	return { history, recentPosts, presentations };
 }
 
 export async function weeklyContent(
@@ -526,7 +795,8 @@ export async function weeklyContent(
 		owner: string;
 		week: string;
 		slots: Slot[];
-		knowledge: (ApprovedKnowledge & { owner?: string | undefined })[];
+		knowledge: ApprovedKnowledge[];
+		exemplars?: z.infer<typeof exemplars> | undefined;
 		voice: z.infer<typeof voiceRule>[];
 		threshold: number;
 		brand_terms?: readonly string[];
@@ -539,16 +809,18 @@ export async function weeklyContent(
 		.toISOString()
 		.slice(0, 10);
 	const query = new URLSearchParams({ owner: plan.owner, week: plan.week });
-	const [weekly, { spikes }, publicFindings, radar] = await Promise.all([
-		intake(`/intake/marketing-week?${query}`, brief),
-		intake(`/intake/marketing-spikes?since=${since}`, marketingSpikes),
-		adapters.signals(),
-		adapters.territorySignals?.() ?? [],
-	]);
+	const [weekly, { spikes }, publicFindings, radar, monthPosts] =
+		await Promise.all([
+			intake(`/intake/marketing-week?${query}`, brief),
+			intake(`/intake/marketing-spikes?since=${since}`, marketingSpikes),
+			adapters.signals(),
+			adapters.territorySignals?.() ?? [],
+			facebookHistory(intake, plan.slots),
+		]);
 	const external = externalSignals.parse(publicFindings);
 	const territory = z.array(territorySignal).parse(radar);
 	const lessons = weekly.lessons.revisions.flatMap((entry) => {
-		const approved = revision.safeParse(entry);
+		const approved = knowledgeEntry.safeParse(entry);
 		return approved.success ? [approved.data] : [];
 	});
 	const knowledge = new Map(
@@ -556,7 +828,7 @@ export async function weeklyContent(
 			...weekly.fuel,
 			...lessons,
 			...plan.knowledge.filter(({ owner }) => !owner || owner === plan.owner),
-		].map((entry) => [entry.item_id, revision.parse(entry)]),
+		].map((entry) => [entry.item_id, knowledgeEntry.parse(entry)]),
 	);
 	const recent_edits = parsedEntries(weekly.lessons.edits, recentEdit);
 	const revisionNotes = [
@@ -564,18 +836,28 @@ export async function weeklyContent(
 		weekly.lessons.visual_revisions,
 	].flatMap((entries) => (Array.isArray(entries) ? entries : []));
 	const context = {
-		brief: { ...weekly, lessons: { ...weekly.lessons, revisions: lessons } },
 		spikes,
 		external,
-		knowledge: [...knowledge.values()],
-		voice: plan.voice,
 		recent_edits,
 		visual_revision_notes: parsedEntries(revisionNotes, visualRevisionNote),
 	};
-	const { recentPosts, presentations } = weeklyHistory(weekly, recent_edits);
+	const { history, recentPosts, presentations } = weeklyHistory(
+		weekly,
+		recent_edits,
+	);
+	const offerCodes = new Set(
+		parsedEntries(weekly.demand.links, trackedLink)
+			.filter(
+				({ code, destination }) =>
+					URL.parse(destination)?.pathname === `/inquire/${code}`,
+			)
+			.map(({ code }) => code),
+	);
 	const posts = [];
 	for (const planned of plan.slots.toSorted(
-		(a, b) => Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at),
+		(a, b) =>
+			Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) ||
+			a.id.localeCompare(b.id),
 	)) {
 		const ranked = rankFreshSignals({
 			territory,
@@ -602,12 +884,63 @@ export async function weeklyContent(
 		const brand_terms = [
 			...new Set([...(plan.brand_terms ?? []), ...(planned.brand_terms ?? [])]),
 		];
+		const prior = history.filter(
+			(post) =>
+				post.social_account_id === planned.social_account_id &&
+				post.status !== "cancelled" &&
+				post.status !== "failed" &&
+				post.id !== planned.id &&
+				(!post.scheduled_at ||
+					Date.parse(post.scheduled_at) <= Date.parse(planned.scheduled_at)),
+		);
+		const slot_ticket = selectSlotTicket({
+			platform: planned.platform,
+			scheduled_at: planned.scheduled_at,
+			presentation: recommended_presentation,
+			history: prior,
+			signal: ranked.fresh_signals[0],
+		});
+		const scope = {
+			platform: planned.platform,
+			job: "organic" as const,
+			hasMedia: planned.format !== "text",
+		};
+		const scopedKnowledge = scopeKnowledgeForSlot(
+			[...knowledge.values()],
+			scope,
+		);
 		const { post, output } = await draftSlot(
 			intake,
 			{ ...planned, brand_terms },
-			{ ...context, ...ranked, recommended_presentation },
+			{
+				...context,
+				...ranked,
+				recommended_presentation,
+				brief: {
+					...weekly,
+					fuel: scopeKnowledgeForSlot(weekly.fuel, scope),
+					lessons: {
+						...weekly.lessons,
+						revisions: scopeKnowledgeForSlot(lessons, scope),
+					},
+				},
+				knowledge: scopedKnowledge,
+				voice: [
+					...plan.voice,
+					...scopedKnowledge.flatMap(({ topic, voice }) =>
+						topic === "marketing_voice" && voice ? [voice] : [],
+					),
+				],
+				exemplars: (plan.exemplars ?? []).filter(
+					({ platform }) => platform === planned.platform,
+				),
+			},
+			slot_ticket,
 			adapters,
 			plan.threshold,
+			planned.platform === "facebook" &&
+				facebookLinkCount(planned, [...monthPosts, ...history], offerCodes) >=
+					2,
 		);
 		posts.push(post);
 		const used =
@@ -620,7 +953,13 @@ export async function weeklyContent(
 				: undefined);
 		if (used)
 			presentations.set(planned.social_account_id, [...recentFormats, used]);
-		recentPosts.push({
+		const tracked = {
+			id: post.id,
+			social_account_id: planned.social_account_id,
+			scheduled_at: planned.scheduled_at,
+			platform: planned.platform,
+			hook_archetype: slot_ticket.hook_archetype,
+			offer_rung: slot_ticket.offer_rung,
 			idea: output.idea,
 			text: output.caption.text,
 			citation_sources: [
@@ -628,6 +967,12 @@ export async function weeklyContent(
 				...output.slides,
 				...(output.visual ? visualCopyBlocks(output.visual) : []),
 			].flatMap(({ citations }) => citations.map(({ source }) => source)),
+			links: output.links,
+		};
+		history.push(tracked);
+		recentPosts.push({
+			...tracked,
+			source_url: slot_ticket.primary_signal_id,
 			links: output.links.flatMap((link) =>
 				"destination" in link ? [link.destination] : [],
 			),

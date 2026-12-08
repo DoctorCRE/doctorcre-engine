@@ -556,3 +556,44 @@ if (mode === "doc") {
 	assert.match(calls[1].data.html, /Selected slide.*2 \/ 2/s);
 	assert.doesNotMatch(calls[1].data.html, /Unselected slide/);
 });
+
+test("personal X redraws retry brand terms and em dashes before rendering", async () => {
+	const { intake, attachments } = engine({
+		"2026-10-26": [post(1, { platform: "x" })],
+	});
+	const feedback: string[][] = [];
+	const rendered: string[] = [];
+	const result = await runVisualRevisions(
+		intake,
+		{ weeks: ["2026-10-26"], brandTerms: ["Example Brokerage"] },
+		{
+			revise: async ({ previous, brandMarkAvailable }) => {
+				assert.equal(brandMarkAvailable, false);
+				if (previous) feedback.push(previous.findings);
+				return previous
+					? visual
+					: visualProposal.parse({
+							visual: {
+								...visual.visual,
+								headline: "Example Brokerage — notice deadlines",
+							},
+						});
+			},
+			renderVisual: async (_post, proposal) => {
+				assert.equal(proposal.visual.kind, "chart");
+				rendered.push(proposal.visual.headline);
+				return { file: jpeg, slides: [clean] };
+			},
+			critic: async () => ({ provider: "fixture", findings: [] }),
+		},
+	);
+	assert.deepEqual(feedback, [
+		[
+			"X visual copy contains an em dash",
+			"X visual copy contains a brand term: Example Brokerage",
+		],
+	]);
+	assert.deepEqual(rendered, ["Notice before renewal"]);
+	assert.equal(attachments.length, 1);
+	assert.deepEqual(result, { processed: 1, replaced: 1, failed: [] });
+});

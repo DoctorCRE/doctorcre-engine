@@ -11,8 +11,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
-import { renderVisualHtml, visualCopyBlocks, visualSpec } from "./formats.ts";
-import { geometry, layoutFindings, writingFindings } from "./quality.ts";
+import {
+	instagramCoverFindings,
+	renderVisualHtml,
+	visualCopyBlocks,
+	visualSpec,
+} from "./formats.ts";
+import {
+	geometry,
+	layoutFindings,
+	verticalSafeZone,
+	writingFindings,
+} from "./quality.ts";
 
 const citation = "https://example.invalid/market";
 const editorial = {
@@ -230,6 +240,64 @@ test("portrait geometry uses its larger safe zone alongside previously measured 
 	]);
 });
 
+test("Instagram slide two needs standalone copy, including when slide one uses different case and punctuation", () => {
+	assert.deepEqual(instagramCoverFindings(["First slide"]), []);
+	assert.deepEqual(
+		instagramCoverFindings(["First slide", "Who pays for the buildout?"]),
+		[],
+	);
+	assert.equal(instagramCoverFindings(["First slide", " \t "]).length, 1);
+	assert.equal(
+		instagramCoverFindings(["First slide", " FIRST slide!"]).length,
+		1,
+	);
+});
+
+test("9:16 safe zones accept each exact edge and reject a one-pixel breach on any side", () => {
+	assert.deepEqual(verticalSafeZone, {
+		width: 1080,
+		height: 1920,
+		x: { min: 140, max: 940 },
+		y: { min: 270, max: 1240 },
+	});
+	const slide = { clearance: 100, overflow: false, min_contrast: 6 };
+	const text_bounds = { left: 140, top: 270, right: 940, bottom: 1240 };
+	const frame = { width: 1080, height: 1920, text_bounds };
+	assert.deepEqual(layoutFindings([{ ...slide, frame }]), []);
+	for (const breach of [
+		{ left: 139 },
+		{ top: 269 },
+		{ right: 941 },
+		{ bottom: 1241 },
+	])
+		assert.deepEqual(
+			layoutFindings([
+				{
+					...slide,
+					frame: { ...frame, text_bounds: { ...text_bounds, ...breach } },
+				},
+			]),
+			["Slide 1: copy outside the universal 9:16 safe zone"],
+		);
+	assert.deepEqual(
+		layoutFindings([{ ...slide, frame: { ...frame, height: 1350 } }]),
+		[],
+	);
+	assert.equal(
+		layoutFindings([
+			{
+				...slide,
+				frame: {
+					width: 540,
+					height: 960,
+					text_bounds: { left: 69, top: 135, right: 450, bottom: 600 },
+				},
+			},
+		]).length,
+		1,
+	);
+});
+
 function jpegSize(bytes: Buffer) {
 	assert.equal(bytes.readUInt16BE(0), 0xffd8);
 	for (
@@ -353,6 +421,18 @@ test("offline Chromium renders each portrait visual and preserves legacy templat
 		overflow: false,
 		min_contrast: 21,
 	});
+	for (const left of [100, 180]) {
+		const html = `<main data-marketing-slide style="width:1080px;height:1920px;background:#fff;color:#000;position:relative"><span style="position:absolute;left:${left}px;top:300px">Example notice deadline</span></main>`;
+		const measured = z
+			.array(geometry)
+			.parse(render({ html, width: 1080, height: 1920, format: "photo" }));
+		assert.deepEqual(
+			layoutFindings(measured),
+			left === 100
+				? ["Slide 1: copy outside the universal 9:16 safe zone"]
+				: [],
+		);
+	}
 	assert.deepEqual(readdirSync(temp.path).sort(), [
 		"slide-001.jpg",
 		"slide-002.jpg",

@@ -18,13 +18,16 @@ Choose the partner’s installed Doc Link driver in `doc.provider` and `doc.bina
 
 - `external_signals` receives an empty object and returns an array of public findings with `title`, `notes`, and an HTTPS `url`. Entries can include `category` and an ISO `published_at` date or datetime.
 - Optional `territory_signals` receives an empty object and returns an array of Territory Radar signals. Supply a corridor, category, stage, confidence, relevance, title, summary, HTTPS source URL, and detection timestamp for each entry. The weekly brief ranks these signals alongside public findings and internal spikes.
+- Optional `copy_critic` receives `{ slot_ticket, draft }` after copy lint and the firewall pass. Return `passed`, `findings`, and five booleans in `checks` for `scroll_stop`, `rule_of_one`, `specificity`, `platform_native`, and `counterpart_respect`. Failed findings feed the next attempt and the writing-lint receipt.
 - `visual_critic` receives temporary local media paths and content types. Configure an independent vision model with the approved Campaign Book rubric. Return its provider and a list of actionable findings.
 
 Slots support LinkedIn, Instagram, Facebook, and X. For photos, the studio can generate an editorial chart, corridor map, lease redline, or financial ledger. Photo sets and documents use carousels, and video slots use prepared media. Set a slot's optional `presentation` to choose a format. Generated visuals use 1080 × 1350 JPEGs or a portrait PDF for document slots. Optional `brand_mark` points to a local PNG, JPEG, WebP, or SVG for generated visuals on brokerage platforms.
 
 Personal X captions use a 280-character limit unless the slot sets `long_posts` to true. Set `brand_terms` in the plan or slot to flag brokerage terms in X copy. Generated X visuals omit the brand mark.
 
-Doc sees recent partner caption edits and any visual revision notes supplied in the weekly brief.
+Doc receives a slot ticket with the audience, hook archetype, format, Central quarter, offer rung, and lead signal. Hook and offer rotation use available history and earlier saved slots in the run. Use optional `platforms` and `jobs` arrays to scope approved knowledge. Weekly drafts use the `organic` job. Optional top-level `exemplars` contains approved `{ platform, post, edits? }` entries whose edits contain `before`, `after`, and `note`. Doc receives only exemplars for the active platform, plus recent partner caption edits and weekly visual revision notes.
+
+Facebook checks the first 125 characters and counts external-link posts per account in the Central calendar month. A draft still over the two-post cap after three attempts fails before saving. For prepared video, put any draft beat-one on-screen headline on the first line of the first slide copy block. Instagram carousels need a separate headline on slide two. Rendered 9:16 text stays within x 140–940 and y 270–1240 at 1080 × 1920.
 
 For HTML templates, mark slide panels with `data-marketing-slide` and copy fields with `data-marketing-copy`. Existing Campaign Book templates can also use the `main` panel, its direct `section` children, and their headings and paragraphs. Put one draft copy field per line.
 

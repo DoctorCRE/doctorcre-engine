@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { copyBlock } from "./quality.ts";
+import { copyBlock, normalizedCopy } from "./quality.ts";
 
 const line = z.string().trim().min(1);
 const eyebrow = line.max(55);
@@ -85,6 +85,18 @@ export const visualSpec = z.discriminatedUnion("kind", [
 ]);
 
 type VisualSpec = z.infer<typeof visualSpec>;
+
+export function instagramCoverFindings(
+	headlines: readonly string[],
+	slideCount = headlines.length,
+) {
+	if (headlines.length < 2 && slideCount < 2) return [];
+	const first = normalizedCopy(headlines[0] ?? "").join(" ");
+	const second = normalizedCopy(headlines[1] ?? "").join(" ");
+	return second && second !== first
+		? []
+		: ["Instagram slide 2 needs its own standalone headline"];
+}
 
 const escaped: Record<string, string> = {
 	"&": "&amp;",

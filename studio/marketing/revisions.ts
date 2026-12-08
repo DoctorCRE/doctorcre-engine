@@ -1,8 +1,13 @@
 import { z } from "zod";
 import { isUuid } from "../../engine/uuid.ts";
-import { visualSpec } from "./formats.ts";
+import { visualCopyBlocks, visualSpec } from "./formats.ts";
 import { centralDate, type Intake, jsonPost } from "./intake.ts";
-import { assessment, geometry, layoutFindings } from "./quality.ts";
+import {
+	assessment,
+	geometry,
+	layoutFindings,
+	xVisualCopyFindings,
+} from "./quality.ts";
 
 const uuid = z.string().refine(isUuid);
 const instant = z.iso.datetime({ offset: true });
@@ -113,6 +118,7 @@ type Options = {
 	weeks?: readonly string[];
 	now?: Date;
 	brandMarkAvailable?: boolean;
+	brandTerms?: readonly string[];
 };
 type Failure = {
 	post_id: string;
@@ -169,6 +175,7 @@ async function renderCandidate(
 	task: Task,
 	output: Proposal | Jpeg,
 	adapters: Adapters,
+	brandTerms: readonly string[],
 ) {
 	if (!("visual" in output)) {
 		const measured = geometry.safeParse(
@@ -191,13 +198,22 @@ async function renderCandidate(
 			};
 		}
 	}
+	if (task.post.platform === "x") {
+		const copy = visualCopyBlocks(proposal.visual)[proposal.slide_index ?? 0];
+		const { lint, firewall } = xVisualCopyFindings(
+			copy?.text ?? "",
+			brandTerms,
+		);
+		if (lint.length || firewall.length)
+			return { findings: [...lint, ...firewall], proposal };
+	}
 	const { file, slides } = await adapters.renderVisual(task.post, proposal);
 	return { file, findings: layoutFindings(slides), proposal };
 }
 
 async function reviseSlide(
 	task: Task,
-	brandMarkAvailable: boolean,
+	options: Options,
 	adapters: Adapters,
 ): Promise<Redraw> {
 	let previous: QA = { findings: [] };
@@ -205,13 +221,15 @@ async function reviseSlide(
 		try {
 			const output = await adapters.revise({
 				...task,
-				brandMarkAvailable: brandMarkAvailable && task.post.platform !== "x",
+				brandMarkAvailable:
+					Boolean(options.brandMarkAvailable) && task.post.platform !== "x",
 				...(attempts > 1 && { previous }),
 			});
 			const { file, findings, proposal } = await renderCandidate(
 				task,
 				output,
 				adapters,
+				options.brandTerms ?? [],
 			);
 			if (file) {
 				const critique = assessment.parse(await adapters.critic(file));
@@ -233,11 +251,7 @@ async function replaceSlide(
 	intake: Intake,
 ): Promise<Failure | undefined> {
 	const { post, revision } = task;
-	const result = await reviseSlide(
-		task,
-		options.brandMarkAvailable ?? false,
-		adapters,
-	);
+	const result = await reviseSlide(task, options, adapters);
 	const details = {
 		post_id: post.id,
 		revision_id: revision.id,
