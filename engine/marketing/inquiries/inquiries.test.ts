@@ -233,6 +233,7 @@ test("the form input keeps only canonical contact details", () => {
 		city: "Harbor City",
 		timing: "one_to_three_years",
 		note: "",
+		heard_about: "  A colleague forwarded the link. ",
 	});
 	assert.deepEqual(parsed, {
 		name: "Dr. Example Prospect",
@@ -242,7 +243,17 @@ test("the form input keeps only canonical contact details", () => {
 		city: "Harbor City",
 		timing: "one_to_three_years",
 		note: undefined,
+		heard_about: "A colleague forwarded the link.",
 	});
+	assert.equal(
+		inquiryInput.parse({ ...prospect, heard_about: "  " }).heard_about,
+		undefined,
+	);
+	assert.equal(
+		inquiryInput.parse({ ...prospect, heard_about: "a".repeat(300) })
+			.heard_about?.length,
+		300,
+	);
 	for (const [form, path, message] of [
 		[{ name: "Dr. Example Prospect" }, "email", contactMissing],
 		[{ name: "", email: prospect.email }, "name", "Add your name."],
@@ -250,6 +261,13 @@ test("the form input keeps only canonical contact details", () => {
 		[{ name: "A", email: "not an email" }, "email", "Check the email address."],
 		[{ name: "A", email: prospect.email, timing: "soon" }, "timing", undefined],
 		[{ name: "A", email: prospect.email, extra: "x" }, undefined, undefined],
+		[{ ...prospect, heard_about: "a".repeat(301) }, "heard_about", undefined],
+		[{ ...prospect, sms_opt_in: "false" }, "sms_opt_in", undefined],
+		[
+			{ ...prospect, sms_opt_in_at: "2027-01-01T00:00:00Z" },
+			undefined,
+			undefined,
+		],
 		[
 			{ name: "A", email: prospect.email, note: "x".repeat(2001) },
 			"note",
@@ -301,14 +319,18 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 	for (const text of [
 		"<h1>Lease timeline audit</h1>",
 		"Tell us about your lease and we&#39;ll map every date",
-		'<label for="name">Your name</label>',
-		'<label for="email">Email</label>',
-		'<label for="phone">Phone</label>',
-		'<label for="practice_name">Practice name</label>',
-		'<label for="city">City</label>',
-		'<label for="timing">When does your lease end?</label>',
-		'<label for="note">Anything we should know?</label>',
-		"Email or phone — whichever you prefer.",
+		'<label for="name">Your name (required)</label>',
+		'<label for="email">Email (optional)</label>',
+		'<label for="phone">Phone (optional)</label>',
+		'<label for="practice_name">Practice name (optional)</label>',
+		'<label for="city">City (optional)</label>',
+		'<label for="timing">When does your lease end? (optional)</label>',
+		'<label for="note">Anything we should know? (optional)</label>',
+		'<label for="heard_about">Where did you first see or hear about us? (optional)</label>',
+		'<input id="heard_about" name="heard_about" value="" type="text" maxlength="300">',
+		'<input id="sms_opt_in" name="sms_opt_in" type="checkbox" value="v1">',
+		"Enter at least one contact method.",
+		"Reply STOP to opt out. (optional)",
 		'name="website"',
 		`<div class="cf-turnstile" data-sitekey="fixture-site-key" data-action="marketing_inquiry" data-cdata="${nonce}">`,
 		'<button type="submit">Send</button>',
@@ -316,6 +338,7 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 		'action="/inquire/aud0001"',
 	])
 		assert.ok(body.includes(text), text);
+	assert.doesNotMatch(body, /<a\b|<nav\b/);
 	const head = await send("/inquire/aud0001", { method: "HEAD" });
 	assert.equal(head.status, 200);
 	assert.equal(await head.text(), "");
@@ -326,7 +349,7 @@ test("R-2 the inquiry page renders the offer form with a sealed form cookie", as
 test("the inquiry pages stay brokerage-neutral without a disclosure", async () => {
 	for (const path of ["/inquire/aud0001", "/inquire/aud0001/thanks"]) {
 		const body = await (await send(path)).text();
-		assert.ok(!body.includes("<footer"), path);
+		assert.ok(!body.includes('class="disclosure"'), path);
 		assert.doesNotMatch(body, /DoctorCRE|brokerage|partner/i, path);
 	}
 	const blank = { ...env, MARKETING_INQUIRY_DISCLOSURE: "  " };
@@ -334,10 +357,10 @@ test("the inquiry pages stay brokerage-neutral without a disclosure", async () =
 		new Request(`${origin}/inquire/aud0001`),
 		blank,
 	);
-	assert.ok(!(await page.text()).includes("<footer"));
+	assert.ok(!(await page.text()).includes('class="disclosure"'));
 });
 
-test("a brokerage disclosure renders escaped in the footer of the form and thanks pages", async () => {
+test("the configured disclosure is prominent beside Send and remains on the thanks page", async () => {
 	const disclosure =
 		"Example Brokerage LLC, Licensed Real Estate Broker <script>alert(1)</script> & Co";
 	const disclosed = { ...env, MARKETING_INQUIRY_DISCLOSURE: ` ${disclosure} ` };
@@ -348,12 +371,20 @@ test("a brokerage disclosure renders escaped in the footer of the form and thank
 		);
 		assert.equal(response.status, 200, path);
 		const body = await response.text();
-		assert.ok(
-			body.includes(
-				'<footer class="disclosure">Example Brokerage LLC, Licensed Real Estate Broker &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co</footer></main>',
-			),
-			path,
-		);
+		const escaped =
+			"Example Brokerage LLC, Licensed Real Estate Broker &lt;script&gt;alert(1)&lt;/script&gt; &amp; Co";
+		if (path.endsWith("/thanks")) {
+			assert.ok(
+				body.includes(`<footer class="disclosure">${escaped}</footer></main>`),
+			);
+		} else {
+			assert.ok(
+				body.includes(
+					`<p class="disclosure">${escaped}</p>\n<button type="submit">Send</button>`,
+				),
+			);
+			assert.match(body, /\.disclosure\{[^}]*font-size:1rem;font-weight:600/);
+		}
 		assert.ok(!body.includes("<script>alert"), path);
 		const styleNonce = /<style nonce="([^"]+)">/.exec(body)?.[1];
 		assert.equal(
@@ -415,7 +446,8 @@ test("R-5 a new prospect becomes an unclaimed, attributed lead in one save", asy
 	const { rows } = await db.query(
 		`select p.kind, p.name, p.how_found, p.how_found_detail, e.address, e.is_primary,
 			r.role, r.stage, r.owner_user_id, a.how, a.link_code, a.post_id,
-			i.outcome, i.offer, i.practice_name, i.party_id = p.id as same_party
+			i.outcome, i.offer, i.practice_name, i.party_id = p.id as same_party,
+			i.heard_about, i.sms_opt_in, i.sms_opt_in_at, i.sms_opt_in_route, i.sms_consent_version
 		from marketing_inquiry i join party p on p.id = i.party_id
 		join party_email e on e.party_id = p.id join party_role r on r.party_id = p.id
 		join marketing_attribution a on a.party_id = p.id
@@ -440,6 +472,11 @@ test("R-5 a new prospect becomes an unclaimed, attributed lead in one save", asy
 			offer: "lease_timeline_audit",
 			practice_name: "Oak Dental",
 			same_party: true,
+			heard_about: null,
+			sms_opt_in: false,
+			sms_opt_in_at: null,
+			sms_opt_in_route: null,
+			sms_consent_version: null,
 		},
 	]);
 	const thanks = await send("/inquire/aud0001/thanks");
@@ -774,7 +811,14 @@ test("R-16 a filled honeypot answers as success and saves nothing", async () => 
 test("R-17 a form with only a name keeps what was typed and asks for a contact", async () => {
 	const form = await openForm();
 	const name = `<b>"Oak" & Co</b>`;
-	const result = await refused(() => post(form, { name, city: "Harbor City" }));
+	const result = await refused(() =>
+		post(form, {
+			name,
+			city: "Harbor City",
+			heard_about: "A <colleague>",
+			sms_opt_in: "v1",
+		}),
+	);
 	assert.equal(result.response.status, 400);
 	assert.ok(result.body.includes(contactMissing));
 	assert.ok(
@@ -782,8 +826,43 @@ test("R-17 a form with only a name keeps what was typed and asks for a contact",
 	);
 	assert.ok(!result.body.includes(name));
 	assert.ok(result.body.includes('value="Harbor City"'));
+	assert.ok(
+		result.body.includes('name="heard_about" value="A &lt;colleague&gt;"'),
+	);
+	assert.ok(
+		result.body.includes(
+			'name="sms_opt_in" type="checkbox" value="v1" checked',
+		),
+	);
 	assert.ok(result.body.includes(`value="${form.nonce}"`));
 	assert.equal(formCookie(result.response), undefined);
+});
+
+test("a checked box saves the displayed consent version and a replay keeps the original proof", async () => {
+	const form = await openForm("aud0003");
+	const fields = {
+		name: "Example Prospect",
+		phone: "202-555-0198",
+		heard_about: "  A colleague shared it in a group chat.  ",
+		sms_opt_in: "v1",
+	};
+	assertThanks(await post(form, fields), form.code);
+	assertThanks(
+		await post(form, { name: fields.name, phone: fields.phone }),
+		form.code,
+	);
+	const { rows } = await db.query(`select heard_about, sms_opt_in,
+		sms_opt_in_at = received_at as stamped_at_receipt, sms_opt_in_route, sms_consent_version
+		from marketing_inquiry where phone = '+12025550198'`);
+	assert.deepEqual(rows, [
+		{
+			heard_about: "A colleague shared it in a group chat.",
+			sms_opt_in: true,
+			stamped_at_receipt: true,
+			sms_opt_in_route: "/inquire/aud0003",
+			sms_consent_version: "v1",
+		},
+	]);
 });
 
 test("R-18 an offer retired after the form loaded refuses the submit", async () => {

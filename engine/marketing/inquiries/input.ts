@@ -13,6 +13,8 @@ export const leaseTimings = {
 } as const;
 
 export const contactMissing = "Add an email or a phone number.";
+export const heardAboutMaxLength = 300;
+export const smsConsentVersion = "v1";
 
 function canonicalPhone(typed: string) {
 	const digits = typed.replace(/\D/g, "");
@@ -60,6 +62,15 @@ export const inquiryInput = z
 			}),
 		),
 		note: optional(text(2000, "Shorten the note to 2,000 characters.")),
+		heard_about: optional(
+			text(
+				heardAboutMaxLength,
+				`Shorten your answer to ${heardAboutMaxLength} characters.`,
+			),
+		),
+		sms_opt_in: z
+			.literal(smsConsentVersion, "Check the text message consent box again.")
+			.optional(),
 	})
 	.refine((form) => form.email || form.phone, {
 		message: contactMissing,

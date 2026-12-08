@@ -10,9 +10,8 @@ const post = id(2);
 const code = "aud0001";
 const prospect = id(3);
 
-before(async () => {
-	await setup();
-	await db.query(`
+async function seed(database: typeof db) {
+	await database.query(`
 		set engine.job = 'intake';
 		insert into role (slug, label) values ('lead', 'Lead');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New');
@@ -27,6 +26,11 @@ before(async () => {
 		insert into tracked_link (code, post_id, destination, offer)
 		values ('${code}', '${post}', 'https://go.example.test/inquire/${code}', '${offer}');
 	`);
+}
+
+before(async () => {
+	await setup();
+	await seed(db);
 });
 after(cleanup);
 
@@ -86,6 +90,37 @@ test(
 			code: "23514",
 			constraint: "marketing_inquiry_reachable",
 		});
+	}),
+);
+
+test(
+	"SMS consent requires a complete audit record only when opted in",
+	transaction(async () => {
+		const proof = ["2027-01-12T15:04:00Z", `/inquire/${code}`, "v1"];
+		const insert = (optIn: boolean | null, audit: (string | null)[]) =>
+			db.query(
+				`insert into marketing_inquiry (id, link_code, post_id, offer, name, email, outcome,
+					sms_opt_in, sms_opt_in_at, sms_opt_in_route, sms_consent_version)
+				values ($1, $2, $3, $4, 'Example Prospect', 'prospect@example.test', 'needs_review', $5, $6, $7, $8)`,
+				[id(5), code, post, offer, optIn, ...audit],
+			);
+		for (const optIn of [false, true]) {
+			for (const [index] of proof.entries()) {
+				const audit = proof.map((value, field) =>
+					(field === index) === optIn ? null : value,
+				);
+				await db.query("savepoint partial_consent");
+				await assert.rejects(insert(optIn, audit), {
+					code: "23514",
+					constraint: "marketing_inquiry_sms_consent_complete",
+				});
+				await db.query("rollback to savepoint partial_consent");
+			}
+		}
+		await db.query("savepoint null_opt_in");
+		await assert.rejects(insert(null, [null, null, null]), { code: "23502" });
+		await db.query("rollback to savepoint null_opt_in");
+		await insert(true, proof);
 	}),
 );
 
@@ -156,6 +191,9 @@ test(
 		for (const statement of [
 			"update marketing_inquiry set party_id = $1",
 			"update marketing_inquiry set party_id = $1, name = 'Example Edit'",
+			"update marketing_inquiry set heard_about = 'Example Edit' where party_id = $1",
+			`update marketing_inquiry set sms_opt_in = true, sms_opt_in_at = now(),
+				sms_opt_in_route = '/inquire/aud0001', sms_consent_version = 'v1' where party_id = $1`,
 			"delete from marketing_inquiry where party_id = $1",
 		]) {
 			await db.query("savepoint change_inquiry");
@@ -241,6 +279,7 @@ test("the writer and reader have only the drawn inquiry grants", async () => {
 test("the inquiry migration matches the fresh catalog and rolls back a repeat", async () => {
 	const { db: migrated, setup, cleanup } = copyTest();
 	const migration = await readSchema("add-marketing-inquiries.sql");
+	const conversion = await readSchema("add-marketing-inquiry-conversion.sql");
 	const catalog = async () =>
 		(
 			await migrated.query(`
@@ -283,7 +322,34 @@ test("the inquiry migration matches the fresh catalog and rolls back a repeat", 
 				language sql stable security definer as $$ select '{}'::jsonb $$;
 		`);
 		await migrated.query(migration);
+		await seed(migrated);
+		await migrated.query(
+			`insert into marketing_inquiry (id, link_code, post_id, offer, name, email, outcome)
+			values ($1, $2, $3, $4, 'Example Prospect', 'prospect@example.test', 'needs_review')`,
+			[id(5), code, post, offer],
+		);
+		await migrated.query(conversion);
 		assert.deepEqual(await catalog(), fresh);
+		assert.deepEqual(
+			(
+				await migrated.query(
+					`select heard_about, sms_opt_in, sms_opt_in_at, sms_opt_in_route,
+				sms_consent_version from marketing_inquiry where id = $1`,
+					[id(5)],
+				)
+			).rows,
+			[
+				{
+					heard_about: null,
+					sms_opt_in: false,
+					sms_opt_in_at: null,
+					sms_opt_in_route: null,
+					sms_consent_version: null,
+				},
+			],
+		);
+		await assert.rejects(migrated.query(conversion), { code: "42701" });
+		await migrated.query("rollback");
 		await assert.rejects(migrated.query(migration), { code: "23505" });
 		await assert.rejects(migrated.query("select 1"), { code: "25P02" });
 		await migrated.query("rollback");

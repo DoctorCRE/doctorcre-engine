@@ -3,7 +3,12 @@ import type { HtmlEscapedString } from "hono/utils/html";
 import { randomToken } from "../../client-portal/session.ts";
 import { nextTransaction } from "../../next-connection.ts";
 import { clearedForm, issueForm } from "./form-cookie.ts";
-import { type InquiryField, leaseTimings } from "./input.ts";
+import {
+	heardAboutMaxLength,
+	type InquiryField,
+	leaseTimings,
+	smsConsentVersion,
+} from "./input.ts";
 
 export type InquiryBindings = {
 	MARKETING_INQUIRY_ORIGIN: string;
@@ -40,6 +45,8 @@ export const pageText = {
 	fixFields: "Check the fields marked below and send again.",
 	thanks: "Thanks. Your advisor will be in touch.",
 	consent: "By sending this you agree to be contacted about your request.",
+	smsConsent:
+		"I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)",
 };
 
 const styles = `*{box-sizing:border-box}
@@ -53,6 +60,8 @@ input,select,textarea{width:100%;min-height:44px;padding:10px 12px;font:inherit;
 textarea{min-height:96px;resize:vertical}
 [aria-invalid=true]{border-color:#b3261e}
 .hint{margin:-8px 0 16px;color:#4a5963;font-size:.9375rem}
+.sms-consent{display:flex;align-items:center;gap:12px;min-height:44px;font-size:.9375rem;font-weight:400;cursor:pointer}
+.sms-consent input{flex:none;width:20px;min-height:20px;margin:0;padding:0}
 .error{margin:4px 0 0;color:#b3261e;font-size:.9375rem}
 .summary{border:2px solid #b3261e;border-radius:8px;padding:12px 16px;margin:0 0 24px;background:#fff}
 .summary:focus{outline:3px solid #0f4c5c;outline-offset:2px}
@@ -62,7 +71,7 @@ textarea{min-height:96px;resize:vertical}
 .cf-turnstile{margin:0 0 16px;min-height:65px}
 button{width:100%;min-height:48px;border:0;border-radius:8px;background:#0f4c5c;color:#fff;font:inherit;font-weight:700;cursor:pointer}
 .consent{margin:12px 0 0;color:#4a5963;font-size:.875rem}
-.disclosure{margin:32px 0 0;padding:16px 0 0;border-top:1px solid #d6d1c6;color:#4a5963;font-size:.8125rem}`;
+.disclosure{margin:0 0 12px;color:#4a5963;font-size:1rem;font-weight:600}`;
 
 function securityHeaders(styleNonce = randomToken(16)) {
 	return new Headers({
@@ -73,9 +82,6 @@ function securityHeaders(styleNonce = randomToken(16)) {
 	});
 }
 
-type PageExtras = { disclosure?: string | undefined; cookie?: string };
-
-// The licensed brokerage's required line; DoctorCRE itself is not a brokerage.
 const disclosureOf = (env: InquiryBindings) =>
 	env.MARKETING_INQUIRY_DISCLOSURE?.trim() || undefined;
 
@@ -83,14 +89,11 @@ async function page(
 	status: number,
 	title: string,
 	body: Markup,
-	{ disclosure, cookie }: PageExtras = {},
+	cookie?: string,
 ) {
 	const styleNonce = randomToken(16);
-	const footer = disclosure
-		? html`<footer class="disclosure">${disclosure}</footer>`
-		: "";
 	const document =
-		await html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style nonce="${styleNonce}">${raw(styles)}</style></head><body><main>${body}${footer}</main></body></html>`;
+		await html`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><style nonce="${styleNonce}">${raw(styles)}</style></head><body><main>${body}</main></body></html>`;
 	const headers = securityHeaders(styleNonce);
 	headers.set("Content-Type", "text/html; charset=utf-8");
 	if (cookie) headers.append("Set-Cookie", cookie);
@@ -115,10 +118,14 @@ function summary({ notice, errors = {} }: FormView) {
 
 function control(name: InquiryField, view: FormView, attributes: Markup) {
 	const error = view.errors?.[name];
-	const described = error
-		? html` aria-invalid="true" aria-describedby="${name}-error"`
-		: "";
+	const descriptions = [
+		error ? `${name}-error` : "",
+		name === "email" || name === "phone" ? "contact-hint" : "",
+	].filter(Boolean);
+	const described = html`${error ? html` aria-invalid="true"` : ""}${descriptions.length ? html` aria-describedby="${descriptions.join(" ")}"` : ""}`;
 	const value = view.values?.[name] ?? "";
+	if (name === "sms_opt_in")
+		return html`<input id="sms_opt_in" name="sms_opt_in" type="checkbox" value="${smsConsentVersion}"${value === smsConsentVersion ? " checked" : ""}${described}>`;
 	if (name === "note")
 		return html`<textarea id="note" name="note" maxlength="2000"${described}>${value}</textarea>`;
 	if (name === "timing")
@@ -138,22 +145,27 @@ function field(
 	attributes: Markup = html``,
 ) {
 	const error = view.errors?.[name];
-	return html`<div class="field"><label for="${name}">${label}</label>${control(name, view, attributes)}${error ? html`<p class="error" id="${name}-error">${error}</p>` : ""}</div>`;
+	const input = control(name, view, attributes);
+	return html`<div class="field">${name === "sms_opt_in" ? html`<label class="sms-consent" for="${name}">${input}<span>${label}</span></label>` : html`<label for="${name}">${label}</label>${input}`}${error ? html`<p class="error" id="${name}-error">${error}</p>` : ""}</div>`;
 }
 
-function formBody(view: FormView, nonce: string, siteKey: string) {
+function formBody(view: FormView, nonce: string, env: InquiryBindings) {
+	const disclosure = disclosureOf(env);
 	return html`${view.offer ? html`<h1>${view.offer.label}</h1><p class="ask">${view.offer.ask}</p>` : html`<h1>Send your request</h1>`}${summary(view)}<form method="post" action="/inquire/${view.code}" novalidate>
-${field("name", "Your name", view, html` type="text" autocomplete="name" maxlength="120" required`)}
-${field("email", "Email", view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"`)}
-${field("phone", "Phone", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
-<p class="hint">Email or phone — whichever you prefer.</p>
-${field("practice_name", "Practice name", view, html` type="text" autocomplete="organization" maxlength="120"`)}
-${field("city", "City", view, html` type="text" autocomplete="address-level2" maxlength="80"`)}
-${field("timing", "When does your lease end?", view)}
-${field("note", "Anything we should know?", view)}
+${field("name", "Your name (required)", view, html` type="text" autocomplete="name" maxlength="120" required`)}
+${field("email", "Email (optional)", view, html` type="email" autocomplete="email" inputmode="email" maxlength="254"`)}
+${field("phone", "Phone (optional)", view, html` type="tel" autocomplete="tel" inputmode="tel"`)}
+<p id="contact-hint" class="hint">Enter at least one contact method.</p>
+${field("practice_name", "Practice name (optional)", view, html` type="text" autocomplete="organization" maxlength="120"`)}
+${field("city", "City (optional)", view, html` type="text" autocomplete="address-level2" maxlength="80"`)}
+${field("timing", "When does your lease end? (optional)", view)}
+${field("note", "Anything we should know? (optional)", view)}
+${field("heard_about", "Where did you first see or hear about us? (optional)", view, html` type="text" maxlength="${heardAboutMaxLength}"`)}
+${field("sms_opt_in", pageText.smsConsent, view)}
 <input type="hidden" name="nonce" value="${nonce}">
 <div class="trap" aria-hidden="true"><label for="website">Website</label><input id="website" name="website" type="text" tabindex="-1" autocomplete="off"></div>
-<div class="cf-turnstile" data-sitekey="${siteKey}" data-action="marketing_inquiry" data-cdata="${nonce}"></div>
+<div class="cf-turnstile" data-sitekey="${env.INQUIRY_TURNSTILE_SITE_KEY}" data-action="marketing_inquiry" data-cdata="${nonce}"></div>
+${disclosure ? html`<p class="disclosure">${disclosure}</p>` : ""}
 <button type="submit">Send</button>
 <p class="consent">${pageText.consent}</p>
 </form><script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>`;
@@ -169,8 +181,7 @@ export const refillForm = (
 	page(
 		status,
 		view.offer?.label ?? "Send your request",
-		formBody(view, nonce, env.INQUIRY_TURNSTILE_SITE_KEY),
-		{ disclosure: disclosureOf(env) },
+		formBody(view, nonce, env),
 	);
 
 export async function freshForm(
@@ -182,8 +193,8 @@ export async function freshForm(
 	return page(
 		status,
 		view.offer?.label ?? "Send your request",
-		formBody(view, form.nonce, env.INQUIRY_TURNSTILE_SITE_KEY),
-		{ disclosure: disclosureOf(env), cookie },
+		formBody(view, form.nonce, env),
+		cookie,
 	);
 }
 
@@ -210,10 +221,10 @@ export async function showThanks(env: InquiryBindings, code: string) {
 	if (!env.DATABASE) return plainPage(503, pageText.unavailableNow);
 	const offer = await readOffer(env.DATABASE.connectionString, code);
 	if (!offer) return plainPage(404, pageText.notAvailable);
+	const disclosure = disclosureOf(env);
 	return page(
 		200,
 		offer.label,
-		html`<h1>${offer.label}</h1><p>${pageText.thanks}</p>`,
-		{ disclosure: disclosureOf(env) },
+		html`<h1>${offer.label}</h1><p>${pageText.thanks}</p>${disclosure ? html`<footer class="disclosure">${disclosure}</footer>` : ""}`,
 	);
 }

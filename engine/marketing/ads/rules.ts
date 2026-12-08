@@ -102,3 +102,45 @@ export function checkAdVersion({
 	}
 	return codes;
 }
+
+const clinicalToken =
+	/(?:^|[^a-z0-9])(?:patients?|symptoms?|diagnos[ie]s|treatments?|implants?|root[^a-z0-9]+canals?|appointments?|prescriptions?|medical[^a-z0-9]+records?|therapy[^a-z0-9]+sessions?)(?:$|[^a-z0-9])/i;
+
+function hasClinicalToken(value: string) {
+	const decoded = value.replace(/%([a-f0-9]{2})/gi, (_, hex: string) =>
+		String.fromCharCode(Number.parseInt(hex, 16)),
+	);
+	return (
+		clinicalToken.test(decoded) ||
+		clinicalToken.test(decoded.replace(/([a-z0-9])([A-Z])/g, "$1 $2"))
+	);
+}
+
+export function checkAdUrlNeutrality(
+	urlOrSlug: string,
+	params: Readonly<Record<string, string>> | URLSearchParams = {},
+): boolean {
+	const url = URL.parse(urlOrSlug, "https://example.test");
+	if (!url || hasClinicalToken(url.pathname)) return false;
+	const custom =
+		params instanceof URLSearchParams ? params : Object.entries(params);
+	return [...url.searchParams, ...custom].every(
+		([key, value]) => !hasClinicalToken(key) && !hasClinicalToken(value),
+	);
+}
+
+export function checkNoTouchWindow({
+	lastSignificantEditAt,
+	now,
+	minHours = 72,
+}: {
+	lastSignificantEditAt: string | Date;
+	now: string | Date;
+	minHours?: number;
+}): { locked: boolean; hoursRemaining: number } {
+	const elapsedHours =
+		(new Date(now).getTime() - new Date(lastSignificantEditAt).getTime()) /
+		3_600_000;
+	const hoursRemaining = Math.max(0, minHours - elapsedHours);
+	return { locked: hoursRemaining > 0, hoursRemaining };
+}

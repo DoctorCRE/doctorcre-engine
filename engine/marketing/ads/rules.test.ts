@@ -6,7 +6,12 @@ import replay from "../../../docs/marketing-paid-ads/replay-fixture.json" with {
 import state from "../../../docs/marketing-paid-ads/replay-starting-state.json" with {
 	type: "json",
 };
-import { adVersionInput, checkAdVersion } from "./rules.ts";
+import {
+	adVersionInput,
+	checkAdUrlNeutrality,
+	checkAdVersion,
+	checkNoTouchWindow,
+} from "./rules.ts";
 
 const expected = new Map([
 	["ok", []],
@@ -158,5 +163,101 @@ test("invalid shape is the sole refusal, even when the flight also fails", () =>
 			format: "photo",
 		}),
 		[],
+	);
+});
+
+test("clinical tokens fail in slugs, query keys and ad tracking values", () => {
+	for (const token of [
+		"patient",
+		"symptom",
+		"diagnosis",
+		"treatment",
+		"implant",
+		"root-canal",
+		"appointment",
+		"prescription",
+		"medical-record",
+		"therapy-session",
+	]) {
+		assert.equal(checkAdUrlNeutrality(`lease-${token}`), false, token);
+		assert.equal(checkAdUrlNeutrality(`/listing?${token}=lease`), false, token);
+		assert.equal(
+			checkAdUrlNeutrality(`/listing?utm_campaign=${token}`),
+			false,
+			token,
+		);
+		assert.equal(
+			checkAdUrlNeutrality("/listing", { utm_campaign: token }),
+			false,
+			token,
+		);
+	}
+	for (const url of [
+		"https://example.test/listing/ROOT%2DCANAL",
+		"https://example.test/%70atient-info",
+		"https://example.test/%C3%A9paTients",
+		"/listing?utm_%73ymptom=lease",
+		"/listing?utm_campaign=Therapy+Session",
+		"/listing?medicalRecord=lease",
+		"/listing?utm_campaign=lease&utm_campaign=patient",
+	]) {
+		assert.equal(checkAdUrlNeutrality(url), false, url);
+	}
+	assert.equal(
+		checkAdUrlNeutrality(
+			"/listing",
+			new URLSearchParams({
+				Medical_Record: "lease",
+			}),
+		),
+		false,
+	);
+	assert.equal(
+		checkAdUrlNeutrality("/listing", { utm_campaign: "therapy%2Dsession" }),
+		false,
+	);
+});
+
+test("commercial destinations and tracking parameters pass the neutrality check", () => {
+	assert.equal(checkAdUrlNeutrality("lease-timeline-audit"), true);
+	assert.equal(
+		checkAdUrlNeutrality(
+			"https://example.test/inquire/aud0001?utm_source=example&utm_campaign=lease_timeline_audit",
+			{ utm_content: "suite-floorplan", placement: "feed" },
+		),
+		true,
+	);
+	assert.equal(
+		checkAdUrlNeutrality("/listing?utm_campaign=impatient-to-move"),
+		true,
+	);
+});
+
+test("significant edits lock the ad until the exact end of the cooldown", () => {
+	const lastSignificantEditAt = "2027-01-10T12:00:00Z";
+	assert.deepEqual(
+		checkNoTouchWindow({ lastSignificantEditAt, now: lastSignificantEditAt }),
+		{ locked: true, hoursRemaining: 72 },
+	);
+	assert.deepEqual(
+		checkNoTouchWindow({
+			lastSignificantEditAt,
+			now: "2027-01-13T06:30:00-05:00",
+		}),
+		{ locked: true, hoursRemaining: 0.5 },
+	);
+	for (const now of ["2027-01-13T12:00:00Z", "2027-01-14T12:00:00Z"]) {
+		assert.deepEqual(checkNoTouchWindow({ lastSignificantEditAt, now }), {
+			locked: false,
+			hoursRemaining: 0,
+		});
+	}
+	assert.deepEqual(
+		checkNoTouchWindow({
+			lastSignificantEditAt,
+			now: new Date("2027-01-12T12:00:00Z"),
+			minHours: 48,
+		}),
+		{ locked: false, hoursRemaining: 0 },
 	);
 });
