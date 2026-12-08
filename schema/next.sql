@@ -7747,7 +7747,7 @@ cross join lateral (
 cross join lateral (
 	select imported.phase is not null and imported.phase_at is not distinct from latest.happened_at as overlay,
 		latest.happened_at is null or (p.only_event and latest.changed_by_job is not distinct from 'old_system'
-			and latest.happened_at = latest.changed_at) as seeded
+			and latest.happened_at = latest.changed_at and latest.source_event_id is null) as seeded
 ) basis
 cross join lateral (
 	select case when basis.overlay then imported.phase else latest.phase end as phase,

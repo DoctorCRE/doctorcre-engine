@@ -49,6 +49,7 @@ async function readMeasured(db: Transaction<DB>, dealKind: string) {
 		with spans as (
 			select p.deal_id, p.phase,
 				case when not (p.changed_by_job is not distinct from 'old_system' and p.happened_at = p.changed_at
+					and p.source_event_id is null
 					and not exists (select from deal_phase_change prior where prior.deal_id = p.deal_id and prior.happened_at < p.happened_at))
 					then (p.happened_at at time zone 'America/Chicago')::date end as from_on,
 				(lead(p.happened_at) over (partition by p.deal_id order by p.happened_at) at time zone 'America/Chicago')::date as to_on
