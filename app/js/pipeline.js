@@ -2943,14 +2943,8 @@ function dealSuggestionsHtml({ deal, correspondence, email_follow_ups, workflow_
     const email = row.email?.activity_id ?? row.proposal_id;
     const showEmail = row.kind !== 'workflow_step' && !seenEmails.has(email);
     if (showEmail) seenEmails.add(email);
-    const holder = holders.get(row.proposal_id);
-    holders.delete(row.proposal_id);
-    return suggestionHtml(row, today, next_deal_saves, showEmail, holder);
+    return suggestionHtml(row, today, next_deal_saves, showEmail, holders.get(row.proposal_id));
   });
-  for (const holder of holders.values()) suggestions.push(el("li", { "class": "deal-suggestion", "data-proposal-id": holder.proposal_id },
-    el("p", null, "Proposal ", holder.proposal_id),
-    proposalAttentionHtml(holder, false),
-  ));
   return suggestions.length ? [el("h3", { "class": "deal-steps-group" }, "Suggested"), el("ul", { "class": "deal-suggestions", "aria-label": "Suggested steps", "role": "list" }, suggestions)] : '';
 }
 
