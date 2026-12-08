@@ -732,7 +732,7 @@ test("Deal Detail reads saved contacts, actual visits, targets, and current stat
 			estimated_fee: 1234.56,
 		},
 		stand_summary:
-			"The deal is in the Negotiating phase. The record shows 1 open offer, 1 open next step, a due diligence deadline on 2025-02-01, and the latest email dated 2025-01-16.",
+			"The deal is in the Negotiating phase. The record shows 1 open offer, 1 open next step, the next deadline (Due diligence) on 2025-02-01, and the latest email dated 2025-01-16.",
 	});
 });
 
@@ -890,6 +890,15 @@ test("a proposed critical date stays off the deal checklist", async () => {
 		legal.items.some((item) => item.id === `critical-date:${id(81)}`),
 		false,
 	);
+});
+
+test("the deal summary identifies the next option notice deadline", async () => {
+	const response = await get(`/deals/${id(33)}`, "next");
+	assert.equal(response.status, 200);
+	assert.partialDeepStrictEqual(await response.json(), {
+		stand_summary:
+			"The record shows the next deadline (Option notice) on 2000-01-03.",
+	});
 });
 
 test("the renewal checklist tracks confirmed deadlines and a saved receipt", async () => {

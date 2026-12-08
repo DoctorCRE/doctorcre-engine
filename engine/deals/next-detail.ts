@@ -399,7 +399,7 @@ function standSummary({
 			"open next step",
 		),
 		next_critical_date?.due_on
-			? `a ${criticalDateLabel(next_critical_date.kind).toLowerCase()} deadline on ${next_critical_date.due_on}`
+			? `the next deadline (${criticalDateLabel(next_critical_date.kind)}) on ${next_critical_date.due_on}`
 			: null,
 		latestEmail
 			? `the latest email dated ${latestEmail.happened_at.slice(0, 10)}`
