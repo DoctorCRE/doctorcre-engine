@@ -182,9 +182,8 @@ type FunnelFlag = keyof typeof funnelActions;
 const ratio = (numerator: number, denominator: number) =>
 	denominator > 0 ? numerator / denominator : null;
 
-/** Reads the funnel upstream to downstream and names the first stage to fix. All-click CTR is never read. */
-export function diagnosePaidFunnel(metrics: PaidFunnelMetrics) {
-	const ratios = {
+function funnelRatios(metrics: PaidFunnelMetrics) {
+	return {
 		thumbstop_rate: ratio(metrics.plays_3s, metrics.impressions),
 		// Hold is judged among viewers who stopped, never against impressions.
 		conditional_hold_rate: ratio(metrics.thruplays_15s, metrics.plays_3s),
@@ -193,7 +192,10 @@ export function diagnosePaidFunnel(metrics: PaidFunnelMetrics) {
 		landing_cvr: ratio(metrics.submits, metrics.landing_page_views),
 		qualified_rate: ratio(metrics.qualified_calls, metrics.submits),
 	};
-	const saturation_flags = (
+}
+
+function saturationFlags(metrics: PaidFunnelMetrics) {
+	return (
 		[
 			["cold_7d", metrics.cold_freq_7d, 2.5],
 			["cold_30d", metrics.cold_freq_30d, 3.5],
@@ -203,27 +205,58 @@ export function diagnosePaidFunnel(metrics: PaidFunnelMetrics) {
 	).flatMap(([flag, frequency, limit]) =>
 		frequency !== null && frequency >= limit ? [flag] : [],
 	);
-	const below = (value: number | null, floor: number) =>
-		value !== null && value < floor;
+}
+
+type FunnelReading = {
+	metrics: PaidFunnelMetrics;
+	ratios: ReturnType<typeof funnelRatios>;
+	saturated: boolean;
+};
+
+const below = (value: number | null, floor: number) =>
+	value !== null && value < floor;
+
+const funnelStages: readonly [
+	FunnelFlag,
+	(reading: FunnelReading) => boolean,
+][] = [
+	[
+		"hold_no_touch",
+		({ metrics }) => metrics.hours_running < 48 || metrics.impressions < 150,
+	],
+	["fix_delivery_frequency", ({ saturated }) => saturated],
+	["fix_hook", ({ ratios }) => below(ratios.thumbstop_rate, 0.2)],
+	["fix_body", ({ ratios }) => below(ratios.conditional_hold_rate, 0.15)],
+	[
+		"fix_offer_cta",
+		({ metrics, ratios }) =>
+			metrics.impressions >= 300 && below(ratios.outbound_ctr, 0.005),
+	],
+	[
+		"fix_handoff",
+		({ metrics, ratios }) =>
+			metrics.outbound_clicks >= 30 && below(ratios.lpv_rate, 0.6),
+	],
+	[
+		"fix_landing_page",
+		({ metrics, ratios }) =>
+			metrics.landing_page_views >= 50 && below(ratios.landing_cvr, 0.05),
+	],
+	[
+		"fix_crm_quality",
+		({ metrics, ratios }) =>
+			metrics.submits >= 10 && below(ratios.qualified_rate, 0.25),
+	],
+];
+
+/** Reads the funnel upstream to downstream and names the first stage to fix. All-click CTR is never read. */
+export function diagnosePaidFunnel(metrics: PaidFunnelMetrics) {
+	const ratios = funnelRatios(metrics);
+	const saturation_flags = saturationFlags(metrics);
+	const reading = { metrics, ratios, saturated: saturation_flags.length > 0 };
 	const primary_flag: FunnelFlag =
-		metrics.hours_running < 48 || metrics.impressions < 150
-			? "hold_no_touch"
-			: saturation_flags.length > 0
-				? "fix_delivery_frequency"
-				: below(ratios.thumbstop_rate, 0.2)
-					? "fix_hook"
-					: below(ratios.conditional_hold_rate, 0.15)
-						? "fix_body"
-						: metrics.impressions >= 300 && below(ratios.outbound_ctr, 0.005)
-							? "fix_offer_cta"
-							: metrics.outbound_clicks >= 30 && below(ratios.lpv_rate, 0.6)
-								? "fix_handoff"
-								: metrics.landing_page_views >= 50 &&
-										below(ratios.landing_cvr, 0.05)
-									? "fix_landing_page"
-									: metrics.submits >= 10 && below(ratios.qualified_rate, 0.25)
-										? "fix_crm_quality"
-										: "healthy_or_winner";
+		funnelStages.find(([, failing]) => failing(reading))?.[0] ??
+		"healthy_or_winner";
 	return {
 		ratios,
 		primary_flag,
@@ -259,11 +292,26 @@ const learningGates = [
 ] as const;
 type LearningGate = (typeof learningGates)[number];
 
+// Ratios such as 21/1000 against 0.03 land a hair off an inclusive threshold in floating point.
+const tolerance = 1e-9;
+
+/** A repeated or unmeasured result adds no evidence, so only distinct sources with impressions count. */
+function measuredUnits(members: CohortMember[]) {
+	return new Set(
+		members
+			.filter(
+				({ locator, impressions }) => impressions > 0 && locator.trim() !== "",
+			)
+			.map(({ locator }) => locator),
+	).size;
+}
+
 export function evaluateLearningCandidate(
 	candidate: LearningCandidate,
 	now: Date,
 ) {
 	const { platform, mode, members, baseline_rate } = candidate;
+	const measured = measuredUnits(members);
 	const impressions = members.reduce((sum, m) => sum + m.impressions, 0);
 	const successes = members.reduce((sum, m) => sum + m.successes, 0);
 	const rate = impressions > 0 ? successes / impressions : 0;
@@ -287,13 +335,14 @@ export function evaluateLearningCandidate(
 			),
 		sample_floor:
 			mode === "paid"
-				? members.length >= 2
+				? measured >= 2
 				: isChannel(platform) &&
-					members.length >= minimumPosts &&
+					measured >= minimumPosts &&
 					impressions >= impressionFloor[platform],
 		consistency: members.length > 0 && agreeing / members.length >= 0.6,
 		effect_size:
-			rpi_vs_median !== null && (rpi_vs_median >= 1.25 || rpi_vs_median <= 0.7),
+			rpi_vs_median !== null &&
+			(rpi_vs_median >= 1.25 - tolerance || rpi_vs_median <= 0.7 + tolerance),
 		bound_separation: positive
 			? bounds.lower > baseline_rate
 			: bounds.upper < baseline_rate,

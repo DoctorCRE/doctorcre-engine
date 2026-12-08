@@ -19,7 +19,7 @@ export async function proposeGuardedPerformanceLesson(
 	if (evaluation.failed_gates.length > 0)
 		return { proposed: false as const, failed_gates: evaluation.failed_gates };
 	const { platform, mode, horizon, members } = candidate;
-	const locators = members.map(({ locator }) => locator).sort();
+	const locators = [...new Set(members.map(({ locator }) => locator))].sort();
 	const cohort = createHash("sha256")
 		.update(JSON.stringify([candidate.title, locators]))
 		.digest("hex");

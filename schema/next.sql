@@ -7443,7 +7443,7 @@ begin
 			raise exception 'Marketing detector lesson requires the weekly sweep' using errcode = 'insufficient_privilege';
 		end if;
 	elsif lesson_key ~ '^performance:(linkedin|instagram|facebook|x):(paid|organic|macro):[a-f0-9]{64}$' then
-		if partner is null or owner_id is not null or cardinality(locators) < 2 then
+		if partner is null or owner_id is not null or coalesce(cardinality(locators), 0) < 2 then
 			raise exception 'Marketing performance lesson requires a partner and a shared cohort'
 				using errcode = 'insufficient_privilege';
 		end if;
@@ -12787,7 +12787,7 @@ language sql stable security definer as $$
 			and exists (select from knowledge_source s where (s.item_id, s.version) = (r.item_id, r.version)
 				and knowledge_source_accessible_to(owner_user_id, s.activity_id, s.document_id, s.deal_id))
 	), marketing_revisions as (
-		select k.*, r.version, r.title, r.notes, r.status, r.changed_at
+		select k.*, r.version, r.title, r.notes, r.status, r.changed_at, r.expires_on
 		from visible_knowledge k join knowledge_revision r using (item_id)
 		where exists (
 			select from knowledge_revision_topic t where (t.item_id, t.version) = (r.item_id, r.version)
@@ -12857,6 +12857,7 @@ language sql stable security definer as $$
 		'lessons', jsonb_build_object(
 			'revisions', (select coalesce(jsonb_agg(r order by r.changed_at desc, r.item_id, r.version), '[]')
 				from marketing_revisions r where r.kind = 'lesson' and r.status in ('proposed', 'approved')
+					and (r.expires_on is null or r.expires_on > knowledge_business_day())
 					and r.changed_at >= b.as_of - interval '672 hours' and r.changed_at <= b.as_of),
 			'edits', (select coalesce(jsonb_agg(e order by e.changed_at desc, e.post_id, e.text_version), '[]') from edits e),
 			'cancellations', (select coalesce(jsonb_agg(jsonb_build_object('post_id', id, 'reason', reason)

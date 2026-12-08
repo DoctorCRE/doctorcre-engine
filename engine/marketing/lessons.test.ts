@@ -131,9 +131,10 @@ const propose = (
 		await stampNextSave(tx, { user });
 		return proposeGuardedPerformanceLesson(tx, proposal, new Date());
 	});
-const performanceLessons = async () =>
+const performanceLessons = async (titles: string[]) =>
 	(
-		await db.query(`
+		await db.query(
+			`
 			select i.private_to_user_id, r.title, r.status, r.expires_on::text,
 				(r.expires_on - knowledge_business_day()) as days, t.topic,
 				substring(r.import_key from '^marketing:generated:performance:linkedin:(paid|organic|macro):[a-f0-9]{64}:shared:1$') as class,
@@ -141,9 +142,11 @@ const performanceLessons = async () =>
 					order by locator) as sources
 			from knowledge_item i join knowledge_revision r on r.item_id = i.id
 			join knowledge_revision_topic t using (item_id, version)
-			where r.import_key like 'marketing:generated:performance:%'
+			where r.import_key like 'marketing:generated:performance:%' and r.title = any($1)
 			order by r.title
-		`)
+		`,
+			[titles],
+		)
 	).rows;
 
 test("a guarded performance lesson writes nothing until all six gates pass", async () => {
@@ -182,7 +185,7 @@ test("a guarded performance lesson writes nothing until all six gates pass", asy
 			failed_gates: gates,
 		});
 	}
-	assert.deepEqual(await performanceLessons(), []);
+	assert.deepEqual(await performanceLessons(["Example refused lesson"]), []);
 });
 
 test("passing lessons are shared proposals that expire by mode and horizon, once per cohort", async () => {
@@ -212,7 +215,9 @@ test("passing lessons are shared proposals that expire by mode and horizon, once
 		class: prefix,
 		sources: Array.from({ length: count }, (_, n) => `post:${prefix}-${n}`),
 	});
-	const rows = await performanceLessons();
+	const rows = await performanceLessons(
+		["macro", "organic", "paid"].map((mode) => `Example ${mode} lesson`),
+	);
 	assert.deepEqual(
 		rows.map(({ expires_on: _, ...row }) => row),
 		[
@@ -233,18 +238,26 @@ test("passing lessons are shared proposals that expire by mode and horizon, once
 	);
 });
 
-test("a partner can approve an expiring lesson, and only lessons may expire", async () => {
-	await db.query(`begin; set local engine.user_id = '${partnerA}'; set local engine.job = '';
+const approve = (title: string) =>
+	db.query(`begin; set local engine.user_id = '${partnerA}'; set local engine.job = '';
 		select decide_knowledge_revision(r.item_id, r.version, 'proposed', 'approved',
 			knowledge_business_day(), knowledge_business_day())
-		from knowledge_revision r where r.title = 'Example organic lesson';
+		from knowledge_revision r where r.title = '${title}';
 		commit`);
+
+test("a partner can approve an expiring lesson, and only lessons may expire", async () => {
+	assert.equal((await propose(candidate("approval"))).proposed, true);
+	await approve("Example approval lesson");
 	const {
 		rows: [approved],
 	} = await db.query(
-		"select status, expires_on > effective_on as expires_later from knowledge_revision where title = 'Example organic lesson'",
+		"select status, expires_on > effective_on as expires_later from knowledge_revision where title = 'Example approval lesson'",
 	);
 	assert.deepEqual(approved, { status: "approved", expires_later: true });
+	await runWeeklyDetectorLessons(
+		connectionString,
+		new Date("2027-01-18T06:00:00Z"),
+	);
 	const { rows: undated } = await db.query(
 		"select expires_on from knowledge_revision where import_key like 'marketing:generated:detector:%'",
 	);
@@ -269,10 +282,11 @@ test("a partner can approve an expiring lesson, and only lessons may expire", as
 			call(`'${partnerA}'`),
 			/requires a partner and a shared cohort/,
 		);
-		await refused(
-			call("null", "array['post:a']"),
-			/requires a partner and a shared cohort/,
-		);
+		for (const locators of ["array['post:a']", "null", "'{}'::text[]"])
+			await refused(
+				call("null", locators),
+				/requires a partner and a shared cohort/,
+			);
 		for (const unknown of [
 			`performance:all:organic:${"a".repeat(64)}`,
 			`performance:linkedin:weekly:${"a".repeat(64)}`,
@@ -289,5 +303,31 @@ test("a partner can approve an expiring lesson, and only lessons may expire", as
 		);
 	} finally {
 		await db.query("reset engine.user_id; set engine.job = 'old_system'");
+	}
+});
+
+test("an expired approved lesson stops feeding the weekly brief", async () => {
+	for (const prefix of ["current", "expired"]) {
+		assert.equal((await propose(candidate(prefix))).proposed, true);
+		await approve(`Example ${prefix} lesson`);
+	}
+	await db.query(`begin; set local session_replication_role = replica;
+		update knowledge_revision set expires_on = knowledge_business_day()
+		where title = 'Example expired lesson';
+		commit`);
+	await db.query("begin");
+	try {
+		await db.query(`set local engine.user_id = '${partnerA}'`);
+		const {
+			rows: [{ titles }],
+		} = await db.query(
+			`select array(select r->>'title' from jsonb_array_elements(
+				marketing_week($1, knowledge_business_day())->'lessons'->'revisions') r
+				where r->>'title' in ('Example current lesson', 'Example expired lesson')) as titles`,
+			[partnerA],
+		);
+		assert.deepEqual(titles, ["Example current lesson"]);
+	} finally {
+		await db.query("rollback");
 	}
 });

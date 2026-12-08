@@ -283,6 +283,8 @@ test("the inquiry migration matches the fresh catalog and rolls back a repeat", 
 				language sql stable security definer as $$ select '{}'::jsonb $$;
 		`);
 		await migrated.query(migration);
+		// A later migration redefines marketing_week.
+		await migrated.query(await readSchema("add-performance-lesson-expiry.sql"));
 		assert.deepEqual(await catalog(), fresh);
 		await assert.rejects(migrated.query(migration), { code: "23505" });
 		await assert.rejects(migrated.query("select 1"), { code: "25P02" });

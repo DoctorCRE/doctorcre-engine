@@ -382,13 +382,14 @@ describe("paid funnel", () => {
 });
 
 describe("learning gates", () => {
+	let serial = 0;
 	const members = (
 		count: number,
 		successes: number,
 		change: Partial<CohortMember> = {},
 	): CohortMember[] =>
-		Array.from({ length: count }, (_, n) => ({
-			locator: `post:example-${n}`,
+		Array.from({ length: count }, () => ({
+			locator: `post:example-${serial++}`,
 			platform: "linkedin",
 			finished_at: daysAgo(8),
 			impressions: 600,
@@ -473,6 +474,23 @@ describe("learning gates", () => {
 		);
 	});
 
+	test("gate 3 counts each source once and only when it was measured", () => {
+		const four = members(4, 30, { impressions: 700 });
+		assert.deepEqual(failed({ members: [...four, ...four.slice(0, 1)] }), [
+			"sample_floor",
+		]);
+		const sprint = members(1, 40, { finished_at: daysAgo(4) });
+		assert.deepEqual(
+			failed({ mode: "paid", members: [...sprint, ...sprint] }),
+			["sample_floor"],
+		);
+		const measured = members(1, 30, { impressions: 3000 });
+		const unmeasured = members(4, 0, { impressions: 0 });
+		assert.deepEqual(failed({ members: [...measured, ...unmeasured] }), [
+			"sample_floor",
+		]);
+	});
+
 	test("gate 4 needs 60% of the cohort on the same side of the median", () => {
 		assert.deepEqual(
 			failed({ members: [...members(2, 70), ...members(3, 10)] }),
@@ -486,6 +504,10 @@ describe("learning gates", () => {
 
 	test("gate 5 needs a lift of 1.25 or a drop to 0.70 of the median", () => {
 		assert.deepEqual(failed({ members: members(5, 22) }), ["effect_size"]);
+		assert.deepEqual(
+			failed({ members: members(5, 21, { impressions: 1000 }) }),
+			[],
+		);
 	});
 
 	test("gate 6 needs the Wilson bound to clear the median", () => {
