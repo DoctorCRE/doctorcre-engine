@@ -28,6 +28,12 @@ import { mountRelationshipDialog, preserveRelationshipFocus } from "./relationsh
 
 const DIRECTORY_PAGE = 50;
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const NODE_WIDTH = 168;
+const NODE_HEIGHT = 94;
+const COL_STEP = 204;
+const ROW_STEP = 140;
+const HALF_X = NODE_WIDTH / 2 + 5;
+const HALF_Y = NODE_HEIGHT / 2 + 5;
 
 function canvasSummary({ connected, edges, nodes }) {
   if (!connected) return nodes.length ? "No relationships among these records" : "";
@@ -39,14 +45,215 @@ function hasMoreCanvasRecords(view, graph) {
 }
 
 function canvasPositions({ nodes, cols, width, positions }) {
-  const left = (width - cols * 200 + 40) / 2;
+  const left = (width - cols * COL_STEP + (COL_STEP - NODE_WIDTH)) / 2;
   return new Map(nodes.map((node, index) => {
     const row = Math.floor(index / cols);
     // Turn at the end of each row so neighbors on either side of the turn still sit together.
     const column = row % 2 === 0 ? index % cols : cols - 1 - index % cols;
-    const x = left + column * 200, y = 35 + row * 125;
+    const x = left + column * COL_STEP, y = 34 + row * ROW_STEP;
     return [node.id, positions.get(`${cols}:${node.id}`) || { x, y }];
   }));
+}
+
+function cubicMidpoint(p0, p1, p2, p3) {
+  return {
+    x: (p0.x + 3 * p1.x + 3 * p2.x + p3.x) / 8,
+    y: (p0.y + 3 * p1.y + 3 * p2.y + p3.y) / 8,
+  };
+}
+
+function computeEdgePath(a, b, width) {
+  const cx = NODE_WIDTH / 2;
+  const cy = NODE_HEIGHT / 2;
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const isSameRowSkip = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) <= ROW_STEP * 0.5;
+  if (isSameRowSkip) {
+    const sxDir = Math.sign(dx);
+    const start = { x: a.x + cx + sxDir * (HALF_X - 24), y: a.y };
+    const end = { x: b.x + cx - sxDir * (HALF_X - 24), y: b.y - 2 };
+    const archY = Math.max(6, Math.min(a.y, b.y) - 28);
+    const c1 = { x: start.x + sxDir * 32, y: archY };
+    const c2 = { x: end.x - sxDir * 32, y: archY };
+    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
+  }
+  const isSameColSkip = Math.abs(dy) > ROW_STEP * 1.1 && Math.abs(dx) <= COL_STEP * 0.5;
+  if (isSameColSkip) {
+    const syDir = Math.sign(dy);
+    const side = a.x + cx > width / 2 ? 1 : -1;
+    const start = { x: a.x + cx + side * HALF_X, y: a.y + cy + syDir * (HALF_Y - 14) };
+    const end = { x: b.x + cx + side * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 14) };
+    const archX = Math.max(8, Math.min(width - 8, start.x + side * 26));
+    const c1 = { x: archX, y: start.y + syDir * 24 };
+    const c2 = { x: archX, y: end.y - syDir * 24 };
+    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
+  }
+  const isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5;
+  if (isLongDiag) {
+    const sxDir = Math.sign(dx);
+    const syDir = Math.sign(dy);
+    const start = { x: a.x + cx + sxDir * HALF_X, y: a.y + cy + syDir * (HALF_Y - 10) };
+    const end = { x: b.x + cx - sxDir * (HALF_X + 2), y: b.y + cy - syDir * (HALF_Y - 10) };
+    const corrY = (a.y + b.y) / 2 + cy + (syDir > 0 ? -7 : 7);
+    const c1 = { x: start.x + sxDir * 26, y: corrY };
+    const c2 = { x: end.x - sxDir * 26, y: corrY };
+    return { d: `M${start.x},${start.y} C${c1.x},${c1.y} ${c2.x},${c2.y} ${end.x},${end.y}`, curved: true, mid: cubicMidpoint(start, c1, c2, end) };
+  }
+  const tStart = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1);
+  const tEnd = 1 / Math.max(Math.abs(dx) / (HALF_X + 2), Math.abs(dy) / (HALF_Y + 2), 1);
+  const start = { x: a.x + cx + dx * tStart, y: a.y + cy + dy * tStart };
+  const end = { x: b.x + cx - dx * tEnd, y: b.y + cy - dy * tEnd };
+  return { d: `M${start.x},${start.y} L${end.x},${end.y}`, curved: false, mid: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 } };
+}
+
+function edgeMarkerEnd(kind) {
+  if (kind === "referred" || kind === "referral") return "url(#relationshipArrowReferred)";
+  if (kind === "can_introduce") return "url(#relationshipArrowIntro)";
+  return "url(#relationshipArrow)";
+}
+
+function buildGraphLines({ edges, visiblePositions, viewNodes, width, svg }) {
+  const cx = NODE_WIDTH / 2;
+  const cy = NODE_HEIGHT / 2;
+  const buckets = {
+    neutralStraight: [],
+    neutralCurved: [],
+    semanticCurved: [],
+    semanticStraight: [],
+  };
+  for (const e of edges) {
+    const a = visiblePositions.get(e.from);
+    const b = visiblePositions.get(e.to);
+    const { d, curved, mid } = computeEdgePath(a, b, width);
+    const label = EDGE_LABELS[e.kind];
+    const introducer = e.via && viewNodes.find((node) => node.id === e.via)?.name;
+    const isSemantic = e.kind === "referred" || e.kind === "referral" || e.kind === "can_introduce";
+    const edge = svg("path", {
+      class: "relationship-edge",
+      "data-kind": e.kind,
+      "data-edge-from": e.from,
+      "data-edge-to": e.to,
+      "data-edge-via": e.via || "",
+      d,
+      "marker-end": edgeMarkerEnd(e.kind),
+    }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
+    const key = `${isSemantic ? "semantic" : "neutral"}${curved ? "Curved" : "Straight"}`;
+    if (curved || isSemantic) buckets[key].push(svg("path", { class: "relationship-edge-halo", "aria-hidden": "true", d }));
+    buckets[key].push(edge);
+    if (e.via) {
+      const v = visiblePositions.get(e.via);
+      buckets.neutralStraight.push(svg("path", {
+        class: "relationship-edge",
+        d: `M${v.x + cx},${v.y + cy}L${mid.x},${mid.y}`,
+        "stroke-dasharray": "3 5",
+      }, svg("title", null, "Introducer")));
+    }
+  }
+  return [
+    ...buckets.neutralStraight,
+    ...buckets.neutralCurved,
+    ...buckets.semanticCurved,
+    ...buckets.semanticStraight,
+  ];
+}
+
+function buildGraphDefs(svg) {
+  const arrowMarker = (id, path) =>
+    svg("marker", { id, markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 10.5, markerHeight: 10.5, orient: "auto-start-reverse" }, path);
+  return svg("defs", null,
+    arrowMarker("relationshipArrow", svg("path", { class: "relationship-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
+    arrowMarker("relationshipArrowReferred", svg("path", { class: "relationship-arrow relationship-arrow-referred", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
+    arrowMarker("relationshipArrowIntro", svg("path", { class: "relationship-arrow relationship-arrow-intro", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
+    arrowMarker("relationshipArrowActive", svg("path", { class: "relationship-arrow relationship-arrow-active", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" })),
+  );
+}
+
+function buildGraphNodes({ nodes, visiblePositions, svg, el }) {
+  const icons = { vendor: "◇", client: "○", lead: "◎", deal: "▣", contact: "◉" };
+  return nodes.map((n) => {
+    const p = visiblePositions.get(n.id);
+    const territory = n.territory || "";
+    return svg("g", {
+      class: "relationship-node",
+      "data-node": n.id,
+      "data-kind": n.kind,
+      role: "button",
+      tabindex: 0,
+      "aria-label": `Open ${[NODE_LABELS[n.kind], n.name, territory].filter(Boolean).join(", ")}`,
+      transform: `translate(${p.x} ${p.y})`,
+    },
+      svg("rect", { width: NODE_WIDTH, height: NODE_HEIGHT, rx: 12 }),
+      svg("text", { "aria-hidden": "true", class: "node-icon", x: 12, y: 23 }, icons[n.kind]),
+      svg("text", { class: "node-kind", x: 38, y: 22 }, `${NODE_LABELS[n.kind]} `),
+      svg("foreignObject", { x: 12, y: 28, width: NODE_WIDTH - 24, height: NODE_HEIGHT - 34 },
+        el("div", { xmlns: "http://www.w3.org/1999/xhtml" },
+          el("div", { class: "node-name", title: n.name }, `${n.name} `),
+          el("div", { class: "node-territory", title: territory }, territory),
+        ),
+      ),
+    );
+  });
+}
+
+function buildReferralCards({ referrals, viewNodes, el, svg }) {
+  const max = Math.max(1, ...referrals.map((r) => r.deals));
+  return [...referrals]
+    .sort((a, b) => b.deals - a.deals || a.node_id.localeCompare(b.node_id))
+    .map((r) => {
+      const n = viewNodes.find((node) => node.id === r.node_id);
+      const unresolved = r.deals - r.won - r.lost;
+      return el("button", { type: "button", class: "relationship-card relationship-referral", "data-node": n.id },
+        el("strong", null, n.name),
+        el("b", null, r.deals),
+        el("span", null, NODE_LABELS[n.kind]),
+        r.win_rate === null ? null : el("span", { class: "referral-rate" }, `${Math.round(r.win_rate * 100)}% win rate`),
+        svg("svg", { viewBox: "0 0 300 16", role: "img", "aria-label": `${r.deals} recorded deals sent; ${r.won} won, ${r.lost} lost, ${unresolved} unresolved` },
+          svg("rect", { class: "referral-track", width: 300, height: 10, rx: 5 }),
+          svg("rect", { width: (r.deals / max) * 300, height: 10, rx: 5, class: "referral-fill" }),
+        ),
+        el("small", null, `${r.won} won · ${r.lost} lost · ${unresolved} open`),
+      );
+    });
+}
+
+function bindCanvasNodeHandlers({ canvas, visiblePositions, width, height, zoom, cols, positions, open, highlight, getFocus, render }) {
+  for (const g of canvas.querySelectorAll("[data-node]")) {
+    g.onclick = () => {
+      if (!g.dataset.dragged) open(g.dataset.node, g);
+      delete g.dataset.dragged;
+    };
+    g.onkeydown = (e) => {
+      if (["Enter", " "].includes(e.key)) {
+        e.preventDefault();
+        open(g.dataset.node, g);
+      }
+    };
+    g.onpointerdown = (e) => {
+      if (e.button !== 0) return;
+      g.setPointerCapture(e.pointerId);
+      const start = { x: e.clientX, y: e.clientY };
+      const p = visiblePositions.get(g.dataset.node);
+      const rect = g.ownerSVGElement.getBoundingClientRect();
+      g.onpointermove = (event) => {
+        const dx = ((event.clientX - start.x) * width) / rect.width / zoom;
+        const dy = ((event.clientY - start.y) * height) / rect.height / zoom;
+        if (Math.abs(dx) + Math.abs(dy) > 5) g.dataset.dragged = "true";
+        const next = {
+          x: Math.max(0, Math.min(width - NODE_WIDTH, p.x + dx)),
+          y: Math.max(0, Math.min(height - NODE_HEIGHT, p.y + dy)),
+        };
+        positions.set(`${cols}:${g.dataset.node}`, next);
+        g.setAttribute("transform", `translate(${next.x} ${next.y})`);
+      };
+      g.onpointerup = () => {
+        g.onpointermove = null;
+        if (g.dataset.dragged) render();
+      };
+    };
+    g.onmouseenter = () => highlight(g.dataset.node);
+    g.onmouseleave = () => highlight(getFocus());
+    g.onfocus = () => highlight(g.dataset.node);
+  }
 }
 
 export function mountRelationshipNetwork({
@@ -74,7 +281,7 @@ export function mountRelationshipNetwork({
     zoom = 1,
     drawnWidth = 0,
     positions = new Map();
-  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / 200));
+  const networkColumns = () => Math.max(2, Math.floor(($("networkCanvas").clientWidth - 20) / COL_STEP));
   const params = new URLSearchParams(window.location.search);
   const currentFilters = {
     q: params.get("q") || "",
@@ -186,69 +393,15 @@ export function mountRelationshipNetwork({
     // As many columns as the pane fits at full size, so the network never slides sideways.
     // The drawing is as wide as the pane, so a node keeps its size; the columns sit in its middle.
     const cols = networkColumns(),
-      height = Math.max(155, Math.ceil(graph.nodes.length / cols) * 125 + 30),
-      width = Math.max(cols * 200 + 20, $("networkCanvas").clientWidth);
+      height = Math.max(NODE_HEIGHT + 72, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 52),
+      width = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
     drawnWidth = $("networkCanvas").clientWidth;
     const visiblePositions = canvasPositions({ nodes: graph.nodes, cols, width, positions });
-    const lines = graph.edges
-      .map((e) => {
-        const a = visiblePositions.get(e.from),
-          b = visiblePositions.get(e.to),
-          dx = b.x - a.x,
-          dy = b.y - a.y,
-          t = 1 / Math.max(Math.abs(dx) / 84, Math.abs(dy) / 40, 1),
-          start = { x: a.x + 80 + dx * t, y: a.y + 35 + dy * t },
-          end = { x: b.x + 80 - dx * t, y: b.y + 35 - dy * t };
-        const label = EDGE_LABELS[e.kind];
-        const introducer = e.via && view.nodes.find((node) => node.id === e.via)?.name;
-        const edge = svg("path", {
-          class: "relationship-edge",
-          "data-kind": e.kind,
-          "data-edge-from": e.from,
-          "data-edge-to": e.to,
-          "data-edge-via": e.via || "",
-          d: `M${start.x},${start.y} L${end.x},${end.y}`,
-          "marker-end": "url(#relationshipArrow)",
-        }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
-        if (!e.via) return edge;
-        const v = visiblePositions.get(e.via);
-        return [edge, svg("path", {
-          class: "relationship-edge",
-          d: `M${v.x + 80},${v.y + 35}L${(a.x + b.x) / 2 + 80},${(a.y + b.y) / 2 + 35}`,
-          "stroke-dasharray": "3 5",
-        }, svg("title", null, "Introducer"))];
-      });
-    const nodes = graph.nodes.map((n) => {
-      const p = visiblePositions.get(n.id);
-      const territory = n.territory || "";
-      return svg("g", {
-        class: "relationship-node",
-        "data-node": n.id,
-        "data-kind": n.kind,
-        role: "button",
-        tabindex: 0,
-        "aria-label": `Open ${[NODE_LABELS[n.kind], n.name, territory].filter(Boolean).join(", ")}`,
-        transform: `translate(${p.x} ${p.y})`,
-      },
-        svg("rect", { width: 160, height: 74, rx: 12 }),
-        svg("text", { "aria-hidden": "true", class: "node-icon", x: 12, y: 24 },
-          { vendor: "◇", client: "○", lead: "◎", deal: "▣", contact: "◉" }[n.kind]),
-        svg("text", { class: "node-kind", x: 39, y: 23 }, `${NODE_LABELS[n.kind]} `),
-        svg("foreignObject", { x: 12, y: 32, width: 136, height: 38 },
-          el("div", { xmlns: "http://www.w3.org/1999/xhtml" },
-            el("div", { class: "node-name", title: n.name }, `${n.name} `),
-            el("div", { class: "node-territory", title: territory }, territory),
-          ),
-        ),
-      );
-    });
+    const lines = buildGraphLines({ edges: graph.edges, visiblePositions, viewNodes: view.nodes, width, svg });
+    const nodes = buildGraphNodes({ nodes: graph.nodes, visiblePositions, svg, el });
     $("networkCanvas").replaceChildren(nodes.length
       ? svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-labelledby": "networkHeading", "aria-describedby": "networkSummary" },
-          svg("defs", null,
-            svg("marker", { id: "relationshipArrow", viewBox: "0 0 10 10", refX: 10, refY: 5, markerWidth: 6, markerHeight: 6, orient: "auto-start-reverse" },
-              svg("path", { class: "relationship-arrow", d: "M0 0L10 5L0 10" }),
-            ),
-          ),
+          buildGraphDefs(svg),
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
         )
       : empty("No matching relationships"));
@@ -270,27 +423,10 @@ export function mountRelationshipNetwork({
       ? intros.map((s) => el("button", { type: "button", class: "relationship-card", "data-node": s.to },
           el("span", { class: "intro-route" }, introductionRouteLabel(s.path)),
           el("strong", null, s.reason),
-          el("small", null, "Willingness unconfirmed"),
+          el("small", null, "Introducer willingness unconfirmed"),
         ))
       : [empty("No offered introductions")]));
-    const max = Math.max(1, ...view.referrals.map((r) => r.deals));
-    const referrals = [...view.referrals]
-      .sort((a, b) => b.deals - a.deals || a.node_id.localeCompare(b.node_id))
-      .map((r) => {
-        const n = view.nodes.find((n) => n.id === r.node_id);
-        const unresolved = r.deals - r.won - r.lost;
-        return el("button", { type: "button", class: "relationship-card relationship-referral", "data-node": n.id },
-          el("strong", null, n.name),
-          el("b", null, r.deals),
-          el("span", null, NODE_LABELS[n.kind]),
-          r.win_rate === null ? null : el("span", { class: "referral-rate" }, `${Math.round(r.win_rate * 100)}% win rate`),
-          svg("svg", { viewBox: "0 0 300 16", role: "img", "aria-label": `${r.deals} recorded deals sent; ${r.won} won, ${r.lost} lost, ${unresolved} unresolved` },
-            svg("rect", { class: "referral-track", width: 300, height: 10, rx: 5 }),
-            svg("rect", { width: (r.deals / max) * 300, height: 10, rx: 5, class: "referral-fill" }),
-          ),
-          el("small", null, `${r.won} won · ${r.lost} lost · ${unresolved} open`),
-        );
-      });
+    const referrals = buildReferralCards({ referrals: view.referrals, viewNodes: view.nodes, el, svg });
     $("networkReferrals").replaceChildren(...(referrals.length ? referrals : [empty("No deal referrals recorded")]));
     for (const id of [
       "networkNodes",
@@ -298,48 +434,19 @@ export function mountRelationshipNetwork({
       "networkReferrals",
     ])
       wireCards($(id));
-    $("networkCanvas")
-      .querySelectorAll("[data-node]")
-      .forEach((g) => {
-        g.onclick = () => {
-          if (!g.dataset.dragged) open(g.dataset.node, g);
-          delete g.dataset.dragged;
-        };
-        g.onkeydown = (e) => {
-          if (["Enter", " "].includes(e.key)) {
-            e.preventDefault();
-            open(g.dataset.node, g);
-          }
-        };
-        g.onpointerdown = (e) => {
-          if (e.button !== 0) return;
-          g.setPointerCapture(e.pointerId);
-          const svg = g.ownerSVGElement,
-            start = { x: e.clientX, y: e.clientY },
-            p = visiblePositions.get(g.dataset.node);
-          const rect = svg.getBoundingClientRect();
-          g.onpointermove = (event) => {
-            const dx = ((event.clientX - start.x) * width) / rect.width / zoom,
-              dy = ((event.clientY - start.y) * height) / rect.height / zoom;
-            if (Math.abs(dx) + Math.abs(dy) > 5) g.dataset.dragged = "true";
-            const next = {
-              x: Math.max(0, Math.min(width - 160, p.x + dx)),
-              y: Math.max(0, Math.min(height - 74, p.y + dy)),
-            };
-            positions.set(`${cols}:${g.dataset.node}`, next);
-            g.setAttribute("transform", `translate(${next.x} ${next.y})`);
-          };
-          g.onpointerup = () => {
-            g.onpointermove = null;
-            if (g.dataset.dragged) {
-              render();
-            }
-          };
-        };
-        g.onmouseenter = () => highlight(g.dataset.node);
-        g.onmouseleave = () => highlight(focus);
-        g.onfocus = () => highlight(g.dataset.node);
-      });
+    bindCanvasNodeHandlers({
+      canvas: $("networkCanvas"),
+      visiblePositions,
+      width,
+      height,
+      zoom,
+      cols,
+      positions,
+      open,
+      highlight,
+      getFocus: () => focus,
+      render,
+    });
     highlight(focus);
   };
   const render = () => {
@@ -349,7 +456,9 @@ export function mountRelationshipNetwork({
   };
   const paintOwners = () => {
     const host = $("networkOwner");
-    const owners = [...new Set((snapshot?.nodes || []).map((n) => n.owner).filter(Boolean))].sort();
+    const partnerRank = { joe: 0, dell: 1 };
+    const owners = [...new Set((snapshot?.nodes || []).map((n) => n.owner).filter(Boolean))]
+      .sort((a, b) => (partnerRank[a] ?? 9) - (partnerRank[b] ?? 9) || a.localeCompare(b));
     if (currentFilters.owner && !owners.includes(currentFilters.owner)) owners.push(currentFilters.owner);
     // Rebuilding only when the owners change keeps focus on a chosen chip across refreshes.
     if (host.dataset.owners !== owners.join(",")) {

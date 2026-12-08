@@ -22,16 +22,13 @@
 <body>
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <a class="skip" href="#main">Skip to the calendar</a>
-  <div data-layout-slot="status">
-
-
-
-    <div class="global-controls pref-icons" role="group" aria-label="Presentation">
-      <p id="prefsLive" class="sr-only" aria-live="polite"></p>
-    </div>
-  </div>
 
   <main id="main" class="shell">
+    <div data-layout-slot="status">
+      <div class="global-controls pref-icons" role="group" aria-label="Presentation">
+        <p id="prefsLive" class="sr-only" aria-live="polite"></p>
+      </div>
+    </div>
     <p class="sr-only" id="calLive" aria-live="polite" role="status">Updating…</p>
 
     <section class="cal-board" aria-labelledby="calPeriod">
@@ -75,7 +72,7 @@
               <button type="button" data-owner="dell" aria-pressed="false">Dell</button>
             </div>
           </div>
-          <div class="cal-list" id="calList" role="region" aria-labelledby="calPeriod" tabindex="0"></div>
+          <div class="cal-list" id="calList" role="region" aria-label="Upcoming critical dates" tabindex="0"></div>
           <div class="cal-list-footer">
             <p id="calListStatus" role="status">Reading Calendar List…</p>
             <button class="btn" type="button" id="calListMore" hidden>Show more</button>
@@ -101,7 +98,7 @@
     </section>
   </main>
 
-  <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>
+  <div id="receiptDock" class="receipt-dock" role="region" aria-label="Command feedback"></div>
   <footer class="shell"><p class="small">DoctorCRE · Calendar · </p></footer>
   <script type="module" src="/js/calendar.js"></script>
 </body>

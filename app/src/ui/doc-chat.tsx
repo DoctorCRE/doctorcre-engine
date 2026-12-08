@@ -1825,7 +1825,12 @@ function AnswerTableBlock({ table }: { table: AnswerTable }) {
   return (
     <div className="doc-chat__table-block">
       <CopyButton label="Copy table" clip={() => answerTableClip(table)} />
-      <div className="doc-chat__table-scroll">
+      <div
+        className="doc-chat__table-scroll"
+        ref={(node) => {
+          if (node) node.tabIndex = 0;
+        }}
+      >
         <table className="doc-chat__table">
           <thead>
             <tr>
@@ -6296,19 +6301,25 @@ function DocChat() {
                   <Icon path={icons.find} />
                 </button>
               )}
-              {modelPicker && (
-                <button
-                  className="btn doc-chat__model-trigger"
-                  ref={modelPickerButton}
-                  type="button"
-                  aria-label="Choose Doc model"
-                  aria-haspopup="dialog"
-                  onClick={() => setModelPickerOpen(true)}
-                >
-                  {chosenModel?.label ??
-                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model")}
-                </button>
-              )}
+              {modelPicker &&
+                (() => {
+                  const modelLabel =
+                    chosenModel?.label ??
+                    (firstChoice && firstReport ? providerNames[firstChoice.provider] : "Choose model");
+                  return (
+                    <button
+                      className="btn doc-chat__model-trigger"
+                      ref={modelPickerButton}
+                      type="button"
+                      aria-label={`Choose Doc model: ${modelLabel}`}
+                      title="Choose Doc model"
+                      aria-haspopup="dialog"
+                      onClick={() => setModelPickerOpen(true)}
+                    >
+                      {modelLabel}
+                    </button>
+                  );
+                })()}
               {id && (
                 <>
                   {childParent && (

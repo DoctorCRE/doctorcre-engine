@@ -408,12 +408,13 @@ export function mountLeadsWorkspace(doc = document, client = createLeadBoardClie
     const badge = lead.new_from_email && emailAcknowledgements.get(lead.id) !== "cleared"
       ? el("span", { "class": "lead-email-badge" }, "New from email") : "";
     const outreachAction = reachOutButton(lead);
-    const cardActions = [selectionControl(lead), claimButton(el, lead), el("button", { "type": "button", "data-quick-menu": lead.id, "aria-label": "Quick actions" },
+    const nameId = `lead-name-${lead.id}`;
+    const cardActions = [selectionControl(lead), claimButton(el, lead), el("button", { "type": "button", "data-quick-menu": lead.id, "aria-label": "Quick actions", "aria-describedby": nameId },
       el("span", { "aria-hidden": "true" }, "⋯"),
     )];
     return workCardNode(el, { variant: "tile", className: "lead-card", attributes: { "data-lead-id": lead.id, "data-selected": lead.id === state.selectedId, draggable: editable },
       title: [dragHandle, el("button", { "class": "lead-open", "data-open": lead.id, "aria-pressed": lead.id === state.selectedId },
-        el("span", { "data-lead-name": "" }, leadTitle(lead)),
+        el("span", { "id": nameId, "data-lead-name": "" }, leadTitle(lead)),
       )],
       meta: ownerName(lead.owner),
       status: followUp(lead)?.days_overdue > 0 ? "Follow-up late" : "",

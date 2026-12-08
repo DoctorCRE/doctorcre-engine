@@ -81,11 +81,11 @@
               <input id="deviceOptIn" class="setting-switch" type="checkbox" role="switch" aria-labelledby="deviceOptInName" aria-describedby="deviceOptInHint">
             </label>
             <div class="setting-row" role="group" aria-labelledby="quietHoursName">
-              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint">Device pushes wait until quiet hours end</span></span>
+              <span class="setting-text"><span class="setting-name" id="quietHoursName">Quiet hours</span><span class="setting-hint" id="quietHoursHint">Device pushes wait until quiet hours end · e.g. 10:00 PM to 7:00 AM</span></span>
               <span class="quiet-range">
-                <label class="sr-only" for="quietStart">Quiet hours start</label><input id="quietStart" type="text" autocomplete="off" placeholder="Not set">
+                <label class="sr-only" for="quietStart">Quiet hours start</label><input id="quietStart" type="text" autocomplete="off" placeholder="Not set" aria-describedby="quietHoursHint">
                 <span aria-hidden="true">to</span>
-                <label class="sr-only" for="quietEnd">Quiet hours end</label><input id="quietEnd" type="text" autocomplete="off" placeholder="Not set">
+                <label class="sr-only" for="quietEnd">Quiet hours end</label><input id="quietEnd" type="text" autocomplete="off" placeholder="Not set" aria-describedby="quietHoursHint">
               </span>
             </div>
             <div class="setting-row" id="sweepSchedule" hidden>
@@ -109,7 +109,7 @@
     </div>
   </main>
 
-  <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>
+  <div id="receiptDock" class="receipt-dock" role="region" aria-label="Command feedback"></div>
   <script type="module" src="/js/ui-phone-push.generated.js"></script>
   <script type="module" src="/js/notifications.js"></script>
   <script type="module" src="/js/ui-app-status.generated.js"></script>

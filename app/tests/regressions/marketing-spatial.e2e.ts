@@ -430,7 +430,7 @@ function marketingContrast(browser: Browser) {
         node,
         inside(node, shadow(node)),
       ]),
-      ...pick('[aria-current="date"] h3').map((node): [string, Element, number] => [
+      ...pick('[aria-current="date"] :is(h2, h3)').map((node): [string, Element, number] => [
         "today",
         node,
         inside(node, shadow(node)),

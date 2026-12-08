@@ -246,7 +246,6 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   margin: 0;
   padding-inline: var(--space-4) var(--space-3);
   border-radius: 0;
-  box-shadow: inset 3px 0 0 var(--rail);
   transition: background-color var(--duration-hover) var(--ease-out);
 }
 .home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row + .inbox-row {

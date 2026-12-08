@@ -84,7 +84,7 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
 .doc-link-health :is(p, ul) { margin: 0; }
 .doc-link-health ul { padding-inline-start: var(--space-4); }
 .doc-link-health h3 { margin: var(--space-2) 0 0; color: var(--fg); font: var(--font-weight-strong) var(--font-size-2)/1.3 var(--font-text); }
-.pref-summary { margin-left: auto; color: var(--fg-muted); }
+.pref-summary { margin-left: 0; color: var(--fg-muted); }
 .pref-message { margin-top: var(--space-2); color: var(--status-warn-ink); overflow-wrap: anywhere; }
 .pref-message:empty { display: none; }
 
@@ -198,6 +198,7 @@ label.setting-row { cursor: pointer; transition: background-color var(--duration
   }
   .settings-panes { display: flex; flex-direction: column; }
   .settings-panes > .settings-pane { flex: none; }
+  .settings-pane > * { max-width: 48rem; }
   :is(.settings-nav, .settings-panes, .settings-pane)::-webkit-scrollbar { display: none; }
   /* Solid hairline folds mark groups hidden above or below a pane's frame. */
   :is(.settings-nav, .settings-panes)::before,

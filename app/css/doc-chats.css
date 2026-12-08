@@ -70,17 +70,16 @@
 .doc-chat__view:hover, .doc-chat__row-actions button:hover, .doc-chat__undo button:hover { color: var(--fg); background: var(--surface-2); }
 .doc-chat__view[aria-pressed="true"] { color: var(--fg); background: var(--surface-3); }
 .doc-chat__chats .doc-chat__undo { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); color: var(--fg-muted); }
-.doc-chat__chat-row { display: flex; flex-wrap: wrap; align-items: center; }
-.doc-chat__chat-row > a { flex: 1; min-inline-size: 0; }
-.doc-chat__chat-row:has(> a[aria-current]) { background: var(--surface-3); }
-.doc-chat__chat-row > .doc-chat__rename { flex: 1; margin-inline-start: var(--space-1); }
-.doc-chat__row-menu { flex: none; color: var(--fg-quiet); }
+.doc-chat__chat-row { position: relative; display: flex; flex-wrap: wrap; align-items: center; margin-inline: var(--space-1); }
+.doc-chat__chat-row > a { flex: 1; min-inline-size: 0; padding-inline-end: calc(var(--touch) + var(--space-1)); border-radius: var(--radius-2); }
+.doc-chat__chat-row > .doc-chat__rename { flex: 1; margin-inline: var(--space-1) calc(var(--touch) + var(--space-1)); }
+.doc-chat__row-menu { position: absolute; top: 2px; inset-inline-end: 0; flex: none; color: var(--fg-quiet); }
 .doc-chat__row-menu .app-shell-icon { stroke-width: 3; }
 .doc-chat__row-actions { display: flex; min-inline-size: 0; margin: 0; border: 0; flex-direction: column; flex: 1 0 100%; padding: var(--space-1) var(--space-2) var(--space-2); }
 .doc-chat__row-actions button { text-align: start; }
 .doc-chat__pin { display: inline-grid; flex: none; color: var(--fg-quiet); }
 .doc-chat__pin .app-shell-icon { inline-size: 12px; block-size: 12px; }
-.doc-chat__unread { flex: none; inline-size: var(--space-2); block-size: var(--space-2); border-radius: var(--radius-round); background: var(--fg); }
+.doc-chat__unread { order: 1; flex: none; inline-size: var(--space-2); block-size: var(--space-2); border-radius: var(--radius-round); background: var(--fg); }
 .doc-chat__chat-row[data-unseen] .doc-chat__chat-name { color: var(--fg); font-weight: var(--font-weight-strong); }
 .doc-chat__title-edit { padding: 0; color: inherit; font: inherit; background: transparent; border: 0; border-radius: var(--radius-2); cursor: text; }
 .doc-chat__title-edit:hover { color: var(--fg); }
@@ -100,11 +99,12 @@
 }
 .doc-chat__chat-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .doc-chat__time-short { display: none; }
-.doc-chat__chats time { flex: none; color: var(--fg-quiet); font-size: var(--font-size-1); }
+.doc-chat__chats time { flex: none; order: 2; color: var(--fg-quiet); font-size: var(--font-size-1); }
 .doc-chat__chat-mark {
   display: grid;
   place-items: center;
   flex: none;
+  order: 1;
   inline-size: var(--space-3);
   block-size: var(--space-3);
   color: var(--fg-quiet);
@@ -119,7 +119,7 @@
 }
 @media (prefers-reduced-motion: reduce) { .doc-chat__chat-mark .app-shell-icon { animation: none; } }
 .doc-chat__chats a:hover, .doc-chat__older:hover { color: var(--fg); background: var(--surface-2); }
-.doc-chat__chats a[aria-current] { color: var(--fg); background: var(--surface-3); box-shadow: inset 3px 0 0 var(--fg); }
+.doc-chat__chats a[aria-current] { color: var(--fg); background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-muted); }
 #docChats > ul > li > a:focus-visible { outline-color: var(--accent-ink); outline-offset: calc(-1 * var(--focus-width)); }
 .doc-chat__chats p { margin: var(--space-2); color: var(--fg-quiet); }
 .doc-chat__older { inline-size: 100%; font: inherit; color: var(--fg-quiet); background: transparent; border: 0; cursor: pointer; }
@@ -150,7 +150,7 @@
   border-block-end: var(--hairline-width) solid var(--doc-edge);
 }
 .doc-chat__visual { min-inline-size: 0; }
-.doc-chat__visual h3 { margin: 0 0 var(--space-2); font-size: inherit; }
+.doc-chat__visual :is(h2, h3) { margin: 0 0 var(--space-2); font-size: inherit; }
 .doc-chat__table-scroll { overscroll-behavior-x: contain; }
 .doc-chat__chart { inline-size: 360px; max-inline-size: 100%; color: var(--fg-muted); }
 .doc-chat__chart svg { display: block; inline-size: 100%; }
@@ -522,15 +522,18 @@
     min-block-size: 44px;
   }
   .doc-chat__mac[data-ready] { display: none; }
-  /* A phone wraps the toolbar instead of scrolling it, so no control starts off screen. */
-  .doc-chat__actions { flex-wrap: wrap; overflow-x: visible; }
+  /* Keep the phone toolbar on one compact row at 390px while still allowing narrow 320px viewports to wrap cleanly. */
+  .doc-chat__actions { flex-wrap: wrap; justify-content: flex-start; gap: var(--space-2); overflow-x: visible; }
+  .doc-chat__actions .btn { padding-inline: 6px; font-size: var(--font-size-1); white-space: nowrap; }
   .doc-chat__chats-toggle, .doc-chat__topbar-new { display: inline-grid; }
   /* The phone top bar is only the list icon, the chat's title and the New chat pencil at the right edge. */
   .app-layout-topbar:has(#docTopbar) > :not(#docTopbar) { display: none; }
-  .app-layout-topbar #docTopbar { flex: 1 1 auto; margin: 0; }
+  .app-layout-topbar #docTopbar { flex: 1 1 auto; min-width: 0; margin: 0; }
   .doc-chat__topbar-new { margin-inline-start: auto; }
+  .doc-chat-topbar h1 { flex: 1 1 auto; min-width: 0; }
   .doc-chat-topbar h1:has(.doc-chat__title) :is(.doc-chat__page, .doc-chat__separator) { display: none; }
-  .doc-chat__title { color: var(--fg); font-weight: var(--font-weight-strong); }
+  .doc-chat__title { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg); font-weight: var(--font-weight-strong); }
+  .doc-chat__title-edit { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .doc-chat__chats {
     position: fixed;
     inset: 0 auto var(--layout-bottom) 0;
@@ -542,10 +545,11 @@
     background: var(--surface-1);
     box-shadow: var(--shadow-overlay);
     visibility: hidden;
+    pointer-events: none;
     transform: translateX(-100%);
     transition: transform var(--duration-panel) var(--ease-out), visibility 0s var(--duration-panel);
   }
-  .doc-chat__chats[data-open] { visibility: visible; transform: none; transition: transform var(--duration-panel) var(--ease-out); }
+  .doc-chat__chats[data-open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--duration-panel) var(--ease-out); }
   .doc-chat__scrim { display: block; position: fixed; inset: 0 0 var(--layout-bottom); z-index: 1140; border: 0; background: var(--scrim); }
   .doc-chat__chats ul { margin-inline: calc(-1 * var(--space-2)); }
   /* Lead jobs fold to one line between the conversation and the typing box; opened, they scroll inside a capped panel. */
@@ -574,8 +578,8 @@
   .doc-chat__lead-jobs { max-block-size: 35dvh; }
 }
 /* Touch: links standing alone in tables and saved lines are full tap targets; a link inside a sentence keeps its line. */
-@media (hover: none) and (pointer: coarse) {
-  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a) {
+@media (pointer: coarse) {
+  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a, .doc-chat__sources a) {
     display: inline-flex;
     align-items: center;
     min-block-size: 44px;
@@ -867,7 +871,7 @@
 .doc-chat__job-state[data-state="ready"] { color: var(--status-ok-ink); }
 .doc-chat__job-state[data-state="needs_answer"] { color: var(--status-warn-ink); }
 .doc-chat__job-state[data-state="failed"] { color: var(--status-danger-ink); }
-.doc-chat__lead-jobs :is(.btn, .doc-chat__action) { min-inline-size: 44px; min-block-size: 44px; }
+.doc-chat__lead-jobs :is(.btn, .doc-chat__action) { min-inline-size: var(--touch); min-block-size: var(--touch); }
 
 .doc-chat__vendor-recipients label { display: flex; align-items: center; gap: var(--space-2); min-block-size: max(44px, var(--touch)); overflow-wrap: anywhere; cursor: pointer; }
 .doc-chat__vendor-recipients input { flex: none; accent-color: var(--accent); }

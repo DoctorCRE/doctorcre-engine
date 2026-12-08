@@ -705,7 +705,13 @@ function DiagramBody({ mermaid, sources, title }: Diagram) {
   return (
     <>
       {diagram && (
-        <section className="doc-chat__table-scroll" aria-label={`${title} diagram`}>
+        <section
+          className="doc-chat__table-scroll"
+          aria-label={`${title} diagram`}
+          ref={(node) => {
+            if (node) node.tabIndex = 0;
+          }}
+        >
           {diagram.kind === "flowchart" ? (
             <FlowchartSvg key={mermaid} flowchart={diagram} title={title} />
           ) : (
@@ -728,7 +734,12 @@ function VisualBody({ block }: { block: DocVisual }) {
             label="Copy table"
             clip={() => tableClip({ head: block.columns, rows: block.rows.map((row) => row.map(({ text }) => text)) })}
           />
-          <div className="doc-chat__table-scroll">
+          <div
+            className="doc-chat__table-scroll"
+            ref={(node) => {
+              if (node) node.tabIndex = 0;
+            }}
+          >
             <table className="doc-chat__table">
               <thead>
                 <tr>
@@ -771,7 +782,7 @@ export function DocVisuals({ blocks }: { blocks: readonly DocVisual[] }) {
   const id = useId();
   return snapshotItems(blocks).map(({ item: block, key }) => (
     <section key={key} aria-labelledby={`${id}-${key}`} className="doc-chat__visual">
-      <h3 id={`${id}-${key}`}>{block.title}</h3>
+      <h2 id={`${id}-${key}`}>{block.title}</h2>
       <VisualBody block={block} />
     </section>
   ));

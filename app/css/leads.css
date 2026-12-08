@@ -33,7 +33,7 @@
 .leads-toolbar, .lead-surface { display: contents; }
 .board-status { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
 .freshness { display: flex; align-items: center; gap: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.freshness button { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: var(--font-size-2); }
+.freshness button { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: 18px; line-height: 1; }
 .freshness button:hover { background: var(--surface-2); color: var(--fg); }
 
 /* --- territory ------------------------------------------------------------ */
@@ -132,25 +132,26 @@
 .lead-card:hover { background: var(--surface-3); }
 .lead-card .work-card-meta { align-self: center; overflow: hidden; white-space: var(--meta-wrap, normal); text-overflow: ellipsis; }
 .lead-card [data-quick-menu] { padding-inline: 0; }
-.lead-card .work-card-status { grid-column: 1; grid-row: 3; justify-self: start; color: var(--status-warn-ink); background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); }
+.lead-card .work-card-status { grid-column: 1; grid-row: 4; justify-self: start; white-space: nowrap; color: var(--status-warn-ink); background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); }
 .lead-card .work-card-body { grid-column: 1; }
 .lead-email-badge { justify-self: start; padding: var(--space-1) var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--status-info-ink) 12%, var(--surface-2)); color: var(--status-info-ink); font-size: var(--font-size-1); }
 .lead-card .work-card-actions { display: contents; }
 .lead-card-tools, .lead-card-outreach { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .lead-card { grid-template-columns: var(--card-columns, minmax(0, 1fr) auto); column-gap: var(--space-2); }
 .lead-card-tools { grid-column: var(--tools-column, 2); grid-row: 2; align-self: center; }
-.lead-card-outreach { grid-column: var(--outreach-column, 1 / -1); grid-row: var(--outreach-row, auto); align-self: center; margin-top: var(--outreach-gap, var(--space-1)); }
+.lead-card-outreach { grid-column: var(--outreach-column, 1 / -1); grid-row: var(--outreach-row, 3); align-self: center; margin-top: var(--outreach-gap, var(--space-1)); }
 [data-reach-out] { min-width: var(--touch); }
 [data-reach-out][aria-disabled="true"] { opacity: .5; cursor: wait; }
 .outreach-status:empty { position: absolute; }
 .outreach-status:not(:empty) { color: var(--fg-muted); font-size: var(--font-size-1); }
 .lead-card [data-claim] { padding-inline: var(--space-2); background: transparent; }
 /* When the lane has room, a card is two lines: the name, then the owner with Reach out, Claim and quick actions.
-   The owner keeps at least half the line, so a tap on a card's middle still opens the lead. */
-@container lead-lane (min-width: 21.5rem) {
+   Even at 1440px (6 lanes ~220px), claimed cards group Reach out beside the quick menu on the owner row. */
+@container lead-lane (min-width: 11.5rem) {
   .lead-card:not(:has([data-claim], .directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; }
+  .lead-card:not(:has([data-claim], .directory-select)) [data-reach-out] { padding-inline: var(--space-2); }
 }
-@container lead-lane (min-width: 31rem) {
+@container lead-lane (min-width: 24rem) {
   .lead-card:not(:has(.directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; }
 }
 @container lead-lane (min-width: 36rem) {
@@ -160,6 +161,7 @@
 @media (min-width: 761px) and (hover: hover) and (pointer: fine) {
   .lead-card .drag-handle { opacity: 0; transition: opacity var(--duration-hover) var(--ease-out); }
   .lead-card:is(:hover, :focus-within) .drag-handle { opacity: 1; }
+  .lead-card .work-card-title { padding-right: var(--space-4); }
 }
 .detail-actions:has(button, .auto-move) { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-4); }
 .drag-handle { position: absolute; top: 0; right: 0; display: flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); color: var(--fg-quiet); cursor: grab; touch-action: none; }
@@ -423,7 +425,9 @@ dialog::backdrop { background: var(--scrim); }
   .leads-workspace { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); align-content: start; }
   :is(.leads-workspace, .leads-toolbar, .lead-surface) > * { grid-column: 1 / -1; min-width: 0; }
   .leads-toolbar > .search { grid-area: 1 / 1; margin-bottom: var(--space-2); }
-  .board-status { grid-area: 1 / 2; align-self: start; margin-bottom: var(--space-2); }
+  .leads-toolbar > .search input { padding-inline: var(--space-2); }
+  .board-status { grid-area: 1 / 2; align-self: start; gap: var(--space-1); margin-bottom: var(--space-2); }
+  .board-status :is(button, .territory-entry) { padding-inline: var(--space-2); }
   /* The phone title row only fits the time; the Stage picker already names the total. */
   #leadCount { display: none; }
   .has-app-layout .leads-workspace { --leads-header-offset: calc(var(--touch) + 2 * var(--space-2) + var(--hairline-width)); }
@@ -465,6 +469,7 @@ dialog::backdrop { background: var(--scrim); }
 .lead-open [data-lead-name] { position: relative; z-index: 1; }
 .lead-card button:not(.lead-open), .drag-handle { position: relative; z-index: 1; }
 .lead-card .drag-handle { position: absolute; }
+.leads-workspace .lead-open:focus-visible { outline: none; }
 .lead-open:focus-visible::after { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 
 @media (max-width: 1023px) {

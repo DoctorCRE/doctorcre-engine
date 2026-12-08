@@ -30,7 +30,7 @@ export function Calendar({
             aria-label={label}
             aria-current={day === today ? "date" : undefined}
           >
-            <h3>{day === today ? `${label} · Today` : label}</h3>
+            <h2>{day === today ? `${label} · Today` : label}</h2>
             {post_ids.length === 0 ? (
               <p className="marketing-muted">No posts</p>
             ) : (
@@ -38,6 +38,9 @@ export function Calendar({
                 {post_ids.map((id) => {
                   const post = byId.get(id);
                   if (!post) return null;
+                  const badge = statusBadge(post);
+                  const scheduledTime = centralTime(post.scheduled_at);
+                  const platformLabel = platformLabels[post.platform] ?? words(post.platform);
                   return (
                     <li key={id}>
                       <button
@@ -49,11 +52,11 @@ export function Calendar({
                       >
                         <Thumbnail post={post} />
                         <span className="marketing-row-title">
-                          {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
+                          {badge.label.includes(scheduledTime) ? platformLabel : `${platformLabel} · ${scheduledTime}`}
                         </span>
                         {allPartners && <span className="marketing-muted">{post.owner.name}</span>}
                         <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>
-                        <BadgeView badge={statusBadge(post)} />
+                        <BadgeView badge={badge} />
                       </button>
                     </li>
                   );

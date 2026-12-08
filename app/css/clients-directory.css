@@ -9,7 +9,7 @@ body[data-directory="clients"]:not([data-record-view="page"]) {
 
   /* The tiles are one mosaic: each tile is a cell that draws the seams on its right and below. */
   & #directoryTiles:not([hidden]) { display: flex; flex-direction: column; min-width: 0; }
-  & #directoryTiles .directory-tile-grid { flex: none; grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); align-content: start; gap: var(--hairline-width); }
+  & #directoryTiles .directory-tile-grid { flex: none; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); align-content: start; gap: var(--hairline-width); }
   & #directoryTiles .directory-tile {
     gap: var(--space-2);
     min-height: 0;
@@ -24,9 +24,10 @@ body[data-directory="clients"]:not([data-record-view="page"]) {
   & #directoryTiles .tile-head { flex-wrap: nowrap; align-items: start; }
   & #directoryTiles .tile-name { flex: 1; font-size: var(--font-size-2); }
   & #directoryTiles .tile-count { font-size: var(--font-size-3); line-height: 1; }
+  & #directoryTiles .tile-n { min-width: 0; text-align: left; }
   & #directoryTiles .record-empty { padding: var(--space-3); }
   /* A failed read says so beside a warning edge, so it never reads as an empty directory. */
-  & :is(#directoryTiles, #listRegion) .record-empty[role="alert"] { border-inline-start: 3px solid var(--status-warn-ink); }
+  & :is(#directoryTiles, #listRegion) .record-empty[role="alert"] { border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, var(--surface-1)); background: color-mix(in srgb, var(--status-warn) 7%, var(--surface-1)); border-radius: var(--radius-2); }
 
   /* Search, status counts and selection carry a 3:1 edge; a chosen count adds a ring in the text color, not a tint alone. */
   & #searchInput { border-color: var(--clients-edge); }
@@ -34,7 +35,7 @@ body[data-directory="clients"]:not([data-record-view="page"]) {
   & .filter-count { border-color: var(--clients-edge); }
   & .filter-count[aria-pressed="true"] { border-color: var(--fg); background: var(--surface-3); color: var(--fg); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
   & [data-retry] { border-color: var(--clients-edge); }
-  & .record-row.selected { box-shadow: inset 3px 0 0 var(--fg); }
+  & .record-row.selected { box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-muted); }
   & .record-item > [data-quick-menu] { color: var(--fg-muted); }
 
   /* The card's controls hold 3:1 edges too; a light accent fill is too pale for its edge, so a primary is outlined. */

@@ -127,7 +127,9 @@ function DealsBoardControls({
           if (isDealViewMode(next) && next !== state.view) handlers.onViewChange(next);
         }}
       >
-        {DEAL_VIEWS.filter((item) => state.timelineEnabled || item.value !== "timeline").map((item) => (
+        {DEAL_VIEWS.filter(
+          (item) => state.timelineEnabled || item.value !== "timeline" || state.view === "timeline",
+        ).map((item) => (
           <option key={item.value} value={item.value}>
             {item.label}
           </option>

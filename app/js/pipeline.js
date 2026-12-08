@@ -240,8 +240,11 @@ function dealAttentionHtml(deal) {
   return el("span", { "class": "deal-attention-label", "title": reason }, "Needs attention");
 }
 function ownerMarkHtml(name) {
-  return el("span", { "class": "owner", "title": `Owner: ${name}` },
-    el("span", { "aria-hidden": "true" }, name === 'Unassigned' ? '?' : name.slice(0, 1)),
+  const unassigned = name === 'Unassigned';
+  return el("span", { "class": "owner", "title": `Owner: ${name}`, ...(unassigned ? { "data-unassigned": "true" } : null) },
+    unassigned
+      ? [el("span", { "class": "owner-short", "aria-hidden": "true" }, "?"), el("span", { "class": "owner-word", "aria-hidden": "true" }, "Unassigned")]
+      : el("span", { "aria-hidden": "true" }, name.slice(0, 1)),
     el("span", { "class": "sr-only" }, "Owner: ", name),
   );
 }

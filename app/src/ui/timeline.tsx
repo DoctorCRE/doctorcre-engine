@@ -1188,7 +1188,14 @@ export function Timeline({
       </p>
       <span ref={probe} className="timeline-bar timeline-probe" aria-hidden="true" />
       {toolsHost ? createPortal(tools, toolsHost) : tools}
-      <section className="timeline-scroll" ref={scroller} aria-label="Timeline" tabIndex={-1}>
+      <section
+        className="timeline-scroll"
+        ref={(node) => {
+          scroller.current = node;
+          if (node) node.tabIndex = 0;
+        }}
+        aria-label="Timeline"
+      >
         <div className="timeline-canvas">
           <div className="timeline-head">
             <div className="timeline-corner" ref={corner}>

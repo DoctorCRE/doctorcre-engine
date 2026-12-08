@@ -28,6 +28,7 @@
 .anniversary-table th { background: var(--surface-1); color: var(--fg-muted); font-weight: var(--font-weight-strong); }
 .anniversary-table :is(th, td):last-child { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .anniversary-table time { font-variant-numeric: tabular-nums; }
+.anniversary-table td a { font-size: var(--font-size-2); text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, currentColor 50%, transparent); }
 @media (pointer: coarse) {
   .anniversary-table a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); }
 }
