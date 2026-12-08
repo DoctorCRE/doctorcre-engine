@@ -12634,7 +12634,16 @@ create table marketing_inquiry (
 	constraint marketing_inquiry_reachable check (num_nonnulls(email, phone) >= 1),
 	constraint marketing_inquiry_outcome_names_party check ((outcome = 'needs_review') = (party_id is null)),
 	constraint marketing_inquiry_link_for_post foreign key (link_code, post_id) references tracked_link (code, post_id),
-	constraint marketing_inquiry_link_for_offer foreign key (link_code, offer) references tracked_link (code, offer)
+	constraint marketing_inquiry_link_for_offer foreign key (link_code, offer) references tracked_link (code, offer),
+	heard_about text,
+	sms_opt_in boolean not null default false,
+	sms_opt_in_at timestamptz,
+	sms_opt_in_route text,
+	sms_consent_version text,
+	constraint marketing_inquiry_sms_consent_complete check (
+		(not sms_opt_in and sms_opt_in_at is null and sms_opt_in_route is null and sms_consent_version is null)
+		or (sms_opt_in and sms_opt_in_at is not null and sms_opt_in_route is not null and sms_consent_version is not null)
+	)
 );
 
 create index marketing_inquiry_party_time on marketing_inquiry (party_id, received_at) where party_id is not null;

@@ -22,6 +22,8 @@ const fields = [
 	"city",
 	"timing",
 	"note",
+	"heard_about",
+	"sms_opt_in",
 ] as const satisfies readonly InquiryField[];
 const controls = new Set(["nonce", "website", "cf-turnstile-response"]);
 

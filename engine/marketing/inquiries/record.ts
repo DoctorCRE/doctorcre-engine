@@ -67,6 +67,11 @@ async function saveInquiry(tx: Transaction<DB>, record: InquiryRecord) {
 			city: record.city ?? null,
 			timing: record.timing ?? null,
 			note: record.note ?? null,
+			heard_about: record.heard_about ?? null,
+			sms_opt_in: record.sms_opt_in !== undefined,
+			sms_opt_in_at: record.sms_opt_in ? stamped : null,
+			sms_opt_in_route: record.sms_opt_in ? `/inquire/${record.code}` : null,
+			sms_consent_version: record.sms_opt_in ?? null,
 			outcome: outcomeOf(matches.length),
 			party_id,
 		})

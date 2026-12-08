@@ -76,14 +76,14 @@ before(async () => {
 		insert into marketing_attribution (party_id, post_id, how, link_code)
 		values ('${prospect}', '${id(201)}', 'tracked_link', 'aud0001');
 		insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, phone,
-			practice_name, city, timing, note, outcome, party_id) values
+			practice_name, city, timing, note, heard_about, outcome, party_id) values
 			('${newLead}', '2027-01-10T15:00:00Z', 'aud0001', '${id(201)}', 'lease_timeline_audit',
-				'Dr. Example Prospect', 'prospect@example.test', null, null, null, null, null, 'new_lead', '${prospect}'),
+				'Dr. Example Prospect', 'prospect@example.test', null, null, null, null, null, null, 'new_lead', '${prospect}'),
 			('${knownContact}', '2027-01-11T15:00:00Z', 'aud0003', '${id(201)}', 'lease_timeline_audit',
-				'Dr. Example Prospect', 'prospect@example.test', null, null, null, 'not_sure', null, 'known_contact', '${prospect}'),
+				'Dr. Example Prospect', 'prospect@example.test', null, null, null, 'not_sure', null, null, 'known_contact', '${prospect}'),
 			('${needsReview}', '2027-01-12T15:04:00Z', 'aud0003', '${id(201)}', 'lease_timeline_audit',
 				'Dr. Example Prospect', 'office@pine.example.test', '+12025550143', 'Oak Dental', 'Harbor City',
-				'one_to_three_years', 'Renewal is next spring.', 'needs_review', null);
+				'one_to_three_years', 'Renewal is next spring.', 'A colleague shared it in a group chat.', 'needs_review', null);
 		commit;
 	`);
 });
@@ -132,6 +132,7 @@ test("partners list unseen inquiries newest first with their source and matches"
 		city: "Harbor City",
 		timing: "one_to_three_years",
 		note: "Renewal is next spring.",
+		heard_about: "A colleague shared it in a group chat.",
 	});
 	const party = { party_id: prospect, name: "Dr. Example Prospect" };
 	assert.deepEqual(
@@ -139,8 +140,13 @@ test("partners list unseen inquiries newest first with their source and matches"
 		[party, [], paid],
 	);
 	assert.deepEqual(
-		[inquiries[2]?.party, inquiries[2]?.matches, inquiries[2]?.source],
-		[party, [], { ...source, ad_id: null, ad_name: null }],
+		[
+			inquiries[2]?.party,
+			inquiries[2]?.matches,
+			inquiries[2]?.source,
+			inquiries[2]?.heard_about,
+		],
+		[party, [], { ...source, ad_id: null, ad_name: null }, null],
 	);
 });
 

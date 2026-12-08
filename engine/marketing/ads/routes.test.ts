@@ -191,6 +191,41 @@ const draftResponse = z.strictObject({
 		.regex(/^https:\/\/engine\.example\.test\/go\/[a-z0-9]{7}$/),
 });
 
+test("ad drafts refuse clinical destination URLs and save neutral ones", () =>
+	withDatabase(async ({ db }, env) => {
+		const draft = {
+			...key(1),
+			post_id: postId,
+			name: "Example ad",
+			version: {
+				...state.version,
+				starts_at: new Date(Date.now() + 2 * 86400000).toISOString(),
+				ends_at: new Date(Date.now() + 5 * 86400000).toISOString(),
+			},
+		};
+		await answer(
+			await call(
+				"",
+				{
+					...draft,
+					destination:
+						"https://example.test/new-patient-special?utm_campaign=patients",
+				},
+				env,
+			),
+			422,
+			{ error: "ad_rules", codes: ["destination_not_neutral"] },
+		);
+		const destination = "https://example.test/inquire/lease-review";
+		const response = await call("", { ...draft, destination }, env);
+		assert.equal(response.status, 201);
+		const saved = draftResponse.parse(await response.json());
+		assert.deepEqual(
+			(await db.query("select ad_id, destination from tracked_link")).rows,
+			[{ ad_id: saved.ad_id, destination }],
+		);
+	}));
+
 test("an ad can mint an offer link, with a replay returning the same link", () =>
 	withDatabase(async ({ db }, env) => {
 		const offer = "lease_timeline_audit";

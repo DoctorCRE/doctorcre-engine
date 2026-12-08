@@ -4,9 +4,21 @@ What partners and prospects see. The build adds **Leads from marketing** to the 
 
 ## Inquiry page (public)
 
-Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). One column, the offer label as the heading and its one-sentence ask under it. Fields in this order, each with a visible label: **Your name**, **Email**, **Phone**, **Practice name**, **City**, **When does your lease end?** (Within 12 months, 1–3 years, More than 3 years, Not sure), **Anything we should know?**. A line under Email and Phone says "Email or phone — whichever you prefer." The Turnstile widget sits above **Send**. A short consent line sits under the button (wording is Q5).
+Served on the dedicated `go` host (`MARKETING_INQUIRY_ORIGIN`). The form uses one column with the offer label as its heading and the offer's ask below it. The fields appear in this order.
 
-On a phone the whole form fits a scroll of the page with no sideways scroll; inputs are at least 16 pixels so iOS does not zoom. Errors appear in place under each field and in a summary at the top that takes focus. After sending, the thanks page says "Thanks. Your advisor will be in touch." and nothing else that the prospect typed. When `MARKETING_INQUIRY_DISCLOSURE` is set, the form and thanks pages end with that brokerage disclosure line; DoctorCRE is software, not a brokerage, so the pages never name it as one.
+1. **Your name (required)**
+2. **Email (optional)**
+3. **Phone (optional)**
+4. **Practice name (optional)**
+5. **City (optional)**
+6. **When does your lease end? (optional)** with choices Within 12 months, 1–3 years, More than 3 years, and Not sure.
+7. **Anything we should know? (optional)**
+8. **Where did you first see or hear about us? (optional)** (`heard_about`)
+9. The `sms_opt_in` checkbox starts unchecked. Its label reads "I agree to receive text messages about this inquiry at the phone number I provide. Reply STOP to opt out. (optional)"
+
+The hint below Email and Phone reads "Enter at least one contact method." The Turnstile widget follows the fields. When `MARKETING_INQUIRY_DISCLOSURE` is set, the brokerage disclosure appears prominently directly above **Send**. The general contact consent line sits below **Send**.
+
+On a phone the form scrolls vertically. Input text is at least 16 pixels to prevent iOS from zooming. Errors appear below the affected fields and in a summary at the top that takes focus. The thanks page says "Thanks. Your advisor will be in touch." and shows the brokerage disclosure when configured. The thanks page omits the submitted values.
 
 Error pages never name the database, Turnstile or the reason a submission matched. Every accepted submission gets the same thanks page.
 
