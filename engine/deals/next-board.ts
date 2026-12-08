@@ -706,7 +706,7 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 			() => sql<{ deal_id: string }>`(
 			select deal_id, jsonb_agg(jsonb_build_object('phase', phase, 'from_on',
 				case when not (changed_by_job is not distinct from 'old_system'
-					and happened_at = changed_at and prior_phase is null)
+					and happened_at = changed_at and source_event_id is null and prior_phase is null)
 					then (happened_at at time zone 'America/Chicago')::date end,
 				'to_on', (next_at at time zone 'America/Chicago')::date) order by happened_at) as spans
 			from board_phase_events group by deal_id)`,
