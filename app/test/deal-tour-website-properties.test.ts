@@ -71,7 +71,6 @@ for (const hasSite of [true, false]) {
       dealId: deal,
       properties: [{ id: other, name: "Deal-only property", address: "9 Example Way" }],
       tourSaved() {},
-      counted() {},
       async request(path, init) {
         if (path === plans && init?.method === "POST") {
           assert.ok(typeof init.body === "string");
@@ -165,9 +164,6 @@ test("planned Tour reads honor Retry-After and disposal cancels a pending retry"
   const panel = mountDealTourPlans(root, {
     dealId: deal,
     tourSaved() {},
-    counted() {
-      assert.fail("disposed read reached the screen");
-    },
     async request(path) {
       assert.equal(path, plans);
       reads++;

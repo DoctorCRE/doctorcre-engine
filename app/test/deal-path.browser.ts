@@ -167,6 +167,10 @@ async function openDeal(
     if (pathname.includes("/client-portal/")) portalReads.push(pathname);
   });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
+  await page.locator(".deal-path").waitFor({ state: "attached" });
+  // The Command Center keeps the path in Edit details; a deal read without email follow-ups shows it inline.
+  const details = page.getByRole("button", { name: "Edit details" });
+  if (await details.count()) await details.click();
   await page.locator(".deal-path").waitFor();
   await page.waitForLoadState("networkidle");
   assert.deepEqual(portalReads, [], "the Overview does not load the Client portal tab");
@@ -330,7 +334,7 @@ test("phase popover closes on second click, outside click and Escape, and ignore
 
   await legal.click();
   await ask.waitFor();
-  await page.locator("#panelTitle").click();
+  await page.getByRole("heading", { name: "Deal details" }).click();
   assert.equal(await ask.count(), 0, "clicking outside closes the popover");
   assert.equal(await legal.evaluate((node) => node === document.activeElement), true, "outside click returns focus");
 
@@ -368,15 +372,14 @@ test("unavailable checklist says so instead of Nothing listed, and deals without
   assert.equal(await path.locator(".deal-path-tile").count(), 8);
 });
 
-test("Park is a button at the bottom and a parked deal shows Revive at the top", async (t) => {
+test("Park deal opens the park form and a parked deal shows Revive at the top", async (t) => {
   const open = await openDeal(t, { width: 1440, height: 772 });
-  const overview = open.page.locator("#workspace-overview");
-  const park = overview.locator(".deal-park-line");
-  assert.equal(await park.locator("button[data-open-park]").textContent(), "Park deal");
-  const last = await overview.evaluate(
-    (section) => section.lastElementChild?.lastElementChild?.lastElementChild?.className,
-  );
-  assert.equal(last, "deal-park-line", "Park ends the last column of Overview");
+  await open.page
+    .getByRole("dialog", { name: "Deal details" })
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await open.page.getByRole("region", { name: "Quick actions" }).getByRole("button", { name: "Park deal" }).click();
+  await open.page.locator("#detailParkDialog[open]").waitFor();
   const parked = await openDeal(t, { width: 1440, height: 772 }, { parked: true });
   const line = parked.page.locator(".deal-parked-line");
   assert.match((await line.textContent()) ?? "", /Client paused.*Waiting on the partner's buy-in.*Parked on/);

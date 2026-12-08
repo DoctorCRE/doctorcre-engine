@@ -171,7 +171,7 @@ async function chipVisible(activity: Locator, name: string) {
   });
 }
 
-test("deal Activity separates tabs, opens call notes and follows Overview Communication links", async (t) => {
+test("deal Activity separates tabs, opens call notes and returns from Overview's All activity", async (t) => {
   const notes: { id: string; kind: string; text: string; actor: string; created_at: string }[] = [];
   let variant: "many" | "none" | "saved" = "many";
   const server = await startWorkerFixture({
@@ -316,16 +316,10 @@ test("deal Activity separates tabs, opens call notes and follows Overview Commun
           .waitFor();
         await page.getByRole("tab", { name: "Overview" }).click();
         await page
-          .locator(".deal-latest")
-          .getByRole("button", { name: /Tour plans confirmed/ })
+          .getByRole("region", { name: "Latest touchpoints" })
+          .getByRole("button", { name: "All activity" })
           .click();
-        await activity.locator("#activityPaneTitle:focus").waitFor();
-        assert.equal(
-          await chips.getByRole("button", { name: "Notes", exact: true }).getAttribute("aria-pressed"),
-          "true",
-        );
-        assert.match((await activity.locator("#activityPaneTitle").textContent()) ?? "", /Tour plans confirmed/);
-        await activity.locator("[data-activity-close]").click();
+        await activity.waitFor();
       }
       assert.equal(
         await activity.evaluate((node) => node.scrollWidth <= node.clientWidth),
@@ -783,6 +777,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
 
   const overview = page.getByRole("textbox", { name: "Deal note", exact: true });
+  await page.getByRole("button", { name: "Add note", exact: true }).click();
   await overview.fill("- Call");
   await overview.press("Shift+Enter");
   assert.equal(await overview.inputValue(), "- Call\n- ");
@@ -791,6 +786,7 @@ test("Deal notes continue dash bullets and reopen as plain text", async (t) => {
   assert.equal(saved.length, 0);
   await overview.press("Enter");
   await overview.and(page.locator(":placeholder-shown")).waitFor();
+  await page.getByRole("dialog", { name: "Log update" }).getByRole("button", { name: "Close", exact: true }).click();
 
   await page.getByRole("tab", { name: "Activity" }).click();
   const activity = page.getByRole("tabpanel", { name: "Activity" });

@@ -1398,7 +1398,7 @@ test("the engine deal page makes no legacy requests", async (t) => {
   await page.goto(server.origin + dealPage);
   const room = page.getByRole("main", { name: "Deal Workspace" });
   await page.getByRole("heading", { name: dealName }).waitFor({ timeout: 4000 });
-  await room.getByRole("region", { name: "Communication" }).waitFor({ timeout: 4000 });
+  await room.getByRole("region", { name: "Latest touchpoints" }).waitFor({ timeout: 4000 });
   await room
     .getByRole("tab", { name: "Tours", exact: true })
     .or(room.getByRole("button", { name: "Plan a tour" }))
@@ -1906,16 +1906,10 @@ for (const width of [390, 1440])
     assert.equal(await note.inputValue(), "- Bring a floor plan\n- ");
   });
 
-test("empty Tours and Documents fold into Overview, and a tour's start time saves and clears", async (t) => {
+test("a tour's start time saves and clears", async (t) => {
   const fixture = tourFixture(t);
   const page = await fixture.open("joe", { width: 1440, linked: [clinic] });
-  await expect(page.locator(".deal-empty-tab")).toHaveText([
-    "No files · Add a document",
-    "No tours planned · Plan a tour",
-  ]);
-  for (const name of ["Tours", "Documents"]) await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
-  await page.getByRole("button", { name: "Plan a tour" }).click();
-  await expect(page.getByRole("tab", { name: "Tours", selected: true })).toBeVisible();
+  await page.getByRole("tab", { name: "Tours", exact: true }).click();
   await tourButton(page, "Plan tour").click();
   await page.getByLabel("Tour date").fill("2026-11-24");
   await page.getByLabel("Start time (optional)").fill("14:30");
@@ -1933,22 +1927,6 @@ test("empty Tours and Documents fold into Overview, and a tour's start time save
   await page.locator("#workspace-tours summary", { hasText: /^November 24, 2026$/ }).waitFor();
   assert.equal(fixture.writes[1]?.planned_start_time, null);
 });
-
-for (const width of [390, 1440])
-  test(`an empty Tours or Documents tab folds back into Overview when left unsaved at ${width}px`, async (t) => {
-    const fixture = tourFixture(t);
-    const page = await fixture.open("joe", { width, linked: [clinic] });
-    for (const [action, name] of [
-      ["Add a document", "Documents"],
-      ["Plan a tour", "Tours"],
-    ] as const) {
-      await page.getByRole("button", { name: action }).click();
-      await expect(page.getByRole("tab", { name, selected: true })).toBeVisible();
-      await page.getByRole("tab", { name: "Overview", exact: true }).click();
-      await expect(page.getByRole("tab", { name, exact: true })).toBeHidden();
-      await expect(page.getByRole("button", { name: action })).toBeVisible();
-    }
-  });
 
 test("partners plan, open, and copy a tour using a linked property at phone width", async (t) => {
   const fixture = tourFixture(t);
@@ -2513,9 +2491,13 @@ test("the Vendor card shows deal-history metrics with no rating", async (t) => {
   }
 });
 
-// A history entry opens beside Activity, where its deal attribution is offered.
+// A history entry opens in Activity, where its deal attribution is offered.
 async function attributionButton(page: Page, update: string) {
-  await page.getByRole("region", { name: "Communication" }).getByRole("button", { name: update }).click();
+  await page.getByRole("tab", { name: "Activity", exact: true }).click();
+  const activity = page.getByRole("tabpanel", { name: "Activity" });
+  const kind = update === noteSummary ? "Notes" : "Calls and meetings";
+  await activity.getByRole("button", { name: kind, exact: true }).click();
+  await activity.getByRole("button", { name: update }).click();
   return page.locator(".activity-pane").getByRole("button", { name: "Show deal attribution" });
 }
 
@@ -3141,11 +3123,12 @@ test("Deal Call Mode refreshes Activity after a pre-save deal read finishes", as
   page.setDefaultTimeout(5_000);
   await page.route("http://127.0.0.1:4682/api/state", (route) => route.fulfill({ json: { state: "idle" } }));
   await page.goto(server.origin + dealPage);
-  const refresh = page.getByRole("button", { name: "Refresh deal", exact: true });
-  await refresh.waitFor();
+  // Refresh waits in Edit details; this deal read starts from it without leaving Overview.
+  const refresh = page.locator('[data-refresh-detail][aria-label="Refresh deal"]');
+  await refresh.waitFor({ state: "attached" });
   try {
     holdNextRead = true;
-    await refresh.click();
+    await refresh.dispatchEvent("click");
     await staleStarted.promise;
     await page.getByRole("tab", { name: "Activity", exact: true }).click();
     const dialog = await openRecorder(page);
@@ -3204,7 +3187,7 @@ test("the Call Mode report opens review for its captured activity on the selecte
   const page = await context.newPage();
   await routeRecorder(page, () => ({ status: "filed", report: { engine_call: recorderReceipt } }));
   await page.goto(server.origin + dealPage);
-  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
   const dialog = await openRecorder(page);
   await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 5_000 });
   assert.equal(await dialog.getByText("Nov 10", { exact: true }).count(), 0);
@@ -3221,7 +3204,7 @@ test("the recorder resumes filing when the first claim failed", async (t) => {
     (body) => retries.push(body),
   );
   await page.goto(server.origin + dealPage);
-  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
   const dialog = await openRecorder(page);
   await dialog.getByText(callEvidence, { exact: true }).waitFor({ timeout: 5_000 });
   assert.deepEqual(retries, [{ session: "demo-local-session" }]);
@@ -3244,7 +3227,7 @@ test("the recorder hides the summary when the signed-in partner cannot see the a
     () => ownsRecording,
   );
   await page.goto(server.origin + dealPage);
-  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
   const dialog = await openRecorder(page);
   await dialog.getByText(recorderSummary, { exact: true }).waitFor({ timeout: 5_000 });
 
@@ -3256,7 +3239,7 @@ test("the recorder hides the summary when the signed-in partner cannot see the a
   visible = true;
   ownsRecording = false;
   await page.goto(server.origin + "/auth/callback/google?fixture=second&return_to=" + encodeURIComponent(dealPage));
-  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
   const secondDialog = await openRecorder(page);
   await secondDialog.getByText("No call summary is available.", { exact: true }).waitFor({ timeout: 5_000 });
   assert.equal(await secondDialog.getByText(recorderSummary, { exact: true }).count(), 0);
@@ -3301,7 +3284,7 @@ test("the recorder waits for engine filing", async (t) => {
     report: ++statusReads > 1 ? { engine_call: recorderReceipt } : { report: { summary: recorderSummary } },
   }));
   await page.goto(server.origin + dealPage);
-  await page.getByRole("region", { name: "Deal snapshot" }).waitFor();
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
   const firstStatus = page.waitForResponse((response) => response.url().includes("/api/engine-capture/status?"));
   const dialog = await openRecorder(page);
   await firstStatus;

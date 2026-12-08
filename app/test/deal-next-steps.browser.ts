@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir } from "node:fs/promises";
 import test, { type TestContext } from "node:test";
+import type { Page } from "playwright";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import worker from "../src/worker.js";
@@ -12,10 +13,7 @@ await mkdir(shots, { recursive: true });
 const dealId = "00000000-0000-4000-8000-00000000d160";
 const stepId = "00000000-0000-4000-8000-00000000a101";
 const successorId = "00000000-0000-4000-8000-00000000a102";
-const secondStepId = "00000000-0000-4000-8000-00000000a103";
 const recipientId = "00000000-0000-4000-8000-00000000a104";
-const firstPacketInstruction = "Prepare the sample packet for the broker";
-const secondPacketInstruction = "Prepare the sample packet for the inspector";
 const suggestionId = "00000000-0000-4000-8000-00000000b101";
 const filingId = "00000000-0000-4000-8000-00000000b102";
 const workflow = {
@@ -44,8 +42,6 @@ async function openDeal(
     workflowWith,
     secondEmail = false,
     at = "2026-11-25T17:00:00Z",
-    progress,
-    secondProgress,
     repeat = false,
     attention = false,
     handoff = false,
@@ -54,19 +50,13 @@ async function openDeal(
     workflowWith?: "filing" | "email" | "open";
     secondEmail?: boolean;
     at?: string;
-    progress?: ReturnType<typeof stepItemProgressFixture>;
-    secondProgress?: ReturnType<typeof stepItemProgressFixture>;
     repeat?: boolean;
     attention?: boolean;
     handoff?: boolean;
   } = {},
 ) {
   const successor = repeat ? stepItemProgressFixture(successorId, 81) : undefined;
-  const checklists = new Map([
-    [stepId, progress],
-    [secondStepId, secondProgress],
-    [successorId, successor],
-  ]);
+  const checklists = new Map([[successorId, successor]]);
   const writes: [string, unknown][] = [];
   let handedOff = false;
   const emailReads: string[] = [];
@@ -119,40 +109,19 @@ async function openDeal(
     status: string;
     change_id: number;
     set_on: string;
-    title?: string;
-    display_title?: string;
-    display_instruction?: string;
     repeat_cadence?: string;
   }[] = [
     {
       id: stepId,
       owner: "dell",
-      description: secondProgress ? firstPacketInstruction : "Call the landlord's broker about the counter",
+      description: "Call the landlord's broker about the counter",
       due_on: "2026-11-24",
       status: "open",
       change_id: 3,
       set_on: "2026-11-18",
-      ...(successor ? { repeat_cadence: "every_week" } : progress && { title: "Sample packet" }),
-      ...(secondProgress && { display_title: "Sample packet", display_instruction: firstPacketInstruction }),
+      ...(successor && { repeat_cadence: "every_week" }),
     },
   ];
-  if (secondProgress) {
-    steps = [
-      ...steps,
-      {
-        id: secondStepId,
-        owner: "joe",
-        description: secondPacketInstruction,
-        due_on: "2026-11-27",
-        status: "open",
-        change_id: secondProgress.version,
-        set_on: "2026-11-18",
-        title: "Sample packet",
-        display_title: "Sample packet",
-        display_instruction: secondPacketInstruction,
-      },
-    ];
-  }
   let workflowSuggestions = workflowWith ? [workflow] : [];
   if (workflowWith === "open") steps = steps.map((step) => ({ ...step, description: workflow.what }));
   else if (workflowWith) steps = [];
@@ -162,7 +131,7 @@ async function openDeal(
     deal_id: dealId,
     name: "Example Harbor Dental, second office",
     client_name: "Example Harbor Dental",
-    phase: "negotiating",
+    phase: "Negotiation",
     owner: "joe",
     seen: 4 + writes.length,
     kind: "lease",
@@ -319,7 +288,7 @@ async function openDeal(
           return Response.json({
             next_step_id: stepId,
             status: "done",
-            change_id: (progress?.version ?? 3) + 1,
+            change_id: 4,
             ...(successor && { successor: { next_step_id: successorId, due_on: "2026-12-01" } }),
           });
         }
@@ -374,7 +343,7 @@ async function openDeal(
   });
   t.after(() => server.close());
   const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport, hasTouch: Boolean(progress && viewport.width === 390) });
+  const page = await browser.newPage({ viewport });
   t.after(async () => {
     releaseEmail();
     try {
@@ -406,12 +375,14 @@ async function openDeal(
     });
   });
   await page.goto(`${server.origin}/deals?mode=live&deal=${dealId}`);
-  const tile = page.getByRole("region", { name: "Next steps", exact: true });
+  await page.getByRole("region", { name: "Deal plan" }).waitFor();
+  const dialog = page.getByRole("dialog", { name: "Suggested steps" });
+  await page.locator(".dcc-suggested").click();
   if (!holdEmail)
-    await tile.getByText("Our lender cannot fund until late February", { exact: false }).first().waitFor();
+    await dialog.getByText("Our lender cannot fund until late February", { exact: false }).first().waitFor();
   return {
     page,
-    tile,
+    dialog,
     writes,
     emailReads,
     releaseEmail,
@@ -422,25 +393,34 @@ async function openDeal(
   };
 }
 
+// Add step waits in the Log update dialog, behind the Suggested steps dialog the deal opens with here.
+async function openStepForm(page: Page) {
+  await page
+    .getByRole("dialog", { name: "Suggested steps" })
+    .getByRole("button", { name: "Close", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Add note", exact: true }).click();
+  const update = page.getByRole("dialog", { name: "Log update" });
+  await update.getByText("Add step", { exact: true }).click();
+  return update.locator("form#detailUpdateForm");
+}
+
 for (const [width, height] of [
   [1440, 772],
   [1280, 640],
   [500, 900],
 ] as const)
   for (const scheme of ["light", "dark"] as const)
-    test(`Next steps lists open and suggested steps with the stored email at ${width} ${scheme}`, async (t) => {
-      const { page, tile } = await openDeal(t, { width, height }, scheme);
-      await tile.evaluate((element) => element.scrollIntoView({ block: "center" }));
+    test(`Suggested steps lists each suggestion with the stored email at ${width} ${scheme}`, async (t) => {
+      const { page, dialog } = await openDeal(t, { width, height }, scheme);
       await page.screenshot({ path: `${shots}/next-steps-${width}-${scheme}.png` });
-      assert.deepEqual(
-        await tile.getByRole("heading").allTextContents(),
-        ["Next steps", "Open", "Suggested", "Ask the landlord whether rent can start in March", "File Morgan's email"],
-        "one tile, open then suggested",
-      );
+      assert.deepEqual(await dialog.getByRole("heading").allTextContents(), [
+        "Suggested steps",
+        "Ask the landlord whether rent can start in March",
+        "File Morgan's email",
+      ]);
       assert.equal(await page.getByText("Email follow-ups", { exact: true }).count(), 0, "no Email follow-ups heading");
-      const open = tile.getByRole("list", { name: "Open steps" });
-      await open.getByText("Dell · Due Tue, Nov 24, 2026 · 1 day late", { exact: false }).waitFor();
-      const suggestion = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
+      const suggestion = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
       await suggestion.getByText("From Morgan's email, Tue, Nov 24 · For Dell · Due", { exact: false }).waitFor();
       assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Accept", "Edit", "Dismiss"]);
       const mail = suggestion.locator(".deal-suggestion-email");
@@ -451,23 +431,20 @@ for (const [width, height] of [
         "Best,\nMorgan Example",
       ]);
       assert.doesNotMatch(
-        (await tile.textContent()) ?? "",
+        (await dialog.textContent()) ?? "",
         /555-010|Sent: Monday|@example\.test/,
         "no signature or quoted history",
       );
-      const filing = tile.getByRole("listitem", { name: "File Morgan's email" });
+      const filing = dialog.getByRole("listitem", { name: "File Morgan's email" });
       assert.equal(await filing.locator(".deal-suggestion-email").count(), 0, "an email shows once");
       assert.deepEqual(await filing.getByRole("button").allTextContents(), ["Accept", "Dismiss"], "only a step edits");
-      const addStep = await tile.getByText("Add step", { exact: true }).boundingBox();
-      const heading = await tile.getByRole("heading", { name: "Next steps" }).boundingBox();
-      assert.ok(addStep && heading && Math.abs(addStep.y - heading.y) <= 12, "Add step sits in the tile's corner");
       const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
       assert.ok(overflow <= 0, "no sideways page scroll");
     });
 
 test("Edit changes a suggestion's wording and date before Accept, and Mark done ends a step", async (t) => {
-  const { tile, writes } = await openDeal(t, { width: 1440, height: 772 }, "dark");
-  const suggestion = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
+  const { page, dialog, writes } = await openDeal(t, { width: 1440, height: 772 }, "dark");
+  const suggestion = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
   assert.equal(await suggestion.getByLabel("Next step").isVisible(), false, "wording shows only after Edit");
   await suggestion.getByRole("button", { name: "Edit" }).click();
   await suggestion.getByLabel("Next step").fill("Ask the landlord about a March rent start");
@@ -477,10 +454,11 @@ test("Edit changes a suggestion's wording and date before Accept, and Mark done 
   await suggestion.getByText("Monday, November 30, 2026", { exact: true }).waitFor();
   await suggestion.getByRole("button", { name: "Accept" }).click();
   await suggestion.waitFor({ state: "detached" });
-  await tile.getByRole("listitem", { name: "File Morgan's email" }).getByRole("button", { name: "Dismiss" }).click();
-  await tile.getByText("Suggested", { exact: true }).waitFor({ state: "detached" });
-  await tile.getByRole("button", { name: "Mark done" }).click();
-  await tile.getByText("No next step set.", { exact: true }).waitFor();
+  await dialog.getByRole("listitem", { name: "File Morgan's email" }).getByRole("button", { name: "Dismiss" }).click();
+  await dialog.getByText("No suggested steps.", { exact: true }).waitFor();
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("region", { name: "Deal plan" }).getByRole("button", { name: "Mark done" }).click();
+  await page.getByText("Step marked done.", { exact: true }).waitFor();
   assert.deepEqual(writes, [
     [
       `/api/engine/proposals/${suggestionId}/decision`,
@@ -499,8 +477,8 @@ for (const [width, height] of [
   [500, 900],
 ] as const)
   test(`Edit opens the wording across the row at ${width}, and Cancel or Escape put the suggestion back`, async (t) => {
-    const { page, tile } = await openDeal(t, { width, height }, "light");
-    const suggestion = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
+    const { page, dialog } = await openDeal(t, { width, height }, "light");
+    const suggestion = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
     const titleBox = () =>
       suggestion.evaluate((element) => {
         const [row, title] = [element, element.querySelector("h3")].map((node) => node?.getBoundingClientRect());
@@ -548,8 +526,8 @@ for (const [width, height] of [
   });
 
 test("Deal refresh keeps keyboard focus in an open suggestion date editor", async (t) => {
-  const { page, tile } = await openDeal(t, { width: 390, height: 844 }, "light");
-  const suggestion = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
+  const { page, dialog } = await openDeal(t, { width: 390, height: 844 }, "light");
+  const suggestion = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
   await suggestion.getByRole("button", { name: "Edit" }).click();
   await page.keyboard.press("Tab");
   await page.keyboard.press("Tab");
@@ -558,7 +536,7 @@ test("Deal refresh keeps keyboard focus in an open suggestion date editor", asyn
   const original = await tomorrow.elementHandle();
 
   await page.clock.setFixedTime(new Date("2026-11-25T17:00:01Z"));
-  await page.getByRole("button", { name: "Refresh deal" }).dispatchEvent("click");
+  await page.locator("[data-refresh-detail]").dispatchEvent("click");
   await page.locator('#recordPanel[data-updated="2026-11-25T17:00:01.000Z"]').waitFor();
 
   assert.equal(await original.evaluate((button) => button === document.activeElement), true);
@@ -566,9 +544,9 @@ test("Deal refresh keeps keyboard focus in an open suggestion date editor", asyn
 
 for (const control of ["Tomorrow", "Next step", "Choose a date", "Owner", "Cancel"] as const)
   test(`Deal refresh keeps ${control} focused when another suggestion disappears at 390px`, async (t) => {
-    const { page, tile, resolveFiling } = await openDeal(t, { width: 390, height: 844 }, "light");
-    const suggestion = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
-    const filing = tile.getByRole("listitem", { name: "File Morgan's email" });
+    const { page, dialog, resolveFiling } = await openDeal(t, { width: 390, height: 844 }, "light");
+    const suggestion = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
+    const filing = dialog.getByRole("listitem", { name: "File Morgan's email" });
     await filing.waitFor();
     await suggestion.getByRole("button", { name: "Edit" }).click();
     const wording = suggestion.getByLabel("Next step");
@@ -592,7 +570,7 @@ for (const control of ["Tomorrow", "Next step", "Choose a date", "Owner", "Cance
     assert.equal(await target.and(page.locator(":focus")).count(), 1);
 
     resolveFiling();
-    await page.getByRole("button", { name: "Refresh deal" }).dispatchEvent("click");
+    await page.locator("[data-refresh-detail]").dispatchEvent("click");
     await filing.waitFor({ state: "detached" });
 
     assert.equal(await target.and(page.locator(":focus")).count(), 1, `${control} should still have keyboard focus`);
@@ -616,14 +594,14 @@ for (const control of ["Tomorrow", "Next step", "Choose a date", "Owner", "Cance
   });
 
 test("A suggestion's email is read once while the deal reads again", async (t) => {
-  const { tile, emailReads, releaseEmail } = await openDeal(t, { width: 1440, height: 772 }, "light", {
+  const { dialog, emailReads, releaseEmail } = await openDeal(t, { width: 1440, height: 772 }, "light", {
     holdEmail: true,
   });
-  const filing = tile.getByRole("listitem", { name: "File Morgan's email" });
+  const filing = dialog.getByRole("listitem", { name: "File Morgan's email" });
   await filing.getByRole("button", { name: "Dismiss" }).click();
   await filing.waitFor({ state: "detached" });
   releaseEmail();
-  await tile.getByText("Our lender cannot fund until late February", { exact: false }).waitFor();
+  await dialog.getByText("Our lender cannot fund until late February", { exact: false }).waitFor();
   assert.deepEqual(emailReads, [`/api/engine/proposals/${suggestionId}`]);
 });
 
@@ -633,7 +611,7 @@ for (const [action, width] of [
   ["dismiss", 1280],
 ] as const) {
   test(`a checklist suggestion shares the Suggested list and can be ${action === "dismiss" ? "dismissed" : "accepted"} (${action})`, async (t) => {
-    const { page, tile, writes, emailReads } = await openDeal(
+    const { page, dialog, writes, emailReads } = await openDeal(
       t,
       { width, height: width === 1280 ? 640 : 900 },
       "light",
@@ -641,12 +619,11 @@ for (const [action, width] of [
         workflowWith: "filing",
       },
     );
-    const list = tile.getByRole("list", { name: "Suggested steps" });
+    const list = dialog.getByRole("list", { name: "Suggested steps" });
     const suggestion = list.getByRole("listitem", { name: workflow.what });
     const filing = list.getByRole("listitem", { name: "File Morgan's email" });
     assert.equal(await suggestion.count(), 1, "one checklist suggestion beside the email follow-up");
     assert.equal(await filing.count(), 1);
-    assert.equal(await tile.getByRole("list", { name: "Open steps" }).getByText(workflow.what).count(), 0);
     await suggestion.getByText(workflow.evidence, { exact: false }).waitFor();
     await suggestion.getByText("Due Thu, Dec 3, 2026", { exact: false }).waitFor();
     assert.deepEqual(await suggestion.getByRole("button").allTextContents(), ["Accept", "Edit", "Dismiss"]);
@@ -682,12 +659,10 @@ for (const [action, width] of [
             },
       ],
     ]);
-    if (action === "dismiss") {
-      await tile.getByText("No next step set.", { exact: true }).waitFor();
-    } else {
+    if (action !== "dismiss") {
       const title = action === "accept" ? workflow.what : "Compare the two sample offers";
-      const step = tile.getByRole("list", { name: "Open steps" }).getByRole("listitem").filter({ hasText: title });
-      await step.getByText(action === "accept" ? /^Joe ·/ : /^Dell ·/).waitFor();
+      const step = page.getByRole("region", { name: "Deal plan" }).locator(".dcc-step", { hasText: title });
+      await step.locator(".dcc-due", { hasText: action === "accept" ? /^Joe · / : /^Dell$/ }).waitFor();
     }
     assert.deepEqual(emailReads, [`/api/engine/proposals/${filingId}`]);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), 0);
@@ -695,8 +670,8 @@ for (const [action, width] of [
 }
 
 test("one Suggested row keeps the email when it proposes the same step as the checklist", async (t) => {
-  const { tile } = await openDeal(t, { width: 1280, height: 640 }, "light", { workflowWith: "email" });
-  const suggested = tile.getByRole("list", { name: "Suggested steps" });
+  const { dialog } = await openDeal(t, { width: 1280, height: 640 }, "light", { workflowWith: "email" });
+  const suggested = dialog.getByRole("list", { name: "Suggested steps" });
   const email = suggested.getByRole("listitem", { name: "Review Morgan's request" });
   assert.equal(await email.count(), 1);
   assert.equal(await suggested.getByRole("listitem", { name: workflow.what }).count(), 0);
@@ -705,10 +680,8 @@ test("one Suggested row keeps the email when it proposes the same step as the ch
 });
 
 test("an open step replaces matching suggestions and leaves the email's other action", async (t) => {
-  const { tile } = await openDeal(t, { width: 1280, height: 640 }, "light", { workflowWith: "open" });
-  const open = tile.getByRole("list", { name: "Open steps" });
-  const suggested = tile.getByRole("list", { name: "Suggested steps" });
-  assert.equal(await open.getByText(workflow.what, { exact: true }).count(), 1);
+  const { dialog } = await openDeal(t, { width: 1280, height: 640 }, "light", { workflowWith: "open" });
+  const suggested = dialog.getByRole("list", { name: "Suggested steps" });
   assert.equal(await suggested.getByRole("listitem", { name: workflow.what }).count(), 0);
   assert.equal(await suggested.getByRole("listitem", { name: "Review Morgan's request" }).count(), 0);
   const filing = suggested.getByRole("listitem", { name: "File Morgan's email" });
@@ -717,11 +690,11 @@ test("an open step replaces matching suggestions and leaves the email's other ac
 });
 
 test("separate email decisions with matching step wording keep their sources and dates", async (t) => {
-  const { tile, writes } = await openDeal(t, { width: 1280, height: 640 }, "light", {
+  const { dialog, writes } = await openDeal(t, { width: 1280, height: 640 }, "light", {
     workflowWith: "email",
     secondEmail: true,
   });
-  const suggested = tile.getByRole("list", { name: "Suggested steps" });
+  const suggested = dialog.getByRole("list", { name: "Suggested steps" });
   const morgan = suggested.getByRole("listitem", { name: "Review Morgan's request" });
   const taylor = suggested.getByRole("listitem", { name: "Review Taylor's request" });
   assert.equal(await morgan.count(), 1);
@@ -738,9 +711,8 @@ test("separate email decisions with matching step wording keep their sources and
 });
 
 test("typed dates preview the same Central day before a next step or critical date saves", async (t) => {
-  const { page, tile, writes } = await openDeal(t, { width: 390, height: 844 }, "light");
-  await tile.getByText("Add step", { exact: true }).click();
-  const step = tile.locator("form#detailUpdateForm");
+  const { page, writes } = await openDeal(t, { width: 390, height: 844 }, "light");
+  const step = await openStepForm(page);
   await step.getByLabel("Your next step").fill("Ask for the example lease");
   assert.equal(await step.getByRole("group", { name: "Quick dates" }).count(), 1);
   const nextDate = step.getByLabel("Next date");
@@ -754,6 +726,8 @@ test("typed dates preview the same Central day before a next step or critical da
   await step.getByRole("button", { name: "Save next step" }).click();
   await stepSaved;
 
+  await page.getByRole("dialog", { name: "Log update" }).getByRole("button", { name: "Close", exact: true }).click();
+  await page.getByRole("button", { name: "Edit details" }).click();
   await page.getByRole("button", { name: "+ Add date", exact: true }).click();
   const critical = page.getByRole("dialog", { name: "Add critical date" });
   await critical.getByLabel("Kind").selectOption("lease_end");
@@ -787,9 +761,8 @@ test("typed dates preview the same Central day before a next step or critical da
 
 for (const width of [390, 1440])
   test(`an open date editor refreshes Today and Tomorrow across Central New Year at ${width}px`, async (t) => {
-    const { page, tile, writes } = await openDeal(t, { width, height: 900 }, "light", { at: "2027-01-01T05:59:59Z" });
-    await tile.getByText("Add step", { exact: true }).click();
-    const step = tile.locator("form#detailUpdateForm");
+    const { page, writes } = await openDeal(t, { width, height: 900 }, "light", { at: "2027-01-01T05:59:59Z" });
+    const step = await openStepForm(page);
     const field = step.getByLabel("Next date");
     const chips = step.getByRole("group", { name: "Quick dates" });
     await chips.getByRole("button", { name: "Today", exact: true }).click();
@@ -809,76 +782,41 @@ for (const width of [390, 1440])
     assert.equal(payload.due_on, "2027-01-02");
   });
 
-// Overview lists a step's checklist as text; Home's moves save item progress.
-for (const [width, height] of [
-  [1440, 900],
-  [1280, 640],
-  [390, 844],
-] as const)
-  for (const theme of ["light", "dark"] as const)
-    test(`Deal step items read as a plain list at ${width}x${height} in ${theme}`, async (t) => {
-      const progress = stepItemProgressFixture(stepId);
-      const repeat = width === 1440 && theme === "light";
-      const { page, tile, writes } = await openDeal(t, { width, height }, theme, { progress, repeat });
-      const open = tile.getByRole("list", { name: "Open steps", exact: true });
-      await open.getByText("0 of 3 done", { exact: true }).waitFor();
-      assert.equal(await open.locator("[data-step-item]").count(), 3);
-      assert.equal(await open.getByRole("checkbox").count(), 0, "no tick to change by accident");
-      assert.equal(await page.locator("html").getAttribute("data-theme"), theme);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
-      if (repeat) {
-        await open.getByRole("button", { name: "Mark done", exact: true }).click();
-        await open.getByText("0 of 3 done", { exact: true }).waitFor();
-        assert.deepEqual(
-          writes.map(([path]) => path),
-          [`/api/engine/next-steps/${stepId}/end`],
-        );
-      }
-      assert.deepEqual(progress.writes, []);
-    });
-
-test("Same-title Deal steps show their own instructions and checklists", async (t) => {
-  const progress = stepItemProgressFixture(stepId);
-  const secondProgress = stepItemProgressFixture(secondStepId, 91);
-  const { tile } = await openDeal(t, { width: 1440, height: 900 }, "light", { progress, secondProgress });
-  const open = tile.getByRole("list", { name: "Open steps", exact: true });
-  assert.equal(await open.getByText(firstPacketInstruction, { exact: true }).isVisible(), true);
-  assert.equal(
-    await open.getByText(secondPacketInstruction, { exact: true }).isVisible(),
-    true,
-    "inspector instruction",
-  );
-  const packet = (instruction: string) => open.getByRole("listitem").filter({ hasText: instruction });
-  for (const row of [packet(firstPacketInstruction), packet(secondPacketInstruction)]) {
-    assert.equal(await row.locator("[data-step-item]").count(), 3);
-    assert.equal(await row.getByRole("checkbox").count(), 0);
-  }
+test("Mark done on a repeating step moves the Command Center to the next one and offers Undo", async (t) => {
+  const { page, dialog, writes } = await openDeal(t, { width: 1440, height: 900 }, "light", { repeat: true });
+  await dialog.getByRole("button", { name: "Close", exact: true }).click();
+  const plan = page.getByRole("region", { name: "Deal plan" });
+  await plan.locator(".dcc-due", { hasText: /^Dell · / }).waitFor();
+  await plan.getByRole("button", { name: "Mark done" }).click();
+  await page.getByText("Repeating step marked done.", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Undo", exact: true }).waitFor();
+  assert.deepEqual(writes, [[`/api/engine/next-steps/${stepId}/end`, { resolution: "done", base_version: 3 }]]);
 });
 
 test("Deal shows the holder and pending ask on the exact suggestion until it is settled", async (t) => {
-  const { tile } = await openDeal(t, { width: 1440, height: 900 }, "light", { attention: true });
-  const selected = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
+  const { dialog } = await openDeal(t, { width: 1440, height: 900 }, "light", { attention: true });
+  const selected = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
   await selected.getByText("With Sample partner", { exact: true }).waitFor();
   await selected.getByText("Pending partner ask", { exact: true }).waitFor();
-  assert.equal(await tile.getByText("With Sample partner", { exact: true }).count(), 1);
+  assert.equal(await dialog.getByText("With Sample partner", { exact: true }).count(), 1);
   await selected.getByRole("button", { name: "Dismiss" }).click();
   await selected.waitFor({ state: "detached" });
-  assert.equal(await tile.getByText("Pending partner ask", { exact: true }).count(), 0);
+  assert.equal(await dialog.getByText("Pending partner ask", { exact: true }).count(), 0);
 });
 
 test("Deal handoff sends the reviewed revision and shows holders only on visible suggestions", async (t) => {
-  const { page, tile, writes } = await openDeal(t, { width: 1440, height: 900 }, "light", {
+  const { page, dialog, writes } = await openDeal(t, { width: 1440, height: 900 }, "light", {
     attention: true,
     handoff: true,
     secondEmail: true,
   });
-  const selected = tile.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
+  const selected = dialog.getByRole("listitem", { name: "Ask the landlord whether rent can start in March" });
   page.once("dialog", (dialog) => dialog.accept());
   await selected.getByRole("button", { name: "Hand off" }).click({ timeout: 5000 });
-  const remaining = tile.getByRole("listitem", { name: "Review Taylor's request" });
+  const remaining = dialog.getByRole("listitem", { name: "Review Taylor's request" });
   await remaining.getByText("With Other partner", { exact: true }).waitFor({ timeout: 5000 });
   assert.equal(await page.getByText(`Proposal ${suggestionId}`, { exact: true }).count(), 0);
-  assert.equal(await tile.getByText("With Other partner", { exact: true }).count(), 1);
+  assert.equal(await dialog.getByText("With Other partner", { exact: true }).count(), 1);
   assert.equal(await selected.count(), 0);
   assert.deepEqual(writes, [
     [

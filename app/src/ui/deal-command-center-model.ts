@@ -1,5 +1,6 @@
 import { dealPeople, type PeopleDeal } from "./deal-overview-side.ts";
 import { chartRow, dayText, PHASES, type Plan, partner, proofRecordLabel } from "./deal-plan-model.ts";
+import { repeatMark } from "./repeat-cadence.ts";
 import type { TimelinePhase } from "./timeline.tsx";
 import { dayOf } from "./timeline-scale.ts";
 
@@ -18,22 +19,28 @@ export type CommandCenterInput = {
     id: string;
     name: string;
     phase: string | null;
-    owner?: string | null;
-    type?: string | null;
-    market?: string | null;
-    city?: string | null;
   };
   plan?: Plan | null;
   next_actions?: readonly {
     id: string | null;
     description?: string | null;
+    title?: string | null;
     display_title?: string | null;
     display_instruction?: string | null;
+    owner?: string | null;
+    due_on?: string | null;
+    status?: string | null;
+    repeat_cadence?: string | null;
   }[];
+  /** Whether this partner can save on the deal, such as marking a step done. */
+  can_save?: boolean;
+  /** How many suggested steps wait for a decision. */
+  suggested?: number;
   proposal_ball_holders?: readonly { display_name: string }[];
   participants?: readonly {
     role: string;
-    name: string;
+    /** A role recorded before its party was named has no name yet. */
+    name?: string | null;
     party_id?: string;
     actor?: string | null;
     phone?: string | null;
@@ -44,10 +51,10 @@ export type CommandCenterInput = {
         kind: "email";
         activity_id: string;
         happened_at: string;
-        sender: string;
-        sender_name: string | null;
-        subject: string;
-        summary: string | null;
+        sender?: string | null;
+        sender_name?: string | null;
+        subject?: string | null;
+        summary?: string | null;
       }
     | { kind: "meeting"; activity_id: string; happened_at: string; title: string | null }
   )[];
@@ -75,6 +82,8 @@ export type StepView = {
   owner: string | null;
   due: string | null;
   dueSoon: boolean;
+  /** "Repeats · Every week" for a repeating step. */
+  repeat: string | null;
   proof: string | null;
   nextMove: string | null;
   skipReason: string | null;
@@ -92,7 +101,6 @@ export type PhaseView = {
   skipped: StepView[];
   startsAfter: string | null;
 };
-type Vital = { key: string; label: string; value: string; phase?: TimelinePhase };
 type CriticalDateView = { id: string; label: string; when: string; relative: string; soon: boolean };
 type PropertyCard = {
   id: string;
@@ -105,13 +113,14 @@ type PropertyCard = {
 };
 export type ContactView = { name: string; role: string; href: string; phone: string | null; email: string | null };
 type TouchpointView = { kind: "email" | "meeting" | "note" | "activity"; text: string; source: string };
-type AskDocChip = { label: string; prompt: string };
+export type AskDocSkill = "compare_lois" | "client_website";
+type AskDocChip = { label: string; prompt: string; skill?: AskDocSkill };
 export type CommandCenter = {
   dealName: string;
-  vitals: Vital[];
   phases: PhaseView[];
   currentPhase: TrackPhase;
-  stand: { summary: string; ballInCourt: string | null; dates: CriticalDateView[] };
+  stand: { summary: string; ballInCourt: string | null; dates: CriticalDateView[]; suggested: number };
+  canSave: boolean;
   properties: { cards: PropertyCard[]; more: number; summary: string; canCompare: boolean };
   contacts: { shown: ContactView[]; rest: ContactView[] };
   touchpoints: TouchpointView[];
@@ -126,7 +135,6 @@ const DATES_SHOWN = 2;
 const SOON_DAYS = 7;
 const DUE_SOON_DAYS = 3;
 
-const TYPES: Record<string, string> = { lease: "Lease", purchase: "Purchase", renewal: "Renewal", land: "Land" };
 const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).replaceAll("_", " ");
 const personName = (slug: string | null | undefined) => (slug ? (partner(slug) ?? capitalized(slug)) : null);
 const isTrackPhase = (phase: string | null): phase is TrackPhase => TRACK.some((key) => key === phase);
@@ -169,22 +177,9 @@ function trackIndex(phase: string | null): number {
   return isTrackPhase(phase) ? TRACK.indexOf(phase) : -1;
 }
 
-function vitals(input: CommandCenterInput, plan: Plan | null): Vital[] {
-  const { deal, today } = input;
-  const phase = isTimelinePhase(deal.phase) ? deal.phase : undefined;
-  const type = deal.type?.trim();
-  const market = deal.market?.trim() || deal.city?.trim();
-  const rows: (Vital | null)[] = [
-    deal.client_name?.trim() ? { key: "client", label: "Client", value: deal.client_name.trim() } : null,
-    phase ? { key: "stage", label: "Stage", value: PHASES[phase], phase } : null,
-    deal.owner ? { key: "owner", label: "Owner", value: personName(deal.owner) ?? deal.owner } : null,
-    type ? { key: "deal", label: "Deal", value: TYPES[type.toLowerCase()] ?? capitalized(type) } : null,
-    market ? { key: "market", label: "Market", value: market } : null,
-    plan?.expected_signing_on
-      ? { key: "signing", label: "Signing", value: `exp. ${dayText(plan.expected_signing_on, today)}` }
-      : null,
-  ];
-  return rows.filter((row): row is Vital => row !== null);
+/** The phase tab a deal opens on: a prospect or unknown phase opens on Research, a closed deal on Closing. */
+function shownPhase(phase: string | null): TrackPhase {
+  return TRACK[Math.min(Math.max(trackIndex(phase), 0), TRACK.length - 1)] ?? "research";
 }
 
 type Classified = { phase: TrackPhase | null; view: StepView; state: "done" | "open" | "skipped"; current: boolean };
@@ -219,6 +214,7 @@ function classifyTodo(row: TodoRow, today: string): Classified {
     owner: null,
     due: null,
     dueSoon: false,
+    repeat: null,
     proof: null,
     nextMove: null,
     skipReason: null,
@@ -243,12 +239,12 @@ function classifyTodo(row: TodoRow, today: string): Classified {
 
 function classifyStep(
   row: StepRow,
-  current: TrackPhase | null,
+  current: TrackPhase,
   input: CommandCenterInput,
   titles: Map<string, string>,
 ): Classified {
   const phase = isTrackPhase(row.phase) ? row.phase : current;
-  const instruction = input.next_actions?.find((step) => step.id === row.id)?.display_instruction;
+  const action = input.next_actions?.find((step) => step.id === row.id);
   const view: StepView = {
     id: row.id,
     title: plainText(titles.get(row.id) ?? row.label ?? "", 120) || "Next step",
@@ -256,8 +252,9 @@ function classifyStep(
     owner: personName(row.owner),
     due: null,
     dueSoon: false,
+    repeat: repeatMark(action?.repeat_cadence) || null,
     proof: null,
-    nextMove: plainText(instruction) || null,
+    nextMove: plainText(action?.display_instruction) || null,
     skipReason: null,
   };
   if (row.state === "done") {
@@ -281,6 +278,28 @@ function classifyStep(
   };
 }
 
+/** An open step the plan does not chart yet, such as one from an older read, still belongs to the current phase. */
+function unplannedSteps(input: CommandCenterInput, rows: readonly PlanRow[]): StepRow[] {
+  const charted = new Set(rows.map((row) => row.id));
+  return (input.next_actions ?? []).flatMap((step) =>
+    step.id && !charted.has(step.id) && (step.status ?? "open") === "open"
+      ? [
+          {
+            kind: "step",
+            id: step.id,
+            phase: null,
+            owner: step.owner ?? null,
+            from_on: input.today,
+            to_on: step.due_on ?? null,
+            label: step.description ?? "",
+            state: "open",
+            done_on: null,
+          },
+        ]
+      : [],
+  );
+}
+
 function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null, today: string, counts: string) {
   const span = plan?.phases.find((entry) => entry.phase === key);
   if (state === "done") return span?.to_on ? `Done ${dayText(span.to_on, today)}` : "Done";
@@ -293,14 +312,15 @@ function phaseMeta(key: TrackPhase, state: PhaseView["state"], plan: Plan | null
 
 function phases(input: CommandCenterInput, plan: Plan | null): PhaseView[] {
   const index = trackIndex(input.deal.phase);
-  const current = TRACK[index] ?? null;
+  const current = shownPhase(input.deal.phase);
   const titles = new Map<string, string>(
     (input.next_actions ?? []).flatMap((step) => {
-      const title = step.display_title || step.description;
+      const title = step.display_title || step.title || step.description;
       return step.id && title ? [[step.id, title]] : [];
     }),
   );
-  const rows = (plan?.rows ?? []).flatMap((row): Classified[] => {
+  const planRows = plan?.rows ?? [];
+  const rows = [...planRows, ...unplannedSteps(input, planRows)].flatMap((row): Classified[] => {
     if (row.kind === "todo") return [classifyTodo(row, input.today)];
     if (row.kind === "step") return [classifyStep(row, current, input, titles)];
     return [];
@@ -437,7 +457,7 @@ function propertyCards(input: CommandCenterInput) {
 }
 
 function contacts(input: CommandCenterInput) {
-  const parties = input.participants ?? [];
+  const parties = (input.participants ?? []).flatMap(({ name, ...party }) => (name ? [{ ...party, name }] : []));
   const people = dealPeople(input.deal, parties).map((person): ContactView => {
     const party = parties.find((entry) => !entry.actor && entry.name.trim() === person.name);
     return { ...person, phone: party?.phone?.trim() || null, email: party?.email?.trim() || null };
@@ -445,47 +465,37 @@ function contacts(input: CommandCenterInput) {
   return { shown: people.slice(0, CONTACTS_SHOWN), rest: people.slice(CONTACTS_SHOWN) };
 }
 
-function touchpoints(input: CommandCenterInput): (TouchpointView & { at: string })[] {
-  const day = (at: string) => {
-    const date = new Date(at);
-    return Number.isNaN(date.getTime()) ? "" : touchDay.format(date);
-  };
-  const entries: (TouchpointView & { at: string })[] = [];
-  for (const entry of input.correspondence ?? []) {
-    if (entry.kind === "email") {
-      const text = plainText(entry.summary) || plainText(entry.subject);
-      if (text)
-        entries.push({
-          kind: "email",
-          text,
-          at: entry.happened_at,
-          source: `Email from ${entry.sender_name?.trim() || entry.sender} · ${day(entry.happened_at)}`,
-        });
-    } else {
-      entries.push({
-        kind: "meeting",
-        text: plainText(entry.title) || "Meeting",
-        at: entry.happened_at,
-        source: `Meeting · ${day(entry.happened_at)}`,
-      });
-    }
-  }
-  for (const note of input.thread ?? []) {
-    const text = plainText(note.text);
-    if (text && note.created_at)
-      entries.push({ kind: "note", text, at: note.created_at, source: `Note · ${day(note.created_at)}` });
-  }
-  for (const activity of input.activities ?? []) {
-    const text = plainText(activity.summary);
-    if (text && activity.occurred_at)
-      entries.push({
-        kind: "activity",
-        text,
-        at: activity.occurred_at,
-        source: `Activity · ${day(activity.occurred_at)}`,
-      });
-  }
-  return entries.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+type Touch = TouchpointView & { at: string };
+const touchDayOf = (at: string) => {
+  const date = new Date(at);
+  return Number.isNaN(date.getTime()) ? "" : touchDay.format(date);
+};
+
+function correspondenceTouch(entry: NonNullable<CommandCenterInput["correspondence"]>[number]): Touch | null {
+  const at = entry.happened_at;
+  if (entry.kind === "meeting")
+    return { kind: "meeting", text: plainText(entry.title) || "Meeting", at, source: `Meeting · ${touchDayOf(at)}` };
+  const text = plainText(entry.summary) || plainText(entry.subject);
+  const from = entry.sender_name?.trim() || entry.sender?.trim();
+  return text
+    ? { kind: "email", text, at, source: `${from ? `Email from ${from}` : "Email"} · ${touchDayOf(at)}` }
+    : null;
+}
+
+function recordTouch(kind: "note" | "activity", text: string | null, at: string | null | undefined): Touch | null {
+  const plain = plainText(text);
+  const label = kind === "note" ? "Note" : "Activity";
+  return plain && at ? { kind, text: plain, at, source: `${label} · ${touchDayOf(at)}` } : null;
+}
+
+function touchpoints(input: CommandCenterInput): Touch[] {
+  return [
+    ...(input.correspondence ?? []).map(correspondenceTouch),
+    ...(input.thread ?? []).map((note) => recordTouch("note", note.text, note.created_at)),
+    ...(input.activities ?? []).map((activity) => recordTouch("activity", activity.summary, activity.occurred_at)),
+  ]
+    .filter((touch): touch is Touch => touch !== null)
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 }
 
 function summary(
@@ -508,9 +518,12 @@ function summary(
 export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
   const plan = input.plan ?? null;
   const phaseViews = phases(input, plan);
-  const index = trackIndex(input.deal.phase);
-  const currentPhase = TRACK[Math.min(Math.max(index, 0), TRACK.length - 1)] ?? "research";
-  const active = phaseViews.find((phase) => phase.state === "active")?.active ?? null;
+  const currentPhase = shownPhase(input.deal.phase);
+  // Before or after the tracked phases, the open step still waits on the phase the deal opens on.
+  const active =
+    phaseViews.find((phase) => phase.state === "active")?.active ??
+    phaseViews.find((phase) => phase.key === currentPhase)?.upcoming.find((step) => step.target?.kind === "step") ??
+    null;
   const properties = propertyCards(input);
   const recent = touchpoints(input)
     .slice(0, TOUCHPOINTS_SHOWN)
@@ -522,23 +535,24 @@ export function dealCommandCenter(input: CommandCenterInput): CommandCenter {
   const leading = properties.cards.find((card) => card.tag.kind === "active" || card.tag.kind === "accepted");
   return {
     dealName: input.deal.name,
-    vitals: vitals(input, plan),
     phases: phaseViews,
     currentPhase,
     stand: {
       summary: summary(stage, active, leading, recent[0]),
       ballInCourt: holders.length ? holders.join(", ") : null,
       dates: criticalDates(plan, input.today),
+      suggested: input.suggested ?? 0,
     },
+    canSave: input.can_save ?? true,
     properties,
     contacts: contacts(input),
     touchpoints: recent,
     askDoc: [
       properties.canCompare
-        ? { label: "Compare LOIs", prompt: "Compare the LOIs on this deal." }
+        ? { label: "Compare LOIs", prompt: "Compare the LOIs on this deal.", skill: "compare_lois" }
         : { label: "Next move", prompt: "What should I do next on this deal?" },
       { label: "Call prep", prompt: "Prep me for my next call on this deal." },
-      { label: "Update portal", prompt: "Draft a client portal update for this deal." },
+      { label: "Update portal", prompt: "Draft a client portal update for this deal.", skill: "client_website" },
     ],
   };
 }

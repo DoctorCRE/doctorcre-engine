@@ -177,9 +177,6 @@ const input = (over: Partial<CommandCenterInput> = {}): CommandCenterInput => ({
     client_name: "Demo Dental Group",
     client_id: "client-demo",
     phase: "negotiation",
-    owner: "joe",
-    type: "lease",
-    market: "Sample North",
   },
   plan,
   next_actions: [
@@ -190,24 +187,6 @@ const input = (over: Partial<CommandCenterInput> = {}): CommandCenterInput => ({
     },
   ],
   ...over,
-});
-
-test("vitals list only recorded deal facts", () => {
-  const view = dealCommandCenter(input());
-  assert.deepEqual(
-    view.vitals.map(({ label, value }) => `${label}: ${value}`),
-    [
-      "Client: Demo Dental Group",
-      "Stage: Negotiating",
-      "Owner: Joe",
-      "Deal: Lease",
-      "Market: Sample North",
-      "Signing: exp. Jan 30, 2027",
-    ],
-  );
-  assert.equal(view.vitals.find((vital) => vital.key === "stage")?.phase, "negotiation");
-  const bare = dealCommandCenter(input({ deal: { id: "d", name: "Bare", phase: null }, plan: null }));
-  assert.deepEqual(bare.vitals, []);
 });
 
 test("phase track marks done, active and upcoming phases from the deal's phase", () => {
@@ -250,6 +229,7 @@ test("the active phase leads with the open next step and its real owner, due dat
     owner: "Joe",
     due: "due Dec 9",
     dueSoon: true,
+    repeat: null,
     proof: null,
     nextMove: "Call the landlord's broker and hold the rate.",
     skipReason: null,
@@ -267,12 +247,72 @@ test("the active phase leads with the open next step and its real owner, due dat
 
 test("without a next step the current workflow step leads, with no invented next move", () => {
   const negotiation = dealCommandCenter(
-    input({ plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") } }),
+    input({ plan: { ...plan, rows: plan.rows.filter((row) => row.kind !== "step") }, next_actions: [] }),
   ).phases[2];
   assert.equal(negotiation?.active?.title, "Demo LOI submission");
   assert.deepEqual(negotiation?.active?.target, { kind: "todo", id: "loi_submission" });
   assert.equal(negotiation?.active?.nextMove, null);
   assert.equal(negotiation?.active?.owner, null);
+});
+
+test("an open step the plan does not chart still leads the current phase", () => {
+  const view = dealCommandCenter(
+    input({
+      plan: null,
+      next_actions: [
+        { id: "step-open", description: "Demo call the landlord", owner: "dell", due_on: "2026-12-08", status: "open" },
+        { id: "step-done", description: "Demo old step", status: "done" },
+      ],
+    }),
+  );
+  const negotiation = view.phases[2];
+  assert.equal(negotiation?.active?.title, "Demo call the landlord");
+  assert.deepEqual(negotiation?.active?.target, { kind: "step", id: "step-open" });
+  assert.equal(negotiation?.active?.owner, "Dell");
+  assert.equal(negotiation?.active?.due, "due Dec 8");
+  assert.deepEqual(
+    view.phases.flatMap((phase) => [phase.active, ...phase.upcoming, ...phase.done]).filter(Boolean).length,
+    1,
+  );
+});
+
+test("a prospect's open step waits on Research and leads Where we stand", () => {
+  const base = input();
+  const view = dealCommandCenter({
+    ...base,
+    deal: { ...base.deal, phase: "pending" },
+    plan: null,
+    next_actions: [{ id: "step-open", description: "Demo intro call", owner: "dell", status: "open" }],
+  });
+  assert.equal(view.currentPhase, "research");
+  assert.deepEqual(
+    view.phases[0]?.upcoming.map((step) => step.title),
+    ["Demo intro call"],
+  );
+  assert.match(view.stand.summary, /next is Demo intro call \(Dell\)/);
+});
+
+test("a role recorded before its party was named leaves the contacts as they are", () => {
+  const named = dealCommandCenter(input());
+  const view = dealCommandCenter(
+    input({ participants: [...(input().participants ?? []), { role: "market_agent", party_id: "party-unnamed" }] }),
+  );
+  assert.deepEqual(view.contacts, named.contacts);
+});
+
+test("a repeating step says how often it repeats", () => {
+  const step = { id: "step-open", description: "Demo weekly check-in", status: "open" };
+  const active = (cadence: string | null) =>
+    dealCommandCenter(input({ plan: null, next_actions: [{ ...step, repeat_cadence: cadence }] })).phases[2]?.active;
+  assert.equal(active("every_week")?.repeat, "Repeats · Every week");
+  assert.equal(active(null)?.repeat, null);
+});
+
+test("Mark done shows only where the partner can save, and suggested steps are counted", () => {
+  assert.equal(dealCommandCenter(input()).canSave, true);
+  const view = dealCommandCenter(input({ can_save: false, suggested: 2 }));
+  assert.equal(view.canSave, false);
+  assert.equal(view.stand.suggested, 2);
 });
 
 test("skipped template steps fold out with their reason and proved steps show their proof", () => {

@@ -1,27 +1,15 @@
 .deal-overview-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); align-items: start; margin-block: var(--space-3); }
 .deal-overview-primary, .deal-overview-details, .deal-overview-side { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; align-content: start; }
-.deal-overview-primary > .deal-opening-snapshot > .deal-next-steps { margin-block: 0; }
-.deal-latest, .deal-side-tile, .deal-overview-note { min-width: 0; padding: var(--space-2) var(--space-4) var(--space-3); border-radius: var(--radius-3); background: var(--surface-1); }
-.deal-latest > header { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
-.deal-latest h2, .deal-side-tile h2 { margin: 0; min-height: var(--touch); line-height: var(--touch); font-size: var(--font-size-2); }
-.deal-latest [data-all-activity] { color: var(--fg-quiet); font-size: var(--font-size-1); }
+.deal-side-tile, .deal-overview-note { min-width: 0; padding: var(--space-2) var(--space-4) var(--space-3); border-radius: var(--radius-3); background: var(--surface-1); }
+.deal-side-tile h2 { margin: 0; min-height: var(--touch); line-height: var(--touch); font-size: var(--font-size-2); }
 .deal-overview-note { grid-template-columns: minmax(0, 1fr); max-inline-size: none; }
-.deal-comm-failed { display: grid; gap: var(--space-2); justify-items: start; margin-block: var(--space-1) var(--space-2); }
-.deal-latest ol, .deal-side-tile ul { list-style: none; margin: 0; padding: 0; }
-.deal-latest p, .deal-side-tile p { margin: 0; color: var(--fg-muted); }
-.deal-people li { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); min-height: var(--touch); padding-block: var(--space-1); }
-.deal-people li + li { border-block-start: var(--hairline-width) solid var(--hairline); }
-.deal-people a { color: inherit; text-decoration: none; }
-@media (hover: hover) { .deal-people a:hover { text-decoration: underline; } }
-.deal-person-name { min-width: 0; overflow-wrap: anywhere; }
-.deal-person-role { flex: none; color: var(--fg-muted); font-size: var(--font-size-1); }
+.deal-side-tile ul { list-style: none; margin: 0; padding: 0; }
+.deal-side-tile p { margin: 0; color: var(--fg-muted); }
 .deal-invoice-marks { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-2); margin: var(--space-1) 0 0; }
 .deal-invoice-marks dt { color: var(--fg-quiet); font-size: var(--font-size-1); }
 .deal-invoice-marks dd { margin: 0; }
 .deal-invoice .deal-invoice-allocation { margin-block-start: var(--space-1); color: var(--status-warn-ink); font-size: var(--font-size-1); }
 .deal-overview-details .deal-park-line { margin-top: 0; }
-.deal-empty-tab { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); margin: 0; color: var(--fg-muted); font-size: var(--font-size-1); }
-[data-empty-tabs]:empty { display: none; }
 /* A field's edge holds 3:1 against its pane in every theme; the shell's hairline would not. */
 :root #recordPanel :is(.deal-overview-grid, #addDatePanel) :is(input:not([type="checkbox"], [type="radio"]), select, textarea) { border-color: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1)); }
 /* The note and update boxes start one line tall and grow with what is typed. */
@@ -88,24 +76,18 @@
   .deal-overview-grid > * > :empty { display: none; }
   /* Sections inside a pane are flat and meet at seams, so no card sits inside the pane. */
   .deal-overview-grid > * > * + * { border-block-start: var(--hairline-width) solid var(--hairline); }
-  .deal-overview-grid :is(.deal-next-steps, .deal-latest, .deal-side-tile, .deal-overview-note) { margin: 0; border-radius: 0; background: transparent; }
+  .deal-overview-grid :is(.deal-side-tile, .deal-overview-note) { margin: 0; border-radius: 0; background: transparent; }
   /* Every section shares one inset with the dates and the path. */
-  .deal-overview-grid > * > *, .deal-overview-grid .deal-opening-snapshot > :not(.deal-next-steps),
-  .deal-overview-grid :is(.deal-latest, .deal-side-tile, .deal-overview-note),
-  .deal-overview-grid .deal-next-steps :is(> h2, > .deal-step-editor, .deal-steps-group, .deal-open-steps > p, .deal-suggestion) { padding-inline: var(--space-3); }
-  .deal-overview-grid > * > :is(.deal-opening-snapshot, div:has(> :is(.deal-side-tile, .deal-latest, .deal-overview-note))) { padding-inline: 0; }
-  .deal-overview-grid .deal-next-steps .deal-open-steps li { padding-inline: var(--space-3); }
-  .deal-overview-grid .deal-next-steps > [data-open-call-review] { margin-inline: var(--space-3); }
+  .deal-overview-grid > * > *, .deal-overview-grid .deal-opening-snapshot > *,
+  .deal-overview-grid :is(.deal-side-tile, .deal-overview-note) { padding-inline: var(--space-3); }
+  .deal-overview-grid > * > :is(.deal-opening-snapshot, div:has(> :is(.deal-side-tile, .deal-overview-note))) { padding-inline: 0; }
   /* Earlier phases stay off the path unless one holds the to-do a link opened. */
   #workspace-overview .deal-path > .deal-path-fold:not(:last-child):not(:has(> details[open])) { display: none; }
   .deal-overview-grid > * > :first-child:not(:has(> :is(h2, header), > * > :is(h2, header))) { padding-block-start: var(--space-2); }
   /* A section heading stays at the top of its pane while that section's rows scroll under it. */
-  .deal-overview-grid :is(.deal-next-steps > h2, .deal-latest > header, .deal-side-tile > h2, .deal-updates > h3) { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
-  /* Keyboard focus scrolls clear of the tallest pinned heading, Next steps: a control's height and its padding. */
+  .deal-overview-grid :is(.deal-side-tile > h2, .deal-updates > h3) { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
+  /* Keyboard focus scrolls clear of the tallest pinned heading: a control's height and its padding. */
   .deal-overview-grid > * { scroll-padding-block-start: calc(var(--touch) + 2 * var(--space-1) + var(--focus-width)); }
-  /* Add step rides the heading's corner, so it stays in reach while the steps scroll. */
-  .deal-overview-grid .deal-next-steps > h2 { anchor-name: --deal-steps-heading; }
-  .deal-overview-grid .deal-next-steps > .deal-step-editor > summary { z-index: 2; position-anchor: --deal-steps-heading; top: calc(anchor(top) + var(--space-1)); right: calc(anchor(right) + var(--space-2)); }
   /* A hairline fold marks content hidden below the pane's frame. */
   .deal-overview-grid > *::after {
     content: "";
@@ -123,7 +105,7 @@
     .deal-overview-grid > *::after { display: block; }
   }
   @container scroll-state(scrollable: top) {
-    .deal-overview-grid :is(.deal-next-steps > h2, .deal-latest > header, .deal-side-tile > h2, .deal-updates > h3) { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+    .deal-overview-grid :is(.deal-side-tile > h2, .deal-updates > h3) { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
   }
 }
 /* A phone reads Overview top to bottom; the dates, the update time and the path sit close together. */
@@ -150,8 +132,3 @@ dialog.deal-call-review-dialog[open] { display: flex; flex-direction: column; }
 .deal-call-review-dialog > header > h2 { margin: 0; font-size: var(--font-size-3); }
 .deal-call-review-dialog > .dialog-body { display: block; flex: 1; min-height: 0; padding: var(--space-4); overflow-y: auto; overscroll-behavior: contain; }
 .deal-call-review-dialog .call-review { max-inline-size: 880px; margin: 0 auto; border: 0; padding: 0; background: transparent; }
-/* A step's checklist reads as plain items on Overview; finished items are struck through. */
-.deal-next-steps .step-checklist ul { display: grid; gap: var(--space-1); margin: var(--space-1) 0 0; padding: 0; list-style: none; color: var(--fg); font-size: var(--font-size-1); overflow-wrap: anywhere; }
-.deal-next-steps .step-checklist li[data-done] { color: var(--fg-muted); text-decoration: line-through; }
-/* The step rows' padding and seams stop at the step; its checklist items sit flush. */
-.deal-next-steps .deal-open-steps .step-checklist li { padding: 0; border: 0; }

@@ -687,15 +687,6 @@ async function requestTourRead(request: Request, path: string, lifetime: AbortSi
   return get();
 }
 
-/** How many planned and past tours a deal has, so an empty Tours tab can fold into Overview. */
-export async function dealTourCount(dealId: string, request: Request) {
-  const response = await request(`/api/engine/deals/${encodeURIComponent(dealId)}/tours`, {
-    signal: AbortSignal.timeout(15000),
-  });
-  if (!response.ok) throw Error("Tours unavailable");
-  const { tours, past_tours } = plans.parse(await response.json());
-  return tours.length + past_tours.length;
-}
 export function mountDealTourPlans(
   host: Element,
   options: {
@@ -704,8 +695,6 @@ export function mountDealTourPlans(
     request: Request;
     initialTourId?: string | null;
     tourSaved: () => void;
-    /** Each landed list read reports how many planned and past tours the deal has. */
-    counted: (count: number) => void;
   },
 ) {
   const lifetime = new AbortController();
@@ -786,7 +775,6 @@ export function mountDealTourPlans(
     try {
       const { tours, past_tours } = await read(plans, path);
       if (!loading.isConnected) return;
-      options.counted(tours.length + past_tours.length);
       show(
         "list",
         action("Plan tour", () => open({ mode: "plan" })),

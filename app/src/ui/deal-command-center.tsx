@@ -2,6 +2,7 @@ import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
+  type AskDocSkill,
   type CommandCenter,
   type CommandCenterInput,
   type ContactView,
@@ -11,14 +12,23 @@ import {
   type StepView,
   type TrackPhase,
 } from "./deal-command-center-model.ts";
+import { docQuestionDraft } from "./device-text.ts";
+
+/** Types a question into Ask Doc's composer under the deal, for the partner to send. */
+export function writeDealQuestion(actor: string, dealId: string, question: string) {
+  docQuestionDraft(actor, dealId).write(question);
+}
 
 /** The Deal Detail handlers the Command Center calls; the page owns every write and dialog. */
 export type CommandCenterPorts = {
   editDeal(): void;
-  draftEmail(target: StepTarget | null): void;
-  logUpdate(target: StepTarget | null): void;
+  draftEmail(step: StepView | null): void;
+  logUpdate(step: StepView | null): void;
   markDone(target: StepTarget): void;
-  askDoc(prompt: string): void;
+  reviewSuggestions(): void;
+  /** Present only where call review is available. */
+  reviewCalls?: () => void;
+  askDoc(prompt: string, skill?: AskDocSkill): void;
   addNote(): void;
   parkDeal(): void;
   openProperty(propertyId: string): void;
@@ -88,26 +98,6 @@ function useDismiss(open: boolean, setOpen: (open: boolean) => void) {
   return wrap;
 }
 
-function Vitals({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  return (
-    <dl className="dcc-vitals" aria-label="Deal vitals">
-      {view.vitals.map((vital) => (
-        <div className="dcc-vital" key={vital.key}>
-          <dt>{vital.label}</dt>
-          <dd>
-            {vital.phase && <span className="dcc-phase-dot" style={{ background: phaseColor(vital.phase) }} />}
-            {vital.value}
-          </dd>
-        </div>
-      ))}
-      <button className="dcc-vitals-edit" type="button" onClick={ports.editDeal}>
-        <Icon name="edit" />
-        Edit
-      </button>
-    </dl>
-  );
-}
-
 function Track({
   phases,
   selected,
@@ -147,20 +137,34 @@ function Track({
   );
 }
 
-function Stand({ view }: { view: CommandCenter }) {
-  const { summary, ballInCourt, dates } = view.stand;
+function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+  const { summary, ballInCourt, dates, suggested } = view.stand;
   return (
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
       <div>
-        <h2 id="dcc-stand-heading" className="dcc-caption">
-          Where we stand
-        </h2>
-        <p>{summary}</p>
+        <div className="dcc-stand-head">
+          <h2 id="dcc-stand-heading" className="dcc-caption">
+            Where we stand
+          </h2>
+          <button className="dcc-link" type="button" aria-haspopup="dialog" onClick={ports.editDeal}>
+            <Icon name="edit" />
+            Edit details
+          </button>
+        </div>
+        <p className="dcc-summary" title={summary}>
+          {summary}
+        </p>
         {ballInCourt && (
           <span className="dcc-court">
             <Icon name="clock" />
             Ball in court · <b>{ballInCourt}</b>
           </span>
+        )}
+        {suggested > 0 && (
+          <button className="dcc-court dcc-suggested" type="button" onClick={ports.reviewSuggestions}>
+            <Icon name="spark" />
+            Review {plural(suggested, "suggested step")}
+          </button>
         )}
       </div>
       {dates.length > 0 && (
@@ -187,29 +191,29 @@ function StepMark() {
   );
 }
 
-function ActiveStep({ step, ports }: { step: StepView; ports: CommandCenterPorts }) {
+function ActiveStep({ step, ports, canSave }: { step: StepView; ports: CommandCenterPorts; canSave: boolean }) {
   const { target } = step;
   return (
-    <li className="dcc-step" data-state="active">
+    <li className="dcc-step" data-state="active" {...focusTarget(step)}>
       <span className="dcc-mark" />
       <div>
         <div className="dcc-strong">{step.title}</div>
         {step.nextMove && (
           <dl className="dcc-next">
             <dt>Next move</dt>
-            <dd>{step.nextMove}</dd>
+            <dd title={step.nextMove}>{step.nextMove}</dd>
           </dl>
         )}
         <div className="dcc-actions">
-          <button className="btn btn-primary" type="button" onClick={() => ports.draftEmail(target)}>
+          <button className="btn btn-primary" type="button" onClick={() => ports.draftEmail(step)}>
             <Icon name="mail" />
             Draft email
           </button>
-          <button className="btn" type="button" onClick={() => ports.logUpdate(target)}>
+          <button className="btn" type="button" onClick={() => ports.logUpdate(step)}>
             <Icon name="note" />
             Log update
           </button>
-          {target && (
+          {target && canSave && (
             <button className="btn" type="button" onClick={() => ports.markDone(target)}>
               <Icon name="check" />
               Mark done
@@ -222,11 +226,18 @@ function ActiveStep({ step, ports }: { step: StepView; ports: CommandCenterPorts
   );
 }
 
+// A Home link to a step focuses its row.
+function focusTarget({ target }: StepView) {
+  return target ? { tabIndex: -1, "data-detail-focus": `next-step-${target.id}` } : {};
+}
+
 function Due({ step }: { step: StepView }) {
   const text = [step.owner, step.due].filter(Boolean).join(" · ");
-  return text ? (
+  return text || step.repeat ? (
     <span className="dcc-due" data-soon={step.dueSoon || undefined}>
       {text}
+      {text && step.repeat && " · "}
+      {step.repeat && <span>{step.repeat}</span>}
     </span>
   ) : (
     <span />
@@ -261,7 +272,7 @@ function Skipped({ steps }: { steps: StepView[] }) {
   );
 }
 
-function Playbook({ phase, ports }: { phase: PhaseView; ports: CommandCenterPorts }) {
+function Playbook({ phase, ports, canSave }: { phase: PhaseView; ports: CommandCenterPorts; canSave: boolean }) {
   const [showDone, setShowDone] = useState(false);
   const back = useRef<HTMLButtonElement>(null);
   const listing = showDone && phase.done.length > 0;
@@ -321,9 +332,9 @@ function Playbook({ phase, ports }: { phase: PhaseView; ports: CommandCenterPort
               </button>
             </li>
           )}
-          {phase.active && <ActiveStep step={phase.active} ports={ports} />}
+          {phase.active && <ActiveStep step={phase.active} ports={ports} canSave={canSave} />}
           {phase.upcoming.map((step) => (
-            <li className="dcc-step" key={step.id}>
+            <li className="dcc-step" key={step.id} {...focusTarget(step)}>
               <span className="dcc-mark" />
               <span className="dcc-step-title">{step.title}</span>
               <Due step={step} />
@@ -374,7 +385,12 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
     <section className="dcc-panel" aria-labelledby="dcc-properties-heading">
       <div className="dcc-panel-head">
         <h2 id="dcc-properties-heading">Properties and offers</h2>
-        {summary && <span className="dcc-caption">{summary}</span>}
+        {summary && (
+          <span className="dcc-caption">
+            {summary}
+            {more > 0 && ` · ${more} not shown`}
+          </span>
+        )}
         {canCompare && (
           <button className="dcc-link" type="button" onClick={ports.compareOffers}>
             Compare LOIs
@@ -417,7 +433,6 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
       ) : (
         <p className="dcc-empty">No properties on this deal yet.</p>
       )}
-      {more > 0 && <p className="dcc-later">+{plural(more, "more property")}</p>}
     </section>
   );
 }
@@ -506,8 +521,8 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
   return (
     <aside className="dcc-col" aria-label="Deal context">
       <section className="dcc-panel dcc-quick" aria-label="Quick actions">
-        {view.askDoc.map(({ label, prompt }) =>
-          chip("spark", label, () => ports.askDoc(prompt), `Ask Doc about ${view.dealName}: ${prompt}`),
+        {view.askDoc.map(({ label, prompt, skill }) =>
+          chip("spark", label, () => ports.askDoc(prompt, skill), `Ask Doc about ${view.dealName}: ${prompt}`),
         )}
         {chip("mail", "Draft email", () => ports.draftEmail(null))}
         {chip("note", "Add note", ports.addNote)}
@@ -517,6 +532,11 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
       <section className="dcc-panel" aria-labelledby="dcc-touch-heading">
         <div className="dcc-panel-head">
           <h2 id="dcc-touch-heading">Latest touchpoints</h2>
+          {ports.reviewCalls && (
+            <button className="dcc-link dcc-calls" type="button" aria-haspopup="dialog" onClick={ports.reviewCalls}>
+              Review calls
+            </button>
+          )}
           <button className="dcc-link" type="button" onClick={ports.showActivity}>
             All activity
           </button>
@@ -544,15 +564,20 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
 function CommandCenterView({ input, ports }: { input: CommandCenterInput; ports: CommandCenterPorts }) {
   const view = dealCommandCenter(input);
   const [selected, setSelected] = useState<TrackPhase>(view.currentPhase);
+  const [shownFor, setShownFor] = useState(view.currentPhase);
+  // A live phase move opens the deal's new phase.
+  if (shownFor !== view.currentPhase) {
+    setShownFor(view.currentPhase);
+    setSelected(view.currentPhase);
+  }
   const phase = view.phases.find((entry) => entry.key === selected) ?? view.phases[0];
   return (
     <div className="dcc">
-      <Vitals view={view} ports={ports} />
       <div className="dcc-body">
         <section className="dcc-col" aria-label="Deal plan">
           <Track phases={view.phases} selected={selected} choose={setSelected} />
-          <Stand view={view} />
-          {phase && <Playbook key={phase.key} phase={phase} ports={ports} />}
+          <Stand view={view} ports={ports} />
+          {phase && <Playbook key={phase.key} phase={phase} ports={ports} canSave={view.canSave} />}
           <Properties view={view} ports={ports} />
         </section>
         <Rail view={view} ports={ports} />

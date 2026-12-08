@@ -720,7 +720,7 @@ function activityNoteForm(el: ElementBuilder, { note, canNote = true }: Pick<Act
   );
 }
 
-/** Overview's note box in main, kept separate from the Communication list on the right. */
+/** Overview's note box, which Log update and Add note open; Enter saves it. */
 export function renderOverviewNoteForm(
   document: Document,
   { note, canNote = true }: Pick<ActivityOptions, "note" | "canNote">,
@@ -744,51 +744,6 @@ export function renderOverviewNoteForm(
       note,
     ),
     el("p", { id: "overviewNoteStatus", role: "status" }),
-  );
-}
-
-/** Overview's Communication list opens the newest eight deduplicated items on Activity. */
-export function renderLatestActivity(
-  document: Document,
-  detail: unknown,
-  options: { planTours?: boolean; now?: Date; failed?: boolean; ports: ActivityPorts },
-) {
-  const { el } = dom(document);
-  const source = record<NextDealTimeline>(detail);
-  const known = !options.failed && Array.isArray(source?.correspondence);
-  const items = activityItems(detail, options)
-    .slice(0, 8)
-    .map((item) =>
-      el(
-        "li",
-        { class: "activity-row" },
-        el(
-          "button",
-          { type: "button", class: "activity-open", "data-latest-activity": item.key },
-          el("span", { class: "activity-title" }, item.summary || item.title),
-          el("span", { class: "activity-meta" }, [item.who, item.caption].filter(Boolean).join(" · ")),
-        ),
-      ),
-    );
-  const failed = known
-    ? null
-    : el(
-        "div",
-        { class: "deal-comm-failed" },
-        el("p", { role: "status" }, "Communication couldn’t be loaded."),
-        el("button", { type: "button", class: "btn", "data-refresh-detail": "" }, "Retry"),
-      );
-  return el(
-    "section",
-    { class: "deal-latest", "aria-labelledby": "deal-latest-heading" },
-    el(
-      "header",
-      null,
-      el("h2", { id: "deal-latest-heading" }, "Communication"),
-      el("button", { type: "button", class: "btn btn-quiet", "data-all-activity": "" }, "All activity"),
-    ),
-    failed,
-    items.length ? el("ol", null, items) : known ? el("p", null, "No activity yet") : null,
   );
 }
 

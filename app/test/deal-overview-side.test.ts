@@ -1,26 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { JSDOM } from "jsdom";
-import {
-  type ActivityPorts,
-  renderLatestActivity as latestActivity,
-  renderOverviewNoteForm as overviewNoteForm,
-} from "../src/ui/deal-activity.ts";
-import {
-  dealInvoiceSection,
-  dealPeople,
-  dealPeopleSection,
-  invoiceStarted,
-  mountDealSkills,
-} from "../src/ui/deal-overview-side.ts";
+import { dealInvoiceSection, dealPeople, invoiceStarted, mountDealSkills } from "../src/ui/deal-overview-side.ts";
 
 const { document } = new JSDOM().window;
 const dealInvoiceHtml = (invoice: unknown, dateWords: (day: string) => string) =>
   dealInvoiceSection(document, invoice, dateWords)?.outerHTML ?? "";
-const renderLatestActivity = (detail: unknown, options: Parameters<typeof latestActivity>[2]) =>
-  latestActivity(document, detail, options).outerHTML;
-const renderOverviewNoteForm = (options: Parameters<typeof overviewNoteForm>[1]) =>
-  overviewNoteForm(document, options).outerHTML;
 
 const words = (day: string) => day;
 const text = (html: string) =>
@@ -120,148 +105,6 @@ test("Deal contacts keeps both links for distinct parties with the same name and
   );
 });
 
-const activityPorts: ActivityPorts = {
-  businessDay: (when) => when.toISOString().slice(0, 10),
-  compareInstants: (left, right) => right.localeCompare(left),
-  escapeText: (value) =>
-    String(value ?? "").replace(
-      /[&<>"']/g,
-      (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c] ?? c,
-    ),
-  emailSubject: (subject) => (typeof subject === "string" && subject.trim() ? subject.trim() : "No subject"),
-  calendarDay: (when) => (typeof when === "string" && /^\d{4}-\d{2}-\d{2}/.test(when) ? when.slice(0, 10) : null),
-  changeText: (event) => `Changed ${event.field ?? "deal"}`,
-  dateCaption: (day) => day,
-  importedHistoryEntries: () => [],
-  timelineActor: (actor) => (actor === "joe" ? "Joe" : actor === "dell" ? "Dell" : ""),
-  sourceTime: (when) => when.slice(0, 10),
-  noteText: (value) => (typeof value === "string" ? value : ""),
-};
-
-test("Overview Communication deduplicates before slicing to eight, uses saved summaries, and separates empty from failed", () => {
-  const detail = {
-    correspondence: [
-      {
-        kind: "email",
-        activity_id: "mail-joe",
-        sender_name: "Pat Example",
-        subject: "Re: Example floor plan",
-        summary: "Pat asked for the floor plan.",
-        happened_at: "2026-11-25T16:00:00Z",
-      },
-      {
-        kind: "email",
-        activity_id: "mail-joe",
-        sender_name: "Pat Example",
-        subject: "Re: Example floor plan",
-        summary: "Pat asked for the floor plan.",
-        happened_at: "2026-11-25T16:00:00Z",
-      },
-      {
-        kind: "email",
-        activity_id: "mail-dell",
-        sender_name: "Sam Example",
-        subject: "Example parking update",
-        summary: null,
-        happened_at: "2026-11-24T16:00:00Z",
-      },
-      {
-        kind: "meeting",
-        activity_id: "meet-1",
-        title: "Site walkthrough",
-        happened_at: "2026-11-23T18:00:00Z",
-      },
-    ],
-    activities: [
-      {
-        id: "mail-dell",
-        kind: "email",
-        summary: "Private foreign body that must not appear",
-        occurred_at: "2026-11-24T16:00:00Z",
-      },
-      {
-        id: "meet-1",
-        kind: "meeting",
-        actor: "joe",
-        summary: "Confirmed 2800 sq ft and patio access",
-        occurred_at: "2026-11-23T18:00:00Z",
-      },
-      {
-        id: "call-1",
-        kind: "call",
-        actor: "joe",
-        summary: "Landlord confirmed Friday tour",
-        occurred_at: "2026-11-23T16:00:00Z",
-      },
-      {
-        id: "call-1",
-        kind: "call",
-        actor: "joe",
-        summary: "Landlord confirmed Friday tour",
-        occurred_at: "2026-11-23T16:00:00Z",
-      },
-    ],
-    thread: Array.from({ length: 6 }, (_, index) => ({
-      id: `note-${index}`,
-      kind: "note",
-      text: `Example note ${index}`,
-      actor: index % 2 ? "dell" : "joe",
-      created_at: `2026-11-${String(22 - index).padStart(2, "0")}T15:00:00Z`,
-    })),
-  };
-  const html = renderLatestActivity(detail, { now: new Date("2026-11-25T17:00:00Z"), ports: activityPorts });
-  assert.match(html, /<h2 id="deal-latest-heading">Communication<\/h2>/);
-  assert.doesNotMatch(html, /overviewNoteForm/);
-  const keys = [...html.matchAll(/data-latest-activity="([^"]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(keys, [
-    "emails:mail-joe",
-    "emails:mail-dell",
-    "calls:meet-1",
-    "calls:call-1",
-    "notes:note-0",
-    "notes:note-1",
-    "notes:note-2",
-    "notes:note-3",
-  ]);
-  assert.match(html, /Pat asked for the floor plan\./);
-  assert.match(html, /Example parking update/);
-  assert.match(html, /Confirmed 2800 sq ft and patio access/);
-  assert.match(html, /Landlord confirmed Friday tour/);
-  assert.doesNotMatch(html, /Private foreign body that must not appear/);
-
-  const noteHtml = renderOverviewNoteForm({ note: "Draft <note>", canNote: true });
-  assert.match(noteHtml, /id="overviewNoteForm"/);
-  assert.match(noteHtml, /Draft &lt;note&gt;/);
-
-  const empty = renderLatestActivity({ correspondence: [], thread: [] }, { ports: activityPorts });
-  assert.match(empty, /No activity yet/);
-  assert.doesNotMatch(empty, /data-refresh-detail/);
-
-  const failed = renderLatestActivity({ thread: [] }, { ports: activityPorts });
-  assert.doesNotMatch(failed, /No activity yet/);
-  assert.match(failed, /data-refresh-detail[^>]*>Retry</);
-});
-
-test("Deal contacts names each role beside the contact, including lender and general contractor", () => {
-  const section = dealPeopleSection(document, { client_name: "Example Clinic" }, [
-    { role: "lender", name: "Sample Bank", party_id: "p1" },
-    { role: "contractor", name: "Sample Builders", party_id: "p2" },
-  ]);
-  assert.equal(section.querySelector("h2")?.textContent, "Deal contacts");
-  assert.deepEqual(
-    [...section.querySelectorAll("li")].map((row) => [
-      row.querySelector(".deal-person-name")?.textContent,
-      row.querySelector(".deal-person-role")?.textContent,
-    ]),
-    [
-      ["Example Clinic", "Client"],
-      ["Sample Bank", "Lender"],
-      ["Sample Builders", "General contractor"],
-    ],
-  );
-  assert.equal(text(dealPeopleSection(document, {}, []).outerHTML), "Deal contacts No contacts recorded on this deal.");
-});
-
 test("an invoice counts as started once triggered or holding an installment, not while it only waits", () => {
   assert.equal(invoiceStarted(undefined), false);
   assert.equal(invoiceStarted({ trigger: "lease_signed", triggered_on: null, payments: [] }), false);
@@ -272,7 +115,7 @@ test("an invoice counts as started once triggered or holding an installment, not
   );
 });
 
-test("Ask Doc to buttons open Ask Doc on the deal with the request typed, and never start a chat", async () => {
+test("the client portal button opens Ask Doc on the deal with the request typed, and never starts a chat", async () => {
   const deal = "00000000-0000-4000-8000-00000000d150";
   const dom = new JSDOM("", { url: `https://app.test/deals?deal=${deal}` });
   const { window } = dom;
@@ -296,29 +139,20 @@ test("Ask Doc to buttons open Ask Doc on the deal with the request typed, and ne
   };
   try {
     const overview = window.document.body.appendChild(window.document.createElement("div"));
-    const skills = mountDealSkills(
-      { overview, website: [] },
-      { dealId: deal, actor: () => "joe" },
-      () => false,
-      request,
-    );
+    const skills = mountDealSkills([overview], { dealId: deal, actor: () => "joe" }, () => false, request);
     await skills.refresh();
     const links = [...overview.querySelectorAll("a")];
     assert.deepEqual(
       links.map((link) => [link.textContent, link.getAttribute("href")]),
-      [
-        ["Build client portal", `/doc-chats?deal=${deal}&skill=client_website`],
-        ["Compare LOIs", `/doc-chats?deal=${deal}&skill=compare_lois`],
-        ["Draft email", `/doc-chats?deal=${deal}&skill=requirement_email`],
-      ],
+      [["Build client portal", `/doc-chats?deal=${deal}&skill=client_website`]],
     );
     window.document.addEventListener("click", (event) => event.preventDefault());
-    links[2]?.click();
+    links[0]?.click();
     assert.equal(
       window.localStorage.getItem(`doctorcre:doc-question:v1:${JSON.stringify(["joe", deal])}`),
-      "Draft a requirement email for this deal.",
+      "Build the client portal website for this deal.",
     );
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 1);
     assert.ok(
       requests.every(({ method }) => method === "GET"),
       "a click starts no Doc chat",
