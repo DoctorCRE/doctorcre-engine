@@ -116,14 +116,14 @@ for (const width of [390, 1440]) for (const theme of ['light', 'dark']) {
     await page.route('**/data/board-seed.json', async route => {
       const seed = await (await route.fetch()).json();
       const deal = seed.deals.find(deal => deal.id === 'd14');
-      Object.assign(deal, { attention: { reason: 'A next step is late.', since: '2026-10-29' }, next_step: 'Send the sample plans', next_date: '2026-10-28' });
+      Object.assign(deal, { card_attention: { label: 'Date today', reason: 'Critical date due 2026-10-29.' } });
       Object.assign(seed.deals.find(deal => deal.id === 'd04'), { attention: true, next_date: '2026-10-01' });
       seed.deals.push({ ...deal, id: 'sample-client-paused', name: 'Example Parked Practice', operating_state: 'parked', parking_reason: 'client_paused' });
       await route.fulfill({ json: seed });
     });
     await page.goto(`${server.origin}/deals?mode=fixture`);
     const card = page.locator('#kanban article[data-id="d14"]');
-    const badge = card.locator('.deal-board-badge[title="A next step is late."]');
+    const badge = card.locator('.deal-board-badge[title="Critical date due 2026-10-29."]');
     const parked = page.getByRole('button', { name: 'Parked', exact: true });
     await card.waitFor();
     await press(parked);

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test, { type TestContext } from "node:test";
 import { expect } from "@playwright/test";
 import type { Locator, WebSocketRoute } from "playwright";
+import type { DealCardAttention } from "../../shared/deals.ts";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium, returnToTab } from "./browser-harness.mjs";
@@ -53,7 +54,21 @@ async function openDeals(
   query = "",
   { viewport = { width: 1440, height: 800 }, suggestFromEmail = false, simulatedClock = false } = {},
 ) {
-  const data = { phase: "research", step: initialStep, date: "", attention: "", pendingAsk: false };
+  const data: {
+    phase: string;
+    step: string;
+    date: string;
+    attention: string;
+    cardAttention: DealCardAttention | null;
+    pendingAsk: boolean;
+  } = {
+    phase: "research",
+    step: initialStep,
+    date: "",
+    attention: "",
+    cardAttention: null,
+    pendingAsk: false,
+  };
   const counts = { board: 0, detail: 0, concurrentBoard: 0 };
   const emailReads: string[] = [];
   const otherEmailReady = Promise.withResolvers<void>();
@@ -70,6 +85,7 @@ async function openDeals(
     seen: 1,
     operating_state: "active",
     attention: data.attention ? { reason: data.attention } : null,
+    card_attention: data.cardAttention,
   });
   const step = () => ({
     id: data.step === initialStep ? "00000000-0000-4000-8000-000000000020" : stepId,
@@ -255,10 +271,12 @@ test("Deals board moves a card and refreshes attention from live notices while a
   assert.equal(await research.evaluate((column) => column.scrollTop), boardPosition);
   data.attention = "A next step is late.";
   notice("next_step", stepId);
-  await expect(moved.getByText("Needs attention", { exact: true })).toBeVisible(immediate);
-  data.attention = "";
+  data.cardAttention = { label: "Date today", reason: "Critical date due 2026-11-30." };
   notice("critical_date", dateId);
-  await expect(moved.getByText("Needs attention", { exact: true })).toHaveCount(0, immediate);
+  await expect(moved.getByText("Date today", { exact: true })).toBeVisible(immediate);
+  data.cardAttention = null;
+  notice("critical_date", dateId);
+  await expect(moved.locator(".deal-board-badge")).toHaveCount(0, immediate);
   await expect(input).toBeFocused();
   await expect(input).toHaveValue(draft);
 });

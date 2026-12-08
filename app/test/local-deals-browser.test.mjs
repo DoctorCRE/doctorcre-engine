@@ -453,7 +453,9 @@ test('W4 a long automatic reason keeps its date visible without persistent card 
     const { state } = await import('/js/pipeline.js'); const original = state.client.getBoard;
     state.client.getBoard = async (...args) => {
       const board = await original(...args);
-      board.deals.find(d => d.id === 'd14').phase_change.reason = 'Demo submitted letter of intent with updated negotiated terms';
+      const deal = board.deals.find(d => d.id === 'd14');
+      deal.phase_change.reason = 'Demo submitted letter of intent with updated negotiated terms';
+      deal.card_attention = { label: 'Date in 3d', reason: 'Critical date due 2026-10-08.' };
       return board;
     };
   });
@@ -466,7 +468,7 @@ test('W4 a long automatic reason keeps its date visible without persistent card 
   await card.hover();
   await page.waitForFunction(resting => getComputedStyle(document.querySelector('[data-id="d14"]')).borderRightColor !== resting, restingBorder);
   // Attention reads in words, never a bare colour dot (S8).
-  assert.equal(await card.getByText('Needs attention', { exact: true }).count(), 1);
+  assert.equal(await card.getByText('Date in 3d', { exact: true }).count(), 1);
   await card.locator('.card-open').click();
   assert.equal(await page.locator('#recordPanel .auto-move time').textContent(), 'Sat, Oct 3, 2026');
 });

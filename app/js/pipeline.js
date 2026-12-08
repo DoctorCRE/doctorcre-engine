@@ -253,10 +253,9 @@ function cardHtml(deal) {
     "data-pending": pending ? "true" : null, "data-lifted": state.lifted === deal.id ? "true" : null,
   };
   const parkingLabel = deal.parking_reason === 'other' ? 'Parked' : PARKING_REASONS.get(deal.parking_reason) || 'Parked';
-  const reason = !parked && attentionReason(deal);
-  const badge = parked || reason
-    ? el("span", { "class": "deal-board-badge", "title": reason || null }, parked ? parkingLabel : "Needs attention")
-    : '';
+  const pill = deal.card_attention;
+  const badge = parked ? el("span", { "class": "deal-board-badge" }, parkingLabel)
+    : pill ? el("span", { "class": "deal-board-badge", "title": pill.reason }, pill.label) : '';
   return workCardNode(el, { variant: 'tile', className: `kanban-card deal-card${parked ? ' parked-card' : ''}`, heading: 'h4',
     attributes: { "data-id": deal.id, "data-shortcut-card": "", ...moveAttrs, "aria-label": `${dealTitle(deal)}, ${parked ? "Parked" : columnLabel(deal.phase)}` },
     title: el("button", { "class": "card-open", "type": "button", "data-open": deal.id, "data-shortcut-open": "" }, dealTitle(deal)),

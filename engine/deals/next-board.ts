@@ -21,6 +21,7 @@ import {
 import { asText } from "../reader.ts";
 import {
 	attentionFrom,
+	boardCardAttention,
 	dealAttention,
 	unansweredBoardMail,
 } from "./attention.ts";
@@ -751,7 +752,7 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 		)
 		.with(
 			"board_unanswered",
-			() => sql`(
+			() => sql<{ deal_id: string }>`(
 			select deal_id, min(due) as due from (${unansweredBoardMail}) mail group by deal_id)`,
 		)
 		.with(
@@ -835,6 +836,11 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 			const visible = eb.selectFrom("board").selectAll("board").where(inScope);
 			const open = visible
 				.where(isOpenBoardDeal)
+				.leftJoin(
+					"board_unanswered as unanswered",
+					"unanswered.deal_id",
+					"board.id",
+				)
 				.leftJoin("board_actions as deal_actions", (join) =>
 					join
 						.onRef("deal_actions.subject_id", "=", "board.id")
@@ -864,6 +870,7 @@ export function boardReadQuery(db: Transaction<DB>, scope: Scope) {
 				.orderBy("next_date", (o) => o.asc().nullsLast())
 				.orderBy("name")
 				.select((eb) => [
+					boardCardAttention(eb.ref("board.id")).as("card_attention"),
 					clientWebsiteOf(db, eb.ref("board.id"), eb.ref("board.client_id")).as(
 						"client_portal_url",
 					),

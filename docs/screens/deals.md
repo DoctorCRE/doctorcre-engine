@@ -10,7 +10,7 @@ Keep the exact deal identity when opening a record, returning from a drawer or r
 
 The board puts the update time in a quiet footer and keeps refresh in the header. Add deal stays at the board's bottom right. Partners can switch to Needs attention to see a list of active deals with a recorded reason. On a phone the names shorten to Local and National, and Monday review becomes a calendar icon.
 
-On a computer the board fills the screen and the page never scrolls, however many deals it holds. Phase columns meet at hairline seams from edge to edge and run down to Parked, which docks along the bottom; each column scrolls its own cards. A phase column never narrows past its name, count and Needs attention badge; on a narrower computer the board slides sideways instead. An open Parked takes at most a third of the screen. An empty phase keeps its heading. A drop anywhere in a phase column opens the move confirmation. On a phone the phases stack and the page scrolls.
+On a computer the board fills the screen and the page never scrolls, however many deals it holds. Phase columns meet at hairline seams from edge to edge and run down to Parked, which docks along the bottom; each column scrolls its own cards. Phase columns reserve room for their headings and card pills. On a narrower computer the board slides sideways. An open Parked takes at most a third of the screen. An empty phase keeps its heading. A drop anywhere in a phase column opens the move confirmation. On a phone the phases stack and the page scrolls.
 
 Compare live deals by phase. Board and List preserve the meaning of Local Deals and National Accounts. Keep parked deals apart from active work, and ended deals accessible in their outcomes. The counts describe the selected scope. Timeline compares progress and commitment dates across deals. Distinguish forecast time from recorded time.
 
@@ -18,7 +18,7 @@ Prospects combines pending deals and prospect records. Its heading collapses the
 
 ### Card
 
-The phase card shows the deal name, owner indication and **Needs attention** when there is a reason. The reason is the same one the deal page explains. Step text, its date and counts of late work belong on the deal page. Pointer and keyboard moves ask for the same decision.
+The phase card shows the deal name, owner and a pill when a critical date is due within seven days or overdue. A client or broker email unanswered for two business days shows **Reply due** when there is no urgent critical date. Hover over the pill for the reason. Step text, its date and counts of late work belong on the deal page. Pointer and keyboard moves ask for the same decision.
 
 ### Moving a phase
 

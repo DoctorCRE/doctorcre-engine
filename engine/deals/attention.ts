@@ -1,9 +1,43 @@
 import { type Expression, sql } from "kysely";
+import type { DealCardAttention } from "../../shared/deals.ts";
+
 // The deal and board queries join deal_state under the same alias.
 export const activeOpenDeal = sql<boolean>`state.cohort = 'open' and not state.parked`;
 
 const central = (at: ReturnType<typeof sql>) =>
 	sql`(${at} at time zone 'America/Chicago')::date`;
+const today = central(sql`now()`);
+const unansweredReason =
+	"A client or broker email has had no answer for 2 working days.";
+
+const urgentCriticalDate = (
+	dealId: Expression<string>,
+	day: Expression<unknown>,
+) => sql`
+	(select min(cd.due_on) from critical_date cd
+	where cd.deal_id = ${dealId} and cd.status in ('proposed', 'open')
+		and cd.due_on <= ${day} + 7)
+`;
+
+export const boardCardAttention = (
+	dealId: Expression<string>,
+) => sql<DealCardAttention | null>`
+	case when not board.parked then coalesce(
+		(select jsonb_build_object(
+			'label', case
+				when critical.due < ${today} then 'Date overdue'
+				when critical.due = ${today} then 'Date today'
+				else concat('Date in ', critical.due - ${today}, 'd')
+			end,
+			'reason', concat('Critical date due ', critical.due, '.')
+		)
+		from (select ${urgentCriticalDate(dealId, today)} as due) critical
+		where critical.due is not null),
+		case when unanswered.due <= ${today}
+			then jsonb_build_object('label', 'Reply due', 'reason', ${unansweredReason}::text)
+		end
+	) end
+`;
 
 const dealMail = sql`
 	select ab.deal_id, a.id, a.happened_at
@@ -63,7 +97,7 @@ export const attentionFrom = ({
 } = {}) => sql<{ reason: string; since: string } | null>`
 	case when ${activeOpenDeal} then (
 		select jsonb_build_object('reason', hit.reason, 'since', hit.since)
-		from (select (now() at time zone 'America/Chicago')::date as today) days
+		from (select ${today} as today) days
 		cross join lateral (
 			select 1 as rank, 'A next step is late.' as reason,
 				(min(s.due_on) + 1)::text as since
@@ -73,11 +107,9 @@ export const attentionFrom = ({
 			having min(s.due_on) is not null
 			union all
 			select 2, 'A critical date is within 7 days or past and not done.',
-				(min(cd.due_on) - 7)::text
-			from critical_date cd
-			where cd.deal_id = d.id and cd.status in ('proposed', 'open')
-				and cd.due_on <= days.today + 7
-			having min(cd.due_on) is not null
+				(critical.due - 7)::text
+			from (select ${urgentCriticalDate(sql<string>`d.id`, sql`days.today`)} as due) critical
+			where critical.due is not null
 			union all
 			select 3, 'This deal has no next step and no suggestion.', quiet.since::text
 			from (
@@ -103,7 +135,7 @@ export const attentionFrom = ({
 				select from proposal pr where pr.deal_id = d.id and pr.status = 'pending'
 			)
 			union all
-			select 4, 'A client or broker email has had no answer for 2 working days.',
+			select 4, ${unansweredReason}::text,
 				waiting.due::text
 			from (select ${unansweredDue} as due) waiting
 			where waiting.due <= days.today
