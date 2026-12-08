@@ -1,0 +1,447 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="color-scheme" content="light dark">
+	<title>Territory Radar drawing</title>
+	<script>
+		(() => {
+			const asked = new URLSearchParams(window.location.search).get("theme");
+			const dark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+			const theme = asked === "light" || asked === "dark" ? asked : dark ? "dark" : "light";
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		})();
+	</script>
+	<style>
+		:root {
+			--ink: #172939;
+			--muted-ink: #435d6f;
+			--line: #cbd9e2;
+			--page: #ffffff;
+			--panel: #f4f8fb;
+			--card: #f8fbfd;
+			--canvas-dot: #d9e4eb;
+			--diagram: #ffffff;
+			--diagram-filter: none;
+			--button: #ffffff;
+			--hover: #e7f1f7;
+			--link: #184f68;
+			--focus: #196482;
+			--mail: #fbfaf7;
+			--mail-ink: #1e2126;
+			--mail-muted: #474c54;
+			--mail-accent: #9a440a;
+			--mail-line: #d0ccc4;
+			font-family: system-ui, sans-serif;
+			color: var(--ink);
+		}
+
+		:root[data-theme="dark"] {
+			--ink: #e8f0f5;
+			--muted-ink: #b5c7d3;
+			--line: #3b4f60;
+			--page: #141d27;
+			--panel: #1b2733;
+			--card: #1b2733;
+			--canvas-dot: #2a3a48;
+			--diagram: #141d27;
+			--diagram-filter: invert(0.9) hue-rotate(180deg);
+			--button: #22313f;
+			--hover: #2b3e4f;
+			--link: #a7d8f1;
+			--focus: #a7d8f1;
+			--mail: #1a1e27;
+			--mail-ink: #e3e7ed;
+			--mail-muted: #b9c1cc;
+			--mail-accent: #f8a267;
+			--mail-line: #2b3240;
+		}
+
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		html, body { background: var(--page); }
+		body { margin: 0; padding-inline: 16px; color: var(--ink); }
+		main { max-width: 1240px; margin: 0 auto; }
+		header.page { padding-block: 28px 20px; }
+		h1, h2, h3, p { margin: 0; }
+		h1 { font-size: clamp(1.65rem, 4vw, 2.55rem); line-height: 1.1; letter-spacing: -0.045em; }
+		h2 { font-size: 1.35rem; letter-spacing: -0.02em; }
+		h3 { font-size: 0.95rem; }
+		header.page p, .view > p { margin-top: 10px; color: var(--muted-ink); line-height: 1.55; max-width: 68ch; }
+		a { color: var(--link); text-underline-offset: 0.2em; }
+		:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+		.layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; }
+		nav.sections { align-self: start; position: sticky; top: 16px; display: grid; gap: 6px; }
+		nav.sections a { display: block; border-radius: 5px; padding: 8px 10px; font-size: 0.9rem; text-decoration: none; }
+		nav.sections a[aria-current="location"], nav.sections a:hover { background: var(--hover); }
+		.view { margin-bottom: 28px; }
+		.frame { margin-top: 14px; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--diagram); }
+		.diagram-tools { display: flex; gap: 7px; align-items: center; padding: 8px; background: var(--panel); border-bottom: 1px solid var(--line); }
+		.diagram-tools button { min-width: 44px; min-height: 36px; border: 1px solid var(--line); border-radius: 5px; padding-inline: 9px; color: var(--ink); background: var(--button); cursor: pointer; font: inherit; font-size: 0.88rem; }
+		.diagram-tools button:hover { background: var(--hover); }
+		.diagram-tools output { margin-left: auto; font-variant-numeric: tabular-nums; color: var(--muted-ink); font-size: 0.82rem; }
+		.canvas { position: relative; height: 560px; overflow: hidden; background: radial-gradient(var(--canvas-dot) 1px, transparent 1px) 0 0 / 18px 18px; cursor: grab; touch-action: none; }
+		.canvas:active { cursor: grabbing; }
+		.canvas:focus-visible { outline-offset: -3px; }
+		.canvas img { position: absolute; inset: 0 auto auto 0; max-width: none; transform-origin: 0 0; pointer-events: none; user-select: none; filter: var(--diagram-filter); }
+		.cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+		.cards article { border: 1px solid var(--line); border-radius: 9px; padding: 14px; background: var(--card); }
+		.cards p { margin-top: 6px; color: var(--muted-ink); line-height: 1.5; font-size: 0.92rem; }
+		.table-wrap { margin-top: 14px; overflow-x: auto; border: 1px solid var(--line); border-radius: 9px; }
+		table { border-collapse: collapse; width: 100%; font-size: 0.9rem; line-height: 1.45; }
+		th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+		th { background: var(--panel); font-weight: 600; }
+		tr:last-child td { border-bottom: 0; }
+		td.tag { white-space: nowrap; color: var(--muted-ink); }
+		.decisions { border-block: 1px solid var(--line); padding-block: 16px; line-height: 1.55; }
+		.decisions ul { padding-left: 20px; margin: 10px 0 0; }
+		.decisions li { margin-top: 6px; }
+		.decisions h3 { margin-top: 16px; }
+		.mail { margin-top: 14px; border: 1px solid var(--mail-line); border-radius: 12px; background: var(--mail); color: var(--mail-ink); padding: 18px; max-width: 760px; }
+		.mail .meta { color: var(--mail-muted); font-size: 0.85rem; display: grid; gap: 2px; padding-bottom: 12px; border-bottom: 1px solid var(--mail-line); }
+		.mail .meta strong { color: var(--mail-ink); }
+		.mail h4 { margin: 16px 0 6px; font-size: 0.78rem; letter-spacing: 0.08em; color: var(--mail-accent); }
+		.mail ol, .mail ul { margin: 0; padding-left: 20px; line-height: 1.5; }
+		.mail li { margin-top: 8px; }
+		.mail .sub { display: block; color: var(--mail-muted); font-size: 0.88rem; }
+		.mail .area { margin-top: 8px; font-weight: 600; font-size: 0.9rem; }
+		.mail .badge { display: inline-block; margin-left: 6px; border: 1px solid currentColor; border-radius: 999px; padding: 0 8px; font-size: 0.76rem; color: var(--mail-accent); }
+		.mail .open { margin-top: 16px; font-weight: 600; }
+		footer { padding-block: 20px 28px; font-size: 0.87rem; color: var(--muted-ink); }
+		footer a { margin-right: 12px; }
+
+		@media (max-width: 790px) {
+			.layout { display: block; }
+			nav.sections { position: static; display: flex; flex-wrap: wrap; margin-bottom: 22px; }
+			nav.sections a { border: 1px solid var(--line); }
+			.canvas { height: 440px; }
+			.cards { grid-template-columns: 1fr; }
+		}
+	</style>
+</head>
+<body>
+	<main>
+		<header class="page">
+			<h1>Territory Radar: what's coming to our markets, every Monday</h1>
+			<p>Every Sunday evening the office Mac reads the public agendas, permit notices, health filings, land sales and local headlines for our Gulf Coast territory. By 6:30 Monday morning each of you has one email with the five developments not to miss, everything else by area, and rumors kept apart. The same list is searchable by Doc and ready for a Radar screen in the App. Drawing for owner review.</p>
+		</header>
+		<div class="layout">
+			<nav class="sections" aria-label="Drawing sections">
+				<a href="#overview" aria-current="location">How the radar works</a>
+				<a href="#harvest">Sunday: reading the sources</a>
+				<a href="#monday">Monday: the snapshot and email</a>
+				<a href="#build">How it gets built</a>
+				<a href="#email">Monday email preview</a>
+				<a href="#areas">What we watch, by area</a>
+				<a href="#decisions">Decisions and questions</a>
+			</nav>
+			<div>
+				<section class="view" id="overview">
+					<h2>How the radar works</h2>
+					<p>Once a week the office Mac reads only open public sources, sorts what it finds, and hands DoctorCRE one delivery. Everything you see on Monday, in Doc or later in the App comes from that one saved list.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="How the radar works diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="How the radar works diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/01-overview.svg" alt="On Sunday at 8 p.m. Central the office Mac reads 54 public sources. A source that needs a login, paywall or puzzle is left alone and noted with an open stand-in. Every open signal is sorted by place, kind, stage and certainty, repeats about the same project become one story, and one weekly delivery is saved with its source link and history. On Monday at 6:30 a.m. Central the week's snapshot is built and one email goes to each partner. The saved list also feeds the App's Radar screen and Home card, built next, and answers Ask Doc questions.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>One quiet run on Sunday evening gathers the week. Monday morning turns it into a short email, and Doc can answer questions about it any time.</p></article>
+						<article><h3>Why it matters</h3><p>You hear about a medical office at a review committee or a stormwater filing months before a building permit, without reading forty agendas.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Only open public sources are read. Anything behind a login or paywall is skipped and noted, and the database stays asleep the rest of the week.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="harvest" hidden>
+					<h2>Sunday: reading the sources</h2>
+					<p>Five kinds of public source, one approved list. Meeting packets are split so each project on an agenda becomes its own signal.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Sunday source reading diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Sunday source reading diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/02-source-harvest.svg" alt="On Sunday at 8 p.m. Central the Mac reads this week's list of approved sources: eleven city and county meeting calendars, state permit and health filings, land sale records a small page at a time, local news headlines and feeds, and agenda, EDC and firm web pages. If a page does not answer openly, the source is marked blocked until a person looks. Otherwise agenda PDFs are split into one signal per project, each signal is placed in one of ten areas, given a kind, stage and certainty by fixed rules, repeats are dropped and matching projects joined, and one delivery is sent that is safe to send twice. On a network hiccup it waits five minutes and sends the same delivery, up to three times. Once received it is saved, and a project that moved gets a badge.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Agendas, permit notices, health filings, land sales and headlines are read politely, one request a second, and sorted into ten areas.</p></article>
+						<article><h3>Why it matters</h3><p>A project mentioned by the county, the water district and the newspaper shows up once, with all three sources behind it.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A blocked page is never forced. A repeated delivery is recognised and saved only once, so a flaky connection can't double anything.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="monday" hidden>
+					<h2>Monday: the snapshot and email</h2>
+					<p>The Engine already wakes every quarter hour. Only on Monday between 6:30 a.m. and noon Central does it build the week's snapshot and send email.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="Monday snapshot diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="Monday snapshot diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/03-monday-snapshot-and-radar.svg" alt="Every quarter hour the Engine checks the clock. If it is not Monday between 6:30 a.m. and noon Central, nothing happens and the database stays asleep. Otherwise this week's snapshot is built once: it picks the top five don't-miss, groups every area with pinned items first, and sets rumors apart. Each partner's own view drops what they dismissed; their watches, pins and dismissals shape it. If that partner was already emailed this week, nothing is sent again. Otherwise the email is sent and marked sent; on a mail service error it is tried again next quarter hour and stops after three tries.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>At 6:30 Monday morning one snapshot is built for the week, and each of you gets your own version of it by email.</p></article>
+						<article><h3>Why it matters</h3><p>The five biggest signals come first, every area is in the same order each week, and anything that moved forward says so.</p></article>
+						<article><h3>How edge cases are protected</h3><p>Each of you gets at most one email a week, even if two checks overlap. Your pins and dismissals stay yours.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="build" hidden>
+					<h2>How it gets built</h2>
+					<p>Four builders, each with their own files, after one shared shape lands first. The App's screen comes in its own batch afterwards.</p>
+					<div class="frame">
+						<div class="diagram-tools" role="toolbar" aria-label="How it gets built diagram controls">
+							<button type="button" data-zoom="out" aria-label="Zoom out">−</button>
+							<button type="button" data-zoom="in" aria-label="Zoom in">+</button>
+							<button type="button" data-zoom="fit">Fit</button>
+							<output aria-label="Zoom level">100%</output>
+						</div>
+						<div class="canvas" role="application" aria-label="How it gets built diagram. Arrow keys pan, plus and minus zoom, zero fits.">
+							<img src="views/04-build-lanes.svg" alt="After the owner approves this drawing, builder one sets one shared shape for every piece, then the tables, source list and read access for Signal Radar. Builder two builds the source readers on the office Mac, then sorting, grouping and the Sunday delivery. Builder three builds the Monday snapshot and email, then saving deliveries, the radar feed, watch and pin. Builder four builds the Ask Doc territory search. The whole build is checked with tests, the replay and the probes, gets one fresh review and one fix round, and the owner approves the merge. Once merged and checked live, the App batch builds the screen and Home card.">
+						</div>
+					</div>
+					<div class="cards">
+						<article><h3>What happens</h3><p>The shared shape lands first so the Mac, the Engine and later the App all speak the same language.</p></article>
+						<article><h3>Why it matters</h3><p>The work is ready for one review instead of seven, with one fix round planned.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A made-up week runs through the whole build before review, and nothing emails anyone until it is merged and checked live.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="email" hidden>
+					<h2>Monday email preview</h2>
+					<p>What Example Partner A would read for a made-up week. Partner A is watching the medical office, pinned the land sale and dismissed a warehouse, so the warehouse is gone.</p>
+					<article class="mail" aria-label="Monday email preview">
+						<div class="meta">
+							<span><strong>From</strong> DoctorCRE Territory Radar</span>
+							<span><strong>Subject</strong> Territory Radar: 5 don't-miss signals, week of Jan 4</span>
+						</div>
+						<h4>TOP 5 DON'T-MISS</h4>
+						<ol>
+							<li>Site plan: Harbor City Medical Office, Nine Mile Rd<span class="badge">watching</span><span class="sub">Pensacola · Escambia · Medical · Filed</span><span class="sub">Development review agenda item for a two-story medical office on 3.2 acres.</span></li>
+							<li>Certificate of Need application: Example Surgery Center<span class="sub">Eastern Shore · Medical · Filed</span><span class="sub">Letter of intent for a two-room ambulatory surgery center.</span></li>
+							<li>Example Pointe retail outparcels, stormwater permit filed<span class="sub">Fort Walton Beach · Destin · Niceville · Crestview · Retail · Filed</span><span class="sub">Stormwater permit application for retail outparcels on 14 acres.</span></li>
+							<li>Technical review: Example Coffee drive-thru<span class="sub">Panama City · Panama City Beach · Restaurant · Early look</span><span class="sub">Technical review committee look at a drive-thru coffee shop.</span></li>
+							<li>County approves rezoning for Example Bay apartments<span class="badge">moved from Filed</span><span class="sub">Pace · Milton · Gulf Breeze · Navarre · Housing · Approved</span><span class="sub">Commissioners approved 240 apartment units on 18 acres.</span></li>
+						</ol>
+						<h4>BY AREA</h4>
+						<p class="area">Mobile</p>
+						<ul><li>Example Tower office renovation announced<span class="sub">Office · Announced</span></li></ul>
+						<p class="area">Dothan · Houston County</p>
+						<ul><li>Example Farms sells 40 acres on the bypass<span class="badge">pinned</span><span class="sub">Land sale · Land sold</span></li></ul>
+						<h4>RUMOR WATCH (UNCONFIRMED)</h4>
+						<ul><li>Grocery chain said to be eyeing the Example Plaza site<span class="sub">From a local blog</span></li></ul>
+						<p class="open">Open Territory Radar</p>
+					</article>
+					<div class="cards">
+						<article><h3>What happens</h3><p>Each line links to the public record or headline it came from, so you can check it in one click.</p></article>
+						<article><h3>Why it matters</h3><p>Rumors never mix with confirmed filings, and a project that moved forward is easy to spot.</p></article>
+						<article><h3>How edge cases are protected</h3><p>A quiet week still sends a short note, and if the Sunday run didn't report, the email says so at the top.</p></article>
+					</div>
+				</section>
+
+				<section class="view" id="areas" hidden>
+					<h2>What we watch, by area</h2>
+					<p>54 open public sources across ten areas. Paywalled papers are followed by their public headlines only.</p>
+					<div class="table-wrap">
+						<table>
+							<thead><tr><th scope="col">Area</th><th scope="col">Early signals</th><th scope="col">News and talk</th></tr></thead>
+							<tbody>
+								<tr><td>Pensacola · Escambia</td><td>City planning and review boards, county development review committee, water district and state permit filings, parcel sales</td><td>Local blogs and weeklies, daily paper headlines, EDC and firm news</td></tr>
+								<tr><td>Pace · Milton · Gulf Breeze · Navarre</td><td>County zoning board and rezonings, Milton planning and utility board, permit filings, parcel sales</td><td>Coast news, daily paper headlines, EDO news</td></tr>
+								<tr><td>Fort Walton Beach · Destin · Niceville · Crestview</td><td>Destin and Niceville technical review, Crestview planning, county and city calendars, development orders, permit filings</td><td>Coast news, two papers' headlines, EDC news</td></tr>
+								<tr><td>Miramar Beach · 30A · Freeport</td><td>County design review and planning workshops, permit filings, parcel sales</td><td>Coast news, paper headlines</td></tr>
+								<tr><td>Panama City · Panama City Beach</td><td>Permit filings, parcel sales, state road notices</td><td>Paper headlines, EDC news</td></tr>
+								<tr><td>Eastern Shore · Daphne · Fairhope · Spanish Fort</td><td>Daphne site previews and planning, Fairhope planning packets, county planning, Alabama health filings</td><td>TV and state business news, weekly headlines</td></tr>
+								<tr><td>Orange Beach · Gulf Shores · Foley</td><td>Council and planning agendas, county planning, Alabama health filings</td><td>TV and state business news, local headlines</td></tr>
+								<tr><td>Mobile</td><td>City council, Alabama health filings</td><td>TV, state business news, weekly and chamber news</td></tr>
+								<tr><td>Tallahassee · Leon <span class="tag">extended</span></td><td>Joint planning commission, permit filings, parcel sales</td><td>Local news, paper headlines</td></tr>
+								<tr><td>Dothan · Houston County <span class="tag">extended</span></td><td>City commission agendas, Alabama health filings</td><td>Paper and state business headlines</td></tr>
+							</tbody>
+						</table>
+					</div>
+					<p style="margin-top:12px;color:var(--muted-ink);line-height:1.55;max-width:68ch">Known gaps with no open source yet: Panama City Beach and Bay County agendas, Gulf Breeze, Freeport and Spanish Fort agendas, and Walton's technical review.</p>
+				</section>
+
+				<section class="view decisions" id="decisions" hidden>
+					<h2>Decisions and questions</h2>
+					<ul>
+						<li>Only open public sources are read; anything behind a login, paywall or puzzle is skipped and can't be switched on while it is gated.</li>
+						<li>The office Mac does all the reading once a week and hands over one delivery, so the database sleeps the rest of the week.</li>
+						<li>The list of sources is kept in the database, so the Mac, Doc and Signal Radar all see the same one.</li>
+						<li>Signals are sorted by fixed rules, not by AI, so every result can be checked and repeated.</li>
+						<li>Each of you gets at most one Monday email; a failed send gets two more tries before noon.</li>
+						<li>Your watches, pins and dismissals are private to you.</li>
+						<li>Marketing Signal Radar reads the same saved list instead of scraping again.</li>
+					</ul>
+					<h3>Questions with a recommended answer</h3>
+					<ul>
+						<li>The ten areas above stand in for the "19 markets"; each saved signal also links to one of our existing markets when its town matches. Recommended.</li>
+						<li>The Monday email comes from the same DoctorCRE sender as the client portal, named "DoctorCRE Territory Radar". Recommended.</li>
+						<li>No AI reading of agenda packets in the first version; we count how many signals land as "Other" for four weeks first. Recommended.</li>
+						<li>New-company filings and the old Pensacola agenda archive wait for a second wave after a live check. Recommended.</li>
+					</ul>
+				</section>
+
+				<footer>
+					<a href="README.md">Engineering drawing</a>
+					<a href="flows.md">Flows</a>
+					<a href="sources.md">Sources</a>
+					<a href="current-state.md">Current state</a>
+					<a href="slices.md">Slices</a>
+					<a href="lanes.md">Lanes</a>
+					<a href="questions.md">Questions</a>
+					<a href="decisions.md">Decision record</a>
+					<a href="verification.md">Verification</a>
+				</footer>
+			</div>
+		</div>
+	</main>
+	<script>
+		function applyTheme(theme) {
+			if (theme !== "light" && theme !== "dark") return;
+			document.documentElement.dataset.theme = theme;
+			document.documentElement.style.colorScheme = theme;
+		}
+
+		const askedTheme = new URLSearchParams(window.location.search).get("theme");
+		if (window.parent !== window) {
+			window.addEventListener("message", (event) => {
+				if (event.origin !== window.location.origin) return;
+				if (event.data?.type === "foreman-live") applyTheme(event.data.theme);
+			});
+			window.parent.postMessage({ type: "foreman-ready" }, window.location.origin);
+		} else if (askedTheme !== "light" && askedTheme !== "dark") {
+			window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (event) => {
+				applyTheme(event.matches ? "dark" : "light");
+			});
+		}
+
+		function setupDiagram(view) {
+			const tools = view.querySelector(".diagram-tools");
+			const canvas = view.querySelector(".canvas");
+			const diagram = canvas.querySelector("img");
+			canvas.tabIndex = 0;
+			const output = tools.querySelector("output");
+			const pointers = new Map();
+			let x = 0;
+			let y = 0;
+			let scale = 1;
+			let fitted = true;
+
+			function draw() {
+				diagram.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+				output.value = `${Math.round(scale * 100)}%`;
+			}
+			function fit() {
+				if (!diagram.naturalWidth || !canvas.clientWidth) return;
+				scale = Math.min(1, (canvas.clientWidth - 24) / diagram.naturalWidth, (canvas.clientHeight - 24) / diagram.naturalHeight);
+				x = (canvas.clientWidth - diagram.naturalWidth * scale) / 2;
+				y = (canvas.clientHeight - diagram.naturalHeight * scale) / 2;
+				fitted = true;
+				draw();
+			}
+			function zoom(factor, anchorX = canvas.clientWidth / 2, anchorY = canvas.clientHeight / 2) {
+				const next = Math.min(4, Math.max(0.1, scale * factor));
+				x = anchorX - ((anchorX - x) * next) / scale;
+				y = anchorY - ((anchorY - y) * next) / scale;
+				scale = next;
+				fitted = false;
+				draw();
+			}
+			function pan(dx, dy) {
+				x += dx;
+				y += dy;
+				fitted = false;
+				draw();
+			}
+			function point(event) {
+				const rect = canvas.getBoundingClientRect();
+				return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+			}
+
+			tools.addEventListener("click", (event) => {
+				const action = event.target.closest("button")?.dataset.zoom;
+				if (action === "fit") fit();
+				if (action === "in") zoom(1.25);
+				if (action === "out") zoom(0.8);
+			});
+			canvas.addEventListener("wheel", (event) => {
+				if (document.activeElement !== canvas && !event.ctrlKey) return;
+				event.preventDefault();
+				const anchor = point(event);
+				zoom(Math.exp(-event.deltaY * 0.002), anchor.x, anchor.y);
+			}, { passive: false });
+			canvas.addEventListener("pointerdown", (event) => {
+				if (event.button !== 0 || pointers.size >= 2) return;
+				canvas.focus({ preventScroll: true });
+				canvas.setPointerCapture(event.pointerId);
+				pointers.set(event.pointerId, point(event));
+			});
+			canvas.addEventListener("pointermove", (event) => {
+				const before = pointers.get(event.pointerId);
+				if (!before) return;
+				const after = point(event);
+				const other = [...pointers.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				pointers.set(event.pointerId, after);
+				if (other) {
+					const distance = Math.hypot(before.x - other.x, before.y - other.y);
+					const nextDistance = Math.hypot(after.x - other.x, after.y - other.y);
+					zoom(nextDistance / Math.max(1, distance), (before.x + other.x) / 2, (before.y + other.y) / 2);
+					pan((after.x - before.x) / 2, (after.y - before.y) / 2);
+				} else {
+					pan(after.x - before.x, after.y - before.y);
+				}
+			});
+			canvas.addEventListener("lostpointercapture", (event) => pointers.delete(event.pointerId));
+			canvas.addEventListener("keydown", (event) => {
+				const actions = {
+					ArrowLeft: () => pan(-32, 0),
+					ArrowRight: () => pan(32, 0),
+					ArrowUp: () => pan(0, -32),
+					ArrowDown: () => pan(0, 32),
+					"+": () => zoom(1.25),
+					"=": () => zoom(1.25),
+					"-": () => zoom(0.8),
+					"0": fit,
+				};
+				if (!Object.hasOwn(actions, event.key)) return;
+				event.preventDefault();
+				actions[event.key]();
+			});
+			diagram.addEventListener("load", fit);
+			new ResizeObserver(() => {
+				if (fitted) fit();
+			}).observe(canvas);
+			if (diagram.complete) fit();
+		}
+		for (const view of document.querySelectorAll(".view")) if (view.querySelector(".canvas")) setupDiagram(view);
+
+		const navigation = document.querySelectorAll("nav.sections a");
+		function showCurrentSection() {
+			const active = [...navigation].find((link) => link.hash === location.hash) ?? navigation[0];
+			for (const link of navigation) {
+				document.getElementById(link.hash.slice(1)).hidden = link !== active;
+				if (link === active) link.setAttribute("aria-current", "location");
+				else link.removeAttribute("aria-current");
+			}
+		}
+		window.addEventListener("hashchange", showCurrentSection);
+		showCurrentSection();
+	</script>
+</body>
+</html>

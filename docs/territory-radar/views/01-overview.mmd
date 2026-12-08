@@ -1,0 +1,39 @@
+%%{init: {"layout": "elk", "flowchart": {"htmlLabels": false}}}%%
+flowchart TD
+	n1(["Sunday, 8 p.m. Central"])
+	n2(["The office Mac reads 54 public sources"])
+	n3{{"Open to anyone, with no login, paywall or puzzle?"}}
+	n4["Left alone and noted, with an open stand-in"]
+	n5["Each signal sorted: where, what kind, how far along, how sure"]
+	n6["The same project from several places becomes one story"]
+	n7["One weekly delivery to DoctorCRE"]
+	n8["Saved with its source link and history"]
+	n9(["Monday, 6:30 a.m. Central"])
+	n10["The week's snapshot: top 5, by area, rumor watch"]
+	n11(["One email to each partner"])
+	n12(["Radar screen and Home card, built next in the App"])
+	n13(["Ask Doc: what's coming to Nine Mile Rd?"])
+	n1 -->|Starts| n2
+	n2 -->|Each source| n3
+	n3 -->|No| n4
+	n3 -->|Yes| n5
+	n5 -->|Then| n6
+	n6 -->|Then| n7
+	n7 -->|Saved once| n8
+	n8 -->|Feeds| n10
+	n9 -->|Builds| n10
+	n10 -->|Sends| n11
+	n8 -->|Shows| n12
+	n8 -->|Answers| n13
+	class n1,n9,n11 terminal
+	class n2 worker
+	class n3 gate
+	class n5,n6,n7 step
+	class n8,n10 stage
+	class n4 terminal
+	class n12,n13 worker
+	classDef stage fill:#dcebf8,stroke:#315675,color:#172939
+	classDef step fill:#edf3f8,stroke:#597187,color:#172939
+	classDef worker fill:#d7f0e8,stroke:#357369,color:#172939
+	classDef gate fill:#fff0c9,stroke:#89641f,color:#172939
+	classDef terminal fill:#f0f0f0,stroke:#666666,color:#172939
