@@ -141,6 +141,7 @@
 .lead-card > .lead-open, .lead-card .work-card-title { grid-column: 1 / -1; }
 .lead-card-tools { grid-column: var(--tools-column, 2); grid-row: 2; align-self: center; }
 .lead-card-outreach { grid-column: var(--outreach-column, 1 / -1); grid-row: var(--outreach-row, 3); align-self: center; margin-top: var(--outreach-gap, var(--space-1)); }
+.lead-card:has([data-claim]) .lead-card-outreach [data-reach-out] { margin-inline-start: calc(-1 * var(--space-3)); }
 .lead-card :is([data-reach-out], [data-quick-menu], [data-claim]) { border-color: transparent; background: transparent; color: var(--fg-muted); }
 @media (hover: hover) {
   .lead-card :is([data-reach-out], [data-quick-menu], [data-claim]):hover { border-color: transparent; background: var(--surface-2); color: var(--fg); }
