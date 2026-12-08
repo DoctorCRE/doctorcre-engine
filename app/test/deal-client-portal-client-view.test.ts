@@ -24,6 +24,7 @@ const sharing: NonNullable<ClientViewState["sharing"]> = {
   releases: [
     { id: "r1", kind: "critical_date", subject: "d1" },
     { id: "r2", kind: "document_version", subject: "00000000-0000-4000-8000-0000000000f1" },
+    { id: "r3", kind: "client_copy", subject: "00000000-0000-4000-8000-0000000000f2" },
   ],
   shareable: [
     { kind: "critical_date", subject: "d1", label: "Lease signing", due: "2026-12-15" },
@@ -33,14 +34,29 @@ const sharing: NonNullable<ClientViewState["sharing"]> = {
       label: "Demo floor plan.pdf",
       due: "",
     },
+    { kind: "client_copy", subject: "00000000-0000-4000-8000-0000000000f2", label: "Client copy", due: "2026-12-01" },
     { kind: "next_step", subject: "s1", label: "Private step", due: "" },
   ],
 };
 const full: ClientViewState = {
+  deal,
   website: { deal, url: "https://website.example.test/demo-portal/" },
   sharing,
-  requests: [{ label: "Practice tax return", due: "2026-12-10", state: "needs_reupload", contact: "Demo Contact 1" }],
-  tours: [{ day: "2026-12-12", stops: [{ address: "100 Demo Way", suite: "Suite 2", time: "09:00" }] }],
+  requests: [
+    {
+      label: "Practice tax return",
+      due: "2026-12-10",
+      state: "needs_reupload",
+      contact: "Demo Contact 1",
+      upload: "00000000-0000-4000-8000-0000000000a1",
+    },
+  ],
+  tours: [
+    {
+      day: "2026-12-12",
+      stops: [{ address: "100 Demo Way", suite: "Suite 2", time: "09:00", note: "Use the east entrance." }],
+    },
+  ],
   messages: [{ author: "Demo Partner", broker: true, body: "Here is the plan." }],
 };
 
@@ -67,6 +83,7 @@ test("Client view keeps the website clickable, opening it the way Portal view do
 
 test("Client view tells a failed read apart from an empty portal", () => {
   const empty = render({
+    deal,
     website: null,
     sharing: { ...sharing, releases: [], contacts: [] },
     requests: [],
@@ -78,7 +95,7 @@ test("Client view tells a failed read apart from an empty portal", () => {
     /No website yet\..*Nothing shared yet\..*No documents requested\..*No tours shared yet\..*No messages yet\./s,
   );
   assert.match(empty.textContent ?? "", /No one is in the portal yet\./);
-  const failed = render({ website: null, sharing: null, requests: null, tours: null, messages: null });
+  const failed = render({ deal, website: null, sharing: null, requests: null, tours: null, messages: null });
   const text = failed.textContent ?? "";
   assert.match(text, /Couldn’t load who sees the portal\./);
   assert.match(text, /Couldn’t load document requests\./);
@@ -121,7 +138,10 @@ test("Client view shows only each tour's released itinerary and names who each d
             {
               plan_revision: 2,
               release_id: "rel-2",
-              itinerary: { date: "2026-12-18", stops: [stop("200 Released Road", "10:00")] },
+              itinerary: {
+                date: "2026-12-18",
+                stops: [{ ...stop("200 Released Road", "10:00"), note: "Use the east entrance." }],
+              },
             },
             {
               plan_revision: 1,
@@ -136,10 +156,31 @@ test("Client view shows only each tour's released itinerary and names who each d
     { messages: [] },
   ]);
   assert.deepEqual(view.tours, [
-    { day: "2026-12-18", stops: [{ address: "200 Released Road", suite: "", time: "10:00" }] },
+    {
+      day: "2026-12-18",
+      stops: [{ address: "200 Released Road", suite: "", time: "10:00", note: "Use the east entrance." }],
+    },
   ]);
   const text = render(view).textContent ?? "";
   assert.doesNotMatch(text, /Draft Street|Old Road|Unshared Lane/);
   assert.match(text, /Demo lease/);
   assert.match(text, /For Demo Contact 2 · Due 2026-12-10/);
+});
+
+test("Client view offers the client copy and each request's upload for download, and each stop's meeting note", () => {
+  const host = render(full);
+  const href = (name: string) =>
+    [...host.querySelectorAll("a")].find((link) => link.textContent === name)?.getAttribute("href");
+  assert.equal(
+    href("Client copy: Client copy · 2026-12-01"),
+    `/api/engine/deals/${deal}/playbook-snapshots/00000000-0000-4000-8000-0000000000f2`,
+  );
+  assert.equal(
+    href("Download upload"),
+    `/api/engine/deals/${deal}/client-portal/requests/00000000-0000-4000-8000-0000000000a1/file`,
+  );
+  assert.match(
+    host.querySelector("#client-view-tours")?.closest("section")?.textContent ?? "",
+    /Use the east entrance\./,
+  );
 });

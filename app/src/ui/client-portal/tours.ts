@@ -1,5 +1,6 @@
 import { z } from "zod/mini";
 import type { ClientPortalView } from "../deal-client-portal.ts";
+import { directionsLinks } from "./links.ts";
 import { portalElement as el, portalEscape as esc, portalPartnerPath, savePortalPartner } from "./requests.ts";
 
 const text = z.nullable(z.string());
@@ -113,6 +114,13 @@ function tourRow(tour: Tours["tours"][number], contacts: Tours["contacts"]) {
   const published = current
     ? [
         el("h4", {}, `Published revision ${current.plan_revision}`),
+        el(
+          "ol",
+          { class: "deal-client-portal-stops" },
+          ...current.itinerary.stops.map(({ address, suite }) =>
+            el("li", {}, [address, suite].filter(Boolean).join(" · "), address ? directionsLinks(address) : ""),
+          ),
+        ),
         el(
           "ul",
           {},

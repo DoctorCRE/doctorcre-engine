@@ -1,12 +1,14 @@
+import { directionsLinks, sharedFileHref, uploadHref } from "./links.ts";
 import { portalElement as el, requestStatus } from "./requests.ts";
 import { defineSection, fields, list, portalRequest, readSharing, type SharingState, text } from "./sharing.ts";
 
 /** Everything the client's portal holds for this deal, read through the partners' portal reads. */
 type ClientViewState = {
+  deal: string;
   website: { deal: string; url: string } | null;
   sharing: SharingState | null;
-  requests: { label: string; due: string; state: string; contact: string }[] | null;
-  tours: { day: string; stops: { address: string; suite: string; time: string }[] }[] | null;
+  requests: { label: string; due: string; state: string; contact: string; upload: string }[] | null;
+  tours: { day: string; stops: { address: string; suite: string; time: string; note: string }[] }[] | null;
   messages: { author: string; broker: boolean; body: string }[] | null;
 };
 
@@ -25,27 +27,9 @@ const note = (message: string) => el("p", { class: "deal-client-portal-none" }, 
 const rows = (items: HTMLElement[]) => el("ul", { class: "deal-client-portal-list" }, ...items);
 const column = (...sections: HTMLElement[]) => el("div", { class: "deal-client-portal-column" }, ...sections);
 const unavailable = (what: string) => note(`Couldn’t load ${what}. Refresh the deal to try again.`);
-const outbound = (href: string, label: string) =>
-  el(
-    "a",
-    { href, target: "_blank", rel: "noreferrer" },
-    label,
-    el("span", { class: "sr-only" }, " (opens in a new tab)"),
-  );
-const directions = (address: string) => {
-  const destination = encodeURIComponent(address);
-  return el(
-    "span",
-    { class: "deal-client-portal-none" },
-    outbound(`https://www.google.com/maps/dir/?api=1&destination=${destination}`, "Directions"),
-    " · ",
-    outbound(`https://maps.apple.com/?daddr=${destination}`, "Apple Maps"),
-  );
-};
-
 /** The client's portal as the client reads it: the website, what was shared, requested files, tours and messages. */
 export function clientViewNodes(view: ClientViewState) {
-  const { website, sharing, requests, tours, messages } = view;
+  const { deal, website, sharing, requests, tours, messages } = view;
   const seenBy = sharing?.contacts.filter(({ enrolled }) => enrolled).map(({ name }) => name) ?? [];
   const shared = sharing?.shareable.filter((item) =>
     sharing.releases.some((release) => release.kind === item.kind && release.subject === item.subject),
@@ -80,13 +64,8 @@ export function clientViewNodes(view: ClientViewState) {
             ? rows(
                 shared.map(({ kind, subject, label, due }) => {
                   const name = `${sharedKinds[kind] ?? "Item"}: ${label}${due ? ` · ${due}` : ""}`;
-                  return el(
-                    "li",
-                    {},
-                    kind === "document_version"
-                      ? el("a", { href: `/api/engine/documents/${encodeURIComponent(subject)}` }, name)
-                      : el("span", {}, name),
-                  );
+                  const href = sharedFileHref(deal, kind, subject);
+                  return el("li", {}, href ? el("a", { href }, name) : el("span", {}, name));
                 }),
               )
             : note("Nothing shared yet."),
@@ -100,7 +79,7 @@ export function clientViewNodes(view: ClientViewState) {
           ? unavailable("document requests")
           : requests.length
             ? rows(
-                requests.map(({ label, due, state, contact }) =>
+                requests.map(({ label, due, state, contact, upload }) =>
                   el(
                     "li",
                     {},
@@ -110,6 +89,7 @@ export function clientViewNodes(view: ClientViewState) {
                       { class: "deal-client-portal-none" },
                       `For ${contact} · ${due ? `Due ${due} · ` : ""}${requestStatus(state)}`,
                     ),
+                    upload ? el("a", { href: uploadHref(deal, upload) }, "Download upload") : "",
                   ),
                 ),
               )
@@ -130,12 +110,13 @@ export function clientViewNodes(view: ClientViewState) {
                     el(
                       "ol",
                       { class: "deal-client-portal-stops" },
-                      ...stops.map(({ address, suite, time }) =>
+                      ...stops.map(({ address, suite, time, note: stopNote }) =>
                         el(
                           "li",
                           {},
                           el("span", {}, [time, address, suite].filter(Boolean).join(" · ")),
-                          address ? directions(address) : "",
+                          stopNote ? el("p", {}, stopNote) : "",
+                          address ? directionsLinks(address) : "",
                         ),
                       ),
                     ),
@@ -188,6 +169,7 @@ function releasedTours(tours: unknown): NonNullable<ClientViewState["tours"]> {
           address: text(stop.address),
           suite: text(stop.suite),
           time: text(stop.time),
+          note: text(stop.note),
         })),
       },
     ];
@@ -200,6 +182,7 @@ export function clientViewState(
   [sharing, requests, tours, thread]: ClientViewReads,
 ): ClientViewState {
   return {
+    deal,
     website: /^https:\/\/[^/]/i.test(url) ? { deal, url } : null,
     sharing,
     requests:
@@ -210,6 +193,7 @@ export function clientViewState(
             due: text(request.due_on),
             state: text(request.state),
             contact: text(request.contact),
+            upload: text(list(request.uploads)[0]?.id),
           })),
     tours: tours === null ? null : releasedTours(tours),
     messages:

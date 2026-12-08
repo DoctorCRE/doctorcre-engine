@@ -92,6 +92,10 @@ async function openPortal(app: App, browser: Browser, portal: Portal) {
   if (portal.reads === full.reads)
     await expect(browser.locator("#workspace-client-portal partner-portal-tours article").first()).toBeVisible();
   await settled(browser);
+  // Scroll-state queries, which draw each pane's fold, catch up with the last section's layout a frame later.
+  await browser.evaluate(
+    () => new Promise<null>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))),
+  );
 }
 
 /** Opens the confirmation, disclosures, client copy preview and two failed saves, as a partner sees them. */

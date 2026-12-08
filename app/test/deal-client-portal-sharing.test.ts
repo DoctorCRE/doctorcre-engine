@@ -19,6 +19,7 @@ const waiting = {
   enrolled: false,
   email: "",
 };
+const deal = "00000000-0000-4000-8000-0000000000d1";
 const state: SharingState = {
   portalUrl: "https://client.example.test/deals/00000000-0000-4000-8000-0000000000d1",
   contacts: [contact, waiting],
@@ -67,7 +68,7 @@ test("SH-1 to SH-5 the sharing list starts private and names each action", (t) =
     window.close();
   });
   const payload = "<script data-fixture>synthetic</script><b>example</b>";
-  const content = sharingContent({ ...state, contacts: [contact, { ...waiting, name: payload }] });
+  const content = sharingContent(deal, { ...state, contacts: [contact, { ...waiting, name: payload }] });
   const add = content.querySelector("[data-enroll] button");
   assert.equal(add?.textContent, `Add ${payload} to the portal`);
   assert.equal(add?.childElementCount, 0);
@@ -101,4 +102,40 @@ test("MS-1 the client composer names who sees it and cannot send to no one", () 
   assert.doesNotMatch(html, /internal note/i);
   const nobody = threadHtml({ visibleTo: [], messages: [] });
   assert.match(nobody, /type="submit" disabled>Send to client/);
+});
+
+test("Portal view links each shared file to its download, as the client's portal does", (t) => {
+  const { window } = new JSDOM();
+  const previous = globalThis.document;
+  globalThis.document = window.document;
+  t.after(() => {
+    globalThis.document = previous;
+    window.close();
+  });
+  const copy = "00000000-0000-4000-8000-0000000000a4";
+  const content = sharingContent(deal, {
+    ...state,
+    releases: [
+      ...state.releases,
+      {
+        id: "00000000-0000-4000-8000-0000000000f2",
+        kind: "document_version",
+        subject: "00000000-0000-4000-8000-0000000000a2",
+      },
+      { id: "00000000-0000-4000-8000-0000000000f3", kind: "client_copy", subject: copy },
+    ],
+    shareable: [...state.shareable, { kind: "client_copy", subject: copy, label: "Client copy", due: "2026-12-01" }],
+  });
+  const links = [...content.querySelectorAll("[data-shared] a")].map((link) => [
+    link.textContent,
+    link.getAttribute("href"),
+  ]);
+  assert.deepEqual(links, [
+    ["Document: Floor plan.pdf", "/api/engine/documents/00000000-0000-4000-8000-0000000000a2"],
+    ["Client copy: Client copy · 2026-12-01", `/api/engine/deals/${deal}/playbook-snapshots/${copy}`],
+  ]);
+  assert.equal(
+    content.querySelector("[data-stop]")?.closest("li")?.querySelector("span")?.textContent,
+    "Next step: Pick tour dates · 2026-12-08 · Shared",
+  );
 });

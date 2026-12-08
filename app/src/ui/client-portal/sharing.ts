@@ -1,5 +1,6 @@
 import type { ClientPortalView } from "../deal-client-portal.ts";
 import { readAppResponseJson } from "../failure-report.ts";
+import { sharedFileHref } from "./links.ts";
 import { portalElement as el } from "./requests.ts";
 
 export const esc = (value: unknown) =>
@@ -149,13 +150,18 @@ function propertyForm(subject: string) {
   );
 }
 
-function itemRow(item: SharingState["shareable"][number], release: SharingState["releases"][number] | undefined) {
+function itemRow(
+  deal: string,
+  item: SharingState["shareable"][number],
+  release: SharingState["releases"][number] | undefined,
+) {
   const label = `${kindLabels[item.kind] ?? "Item"}: ${item.label}${item.due ? ` · ${item.due}` : ""}`;
+  const href = sharedFileHref(deal, item.kind, item.subject);
   if (release)
     return el(
       "li",
       { "data-shared": release.id },
-      el("span", {}, `${label} · Shared`),
+      el("span", {}, href ? el("a", { href }, label) : label, " · Shared"),
       "\n        ",
       shareButton("Stop sharing", { "data-stop": release.id }),
     );
@@ -169,10 +175,11 @@ function itemRow(item: SharingState["shareable"][number], release: SharingState[
   return el("li", {}, el("span", {}, `${label} · Private`), ...action);
 }
 
-export function sharingContent(state: SharingState) {
+export function sharingContent(deal: string, state: SharingState) {
   const contacts = state.contacts.map(contactRow);
   const items = state.shareable.map((item) =>
     itemRow(
+      deal,
       item,
       state.releases.find((release) => release.kind === item.kind && release.subject === item.subject),
     ),
@@ -215,7 +222,7 @@ const failures: Record<number, string> = {
 function mountSharing(host: HTMLElement, deal: string) {
   const render = async (message = "") => {
     try {
-      host.replaceChildren(sharingContent(await readSharing(deal)));
+      host.replaceChildren(sharingContent(deal, await readSharing(deal)));
     } catch {
       host.replaceChildren(
         el("p", { class: "deal-client-portal-none" }, "Couldn’t load portal sharing. Refresh the deal to try again."),
