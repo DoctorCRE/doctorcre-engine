@@ -1,0 +1,294 @@
+import { z } from "zod";
+import { isUuid } from "../../engine/uuid.ts";
+import { visualSpec } from "./formats.ts";
+import { centralDate, type Intake, jsonPost } from "./intake.ts";
+import { assessment, geometry, layoutFindings } from "./quality.ts";
+
+const uuid = z.string().refine(isUuid);
+const instant = z.iso.datetime({ offset: true });
+const position = z.int().min(1).max(20);
+const point = { x: z.number().min(0).max(1), y: z.number().min(0).max(1) };
+const markup = {
+	id: z.string().min(1).max(64),
+	comment: z.string().min(1).max(1000),
+};
+const annotation = z.discriminatedUnion("kind", [
+	z.strictObject({ kind: z.literal("pin"), ...markup, ...point }),
+	z.strictObject({
+		kind: z.literal("box"),
+		...markup,
+		...point,
+		width: z.number().positive().max(1),
+		height: z.number().positive().max(1),
+	}),
+	z.strictObject({
+		kind: z.literal("path"),
+		...markup,
+		points: z.array(z.strictObject(point)).min(2).max(200),
+	}),
+]);
+const revisionShape = z.strictObject({
+	id: uuid,
+	position,
+	document_id: uuid,
+	note: z.string().nullable(),
+	annotations: z.array(annotation).max(30),
+	requested_at: instant,
+});
+const postShape = z.strictObject({
+	id: uuid,
+	social_account_id: uuid,
+	platform: z.enum(["linkedin", "instagram", "facebook", "x"]),
+	format: z.enum(["text", "photo", "photo_set", "document", "video"]),
+	status: z.enum([
+		"drafted",
+		"scheduled",
+		"publishing",
+		"published",
+		"failed",
+		"cancelled",
+	]),
+	scheduled_at: instant,
+	text: z
+		.strictObject({ version: z.int().positive(), body: z.string() })
+		.nullable(),
+	media: z.array(
+		z.strictObject({ position, document_id: uuid, content_type: z.string() }),
+	),
+	visual_revisions: z.array(revisionShape),
+	reason: z.string().nullable().optional(),
+	platform_post_id: z.string().nullable().optional(),
+	approval_mode: z.enum(["auto_window", "explicit_required"]).optional(),
+	approval_reasons: z.array(z.string()).optional(),
+	external_publisher: z.literal("blotato").nullable().optional(),
+	idea_id: uuid.nullable().optional(),
+	published_at: instant.nullable().optional(),
+	paused_at: instant.nullable().optional(),
+});
+const postsShape = z.strictObject({ posts: z.array(postShape) });
+const uploadedMedia = z.strictObject({
+	document_id: uuid,
+	content_type: z.literal("image/jpeg"),
+});
+const monday = z.iso
+	.date()
+	.refine((date) => new Date(date).getUTCDay() === 1, "Expected a Monday");
+
+export const visualProposal = z
+	.strictObject({
+		visual: visualSpec,
+		slide_index: z.int().nonnegative().optional(),
+	})
+	.refine(
+		({ visual, slide_index }) =>
+			slide_index === undefined || visual.kind === "carousel",
+		"Only a carousel can specify a slide index",
+	);
+
+type Post = z.infer<typeof postShape>;
+type Task = { post: Post; revision: z.infer<typeof revisionShape> };
+type Proposal = z.infer<typeof visualProposal>;
+type Jpeg = {
+	bytes: Uint8Array<ArrayBuffer>;
+	name: string;
+	contentType: "image/jpeg";
+};
+type Geometry = z.infer<typeof geometry>;
+type QA = { findings: string[]; proposal?: Proposal };
+type Redraw =
+	| { file: Jpeg; attempts: number }
+	| { findings: string[]; attempts: number };
+type Adapters = {
+	revise(
+		input: Task & { brandMarkAvailable: boolean; previous?: QA },
+	): Promise<Proposal | Jpeg>;
+	renderVisual(
+		post: Post,
+		proposal: Proposal,
+	): Promise<{ file: Jpeg; slides: [Geometry] }>;
+	measurePrepared?(file: Jpeg): Promise<Geometry>;
+	critic(file: Jpeg): Promise<z.infer<typeof assessment>>;
+};
+type Options = {
+	weeks?: readonly string[];
+	now?: Date;
+	brandMarkAvailable?: boolean;
+};
+type Failure = {
+	post_id: string;
+	revision_id: string;
+	position: number;
+	stage: "quality" | "upload" | "attach";
+	attempts: number;
+	findings: string[];
+};
+
+function centralWeeks(now: Date) {
+	const first = new Date(centralDate.format(now));
+	first.setUTCDate(first.getUTCDate() - ((first.getUTCDay() + 6) % 7));
+	return [0, 7, 14].map((days) => {
+		const date = new Date(first);
+		date.setUTCDate(date.getUTCDate() + days);
+		return date.toISOString().slice(0, 10);
+	});
+}
+
+export async function collectOpenRevisions(
+	intake: Intake,
+	weeks: readonly string[] = centralWeeks(new Date()),
+): Promise<Task[]> {
+	const posts = new Map<string, Post>();
+	for (const week of [...new Set(z.array(monday).parse(weeks))].sort()) {
+		const result = await intake(`/intake/posts?week=${week}`, postsShape);
+		for (const post of result.posts) {
+			if (!posts.has(post.id)) posts.set(post.id, post);
+		}
+	}
+	return [...posts.values()]
+		.filter(
+			({ status, visual_revisions }) =>
+				status === "drafted" && visual_revisions.length > 0,
+		)
+		.sort(
+			(a, b) =>
+				Temporal.Instant.compare(a.scheduled_at, b.scheduled_at) ||
+				a.id.localeCompare(b.id),
+		)
+		.flatMap((post) =>
+			post.visual_revisions
+				.toSorted((a, b) => a.position - b.position)
+				.map((revision) => ({ post, revision })),
+		);
+}
+
+function errorFinding(error: unknown) {
+	return error instanceof Error ? error.message : String(error);
+}
+
+async function renderCandidate(
+	task: Task,
+	output: Proposal | Jpeg,
+	adapters: Adapters,
+) {
+	if (!("visual" in output)) {
+		const measured = geometry.safeParse(
+			await adapters.measurePrepared?.(output),
+		);
+		return {
+			file: output,
+			findings: measured.success
+				? layoutFindings([measured.data])
+				: ["The replacement needs one slide geometry measurement"],
+		};
+	}
+	const proposal = visualProposal.parse(output);
+	if (proposal.visual.kind === "carousel") {
+		proposal.slide_index ??= task.revision.position - 1;
+		if (!proposal.visual.slides[proposal.slide_index]) {
+			return {
+				findings: ["The revised carousel does not contain the requested slide"],
+				proposal,
+			};
+		}
+	}
+	const { file, slides } = await adapters.renderVisual(task.post, proposal);
+	return { file, findings: layoutFindings(slides), proposal };
+}
+
+async function reviseSlide(
+	task: Task,
+	brandMarkAvailable: boolean,
+	adapters: Adapters,
+): Promise<Redraw> {
+	let previous: QA = { findings: [] };
+	for (let attempts = 1; attempts <= 3; attempts += 1) {
+		try {
+			const output = await adapters.revise({
+				...task,
+				brandMarkAvailable: brandMarkAvailable && task.post.platform !== "x",
+				...(attempts > 1 && { previous }),
+			});
+			const { file, findings, proposal } = await renderCandidate(
+				task,
+				output,
+				adapters,
+			);
+			if (file) {
+				const critique = assessment.parse(await adapters.critic(file));
+				findings.push(...critique.findings);
+			}
+			if (file && !findings.length) return { file, attempts };
+			previous = { findings, ...(proposal && { proposal }) };
+		} catch (error) {
+			return { attempts, findings: [errorFinding(error)] };
+		}
+	}
+	return { attempts: 3, findings: previous.findings };
+}
+
+async function replaceSlide(
+	task: Task,
+	options: Options,
+	adapters: Adapters,
+	intake: Intake,
+): Promise<Failure | undefined> {
+	const { post, revision } = task;
+	const result = await reviseSlide(
+		task,
+		options.brandMarkAvailable ?? false,
+		adapters,
+	);
+	const details = {
+		post_id: post.id,
+		revision_id: revision.id,
+		position: revision.position,
+		attempts: result.attempts,
+	};
+	if ("findings" in result)
+		return { ...details, stage: "quality", findings: result.findings };
+	const { file } = result;
+	let stage: Failure["stage"] = "upload";
+	try {
+		const { document_id } = await intake(
+			`/intake/media?name=${encodeURIComponent(file.name)}`,
+			uploadedMedia,
+			{
+				method: "POST",
+				headers: {
+					"Content-Type": file.contentType,
+					"Content-Length": String(file.bytes.byteLength),
+				},
+				body: file.bytes,
+			},
+		);
+		stage = "attach";
+		await intake(
+			`/intake/posts/${post.id}/media`,
+			postShape,
+			jsonPost({ position: revision.position, document_id }),
+		);
+	} catch (error) {
+		return { ...details, stage, findings: [errorFinding(error)] };
+	}
+}
+
+export async function runVisualRevisions(
+	intake: Intake,
+	options: Options,
+	adapters: Adapters,
+) {
+	const tasks = await collectOpenRevisions(
+		intake,
+		options.weeks ?? centralWeeks(options.now ?? new Date()),
+	);
+	const failed: Failure[] = [];
+	for (const task of tasks) {
+		const failure = await replaceSlide(task, options, adapters, intake);
+		if (failure) failed.push(failure);
+	}
+	return {
+		processed: tasks.length,
+		replaced: tasks.length - failed.length,
+		failed,
+	};
+}

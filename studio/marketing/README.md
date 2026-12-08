@@ -1,6 +1,6 @@
 # Studio marketing
 
-Run both jobs under the partner’s macOS login. Install the Engine’s Node dependencies with `npm ci`. Give the jobs an absolute path to a private Node environment file containing `ENGINE_ORIGIN`, `ENGINE_ACCESS_CLIENT_ID`, and `ENGINE_ACCESS_CLIENT_SECRET`. Add `SIGHTENGINE_USER` and `SIGHTENGINE_SECRET` when a plan uses external images.
+Run the jobs under the partner’s macOS login. Install the Engine’s Node dependencies with `npm ci`. Give the jobs an absolute path to a private Node environment file containing `ENGINE_ORIGIN`, `ENGINE_ACCESS_CLIENT_ID`, and `ENGINE_ACCESS_CLIENT_SECRET`. Add `SIGHTENGINE_USER` and `SIGHTENGINE_SECRET` when a weekly plan uses external images.
 
 ## LinkedIn
 
@@ -29,6 +29,12 @@ Doc sees recent partner caption edits and any visual revision notes supplied in 
 For HTML templates, mark slide panels with `data-marketing-slide` and copy fields with `data-marketing-copy`. Existing Campaign Book templates can also use the `main` panel, its direct `section` children, and their headings and paragraphs. Put one draft copy field per line.
 
 The weekly runtime uses external signals during drafting. Saving them as draft knowledge revisions requires an Engine intake contract. The integrated Engine currently provides the offline marketing knowledge loader for that write. [Marketing drawing](../../docs/marketing-engine/flows.md#mk-4-zero-chore-fuel-is-gathered) · [Offline loader](../../scripts/load-marketing-knowledge.ts)
+
+## Redraw annotated images
+
+Run `runtime.ts revisions <plan.json>` with the private intake environment. Reuse the weekly plan or supply a plan with `python`, `chromium`, `doc`, `visual_critic`, and optional `brand_mark` and `brand_terms`. The job checks the current Central week and the next two weeks. To choose weeks, add comma-separated Monday dates after the plan path.
+
+Replace the placeholders in the [revisions LaunchAgent](launchd/com.doctorcre.marketing-revisions.plist) and install it in the partner’s GUI launchd domain to check every 15 minutes. Review uploaded replacements in Queue’s Before/After Compare view and approve the draft there. If a redraw fails, the job reports the post, slide, and findings on standard error after processing the remaining requests.
 
 ## Publisher and Meta credentials
 
