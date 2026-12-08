@@ -199,6 +199,33 @@ test("measured median appears only once five positive finished examples exist", 
 	assert.deepEqual([comm.measured_count, comm.measured_days], [5, 30]);
 });
 
+test("measured days before Research count copied Prospective Client moves and exclude seeds", async (t) => {
+	const { db, readLengths } = await freshDoor(t);
+	const [first, second, seed] = [randomUUID(), randomUUID(), randomUUID()];
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into deal (id, name, kind, owner_user_id) values
+			('${first}', 'Example copied prospect one', 'lease', '${alex}'),
+			('${second}', 'Example copied prospect two', 'lease', '${alex}'),
+			('${seed}', 'Example seeded prospect', 'lease', '${alex}');
+		alter table deal_phase_change disable trigger stamp_change;
+		insert into deal_phase_change (deal_id, phase, happened_at, changed_at, changed_by_job, source_event_id) values
+			('${first}', 'pending', '2026-01-01T16:00Z', '2026-01-01T16:00Z', 'old_system', '${randomUUID()}'),
+			('${second}', 'pending', '2026-01-02T16:00Z', '2026-01-02T16:00Z', 'old_system', '${randomUUID()}'),
+			('${seed}', 'pending', '2026-01-03T16:00Z', '2026-01-03T16:00Z', 'old_system', null);
+		alter table deal_phase_change enable trigger stamp_change;
+		insert into deal_phase_change (deal_id, phase, happened_at) values
+			('${first}', 'research', '2026-01-06T16:00Z'),
+			('${second}', 'research', '2026-01-06T16:00Z'),
+			('${seed}', 'research', '2026-01-06T16:00Z');
+		commit;`);
+	const [status, body] = await readLengths();
+	assert.equal(status, 200);
+	assert.partialDeepStrictEqual(
+		body.items.find((item) => item.todo === "before_research"),
+		{ measured_count: 2, measured_days: null },
+	);
+});
+
 test("invoice days run from the day Closed began, and executed lease is never measured", async (t) => {
 	const { db, readLengths } = await freshDoor(t);
 	const property = randomUUID();
