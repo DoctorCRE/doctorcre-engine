@@ -387,9 +387,10 @@ test("the board scrolls with no visible bar and a faint thumb shows only while a
   t.after(() => server.close());
   const column = page.locator("#prospectsCards");
   assert.deepEqual(
-    await page
-      .locator("#kanban, .kanban-column[data-column], #prospectsCards")
-      .evaluateAll((scrollers) => [...new Set(scrollers.map((s) => getComputedStyle(s).scrollbarWidth))]),
+    await page.evaluate(() => {
+      const scrollers = document.querySelectorAll("#kanban, .kanban-column[data-column], #prospectsCards");
+      return [...new Set(Array.from(scrollers, (scroller) => getComputedStyle(scroller).scrollbarWidth))];
+    }),
     ["none"],
     "neither the board nor a column draws a scroll bar",
   );
