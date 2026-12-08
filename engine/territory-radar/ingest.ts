@@ -78,6 +78,7 @@ export async function saveRadarBatch(
 			collector_version,
 			started_at,
 			finished_at,
+			received_at: sql`default`,
 			request_hash: requestHash,
 			items_received: batch.items.length,
 		})
@@ -124,27 +125,31 @@ async function saveItems(
 		tx,
 	);
 	const prior = new Map(rows.map((row) => [row.fingerprint, row]));
-	const values = items.map((item) => {
-		const stored = prior.get(item.fingerprint) ?? null;
-		const transition = stageTransition({ stored, incoming: item.stage });
-		counts.items_new += Number(!stored);
-		counts.items_updated += Number(Boolean(stored));
-		counts.stage_changes += Number(transition.changed);
-		return {
-			...item,
-			first_run_id: runId,
-			last_run_id: runId,
-			updated_at: finishedAt,
-			stage: transition.stage,
-			previous_stage: transition.previous_stage,
-			stage_changed_at: transition.changed
-				? finishedAt
-				: (stored?.stage_changed_at ?? null),
-		};
-	});
 	await tx
 		.insertInto("territory_radar_item")
-		.values(values)
+		.values(
+			items.map(({ fingerprint, source_id, external_id, ...signal }) => {
+				const stored = prior.get(fingerprint) ?? null;
+				const transition = stageTransition({ stored, incoming: signal.stage });
+				counts.items_new += Number(!stored);
+				counts.items_updated += Number(Boolean(stored));
+				counts.stage_changes += Number(transition.changed);
+				return {
+					fingerprint,
+					source_id,
+					external_id,
+					...signal,
+					first_run_id: runId,
+					last_run_id: runId,
+					updated_at: finishedAt,
+					stage: transition.stage,
+					previous_stage: transition.previous_stage,
+					stage_changed_at: transition.changed
+						? finishedAt
+						: (stored?.stage_changed_at ?? null),
+				};
+			}),
+		)
 		.onConflict((key) =>
 			key.column("fingerprint").doUpdateSet(({ ref }) => ({
 				story_key: ref("excluded.story_key"),

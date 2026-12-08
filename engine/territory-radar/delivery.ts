@@ -95,8 +95,8 @@ async function deliverToPartner({
 }) {
 	const message = await mailTransaction(writer, async (tx) => {
 		const claim = await sql`
-			insert into territory_radar_delivery (snapshot_id, user_id, status, attempts, claimed_at)
-			values (${id}, ${userId}, 'sending', 1, ${at})
+			insert into territory_radar_delivery (snapshot_id, user_id, is_account_partner, status, attempts, claimed_at)
+			values (${id}, ${userId}, default, 'sending', 1, ${at})
 			on conflict (snapshot_id, user_id) do update set
 				status = 'sending', attempts = territory_radar_delivery.attempts + 1,
 				claimed_at = excluded.claimed_at, failure_kind = null

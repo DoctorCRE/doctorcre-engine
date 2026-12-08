@@ -61,6 +61,7 @@ export async function saveRadarState(
 		.values({
 			item_id: itemId,
 			user_id: ACTING_USER,
+			is_account_partner: sql`default`,
 			state: requested,
 			updated_at: sql`statement_timestamp()`,
 		})
