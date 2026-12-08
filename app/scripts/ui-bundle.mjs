@@ -109,6 +109,7 @@ export const UI_ENTRIES = {
   'ui-deal-activity': 'deal-activity',
   'ui-send-outcome': 'send-outcome',
   'ui-deal-overview-side': 'deal-overview-side',
+  'ui-deal-command-center': 'deal-command-center',
   'ui-home-today': 'home/today-panel',
   'ui-step-repeat': 'step-repeat',
   'ui-step-item-progress': 'step-item-progress',

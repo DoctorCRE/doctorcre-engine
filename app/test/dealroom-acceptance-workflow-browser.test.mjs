@@ -97,7 +97,7 @@ for (const width of [1440, 390]) test(`National account cards open the deal and 
   assert.equal(undoModuleReads, 0);
   await first.getByRole('button', { name: deal.name, exact: true }).click();
   const panel = page.locator('#recordPanel');
-  await panel.locator('.deal-path').waitFor();
+  await panel.locator('.deal-path').waitFor({ state: 'attached' });
   // Automatic moves stay off the deal page, so it offers no Undo and never loads the Undo module.
   assert.equal(await panel.getByRole('button', { name: 'Undo', exact: true }).count(), 0);
   assert.equal(undos.length, 0);
@@ -564,6 +564,7 @@ test('switched-on Deals selects an existing market agent and decides critical da
   });
 
   await page.goto(`${origin}/deals?deal=${deal}&mode=live`);
+  await page.getByRole('button', { name: 'Edit details' }).click();
   const dateRow = page.getByRole('region', { name: 'Critical dates' });
   await dateRow.waitFor();
   assert.equal(await dateRow.getByRole('button', { name: 'Add date' }).count(), 1);
@@ -606,6 +607,7 @@ test('switched-on Deals selects an existing market agent and decides critical da
   assert.equal(partyKeys.length, 4);
 
   await page.goto(`${origin}/deals?deal=${deal}&mode=live`);
+  await page.getByRole('button', { name: 'Edit details' }).click();
   const card = page.locator('.critical-date').filter({ hasText: 'Lease expiration' });
   await card.locator(':scope > p').getByText('Jan 2, 2027', { exact: true }).waitFor();
   await card.getByRole('button', { name: 'Confirm', exact: true }).click();
@@ -660,6 +662,7 @@ test('switched-on Deals selects an existing market agent and decides critical da
   }
 
   const path = page.getByRole('region', { name: 'Deal path' });
+  if (!(await path.isVisible())) await page.getByRole('button', { name: 'Edit details' }).click();
   await path.getByRole('button', { name: 'Site Selection', exact: true }).click();
   await path.getByRole('button', { name: 'Move to Site Selection' }).click();
   await path.locator('[aria-current="step"][data-phase="site_selection"]').waitFor();
@@ -935,11 +938,13 @@ for (const width of [1440, 390]) test(`Timeline shows read-only history from the
   savesOn = true;
   await page.reload();
   await page.getByRole('tab', { name: 'Overview' }).click();
+  await page.getByRole('button', { name: 'Add note', exact: true }).click();
   await page.getByText('Add step', { exact: true }).click();
   await page.getByText('Add a note', { exact: true }).click();
   await page.getByRole('tabpanel', { name: 'Overview' }).getByLabel('Note', { exact: true }).fill('Tour plans confirmed');
   await page.getByRole('button', { name: 'Save note', exact: true }).click();
   await page.locator('#detailUpdateStatus').getByText('Update added', { exact: true }).waitFor();
+  await page.getByRole('dialog', { name: 'Log update' }).getByRole('button', { name: 'Close', exact: true }).click();
   await page.getByRole('tab', { name: 'Activity' }).click();
   await chips.getByRole('button', { name: 'Notes', exact: true }).click();
   await timeline.getByText('Tour plans confirmed', { exact: true }).first().waitFor();
@@ -1452,14 +1457,15 @@ for (const width of [1440, 390]) {
     if (width === 1440) {
       await page.getByRole('button', { name: 'Back', exact: true }).click();
       await page.getByRole('link', { name: row.name }).click();
-      await page.getByRole('region', { name: 'Deal snapshot' }).getByText('Edit step', { exact: true }).click();
+      await page.getByRole('button', { name: 'Add note', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Log update' }).getByText('Edit step', { exact: true }).click();
       await page.getByText('Add a note', { exact: true }).click();
       await page.getByRole('tabpanel', { name: 'Overview', exact: true }).getByLabel('Note', { exact: true }).fill('Example deal page update');
       const localStep = page.getByLabel('Your next step', { exact: true });
       assert.equal(await localStep.inputValue(), 'Send the revised plan');
       await localStep.fill('Send the final plan');
       await page.getByRole('button', { name: 'Save next step', exact: true }).click();
-      await page.getByRole('region', { name: 'Deal snapshot' }).getByText('Send the final plan', { exact: false }).waitFor();
+      await page.locator('.dcc-step', { hasText: 'Send the final plan' }).waitFor();
       assert.equal(dealNotes[0]?.text, 'Example deal page update');
       const stepChange = writes.find(([path]) => path === stepChanges)?.[1];
       assert.equal(stepChange.seen_change_id, 10);
@@ -1596,9 +1602,9 @@ for (const width of [1440, 390]) test(`the deal separates its emails and meeting
 
   await page.getByRole('tab', { name: 'Overview', exact: true }).click();
   const overview = page.getByRole('tabpanel', { name: 'Overview', exact: true });
-  assert.ok(await overview.getByText(callSummary, { exact: true }).count());
+  await overview.getByRole('region', { name: 'Latest touchpoints' }).locator('.dcc-touch-text').first().waitFor();
   for (const text of [subject, title]) {
-    assert.equal(await overview.locator('.deal-opening-snapshot').getByText(text, { exact: true }).count(), 0, `Next steps show ${text}`);
+    assert.equal(await overview.locator('.dcc-step').getByText(text, { exact: true }).count(), 0, `The plan shows ${text}`);
   }
   await tab.click();
   thread.length = 0;
@@ -1670,84 +1676,59 @@ for (const width of [1440, 390]) for (const theme of ['light', 'dark']) test(`a 
   });
 
   await page.goto(`${fixtureOrigin}/deals?deal=${deal}&mode=live`);
-  const snapshot = page.getByRole('region', { name: 'Deal snapshot' });
-  const steps = snapshot.getByRole('region', { name: 'Next steps' });
-  const stepRows = steps.getByRole('listitem');
-  const ownRow = stepRows.filter({ hasText: 'Set by Example Partner' });
-  const otherRow = stepRows.filter({ hasText: 'Set Oct 30' });
-  await steps.getByText(own.description, { exact: true }).first().waitFor();
-  assert.equal(await stepRows.count(), 1, 'Both owners share one list item');
-  assert.equal(await ownRow.locator('strong').textContent(), own.display_title);
-  assert.equal(await steps.getByText(own.description, { exact: true }).count(), 1);
-  await ownRow.getByText(/^Joe · Due/).waitFor();
-  await ownRow.getByText('Set by Example Partner · Oct 29, 8:51 AM', { exact: true }).waitFor();
-  await otherRow.getByText('Dell · No due date', { exact: true }).waitFor();
-  await otherRow.getByText('Set Oct 30, 9:30 AM', { exact: true }).waitFor();
+  // The Command Center leads with Joe's step and keeps Dell's next in line.
+  const plan = page.getByRole('region', { name: 'Deal plan' });
+  const active = plan.locator('.dcc-step[data-state=active]');
+  await active.getByText(own.display_title, { exact: true }).waitFor();
+  assert.equal(await active.locator('.dcc-due').innerText(), 'Joe · due Nov 24');
+  assert.equal(await plan.locator('.dcc-step', { hasText: 'Dell' }).locator('.dcc-due').innerText(), 'Dell');
   const capture = (region, stage) => region.screenshot({ path: join(evidence, `deal-step-${stage}-${width}-${theme}.png`), animations: 'disabled' });
-  await capture(snapshot, 'open');
+  await capture(plan, 'open');
   assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-  const done = steps.getByRole('button', { name: 'Mark done', exact: true });
-  assert.equal(await done.count(), 2);
-  for (const button of await done.all()) {
-    await button.scrollIntoViewIfNeeded();
-    assert.ok(await button.evaluate((el, floor) => {
-      const { x, y, width, height } = el.getBoundingClientRect();
-      return width >= floor && height >= floor && el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
-    }, controlFloor(width)), 'Mark done has an unobstructed full-size target');
-  }
+  const done = plan.getByRole('button', { name: 'Mark done', exact: true });
+  assert.equal(await done.count(), 1);
+  assert.ok(await done.evaluate((el, floor) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return width >= floor && height >= floor && el.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }, controlFloor(width)), 'Mark done has an unobstructed full-size target');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-  const otherDone = steps.getByRole('button', { name: 'Mark done', exact: true, description: /Dell/ });
-  await steps.getByRole('button', { name: 'Mark done', exact: true, description: /Joe/ }).focus();
+  await done.focus();
+  await page.keyboard.press('Shift+Tab');
   await page.keyboard.press('Tab');
-  assert.ok(await otherDone.evaluate(el => {
+  assert.ok(await done.evaluate(el => {
     const { outlineStyle, outlineWidth } = getComputedStyle(el);
     return el.matches(':focus-visible') && outlineStyle === 'solid' && parseFloat(outlineWidth) > 0;
   }), 'Tab reaches Mark done and shows a focus ring');
   await capture(page, 'focus');
 
-  other.change_id = 15;
-  await otherDone.focus();
+  // A receipt that does not confirm the save asks again; the retry replays the same save.
   await page.keyboard.press('Enter');
-  await page.getByText('This step changed. Review the latest version.', { exact: true }).waitFor();
-  assert.equal(await stepRows.count(), 1);
-  assert.equal(other.status, 'open');
-  assert.ok(await otherDone.evaluate(button => document.activeElement === button));
+  await page.getByText('Could not confirm this step is done. Choose Mark done again to check.', { exact: true }).waitFor();
+  await done.click();
+  // Both steps share their title, so Dell's owner line shows the next one leads.
+  await active.locator('.dcc-due', { hasText: /^Dell$/ }).waitFor();
+  assert.equal(own.status, 'done');
 
-  await page.keyboard.press('Enter');
-  await otherDone.waitFor({ state: 'hidden' });
+  // A step changed elsewhere asks for the latest version before it ends.
+  other.change_id = 15;
+  await done.click();
+  await page.getByText('This step changed. Review the latest version.', { exact: true }).waitFor();
+  assert.equal(other.status, 'open');
+  await done.click();
+  await active.waitFor({ state: 'detached' });
   assert.equal(other.status, 'done');
-  assert.equal(own.status, 'open');
-  assert.equal(await stepRows.count(), 1);
-  assert.equal(await ownRow.getByText(own.description, { exact: true }).count(), 1);
-  await ownRow.getByRole('button', { name: 'Mark done', exact: true, description: /Joe/ }).waitFor();
+
   await page.getByRole('tab', { name: 'Activity' }).click();
   const timeline = page.getByRole('tabpanel', { name: 'Activity' });
   await timeline.getByRole('button', { name: 'Changes', exact: true }).click();
-  const otherDoneRow = timeline.locator('.activity-row', { hasText: other.description });
-  await otherDoneRow.waitFor();
-  assert.match((await otherDoneRow.innerText()).replace(/\s+/g, ' '), /Done.*Joe/);
-
-  Object.assign(row, { phase: 'closed', outcome: 'won' });
-  await page.getByRole('tab', { name: 'Overview' }).click();
-  await page.getByRole('button', { name: 'Refresh deal' }).click();
-  const ended = steps.getByRole('heading', { name: 'Open before this deal ended', exact: true });
-  await ended.waitFor();
-  await capture(steps, 'ended');
-  await steps.getByRole('button', { name: 'Mark done', exact: true }).click();
-  await page.getByText('Could not confirm this step is done. Choose Mark done again to check.', { exact: true }).waitFor();
-  await steps.getByRole('button', { name: 'Mark done', exact: true }).click();
-  await ended.waitFor({ state: 'hidden' });
-  await snapshot.getByText('No next step set.', { exact: true }).waitFor();
-  await page.getByRole('tab', { name: 'Activity' }).click();
   const doneRows = timeline.locator('.activity-row', { hasText: own.description });
   await doneRows.nth(1).waitFor();
   assert.equal(await doneRows.count(), 2);
-  assert.match((await doneRows.nth(0).innerText()).replace(/\s+/g, ' '), /Done.*Joe/);
-  assert.match((await doneRows.nth(1).innerText()).replace(/\s+/g, ' '), /Done.*Joe/);
+  for (const index of [0, 1]) assert.match((await doneRows.nth(index).innerText()).replace(/\s+/g, ' '), /Done.*Joe/);
   await capture(timeline, 'timeline');
-  assert.deepEqual(writes.map(({ id, base_version }) => [id, base_version]), [[other.id, 11], [other.id, 15], [own.id, 10], [own.id, 10]]);
-  assert.notEqual(writes[0].idempotency_key, writes[1].idempotency_key);
-  assert.deepEqual(writes[3], writes[2]);
+  assert.deepEqual(writes.map(({ id, base_version }) => [id, base_version]), [[own.id, 10], [own.id, 10], [other.id, 11], [other.id, 15]]);
+  assert.deepEqual(writes[1], writes[0]);
+  assert.notEqual(writes[2].idempotency_key, writes[3].idempotency_key);
 });
 
 for (const width of [1440, 390]) test(`a changed checklist item stays open until reviewed again at ${width}px`, async t => {
@@ -1796,6 +1777,7 @@ for (const width of [1440, 390]) test(`a changed checklist item stays open until
   });
 
   await page.goto(`${fixtureOrigin}/deals?deal=${deal}&mode=live`);
+  await page.getByRole('button', { name: 'Edit details' }).click();
   const stillNeeded = page.locator('#recordPanel .deal-items').getByRole('listitem').filter({ hasText: step.title });
   const title = stillNeeded.getByRole('button', { name: step.title, exact: true });
   await title.waitFor();
@@ -1882,10 +1864,11 @@ for (const width of [1440, 390]) {
 
     const detail = page.locator('#recordPanel');
     const header = detail.locator('#workspaceFacts');
-    const snapshot = detail.getByRole('region', { name: 'Deal snapshot' });
+    const snapshot = detail.getByRole('dialog', { name: 'Deal details' });
     const dates = detail.getByRole('region', { name: 'Critical dates' });
     const open = async () => {
       await page.goto(`${fixtureOrigin}/deals?deal=${deal}&mode=live`);
+      await detail.getByRole('button', { name: 'Edit details' }).click();
       await snapshot.waitFor();
     };
     await open();
@@ -1895,7 +1878,6 @@ for (const width of [1440, 390]) {
     assert.equal(await header.locator('time').count(), 0);
     assert.equal(await header.getByText('Next critical date', { exact: true }).count(), 0);
     assert.equal(await header.getByText('Example Practice', { exact: true }).count(), 1);
-    assert.equal(await snapshot.getByText('No next step set.', { exact: true }).count(), 1);
     for (const [label, value] of [['Market', 'Example City'], ['Deal kind', 'Purchase'], ['Deal reason', 'Renewal']]) {
       const fact = header.getByText(label, { exact: true });
       assert.equal(await fact.count(), 1);
@@ -1963,19 +1945,14 @@ for (const width of [1440, 390]) {
     const { page, deal } = await clientWebsitePage(fixture, { width, nextActions });
     for (const step of nextActions) {
       await page.goto(`${fixture.origin}/deals?deal=${deal}&focus=next-step&step=${step.id}&mode=live`);
-      const destination = step.title
-        ? page.getByRole('button', { name: step.title, exact: true })
-        : page.getByRole('group', { name: new RegExp(`^${step.description} ${step.owner}`, 'i') });
-      const focused = destination.and(page.locator(':focus'));
+      const focused = page.locator(`.dcc-step[data-detail-focus="next-step-${step.id}"]:focus`);
       await focused.waitFor();
       assert.equal(await focused.evaluate(element => {
         const rect = element.getBoundingClientRect();
         return rect.top >= 0 && rect.bottom <= innerHeight;
       }), true);
-      if (!step.title) {
-        assert.match(await focused.textContent(), /Set by Example Partner · Nov 3.*10:00 AM · From a meeting/);
-        await page.screenshot({ path: join(evidence, `home-step-${step.owner}-${width}.png`) });
-      }
+      assert.match(await focused.textContent(), new RegExp(step.title ?? step.description));
+      await page.screenshot({ path: join(evidence, `home-step-${step.owner}-${width}.png`) });
     }
     await page.goto(`${fixture.origin}/deals?deal=${deal}&focus=next-step&mode=live`);
     await page.locator('#detailNextStepEditor[open]').getByRole('textbox', { name: /next step/i }).waitFor();
@@ -2025,7 +2002,7 @@ for (const [width, savesOn] of [[1440, true], [390, true], [390, false]]) {
     const { page, deal } = await clientWebsitePage(fixture, { closed: true, savesOn, linked: false, width });
     await page.goto(`${fixture.origin}/deals?deal=${deal}&mode=live`);
     const overview = page.getByRole('tabpanel', { name: 'Overview' });
-    await overview.locator('[data-detail-read="path"]').waitFor();
+    await overview.locator('[data-detail-read="path"]').waitFor({ state: 'attached' });
     assert.equal(await overview.getByText('Set up client website', { exact: true }).count(), 0);
   });
 }

@@ -924,7 +924,8 @@ for (const [width, theme, planner] of [[390, 'light'], [390, 'dark'], [1440, 'li
   await completedStep.getByText('Send the signed lease', { exact: true }).waitFor();
   await page.waitForFunction(id => document.activeElement?.getAttribute('data-detail-focus') === `next-step-${id}`, step);
   savedStepDescription = 'Send the updated signed lease';
-  await page.getByRole('button', { name: 'Refresh deal', exact: true }).click();
+  // Refresh waits in Edit details; this deal read starts from it without leaving Overview.
+  await page.locator('[data-refresh-detail][aria-label="Refresh deal"]').dispatchEvent('click');
   await completedStep.getByText(savedStepDescription, { exact: true }).waitFor();
 });
 

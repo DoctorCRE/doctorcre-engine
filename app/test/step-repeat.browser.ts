@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { expect } from "@playwright/test";
 import { appAssetSnapshot } from "../scripts/fixture-app-assets.mjs";
 import { startWorkerFixture } from "../scripts/fixture-http.mjs";
 import { chromium } from "./browser-harness.mjs";
@@ -71,7 +72,7 @@ for (const [width, height] of [
             id: dealId,
             deal_id: dealId,
             name: "Sample Dental Lease",
-            phase: "negotiating",
+            phase: "Negotiation",
             owner: "joe",
             seen: 4,
             kind: "lease",
@@ -203,15 +204,22 @@ for (const [width, height] of [
           try {
             const navigation = await page.goto(recordUrl);
             assert.equal(navigation?.status(), 200);
+            // A deal edits its step in the Log update dialog and shows it in the Command Center.
             const panel =
               screen === "deals"
-                ? page.getByRole("region", { name: "Next steps", exact: true })
+                ? page.getByRole("dialog", { name: "Log update" })
                 : page.locator(screen === "leads" ? "#leadDetail" : "#recordPanel");
+            const shown = screen === "deals" ? page.locator(".dcc") : panel;
+            const openEditor = async () => {
+              if (screen === "deals" && !(await panel.isVisible()))
+                await page.getByRole("button", { name: "Add note", exact: true }).click();
+            };
             if (screen === "leads") await panel.getByRole("heading", { name: "Dr. Example 1" }).waitFor();
             if (screen === "clients" || screen === "vendors")
               await panel
                 .getByRole("heading", { name: screen === "clients" ? "Demo Practice 01" : "Demo Partner 01" })
                 .waitFor();
+            await openEditor();
             await panel.getByText("Add step", { exact: true }).click();
             const repeat = panel.getByLabel("Repeat", { exact: true });
             if (screen !== "deals") {
@@ -240,8 +248,8 @@ for (const [width, height] of [
                 await repeat.selectOption(value);
                 await panel.getByRole("button", { name: "Save next step" }).click();
               }
-              await panel.getByText(`Repeats · ${label}`, { exact: true }).waitFor();
-              const box = await panel.getByText(`Repeats · ${label}`, { exact: true }).boundingBox();
+              await shown.getByText(`Repeats · ${label}`, { exact: true }).waitFor();
+              const box = await shown.getByText(`Repeats · ${label}`, { exact: true }).boundingBox();
               assert.ok(box && box.x >= 0 && box.x + box.width <= width);
               const [path, payload] = writes[index] ?? [];
               assert.equal(path, index === 0 ? base : `${exact}/changes`);
@@ -254,10 +262,11 @@ for (const [width, height] of [
             }
 
             await page.goto(recordUrl);
-            await panel.getByText("Repeats · Every year", { exact: true }).waitFor();
-            await panel.getByRole("button", { name: screen === "deals" ? "Mark done" : "Done", exact: true }).click();
-            await panel.getByText("Repeats · Every year", { exact: true }).waitFor();
-            await panel.locator(`time[datetime="${later}"]`).waitFor();
+            await shown.getByText("Repeats · Every year", { exact: true }).waitFor();
+            await shown.getByRole("button", { name: screen === "deals" ? "Mark done" : "Done", exact: true }).click();
+            await shown.getByText("Repeats · Every year", { exact: true }).waitFor();
+            if (screen === "deals") await page.getByText("Repeating step marked done.", { exact: true }).waitFor();
+            else await panel.locator(`time[datetime="${later}"]`).waitFor();
             assert.deepEqual(writes.at(-1), [`${exact}/end`, { resolution: "done", base_version: 8 }]);
             if (screen === "deals") {
               await page.getByRole("tab", { name: "Activity", exact: true }).click();
@@ -271,16 +280,19 @@ for (const [width, height] of [
               await page.getByRole("tab", { name: "Overview", exact: true }).click();
             }
             await page.getByRole("button", { name: "Undo", exact: true }).click();
-            await panel.locator(`time[datetime="${due}"]`).waitFor();
+            if (screen === "deals") await expect.poll(() => writes.at(-1)?.[0]).toBe(`${exact}/reopen`);
+            else await panel.locator(`time[datetime="${due}"]`).waitFor();
             assert.deepEqual(writes.at(-1), [`${exact}/reopen`, { base_version: 9 }]);
+            await openEditor();
             await panel.getByText("Edit step", { exact: true }).click();
             await repeat.selectOption("");
             await panel.getByRole("button", { name: "Save next step" }).click();
-            await panel.getByText("Repeats · Every year", { exact: true }).waitFor({ state: "hidden" });
+            await shown.getByText("Repeats · Every year", { exact: true }).waitFor({ state: "hidden" });
             assert.equal(writes.at(-1)?.[1].repeat_cadence, null);
             if (screen === "deals") {
               linkedCall = true;
               await page.goto(recordUrl);
+              await openEditor();
               await panel.getByText("Edit step", { exact: true }).click();
               assert.equal(await repeat.isVisible(), false);
             }

@@ -82,9 +82,22 @@ export type DealInvoice = {
   payments: Payment[];
 };
 /** A deal read party: `actor` is set for the partners, who are never listed under Deal contacts. */
-type Party = { role: string; name: string; party_id?: string; actor?: string | null };
-export type PeopleDeal = { client_id?: string | null; client_name?: string | null };
-type Person = { name: string; role: string; href: string };
+type Party = {
+  role: string;
+  name: string;
+  party_id?: string;
+  actor?: string | null;
+  phone?: string | null;
+  email?: string | null;
+};
+export type PeopleDeal = {
+  client_id?: string | null;
+  client_name?: string | null;
+  client_phone?: string | null;
+  client_email?: string | null;
+};
+type Person = { name: string; role: string; href: string; phone: string | null; email: string | null };
+const channel = (value: string | null | undefined) => value?.trim() || null;
 
 const GOES_OUT = { lease_signed: "the lease is signed", purchase_closed: "the purchase closes" } as const;
 const ROLES: Record<string, string> = {
@@ -132,6 +145,8 @@ export function dealPeople(deal: PeopleDeal, parties: readonly Party[]): Person[
           name: client,
           role: "Client",
           href: deal.client_id ? `/clients?record=${encodeURIComponent(deal.client_id)}` : "",
+          phone: channel(deal.client_phone),
+          email: channel(deal.client_email),
         },
       ]
     : [];
@@ -145,6 +160,8 @@ export function dealPeople(deal: PeopleDeal, parties: readonly Party[]): Person[
       name: party.name.trim(),
       role: roleLabel(party.role),
       href: partyHref(place, party.party_id),
+      phone: channel(party.phone),
+      email: channel(party.email),
     };
     const identity = party.party_id ? `id:${party.party_id}` : `name:${person.name.toLowerCase()}`;
     const key = `${identity}|${party.role}`;
@@ -153,36 +170,6 @@ export function dealPeople(deal: PeopleDeal, parties: readonly Party[]): Person[
     people.push(person);
   }
   return people;
-}
-
-function isParty(value: unknown): value is Party {
-  return (
-    typeof value === "object" &&
-    value !== null &&
-    "role" in value &&
-    typeof value.role === "string" &&
-    "name" in value &&
-    typeof value.name === "string"
-  );
-}
-
-export function dealPeopleSection(document: Document, deal: PeopleDeal, parties: unknown) {
-  const { el } = dom(document);
-  const rows = dealPeople(deal, Array.isArray(parties) ? parties.filter(isParty) : []).map(({ name, role, href }) =>
-    el(
-      "li",
-      null,
-      href ? el("a", { class: "deal-person-name", href }, name) : el("span", { class: "deal-person-name" }, name),
-      " ",
-      el("span", { class: "deal-person-role" }, role),
-    ),
-  );
-  return el(
-    "section",
-    { class: "deal-side-tile deal-people", "aria-labelledby": "deal-contacts-heading" },
-    el("h2", { id: "deal-contacts-heading" }, "Deal contacts"),
-    rows.length ? el("ul", null, rows) : el("p", null, "No contacts recorded on this deal."),
-  );
 }
 
 function isInvoice(value: unknown): value is DealInvoice {
@@ -496,26 +483,14 @@ export const dealSkillNames = {
   compare_lois: "LOI comparison",
   requirement_email: "Requirement email",
 };
-const dealSkillActions = {
-  client_website: "Build client portal",
-  compare_lois: "Compare LOIs",
-  requirement_email: "Draft email",
-};
-/** What each Ask Doc to button types into Ask Doc's composer for the partner to send. */
-const dealSkillPrompts = {
-  client_website: "Build the client portal website for this deal.",
-  compare_lois: "Compare the LOIs on this deal.",
-  requirement_email: "Draft a requirement email for this deal.",
-};
-const skillCompletion = {
-  client_website: "Built",
-  compare_lois: "Filed",
-  requirement_email: "Sent",
-};
+const WEBSITE_ACTION = "Build client portal";
+/** What the client portal button types into Ask Doc's composer for the partner to send. */
+const WEBSITE_PROMPT = "Build the client portal website for this deal.";
 const skillDate = new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric" });
 
+/** The client portal skill on the Client portal and Tours tabs; the Command Center types the deal's other asks. */
 export function mountDealSkills(
-  hosts: { overview: HTMLElement; website: HTMLElement[] },
+  website: HTMLElement[],
   { dealId, actor }: { dealId: string; actor: () => string | null | undefined },
   hasWebsite: () => boolean,
   request: (path: string, init: RequestInit) => Promise<Response>,
@@ -526,10 +501,9 @@ export function mountDealSkills(
   const chatHref = (chat: string) => `/doc-chats?chat=${chat}${live ? "&mode=live" : ""}`;
   const askHref = (skill: string) =>
     `/doc-chats?deal=${encodeURIComponent(dealId)}&skill=${skill}${live ? "&mode=live" : ""}`;
-  const skills = dealSkill.options.map((skill) => {
+  const skills = (["client_website"] as const).map((skill) => {
     const path = `/api/engine/doc/skill-sessions/deal/${dealId}/${skill}`;
-    const placements = skill === "client_website" ? [hosts.overview, ...hosts.website] : [hosts.overview];
-    const rows = placements.map((host) => {
+    const rows = website.map((host) => {
       const row = document.createElement("div");
       host.append(row);
       return row;
@@ -540,11 +514,9 @@ export function mountDealSkills(
     let rendered: Node | undefined;
 
     function render() {
-      const published = skill === "client_website" && hasWebsite();
-      if (skill === "client_website") {
-        for (const host of hosts.website) host.hidden = published;
-      }
-      const action = published ? "Update client portal" : dealSkillActions[skill];
+      const published = hasWebsite();
+      for (const host of website) host.hidden = published;
+      const action = published ? "Update client portal" : WEBSITE_ACTION;
       const chat = session?.conversation_id;
       const status =
         session?.state === "working"
@@ -552,7 +524,7 @@ export function mountDealSkills(
           : session?.state === "waiting_on_you"
             ? "Needs your input"
             : session?.state === "done" && session.completed_at
-              ? `${skillCompletion[skill]} ${skillDate.format(new Date(session.completed_at))}`
+              ? `Built ${skillDate.format(new Date(session.completed_at))}`
               : "";
       // An open chat continues where it stopped; otherwise the request waits typed in a new chat.
       const next = chat
@@ -599,7 +571,7 @@ export function mountDealSkills(
           // Ask Doc keeps a new chat's typed question under its linked record, so the request waits for Enter.
           const partner = actor();
           if (partner && event.target instanceof Element && event.target.closest("[data-prefill-skill]"))
-            docQuestionDraft(partner, dealId).write(dealSkillPrompts[skill]);
+            docQuestionDraft(partner, dealId).write(WEBSITE_PROMPT);
         },
         { signal },
       );

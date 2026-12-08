@@ -1,6 +1,5 @@
 import { dom, sameChildren } from "./ui-dom.generated.js";
-import { stepChecklist } from './ui-step-item-progress.generated.js';
-import { repeatDateMessage, repeatMark, repeatOptionNodes, writeStep } from "./ui-step-repeat.generated.js";
+import { repeatDateMessage, repeatOptionNodes, writeStep } from "./ui-step-repeat.generated.js";
 import { createSharedNote, sharedNotesOn } from './leads-workspace-app.js';
 import { quickAddDeals, stepUnavailable, takeQuickAdd } from './ui-quick-add.generated.js';
 import { boardPlaceholder, dealPlaceholder, dealTabs, requestedDealTab, workspaceTabs } from './ui-page-placeholders.generated.js';
@@ -26,9 +25,10 @@ import { engagementWriterFor } from './prospect-engagement.mjs';
 import { showToast } from './toast.js';
 import { submitOnEnter } from './ui-keyboard-input.generated.js';
 import { foldEmailBody } from './ui-email-fold.generated.js';
-import { mountActivityEmailQuote, openActivityFind, renderDealActivity, renderLatestActivity, renderOverviewNoteForm, showActivityFilter } from './ui-deal-activity.generated.js';
+import { mountActivityEmailQuote, openActivityFind, renderDealActivity, renderOverviewNoteForm, showActivityFilter } from './ui-deal-activity.generated.js';
 import { filedSendOutcome } from './ui-send-outcome.generated.js';
-import { dealInvoiceSection, dealPeopleSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
+import { mountDealCommandCenter, writeDealQuestion } from './ui-deal-command-center.generated.js';
+import { dealInvoiceSection, dealProposalHolders, hasPendingProposalAsk, invoiceStarted, mountDealDate, mountDealSkills, mountHeldInvoices } from './ui-deal-overview-side.generated.js';
 import { dealVendorNodes } from './deal-vendors.js';
 import { openEngineClientWebsite, clientPortalLink } from './client-portal-link.js';
 import { clearPrivateTextDrafts, privateSession, privateTextDraft, sessionFetch } from './private-session.js';
@@ -179,7 +179,7 @@ function parkingDetailsHtml(deal) {
   const day = Number.isFinite(timestamp?.getTime()) ? businessDay(timestamp) : null;
   return [reason ? el("p", null, reason) : el("p", null, "Parked"), note ? el("p", { "class": "note-original" }, note) : '', day ? el("p", null, "Parked on ", el("time", { "datetime": day }, dateWords(day))) : '', parkingAttributionHtml(deal)];
 }
-function parkFormHtml(nextDealSaves) {
+function parkFormHtml(nextDealSaves, { trigger = true } = {}) {
   const fields = nextDealSaves
     ? [el("label", null,
       "Park reason",
@@ -190,7 +190,7 @@ function parkFormHtml(nextDealSaves) {
     ), el("label", null, "Parking note (optional)", el("textarea", { "name": "note", "maxlength": "500" }))]
     : el("label", null, "Park reason", el("input", { "name": "reason", "maxlength": "500", "required": "" }));
   return el("div", { "class": "park-options" },
-    el("button", { "class": "btn park-control", "type": "button", "data-open-park": "", "aria-haspopup": "dialog", "aria-controls": "detailParkDialog" }, "Park deal"),
+    trigger ? el("button", { "class": "btn park-control", "type": "button", "data-open-park": "", "aria-haspopup": "dialog", "aria-controls": "detailParkDialog" }, "Park deal") : '',
     el("dialog", { "id": "detailParkDialog", "class": "dialog deal-park-dialog", "aria-labelledby": "detailParkTitle" },
       el("form", { "id": "detailParkForm" },
         el("header", null, el("h2", { "id": "detailParkTitle" }, "Park deal")),
@@ -635,10 +635,11 @@ function renderBoardPlaceholder() {
 }
 
 let closeWorkflowTodo;
+const isWorkflowTodo = (detail, item) => detail?.checklist?.workflow?.state === 'current' &&
+  Boolean(detail.checklist.phases?.some(phase => phase.items.some(todo => todo.id === item && todo.position != null)));
 async function showWorkflowTodo(item, opener) {
   const initial = state.panelDetail;
-  if (initial?.checklist?.workflow?.state !== 'current' ||
-      !initial.checklist.phases?.some(phase => phase.items.some(todo => todo.id === item && todo.position != null))) return;
+  if (!isWorkflowTodo(initial, item)) return;
   const deal = initial.deal.id;
   const { openWorkflowTodo } = await import('./ui-workflow-todo.generated.js');
   if (state.panelDeal !== deal || !opener.isConnected) return;
@@ -1065,7 +1066,7 @@ function openDealEditor({ kind, deal }) {
   if (state.panelDetail?.deal.id !== deal || !state.selfActor) return false;
   selectWorkspaceTab('overview');
   if (kind === 'critical-date') {
-    const add = $('workspace-overview').querySelector('[popovertarget="addDatePanel"]');
+    const add = revealOverviewControl($('workspace-overview').querySelector('[popovertarget="addDatePanel"]'));
     if (!add) return false;
     add.click();
     $('criticalDateKind').focus();
@@ -1074,11 +1075,12 @@ function openDealEditor({ kind, deal }) {
   if (kind === 'step') {
     const step = $('dealUpdateStep');
     if (!canEditOwnDealStep(state.panelDetail) || !step || step.disabled) return false;
+    revealOverviewControl(step);
     $('detailNextStepEditor').open = true;
     step.focus();
     return true;
   }
-  const note = $('overviewNote') ?? $('dealUpdate');
+  const note = revealOverviewControl($('overviewNote') ?? $('dealUpdate'));
   if (!note || note.disabled) return false;
   for (const id of ['detailNextStepEditor', 'detailNoteEditor']) {
     const disclosure = $(id);
@@ -1804,11 +1806,6 @@ function activityClick(e) {
   if (chip && $('workspace-activity')?.contains(chip)) {
     activityFilter = showActivityFilter($('workspace-activity'), chip.dataset.activityFilter);
   }
-  const latest = e.target.closest('[data-latest-activity], [data-all-activity]');
-  if (latest) {
-    selectWorkspaceTab('activity');
-    if (latest.dataset.latestActivity) showActivityItem(latest.dataset.latestActivity);
-  }
   const opener = e.target.closest('[data-activity-open]');
   if (opener) showActivityItem(opener.dataset.activityOpen);
   if (e.target.closest('[data-activity-close]')) showActivityItem(null);
@@ -2199,7 +2196,11 @@ function placeFreshness(id) {
   line.hidden = id === 'plan';
   const playbook = line.querySelector('[data-deal-playbook]');
   if (playbook) playbook.hidden = id !== 'overview';
-  if (id === 'overview') $('workspace-overview').querySelector('[data-detail-read="add-critical-date"]').after(line, status);
+  if (id === 'overview') {
+    $('workspace-overview').querySelector('[data-detail-read="add-critical-date"]').after(line);
+    if ($('dealCommandCenter')) $('workspace-overview').prepend(status);
+    else line.after(status);
+  }
   else if (heading) {
     heading.append(line);
     heading.after(status);
@@ -2220,20 +2221,18 @@ function foldEmptyTabs(detail = state.panelDetail) {
   }
   // A tab that joins the strip can push the open tab out of view.
   revealSelectedTab();
+  if (commandCenter && state.panelDetail) commandCenter.update(commandCenterInput(state.panelDetail));
 }
-const emptyTabCopy = { tours: ['No tours planned', 'Plan a tour'], documents: ['No files', 'Add a document'] };
-const emptyTabRowsHtml = () => [...emptyDealTabs].filter(id => $(`tab-${id}`)?.hidden)
-  .map(id => el("p", { "class": "deal-empty-tab" },
-    emptyTabCopy[id][0],
-    " · ",
-    el("button", { "type": "button", "class": "btn btn-quiet", "data-open-tab": id }, emptyTabCopy[id][1]),
-  ));
+const foldedTabs = () => ['documents', 'tours'].filter(id => emptyDealTabs.has(id) && $(`tab-${id}`)?.hidden);
 function foldEmptyTab(id, empty) {
   if (empty) emptyDealTabs.add(id);
   else emptyDealTabs.delete(id);
   $(`tab-${id}`).hidden = empty && (pendingWorkspaceTab ?? workspaceTab) !== id;
-  const rows = document.querySelector('#workspace-overview [data-empty-tabs]');
-  if (rows) rows.replaceChildren(fragment(emptyTabRowsHtml()));
+}
+function openFoldedTab(id) {
+  $(`tab-${id}`).hidden = false;
+  selectWorkspaceTab(id);
+  $(`tab-${id}`).focus();
 }
 function mountClientPortal() {
   const template = $('workspace-client-portal')?.querySelector('[data-detail-read="client-website"] > template');
@@ -2375,7 +2374,92 @@ function mountDealInstallment(detail) {
   });
 }
 
+let commandCenter = null;
+function commandCenterInput(detail) {
+  return {
+    ...detail,
+    today: businessDay(),
+    deal: { ...detail.deal, phase: isClosedDeal(detail.deal) ? 'closed' : columnByValue(detail.deal.phase)?.slug ?? null },
+    can_save: Boolean(detail.next_deal_saves && Number.isSafeInteger(detail.deal.seen)),
+    suggested: $('panelBody').querySelectorAll('[data-detail-read="suggested"] .deal-suggestion').length,
+    focus_step: state.panelStepId,
+    empty_tabs: foldedTabs(),
+    can_park: Boolean($('panelBody').querySelector('#detailParkDialog, [data-detail-read="parked"] [data-revive]')),
+  };
+}
+// A control the Command Center does not show waits in an Overview dialog; reaching it opens that dialog.
+function revealOverviewControl(node) {
+  showOverviewDialog(node?.closest('dialog.deal-overview-dialog'));
+  return node;
+}
+function openOverviewDialog(id, focus) {
+  const dialog = $(id);
+  if (!dialog) return;
+  showOverviewDialog(dialog);
+  if (focus) dialog.querySelector(focus)?.focus();
+}
+function showOverviewDialog(dialog) {
+  if (!dialog || dialog.open) return;
+  dialog.showModal();
+  if (dialog.contains($('panelBody').querySelector('.deal-path'))) revealCurrentPhase();
+}
+// Ask Doc opens with the request typed under the deal, so nothing is sent until the partner presses Enter.
+function askDocAboutDeal(prompt, skill) {
+  const deal = state.panelDeal;
+  if (!deal) return;
+  if (state.selfActor) writeDealQuestion(state.selfActor, deal, prompt);
+  const params = new URLSearchParams({ deal });
+  if (skill) params.set('skill', skill);
+  if (new URLSearchParams(location.search).get('mode') === 'live') params.set('mode', 'live');
+  location.assign(`/doc-chats?${params}`);
+}
+function openWorkspaceTab(id) {
+  selectWorkspaceTab(id);
+  $(`tab-${id}`).focus();
+  pageScroller().scrollTo(0, 0);
+}
+const focusedOpener = () => document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+  ? document.activeElement : $('dealCommandCenter');
+function commandCenterPorts(engineMode) {
+  return {
+    editDeal: () => openOverviewDialog('dealDetailsDialog'),
+    draftEmail: step => askDocAboutDeal(step ? `Draft an email that moves this step forward: ${step.title}.` : 'Draft an email for this deal.'),
+    logUpdate: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
+    addNote: () => openOverviewDialog('dealUpdateDialog', '#overviewNote'),
+    markDone(target) {
+      if (target.kind === 'step') return void completeDealStep(target.id);
+      if (isWorkflowTodo(state.panelDetail, target.id)) return void showWorkflowTodo(target.id, focusedOpener());
+      openWorkspaceTab('plan');
+    },
+    askDoc: (prompt, skill) => askDocAboutDeal(prompt, skill),
+    parkDeal() {
+      const revive = $('panelBody').querySelector('[data-detail-read="parked"] [data-revive]');
+      if (revive) return revive.focus();
+      $('detailParkDialog')?.showModal();
+    },
+    openProperty(property) {
+      const url = new URL(location.href);
+      url.searchParams.set('tab', 'tours');
+      url.searchParams.set('property', property);
+      location.assign(url);
+    },
+    compareOffers: () => openWorkspaceTab('documents'),
+    addContact: () => askDocAboutDeal('Add a contact to this deal: '),
+    showActivity: () => openWorkspaceTab('activity'),
+    openTab: openFoldedTab,
+    reviewSuggestions: () => openOverviewDialog('dealSuggestionsDialog'),
+    reviewCalls: engineMode ? () => void openPanelCallReview(focusedOpener()) : undefined,
+  };
+}
+function mountCommandCenter(detail, engineMode) {
+  const host = $('dealCommandCenter');
+  if (!host) return;
+  commandCenter = mountDealCommandCenter(host, commandCenterPorts(engineMode));
+  commandCenter.update(commandCenterInput(detail));
+}
+
 function disposeOverviewPanels() {
+  commandCenter?.dispose(); commandCenter = null;
   heldInvoicePanel?.dispose(); heldInvoicePanel = null;
   dealInstallmentPanel?.dispose(); dealInstallmentPanel = null;
   checklistPanel?.dispose(); checklistPanel = null;
@@ -2921,7 +3005,7 @@ function suggestionHtml(row, today, canDecide, showEmail, holder, idPrefix = "su
 
 const stepWording = text => typeof text === 'string' ? text.trim().replace(/\s+/g, ' ').toLowerCase() : '';
 
-function dealSuggestionsHtml({ deal, correspondence, email_follow_ups, workflow_suggestions = [], next_deal_saves, proposal_ball_holders }, openSteps, today) {
+function dealSuggestionsHtml({ deal, correspondence, email_follow_ups = [], workflow_suggestions = [], next_deal_saves, proposal_ball_holders }, openSteps, today) {
   const scope = new URLSearchParams(location.search);
   const selected = scope.get('deal') === deal.id ? scope.get('proposal') : null;
   const isSelected = row => selected !== null && row.proposal_id === selected;
@@ -2944,7 +3028,7 @@ function dealSuggestionsHtml({ deal, correspondence, email_follow_ups, workflow_
     if (showEmail) seenEmails.add(email);
     return suggestionHtml(row, today, next_deal_saves, showEmail, holders.get(row.proposal_id));
   });
-  return suggestions.length ? [el("h3", { "class": "deal-steps-group" }, "Suggested"), el("ul", { "class": "deal-suggestions", "aria-label": "Suggested steps", "role": "list" }, suggestions)] : '';
+  return suggestions.length ? el("ul", { "class": "deal-suggestions", "aria-label": "Suggested steps", "role": "list" }, suggestions) : el("p", null, "No suggested steps.");
 }
 
 function renderSnapshotFacts(deal, fromEngine) {
@@ -2969,93 +3053,26 @@ function renderSnapshotFacts(deal, fromEngine) {
   return [el("dl", { "class": "deal-snapshot-facts" }, dealFactNodes(el, facts)), "\n    ", !fromEngine && closedValue ? el("dl", { "class": "deal-snapshot-facts" }, dealFactNodes(el, [closedValue])) : ''];
 }
 
-function stepFocusAttrs(step) {
-  return step?.id ? { tabindex: -1, "data-detail-focus": `next-step-${step.id}` } : null;
-}
-
-function stepOrigin(step) {
-  const origin = stepOriginLabel(step, { showDateOnly: true });
-  return origin ? el("small", null, origin) : '';
-}
-
 let repeatUndo;
 const completeStepKey = id => `complete-step:${state.selfActor}:${id}`;
 
-// Overview lists a step's checklist without ticks; Home's moves save item progress.
-function dealStepChecklistHtml(checklist) {
-  if (!checklist) return '';
-  return el("div", { "class": "step-checklist" },
-    el("p", null, checklist.summary),
-    el("ul", null, checklist.items.map(({ id, text, date, checked }) => el("li", { "data-step-item": id, ...(checked ? { "data-done": "" } : null) },
-      date ? [el("time", { "datetime": date }, date), " · "] : '', text, checked ? el("span", { "class": "sr-only" }, " (done)") : '',
-    ))),
-  );
-}
-
-function openStepOwnerHtml(step, textId, canSave, today) {
-  const id = step.id;
-  const canFinish = canSave && dealStepVersion(step);
-  const saving = pendingCommand(commandState, completeStepKey(step.id))?.status === 'pending';
-  const repeat = repeatMark(step.repeat_cadence);
-  return el("div", { "class": "deal-step-owner", "role": "group", "aria-labelledby": `${textId} step-owner-${id}`, "data-open-step": id, ...stepFocusAttrs(step) },
-    "\n    ",
-    el("div", null,
-      el("p", { "id": `step-owner-${id}` },
-        actorName(step.owner),
-        " · ",
-        dueDateHtml(calendarDay(step.due_on), today),
-        repeat ? [" · ", el("small", null, repeat)] : '',
-      ),
-      "\n      ",
-      stepOrigin(step),
-      dealStepChecklistHtml(stepChecklist(step)),
-    ),
-    canFinish ? el("button", { "class": "btn btn-quiet deal-step-done", "type": "button", "data-complete-step": id, "data-detail-focus": `done-${id}`, "aria-describedby": `${textId} step-owner-${id}`, ...(saving ? { "aria-disabled": "true" } : null) }, "Mark done") : '',
-  );
-}
-
-function openDealStepsHtml(detail, steps, today) {
+function repeatUndoHtml(detail) {
+  const steps = detail.next_actions ?? [];
   const successor = repeatUndo?.dealId === detail.deal.id && repeatUndo.actor === state.selfActor
     ? steps.find(step => step.id === repeatUndo.successor) : null;
   const canUndo = successor && (repeatUndo.successorVersion === undefined || successor.change_id === repeatUndo.successorVersion);
-  const undo = canUndo ? el("button", { "type": "button", "class": "btn", "data-undo-repeat-step": "", "data-detail-focus": "undo-repeat-step" }, "Undo") : '';
-  const label = isClosedDeal(detail.deal) && steps.length ? 'Open before this deal ended' : 'Open';
-  const canSave = detail.next_deal_saves && Number.isSafeInteger(detail.deal.seen);
-  const displayedSteps = steps.map(step => {
-    const description = step.description?.trim();
-    const { display_title: title = step.title || description, display_instruction: instruction = description } = step;
-    return { step, title, instruction: instruction && instruction !== title ? instruction : null };
-  });
-  const groups = Map.groupBy(displayedSteps, ({ title, instruction }) => JSON.stringify([title, instruction]));
-  const rows = Array.from(groups.values(), owners => {
-    const { step, title, instruction } = owners[0];
-    const textId = `step-text-${step.id}`;
-    return el("li", null,
-      el("strong", { "id": textId }, title),
-      "\n      ",
-      instruction ? el("p", null, instruction) : '',
-      "\n      ",
-      owners.map(({ step }) => openStepOwnerHtml(step, textId, canSave, today)),
-      "\n    ",
-    );
-  });
-  return [el("h3", { "class": "deal-steps-group" }, label), "\n    ", rows.length ? el("ul", { "aria-label": "Open steps", "role": "list" }, rows) : el("p", null, "No next step set."), undo];
+  return canUndo ? [el("span", null, "Repeating step marked done. "), el("button", { "type": "button", "class": "btn", "data-undo-repeat-step": "", "data-detail-focus": "undo-repeat-step" }, "Undo")] : '';
 }
 
-function dealNextStepsHtml(detail, today, { addStep, callReview }) {
-  const openSteps = dealOwnerFirstSteps(detail.deal, detail.next_actions);
-  const checklists = (detail.next_actions ?? []).filter(step => step.title && step.status === 'open' && stepChecklist(step));
-  return el("section", { "class": "deal-next-steps", "aria-labelledby": "deal-next-steps-heading" },
-    el("h2", { "id": "deal-next-steps-heading" }, "Next steps"),
-    addStep,
-    "\n    ",
-    el("div", { "class": "deal-open-steps", "data-detail-read": "open-steps" },
-      openDealStepsHtml(detail, [...openSteps, ...checklists], today),
+function overviewDialogHtml(id, title, ...body) {
+  return el("dialog", { "id": id, "class": "dialog deal-dialog deal-overview-dialog", "aria-labelledby": `${id}Title` },
+    el("article", null,
+      el("header", null,
+        el("h2", { "id": `${id}Title` }, title),
+        el("button", { "class": "btn btn-quiet", "type": "button", "data-close-overview-dialog": "" }, "Close"),
+      ),
+      el("div", { "class": "dialog-body" }, body),
     ),
-    el("div", { "data-detail-read": "suggested" }, dealSuggestionsHtml(detail, openSteps, today)),
-    "\n    ",
-    callReview,
-    "\n  ",
   );
 }
 
@@ -3063,16 +3080,25 @@ function displayedDealStep(id) {
   return state.panelDetail?.next_actions?.find(row => row.id === id && (row.status === 'open' || row.status === undefined));
 }
 
-async function completeDealStep(button) {
+const completingSteps = new Set();
+async function completeDealStep(id) {
   const detail = state.panelDetail;
-  const step = displayedDealStep(button.dataset.completeStep);
+  const step = displayedDealStep(id);
   const version = dealStepVersion(step);
-  if (!detail?.next_deal_saves || !version || button.getAttribute('aria-disabled') === 'true') return;
+  const notice = $('detailStepStatus');
+  if (!detail?.next_deal_saves || !version) {
+    if (notice) notice.textContent = 'This step can no longer be marked done here. Open Plan to review it.';
+    return;
+  }
+  if (completingSteps.has(step.id)) return;
+  completingSteps.add(step.id);
+  try { await saveStepDone(detail, step, version, notice); }
+  finally { completingSteps.delete(step.id); }
+}
+async function saveStepDone(detail, step, version, notice) {
   const operationKey = completeStepKey(step.id);
   const actor = state.selfActor;
-  const notice = $('detailStepStatus');
   notice.textContent = 'Saving…';
-  button.setAttribute('aria-disabled', 'true');
   const pending = pendingCommand(commandState, operationKey);
   const result = await performCommand({
     operationKey,
@@ -3097,7 +3123,6 @@ async function completeDealStep(button) {
   if (!notice.isConnected) return;
   if (saved && repeatUndo?.id === step.id && repeatUndo.dealId === state.panelDeal)
     repeatUndo.successorVersion = state.panelDetail?.next_actions?.find(item => item.id === repeatUndo.successor)?.change_id;
-  $('panelBody').querySelector(`[data-complete-step="${CSS.escape(step.id)}"]`)?.removeAttribute('aria-disabled');
   notice.textContent = saved
     ? $('detailReadStatus').textContent ? 'Step marked done. Refresh to update this deal.' : 'Step marked done.'
     : changed ? 'This step changed. Review the latest version.'
@@ -3132,7 +3157,7 @@ async function undoRepeatStep(button) {
   if (!notice?.isConnected) return;
   notice.textContent = result.status === 'ok' ? 'Step reopened.' : 'This completion changed. Check the latest steps.';
   if (result.status === 'ok')
-    $('panelBody').querySelector(`[data-complete-step="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    $('panelBody').querySelector(`[data-detail-focus="next-step-${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
 }
 
 const callReviewHtml = () => el("button", { "class": "btn", "type": "button", "data-open-call-review": "", "aria-haspopup": "dialog", "aria-controls": "callReviewDialog" }, "Review calls");
@@ -3159,8 +3184,6 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       el("li", null, action.description.trim(), " · ", actorName(action.owner), " · ", dueDateHtml(calendarDay(action.due_on), stepToday))
     ),
   )] : ''];
-  const stepId = state.panelStepId;
-  const completedStep = fromEngine && stepId && detail.next_actions?.find(step => step.id === stepId && step.status === 'done');
   const itemOwners = fromEngine ? new Map(detail.next_actions?.map(step => [step.id, step.owner])) : undefined;
   const prospect = state.deals.get(d.id);
   const pendingProspect = engagementWriterFor(state.client).get(prospect?.client_id, state.selfActor);
@@ -3177,30 +3200,18 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const stepsHtml = (tail = '') => el("section", { "class": "deal-opening-snapshot", "aria-label": "Deal snapshot" },
     el("div", { "data-detail-read": "step-overview" },
       "\n      ",
-      fromEngine ? '' : invoiceCloseNodes(el, d, state.nextDealSaves),
+      invoiceCloseNodes(el, d, state.nextDealSaves),
       "\n      ",
-      !fromEngine && phaseMove ? el("div", { "data-phase-move": "", "aria-live": "polite" }, phaseMove) : '',
+      phaseMove ? el("div", { "data-phase-move": "", "aria-live": "polite" }, phaseMove) : '',
       "\n      ",
-      !fromEngine && ended && (nextStep || otherActions.length) ? el("section", { "aria-labelledby": "ended-deal-steps" },
+      ended && (nextStep || otherActions.length) ? el("section", { "aria-labelledby": "ended-deal-steps" },
         el("h3", { "id": "ended-deal-steps" }, "Open before this deal ended"),
         stepSummary,
       ) : stepSummary,
       "\n      ",
-      completedStep ? el("section", { "aria-label": "Completed step", ...stepFocusAttrs(completedStep) },
-        el("h2", null, "Completed step"),
-        el("p", null, completedStep.description),
-        stepOrigin(completedStep),
-        "\n    ",
-      ) : '',
-      "\n      ",
     ),
     "\n      ",
-    fromEngine ? dealNextStepsHtml(detail, stepToday, {
-        addStep: ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
-          el("summary", null, "Add step"),
-          dealUpdateFormHtml(true, true),
-        ) : '',
-        callReview: engineMode ? callReviewHtml() : '' }) : ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
+    ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
       el("summary", null, "Add next step"),
       dealUpdateFormHtml(true),
     ) : '',
@@ -3246,7 +3257,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       ),
     ) : '',
   );
-  return [el("section", { "id": "workspace-overview", "role": "tabpanel", "aria-labelledby": "tab-overview" },
+  const datesHtml = [
     criticalDateNodes(el, detail, Date.now(), state.nextDealSaves && Number.isSafeInteger(d.seen), canAddCriticalDate),
     "\n    ",
     el("div", { "data-detail-read": "add-critical-date", "data-available": canAddCriticalDate },
@@ -3261,49 +3272,53 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
         "↻",
       ),
     ),
+  ];
+  // The Command Center fills the Engine Overview; what it does not show waits in dialogs its buttons open.
+  const pathHtml = el("div", { "data-detail-read": "path", "data-slv-field": "phase" },
+    dealPath(document, { phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) }),
+  );
+  const commandOverview = () => el("section", { "id": "workspace-overview", "role": "tabpanel", "aria-labelledby": "tab-overview" },
+    el("p", { "id": "detailReadStatus", "role": "status" }),
+    el("p", { "id": "detailStepStatus", "role": "status" }),
+    el("div", { "data-detail-read": "step-undo" }, repeatUndoHtml(detail)),
+    el("div", { "class": "deal-parked-line notice", "data-tone": "hold", "data-detail-read": "parked", "data-slv-field": "operating_state" },
+      parked ? [parkingSummary, controlsAvailable ? el("button", { "type": "button", "class": "btn", "data-revive": d.id }, "Revive") : ''] : '',
+    ),
+    el("div", { "data-detail-read": "invoice-close" }, invoiceCloseNodes(el, d, state.nextDealSaves)),
+    engineMode ? el("div", { "id": "dealSinceLastVisit" }) : '',
+    engineMode ? el("div", { "id": "dealHeldInvoices" }) : '',
+    el("div", { "id": "dealCommandCenter", "class": "deal-command-center" }),
+    overviewDialogHtml("dealDetailsDialog", "Deal details",
+      pathHtml,
+      datesHtml,
+      snapshotHtml,
+      el("div", { "data-detail-read": "invoice" }, ended || invoiceStarted(detail.invoice)
+        ? dealInvoiceSection(document, detail.invoice, dateCaption, Boolean(engineMode && state.client.getInvoiceTracker)) : ''),
+      ownerHtml,
+      prospectHtml,
+    ),
+    overviewDialogHtml("dealUpdateDialog", "Log update",
+      el("div", { "data-detail-read": "overview-note", "data-can-note": Boolean(state.selfActor) },
+        renderOverviewNoteForm(document, { note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor) }),
+      ),
+      ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
+        el("summary", null, "Add step"),
+        dealUpdateFormHtml(true, true),
+      ) : dealUpdateFormHtml(false),
+    ),
+    overviewDialogHtml("dealSuggestionsDialog", "Suggested steps",
+      el("div", { "data-detail-read": "suggested" }, dealSuggestionsHtml(detail, dealOwnerFirstSteps(d, detail.next_actions), stepToday)),
+    ),
+    el("div", { "class": "deal-park-line", "data-detail-read": "parking", "data-parked": parked, "data-next-parking": nextParking, "data-available": controlsAvailable },
+      controlsAvailable && !parked ? parkFormHtml(nextParking, { trigger: false }) : '',
+    ),
+  );
+  return [fromEngine ? commandOverview() : el("section", { "id": "workspace-overview", "role": "tabpanel", "aria-labelledby": "tab-overview" },
+    datesHtml,
     el("p", { "id": "detailReadStatus", "role": "status" }),
     "\n    ",
-    fromEngine ? [el("p", { "id": "detailStepStatus", "role": "status" }), el("div", { "class": "deal-parked-line notice", "data-tone": "hold", "data-detail-read": "parked", "data-slv-field": "operating_state" },
-      parked ? [parkingSummary, controlsAvailable ? el("button", { "type": "button", "class": "btn", "data-revive": d.id }, "Revive") : ''] : '',
-    )] : '',
-    "\n    ",
-    el("div", { "data-detail-read": "path", "data-slv-field": "phase" },
-      dealPath(document, { phases: COLUMNS, current: columnByValue(d.phase)?.slug ?? null, checklist: detail.checklist, showTodos: fromEngine, today, canMove: controlsAvailable && !parked, focusedItem: focusedChecklistItem(d.id) }),
-    ),
-    fromEngine ? el("div", { "class": "deal-overview-grid" },
-      el("div", { "class": "deal-overview-primary" },
-        engineMode ? el("div", { "id": "dealSinceLastVisit" }) : '',
-        stepsHtml([snapshotHtml, ownStep ? '' : dealUpdateFormHtml(false)]),
-        "\n      ",
-        el("div", { "data-detail-read": "overview-note", "data-can-note": Boolean(state.selfActor) },
-          renderOverviewNoteForm(document, { note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor) }),
-        ),
-      ),
-      el("div", { "class": "deal-overview-side" },
-        el("div", { "data-empty-tabs": "" }, emptyTabRowsHtml()),
-        el("div", { "data-detail-read": "latest" }, renderLatestActivity(document, detail, { planTours, ports: activityPorts })),
-      ),
-      el("div", { "class": "deal-overview-details" },
-        "\n        ",
-        engineMode ? el("section", { "class": "deal-side-tile", "aria-label": "Ask Doc about this deal" },
-          el("h2", null, "Ask Doc to"),
-          el("div", { "id": "dealSkills" }),
-        ) : '',
-        "\n        ",
-        el("div", { "data-detail-read": "vendors" }, dealPeopleSection(document, d, detail.participants)),
-        "\n        ",
-        el("div", { "data-detail-read": "invoice" }, ended || invoiceStarted(detail.invoice)
-          ? dealInvoiceSection(document, detail.invoice, dateCaption, Boolean(engineMode && state.client.getInvoiceTracker)) : ''),
-        "\n        ",
-        engineMode ? el("div", { "id": "dealHeldInvoices" }) : '',
-        "\n        ",
-        ownerHtml,
-        prospectHtml,
-        el("div", { "class": "deal-park-line", "data-detail-read": "parking", "data-parked": parked, "data-next-parking": nextParking, "data-available": controlsAvailable },
-          controlsAvailable && !parked ? parkFormHtml(nextParking) : '',
-        ),
-      ),
-    ) : el("div", { "class": "deal-overview-grid" },
+    pathHtml,
+    el("div", { "class": "deal-overview-grid" },
       el("div", { "class": "deal-overview-primary" },
         stepsHtml(snapshotHtml),
         "\n      ",
@@ -3693,7 +3708,7 @@ async function readPanel(id) {
     $('tab-client-portal').hidden = !isEngineDealDetail(detail);
     $('tab-plan').hidden = !detail.plan;
     foldEmptyTabs(detail);
-    if (!$('panelBody').querySelector('.deal-opening-snapshot') || wasEngineDetail !== isEngineDealDetail(detail) || savesChanged) paintPanel(detail);
+    if (!$('panelBody').querySelector('.deal-opening-snapshot, #dealCommandCenter') || wasEngineDetail !== isEngineDealDetail(detail) || savesChanged) paintPanel(detail);
     else {
       if ($('detailUpdateForm')?.elements.cadence && updateDraft && !updateDraft.sending &&
         !updateDraft.text && !updateDraft.conflict && !updateStepChanged(updateDraft, resolvedDealDate($('detailUpdateForm').elements.date)) &&
@@ -3770,6 +3785,7 @@ async function readPanel(id) {
       }
       mountDealSharedNote(detail);
       mountPanelClientCopy(detail);
+      commandCenter?.update(commandCenterInput(detail));
       if ($(`tab-${workspaceTab}`).hidden) selectWorkspaceTab('overview');
       renderPlan(detail);
       void dealToursPanel?.refresh();
@@ -3834,6 +3850,9 @@ function paintPanel(detail) {
   const property = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(linkedProperty ?? '') ? linkedProperty : null;
   disposePanelCallReview();
   $('panelBody').replaceChildren(fragment(workspaceHtml(detail, engineMode)));
+  mountCommandCenter(detail, engineMode);
+  // A link to a checklist item opens Deal details, where the Command Center keeps the path.
+  if (focusedChecklistItem(detail.deal.id)) revealOverviewControl($('panelBody').querySelector('.deal-path [data-focused]'));
   const updateForm = $('detailUpdateForm');
   enhanceDealDate(updateForm?.elements.date, 'Next date', raw => {
     if (!updateDraft) return;
@@ -3858,18 +3877,15 @@ function paintPanel(detail) {
       },
     });
   }
-  const skills = $('dealSkills');
   const session = privateSession();
-  if (skills && session) {
+  const websiteSkills = [$('dealPortalWebsiteSkill'), property ? null : $('dealToursWebsiteSkill')].filter(Boolean);
+  if (websiteSkills.length && session) {
     const docRequest = async (path, init) => {
       const response = await session.fetch(path, init);
       await session.verify({ fresh: true });
       return response;
     };
-    dealSkillsPanel = mountDealSkills({
-      overview: skills,
-      website: [$('dealPortalWebsiteSkill'), property ? null : $('dealToursWebsiteSkill')].filter(Boolean),
-    }, { dealId: detail.deal.id, actor: () => state.selfActor }, () => Boolean(state.panelDetail?.deal.client_portal_url), docRequest);
+    dealSkillsPanel = mountDealSkills(websiteSkills, { dealId: detail.deal.id, actor: () => state.selfActor }, () => Boolean(state.panelDetail?.deal.client_portal_url), docRequest);
   }
   const sinceLastVisitHost = $('dealSinceLastVisit');
   if (sinceLastVisitHost && isEngineDealDetail(detail) && engineMode && session) {
@@ -4169,7 +4185,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
   await refreshPanel();
   const proposal = matchesDeal && scope.get('proposal');
   if (proposal && state.panelDeal === dealId) {
-    const selected = document.getElementById(`suggestion-${proposal}`);
+    const selected = revealOverviewControl(document.getElementById(`suggestion-${proposal}`));
     selected?.focus({ preventScroll: true });
     selected?.scrollIntoView({ block: 'center' });
   }
@@ -4193,6 +4209,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
       ? $('dealUpdateStep')
       : $('panelBody').querySelector(`[data-detail-focus="next-step-${selector}"], [data-deal-item="${selector}"]`);
     if (target) {
+      revealOverviewControl(target);
       if (step === null) $('detailNextStepEditor').open = true;
       target.focus({ preventScroll: true });
       target.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -4605,6 +4622,7 @@ function wire() {
     const opener = event.target.closest('button[data-open-call-review]');
     if (opener) void openPanelCallReview(opener);
     if (event.target.closest('button[data-open-park]')) $('detailParkDialog').showModal();
+    event.target.closest('button[data-close-overview-dialog]')?.closest('dialog').close();
     event.target.closest('button[data-close-park]')?.closest('dialog').close();
   });
   $('callReviewClose').addEventListener('click', () => $('callReviewDialog').close());
@@ -4688,19 +4706,15 @@ function wire() {
     if (event.target.id !== 'panelEvidenceSection') return;
     if (event.target.open && state.panelDetail) void refreshEvidence(state.panelDetail, state.panelDeal, panelReadSequence);
   }, true);
-  showScrollThumbs($('panelBody'), '.activity-list, .activity-pane, .deal-overview-grid > *');
+  showScrollThumbs($('panelBody'), '.activity-list, .activity-pane, .deal-overview-grid > *, .deal-overview-dialog article');
   showScrollThumbs(document.body, '#appMainSlot:has(#workspace-overview:not([hidden]) > .deal-overview-grid)');
   $('panelBody').addEventListener('click', activityClick);
   $('panelBody').addEventListener('click', async e => {
-    const emptyTab = e.target.closest('[data-open-tab]')?.dataset.openTab;
-    if (emptyTab) { $(`tab-${emptyTab}`).hidden = false; selectWorkspaceTab(emptyTab); return $(`tab-${emptyTab}`).focus(); }
     const documentText = e.target.closest('[data-open-document-text]');
     if (documentText) return openFiledDocumentText(documentText.dataset.openDocumentText);
     if (e.target.closest('[data-undo-invoice]')) void undoInvoiceClose();
     const undoRepeat = e.target.closest('[data-undo-repeat-step]');
     if (undoRepeat) return undoRepeatStep(undoRepeat);
-    const done = e.target.closest('[data-complete-step]');
-    if (done) return completeDealStep(done);
     const dateAsk = e.target.closest('[data-date-ask]');
     if (dateAsk) {
       const { form, dataset: { dateAsk: resolution } } = dateAsk;
@@ -4733,14 +4747,17 @@ function wire() {
   });
   document.addEventListener('doctorcre:deal-activity-saved', ({ detail }) =>
     detail === state.panelDeal && void refreshPanel({ changed: true }));
+  // Escape closes the path's own popover first, also when the path sits in Deal details.
+  const onTop = node => node && [...document.querySelectorAll('dialog[open]')].every(dialog => dialog.contains(node));
   document.addEventListener('keydown', event => {
     const more = $('panelBody')?.querySelector('.deal-path-more[open]');
-    if (event.key === 'Escape' && more && !document.querySelector('dialog[open]')) {
+    const ask = $('panelBody')?.querySelector('.deal-path-ask');
+    if (event.key === 'Escape' && onTop(more)) {
       event.preventDefault();
       more.open = false;
       more.querySelector('summary').focus();
     }
-    else if (event.key === 'Escape' && $('panelBody')?.querySelector('.deal-path-ask') && !document.querySelector('dialog[open]')) {
+    else if (event.key === 'Escape' && onTop(ask)) {
       event.preventDefault();
       closePathQuestion();
     }

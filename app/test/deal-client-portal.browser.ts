@@ -556,6 +556,8 @@ test("a fresh portal downloads the saved copy even without a current workflow", 
 test("the deal dialog labels stale attached guidance and references beside the dated evidence", async (t) => {
   const { page } = await openPortal(t, { clientCopy: true });
   await page.getByRole("tab", { name: "Overview" }).click();
+  // The Command Center keeps the deal path in Edit details.
+  await page.getByRole("button", { name: "Edit details" }).click();
   await page.getByRole("button", { name: "Review <space needs>" }).click();
   const dialog = page.getByRole("dialog", { name: "Review <space needs>" });
   await dialog.getByText("Workflow references", { exact: true }).click();

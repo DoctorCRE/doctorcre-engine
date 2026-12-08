@@ -145,9 +145,11 @@ for (const width of [1440, 390]) {
         await search.clear();
         await openDetail(lostUnknown);
         await caption(fact(tabRowFacts, 'Deal kind'), 'Not recorded').waitFor();
+        await detail.getByRole('button', { name: 'Edit details' }).click();
         await caption(fact(detailFacts, 'Reason for loss'), 'Not recorded before this system').waitFor({ timeout: 5000 });
         await caption(fact(detailFacts, 'Close date'), 'Close date not recorded').waitFor();
         assert.equal(await fact(detail.locator('#workspaceFacts'), 'Phase').locator('dd').textContent(), 'Lost');
+        await page.getByRole('dialog', { name: 'Deal details' }).getByRole('button', { name: 'Close', exact: true }).click();
         await back();
         await caption(fact(card(withLease), 'Deal kind'), 'Lease').waitFor();
         await openDetail(withLease);
@@ -164,10 +166,11 @@ for (const width of [1440, 390]) {
         await search.clear();
         await openDetail(undated);
         await caption(fact(tabRowFacts, 'Deal kind'), 'Build-to-suit').waitFor();
-        const undatedSteps = detail.getByRole('region', { name: 'Next steps' });
-        assert.equal(await undatedSteps.getByRole('heading', { name: 'Open before this deal ended' }).count(), 1,
-          'An invoiced deal stays ended even when its dates and outcome are missing');
-        assert.match(await undatedSteps.innerText(), /Due Wed, Oct 21, 2026/);
+        // An invoiced deal stays ended even when its dates and outcome are missing: Closing is done.
+        const undatedSteps = detail.getByRole('region', { name: 'Deal plan' });
+        await undatedSteps.getByRole('tab', { name: /^Closing/ }).waitFor();
+        assert.match(await undatedSteps.getByRole('tab', { name: /^Closing/ }).innerText(), /Done/);
+        assert.match(await undatedSteps.innerText(), /due Oct 21/);
         assert.doesNotMatch(await undatedSteps.innerText(), /days? late/);
         await back();
         await caption(fact(card(reasonOnly), 'Deal kind'), 'Not recorded').waitFor();
@@ -185,26 +188,32 @@ for (const width of [1440, 390]) {
       if (row === won) await caption(fact(detail.locator('#workspaceFacts'), 'Client'), won.name).waitFor({ timeout: 5000 });
       await caption(fact(tabRowFacts, 'Deal reason'), 'Renewal · Lease not recorded').waitFor({ timeout: 5000 });
       await caption(fact(tabRowFacts, 'Deal kind'), expectedType).waitFor();
+      // The Command Center keeps the deal's facts and items in Edit details.
+      const details = page.getByRole('dialog', { name: 'Deal details' });
+      const edit = detail.getByRole('button', { name: 'Edit details' });
+      if (await edit.isVisible()) await edit.click();
       if (row === lost) {
         await caption(fact(detailFacts, 'Reason for loss'), 'Plans changed').waitFor({ timeout: 5000 });
         await caption(fact(detailFacts, 'Close date'), 'Mon, Nov 2, 2026').waitFor();
       }
       const phase = fact(detail.locator('#workspaceFacts'), 'Phase').locator('dd');
       assert.equal(await phase.textContent(), row === lost ? 'Lost' : 'Closed');
-      const steps = detail.getByRole('region', { name: 'Next steps' });
-      await steps.getByText('Send the sample plan', { exact: true }).waitFor({ timeout: 5000 });
-      assert.match(await steps.innerText(), /Send the sample plan\s+Joe · Due Wed, Oct 21, 2026/);
-      assert.match(await steps.innerText(), /Check the sample lease\s+Dell · Due Tue, Oct 20, 2026/);
+      const steps = detail.getByRole('region', { name: 'Deal plan' });
+      const step = title => steps.locator('.dcc-step', { hasText: title }).locator('.dcc-due');
+      await step('Send the sample plan').waitFor({ timeout: 5000 });
+      assert.equal(await step('Send the sample plan').innerText(), 'Joe · due Oct 21');
+      assert.equal(await step('Check the sample lease').innerText(), 'Dell · due Oct 20');
       assert.doesNotMatch(await steps.innerText(), /days? late|Find the sample map/);
       assert.equal(await detail.getByText('Current next date is overdue.').isVisible(), false);
       if (row === won) {
+        await capture(steps, 'ended-steps');
         await detail.getByRole('button', { name: items[0].title, exact: true }).click();
         const item = page.getByRole('dialog', { name: items[0].title });
         await item.getByText('Due Oct 19', { exact: true }).waitFor({ timeout: 5000 });
         await item.getByRole('button', { name: 'Close item' }).click();
-        await capture(steps, 'ended-steps');
       }
       await capture(detailFacts, `${row.outcome}-detail`);
+      if (await details.isVisible()) await details.getByRole('button', { name: 'Close', exact: true }).click();
       await back();
     }
 
@@ -301,14 +310,17 @@ for (const width of [1440, 390]) {
     await card(late).getByText('Due Nov 17', { exact: true }).waitFor();
     if (width === 390) await card(late).getByText('1 day late', { exact: true }).waitFor();
     await button(late.name).click();
-    await panel.getByRole('list', { name: 'Open steps' }).getByText(date, { exact: false }).waitFor();
+    const openStep = panel.locator('.dcc-step[data-state=active]', { hasText: 'due Nov 17' });
+    await openStep.waitFor();
+    await panel.locator('.dcc-suggested').click();
     await panel.getByRole('list', { name: 'Suggested steps' }).getByText(date, { exact: false }).waitFor();
-    const attention = panel.getByRole('region', { name: 'Next steps' }).getByText(/Needs attention/);
+    await panel.getByRole('dialog', { name: 'Suggested steps' }).getByRole('button', { name: 'Close', exact: true }).click();
+    const attention = panel.locator('.dcc').getByText(/Needs attention/);
     assert.equal(await attention.count(), 0);
 
     savesOn = true;
     await page.reload();
-    await panel.getByRole('list', { name: 'Open steps' }).getByText(date, { exact: false }).waitFor({ timeout: 3000 });
+    await openStep.waitFor({ timeout: 3000 });
     assert.equal(await attention.count(), 0);
     assert.equal(await panel.getByRole('button', { name: /needs attention/i }).count(), 0, 'no partner sets or clears it');
     await page.screenshot({ path: join(evidence, `phase-attention-${width}-detail.png`) });
@@ -469,9 +481,11 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
     const fromBoard = actor === 'dell' && savesOn;
     await page.goto(`${origin}/deals?mode=live${fromBoard ? '' : `&deal=${deal}`}`);
     if (fromBoard) await page.locator('.kanban-column').getByRole('button', { name: row.name, exact: true }).click();
-    const followups = page.getByRole('region', { name: readsOn ? 'Next steps' : 'Email follow-ups' });
+    const followups = readsOn ? page.getByRole('dialog', { name: 'Suggested steps' }) : page.getByRole('region', { name: 'Email follow-ups' });
+    const closeDialog = name => page.getByRole('dialog', { name }).getByRole('button', { name: 'Close', exact: true }).click();
     if (!readsOn) await followups.getByText('No email follow-ups.', { exact: true }).waitFor({ timeout: 5000 });
     if (readsOn) {
+      await page.locator('.dcc-suggested').click();
       const suggested = followups.getByRole('list', { name: 'Suggested steps' });
       const planCard = suggested.getByRole('listitem').filter({ hasText: 'Send the plan' });
       await planCard.getByText(/^From Example's email, Sun, Nov 1/).waitFor({ timeout: 5000 });
@@ -498,6 +512,8 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
       assert.match(await followups.innerText(), /Send the plan \(No subject\).*Dell.*16 days late/);
       assert.doesNotMatch(await planCard.innerText(), /\(no subject\)/);
       assert.doesNotMatch(await followups.innerText(), /2026-11-01T|file_to_deal/);
+      await closeDialog('Suggested steps');
+      await page.getByRole('button', { name: 'Edit details' }).click();
       const path = page.getByRole('region', { name: 'Deal path' });
       const later = path.getByText('5 later phases', { exact: true });
       if (await later.isVisible()) await later.click();
@@ -507,7 +523,9 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
       await lease.getByText('Example Plan.pdf', { exact: true }).waitFor();
       assert.equal(await path.getByText('lease end', { exact: true }).count(), 0, 'a critical date shows in its own row');
       await path.screenshot({ path: join(evidence, `engine-checklist-${actor}.png`) });
+      await closeDialog('Deal details');
       if (savesOn) {
+        await page.locator('.dcc-suggested').click();
         await followups.evaluate(element => element.scrollIntoView({ block: 'end' }));
         await followups.screenshot({ path: join(evidence, `engine-followups-${actor}.png`) });
         await planCard.getByRole('button', { name: 'Edit', exact: true }).click();
@@ -529,7 +547,12 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
           await receipt.waitFor();
           assert.equal(await receipt.getByRole('button', { name: 'Try again' }).count(), 0);
           const reload = receipt.getByRole('button', { name: 'Reload deal' });
-          if (refusal.error === 'already_decided') await reload.click();
+          if (refusal.error === 'already_decided') {
+            // The receipt dock sits outside the modal Suggested steps dialog.
+            await closeDialog('Suggested steps');
+            await reload.click();
+            await page.locator('.dcc-suggested').click();
+          }
           else {
             assert.equal(await reload.count(), 0);
             if (refusal.kind === 'next_step') {
@@ -547,6 +570,7 @@ for (const [actor, readsOn, savesOn] of [['joe', true, true], ['dell', true, tru
           await card.waitFor({ state: 'detached' });
         }
         await suggested.waitFor({ state: 'detached' });
+        await closeDialog('Suggested steps');
       } else assert.equal(await suggested.getByRole('button').count(), 0);
     }
     await page.getByRole('tab', { name: 'Documents', exact: true }).or(page.getByRole('button', { name: 'Add a document' })).filter({ visible: true }).click();
@@ -968,17 +992,16 @@ for (const width of [1440, 390]) {
       }
     }
     await page.getByRole('button', { name: deal.name, exact: true }).click();
-    const snapshot = page.getByRole('region', { name: 'Deal snapshot' });
-    for (const description of [ownerStep.description, otherStep.description]) {
-      const visibleStep = snapshot.getByText(description, { exact: false });
+    const plan = page.getByRole('region', { name: 'Deal plan' });
+    for (const [description, due] of [[ownerStep.description, 'Dell · due Nov 18'], [otherStep.description, 'Joe · due Nov 15']]) {
+      const visibleStep = plan.locator('.dcc-step', { hasText: description });
       await visibleStep.waitFor();
       assert.equal(await visibleStep.count(), 1);
+      assert.equal(await visibleStep.locator('.dcc-due').innerText(), due);
     }
-    const stepRows = snapshot.getByRole('list', { name: 'Open steps' }).getByRole('listitem');
-    assert.match(await stepRows.first().innerText(), /Send the floor plan\s+Dell · Due Wed, Nov 18, 2026 · 1 day late/);
-    assert.match(await stepRows.nth(1).innerText(), /Call the architect\s+Joe · Due Sun, Nov 15, 2026 · 4 days late/);
     assert.equal(await page.locator('#workspacePhaseMove').count(), 0, 'automatic moves stay off the deal page');
-    assert.equal(await snapshot.getByText('Also open:', { exact: true }).count(), 0);
+    await page.getByRole('button', { name: 'Edit details' }).click();
+    const snapshot = page.getByRole('dialog', { name: 'Deal details' });
     const task = snapshot.getByRole('listitem').filter({ hasText: item.title });
     assert.match(await task.innerText(), /Check the plans.*Joe.*Wed, Nov 18, 2026/s);
     assert.match(await snapshot.getByRole('listitem').filter({ hasText: 'Review the layout' }).innerText(),
@@ -989,11 +1012,14 @@ for (const width of [1440, 390]) {
     const itemDialog = page.getByRole('dialog', { name: item.title });
     await itemDialog.getByRole('button', { name: 'Mark done' }).waitFor();
     await itemDialog.getByRole('button', { name: 'Close item' }).click();
+    await snapshot.getByRole('button', { name: 'Close', exact: true }).click();
 
     const discard = page.getByRole('button', { name: 'Discard draft', exact: true });
     assert.equal(await discard.count(), 0);
     assert.equal(await page.getByLabel('Update', { exact: true }).count(), 0);
-    await snapshot.getByText('Edit step', { exact: true }).click({ timeout: 3000 });
+    await page.getByRole('button', { name: 'Add note', exact: true }).click();
+    const update = page.getByRole('dialog', { name: 'Log update' });
+    await update.getByText('Edit step', { exact: true }).click({ timeout: 3000 });
     const localStep = page.getByLabel('Your next step', { exact: true });
     assert.equal(await localStep.inputValue(), otherStep.description);
     await localStep.fill('Unsaved step');
@@ -1004,7 +1030,7 @@ for (const width of [1440, 390]) {
     await page.getByLabel('Next date', { exact: true }).fill('2026-11-23');
     await page.locator('#detailUpdateForm').screenshot({ path: join(evidence, `owner-next-step-${width}-local-editor.png`) });
     await page.getByRole('button', { name: 'Save next step', exact: true }).click();
-    await snapshot.getByText('Confirm the plan', { exact: false }).waitFor();
+    await plan.locator('.dcc-step[data-state=active]', { hasText: 'Confirm the plan' }).waitFor();
     assert.equal(writes.length, 1);
     assert.equal(writes[0].due_on, '2026-11-23');
     assert.equal(writes[0].seen_change_id, 77);
@@ -1052,6 +1078,7 @@ for (const width of [1440, 390]) {
     assert.equal(current.description, 'Confirm the meeting time');
 
     await page.goto(`${origin}/deals?deal=${deal.id}&mode=live`);
+    await page.getByRole('button', { name: 'Edit details' }).click();
     const path = page.getByRole('region', { name: 'Deal path' });
     await path.waitFor();
     const later = path.getByText('5 later phases', { exact: true });
@@ -1216,7 +1243,7 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
   await hasCall(row);
   assert.equal(await undo(row).count(), 0);
   await row.getByRole('button', { name: deal.name, exact: true }).click();
-  await page.locator('.deal-path').waitFor();
+  await page.locator('.deal-path').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#workspacePhaseMove, #recordPanel .auto-move').count(), 0, 'automatic moves stay off the deal page');
   assert.deepEqual(writes, []);
 });
