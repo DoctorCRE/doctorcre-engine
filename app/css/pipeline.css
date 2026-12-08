@@ -270,7 +270,7 @@
 :is(.closed-column, .prospects-column) > h3 button:focus-visible { outline-offset: -2px; }
 .closed-cards {
   display: grid; align-content: start; gap: var(--space-1); min-width: 0; min-height: 0;
-  overflow: hidden; padding-inline: var(--space-1);
+  overflow: hidden; padding: var(--space-1) var(--space-1) 0;
 }
 .closed-cards > :last-child { margin-bottom: var(--space-1); }
 :is(.closed-column, .prospects-column)[data-collapsed="true"] .closed-cards { visibility: hidden; opacity: 0; }
