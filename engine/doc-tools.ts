@@ -117,6 +117,10 @@ import {
 import { openDealsScope } from "./ontology/open-deals.ts";
 import { sortedHash } from "./save.ts";
 import { isArguments } from "./save-door.ts";
+import {
+	radarSearchInput,
+	searchTerritoryRadar,
+} from "./territory-radar/doc-tool.ts";
 import { isUuid, UUID } from "./uuid.ts";
 import { findVendorsForDoc, type VendorSource } from "./vendors/corporate.ts";
 import {
@@ -386,7 +390,13 @@ type DocumentSource = {
 	label: string;
 	href: string;
 };
+type RadarSource = {
+	ref: { kind: "territory_radar_item"; id: string };
+	label: string;
+	href: string;
+};
 type ClaimSource =
+	| RadarSource
 	| Source
 	| AttentionSource
 	| DocMatch
@@ -457,6 +467,10 @@ type ClaimRead = {
 	state: DocTurnClaimState;
 	timeout: number | null;
 };
+
+function isRadarSource(record: ClaimSource): record is RadarSource {
+	return record.ref.kind === "territory_radar_item";
+}
 
 function isMailSource(record: ClaimSource): record is MailSource {
 	return record.ref.kind === "email";
@@ -802,6 +816,7 @@ function propose(payload: unknown, state: DocClaimState, context: unknown) {
 		record.ref.kind === "contact" ||
 		record.ref.kind === "document" ||
 		record.ref.kind === "attention_item" ||
+		isRadarSource(record) ||
 		isVendorSource(record) ||
 		isKnowledgeEvidence(record) ||
 		isFilingSource(record)
@@ -2410,6 +2425,7 @@ export function registerDocTools(
 				if (
 					record &&
 					(isKnowledgeEvidence(record) ||
+						isRadarSource(record) ||
 						isDocumentSource(record) ||
 						isAttentionSource(record) ||
 						isMailSource(record) ||
@@ -2647,6 +2663,34 @@ export function registerDocTools(
 								path_evidence: evidence.map(({ definition }) => definition),
 							}
 						: result;
+				},
+				{ optional: true },
+			),
+	);
+	server.registerTool(
+		"search_territory_radar",
+		{
+			description:
+				"Search stored Territory Radar items about local development, filings, and other market signals. Returns source keys, links, and dates. The lookback is 90 days by default.",
+			inputSchema: radarSearchInput,
+			annotations: { readOnlyHint: true },
+		},
+		(input) =>
+			read(
+				async (db, { remember }) => {
+					const items = await searchTerritoryRadar(db, partnerId, input);
+					return {
+						items: items.map((item) => ({
+							...item,
+							...remember({
+								ref: { kind: "territory_radar_item", id: item.id },
+								label: item.published_at
+									? `${item.source_name} · ${item.published_at.slice(0, 10)}`
+									: `${item.source_name} · detected ${item.detected_at.slice(0, 10)}`,
+								href: item.source_url,
+							}),
+						})),
+					};
 				},
 				{ optional: true },
 			),

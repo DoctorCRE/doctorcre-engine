@@ -949,6 +949,7 @@ test("backup uses the fresh projection and settles without changing either Mac c
 			"read_mail",
 			"read_playbook",
 			"read_guidance",
+			"search_territory_radar",
 			"propose_save",
 			"validate_answer",
 		],
