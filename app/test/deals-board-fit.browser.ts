@@ -343,18 +343,23 @@ test("narrow computer screens slide the board sideways before a phase heading or
         t.after(() => page.close());
         const server = await openBoard(page);
         t.after(() => server.close());
+        const closedHeading = '[data-collapse-stage="closed"]';
         if (closed === "expanded") {
-          await page.locator('[data-collapse-stage="closed"]').click();
+          await page.locator(closedHeading).click();
           await page.locator('[data-column="closed"][data-collapsed="false"] .closed-cards').waitFor();
           await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
         }
-        const closedHeading = page.locator('[data-collapse-stage="closed"]');
-        await closedHeading.waitFor();
-        const countFollowsLabel = await closedHeading.evaluate((button, expanded) => {
-          const label = button.querySelector("span")?.getBoundingClientRect();
-          const count = button.querySelector("small")?.getBoundingClientRect();
-          return label?.width && count?.width && (expanded ? label.right < count.left : label.bottom < count.top);
-        }, closed === "expanded");
+        await page.locator(closedHeading).waitFor();
+        // Resolve and measure in one browser call because a live refresh can replace the heading.
+        const countFollowsLabel = await page.evaluate(
+          ({ selector, expanded }) => {
+            const button = document.querySelector(selector);
+            const label = button?.querySelector("span")?.getBoundingClientRect();
+            const count = button?.querySelector("small")?.getBoundingClientRect();
+            return label?.width && count?.width && (expanded ? label.right < count.left : label.bottom < count.top);
+          },
+          { selector: closedHeading, expanded: closed === "expanded" },
+        );
         assert.ok(countFollowsLabel, "the count follows the Closed label");
         const fit = await page.evaluate(() => {
           const slot = document.getElementById("appMainSlot");
