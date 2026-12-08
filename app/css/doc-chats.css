@@ -545,10 +545,11 @@
     background: var(--surface-1);
     box-shadow: var(--shadow-overlay);
     visibility: hidden;
+    pointer-events: none;
     transform: translateX(-100%);
     transition: transform var(--duration-panel) var(--ease-out), visibility 0s var(--duration-panel);
   }
-  .doc-chat__chats[data-open] { visibility: visible; transform: none; transition: transform var(--duration-panel) var(--ease-out); }
+  .doc-chat__chats[data-open] { visibility: visible; pointer-events: auto; transform: none; transition: transform var(--duration-panel) var(--ease-out); }
   .doc-chat__scrim { display: block; position: fixed; inset: 0 0 var(--layout-bottom); z-index: 1140; border: 0; background: var(--scrim); }
   .doc-chat__chats ul { margin-inline: calc(-1 * var(--space-2)); }
   /* Lead jobs fold to one line between the conversation and the typing box; opened, they scroll inside a capped panel. */
