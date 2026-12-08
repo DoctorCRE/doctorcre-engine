@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
+import { regressionFiles } from "./ci-test-selection.mjs";
 import { balance, engineFiles, matrices } from "./ci-test-shards.mjs";
 
 test("heaviest files go first and ties have a stable order", () => {
@@ -39,17 +40,14 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		cwd: "app",
 	});
 	assert.equal(engine.length, 4);
-	assert.equal(native.length, 12);
 	assert.deepEqual(engine.flatMap(({ files }) => files).sort(), engineFiles());
 	assert.deepEqual(
 		[...unit, ...native.flatMap(({ files }) => files)].sort(),
 		[...new Set([...unit, ...originalBrowser])].sort(),
 	);
-	const browserWeights = native.map(({ milliseconds }) => milliseconds);
-	assert.ok(
-		Math.max(...browserWeights) < Math.min(...browserWeights) * 1.05,
-		browserWeights,
-	);
+	for (const shard of native) {
+		assert.ok(shard.wallMilliseconds <= 200_000, shard.wallMilliseconds);
+	}
 });
 
 test("Engine spreads the four slowest files and balances the type check", () => {
@@ -62,7 +60,7 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 		.sort((a, b) => milliseconds[b] - milliseconds[a])
 		.slice(0, 4);
 	const weights = engine.map((shard) => shard.milliseconds);
-	const emptyWeights = matrices([], []).engine.map(
+	const emptyWeights = matrices({ engine: [], browser: [] }).engine.map(
 		(shard) => shard.milliseconds,
 	);
 
@@ -77,15 +75,46 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
-test("schedules eight Chromium regression shards without native browser files", () => {
-	const { browser } = matrices([], []);
-	assert.deepEqual(
-		browser.filter(({ lane }) => lane === "regressions"),
-		[1, 2, 3, 4, 5, 6, 7, 8].map((shard) => ({
-			lane: "regressions",
-			shard,
-			total: 8,
-			browsers: "chromium",
-		})),
+test("covers each regression file or all of its case slices on each target", () => {
+	const { browser } = matrices();
+	const shards = browser.filter(({ lane }) => lane === "regressions");
+	const targets = [
+		"app-desktop-dark",
+		"app-desktop-light",
+		"app-phone-dark",
+		"app-phone-light",
+	];
+	assert.deepEqual([...new Set(shards.map(({ target }) => target))], targets);
+	assert.equal(new Set(shards.map(({ shard }) => shard)).size, shards.length);
+	assert.ok(
+		shards.every(
+			({ browsers, files, wallMilliseconds }) =>
+				browsers === "chromium" && files.length && wallMilliseconds <= 220_000,
+		),
 	);
+	for (const target of targets) {
+		const jobs = shards.filter((shard) => shard.target === target);
+		assert.deepEqual(
+			[...new Set(jobs.flatMap(({ files }) => files))].sort(),
+			regressionFiles(),
+		);
+		for (const file of regressionFiles()) {
+			const matching = jobs.filter(({ files }) => files.includes(file));
+			const slices = matching.map(({ testShard }) => testShard);
+			if (slices[0] === undefined) {
+				assert.deepEqual(slices, [undefined], file);
+			} else {
+				assert.ok(
+					matching.every(({ files }) => files.length === 1),
+					file,
+				);
+				assert.deepEqual(
+					slices,
+					slices.map((_, index) => `${index + 1}/${slices.length}`),
+					file,
+				);
+			}
+		}
+	}
+	assert.ok(shards.some(({ testShard }) => testShard));
 });
