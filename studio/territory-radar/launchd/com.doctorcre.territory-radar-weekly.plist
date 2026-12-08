@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.doctorcre.territory-radar-weekly</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>{{NODE}}</string>
+		<string>--env-file={{INTAKE_ENV}}</string>
+		<string>{{ENGINE_CHECKOUT}}/studio/territory-radar/runtime.ts</string>
+		<string>weekly</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>{{ENGINE_CHECKOUT}}</string>
+	<key>LimitLoadToSessionType</key>
+	<string>Aqua</string>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>StandardErrorPath</key>
+	<string>{{LOG_DIR}}/com.doctorcre.territory-radar-weekly.log</string>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Hour</key>
+		<integer>20</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+		<key>Weekday</key>
+		<integer>0</integer>
+	</dict>
+</dict>
+</plist>

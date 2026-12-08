@@ -1,0 +1,357 @@
+import { ZodError } from "zod";
+import type {
+	RadarAdapter,
+	RadarCategory,
+	RadarCorridor,
+	RadarIngestBatch,
+	RadarSource,
+	RadarStage,
+} from "../../shared/territory-radar.ts";
+
+export type SourceFor<Adapter extends RadarAdapter> = Extract<
+	RadarSource,
+	{ adapter: Adapter }
+>;
+
+export type RadarSignal = {
+	external_id: string;
+	title: string;
+	source_url: string;
+	published_at?: string;
+	summary?: string;
+	location_text?: string;
+	corridor?: RadarCorridor;
+	jurisdiction?: string;
+	city?: string;
+	county?: string;
+	zip?: string;
+	category?: RadarCategory;
+	stage?: RadarStage;
+	pdf?: true;
+	tenant?: string;
+};
+
+type SourceHealth = RadarIngestBatch["sources"][number];
+type FailureKind = Exclude<
+	NonNullable<SourceHealth["error_kind"]>,
+	"truncated"
+>;
+
+export type RadarValidators = {
+	etag?: string;
+	lastModified?: string;
+};
+
+type SourceRead =
+	| {
+			status: "ok";
+			error_kind: "truncated" | null;
+			signals: RadarSignal[];
+			validators?: RadarValidators;
+	  }
+	| { status: "failed"; error_kind: FailureKind; signals: [] }
+	| { status: "skipped"; error_kind: null; signals: [] };
+
+type RadarResponse<T> =
+	| { kind: "ok"; body: T; url: URL; validators: RadarValidators }
+	| { kind: "not_modified" }
+	| { kind: "failed"; error_kind: FailureKind };
+
+type RequestOptions = {
+	headers?: Headers | Record<string, string>;
+	timeoutMs?: number;
+	httpOnly?: boolean;
+};
+
+export class SourceShapeError extends Error {}
+
+export async function readSource(
+	read: () => Promise<Extract<SourceRead, { status: "ok" | "skipped" }>>,
+): Promise<SourceRead> {
+	try {
+		return await read();
+	} catch (error) {
+		if (
+			error instanceof SourceShapeError ||
+			error instanceof SyntaxError ||
+			error instanceof ZodError
+		) {
+			return { status: "failed", error_kind: "shape_changed", signals: [] };
+		}
+		if (error instanceof RadarRequestError) {
+			return { status: "failed", error_kind: error.kind, signals: [] };
+		}
+		throw error;
+	}
+}
+
+class RadarRequestError extends Error {
+	readonly kind: FailureKind;
+
+	constructor(kind: FailureKind) {
+		super(kind);
+		this.kind = kind;
+	}
+}
+
+function validatorsFrom(headers: Headers): RadarValidators {
+	const validators: RadarValidators = {};
+	const etag = headers.get("etag");
+	const lastModified = headers.get("last-modified");
+	if (etag) validators.etag = etag;
+	if (lastModified) validators.lastModified = lastModified;
+	return validators;
+}
+
+function isChallenge(text: string): boolean {
+	if (
+		!/^\s*(?:<!doctype\s+html\b|<html\b|<head\b|<title\b|<body\b|<form\b)/i.test(
+			text,
+		)
+	)
+		return false;
+	return /<title\b[^>]*>\s*(?:just a moment|attention required|access denied|verify (?:that )?you are human|captcha|sign in|log in)\b|id\s*=\s*["']challenge-form["']|\/cdn-cgi\/challenge-platform\//i.test(
+		text,
+	);
+}
+
+function isLogin(url: URL): boolean {
+	return /\/(?:login|log-in|signin|sign-in|captcha|paywall)(?:[/.]|$)/i.test(
+		url.pathname,
+	);
+}
+
+function redirectTo(response: Response, url: URL) {
+	const location = response.headers.get("location");
+	return location && [301, 302, 303, 307, 308].includes(response.status)
+		? URL.parse(location, url)
+		: null;
+}
+
+function blocksHost(response: Response, redirect: URL | null) {
+	return (
+		[401, 402, 403].includes(response.status) ||
+		response.headers.get("cf-mitigated") === "challenge" ||
+		(redirect && isLogin(redirect))
+	);
+}
+
+function responsePage(body: unknown) {
+	if (typeof body === "string") return body;
+	return body instanceof Uint8Array
+		? new TextDecoder().decode(body.subarray(0, 8192))
+		: "";
+}
+
+async function pdfBytes(
+	response: Response,
+	remaining: number,
+): Promise<Uint8Array | null> {
+	if (Number(response.headers.get("content-length")) > remaining) {
+		await response.body?.cancel();
+		return null;
+	}
+	const reader = response.body?.getReader();
+	if (!reader) return null;
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			size += value.byteLength;
+			if (size > remaining) {
+				await reader.cancel();
+				return null;
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	return Buffer.concat(chunks, size);
+}
+
+type Host = {
+	startedAt?: number;
+	pending: Promise<void>;
+	blocked: boolean;
+};
+
+type RequestOutcome<T> =
+	| RadarResponse<T>
+	| { kind: "redirect"; url: URL }
+	| { kind: "retry" };
+
+export function createRadarHttp({
+	fetcher = globalThis.fetch,
+	now = Date.now,
+	sleep = (ms: number) =>
+		new Promise<void>((resolve) => setTimeout(resolve, ms)),
+}: {
+	fetcher?: typeof fetch;
+	now?: () => number;
+	sleep?: (ms: number) => Promise<void>;
+} = {}) {
+	const hosts = new Map<string, Host>();
+
+	async function send<T>({
+		url,
+		options,
+		headers,
+		host,
+		throttled,
+		read,
+	}: {
+		url: URL;
+		options: RequestOptions;
+		headers: Headers;
+		host: Host;
+		throttled: boolean;
+		read: (response: Response) => Promise<T>;
+	}): Promise<RequestOutcome<T>> {
+		if (host.blocked) return { kind: "failed", error_kind: "blocked" };
+		if (host.startedAt !== undefined) {
+			const delay = host.startedAt + 1000 - now();
+			if (delay > 0) await sleep(delay);
+		}
+		host.startedAt = now();
+		const deadline = AbortSignal.timeout(options.timeoutMs ?? 30_000);
+		try {
+			const response = await fetcher(url, {
+				headers,
+				redirect: "manual",
+				signal: deadline,
+			});
+			const redirect = redirectTo(response, url);
+			if (blocksHost(response, redirect)) {
+				host.blocked = true;
+				await response.body?.cancel();
+				return { kind: "failed", error_kind: "blocked" };
+			}
+			if (response.status === 429 && !throttled) {
+				await response.body?.cancel();
+				await sleep(30_000);
+				return { kind: "retry" };
+			}
+			if (response.status === 304) return { kind: "not_modified" };
+			if (!response.ok) {
+				await response.body?.cancel();
+				return redirect
+					? { kind: "redirect", url: redirect }
+					: { kind: "failed", error_kind: "http_error" };
+			}
+			const body = await read(response);
+			if (isChallenge(responsePage(body))) {
+				host.blocked = true;
+				return { kind: "failed", error_kind: "blocked" };
+			}
+			return {
+				kind: "ok",
+				body,
+				url,
+				validators: validatorsFrom(response.headers),
+			};
+		} catch {
+			return {
+				kind: "failed",
+				error_kind: host.blocked
+					? "blocked"
+					: deadline.aborted
+						? "timeout"
+						: "http_error",
+			};
+		}
+	}
+
+	async function get<T>(
+		address: string | URL,
+		options: RequestOptions,
+		read: (response: Response) => Promise<T>,
+	): Promise<RadarResponse<T>> {
+		const headers = new Headers(options.headers);
+		headers.set("user-agent", "DoctorCRE Territory Radar collector");
+		let url = new URL(address);
+		let throttled = false;
+		let redirects = 0;
+		for (;;) {
+			if (
+				!(
+					url.protocol === "http:" ||
+					(url.protocol === "https:" && !options.httpOnly)
+				) ||
+				url.username ||
+				url.password
+			) {
+				return { kind: "failed", error_kind: "http_error" };
+			}
+			const host = hosts.get(url.hostname) ?? {
+				pending: Promise.resolve(),
+				blocked: false,
+			};
+			hosts.set(url.hostname, host);
+			const input = { url, options, headers, host, throttled, read };
+			const next = host.pending.then(() => send(input));
+			host.pending = next.then(
+				() => undefined,
+				() => undefined,
+			);
+
+			const response = await next;
+			if (response.kind === "retry") {
+				throttled = true;
+				continue;
+			}
+			if (response.kind === "redirect") {
+				if (++redirects > 20)
+					return { kind: "failed", error_kind: "http_error" };
+				url = response.url;
+				continue;
+			}
+			return response;
+		}
+	}
+
+	return {
+		async text(address: string | URL, options: RequestOptions = {}) {
+			const response = await get(address, options, (r) => r.text());
+			if (response.kind === "failed")
+				throw new RadarRequestError(response.error_kind);
+			return response;
+		},
+		async pdf(
+			address: string,
+			remaining: number,
+			options: RequestOptions = {},
+		) {
+			const response = await get(address, options, (r) =>
+				pdfBytes(r, remaining),
+			);
+			if (response.kind === "failed")
+				throw new RadarRequestError(response.error_kind);
+			return response.kind === "ok" ? response.body : null;
+		},
+	};
+}
+
+export type RadarHttp = ReturnType<typeof createRadarHttp>;
+
+export async function fetchRadarJson(
+	address: string | URL,
+	http: RadarHttp,
+	timeoutMs?: number,
+): Promise<unknown> {
+	const response = await http.text(address, {
+		headers: { accept: "application/json" },
+		...(timeoutMs === undefined ? {} : { timeoutMs }),
+	});
+	if (response.kind !== "ok") throw new SourceShapeError();
+	return JSON.parse(response.body);
+}
+
+export function utcTimestamp(value: string | number): string | undefined {
+	const date = new Date(value);
+	return Number.isNaN(date.getTime())
+		? undefined
+		: date.toISOString().replace(/\.000Z$/, "Z");
+}
