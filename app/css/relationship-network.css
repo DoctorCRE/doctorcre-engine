@@ -112,7 +112,7 @@
 .relationship-canvas svg { display: block; width: 100%; height: auto; }
 .relationship-node .node-name { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; text-overflow: ellipsis; white-space: normal; overflow-wrap: break-word; font: var(--font-weight-strong) var(--font-size-2)/18px var(--font-text); color: var(--fg); }
 .relationship-node .node-territory { margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--font-size-1)/16px var(--font-text); color: var(--fg-muted); }
-.relationship-arrow { fill: var(--fg-quiet); }
+.relationship-arrow { fill: var(--fg-muted); }
 .relationship-edge { fill: none; stroke: var(--fg-quiet); stroke-width: 1.5; }
 .relationship-edge[data-kind="can_introduce"] { stroke: var(--data-2); stroke-dasharray: 5 6; }
 .relationship-edge[data-kind="referred"],
@@ -361,6 +361,7 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
   /* Focus scrolled into view lands clear of the sticky tab bar. */
   html:has(.relationship-page) { scroll-padding-block-start: calc(var(--tabbar-height) + var(--focus-width)); }
+  .app-layout-tools:has(.relationship-filters) { border-bottom: 0; padding: var(--space-2) var(--pad) 0; }
   .app-layout-main:has(> .relationship-page) { padding-top: var(--space-2); }
   .relationship-page { gap: var(--space-2); }
   :is(.relationship-intros, .relationship-directory, #referralsView) { padding: var(--space-2) 0; }

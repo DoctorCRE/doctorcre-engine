@@ -221,8 +221,9 @@
 .attention-flag:hover { text-decoration-color: currentColor; }
 /* Below a wide screen, and beside an open Closed until a little wider, a count is plain text so every phase name stays whole. */
 @media (min-width: 761px) and (max-width: 1439.98px) {
-  .kanban { --card-inset: calc(var(--space-1) + var(--hairline-width)); }
-  .kanban-card.deal-card { padding-inline: var(--space-1); }
+  .kanban { --prospects-track: minmax(8.25rem, 0.85fr); --card-inset: calc(var(--space-1) + var(--hairline-width)); }
+  .kanban-card.deal-card { padding-inline: var(--space-1); column-gap: 2px; }
+  .kanban-card.deal-card .owner-mark { width: 20px; height: 20px; font-size: 11px; }
   .kanban-column > h3 button { gap: var(--space-1); }
   .kanban-column > h3 small { padding: 0; background: transparent; }
 }
@@ -541,6 +542,7 @@ button.client-portal-link:disabled { cursor: wait; }
 #detailUpdateStatus { overflow-wrap: anywhere; scroll-margin-bottom: 10rem; }
 
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .app-layout-tabbar:has(.board-toolbar) { padding-inline: var(--space-2); }
   .app-layout-tabs:has(.board-toolbar) { flex: 1; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; container-type: scroll-state; }
   .app-layout-tabs:has(.board-toolbar)::-webkit-scrollbar { display: none; }
   .app-layout-tabs:has(.board-toolbar)::after {
@@ -558,16 +560,25 @@ button.client-portal-link:disabled { cursor: wait; }
   @container scroll-state(scrollable: inline-end) {
     .app-layout-tabs:has(.board-toolbar)::after { display: block; }
   }
-  .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 0 0 auto; min-width: max-content; flex-wrap: nowrap; gap: var(--space-1); padding-inline-end: var(--space-3); }
-  .app-layout-tabs .board-toolbar .chip-bar { flex: none; flex-wrap: nowrap; gap: var(--space-1); }
-  .app-layout-tabs .board-toolbar .chip { white-space: nowrap; }
+  .app-layout-tabs > .board-toolbar[data-layout-slot] { flex: 0 0 auto; min-width: max-content; flex-wrap: nowrap; gap: var(--space-1); padding-inline-end: 0; }
+  .app-layout-tabs .board-toolbar .chip-bar { flex: none; flex-wrap: nowrap; gap: 2px; }
+  .app-layout-tabs .board-toolbar .chip,
+  .app-layout-tabs .board-toolbar select { padding-inline: var(--space-2); white-space: nowrap; }
   /* One row as tall as What counts?, so the columns hold still when the first read lands. */
   .board-header > #boardSummary:not([hidden]) { flex-wrap: nowrap; min-block-size: var(--touch); font-size: var(--font-size-1); white-space: nowrap; }
   .board-header > #boardSummary #boardLive { margin-block: 0; }
   body.dealroom-page:not(.workspace-open) #appMainSlot:has(#kanban:not([hidden])) { padding-block-start: var(--space-1); }
 }
 
+@keyframes deal-workspace-enter {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }
+.deal-workspace:not([hidden]) { animation: deal-workspace-enter var(--duration-menu) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  .deal-workspace:not([hidden]) { animation: none; }
+}
 .deal-workspace[hidden], .workspace-open #main { display: none; }
 .workspace-open #appTabsSlot .board-toolbar, body.workspace-open .app-layout-tabbar:has(.board-toolbar) { display: none; }
 /* Outranks deal-timeline.css's `.deal-detail > header`, which would pin it under the tab bar. */

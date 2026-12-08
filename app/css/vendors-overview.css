@@ -4,7 +4,10 @@
  * category, the vendor card and Clients keep their own styles, so every rule names one of the two landing states.
  */
 body[data-directory="vendors"] {
-  /* A field, toggle, tile or frame edge that holds 3:1 against either surface in every theme; a hairline would not. */
+  /* A field, toggle, tile or frame edge calibrated to ~3.3-3.5:1 against surface-1 (and >=3:1 on surface-2) across themes. */
+  --vendors-edge: color-mix(in srgb, var(--fg-quiet) 60%, var(--surface-1));
+}
+:root[data-theme="light"] body[data-directory="vendors"] {
   --vendors-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
 }
 

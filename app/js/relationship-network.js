@@ -204,9 +204,16 @@ export function mountRelationshipNetwork({
           b = visiblePositions.get(e.to),
           dx = b.x - a.x,
           dy = b.y - a.y,
-          t = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1),
-          start = { x: a.x + cx + dx * t, y: a.y + cy + dy * t },
-          end = { x: b.x + cx - dx * t, y: b.y + cy - dy * t };
+          tStart = 1 / Math.max(Math.abs(dx) / HALF_X, Math.abs(dy) / HALF_Y, 1),
+          tEnd = 1 / Math.max(Math.abs(dx) / (HALF_X + 2), Math.abs(dy) / (HALF_Y + 2), 1),
+          start = { x: a.x + cx + dx * tStart, y: a.y + cy + dy * tStart },
+          end = { x: b.x + cx - dx * tEnd, y: b.y + cy - dy * tEnd },
+          isLongDiag = Math.abs(dx) > COL_STEP * 1.1 && Math.abs(dy) > ROW_STEP * 0.5,
+          midX = (start.x + end.x) / 2,
+          midY = (start.y + end.y) / 2,
+          d = isLongDiag
+            ? `M${start.x},${start.y} Q${midX},${midY + (dy > 0 ? -24 : 24)} ${end.x},${end.y}`
+            : `M${start.x},${start.y} L${end.x},${end.y}`;
         const label = EDGE_LABELS[e.kind];
         const introducer = e.via && view.nodes.find((node) => node.id === e.via)?.name;
         const edge = svg("path", {
@@ -215,7 +222,7 @@ export function mountRelationshipNetwork({
           "data-edge-from": e.from,
           "data-edge-to": e.to,
           "data-edge-via": e.via || "",
-          d: `M${start.x},${start.y} L${end.x},${end.y}`,
+          d,
           "marker-end": "url(#relationshipArrow)",
         }, svg("title", null, e.via ? `${label} · via ${introducer || ""}` : label));
         if (!e.via) return edge;
@@ -253,8 +260,8 @@ export function mountRelationshipNetwork({
     $("networkCanvas").replaceChildren(nodes.length
       ? svg("svg", { viewBox: `0 0 ${width} ${height}`, role: "group", "aria-labelledby": "networkHeading", "aria-describedby": "networkSummary" },
           svg("defs", null,
-            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 8 8", refX: 8, refY: 4, markerWidth: 8, markerHeight: 8, orient: "auto-start-reverse" },
-              svg("path", { class: "relationship-arrow", d: "M0 0.75L7.5 4L0 7.25Z" }),
+            svg("marker", { id: "relationshipArrow", markerUnits: "userSpaceOnUse", viewBox: "0 0 10 10", refX: 9.5, refY: 5, markerWidth: 10.5, markerHeight: 10.5, orient: "auto-start-reverse" },
+              svg("path", { class: "relationship-arrow", d: "M1 1.2L9.5 5L1 8.8L3.4 5Z" }),
             ),
           ),
           svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),

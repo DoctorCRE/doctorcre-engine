@@ -90,9 +90,8 @@ body{margin:0;min-height:100vh;background:var(--ground);color:var(--fg);font-fam
   .home-slice .inbox-row > .inbox-copy h3 a { min-height: var(--touch); }
   .home-redesigned .home-columns > .home-slice:is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-copy h3 > a {
     display: block;
-    align-content: end;
-    padding-block: 2px;
-    margin-block-start: calc(-1 * var(--space-2));
+    padding-block: 10px 6px;
+    margin-block: -10px -4px;
   }
 }
 @media (hover: none) {
@@ -103,6 +102,16 @@ body{margin:0;min-height:100vh;background:var(--ground);color:var(--fg);font-fam
   }
   .home-redesigned .home-slice:is([aria-label="Reminders"], [aria-label="Your Moves"], [aria-label="Inbox"], [aria-label="Action Queue"]) .inbox-row > .inbox-actions {
     padding-left: 0;
+  }
+  .home-redesigned .home-slice:is([aria-label="Reminders"], [aria-label="Your Moves"]) .inbox-row > .inbox-actions button:first-child {
+    background: var(--surface-2);
+    color: var(--fg);
+    border-color: var(--hairline-strong);
+  }
+  .home-redesigned .home-slice:is([aria-label="Reminders"], [aria-label="Your Moves"]) .inbox-row > .inbox-actions button:not(:first-child) {
+    background: transparent;
+    color: var(--fg-muted);
+    border-color: var(--hairline);
   }
 }
 .home-late { color: var(--status-danger-ink); }
