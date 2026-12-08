@@ -362,6 +362,17 @@ viewpoints:
       - next.portal_tour_revision
       - next.portal_upload
       - next.portal_website_redirect
+  - id: territory-radar
+    name: Territory Radar
+    desc: Public development signals, weekly snapshots and partner watch states.
+    distance: 0
+    tables:
+      - next.territory_radar_delivery
+      - next.territory_radar_item
+      - next.territory_radar_partner_state
+      - next.territory_radar_run
+      - next.territory_radar_snapshot
+      - next.territory_radar_source
   - id: users-jobs
     name: Users and jobs
     desc: Tables in this area and their foreign keys, including links to other areas.

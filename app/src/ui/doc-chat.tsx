@@ -90,6 +90,7 @@ const attentionRef = recordRef.extend({ kind: z.literal("attention_item") });
 const vendorRef = recordRef.extend({ kind: z.literal("vendor") });
 const corporateVendorRef = recordRef.extend({ kind: z.literal("corporate_vendor") });
 const documentRef = recordRef.extend({ kind: z.literal("document") });
+const radarItemRef = recordRef.extend({ kind: z.literal("territory_radar_item") });
 const knowledgeRef = recordRef.extend({ kind: z.enum(["knowledge", "knowledge_source"]) });
 const ontologyRef = z.object({ kind: z.literal("ontology"), id: z.string() });
 const ontologyDefinition = z.object({
@@ -191,6 +192,7 @@ const source = z.object({
     recordRef,
     draftRef,
     knowledgeRef,
+    radarItemRef,
     filingRef,
     attentionRef,
     contactRef,
@@ -1007,6 +1009,7 @@ const sourceIcon = {
   reply_draft: icons.mail,
   knowledge: icons.deal,
   knowledge_source: icons.deal,
+  territory_radar_item: icons.deal,
   ontology: icons.deal,
   filing_review: icons.mail,
   attention_item: icons.deal,
@@ -1466,7 +1469,11 @@ function sourceLabel(item: AnswerSource, matches: AnswerSource[] | null) {
   return [label, city, count].filter(Boolean).join(" · ");
 }
 
+const radarSourceUrl = z.url({ protocol: /^https?$/ });
+
 function sourceHref({ ref, href }: AnswerSource) {
+  if (ref.kind === "territory_radar_item")
+    return /^https?:\/\//i.test(href) ? radarSourceUrl.safeParse(href).data : undefined;
   if (ref.kind === "corporate_vendor") return href === `/vendors?corporate=${ref.id}` ? href : undefined;
   if (ref.kind === "document") {
     if (!recordHref(href)) return;
@@ -1624,7 +1631,12 @@ function Sources({
             {path && ref.kind === "ontology" ? (
               <OntologyChip item={item} href={path} />
             ) : path ? (
-              <a href={path}>{chip}</a>
+              <a
+                href={path}
+                {...(ref.kind === "territory_radar_item" && { target: "_blank", rel: "noopener noreferrer" })}
+              >
+                {chip}
+              </a>
             ) : (
               <span>{chip}</span>
             )}

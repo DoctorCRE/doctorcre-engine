@@ -148,11 +148,12 @@ test("scheduled observes the Chicago quiet window and quarter-hour cadence", asy
 		["./doc-skill-push.ts", "wakePhonePush"],
 		["./deals/date-warnings.ts", "runContractDateWarnings"],
 		["./morning-digest.ts", "runMorningDigest"],
+		["./territory-radar/delivery.ts", "runTerritoryRadar"],
 	]);
 	const entry = new URL("./worker-entry.ts?cron-cadence", import.meta.url);
 	const stubs = `data:text/javascript,${encodeURIComponent(`
 		export const calls = [];
-		${[...modules.values()].map((name) => `export const ${name} = async () => { calls.push("${name}"); };`).join("\n")}
+		${[...modules.values()].map((name) => `export const ${name} = async () => { calls.push("${name}"); if ("${name}" === "runTerritoryRadar") throw new Error("Example radar failure"); };`).join("\n")}
 		export const dispatchClaudeBackup = () => {};
 		export const dispatchDueDocBackup = () => {};
 		export const dueReplyDelivery = () => {};
@@ -172,12 +173,14 @@ test("scheduled observes the Chicago quiet window and quarter-hour cadence", asy
 		entry.href
 	);
 	const env = { DATABASE_WRITER: { connectionString: "unused" } };
+	const warn = t.mock.method(console, "warn", () => {});
 	for (const [time, runs] of [
 		["2026-01-02T09:00:00Z", false], // 03:00 CST
 		["2026-01-03T00:07:00Z", false], // 18:07 CST
 		["2026-01-02T12:00:00Z", true], // 06:00 CST
 		["2026-07-02T10:45:00Z", false], // 05:45 CDT
 		["2026-07-02T05:00:00Z", true], // 00:00 CDT
+		["2027-01-04T12:30:00Z", true], // Monday 06:30 CST
 	] as const) {
 		calls.length = 0;
 		await app.scheduled(
@@ -190,4 +193,5 @@ test("scheduled observes the Chicago quiet window and quarter-hour cadence", asy
 			time,
 		);
 	}
+	assert.equal(warn.mock.calls.length, 3);
 });

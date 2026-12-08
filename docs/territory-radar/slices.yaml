@@ -1,0 +1,236 @@
+- title: "Collector, Engine and App share one Territory Radar contract"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "TR-22: shared/territory-radar.ts exports the drawn corridors in display order with labels and core/extended groups, the category, stage, confidence, tier, adapter and partner-state values with their labels, the six schema versions and the drawn constants."
+      proof: { kind: test }
+    - text: "TR-13: the ingest schema accepts the starting state's valid_batch and a 2000-item batch, and refuses a 2001-item batch, an unknown corridor, a fingerprint that is not 64 lowercase hex characters, a title over 200 characters and a source_url that is not http or https."
+      proof: { kind: test }
+    - text: "TR-1: the sources schema accepts each adapter's drawn params shape and refuses civicclerk params without a tenant."
+      proof: { kind: test }
+    - text: "TR-15, TR-19: the feed and snapshot types type-check against the replay's expected snapshot.partner_a result."
+      proof: { kind: test }
+  non_goals:
+    - "No route, table or collector code."
+    - "No App code: the App imports this file later in its own batch."
+  removed_tests: []
+  files:
+    - shared/territory-radar.ts
+    - engine/territory-radar/contract.test.ts
+    - docs/glossary.md
+  depends_on: []
+
+- title: "The database keeps radar sources, runs, items, weekly snapshots, deliveries and partner states"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "schema/add-territory-radar.sql applies once to the pinned next.sql inside one transaction, a second application fails inside its transaction and leaves the schema unchanged, and schema/next.sql builds the same six tables, columns, constraints, indexes, job rows and grants as the pinned schema plus the migration."
+      proof: { kind: test }
+    - text: "TR-1: the seed holds exactly 54 enabled sources (11 civicclerk, 1 nwfwmd-json, 2 arcgis-rest, 1 shpda-http, 23 rss, 16 html-index) and every gated row is disabled; setting enabled = true on a gated row fails with territory_radar_source_gated_stays_off."
+      proof: { kind: test }
+    - text: "TR-14: territory_radar_item refuses a duplicate fingerprint, a corridor outside the ten, a relevance outside 0-100, a previous_stage without stage_changed_at, and an unknown market_id; it accepts a null market_id."
+      proof: { kind: test }
+    - text: "TR-19: territory_radar_snapshot refuses a week_of that is not a Monday and a second row for the same week."
+      proof: { kind: test }
+    - text: "TR-20: territory_radar_delivery refuses a user who is not an account partner, sent without sent_at, failed without failure_kind, and attempts outside 1-3; a second row for the same snapshot and partner fails on the primary key."
+      proof: { kind: test }
+    - text: "TR-16: territory_radar_partner_state refuses a state outside watching, pinned and dismissed and a user who is not an account partner; deleting an item deletes its states."
+      proof: { kind: test }
+    - text: "TR-22: engine_reader can select all six tables and cannot insert, update or delete any; the engine role can update only the drawn source health columns; the job table holds territory_radar and territory_radar_mail."
+      proof: { kind: test }
+    - text: "The ontology catalog and database drawing tests pass with the six tables in a Territory Radar viewpoint."
+      proof: { kind: test }
+  non_goals:
+    - "No route, collector or scheduled code."
+    - "No change to the market, party_email or app_user tables."
+  removed_tests: []
+  files:
+    - schema/next.sql
+    - schema/add-territory-radar.sql
+    - engine/territory-radar/schema.test.ts
+    - engine/next-database.test.ts
+    - engine/ontology/catalog.test.ts
+    - docs/new-database.md
+    - docs/database/.tbls.yml
+    - docs/database/README.md
+    - docs/database/tables/README.md
+    - docs/database/tables/next.job.md
+    - docs/database/tables/next.market.md
+    - docs/database/tables/next.app_user.md
+    - docs/database/tables/next.territory_radar_source.md
+    - docs/database/tables/next.territory_radar_run.md
+    - docs/database/tables/next.territory_radar_item.md
+    - docs/database/tables/next.territory_radar_snapshot.md
+    - docs/database/tables/next.territory_radar_delivery.md
+    - docs/database/tables/next.territory_radar_partner_state.md
+    - docs/database/tables/viewpoint-territory-radar.md
+    - docs/database/tables/viewpoint-users-jobs.md
+    - docs/database/tables/viewpoint-vendors-territories.md
+  depends_on: []
+
+- title: "The collector reads each verified source with six adapters and never passes a gate"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "TR-3: civicClerkSignals returns the replay's adapters.civicclerk result, preferring the agenda packet and skipping events outside the category list or without files."
+      proof: { kind: test }
+    - text: "TR-4: nwfwmdSignals returns the replay's adapters.nwfwmd result; a non-JSON reply marks the source failed with shape_changed."
+      proof: { kind: test }
+    - text: "TR-5: arcgisPages returns the replay's adapters.arcgis_paging result and a truncated run records truncated on the source."
+      proof: { kind: test }
+    - text: "TR-6: rssSignals returns the replay's adapters.google_news result and never requests an article link."
+      proof: { kind: test }
+    - text: "TR-7, TR-8: the html-index and shpda-http adapters read the recorded fixture pages; shpda-http requests only http://."
+      proof: { kind: test }
+    - text: "TR-2: a 402, a 403 or a challenge page marks the source failed with blocked and makes no further request to that host in the run; a 429 waits once and then fails; requests to one host are at least one second apart."
+      proof: { kind: test }
+    - text: "TR-9: agendaSignals turns the recorded packet text into one signal per numbered development line with external_id parent#line, and an agenda without one yields none; the PDF cap stops at 150 files or 40 MB."
+      proof: { kind: test }
+  non_goals:
+    - "No live network in tests: every adapter reads made-up recorded responses."
+    - "No browser automation, stealth mode, login or paid source."
+  removed_tests: []
+  files:
+    - studio/territory-radar/http.ts
+    - studio/territory-radar/adapters/civicclerk.ts
+    - studio/territory-radar/adapters/nwfwmd-json.ts
+    - studio/territory-radar/adapters/arcgis-rest.ts
+    - studio/territory-radar/adapters/rss.ts
+    - studio/territory-radar/adapters/html-index.ts
+    - studio/territory-radar/adapters/shpda-http.ts
+    - studio/territory-radar/agenda-text.ts
+    - studio/territory-radar/adapters.test.ts
+    - studio/territory-radar/fixtures/civicclerk-events.json
+    - studio/territory-radar/fixtures/nwfwmd-notices.json
+    - studio/territory-radar/fixtures/arcgis-erp.json
+    - studio/territory-radar/fixtures/google-news.xml
+    - studio/territory-radar/fixtures/agenda-index.html
+    - studio/territory-radar/fixtures/shpda-announcements.html
+    - studio/territory-radar/fixtures/agenda-packet.txt
+    - engine/territory-radar/studio-adapters.test.ts
+  depends_on:
+    - "Collector, Engine and App share one Territory Radar contract"
+
+- title: "The collector places, classifies, groups and posts one batch every Sunday evening"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "TR-11: classifySignal returns the five replay classify results."
+      proof: { kind: test }
+    - text: "TR-12: fingerprintFor and dedupeBatch return the replay's dedupe results; changed_this_week and corroborations follow the drawn rules."
+      proof: { kind: test }
+    - text: "TR-10: a signal is placed in its source's single corridor or by the registry's market cities and counties, gets the matching market_id or null, and is dropped when no corridor matches."
+      proof: { kind: test }
+    - text: "TR-1, TR-12, TR-13: a weekly run against a stub Engine reads sources and recent items, posts exactly one batch with one run_key, retries the same body on a network failure, and sends the Studio's Access headers and Engine-Job territory_radar on every call."
+      proof: { kind: test }
+    - text: "TR-2: the launchd plist starts runtime.ts weekly on Sunday 20:00 and the README states the Studio setup."
+      proof: { kind: test }
+  non_goals:
+    - "No model call in Wave 1."
+    - "No local copy of items beyond conditional-request validators and the run's PDF cache."
+  removed_tests: []
+  files:
+    - studio/territory-radar/place.ts
+    - studio/territory-radar/classify.ts
+    - studio/territory-radar/dedupe.ts
+    - studio/territory-radar/engine-client.ts
+    - studio/territory-radar/runtime.ts
+    - studio/territory-radar/collector.test.ts
+    - studio/territory-radar/README.md
+    - studio/territory-radar/launchd/com.doctorcre.territory-radar-weekly.plist
+    - engine/territory-radar/studio-collector.test.ts
+  depends_on:
+    - "Collector, Engine and App share one Territory Radar contract"
+    - "The collector reads each verified source with six adapters and never passes a gate"
+
+- title: "Partners get one Monday 6:30 a.m. Central email with the week's snapshot"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "TR-18: radarDeliveryDue and radarWeekOf return the six replay schedule results, and the scheduled handler opens no database connection on a not_monday, too_early or too_late tick."
+      proof: { kind: test }
+    - text: "TR-19: composeSnapshot returns the replay's snapshot.partner_a and snapshot.quiet_week results; the first due tick stores one snapshot per week and later ticks reuse it."
+      proof: { kind: test }
+    - text: "TR-20: deliveryAction returns the five replay delivery results; renderSnapshotEmail returns the replay's email.partner_a and email.quiet_week results."
+      proof: { kind: test }
+    - text: "TR-20: with two partners, two overlapping due ticks send exactly two emails through PORTAL_MAIL; a send that throws is retried on the next tick until three attempts; a row left sending is never sent again; a partner without an email row is skipped; recipients come only from party_email."
+      proof: { kind: test }
+    - text: "The scheduled handler still runs the marketing jobs and sweeps when the radar branch rejects."
+      proof: { kind: test }
+  non_goals:
+    - "No new cron trigger, binding, secret or sender address."
+    - "No email from staging: staging keeps no cron."
+  removed_tests: []
+  files:
+    - engine/territory-radar/schedule.ts
+    - engine/territory-radar/schedule.test.ts
+    - engine/territory-radar/snapshot.ts
+    - engine/territory-radar/snapshot.test.ts
+    - engine/territory-radar/email.ts
+    - engine/territory-radar/email.test.ts
+    - engine/territory-radar/delivery.ts
+    - engine/territory-radar/delivery.test.ts
+    - engine/worker-entry.ts
+    - engine/worker-start-rpc.test.ts
+  depends_on:
+    - "Collector, Engine and App share one Territory Radar contract"
+    - "The database keeps radar sources, runs, items, weekly snapshots, deliveries and partner states"
+
+- title: "The Engine saves weekly batches and serves the partner feed, snapshot and watch states"
+  kind: feature
+  stateful: true
+  criteria:
+    - text: "TR-14: POST /jobs/territory-radar/ingest saves a batch in one transaction with the drawn receipt; the same run_key and body answers the first receipt with replayed true and saves nothing; the same run_key with another body is 409 run_conflict; unknown sources and markets are 422; the replay's http.ingest_invalid and http.ingest_unavailable results hold."
+      proof: { kind: test }
+    - text: "TR-14: stageTransition returns the three replay ingest results; a stage change keeps detected_at and sets previous_stage and stage_changed_at to the run's finished_at."
+      proof: { kind: test }
+    - text: "TR-1, TR-12: GET /jobs/territory-radar/sources returns only enabled sources with markets; GET /jobs/territory-radar/recent returns at most 5000 items from the last 45 days; http.sources_unavailable holds."
+      proof: { kind: test }
+    - text: "TR-15: GET /api/engine/territory-radar filters by corridor, category, confidence, state and q, pages by the before cursor, hides dismissed items by default and shows my_state for the asking partner only; http.feed_unauthenticated holds."
+      proof: { kind: test }
+    - text: "TR-16: partnerStateChange returns the six replay state results; POST /api/engine/territory-radar/items/:id/state saves, changes and clears a state, answers 400 invalid_state and 404 not_found, and http.state_unauthenticated holds."
+      proof: { kind: test }
+    - text: "TR-17: GET /api/engine/territory-radar/snapshot returns the stored week personalised for the partner, 400 for a date that is not a Monday and 404 for a missing week; http.snapshot_unauthenticated holds."
+      proof: { kind: drive, not_drivable: null }
+  non_goals:
+    - "No App screen or Home card."
+    - "No scraping in the Engine."
+  removed_tests: []
+  files:
+    - engine/territory-radar/jobs.ts
+    - engine/territory-radar/jobs.test.ts
+    - engine/territory-radar/ingest.ts
+    - engine/territory-radar/ingest.test.ts
+    - engine/territory-radar/routes.ts
+    - engine/territory-radar/routes.test.ts
+    - engine/territory-radar/partner-state.ts
+    - engine/territory-radar/partner-state.test.ts
+    - engine/worker.ts
+    - docs/system.md
+  depends_on:
+    - "The database keeps radar sources, runs, items, weekly snapshots, deliveries and partner states"
+    - "Partners get one Monday 6:30 a.m. Central email with the week's snapshot"
+
+- title: "Ask Doc answers territory questions from stored radar items"
+  kind: feature
+  stateful: false
+  criteria:
+    - text: "TR-21: radarSearchTerms returns the two replay doc results."
+      proof: { kind: test }
+    - text: "TR-21: search_territory_radar finds a made-up item by a street abbreviation in either form, by jurisdiction and by category, leaves out the asking partner's dismissed items, honours since_days and limit, and cites each item's source link and date."
+      proof: { kind: test }
+    - text: "Doc's tool lists include search_territory_radar after read_guidance in both the backup and Mac link lists, and the tool saves nothing."
+      proof: { kind: test }
+  non_goals:
+    - "No new knowledge rows or embeddings."
+  removed_tests: []
+  files:
+    - engine/territory-radar/doc-tool.ts
+    - engine/territory-radar/doc-tool.test.ts
+    - engine/doc-tools.ts
+    - engine/doc-prompt.ts
+    - engine/doc-backup.test.ts
+    - engine/doc-link-mac-policy.test.ts
+  depends_on:
+    - "Collector, Engine and App share one Territory Radar contract"
+    - "The database keeps radar sources, runs, items, weekly snapshots, deliveries and partner states"

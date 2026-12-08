@@ -169,7 +169,7 @@ test("Doc link runs a private Claude print session and submits only the final an
 		"--mcp-config",
 		"<MCP config>",
 		"--allowedTools",
-		"mcp__doc__find,mcp__doc__find_vendors,mcp__doc__read_metric,mcp__doc__read,mcp__doc__attention_summary,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_attachment,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__search_knowledge,mcp__doc__read_knowledge_items,mcp__doc__draft_from_template,mcp__doc__draft_from_file_template,mcp__doc__stage_skill_result,mcp__doc__propose_save,mcp__doc__validate_answer",
+		"mcp__doc__find,mcp__doc__find_vendors,mcp__doc__read_metric,mcp__doc__read,mcp__doc__attention_summary,mcp__doc__mail_priorities,mcp__doc__read_document_text,mcp__doc__read_attachment,mcp__doc__read_mail,mcp__doc__read_playbook,mcp__doc__read_guidance,mcp__doc__search_territory_radar,mcp__doc__search_knowledge,mcp__doc__read_knowledge_items,mcp__doc__draft_from_template,mcp__doc__draft_from_file_template,mcp__doc__stage_skill_result,mcp__doc__propose_save,mcp__doc__validate_answer",
 		"--system-prompt",
 		"<fixed prompt>",
 		"--include-partial-messages",

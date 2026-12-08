@@ -1,0 +1,617 @@
+{
+	"issue": "DoctorCRE/doctorcre-engine#2402",
+	"replay": ".claude/skills/verify-engine/replay.py",
+	"image": "foreman-doctorcre-replay:1",
+	"timeout_seconds": 120,
+	"observations": [
+		"schedule.monday_0630",
+		"schedule.monday_0615",
+		"schedule.monday_noon",
+		"schedule.sunday",
+		"schedule.summer_monday_0630",
+		"schedule.week_of",
+		"classify.drc_medical",
+		"classify.erp_retail",
+		"classify.blog_rumor",
+		"classify.news_moved",
+		"classify.con_filing",
+		"dedupe.fingerprint",
+		"dedupe.batch",
+		"adapters.civicclerk",
+		"adapters.nwfwmd",
+		"adapters.arcgis_paging",
+		"adapters.google_news",
+		"ingest.new",
+		"ingest.same",
+		"ingest.moved",
+		"state.watch_new",
+		"state.pin_watched",
+		"state.clear",
+		"state.same",
+		"state.unknown",
+		"state.clear_none",
+		"delivery.first",
+		"delivery.sent",
+		"delivery.failed_once",
+		"delivery.failed_thrice",
+		"delivery.in_flight",
+		"snapshot.partner_a",
+		"snapshot.quiet_week",
+		"email.partner_a",
+		"email.quiet_week",
+		"doc.nine_mile",
+		"doc.baldwin_medical",
+		"http.feed_unauthenticated",
+		"http.snapshot_unauthenticated",
+		"http.state_unauthenticated",
+		"http.ingest_invalid",
+		"http.ingest_unavailable",
+		"http.sources_unavailable",
+		"done.final"
+	],
+	"events": [
+		{
+			"stage": "schedule",
+			"step": "monday_0630",
+			"kind": "call",
+			"module": "engine/territory-radar/schedule.ts",
+			"export": "radarDeliveryDue",
+			"inputs": {
+				"at": "2027-01-04T12:30:00Z"
+			}
+		},
+		{
+			"stage": "schedule",
+			"step": "monday_0615",
+			"kind": "call",
+			"module": "engine/territory-radar/schedule.ts",
+			"export": "radarDeliveryDue",
+			"inputs": {
+				"at": "2027-01-04T12:15:00Z"
+			}
+		},
+		{
+			"stage": "schedule",
+			"step": "monday_noon",
+			"kind": "call",
+			"module": "engine/territory-radar/schedule.ts",
+			"export": "radarDeliveryDue",
+			"inputs": {
+				"at": "2027-01-04T18:00:00Z"
+			}
+		},
+		{
+			"stage": "schedule",
+			"step": "sunday",
+			"kind": "call",
+			"module": "engine/territory-radar/schedule.ts",
+			"export": "radarDeliveryDue",
+			"inputs": {
+				"at": "2027-01-03T12:30:00Z"
+			}
+		},
+		{
+			"stage": "schedule",
+			"step": "summer_monday_0630",
+			"kind": "call",
+			"module": "engine/territory-radar/schedule.ts",
+			"export": "radarDeliveryDue",
+			"inputs": {
+				"at": "2027-06-07T11:30:00Z"
+			}
+		},
+		{
+			"stage": "schedule",
+			"step": "week_of",
+			"kind": "call",
+			"module": "engine/territory-radar/schedule.ts",
+			"export": "radarWeekOf",
+			"inputs": {
+				"at": "2027-01-06T15:00:00Z"
+			}
+		},
+		{
+			"stage": "classify",
+			"step": "drc_medical",
+			"kind": "call",
+			"module": "studio/territory-radar/classify.ts",
+			"export": "classifySignal",
+			"inputs": {
+				"source": {
+					"$state": "source_drc"
+				},
+				"title": "Site plan: Harbor City Medical Office, 12,500 sq ft, Nine Mile Rd",
+				"summary": "Development review agenda item for a two-story medical office on 3.2 acres."
+			}
+		},
+		{
+			"stage": "classify",
+			"step": "erp_retail",
+			"kind": "call",
+			"module": "studio/territory-radar/classify.ts",
+			"export": "classifySignal",
+			"inputs": {
+				"source": {
+					"$state": "source_district"
+				},
+				"title": "ERP Individual: Example Pointe retail outparcels",
+				"summary": "Stormwater permit application for retail outparcels on 14 acres."
+			}
+		},
+		{
+			"stage": "classify",
+			"step": "blog_rumor",
+			"kind": "call",
+			"module": "studio/territory-radar/classify.ts",
+			"export": "classifySignal",
+			"inputs": {
+				"source": {
+					"$state": "source_blog"
+				},
+				"title": "Rumor: grocery chain eyeing Example Plaza site",
+				"summary": "Sources say a grocery store could be coming to the corner lot."
+			}
+		},
+		{
+			"stage": "classify",
+			"step": "news_moved",
+			"kind": "call",
+			"module": "studio/territory-radar/classify.ts",
+			"export": "classifySignal",
+			"inputs": {
+				"source": {
+					"$state": "source_news"
+				},
+				"title": "County approves rezoning for Example Bay apartments",
+				"summary": "Commissioners approved 240 apartment units on 18 acres.",
+				"changed_this_week": true,
+				"corroborations": 2
+			}
+		},
+		{
+			"stage": "classify",
+			"step": "con_filing",
+			"kind": "call",
+			"module": "studio/territory-radar/classify.ts",
+			"export": "classifySignal",
+			"inputs": {
+				"source": {
+					"$state": "source_health"
+				},
+				"title": "Certificate of Need application: Example Surgery Center",
+				"summary": "Letter of intent for a two-room ambulatory surgery center."
+			}
+		},
+		{
+			"stage": "dedupe",
+			"step": "fingerprint",
+			"kind": "call",
+			"module": "studio/territory-radar/dedupe.ts",
+			"export": "fingerprintFor",
+			"inputs": {
+				"source_id": "civicclerk-escambiacofl",
+				"external_id": "1001:52"
+			}
+		},
+		{
+			"stage": "dedupe",
+			"step": "batch",
+			"kind": "call",
+			"module": "studio/territory-radar/dedupe.ts",
+			"export": "dedupeBatch",
+			"inputs": {
+				"items": {
+					"$state": "dedupe_items"
+				},
+				"recent": {
+					"$state": "dedupe_recent"
+				}
+			}
+		},
+		{
+			"stage": "adapters",
+			"step": "civicclerk",
+			"kind": "call",
+			"module": "studio/territory-radar/adapters/civicclerk.ts",
+			"export": "civicClerkSignals",
+			"inputs": {
+				"tenant": "examplecofl",
+				"category_ids": [39, 32],
+				"events": {
+					"$state": "civic_events"
+				}
+			}
+		},
+		{
+			"stage": "adapters",
+			"step": "nwfwmd",
+			"kind": "call",
+			"module": "studio/territory-radar/adapters/nwfwmd-json.ts",
+			"export": "nwfwmdSignals",
+			"inputs": {
+				"rows": {
+					"$state": "nwf_rows"
+				}
+			}
+		},
+		{
+			"stage": "adapters",
+			"step": "arcgis_paging",
+			"kind": "call",
+			"module": "studio/territory-radar/adapters/arcgis-rest.ts",
+			"export": "arcgisPages",
+			"inputs": {
+				"max_record_count": 2000,
+				"page_size": 500,
+				"cap_records": 1200,
+				"total": 5000
+			}
+		},
+		{
+			"stage": "adapters",
+			"step": "google_news",
+			"kind": "call",
+			"module": "studio/territory-radar/adapters/rss.ts",
+			"export": "rssSignals",
+			"inputs": {
+				"xml": {
+					"$state": "news_xml"
+				},
+				"strip_publisher": true
+			}
+		},
+		{
+			"stage": "ingest",
+			"step": "new",
+			"kind": "call",
+			"module": "engine/territory-radar/ingest.ts",
+			"export": "stageTransition",
+			"inputs": {
+				"stored": null,
+				"incoming": "filed"
+			}
+		},
+		{
+			"stage": "ingest",
+			"step": "same",
+			"kind": "call",
+			"module": "engine/territory-radar/ingest.ts",
+			"export": "stageTransition",
+			"inputs": {
+				"stored": {
+					"stage": "filed",
+					"previous_stage": null
+				},
+				"incoming": "filed"
+			}
+		},
+		{
+			"stage": "ingest",
+			"step": "moved",
+			"kind": "call",
+			"module": "engine/territory-radar/ingest.ts",
+			"export": "stageTransition",
+			"inputs": {
+				"stored": {
+					"stage": "filed",
+					"previous_stage": null
+				},
+				"incoming": "hearing_scheduled"
+			}
+		},
+		{
+			"stage": "state",
+			"step": "watch_new",
+			"kind": "call",
+			"module": "engine/territory-radar/partner-state.ts",
+			"export": "partnerStateChange",
+			"inputs": {
+				"current": null,
+				"requested": "watching"
+			}
+		},
+		{
+			"stage": "state",
+			"step": "pin_watched",
+			"kind": "call",
+			"module": "engine/territory-radar/partner-state.ts",
+			"export": "partnerStateChange",
+			"inputs": {
+				"current": "watching",
+				"requested": "pinned"
+			}
+		},
+		{
+			"stage": "state",
+			"step": "clear",
+			"kind": "call",
+			"module": "engine/territory-radar/partner-state.ts",
+			"export": "partnerStateChange",
+			"inputs": {
+				"current": "pinned",
+				"requested": null
+			}
+		},
+		{
+			"stage": "state",
+			"step": "same",
+			"kind": "call",
+			"module": "engine/territory-radar/partner-state.ts",
+			"export": "partnerStateChange",
+			"inputs": {
+				"current": "dismissed",
+				"requested": "dismissed"
+			}
+		},
+		{
+			"stage": "state",
+			"step": "unknown",
+			"kind": "call",
+			"module": "engine/territory-radar/partner-state.ts",
+			"export": "partnerStateChange",
+			"inputs": {
+				"current": null,
+				"requested": "starred"
+			}
+		},
+		{
+			"stage": "state",
+			"step": "clear_none",
+			"kind": "call",
+			"module": "engine/territory-radar/partner-state.ts",
+			"export": "partnerStateChange",
+			"inputs": {
+				"current": null,
+				"requested": null
+			}
+		},
+		{
+			"stage": "delivery",
+			"step": "first",
+			"kind": "call",
+			"module": "engine/territory-radar/delivery.ts",
+			"export": "deliveryAction",
+			"inputs": {
+				"existing": null
+			}
+		},
+		{
+			"stage": "delivery",
+			"step": "sent",
+			"kind": "call",
+			"module": "engine/territory-radar/delivery.ts",
+			"export": "deliveryAction",
+			"inputs": {
+				"existing": {
+					"status": "sent",
+					"attempts": 1
+				}
+			}
+		},
+		{
+			"stage": "delivery",
+			"step": "failed_once",
+			"kind": "call",
+			"module": "engine/territory-radar/delivery.ts",
+			"export": "deliveryAction",
+			"inputs": {
+				"existing": {
+					"status": "failed",
+					"attempts": 1
+				}
+			}
+		},
+		{
+			"stage": "delivery",
+			"step": "failed_thrice",
+			"kind": "call",
+			"module": "engine/territory-radar/delivery.ts",
+			"export": "deliveryAction",
+			"inputs": {
+				"existing": {
+					"status": "failed",
+					"attempts": 3
+				}
+			}
+		},
+		{
+			"stage": "delivery",
+			"step": "in_flight",
+			"kind": "call",
+			"module": "engine/territory-radar/delivery.ts",
+			"export": "deliveryAction",
+			"inputs": {
+				"existing": {
+					"status": "sending",
+					"attempts": 1
+				}
+			}
+		},
+		{
+			"stage": "snapshot",
+			"step": "partner_a",
+			"kind": "call",
+			"module": "engine/territory-radar/snapshot.ts",
+			"export": "composeSnapshot",
+			"inputs": {
+				"week_of": "2027-01-04",
+				"items": {
+					"$state": "items"
+				},
+				"states": {
+					"$state": "states_a"
+				},
+				"latest_run_finished_at": "2027-01-04T02:40:00Z"
+			}
+		},
+		{
+			"stage": "snapshot",
+			"step": "quiet_week",
+			"kind": "call",
+			"module": "engine/territory-radar/snapshot.ts",
+			"export": "composeSnapshot",
+			"inputs": {
+				"week_of": "2027-01-11",
+				"items": {
+					"$state": "items"
+				},
+				"states": {},
+				"latest_run_finished_at": "2027-01-04T02:40:00Z"
+			}
+		},
+		{
+			"stage": "email",
+			"step": "partner_a",
+			"kind": "call",
+			"module": "engine/territory-radar/email.ts",
+			"export": "renderSnapshotEmail",
+			"inputs": {
+				"snapshot": {
+					"$state": "snapshot_for_email"
+				},
+				"origin": {
+					"$state": "app_origin"
+				}
+			}
+		},
+		{
+			"stage": "email",
+			"step": "quiet_week",
+			"kind": "call",
+			"module": "engine/territory-radar/email.ts",
+			"export": "renderSnapshotEmail",
+			"inputs": {
+				"snapshot": {
+					"$state": "quiet_snapshot"
+				},
+				"origin": {
+					"$state": "app_origin"
+				}
+			}
+		},
+		{
+			"stage": "doc",
+			"step": "nine_mile",
+			"kind": "call",
+			"module": "engine/territory-radar/doc-tool.ts",
+			"export": "radarSearchTerms",
+			"inputs": {
+				"query": "What's coming to Nine Mile Rd?"
+			}
+		},
+		{
+			"stage": "doc",
+			"step": "baldwin_medical",
+			"kind": "call",
+			"module": "engine/territory-radar/doc-tool.ts",
+			"export": "radarSearchTerms",
+			"inputs": {
+				"query": "Any new medical developments in Baldwin County?"
+			}
+		},
+		{
+			"stage": "http",
+			"step": "feed_unauthenticated",
+			"kind": "http",
+			"module": "engine/territory-radar/routes.ts",
+			"export": "territoryRadar",
+			"inputs": {
+				"url": "https://engine.example.test/territory-radar",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "http",
+			"step": "snapshot_unauthenticated",
+			"kind": "http",
+			"module": "engine/territory-radar/routes.ts",
+			"export": "territoryRadar",
+			"inputs": {
+				"url": "https://engine.example.test/territory-radar/snapshot",
+				"method": "GET",
+				"env": {}
+			}
+		},
+		{
+			"stage": "http",
+			"step": "state_unauthenticated",
+			"kind": "http",
+			"module": "engine/territory-radar/routes.ts",
+			"export": "territoryRadar",
+			"inputs": {
+				"url": "https://engine.example.test/territory-radar/items/00000000-0000-4000-8000-000000000201/state",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json"
+				},
+				"body": {
+					"state": "watching"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "http",
+			"step": "ingest_invalid",
+			"kind": "http",
+			"module": "engine/territory-radar/jobs.ts",
+			"export": "territoryRadarJobs",
+			"inputs": {
+				"url": "https://engine.example.test/territory-radar/ingest",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json",
+					"Engine-Job": "territory_radar"
+				},
+				"body": {
+					"schema_version": "territory-radar-ingest.v1"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "http",
+			"step": "ingest_unavailable",
+			"kind": "http",
+			"module": "engine/territory-radar/jobs.ts",
+			"export": "territoryRadarJobs",
+			"inputs": {
+				"url": "https://engine.example.test/territory-radar/ingest",
+				"method": "POST",
+				"headers": {
+					"content-type": "application/json",
+					"Engine-Job": "territory_radar"
+				},
+				"body": {
+					"$state": "valid_batch"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "http",
+			"step": "sources_unavailable",
+			"kind": "http",
+			"module": "engine/territory-radar/jobs.ts",
+			"export": "territoryRadarJobs",
+			"inputs": {
+				"url": "https://engine.example.test/territory-radar/sources",
+				"method": "GET",
+				"headers": {
+					"Engine-Job": "territory_radar"
+				},
+				"env": {}
+			}
+		},
+		{
+			"stage": "done",
+			"step": "final",
+			"kind": "state",
+			"inputs": {
+				"week_of": "2027-01-04"
+			},
+			"next_step": null
+		}
+	]
+}

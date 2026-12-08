@@ -183,6 +183,8 @@ flowchart LR
   a-vendors-territories ---|1| a-home-calendar
   a-marketing-review["Marketing review"]
   a-vendors-territories ---|1| a-marketing-review
+  a-territory-radar["Territory Radar"]
+  a-vendors-territories ---|1| a-territory-radar
   a-users-jobs["Users and jobs"]
   a-vendors-territories ---|39| a-users-jobs
   click a-vendors-territories href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-vendors-territories.md"
@@ -191,6 +193,7 @@ flowchart LR
   click a-property href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-property.md"
   click a-home-calendar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-home-calendar.md"
   click a-marketing-review href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-marketing-review.md"
+  click a-territory-radar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-territory-radar.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 
@@ -792,6 +795,23 @@ flowchart LR
   a-users-jobs["Users and jobs"]
   a-client-portal ---|6| a-users-jobs
   click a-client-portal href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-client-portal.md"
+  click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
+```
+
+### Territory Radar
+
+```mermaid
+---
+config:
+  layout: elk
+  flowchart:
+    htmlLabels: false
+---
+flowchart LR
+  a-territory-radar["Territory Radar"]
+  a-users-jobs["Users and jobs"]
+  a-territory-radar ---|2| a-users-jobs
+  click a-territory-radar href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-territory-radar.md"
   click a-users-jobs href "https://github.com/DoctorCRE/doctorcre-engine/blob/main/docs/database/tables/viewpoint-users-jobs.md"
 ```
 

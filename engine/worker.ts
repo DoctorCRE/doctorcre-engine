@@ -156,6 +156,8 @@ import { routerQueue } from "./router-queue.ts";
 import { search } from "./search/routes.ts";
 import { sessionRefusals } from "./session.ts";
 import { type SignInFixtureEnv, signInFixtures } from "./sign-in-fixtures.ts";
+import { territoryRadarJobs } from "./territory-radar/jobs.ts";
+import { territoryRadar } from "./territory-radar/routes.ts";
 import { updateReads, updates } from "./updates.ts";
 import {
 	corporateVendorPromotion,
@@ -256,6 +258,7 @@ const engine = new Hono<WorkerEnv>()
 
 export const partnerApi = new Hono<WorkerEnv>();
 partnerApi.use("/api/engine/*", userStamp);
+partnerApi.route("/api/engine", territoryRadar);
 partnerApi.route("/api/engine", dealTours);
 partnerApi.route("/api/engine", dealSourceReads);
 partnerApi.route("/api/engine", leaseCandidates);
@@ -407,6 +410,7 @@ app.use(
 	jobStamp,
 );
 app.route("/jobs", jobLive);
+app.route("/jobs", territoryRadarJobs);
 app.route("/jobs", cadence);
 app.route("/jobs", nextDeals);
 app.route("/jobs", notificationReads);

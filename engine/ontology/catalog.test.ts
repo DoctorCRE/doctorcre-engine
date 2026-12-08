@@ -20,6 +20,10 @@ before(async () => {
 	);
 	// Rewind the current database to the schema the historical publications describe.
 	await db.query(`
+		drop table if exists next.territory_radar_delivery, next.territory_radar_item,
+			next.territory_radar_partner_state, next.territory_radar_run,
+			next.territory_radar_snapshot, next.territory_radar_source;
+		delete from next.job where slug in ('territory_radar', 'territory_radar_mail');
 		drop index next.doc_turn_question_trgm, next.doc_turn_answer_text_trgm;
 		drop trigger stamp_doc_turn_answer on next.doc_turn;
 		drop function next.stamp_doc_turn_answer();
@@ -955,3 +959,34 @@ test("practice types fold old values and publish their catalog only after approv
 		await db.query("set local search_path = pg_catalog");
 		await assertActiveCoverage();
 	}));
+
+test("the ontology catalog discovers the six radar tables with their record identities", async () => {
+	const fresh = copyTest();
+	try {
+		await fresh.setup();
+		const catalog = await readOntologyCatalog(fresh.db);
+		const radarTables = catalog
+			.filter(
+				({ kind, object }) =>
+					kind === "table" && object.startsWith("next.territory_radar_"),
+			)
+			.sort((left, right) => left.object.localeCompare(right.object))
+			.map(({ object, binding }) => [object, binding]);
+		assert.deepEqual(radarTables, [
+			[
+				"next.territory_radar_delivery",
+				{ identity: ["snapshot_id", "user_id"] },
+			],
+			["next.territory_radar_item", { identity: ["id"] }],
+			[
+				"next.territory_radar_partner_state",
+				{ identity: ["item_id", "user_id"] },
+			],
+			["next.territory_radar_run", { identity: ["id"] }],
+			["next.territory_radar_snapshot", { identity: ["id"] }],
+			["next.territory_radar_source", { identity: ["id"] }],
+		]);
+	} finally {
+		await fresh.cleanup();
+	}
+});

@@ -1,0 +1,50 @@
+{
+	"layer": {
+		"objectIdField": "OBJECTID",
+		"maxRecordCount": 2,
+		"advancedQueryCapabilities": {
+			"supportsPagination": true,
+			"supportsOrderBy": true
+		}
+	},
+	"count": { "count": 5 },
+	"pages": [
+		{
+			"features": [
+				{
+					"attributes": {
+						"OBJECTID": 17,
+						"PROJECT_NAME": "Example Bay Medical Office",
+						"CITY": "Panama City",
+						"ZIP5": "32401",
+						"RECEIVED_DATE": 1798588800000
+					}
+				},
+				{
+					"attributes": {
+						"OBJECTID": 18,
+						"PROJECT_NAME": "Example Bay Apartments",
+						"CITY": "Panama City",
+						"ZIP5": "32401",
+						"RECEIVED_DATE": 1798675200000
+					}
+				}
+			],
+			"exceededTransferLimit": true
+		},
+		{
+			"features": [
+				{
+					"attributes": {
+						"OBJECTID": 23,
+						"PROJECT_NAME": "Example Bay Shopping Center",
+						"CITY": "Panama City Beach",
+						"ZIP5": "32407",
+						"RECEIVED_DATE": 1798675200000
+					}
+				}
+			],
+			"exceededTransferLimit": true
+		}
+	]
+}
