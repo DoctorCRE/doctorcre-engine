@@ -83,7 +83,7 @@ body { background: var(--ground); color: var(--fg); }
   gap: 0 var(--space-5);
 }
 .invoice-column-head > :nth-child(4), .invoice-row > :nth-child(4) { padding-inline-start: var(--space-4); }
-.invoice-column-head { position: sticky; top: 0; z-index: 1; min-height: 28px; padding: 3px var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); background: var(--invoice-ground); color: var(--fg-muted); font-size: var(--font-size-1); }
+.invoice-column-head { position: sticky; top: 0; z-index: 1; min-height: 24px; padding: 2px var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); background: var(--invoice-ground); color: var(--fg-muted); font-size: var(--font-size-1); }
 .invoice-column-head > span:first-child { color: var(--fg); }
 .invoice-column-head > span:not(:first-child) { text-align: right; white-space: nowrap; }
 .invoice-column-head > span:nth-last-child(2) { text-align: left; }

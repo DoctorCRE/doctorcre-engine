@@ -215,7 +215,7 @@ html[data-first-paint] #appShell :is(.app-shell-search, [data-pref="theme"], #co
 .app-layout-main > main, .app-layout-main > .shell { max-width: none !important; width: 100% !important; padding: 0 !important; margin: 0 !important; box-sizing: border-box; }
 .app-layout-main .hero { margin-top: 0; }
 .app-layout-main footer { display: none; }
-.app-layout-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding: var(--space-2) var(--space-4); background: var(--ground); border-bottom: var(--hairline-width) solid var(--hairline); }
+.app-layout-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); min-width: 0; padding: 0 var(--space-4); background: var(--ground); border-bottom: var(--hairline-width) solid var(--hairline); }
 #appToolsSlot > [data-layout-slot=sidebar] { display: flex; flex-flow: row wrap; align-items: center; gap: var(--space-1) var(--space-2); width: auto; max-width: none; min-width: 0; margin: 0; padding: 0; border: 0; box-shadow: none; background: transparent; position: static; }
 #appToolsSlot :is([data-layout-slot] > div, .hero-meta, .controls) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
 #appToolsSlot :is(input, select) { width: auto; max-width: 10rem; }

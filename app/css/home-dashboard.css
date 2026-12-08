@@ -274,9 +274,6 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 /* Snooze and Drop overlay a row's end with the row's own square corners. */
 .home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-actions { border-radius: inherit; }
 /* Keep move rows neutral at rest across dark and light themes; the status pill and due label carry urgency cleanly. */
-.home-columns .inbox-row:has(> .inbox-copy > .home-tag-doc) { --rail: var(--status-warn); }
-.home-columns .inbox-row:has(> .inbox-copy > .home-tag-danger) { --rail: var(--status-danger); }
-.home-columns .inbox-row:has(> .inbox-copy > .home-tag-reply) { --rail: var(--accent); }
 .home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row:is(:has(> .inbox-copy > :is(.home-tag-doc, .home-tag-danger))):hover {
   background: var(--surface-2);
 }

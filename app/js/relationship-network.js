@@ -412,8 +412,62 @@ export function mountRelationshipNetwork({
     target
       .querySelectorAll("[data-node]")
       .forEach((b) => (b.onclick = () => open(b.dataset.node, b)));
-  const requestElkLayout = (paneWidth, graph) => {
-    if (!graph.nodes.length) return null;
+  const applyElkLayoutInPlace = (key, computed) => {
+    if (disposed || !snapshot) return;
+    const phone = window.matchMedia(TOUCH_LAYOUT).matches;
+    if (phone) return;
+    const view = filterNetwork(snapshot, currentFilters);
+    const graph = focusedNetwork(view, focus, limit);
+    const cols = networkColumns();
+    const paneWidth = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
+    if (layoutTopologyKey(paneWidth, graph) !== key) return;
+    const canvas = $("networkCanvas");
+    const svgEl = canvas.querySelector("svg");
+    const sceneEl = canvas.querySelector("#networkScene");
+    const edgesEl = canvas.querySelector("#networkEdges");
+    if (!svgEl || !sceneEl || !edgesEl) return;
+    const width = Math.max(paneWidth, computed.width);
+    const height = Math.max(NODE_HEIGHT + 72, computed.height);
+    const { visiblePositions, draggedIds } = mergeVisiblePositions({
+      nodes: graph.nodes,
+      cols,
+      width,
+      positions,
+      elk: computed,
+    });
+    svgEl.setAttribute("viewBox", `0 0 ${width} ${height}`);
+    sceneEl.setAttribute("transform", `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})`);
+    for (const g of canvas.querySelectorAll("[data-node]")) {
+      const p = visiblePositions.get(g.dataset.node);
+      if (p) g.setAttribute("transform", `translate(${p.x} ${p.y})`);
+    }
+    const lines = buildGraphLines({
+      edges: graph.edges,
+      visiblePositions,
+      elkRoutes: computed.routes,
+      draggedIds,
+      viewNodes: view.nodes,
+      width,
+      svg,
+    });
+    edgesEl.replaceChildren(...lines);
+    bindCanvasNodeHandlers({
+      canvas,
+      visiblePositions,
+      width,
+      height,
+      zoom,
+      cols,
+      positions,
+      open,
+      highlight,
+      getFocus: () => focus,
+      render,
+    });
+    highlight(focus);
+  };
+  const requestElkLayout = (paneWidth, graph, phone) => {
+    if (phone || !graph.nodes.length) return null;
     const key = layoutTopologyKey(paneWidth, graph);
     const cached = elkCache.get(key);
     if (cached || elkInFlight === key) return cached || null;
@@ -429,7 +483,7 @@ export function mountRelationshipNetwork({
       elkCache.set(key, computed);
       if (elkInFlight === key) {
         elkInFlight = "";
-        render();
+        applyElkLayoutInPlace(key, computed);
       }
     }, () => {
       if (elkInFlight === key) elkInFlight = "";
@@ -474,7 +528,7 @@ export function mountRelationshipNetwork({
     const cols = networkColumns(),
       paneWidth = Math.max(cols * COL_STEP + 20, $("networkCanvas").clientWidth);
     drawnWidth = $("networkCanvas").clientWidth;
-    const elk = requestElkLayout(paneWidth, graph);
+    const elk = requestElkLayout(paneWidth, graph, phone);
     const height = elk
       ? Math.max(NODE_HEIGHT + 72, elk.height)
       : Math.max(NODE_HEIGHT + 72, Math.ceil(graph.nodes.length / cols) * ROW_STEP + 52);
@@ -506,7 +560,7 @@ export function mountRelationshipNetwork({
           "aria-describedby": "networkSummary",
         },
           buildGraphDefs(svg),
-          svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, lines, nodes),
+          svg("g", { id: "networkScene", transform: `translate(${width * (1 - zoom) / 2} ${height * (1 - zoom) / 2}) scale(${zoom})` }, svg("g", { id: "networkEdges" }, lines), nodes),
         )
       : empty("No matching relationships"));
     $("networkSummary").textContent = canvasSummary(graph);
