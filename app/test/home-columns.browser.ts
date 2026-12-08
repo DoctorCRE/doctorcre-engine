@@ -985,6 +985,39 @@ for (const [width, height] of [
         `${await count.textContent()} fits its well`,
       );
     assert.ok(await snapshot.evaluate((node) => node.scrollWidth <= node.clientWidth));
+    const grid = await snapshot.locator(".home-snapshot-count").evaluateAll((wells) => ({
+      rows: new Set(wells.map((well) => Math.round(well.getBoundingClientRect().top))).size,
+      columns: new Set(wells.map((well) => Math.round(well.getBoundingClientRect().left))).size,
+    }));
+    assert.deepEqual(grid, { rows: 2, columns: 2 }, "the four wells form a 2×2 grid");
+  });
+
+for (const [width, height] of [
+  [1280, 640],
+  [1440, 900],
+] as const)
+  test(`At ${width}x${height} an Email title with a long hyphenated file name wraps inside its column`, async (t) => {
+    const title =
+      "Review sample-practice-second-floor-buildout-plan-revision-final-2026-11-30.pdf from the sample practice";
+    const page = await openHome(t, width, height, [], comingUpDates, {
+      ...dashboard,
+      inbox: group([reply(11, title)]),
+    });
+    const heading = page
+      .getByRole("region", { name: "Email", exact: true })
+      .getByRole("article")
+      .filter({ hasText: "sample-practice" })
+      .getByRole("heading", { level: 3 });
+    const fit = await heading.evaluate((node) => {
+      const box = node.getBoundingClientRect();
+      const words = [...node.querySelectorAll(".home-whole-word")].map((word) => word.getBoundingClientRect());
+      return {
+        scroll: node.scrollWidth - node.clientWidth,
+        spill: Math.max(0, ...words.map((word) => word.right - box.right)),
+      };
+    });
+    assert.deepEqual(fit, { scroll: 0, spill: 0 }, `the file name stays inside its column: ${JSON.stringify(fit)}`);
+    assert.equal(await heading.textContent(), title);
   });
 
 for (const [width, height] of [
@@ -1459,7 +1492,7 @@ for (const [width, height] of [
   [1440, 900],
   [1280, 640],
 ] as const)
-  test(`At ${width}x${height} a long reminder shows its whole title on the row and its full instruction when opened`, async (t) => {
+  test(`At ${width}x${height} a long reminder shows its whole title and full instruction on the row`, async (t) => {
     const page = await openHome(t, width, height);
     const row = page
       .getByRole("region", { name: "Your Moves", exact: true })
@@ -1468,7 +1501,12 @@ for (const [width, height] of [
     const title = row.getByRole("heading", { level: 3 });
     const caption = row.locator(".inbox-why");
     assert.equal(await title.textContent(), longTitle);
-    assert.equal(await caption.textContent(), "Example Dental");
+    // A cut title never hides the full instruction behind a click: the row shows it in full.
+    assert.equal(await caption.textContent(), `Example Dental · ${longInstruction}`);
+    assert.ok(
+      await caption.evaluate((node) => node.scrollHeight <= node.clientHeight + 1),
+      "the full instruction is not clipped",
+    );
     assert.ok(
       await title
         .locator("a")
@@ -1525,7 +1563,10 @@ for (const [width, height] of [
     const title = row.getByRole("heading", { level: 3 });
     const caption = row.locator(".inbox-why");
     assert.equal(await title.textContent(), longTitle);
-    assert.equal(await caption.textContent(), "Covers 3 reminders · Maya Example, Sam Example and Lee Example");
+    assert.equal(
+      await caption.textContent(),
+      `Covers 3 reminders · Maya Example, Sam Example and Lee Example · ${longInstruction}`,
+    );
     await row.getByRole("link", { name: longTitle }).click();
     const details = dialog.getByRole("region", { name: `Details for ${longTitle}` });
     await details.waitFor();

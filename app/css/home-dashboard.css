@@ -264,6 +264,8 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   overflow: visible;
   text-wrap: pretty;
 }
+/* An uncut title has no line end to protect, so a hyphenated name wider than its column wraps inside it. */
+.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-copy h3 .home-whole-word { white-space: normal; }
 /* The context line sits beside its floated tag, so a wrapped line stays aligned with the first. */
 .home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-copy > .inbox-why { display: flow-root; }
 /* Snooze and Drop overlay a row's end with the row's own square corners. */
@@ -335,9 +337,8 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
     /* The schedule takes the column's spare height; the board snapshots keep their counts' height. */
     grid-template-rows: minmax(0, 1fr) auto auto;
   }
-  /* On a short screen the Deal Board's wells sit in one row, so the schedule keeps room for its rows. */
+  /* On a short screen the board wells stay 2×2 but tighten, so the schedule keeps room for its rows. */
   @media (max-height: 760px) {
-    .home-deals-snapshot > .home-snapshot-counts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     .home-columns > .home-snapshot .home-snapshot-count { padding: var(--space-2); }
     .home-columns > .home-snapshot .home-snapshot-count > strong { font-size: var(--font-size-3); }
   }

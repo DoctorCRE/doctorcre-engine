@@ -3523,10 +3523,11 @@ test('Home reviews a review-only meeting in Inbox and keeps its row after the an
   const review = inboxReview(page, scheduledMeeting.key);
   const confirm = review.getByRole('button', { name: `Confirm ${title}`, exact: true });
   const preview = confirm.locator('span');
-  const clamp = () => preview.evaluate(node => getComputedStyle(node).webkitLineClamp);
-  assert.equal(await clamp(), '2');
+  // Your Moves reads a long meeting title in full, before and after it opens.
+  const whole = () => preview.evaluate(node => getComputedStyle(node).webkitLineClamp === 'none' && node.scrollHeight <= node.clientHeight + 1);
+  assert.ok(await whole(), 'the closed review shows its whole title');
   await confirm.press('Enter');
-  assert.equal(await clamp(), 'none');
+  assert.ok(await whole(), 'the opened review shows its whole title');
   await review.getByRole('combobox', { name: 'Deal', exact: true }).selectOption(meetingDeal.id);
   await review.getByRole('button', { name: 'It happened', exact: true }).click();
   await page.getByText('Meeting logged on Example Dental.', { exact: true }).waitFor();

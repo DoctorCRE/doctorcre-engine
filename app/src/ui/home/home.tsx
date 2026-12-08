@@ -1453,7 +1453,8 @@ function Inbox({
           ? "Today"
           : item.due_on &&
             (item.due_on.slice(0, 4) === today.slice(0, 4) ? thisYearDate : cardDate).format(new Date(item.due_on)));
-    const repeats = tile === "reminders" && repeatsTitle(item.title, presentation?.why);
+    // Only an exact repeat is dropped: a cut title keeps its full instruction on the row.
+    const repeats = tile === "reminders" && presentation?.why === item.title;
     const rowTag = redesigned && tile ? workTagForItem(item, partner, tile) : null;
     const tagClassName = rowTag ? `home-tag home-tag-${rowTag.tone}` : undefined;
     const line =
