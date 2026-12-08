@@ -578,8 +578,8 @@ button.client-portal-link:disabled { cursor: wait; }
 }
 
 @keyframes deal-workspace-enter {
-  from { opacity: 0.72; transform: translateY(5px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0.72; }
+  to { opacity: 1; }
 }
 .deal-workspace { width: 100%; max-width: none; min-width: 0; overflow-wrap: anywhere; }
 .deal-workspace:not([hidden]) { animation: deal-workspace-enter var(--duration-menu) var(--ease-out); }
