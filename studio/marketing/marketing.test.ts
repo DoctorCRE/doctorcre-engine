@@ -22,6 +22,7 @@ import {
 	rankFreshSignals,
 	type SlotTicket,
 	selectPresentationFormat,
+	type TerritorySignal,
 	territorySignal,
 } from "./signals.ts";
 import { draft, scopeKnowledgeForSlot, slot, weeklyContent } from "./weekly.ts";
@@ -407,6 +408,8 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 				return Response.json(brief);
 			case "/intake/marketing-spikes?since=2026-11-19":
 				return Response.json({ spikes: [spike] });
+			case "/intake/territory-signals?since=2026-11-19&owner=partner_a":
+				return Response.json({ signals: [] });
 			case "/intake/media?name=slides.pdf":
 				return Response.json({ document_id: id(11) }, { status: 201 });
 			case "/intake/posts":
@@ -491,6 +494,7 @@ test("weekly workflow preserves all attempts and submits unresolved AI and layou
 	assert.deepEqual(requests, [
 		"/intake/marketing-week?owner=partner_a&week=2026-11-30",
 		"/intake/marketing-spikes?since=2026-11-19",
+		"/intake/territory-signals?since=2026-11-19&owner=partner_a",
 		"/intake/media?name=slides.pdf",
 		"/intake/posts",
 	]);
@@ -539,6 +543,8 @@ test("a short caption with a declared numbered link passes writing checks and au
 				return Response.json(brief);
 			case "/intake/marketing-spikes":
 				return Response.json({ spikes: [spike] });
+			case "/intake/territory-signals":
+				return Response.json({ signals: [] });
 			case "/intake/posts": {
 				if (!request?.body) return Response.json({ posts: [] });
 				const submitted = body(request);
@@ -718,6 +724,8 @@ test("a weekly roster drafts with isolated knowledge and reports all failed part
 				return Response.json(brief);
 			case "/intake/marketing-spikes":
 				return Response.json({ spikes: [spike] });
+			case "/intake/territory-signals":
+				return Response.json({ signals: [] });
 			case "/intake/posts":
 				submissions.push(body(request));
 				return Response.json(
@@ -835,7 +843,8 @@ test("Territory Radar and external signals enforce their private command contrac
 		{ relevance: 101 },
 		{ confidence: "unknown" },
 		{ detected_at: "2026-12-02" },
-		{ source_url: "http://example.invalid" },
+		{ source_url: "ftp://example.invalid" },
+		{ signal_tier: 6 },
 		{ corridor: " " },
 		{ extra: true },
 	])
@@ -843,13 +852,21 @@ test("Territory Radar and external signals enforce their private command contrac
 			territorySignal.safeParse({ ...radarSignal, ...patch }).success,
 			false,
 		);
-	assert.equal(
-		territorySignal.safeParse({
-			...radarSignal,
-			detected_at: "2026-12-02T06:30:00-06:00",
-		}).success,
-		true,
-	);
+	for (const patch of [
+		{ detected_at: "2026-12-02T06:30:00-06:00" },
+		{ source_url: "http://example.invalid/filing" },
+		{
+			corridor_label: "Example Corridor",
+			jurisdiction: "Example County",
+			source_name: "Example County meetings",
+			story_key: "a".repeat(64),
+			signal_tier: 1,
+		},
+	])
+		assert.equal(
+			territorySignal.safeParse({ ...radarSignal, ...patch }).success,
+			true,
+		);
 	const external = {
 		title: "Example report",
 		notes: "Permit count",
@@ -944,6 +961,100 @@ test("fresh signal ranking favors official and recent relevant news and summariz
 			top_stage: "Permitting",
 			highest_relevance: 82,
 		},
+	]);
+});
+
+test("medical filings rank like healthcare, and one story or http source appears once", () => {
+	const row = (slug: string, patch: Partial<TerritorySignal>) => ({
+		...radarSignal,
+		confidence: "reported" as const,
+		relevance: 60,
+		title: slug,
+		source_url: `http://records.example.test/${slug}`,
+		...patch,
+	});
+	const { fresh_signals, corridor_summary } = rankFreshSignals({
+		territory: [
+			row("office", { category: "office" }),
+			row("retail", { category: "retail" }),
+			row("medical", {
+				category: "medical",
+				corridor: "pensacola",
+				corridor_label: "Example Corridor",
+				story_key: "a".repeat(64),
+			}),
+			row("medical follow-up", {
+				category: "medical",
+				corridor: "pensacola",
+				story_key: "a".repeat(64),
+			}),
+			row("covered", { category: "medical" }),
+		],
+		external: [],
+		spikes: [],
+		recentPosts: [
+			{ links: ["http://records.example.test/covered?utm_source=x"] },
+		],
+		now: instant,
+	});
+	assert.deepEqual(
+		fresh_signals.map((signal) => ("title" in signal ? signal.title : "")),
+		["medical", "retail", "office"],
+	);
+	assert.deepEqual(
+		corridor_summary.map(({ corridor, count }) => [corridor, count]),
+		[
+			["Example Corridor", 1],
+			["North Corridor", 2],
+		],
+	);
+});
+
+test("weekly drafting reads the owner's live radar unless a local command overrides it", async () => {
+	const live = {
+		...radarSignal,
+		category: "medical",
+		corridor: "pensacola",
+		corridor_label: "Example Corridor",
+		story_key: "a".repeat(64),
+		source_url: "http://records.example.test/clinic",
+	};
+	const plan = {
+		...weeklyPlan,
+		slots: [
+			slot.parse({
+				id: id(240),
+				social_account_id: id(8),
+				scheduled_at: "2026-12-08T17:00:00Z",
+				platform: "linkedin",
+				format: "text",
+			}),
+		],
+	};
+	const leads: unknown[] = [];
+	const adapters = {
+		...cleanAdapters,
+		doc: async ({ context }: { context: { fresh_signals: unknown[] } }) => {
+			leads.push(context.fresh_signals[0]);
+			return shortDraft;
+		},
+	};
+	const fromEngine = draftingIntake(brief, [], [live]);
+	await weeklyContent(fromEngine.intake, plan, adapters, instant);
+	assert.deepEqual(fromEngine.radarReads, [
+		"?since=2026-11-19&owner=partner_a",
+	]);
+	const local = draftingIntake(brief, [], [live]);
+	await weeklyContent(
+		local.intake,
+		plan,
+		{ ...adapters, territorySignals: async () => [radarSignal] },
+		instant,
+	);
+	assert.deepEqual(local.radarReads, []);
+	assert.deepEqual(leads, [
+		{ ...live, source_type: "territory" },
+		{ ...radarSignal, source_type: "territory" },
 	]);
 });
 
@@ -1550,14 +1661,23 @@ const cleanAdapters = {
 	imageDetect: async () => ({ score: 0, threshold: 0.5 }),
 	critic: async () => ({ provider: "fixture", findings: [] }),
 };
-function draftingIntake(weekly: object = brief, monthHistory: unknown[] = []) {
+function draftingIntake(
+	weekly: object = brief,
+	monthHistory: unknown[] = [],
+	radar: TerritorySignal[] = [],
+) {
 	const submissions: ReturnType<typeof body>[] = [];
+	const radarReads: string[] = [];
 	const intake = intakeClient(env, async (input, request) => {
-		switch (new URL(String(input)).pathname) {
+		const url = new URL(String(input));
+		switch (url.pathname) {
 			case "/intake/marketing-week":
 				return Response.json(weekly);
 			case "/intake/marketing-spikes":
 				return Response.json({ spikes: [] });
+			case "/intake/territory-signals":
+				radarReads.push(url.search);
+				return Response.json({ signals: radar });
 			case "/intake/media":
 				return Response.json({ document_id: id(800) });
 			case "/intake/posts": {
@@ -1573,7 +1693,7 @@ function draftingIntake(weekly: object = brief, monthHistory: unknown[] = []) {
 		}
 		throw new Error(String(input));
 	});
-	return { intake, submissions };
+	return { intake, submissions, radarReads };
 }
 
 test("slot tickets rotate by account and use Central quarters, scoped signals, and non-sales memory", async () => {

@@ -41,7 +41,7 @@ import {
 	selectPresentationFormat,
 	selectSlotTicket,
 	type TerritorySignal,
-	territorySignal,
+	territorySignalsResponse,
 } from "./signals.ts";
 
 const scoped = z.union([
@@ -814,16 +814,20 @@ export async function weeklyContent(
 		.toISOString()
 		.slice(0, 10);
 	const query = new URLSearchParams({ owner: plan.owner, week: plan.week });
-	const [weekly, { spikes }, publicFindings, radar, monthPosts] =
+	const radarQuery = new URLSearchParams({ since, owner: plan.owner });
+	const [weekly, { spikes }, publicFindings, territory, monthPosts] =
 		await Promise.all([
 			intake(`/intake/marketing-week?${query}`, brief),
 			intake(`/intake/marketing-spikes?since=${since}`, marketingSpikes),
 			adapters.signals(),
-			adapters.territorySignals?.() ?? [],
+			adapters.territorySignals?.() ??
+				intake(
+					`/intake/territory-signals?${radarQuery}`,
+					territorySignalsResponse,
+				).then(({ signals }) => signals),
 			facebookHistory(intake, plan.slots),
 		]);
 	const external = externalSignals.parse(publicFindings);
-	const territory = z.array(territorySignal).parse(radar);
 	const lessons = weekly.lessons.revisions.flatMap((entry) => {
 		const approved = knowledgeEntry.safeParse(entry);
 		return approved.success ? [approved.data] : [];
