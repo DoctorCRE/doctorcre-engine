@@ -3,7 +3,12 @@ import { appendFileSync, globSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+	regressionTargets,
+	regressionWorkers,
+} from "../app/scripts/regression-settings.ts";
+import {
 	changedFiles,
+	regressionFiles,
 	runApp,
 	runEngine,
 	selectTests,
@@ -22,10 +27,7 @@ export const browserFiles = (root = process.cwd()) =>
 		.filter((file) => !file.endsWith("-check.test.mjs"))
 		.sort();
 
-export const regressionFiles = (root = process.cwd()) =>
-	globSync("tests/regressions/**/*.e2e.ts", { cwd: join(root, "app") }).sort();
-
-export function balance(files, milliseconds, count, initialMilliseconds = []) {
+function fileWeights(files, milliseconds) {
 	const measured = Object.values(milliseconds);
 	const estimate = Math.max(
 		1,
@@ -33,10 +35,13 @@ export function balance(files, milliseconds, count, initialMilliseconds = []) {
 			measured.reduce((sum, value) => sum + value, 0) / measured.length,
 		) || 0,
 	);
-	const weights = files
-		.toSorted()
-		.map((file) => ({ file, ms: milliseconds[file] ?? estimate }))
-		.sort((a, b) => b.ms - a.ms);
+	return files.map((file) => ({ file, ms: milliseconds[file] ?? estimate }));
+}
+
+export function balance(files, milliseconds, count, initialMilliseconds = []) {
+	const weights = fileWeights(files.toSorted(), milliseconds).sort(
+		(a, b) => b.ms - a.ms,
+	);
 	const shards = Array.from({ length: count }, (_, index) => ({
 		shard: index + 1,
 		files: [],
@@ -56,6 +61,75 @@ function timing(root, path) {
 	return JSON.parse(readFileSync(join(root, path), "utf8"));
 }
 
+function queuedWallMilliseconds(files, timings, workers) {
+	const loads = Array(workers).fill(0);
+	for (const { ms } of fileWeights(files, timings)) {
+		loads[loads.indexOf(Math.min(...loads))] += ms;
+	}
+	return Math.max(...loads);
+}
+
+function nativeShards(files, timings) {
+	// A file this long can use the runner without competing with a second file.
+	const long = files.filter((file) => timings[file] > 220_000);
+	const regular = files.filter((file) => !long.includes(file));
+	const jobs = [
+		...long.map((file) => [file]),
+		...balance(regular, timings, 18).map((shard) => shard.files),
+	];
+	return jobs
+		.filter((files) => files.length)
+		.map((files, index) => ({
+			lane: "shard",
+			shard: index + 1,
+			files,
+			wallMilliseconds: 10_000 + queuedWallMilliseconds(files, timings, 2),
+			browsers: "chromium webkit",
+		}));
+}
+
+function regressionShards(files, timings) {
+	const jobs = regressionTargets.flatMap(({ name: target, width }) => {
+		const samples = timings[target];
+		const slices = files.flatMap((file) => {
+			const sample = samples[file];
+			if (!Array.isArray(sample)) return [];
+			return sample.map((wallMilliseconds, index) => ({
+				files: [file],
+				testShard: `${index + 1}/${sample.length}`,
+				wallMilliseconds,
+			}));
+		});
+		const wholeFiles = files.filter((file) => !Array.isArray(samples[file]));
+		const wholeFileTimings = Object.fromEntries(
+			Object.entries(samples).filter(([, sample]) => !Array.isArray(sample)),
+		);
+		const bucketCount = Math.min(
+			width === 390 ? 2 : 4,
+			Math.ceil(wholeFiles.length / regressionWorkers),
+		);
+		const buckets = balance(wholeFiles, wholeFileTimings, bucketCount)
+			.filter(({ files }) => files.length)
+			.map(({ files }) => ({
+				files,
+				// e2e queues file-target units in collection order.
+				wallMilliseconds: queuedWallMilliseconds(
+					files.toSorted(),
+					wholeFileTimings,
+					regressionWorkers,
+				),
+			}));
+		return [...slices, ...buckets].map((job) => ({ ...job, target }));
+	});
+	return jobs.map((job, index) => ({
+		...job,
+		shard: index + 1,
+		wallMilliseconds: job.wallMilliseconds + 4_000,
+		lane: "regressions",
+		browsers: "chromium",
+	}));
+}
+
 export function appBrowserShards({
 	root = process.cwd(),
 	browser = browserFiles(root),
@@ -71,33 +145,22 @@ export function appBrowserShards({
 	).milliseconds;
 	for (const [lane, samples] of Object.entries({
 		native: nativeTimings,
-		regressions: regressionTimings,
+		...Object.fromEntries(
+			regressionTargets.map(({ name }) => [name, regressionTimings[name]]),
+		),
 	})) {
 		if (
 			!samples ||
-			Object.values(samples).some((ms) => !Number.isSafeInteger(ms) || ms < 0)
+			Object.values(samples)
+				.flat()
+				.some((ms) => !Number.isSafeInteger(ms) || ms < 0)
 		) {
 			throw new Error(`Invalid ${lane} test timings`);
 		}
 	}
 	return [
-		...balance(browser, nativeTimings, 16).map((shard) => ({
-			...shard,
-			// Node queues whole files across two workers in the supplied order.
-			wallMilliseconds: Math.max(
-				...balance(shard.files, nativeTimings, 2).map(
-					({ milliseconds }) => milliseconds,
-				),
-			),
-			lane: "shard",
-			browsers: "chromium webkit",
-		})),
-		...balance(regressions, regressionTimings, 8).map((shard) => ({
-			...shard,
-			wallMilliseconds: shard.milliseconds,
-			lane: "regressions",
-			browsers: "chromium",
-		})),
+		...nativeShards(browser, nativeTimings),
+		...regressionShards(regressions, regressionTimings),
 	];
 }
 
@@ -194,15 +257,13 @@ if (import.meta.main && process.argv[2] === "--changed") {
 		changes,
 		engine: engineFiles(),
 		browser: browserFiles(),
-		regressions: regressionFiles(),
 	});
 	const { engine, browser } = matrices(selected);
-	const browserJobs = browser.filter(({ files }) => !files || files.length);
 	const output =
 		`app=${runApp(event, changes)}\n` +
 		`run_engine=${runEngine(event, changes)}\n` +
 		`engine=${JSON.stringify({ include: engine })}\n` +
-		`browser=${JSON.stringify({ include: browserJobs })}\n`;
+		`browser=${JSON.stringify({ include: browser })}\n`;
 	if (process.env.GITHUB_OUTPUT)
 		appendFileSync(process.env.GITHUB_OUTPUT, output);
 	else process.stdout.write(output);

@@ -6,22 +6,17 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
 	changedFiles,
+	regressionFiles,
 	runApp,
 	runEngine,
 	selectTests as select,
 } from "./ci-test-selection.mjs";
-import {
-	browserFiles,
-	engineFiles,
-	matrices,
-	regressionFiles,
-} from "./ci-test-shards.mjs";
+import { browserFiles, engineFiles, matrices } from "./ci-test-shards.mjs";
 
 const selectTests = (options) =>
 	select({
 		engine: engineFiles(),
 		browser: browserFiles(),
-		regressions: regressionFiles(),
 		...options,
 	});
 
@@ -58,12 +53,17 @@ test("Home pulls only its browser cases, regressions and shared smoke", () => {
 	assert.ok(
 		browser.every(({ lane }) => lane === "shard" || lane === "regressions"),
 	);
-	assert.deepEqual(
-		browser
-			.flatMap(({ files, lane }) => (lane === "regressions" ? files : []))
-			.sort(),
-		selection.regressions,
-	);
+	const regressionJobs = browser.filter(({ lane }) => lane === "regressions");
+	assert.equal(new Set(regressionJobs.map(({ target }) => target)).size, 4);
+	for (const target of new Set(regressionJobs.map((job) => job.target))) {
+		assert.deepEqual(
+			regressionJobs
+				.filter((job) => job.target === target)
+				.flatMap(({ files }) => files)
+				.sort(),
+			selection.regressions,
+		);
+	}
 });
 
 test("single-screen paths select the owning specs for each supported screen", () => {
@@ -121,6 +121,18 @@ test("single-screen paths select the owning specs for each supported screen", ()
 			selected.regressions.includes(`tests/regressions/${regression}`),
 			regression,
 		);
+		const jobs = matrices(selected).browser.filter(
+			({ lane }) => lane === "regressions",
+		);
+		assert.ok(
+			jobs.every(({ wallMilliseconds }) => wallMilliseconds <= 220_000),
+		);
+		for (const target of new Set(jobs.map((job) => job.target))) {
+			const files = jobs
+				.filter((job) => job.target === target)
+				.flatMap((job) => job.files);
+			assert.deepEqual([...new Set(files)].sort(), selected.regressions);
+		}
 	}
 });
 

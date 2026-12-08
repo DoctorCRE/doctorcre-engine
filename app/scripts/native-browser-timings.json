@@ -1,5 +1,5 @@
 {
-  "source": "GitHub Actions run 47959387846, top-level JUnit case and suite durations, with the CSV download spec retained from run 47252886926",
+  "source": "Top-level JUnit case and suite durations from Actions run 47959387846. The CSV download uses run 47252886926. The two longest files use run 47962632903.",
   "milliseconds": {
     "test/accounts-clarity-browser.test.mjs": 12455,
     "test/accounts-priority-browser.test.mjs": 27024,
@@ -107,7 +107,7 @@
     "test/doc-chat-b6-b7.browser.ts": 4672,
     "test/doc-chat-ergonomics.browser.ts": 19472,
     "test/doc-chat-management.browser.ts": 27600,
-    "test/doc-chat.browser.ts": 283470,
+    "test/doc-chat.browser.ts": 256809,
     "test/doc-presence-browser.test.mjs": 9264,
     "test/doc-request-route.test.mjs": 36,
     "test/doc-request-target.test.mjs": 15220,
@@ -143,7 +143,7 @@
     "test/home-next-step-touch-date-integrity-browser.test.mjs": 5230,
     "test/home-recorder-browser.test.mjs": 16663,
     "test/home-reminders-title.browser.ts": 6802,
-    "test/home-sections-browser.test.mjs": 266858,
+    "test/home-sections-browser.test.mjs": 249370,
     "test/ideal-client-profile-browser.test.mjs": 9158,
     "test/inbox-freshness-feedback-browser.test.mjs": 23098,
     "test/inbox-single-workspace-browser.test.mjs": 21388,

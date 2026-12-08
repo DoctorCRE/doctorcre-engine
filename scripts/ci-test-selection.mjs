@@ -1,4 +1,7 @@
 import { spawnSync } from "node:child_process";
+import { globSync } from "node:fs";
+import { join } from "node:path";
+import { regressionPattern } from "../app/scripts/regression-settings.ts";
 
 const screens = {
 	home: {
@@ -131,7 +134,16 @@ export function runEngine(event, changes) {
 	);
 }
 
-export function selectTests({ event, changes, engine, browser, regressions }) {
+export const regressionFiles = (root = process.cwd()) =>
+	globSync(regressionPattern, { cwd: join(root, "app") }).sort();
+
+export function selectTests({
+	event,
+	changes,
+	engine,
+	browser,
+	regressions = regressionFiles(),
+}) {
 	const full = { engine, browser, regressions };
 	if (
 		event !== "pull_request" ||

@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
+import { regressionTargets } from "../../app/scripts/regression-settings.ts";
 import { appBrowserShards } from "../ci-test-shards.mjs";
 
 const maxBrowserShardMs = 300_000;
@@ -99,6 +100,14 @@ function selfTest() {
 		milliseconds: { "engine/a.test.ts": 10, "engine/b.test.ts": 5 },
 		typeCheckWeight: 5,
 	};
+	const regressionSamples = (sample) => ({
+		milliseconds: Object.fromEntries(
+			regressionTargets.map(({ name }) => [
+				name,
+				{ "tests/regressions/example.e2e.ts": sample },
+			]),
+		),
+	});
 	try {
 		put(".perf-audit.json", config);
 		put("dist/worker.js", bundle);
@@ -108,9 +117,7 @@ function selfTest() {
 		put("app/scripts/native-browser-timings.json", {
 			milliseconds: { "test/example.browser.ts": 1 },
 		});
-		put("app/scripts/regression-timings.json", {
-			milliseconds: { "tests/regressions/example.e2e.ts": 1 },
-		});
+		put("app/scripts/regression-timings.json", regressionSamples([1, 2]));
 		for (const file of [
 			"engine/a.test.ts",
 			"engine/b.test.ts",
@@ -158,23 +165,19 @@ function selfTest() {
 		put("timings.json", { ...timings, typeCheckWeight: 0 });
 		assert.match(check(1, "--checks", "shards").failures.join(), /spreadMs/);
 		put("timings.json", timings);
-		for (const [lane, path, table] of [
-			["native", "test/example.browser.ts", "native-browser-timings.json"],
-			[
-				"regressions",
-				"tests/regressions/example.e2e.ts",
-				"regression-timings.json",
-			],
-		]) {
-			put(`app/scripts/${table}`, { milliseconds: { [path]: 300_000 } });
-			check(0, "--checks", "shards");
-			put(`app/scripts/${table}`, { milliseconds: { [path]: 300_001 } });
-			assert.match(
-				check(1, "--checks", "shards").failures.join(),
-				new RegExp(`${lane} shard 1.*300001 exceeds 300000`),
-			);
-			put(`app/scripts/${table}`, { milliseconds: { [path]: 300_000 } });
-		}
+		const nativeSamples = (ms) => ({
+			milliseconds: { "test/example.browser.ts": ms },
+		});
+		put("app/scripts/native-browser-timings.json", nativeSamples(290_000));
+		put("app/scripts/regression-timings.json", regressionSamples([296_000, 1]));
+		check(0, "--checks", "shards");
+		put("app/scripts/native-browser-timings.json", nativeSamples(290_001));
+		put("app/scripts/regression-timings.json", regressionSamples([296_001, 1]));
+		const overruns = check(1, "--checks", "shards").failures.join();
+		assert.match(overruns, /native shard 1.*300001 exceeds 300000/);
+		assert.match(overruns, /regressions shard 1 .*300001 exceeds 300000/);
+		put("app/scripts/native-browser-timings.json", nativeSamples(290_000));
+		put("app/scripts/regression-timings.json", regressionSamples([296_000, 1]));
 		put("engine/c.test.ts", "");
 		assert.match(
 			check(1, "--checks", "shards").failures.join(),
@@ -505,15 +508,18 @@ function shards(dir, config, failures) {
 
 function browserShards(dir, failures) {
 	return appBrowserShards({ root: dir }).map(
-		({ lane, shard, wallMilliseconds }) => {
+		({ lane, shard, target, testShard, wallMilliseconds }) => {
 			const name = lane === "shard" ? "native" : lane;
+			const scope = target
+				? ` (${target}${testShard ? ` ${testShard}` : ""})`
+				: "";
 			bound(
 				failures,
-				`App ${name} shard ${shard} wallMilliseconds`,
+				`App ${name} shard ${shard}${scope} wallMilliseconds`,
 				wallMilliseconds,
 				maxBrowserShardMs,
 			);
-			return { lane: name, shard, wallMilliseconds };
+			return { lane: name, shard, target, testShard, wallMilliseconds };
 		},
 	);
 }
