@@ -377,6 +377,7 @@ test("batched lists match the individual lists for every workspace and keep acco
 			assert.deepEqual(
 				board.deals.map(
 					({
+						card_attention,
 						open_actions,
 						client_actions,
 						timeline_facts,

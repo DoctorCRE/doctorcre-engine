@@ -15,13 +15,15 @@ const names = [
   "Example Dermatology Group",
   "Example Orthodontics – North / 5 Corners",
 ];
+const replyReason = "A client or broker email has had no answer for 2 working days.";
 const deals = Array.from({ length: 70 }, (_, n) => ({
   id: `00000000-0000-4000-8000-${String(n + 1).padStart(12, "0")}`,
   name: `${names[n % names.length]} ${n + 1}`,
   owner: n % 2 ? "joe" : "dell",
   phase: phases[n % phases.length],
   operating_state: "active",
-  attention: n % 5 === 0 ? { reason: "The revised proposal needs a decision." } : null,
+  attention: n % 5 === 0 ? { reason: replyReason } : null,
+  card_attention: n % 5 === 0 ? { label: "Reply due", reason: replyReason } : null,
   open_actions: [
     {
       id: `step-${n}`,
@@ -539,7 +541,7 @@ test("a Deals board attention badge is part of the deal's click target", async (
   const page = await browser.newPage({ viewport: { width: 1280, height: 640 } });
   const server = await openBoard(page);
   t.after(() => server.close());
-  const badge = page.locator(".deal-board-badge").filter({ hasText: "Needs attention" }).first();
+  const badge = page.locator(".deal-board-badge").filter({ hasText: "Reply due" }).first();
   const card = badge.locator("xpath=ancestor::article");
   const id = await card.getAttribute("data-id");
   assert.ok(id);

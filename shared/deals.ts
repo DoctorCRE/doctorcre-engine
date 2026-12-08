@@ -66,8 +66,11 @@ type NextDealSummary = DealSummary & {
 	phase_change: PhaseChange | null;
 };
 
+export type DealCardAttention = { label: string; reason: string };
+
 export type NextDealBoard = DealBoard & {
 	deals: (NextDealSummary & {
+		card_attention: DealCardAttention | null;
 		item_schema_version: typeof DEAL_ITEMS_VERSION;
 		next_step_required: boolean;
 		open_actions: {

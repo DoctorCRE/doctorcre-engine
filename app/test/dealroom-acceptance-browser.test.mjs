@@ -293,7 +293,7 @@ for (const width of [1440, 390]) {
     await page.goto(`${url}&filter=flagged`);
     await button(late.name).waitFor({ timeout: 3000 });
     assert.equal(await button(flagged.name).count(), 0, 'a stored flag is not attention');
-    assert.equal(await card(late).getByText('Needs attention', { exact: true }).isVisible(), true);
+    assert.equal(await card(late).locator('.deal-board-badge').count(), 0);
     assert.match(await page.locator('#boardLive').innerText(), /^1 open deals · 0 parked/);
 
     await page.goto(`${url}&owner=dell`);
@@ -301,7 +301,7 @@ for (const width of [1440, 390]) {
     assert.match(await page.locator('#boardLive').innerText(), /^1 open deals · 0 parked/);
 
     await page.goto(url);
-    await card(late).locator('.deal-board-badge[title="A next step is late."]').waitFor();
+    await card(late).waitFor();
     assert.equal(await card(flagged).locator('.deal-board-badge').count(), 0);
     assert.equal(await page.getByRole('region', { name: 'Prospects', exact: true }).isVisible(), true);
     const phases = ['Research', 'Site Selection', 'Negotiating', 'Legal', 'Due Diligence', 'Closing'];
@@ -321,7 +321,6 @@ for (const width of [1440, 390]) {
     await button(late.name).click();
     await panel.getByRole('list', { name: 'Open steps' }).getByText(date, { exact: false }).waitFor();
     await panel.getByRole('list', { name: 'Suggested steps' }).getByText(date, { exact: false }).waitFor();
-    // The board badge carries the engine's attention; the deal page has no attention banner.
     const attention = panel.getByRole('region', { name: 'Next steps' }).getByText(/Needs attention/);
     assert.equal(await attention.count(), 0);
 
@@ -875,7 +874,7 @@ for (const { code, hint, message } of [
 });
 
 for (const width of [1440, 390]) {
-  test(`Board shows the engine's attention and detail labels both next steps at ${width}px`, async t => {
+  test(`Board keeps late steps in the list and detail labels both next steps at ${width}px`, async t => {
     const page = await dealPages(t).newPage({ viewport: { width, height: 900 }, timezoneId: 'America/Los_Angeles' });
     await page.clock.setFixedTime(new Date('2026-11-19T06:30:00Z'));
     await page.request.post(`${origin}/api/test/seed`, { data: { namespace: `owner-next-step-${width}`, viewer: 'joe', reset: true } });
@@ -961,13 +960,14 @@ for (const width of [1440, 390]) {
       const empty = page.locator(`article[data-id="${checklistOnly.id}"]`);
       const onlyStep = page.locator(`article[data-id="${singleStep.id}"]`);
       if (view === 'Board') {
-        assert.equal(visibleText.replace(/\s+/g, ' '), `${deal.name} Needs attention D Owner: Dell`);
-        assert.equal(await card.locator('.deal-board-badge[title="A next step is late."]').count(), 1);
+        assert.equal(visibleText.replace(/\s+/g, ' '), `${deal.name} D Owner: Dell`);
+        assert.equal(await card.locator('.deal-board-badge').count(), 0);
         assert.equal((await empty.innerText()).replace(/\s+/g, ' '), `${checklistOnly.name} D Owner: Dell`);
         assert.equal((await onlyStep.innerText()).replace(/\s+/g, ' '), `${singleStep.name} D Owner: Dell`);
         const flaggedCard = page.locator(`article[data-id="${flagged.id}"]`);
         assert.equal((await flaggedCard.innerText()).replace(/\s+/g, ' '), `${flagged.name} D Owner: Dell`, 'a stored flag is not attention');
       } else {
+        assert.equal(await card.getByText('Needs attention', { exact: true }).isVisible(), true);
         assert.match(visibleText, /Send the floor plan.*Due Nov 18.*1 day late/s);
         assert.doesNotMatch(visibleText, /Call the architect|\d+ days late|overdue|Still needed|Last:/);
         assert.equal(await card.locator('.auto-move time').innerText(), 'Mon, Nov 16, 2026');
