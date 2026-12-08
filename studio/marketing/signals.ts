@@ -274,7 +274,7 @@ type Presentation = z.infer<typeof presentation>;
 export const platform = z.enum(["linkedin", "instagram", "facebook", "x"]);
 type Platform = z.infer<typeof platform>;
 
-export const hookArchetype = z.enum([
+const hookArchetypes = [
 	"self_selection",
 	"math_teardown",
 	"territory_signal",
@@ -283,7 +283,8 @@ export const hookArchetype = z.enum([
 	"caller_qa",
 	"open_question",
 	"strategy_postmortem",
-]);
+] as const;
+export const hookArchetype = z.enum(hookArchetypes);
 const salesRungs = [
 	"rung_1_diagnostic",
 	"rung_2_review",
@@ -332,37 +333,58 @@ function rotate<const Values extends readonly [unknown, ...unknown[]]>(
 	values: Values,
 	index: number,
 ): Values[number] {
-	return values[index % values.length] ?? values[0];
+	return values.at(index % values.length) ?? values[0];
 }
 
 export function selectSlotTicket({
 	platform,
 	scheduled_at,
+	social_account_id,
 	presentation,
-	history,
+	recordedHistory,
+	draftedHistory,
+	weekSlotIndex,
 	signal,
 }: {
 	platform: Platform;
 	scheduled_at: string;
+	social_account_id: string;
 	presentation: Presentation | undefined;
-	history: readonly SlotMemory[];
+	recordedHistory: readonly SlotMemory[];
+	draftedHistory: readonly SlotMemory[];
+	weekSlotIndex: number;
 	signal: FreshSignal | undefined;
 }): SlotTicket {
-	const hooks = history.map(({ hook_archetype }) => hook_archetype);
+	const accountOffset = [...social_account_id].reduce(
+		(hash, character) => (Math.imul(31, hash) + character.charCodeAt(0)) >>> 0,
+		0,
+	);
+	const rotationIndex = weekSlotIndex + accountOffset;
+	const history = [...recordedHistory, ...draftedHistory];
+	const hooks = history.flatMap(({ hook_archetype }) =>
+		hook_archetype ? [hook_archetype] : [],
+	);
 	const recentSelfSelection = hooks.slice(-4).includes("self_selection");
 	const hookRank = (hook: SlotTicket["hook_archetype"]) =>
 		hook === hooks.at(-1) || (hook === "self_selection" && recentSelfSelection)
 			? Number.POSITIVE_INFINITY
 			: hooks.lastIndexOf(hook);
-	const hook_archetype = hookArchetype.options.reduce((best, candidate) =>
-		hookRank(candidate) < hookRank(best) ? candidate : best,
-	);
+	const hook_archetype = recordedHistory.some(
+		({ hook_archetype }) => hook_archetype,
+	)
+		? hookArchetypes.reduce((best, candidate) =>
+				hookRank(candidate) < hookRank(best) ? candidate : best,
+			)
+		: rotate(hookArchetypes, rotationIndex);
+	const offerIndex = recordedHistory.some(({ offer_rung }) => offer_rung)
+		? history.length
+		: rotationIndex;
 	const recentOffer = history
 		.slice(-3)
 		.some(({ offer_rung }) => offer_rung && offer_rung !== "none");
 	const offer_rung =
-		history.length % 4 === 3 && !recentOffer
-			? rotate(salesRungs, Math.floor(history.length / 4))
+		(offerIndex + 1) % 4 === 0 && !recentOffer
+			? rotate(salesRungs, Math.floor(offerIndex / 4))
 			: "none";
 	const month = Number(centralDate.format(new Date(scheduled_at)).slice(5, 7));
 	const [seasonal_quarter, quarter_trigger_hint] = rotate(

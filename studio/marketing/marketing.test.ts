@@ -20,6 +20,7 @@ import {
 	externalSignal,
 	hookArchetype,
 	rankFreshSignals,
+	type SlotTicket,
 	selectPresentationFormat,
 	territorySignal,
 } from "./signals.ts";
@@ -1599,10 +1600,7 @@ test("slot tickets rotate by account and use Central quarters, scoped signals, a
 		notes: "A public hearing has been announced.",
 		url: `${origin}/zoning`,
 	};
-	type Ticket = Parameters<
-		Parameters<typeof weeklyContent>[2]["doc"]
-	>[0]["slot"]["slot_ticket"];
-	const tickets: Ticket[] = [];
+	const tickets: SlotTicket[] = [];
 	await weeklyContent(
 		draftingIntake({ ...brief, posts: history }).intake,
 		{ ...weeklyPlan, slots: slots.toReversed() },
@@ -1627,7 +1625,6 @@ test("slot tickets rotate by account and use Central quarters, scoped signals, a
 	assert.equal(secondX.primary_signal_id, undefined);
 	assert.equal(firstX.presentation_format, "text");
 	assert.equal(linkedin.vertical, "referral_partner");
-	assert.equal(linkedin.hook_archetype, "self_selection");
 	assert.ok(new Set(account.map(({ vertical }) => vertical)).size > 1);
 	assert.deepEqual(
 		new Set(account.map(({ awareness_stage }) => awareness_stage)),
@@ -1661,6 +1658,90 @@ test("slot tickets rotate by account and use Central quarters, scoped signals, a
 		);
 });
 
+for (const cadence of [1, 2, 3]) {
+	test(`slot tickets rotate across weeks with ${cadence} weekly posts per account and Engine history`, async () => {
+		const accounts = [id(230), id(231)];
+		const tickets = new Map<string, SlotTicket[]>();
+		const history = [];
+		for (let weekIndex = 0; weekIndex < 8; weekIndex++) {
+			const monday = Date.UTC(2026, 11, 14 + weekIndex * 7);
+			const week = new Date(monday).toISOString().slice(0, 10);
+			const slots = accounts.flatMap((social_account_id, accountIndex) =>
+				[15, 89, 173.5].slice(0, cadence).map((hours, position) =>
+					slot.parse({
+						id: id(1_000 + weekIndex * 6 + accountIndex * 3 + position),
+						social_account_id,
+						scheduled_at: new Date(monday + hours * 3_600_000).toISOString(),
+						platform: "linkedin",
+						format: "text",
+					}),
+				),
+			);
+			await weeklyContent(
+				draftingIntake({
+					...brief,
+					posts: history.slice(-4 * cadence * accounts.length),
+				}).intake,
+				{ ...weeklyPlan, week, slots: slots.toReversed() },
+				{
+					...cleanAdapters,
+					doc: async ({ slot: { social_account_id, slot_ticket } }) => {
+						const accountTickets = tickets.get(social_account_id) ?? [];
+						accountTickets.push(slot_ticket);
+						tickets.set(social_account_id, accountTickets);
+						return shortDraft;
+					},
+				},
+				new Date(monday),
+			);
+			history.push(
+				...slots.map(
+					({ id, social_account_id, scheduled_at, platform, format }) => ({
+						id,
+						social_account_id,
+						scheduled_at,
+						platform,
+						format,
+						status: "published",
+						text: { body: shortDraft.caption.text },
+					}),
+				),
+			);
+		}
+
+		assert.notEqual(
+			tickets.get(id(230))?.[0]?.hook_archetype,
+			tickets.get(id(231))?.[0]?.hook_archetype,
+		);
+		for (const accountTickets of tickets.values()) {
+			assert.equal(accountTickets.length, 8 * cadence);
+			const hooks = accountTickets.map(({ hook_archetype }) => hook_archetype);
+			assert.deepEqual(new Set(hooks), new Set(hookArchetype.options));
+			assert.ok(hooks.every((hook, index) => hook !== hooks[index - 1]));
+			assert.ok(
+				hooks.filter((hook) => hook === "self_selection").length <=
+					hooks.length * 0.2,
+			);
+
+			const offers = accountTickets.map(({ offer_rung }) => offer_rung);
+			assert.ok(
+				offers.filter((offer) => offer === "none").length >=
+					offers.length * 0.7,
+			);
+			assert.ok(offers.some((offer) => offer !== "none"));
+			assert.ok(
+				offers.every(
+					(offer, index) =>
+						offer === "none" ||
+						offers
+							.slice(Math.max(0, index - 3), index)
+							.every((prior) => prior === "none"),
+				),
+			);
+		}
+	});
+}
+
 test("approved knowledge is sliced by job, channel, media, and partner before Doc sees it", async () => {
 	const entry = (
 		n: number,
@@ -1693,6 +1774,34 @@ test("approved knowledge is sliced by job, channel, media, and partner before Do
 		topic: "marketing_voice",
 		owner: "partner_b",
 	});
+	const learning = { topic: "marketing_learning" } as const;
+	const generalLearning = entry(212, "Renewal examples", learning);
+	const instagramLearning = entry(213, "Instagram opening lesson", learning);
+	const xLearning = entry(214, "Short openings", {
+		...learning,
+		platforms: ["x"],
+		jobs: ["organic"],
+	});
+	const paidLearning = entry(215, "Paid ads lesson", learning);
+	const paidOnlyLearning = entry(216, "Budget lesson", {
+		...learning,
+		jobs: ["paid_ads"],
+	});
+	const learnings = [
+		generalLearning,
+		instagramLearning,
+		xLearning,
+		paidLearning,
+		paidOnlyLearning,
+	];
+	assert.deepEqual(
+		scopeKnowledgeForSlot(learnings, { platform: "instagram", job: "organic" }),
+		[generalLearning, instagramLearning],
+	);
+	assert.deepEqual(
+		scopeKnowledgeForSlot(learnings, { platform: "x", job: "organic" }),
+		[generalLearning, xLearning],
+	);
 	const fuel = [instagram, linkedin, paid, gbp, conversion];
 	const knowledge = [claims, voice, visuals, general, dm, other];
 	assert.deepEqual(
@@ -1713,7 +1822,7 @@ test("approved knowledge is sliced by job, channel, media, and partner before Do
 	const { intake } = draftingIntake({
 		...brief,
 		fuel,
-		lessons: { ...brief.lessons, revisions: [paid, general] },
+		lessons: { ...brief.lessons, revisions: [paid, general, ...learnings] },
 	});
 	await weeklyContent(
 		intake,
@@ -1742,14 +1851,22 @@ test("approved knowledge is sliced by job, channel, media, and partner before Do
 			doc: async ({ context, slot }) => {
 				const isInstagram = slot.platform === "instagram";
 				assert.deepEqual(context.brief.fuel, isInstagram ? [instagram] : []);
-				assert.deepEqual(context.brief.lessons.revisions, [general]);
+				const activeLearning = isInstagram ? instagramLearning : xLearning;
+				assert.deepEqual(context.brief.lessons.revisions, [
+					general,
+					generalLearning,
+					activeLearning,
+				]);
 				assert.deepEqual(
 					new Set(context.knowledge),
-					new Set(
-						isInstagram
-							? [instagram, general, claims, voice, visuals]
-							: [general, claims, voice],
-					),
+					new Set([
+						general,
+						generalLearning,
+						activeLearning,
+						claims,
+						voice,
+						...(isInstagram ? [instagram, visuals] : []),
+					]),
 				);
 				return shortDraft;
 			},
@@ -2085,3 +2202,47 @@ for (const scenario of [
 		assert.equal(submissions.length, 1);
 	});
 }
+
+test("prepared Instagram carousels save without slide headline findings", async () => {
+	const { intake, submissions } = draftingIntake();
+	const media = ["first.jpg", "second.jpg"].map((file) => ({
+		file,
+		content_type: "image/jpeg",
+		origin: "local",
+	}));
+	const carousel = slot.parse({
+		...planned,
+		platform: "instagram",
+		format: "photo_set",
+		media,
+	});
+	let attempts = 0;
+	await weeklyContent(
+		intake,
+		{ ...weeklyPlan, slots: [carousel] },
+		{
+			...cleanAdapters,
+			doc: async () => {
+				attempts++;
+				return shortDraft;
+			},
+			render: async ({ media }) => ({
+				files: media.map(({ file, content_type, origin }) => ({
+					name: file,
+					bytes: new Uint8Array([1]),
+					contentType: content_type,
+					origin,
+				})),
+				slides: media.map(() => ({
+					clearance: 48,
+					overflow: false,
+					min_contrast: 6,
+				})),
+			}),
+		},
+		instant,
+	);
+	assert.equal(attempts, 1);
+	assert.equal(submissions.length, 1);
+	assert.deepEqual(submissions[0]?.approval_reasons, []);
+});

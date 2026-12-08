@@ -25,6 +25,7 @@ import { externalSignals, territorySignal } from "./signals.ts";
 import {
 	draft,
 	exemplars,
+	hasTemplateCopy,
 	knowledgeEntry,
 	type Media,
 	slot,
@@ -262,8 +263,10 @@ function adapters(
 							),
 				);
 			}
-			const hasTemplateCopy = slot.template && draft.slides.length > 0;
-			if (slot.format === "video" || (!draft.visual && !hasTemplateCopy))
+			if (
+				slot.format === "video" ||
+				(!draft.visual && !hasTemplateCopy(slot, draft))
+			)
 				return { files, slides };
 			const visual = draft.visual;
 			const brand =

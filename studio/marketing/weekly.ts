@@ -259,7 +259,6 @@ export function scopeKnowledgeForSlot(
 		)
 			return false;
 		if (entry.jobs && !entry.jobs.includes(job)) return false;
-		if (entry.topic === "marketing_learning") return false;
 		const title = entry.title;
 		const samePlatform =
 			entry.platforms ||
@@ -518,6 +517,10 @@ async function checkVisuals(
 	return checks;
 }
 
+export function hasTemplateCopy(slot: Slot, draft: Draft) {
+	return Boolean(slot.template) && draft.slides.length > 0;
+}
+
 function visualOpeningFindings(
 	planned: Slot,
 	output: Draft,
@@ -529,7 +532,9 @@ function visualOpeningFindings(
 			: [output.visual.headline]
 		: output.slides.map(({ text }) => text.split(/\r?\n/u, 1)[0] ?? "");
 	if (planned.platform === "instagram" && planned.format === "photo_set")
-		return instagramCoverFindings(headlines, slideCount);
+		return output.visual || hasTemplateCopy(planned, output)
+			? instagramCoverFindings(headlines, slideCount)
+			: [];
 	const opener =
 		output.caption.text.trimStart().split(/(?<=[.!?])\s|\r?\n/u, 1)[0] ?? "";
 	return planned.format === "video" &&
@@ -854,11 +859,27 @@ export async function weeklyContent(
 			.map(({ code }) => code),
 	);
 	const posts = [];
-	for (const planned of plan.slots.toSorted(
-		(a, b) =>
-			Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) ||
-			a.id.localeCompare(b.id),
-	)) {
+	const recordedPostCount = history.length;
+	const accountWeeks = new Map<string, { count: number }>();
+	const sequencedSlots = plan.slots
+		.toSorted(
+			(a, b) =>
+				Date.parse(a.scheduled_at) - Date.parse(b.scheduled_at) ||
+				a.id.localeCompare(b.id),
+		)
+		.map((planned) => {
+			const date = Date.parse(
+				centralDate.format(new Date(planned.scheduled_at)),
+			);
+			const week = Math.floor((date - Date.UTC(1970, 0, 5)) / (7 * 86_400_000));
+			const key = `${planned.social_account_id}:${week}`;
+			const accountWeek = accountWeeks.get(key) ?? { count: 0 };
+			const position = accountWeek.count;
+			accountWeek.count += 1;
+			accountWeeks.set(key, accountWeek);
+			return { planned, week, accountWeek, position };
+		});
+	for (const { planned, week, accountWeek, position } of sequencedSlots) {
 		const ranked = rankFreshSignals({
 			territory,
 			external,
@@ -884,20 +905,21 @@ export async function weeklyContent(
 		const brand_terms = [
 			...new Set([...(plan.brand_terms ?? []), ...(planned.brand_terms ?? [])]),
 		];
-		const prior = history.filter(
-			(post) =>
-				post.social_account_id === planned.social_account_id &&
-				post.status !== "cancelled" &&
-				post.status !== "failed" &&
-				post.id !== planned.id &&
-				(!post.scheduled_at ||
-					Date.parse(post.scheduled_at) <= Date.parse(planned.scheduled_at)),
-		);
+		const isPrior = (post: HistoricalPost) =>
+			post.social_account_id === planned.social_account_id &&
+			post.status !== "cancelled" &&
+			post.status !== "failed" &&
+			post.id !== planned.id &&
+			(!post.scheduled_at ||
+				Date.parse(post.scheduled_at) <= Date.parse(planned.scheduled_at));
 		const slot_ticket = selectSlotTicket({
 			platform: planned.platform,
 			scheduled_at: planned.scheduled_at,
+			social_account_id: planned.social_account_id,
 			presentation: recommended_presentation,
-			history: prior,
+			recordedHistory: history.slice(0, recordedPostCount).filter(isPrior),
+			draftedHistory: history.slice(recordedPostCount).filter(isPrior),
+			weekSlotIndex: week * accountWeek.count + position,
 			signal: ranked.fresh_signals[0],
 		});
 		const scope = {
