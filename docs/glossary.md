@@ -70,3 +70,9 @@ Use the partners' words when a record or action is named. See [business record b
 - **Playbook.** Approved deal workflow guidance and applicable evidence. It advises the partner on decisions.
 - **To-do.** A piece of planned workflow work with a consistent identity across approved wording revisions.
 - **Knowledge revision.** A sourced version of guidance or a fact. Current approved guidance and historical lessons have distinct authority.
+
+## Territory Radar
+
+- **Corridor.** An area used to group development signals for weekly review. A signal can belong to a corridor before it can be linked to a market.
+- **Signal.** A development clue from one public source, such as an agenda entry, permit notice, or headline.
+- **Story.** Signals from one or more sources about the same development.
