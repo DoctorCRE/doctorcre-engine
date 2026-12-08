@@ -77,15 +77,15 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
-test("schedules four Chromium regression shards without native browser files", () => {
+test("schedules eight Chromium regression shards without native browser files", () => {
 	const { browser } = matrices([], []);
 	assert.deepEqual(
 		browser.filter(({ lane }) => lane === "regressions"),
-		[
-			{ lane: "regressions", shard: 1, total: 4, browsers: "chromium" },
-			{ lane: "regressions", shard: 2, total: 4, browsers: "chromium" },
-			{ lane: "regressions", shard: 3, total: 4, browsers: "chromium" },
-			{ lane: "regressions", shard: 4, total: 4, browsers: "chromium" },
-		],
+		[1, 2, 3, 4, 5, 6, 7, 8].map((shard) => ({
+			lane: "regressions",
+			shard,
+			total: 8,
+			browsers: "chromium",
+		})),
 	);
 });

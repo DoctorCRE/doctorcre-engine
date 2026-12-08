@@ -1,5 +1,10 @@
 import { appendFileSync, globSync, readFileSync } from "node:fs";
-import { changedFiles, runApp, selectTests } from "./ci-test-selection.mjs";
+import {
+	changedFiles,
+	runApp,
+	runEngine,
+	selectTests,
+} from "./ci-test-selection.mjs";
 
 export const engineFiles = () =>
 	globSync("engine/**/*.test.ts")
@@ -60,10 +65,10 @@ export function matrices(engine = engineFiles(), browser = browserFiles()) {
 				browsers: "chromium webkit",
 			})),
 			{ lane: "journeys", browsers: "chromium" },
-			...Array.from({ length: 4 }, (_, index) => ({
+			...Array.from({ length: 8 }, (_, index) => ({
 				lane: "regressions",
 				shard: index + 1,
-				total: 4,
+				total: 8,
 				browsers: "chromium",
 			})),
 			{ lane: "performance", browsers: "chromium webkit" },
@@ -82,15 +87,13 @@ if (import.meta.main) {
 		browser: browserFiles(),
 	});
 	const { engine, browser } = matrices(selected.engine, selected.browser);
-	const engineJobs = engine.filter(
-		({ shard, files }) => shard === 1 || files.length,
-	);
 	const browserJobs = browser.filter(
 		({ lane, files }) => lane !== "shard" || files.length,
 	);
 	const output =
 		`app=${runApp(event, changes)}\n` +
-		`engine=${JSON.stringify({ include: engineJobs })}\n` +
+		`run_engine=${runEngine(event, changes)}\n` +
+		`engine=${JSON.stringify({ include: engine })}\n` +
 		`browser=${JSON.stringify({ include: browserJobs })}\n`;
 	if (process.env.GITHUB_OUTPUT)
 		appendFileSync(process.env.GITHUB_OUTPUT, output);

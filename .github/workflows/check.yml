@@ -18,6 +18,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       app: ${{ steps.shards.outputs.app }}
+      run_engine: ${{ steps.shards.outputs.run_engine }}
       engine: ${{ steps.shards.outputs.engine }}
       browser: ${{ steps.shards.outputs.browser }}
     steps:
@@ -97,6 +98,7 @@ jobs:
   engine:
     name: engine (shard ${{ matrix.shard }})
     needs: changes
+    if: needs.changes.outputs.run_engine == 'true'
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.engine) }}
@@ -391,6 +393,7 @@ jobs:
           CHANGES: ${{ needs.changes.result }}
           ENGINE_STATIC: ${{ needs.engine-static.result }}
           ENGINE: ${{ needs.engine.result }}
+          RUN_ENGINE: ${{ needs.changes.outputs.run_engine }}
           RUN_APP: ${{ needs.changes.outputs.app }}
           APP_STATIC: ${{ needs.app-static.result }}
           APP_UNIT: ${{ needs.app-unit.result }}
@@ -399,7 +402,11 @@ jobs:
         run: |
           test "$CHANGES" = success
           test "$ENGINE_STATIC" = success
-          test "$ENGINE" = success
+          case "$RUN_ENGINE" in
+            true) test "$ENGINE" = success ;;
+            false) test "$ENGINE" = skipped ;;
+            *) exit 1 ;;
+          esac
           case "$RUN_APP" in
             true) expected=success ;;
             false) expected=skipped ;;
