@@ -329,7 +329,7 @@ export async function mountHomeTodayPanel(
       data = dated;
       const partners = data?.partners ?? [];
       if (!partners.some((p) => p.slug === scope)) scope = "all";
-      const options = [{ slug: "all", label: "Both" }, ...partners.map((p) => ({ slug: p.slug, label: firstName(p) }))];
+      const options = [{ slug: "all", label: "All" }, ...partners.map((p) => ({ slug: p.slug, label: firstName(p) }))];
       paint(owners, ...options.map((o) => element("button", { type: "button", value: o.slug }, o.label)));
       paintOwnerSelection();
       owners.hidden = !partners.length;

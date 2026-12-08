@@ -1,4 +1,5 @@
 export { mountIntroductionRequest } from "./introduction-request";
+export { layoutRelationshipGraph, roundedOrthogonalPath } from "./relationship-graph-layout";
 
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";

@@ -555,11 +555,11 @@ function Marketing({ tabsHost }: { tabsHost: HTMLElement | null }) {
   const weekLabel = week === mondayOf(today) ? "This week" : `Week of ${centralDay(`${week}T12:00:00Z`)}`;
   const weekControl = (
     <div className="marketing-week">
-      <button className="btn btn-quiet" type="button" onClick={() => setWeek(shiftWeek(week, -1))}>
+      <button className="btn btn-quiet marketing-week-step" type="button" onClick={() => setWeek(shiftWeek(week, -1))}>
         Previous week
       </button>
-      <span>{weekLabel}</span>
-      <button className="btn btn-quiet" type="button" onClick={() => setWeek(shiftWeek(week, 1))}>
+      <span className="marketing-week-current">{weekLabel}</span>
+      <button className="btn btn-quiet marketing-week-step" type="button" onClick={() => setWeek(shiftWeek(week, 1))}>
         Next week
       </button>
     </div>

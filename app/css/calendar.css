@@ -87,9 +87,9 @@
 .cal-day-open { display: flex; align-items: center; gap: var(--space-1); align-self: stretch; min-height: 24px; padding: 0 2px; border: 0; border-radius: var(--radius-1); background: none; color: var(--fg-muted); font: var(--font-weight-strong) var(--font-size-1)/1 var(--font-text); font-variant-numeric: tabular-nums; cursor: pointer; }
 .cal-day-open:focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 1px; }
 .cal-grid[data-view="month"] .cal-day-weekday { display: none; }
-.cal-day-num { display: inline-grid; place-items: center; min-width: 24px; height: 24px; padding: 0 var(--space-1); border-radius: var(--radius-round); color: var(--fg); }
+.cal-day-num { display: inline-grid; align-items: center; justify-content: start; min-width: 24px; height: 24px; padding: 0; border-radius: var(--radius-round); color: var(--fg); }
 /* The focus ring's orange rims today's mark: the same as its fill in dark, a 3:1 edge on the light surface. */
-.cal-day[data-today="true"] .cal-day-num { background: var(--accent); color: var(--on-accent); box-shadow: inset 0 0 0 2px var(--focus-ring); }
+.cal-day[data-today="true"] .cal-day-num { justify-content: center; place-items: center; width: 24px; padding: 0; background: var(--accent); color: var(--on-accent); box-shadow: inset 0 0 0 2px var(--focus-ring); }
 
 .cal-chips { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-1); margin: 0; padding: 0; list-style: none; container-type: inline-size; }
 .cal-grid[data-view="month"] .cal-chips > [data-overflow] { display: none; }
@@ -250,6 +250,7 @@
 .cal-list-filters { margin-block-end: var(--space-1); }
 .cal-list-filters .cal-segments button { width: auto; padding-inline: var(--space-3); }
 .cal-list { max-block-size: min(65dvh, calc(100dvh - 13rem)); overflow: auto; overscroll-behavior: contain; }
+.cal-list:empty { display: none; }
 .cal-list h3 { margin: var(--space-3) 0 var(--space-1); font-size: var(--font-size-2); }
 .cal-list section:first-child h3 { margin-block-start: var(--space-1); }
 .cal-list ul { margin: 0; padding: 0; list-style: none; }

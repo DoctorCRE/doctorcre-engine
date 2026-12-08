@@ -291,7 +291,7 @@ for (const [theme, assist] of [
         "chosen owner",
         "chosen tab",
         "button edge Retry",
-        "button edge ↻",
+        "button edge Refresh relationships",
         ...(phone ? [] : ["button edge Fit", "chosen row", "fold #networkNodes", "fold filters"]),
       ]),
     );
@@ -351,7 +351,7 @@ test("R1 Relationships reads top to bottom on a phone and a small touch screen",
         "Relationship kind",
         "All",
         "Clear filters",
-        "Vendors ↗",
+        "Vendors",
         "Refresh relationships",
         "Network",
         "Example Vendor 001",
@@ -583,7 +583,10 @@ function contrast(browser: Browser) {
       ),
 
       ...all("button:not(.relationship-card, .chip, [type='submit'], [role='tab'], :disabled)").flatMap((button) =>
-        edge(`button edge ${button.textContent?.trim().split(":")[0]}`, button),
+        edge(
+          `button edge ${button.textContent?.trim().split(":")[0] || button.getAttribute("aria-label") || ""}`,
+          button,
+        ),
       ),
       ...all("[type='submit']").flatMap((button) => edge("primary edge", button)),
       ...all("[role='tab'][aria-selected='true']").map(

@@ -146,7 +146,11 @@ function showPreferenceMessage(text) {
 }
 
 const preferenceModel = () => source === sources.engine ? view.preference.payload : preferenceView(view.preference.payload);
-const savedZone = () => preferenceModel()?.timezone || BUSINESS_TIME_ZONE;
+const savedZone = () => {
+  const pref = preferenceModel();
+  // An unsaved preference row carries a default UTC placeholder; show business Central time until a partner saves a zone.
+  return (pref?.exists === false ? null : pref?.timezone) || BUSINESS_TIME_ZONE;
+};
 const asOf = (read) => {
   const clock = read.state === "read" && Number.isFinite(Date.parse(read.observed_at)) ? meetingTime(read.observed_at, savedZone()) : "";
   return clock ? `As of ${clock}` : "";
@@ -301,7 +305,7 @@ function notificationRow(card) {
       : null,
     title: card.reason,
     detail: card.subject,
-    meta: [unreadRow ? unreadDot() : null, quiet, el("span", { class: "row-clock" }, card.clock)],
+    meta: [quiet, unreadRow ? unreadDot() : null, el("span", { class: "row-clock" }, card.clock)],
     actions: [notificationLink(card, beside, unread), notificationAction(card, unread), readMark(card, unread)],
     more: [
       deliveryList(card.delivery),
@@ -414,7 +418,16 @@ function renderFeed() {
   block.setAttribute("data-state", state.state);
   const failed = ["refused", "unavailable", "unknown"].includes(state.state);
   const retry = $("retryRead");
-  retry.textContent = failed ? "Retry" : "↻";
+  if (failed) {
+    retry.textContent = "Retry";
+  } else {
+    retry.replaceChildren(
+      svg("svg", { class: "app-shell-icon app-refresh-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+        svg("path", { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }),
+        svg("path", { d: "M21 3v5h-5" }),
+      ),
+    );
+  }
   retry.classList.toggle("icon-btn", !failed);
   retry.title = failed ? "" : "Refresh";
   if (failed) retry.removeAttribute("aria-label");

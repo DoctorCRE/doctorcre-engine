@@ -611,7 +611,10 @@ test("Updates groups rows by day, marks unread with a dot and keeps row controls
     1,
     "one As of for the page",
   );
-  assert.equal(await page.getByRole("button", { name: "Refresh", exact: true }).textContent(), "↻");
+  assert.equal(
+    await page.getByRole("button", { name: "Refresh", exact: true }).locator("svg.app-refresh-icon").count(),
+    1,
+  );
 });
 
 test("Mark read by keyboard keeps focus on its row, or the next row when it leaves", async (t) => {

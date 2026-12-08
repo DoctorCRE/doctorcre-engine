@@ -84,16 +84,16 @@
 :root[data-theme="light"] {
   color-scheme: light;
 
-  /* Light: a desaturated warm grey; cards one step lighter, never bright white. */
-  --ground: #e6e4df;
-  --surface-1: #eeece8;
-  --surface-2: #f4f2ee;
-  --surface-3: #dbd8d2;
-  --hairline: #d0ccc4;
+  /* Light: a desaturated warm grey; panels step cleanly lighter for tactile separation without glaring pure white. */
+  --ground: #e4e2dc;
+  --surface-1: #f5f4f0;
+  --surface-2: #fbfaf7;
+  --surface-3: #e3e0d9;
+  --hairline: #d2cec5;
   --hairline-strong: #aaa59c;
   --fg: #1e2126;
-  --fg-muted: #474c54;
-  --fg-quiet: #585d65;
+  --fg-muted: #434850;
+  --fg-quiet: #4f545c;
   --field-border: #7d776d;
   --scrim: rgba(30, 33, 38, 0.42);
 

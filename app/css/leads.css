@@ -15,7 +15,7 @@
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) textarea { padding-block: var(--space-2); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(input, select, textarea):hover { border-color: var(--fg-muted); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) input::placeholder { color: var(--fg-quiet); }
-:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) select { width: 100%; }
+:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) select { width: 100%; appearance: none; padding-inline-end: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238b949e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .leads-body #appTabsSlot button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(h1, h2, h3) { margin: 0; font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
@@ -103,7 +103,7 @@
 /* A lane is a size container so its cards can put Reach out on the owner line when the lane is wide enough. */
 .stage-column { container: lead-lane / inline-size; min-width: 0; background: var(--ground); scroll-margin-top: var(--tabbar-height); }
 .stage-head { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2); min-height: var(--touch); border-bottom: var(--hairline-width) solid var(--hairline); font-size: var(--font-size-1); white-space: nowrap; }
-.stage-head span { color: var(--fg-muted); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+.stage-head span { padding: 1px 7px; border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg-muted); font-size: 0.75rem; font-weight: var(--font-weight-strong); line-height: 1.4; font-variant-numeric: tabular-nums; }
 .stage-column[data-expanded="true"] .lead-stack { max-height: min(640px, 65dvh); overflow-y: auto; overscroll-behavior: contain; }
 .stage-column[data-expanded="true"] .stage-head { position: sticky; top: calc(var(--tabbar-height) + var(--hairline-width)); z-index: 2; background: var(--ground); }
 .stage-head button { flex: none; margin-left: auto; padding-inline: var(--space-2); border-color: transparent; background: transparent; color: var(--fg-muted); font-size: var(--font-size-1); }
@@ -138,18 +138,30 @@
 .lead-card .work-card-actions { display: contents; }
 .lead-card-tools, .lead-card-outreach { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .lead-card { grid-template-columns: var(--card-columns, minmax(0, 1fr) auto); column-gap: var(--space-2); }
+.lead-card > .lead-open, .lead-card .work-card-title { grid-column: 1 / -1; align-self: start; }
+.lead-card .lead-open { display: flex; align-items: flex-start; padding-block: var(--space-1); text-align: left; }
 .lead-card-tools { grid-column: var(--tools-column, 2); grid-row: 2; align-self: center; }
 .lead-card-outreach { grid-column: var(--outreach-column, 1 / -1); grid-row: var(--outreach-row, 3); align-self: center; margin-top: var(--outreach-gap, var(--space-1)); }
+.lead-card :is([data-reach-out], [data-claim]) { border-color: transparent; background: transparent; color: var(--fg); font-size: var(--font-size-1); font-weight: 500; }
+.lead-card [data-quick-menu] { border-color: transparent; background: transparent; color: var(--fg-muted); font-size: var(--font-size-1); }
+@media (hover: hover) {
+  .lead-card :is([data-reach-out], [data-quick-menu], [data-claim]):hover { border-color: transparent; background: var(--surface-2); color: var(--fg); }
+}
 [data-reach-out] { min-width: var(--touch); }
 [data-reach-out][aria-disabled="true"] { opacity: .5; cursor: wait; }
 .outreach-status:empty { position: absolute; }
 .outreach-status:not(:empty) { color: var(--fg-muted); font-size: var(--font-size-1); }
 .lead-card [data-claim] { padding-inline: var(--space-2); background: transparent; }
-/* When the lane has room, a card is two lines: the name, then the owner with Reach out, Claim and quick actions.
-   Even at 1440px (6 lanes ~220px), claimed cards group Reach out beside the quick menu on the owner row. */
+/* When the lane has room, cards sit on two lines with Reach out and tools aligned alongside the owner. */
 @container lead-lane (min-width: 11.5rem) {
-  .lead-card:not(:has([data-claim], .directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; }
-  .lead-card:not(:has([data-claim], .directory-select)) [data-reach-out] { padding-inline: var(--space-2); }
+  .lead-card:not(:has([data-claim], .directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; column-gap: var(--space-1); }
+  .lead-card:not(:has([data-claim], .directory-select)) [data-reach-out] { padding-inline: var(--space-1); }
+}
+@container lead-lane (min-width: 15.5rem) {
+  .lead-card:has([data-claim]):not(:has(.directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; column-gap: 2px; }
+  .lead-card:has([data-claim]):not(:has(.directory-select)) .lead-card-outreach [data-reach-out] { padding-inline: 3px; }
+  .lead-card:has([data-claim]):not(:has(.directory-select)) .lead-card-tools { gap: 2px; }
+  .lead-card:has([data-claim]):not(:has(.directory-select)) [data-claim] { padding-inline: 3px; }
 }
 @container lead-lane (min-width: 24rem) {
   .lead-card:not(:has(.directory-select)) { --card-columns: minmax(0, 1fr) auto auto; --outreach-column: 2; --outreach-row: 2; --outreach-gap: 0; --tools-column: 3; --meta-wrap: nowrap; }

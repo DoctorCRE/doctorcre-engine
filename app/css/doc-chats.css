@@ -97,6 +97,31 @@
   border-radius: 0;
   transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out);
 }
+/* Keep right-side room for the absolute row overflow menu so timestamps never clip under it. */
+.doc-chat__chats .doc-chat__chat-row > a:not(.doc-chat__icon) {
+  padding-inline-end: calc(var(--touch) + var(--space-1));
+  border-radius: var(--radius-2);
+}
+.doc-chat__job-actions .doc-chat__action {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: var(--touch);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-2);
+  color: var(--fg-muted);
+  font-size: var(--font-size-1);
+  font-weight: var(--font-weight-strong);
+  text-decoration: none;
+  transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out);
+}
+.doc-chat__job-actions .doc-chat__action:hover {
+  background: var(--surface-2);
+  color: var(--fg);
+}
+.doc-chat__job-queue .doc-chat__job-actions button.btn[aria-expanded] {
+  background: var(--surface-3);
+  color: var(--fg);
+}
 .doc-chat__chat-name { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .doc-chat__time-short { display: none; }
 .doc-chat__chats time { flex: none; order: 2; color: var(--fg-quiet); font-size: var(--font-size-1); }
@@ -127,6 +152,10 @@
 .doc-chat__older[aria-disabled="true"] { cursor: not-allowed; opacity: 0.55; color: var(--fg-quiet); background: transparent; }
 .doc-chat__scrim { display: none; }
 .doc-chat__empty { margin: 0; color: var(--fg-muted); }
+.doc-chat__toolbar .btn-quiet {
+  font-weight: var(--font-weight-regular);
+  padding-inline: var(--space-2);
+}
 .doc-chat__actions {
   display: flex;
   align-items: center;

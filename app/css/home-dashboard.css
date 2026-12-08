@@ -37,6 +37,10 @@
 @media (pointer: coarse) {
   .home-date-icon { inline-size: 44px; block-size: 44px; }
 }
+@media (max-width: 600px) {
+  .home-utility { display: flex; justify-content: flex-start; align-items: center; gap: var(--space-3); }
+  .home-utility-date { display: flex; align-items: center; gap: var(--space-2); }
+}
 
 /* A row's category tag leads its context line, so the title keeps the row's full width; the clamped line flows beside it. */
 .inbox-row > .inbox-copy > .home-tag {
@@ -269,35 +273,36 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
 .home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-copy > .inbox-why { display: flow-root; }
 /* Snooze and Drop overlay a row's end with the row's own square corners. */
 .home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row > .inbox-actions { border-radius: inherit; }
-/* Doc's questions, late steps and ready drafts carry a rail in their tag's colour, so the eye lands on them first. */
-.home-columns .inbox-row:has(> .inbox-copy > .home-tag-doc) { --rail: var(--status-warn); }
-.home-columns .inbox-row:has(> .inbox-copy > .home-tag-danger) { --rail: var(--status-danger); }
-.home-columns .inbox-row:has(> .inbox-copy > .home-tag-reply) { --rail: var(--accent); }
-.home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row:is(:has(> .inbox-copy > :is(.home-tag-doc, .home-tag-danger))) {
-  background: color-mix(in srgb, var(--rail) 4%, transparent);
-}
+/* Keep move rows neutral at rest across dark and light themes; the status pill and due label carry urgency cleanly. */
 .home-redesigned .home-columns > :is(.home-email-tile, .home-work-tile) .inbox-row:is(:has(> .inbox-copy > :is(.home-tag-doc, .home-tag-danger))):hover {
-  background: color-mix(in srgb, var(--rail) 10%, var(--surface-2));
+  background: var(--surface-2);
 }
 
-/* Today's Schedule: each event is a bordered row; an ended one drops its fill and quiets its words, and its badge says so. */
+/* Today's Schedule: hairline-separated rows matching Your Moves (no nested bordered boxes inside the panel). */
 .home-columns > .home-today > .home-today-list {
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-3) var(--space-2);
+  gap: 0;
+  padding: 0;
+}
+.home-columns > .home-today .home-today-row + .home-today-row,
+.home-columns > .home-today .home-today-row + .home-tour,
+.home-columns > .home-today .home-tour + .home-today-row,
+.home-columns > .home-today .home-tour + .home-tour {
+  border-top: var(--hairline-width) solid var(--hairline);
 }
 .home-columns > .home-today .home-today-row > summary,
 .home-columns > .home-today .home-tour {
   align-items: start;
-  padding: var(--space-2) var(--space-3);
-  border: var(--hairline-width) solid var(--hairline);
-  background: var(--surface-2);
+  padding: var(--space-3);
+  border: 0;
+  border-radius: 0;
+  background: transparent;
   font-size: var(--font-size-2);
   transition: background-color var(--duration-hover) var(--ease-out);
 }
 .home-columns > .home-today .home-today-row[data-ended] > summary { background: transparent; }
 .home-columns > .home-today .home-today-row[data-ended] .home-today-title { color: var(--fg-muted); }
 .home-columns > .home-today .home-today-row > summary:hover,
-.home-columns > .home-today .home-tour:is(a):hover { background: var(--surface-3); }
+.home-columns > .home-today .home-tour:is(a):hover { background: var(--surface-2); }
 .home-columns > .home-today .home-today-title { color: var(--fg); font-weight: 500; line-height: 20px; }
 .home-columns > .home-today .home-today-time { min-width: 64px; line-height: 20px; }
 .home-columns > .home-today .home-today-context { color: var(--fg-quiet); line-height: 18px; }
@@ -318,7 +323,7 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   background: color-mix(in srgb, var(--accent) 16%, transparent);
   color: var(--accent-ink);
 }
-.home-columns > .home-today .home-now-line { padding: var(--space-1) var(--space-1) var(--space-1) 0; }
+.home-columns > .home-today .home-now-line { padding: var(--space-2) var(--space-3); }
 .home-columns > .home-today .home-now-dot {
   width: 8px;
   height: 8px;
@@ -340,6 +345,9 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   @media (max-height: 760px) {
     .home-columns > .home-snapshot .home-snapshot-count { padding: var(--space-2); }
     .home-columns > .home-snapshot .home-snapshot-count > strong { font-size: var(--font-size-3); }
+    .home-columns > .home-today .home-today-row > summary,
+    .home-columns > .home-today .home-tour { padding-block: var(--space-2); }
+    .home-columns > .home-today .home-now-line { padding-block: var(--space-1); }
   }
   /* A tile's scrollbar stays out of sight until the pointer is over the tile. */
   .home-redesigned .home-columns > .home-bento-tile { scrollbar-color: transparent transparent; }

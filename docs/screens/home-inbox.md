@@ -10,7 +10,7 @@ The top bar shows the Central weekday beside a calendar page with today's month 
 
 ## Rows
 
-Every row is a title over a context line led by a colour-coded category tag, both shown in full and wrapping rather than cut short, so an item reads without being opened (owner, 2026-12-07). Doc questions, overdue steps and ready drafts carry a left bar in their tag's colour so the eye lands on them first. A click anywhere on a row opens the item; a right-click or a long-press opens the row's quick menu. No row expands in place or carries a checkbox: choosing a deal for an email, checklist items and other decisions happen in the opened item. Snooze and Drop show on hover or focus, and a step's Mark done shows on keyboard focus or by touch; with a pointer, Mark done is in the opened item.
+Every row is a title over a context line led by a colour-coded category tag, both shown in full and wrapping rather than cut short, so an item reads without being opened (owner, 2026-12-07). Doc questions, overdue steps and ready drafts stay on neutral rows while their colour-coded category tag and due label draw the eye first (owner, 2026-12-08). A click anywhere on a row opens the item; a right-click or a long-press opens the row's quick menu. No row expands in place or carries a checkbox: choosing a deal for an email, checklist items and other decisions happen in the opened item. Snooze and Drop show on hover or focus, and a step's Mark done shows on keyboard focus or by touch; with a pointer, Mark done is in the opened item.
 
 ## Email
 
@@ -26,7 +26,7 @@ Waiting means the partner cannot act yet. Keep the reason or expected return vis
 
 ## Today's Schedule
 
-Use Central time. Each event is an evenly bordered row; an ended one drops its fill and says Ended, and the next shows how soon it starts. A meeting that runs past midnight stays on its start day. An ended meeting can need outcome review without becoming an overdue step. Access to a shared meeting does not imply access to unrelated mail.
+Use Central time. Each event sits on a flat hairline-separated row matching Your Moves; an ended one mutes its title and carries an Ended pill, and the next shows how soon it starts (owner, 2026-12-08). A meeting that runs past midnight stays on its start day. An ended meeting can need outcome review without becoming an overdue step. Access to a shared meeting does not imply access to unrelated mail.
 
 ## Deal Board and Lead Board
 

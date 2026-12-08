@@ -290,7 +290,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
       selectSavedInstallment(selectedDeal);
       $('invoiceNotice').hidden = true;
       const owner=$('invoiceOwner').value;const owners=[...new Set([...rows.map(row=>row.owner),owner].filter(Boolean))].sort();
-      const options = [element('option', { value: '' }, 'Everyone'),
+      const options = [element('option', { value: '' }, 'All owners'),
         ...owners.map(value => element('option', { value }, ownerLabel(value)))];
       if (paint($('invoiceOwner'), ...options)) $('invoiceOwner').value = owner;
       render();

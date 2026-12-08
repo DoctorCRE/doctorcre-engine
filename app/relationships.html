@@ -41,7 +41,7 @@
           ><select id="networkVertical">
             <option value="">All verticals</option></select
           ><button type="button" id="networkReset">Clear filters</button
-          ><a href="/vendors">Vendors ↗</a><a href="/clients">Clients ↗</a>
+          ><a href="/vendors">Vendors</a><a href="/clients">Clients</a>
         </div>
       </details>
       <div data-layout-slot="status">
@@ -50,8 +50,9 @@
           id="networkRefresh"
           data-layout-refresh
           aria-label="Refresh relationships"
+          title="Refresh"
         >
-          ↻
+          <svg class="app-shell-icon app-refresh-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"/><path d="M21 3v5h-5"/></svg>
         </button>
       </div>
     </section>
@@ -88,10 +89,10 @@
           <h2 id="networkHeading" class="sr-only" tabindex="-1">Relationship network</h2>
           <div class="relationship-graph-head">
             <div id="networkLegend" class="relationship-legend">
-              <span data-kind="vendor"><span aria-hidden="true">◇</span> Vendors</span
-              ><span data-kind="client"><span aria-hidden="true">○</span> Clients</span
-              ><span data-kind="lead"><span aria-hidden="true">◎</span> Leads</span
-              ><span data-kind="deal"><span aria-hidden="true">▣</span> Deals</span
+              <span data-kind="vendor"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><polygon points="6,1.2 10.8,6 6,10.8 1.2,6"/></svg> Vendors</span
+              ><span data-kind="client"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.3"/></svg> Clients</span
+              ><span data-kind="lead"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4.3"/><circle cx="6" cy="6" r="1.7" fill="currentColor" stroke="none"/></svg> Leads</span
+              ><span data-kind="deal"><svg class="legend-shape" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.8" y="1.8" width="8.4" height="8.4" rx="1.8"/><rect x="4.4" y="4.4" width="3.2" height="3.2" rx="0.6" fill="currentColor" stroke="none"/></svg> Deals</span
               ><span class="legend-edge" data-edge="connection"><span aria-hidden="true"></span> Link</span
               ><span class="legend-edge" data-edge="referred"><span aria-hidden="true"></span> Referred</span
               ><span class="legend-edge" data-edge="can_introduce"><span aria-hidden="true"></span> Can introduce</span>
