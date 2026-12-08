@@ -240,6 +240,9 @@ test("lead reads preserve results and batch the expensive scans under the reader
 					new_from_email: 0,
 					follow_ups_late: 1,
 					outreach_active: 0,
+					hot_leads: 0,
+					engaged: 1,
+					etl_sent: 0,
 				});
 				const metrics = await Promise.all(
 					[boardQuery, queries[start], queries[countsStart]].map(

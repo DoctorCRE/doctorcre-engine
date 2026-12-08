@@ -100,7 +100,7 @@ for (const [width, height] of [
 
       await page
         .getByRole("region", { name: "Lead Board", exact: true })
-        .getByText("2 new from email", { exact: true })
+        .getByText("2 Hot Leads", { exact: true })
         .waitFor();
       await page
         .getByRole("region", { name: "Deal Board", exact: true })
@@ -434,24 +434,17 @@ for (const width of [390, 500, 999] as const)
     );
   });
 
-test("The Lead Board snapshot counts new, late and active-outreach leads and opens Leads", async (t) => {
+test("The Lead Board snapshot shows conversion counts, including zero, and opens Leads", async (t) => {
   const page = await openHome(t, 1440, 900);
   const snapshot = page.getByRole("region", { name: "Lead Board", exact: true });
-  assert.deepEqual(await snapshot.locator(".home-snapshot-count").allTextContents(), [
-    "2 new from email",
-    "1 follow-up late",
-    "1 active outreach",
-  ]);
+  await expect(snapshot.locator(".home-snapshot-count")).toHaveText(["2 Hot Leads", "1 Engaged", "0 ETL Sent"]);
   assert.equal(await snapshot.getByRole("link").getAttribute("href"), "/leads");
   assert.deepEqual(leadReads, [], "Home reads no Leads board or Quiet list");
 });
 
 for (const [fault, answer] of [
-  [
-    "a wrong schema version",
-    { schema_version: "lead-counts.v0", new_from_email: 2, follow_ups_late: 1, outreach_active: 1 },
-  ],
-  ["a missing count", { schema_version: "lead-counts.v1", new_from_email: 2, follow_ups_late: 1 }],
+  ["a wrong schema version", { schema_version: "lead-counts.v0", hot_leads: 2, engaged: 1, etl_sent: 0 }],
+  ["a missing count", { schema_version: "lead-counts.v1", hot_leads: 2, engaged: 1 }],
 ] as const)
   test(`The Lead Board snapshot says counts are unavailable for ${fault}, never wrong numbers`, async (t) => {
     const page = await openHome(t, 1440, 900, [], comingUpDates, dashboard, answer);

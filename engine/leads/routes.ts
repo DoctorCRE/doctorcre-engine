@@ -97,7 +97,7 @@ leads.get("/leads/:lead/documents/:document/text", async (c) => {
 leads.get("/leads/counts", async (c) => {
 	const refused = checkFields(new URL(c.req.url).searchParams, []);
 	if (refused) return refuse(c, refused);
-	return answerNextRead(c, "lead-counts", readLeadCounts);
+	return answerNextRead(c, "lead-counts", (db) => readLeadCounts(db));
 });
 
 leads.get("/leads/:lead", async (c) => {

@@ -30,7 +30,7 @@ Use Central time. Each event is an evenly bordered row; an ended one drops its f
 
 ## Deal Board and Lead Board
 
-The Deal Board snapshot counts the board's active, non-parked Local Deals from Research onward in four tiles (owner, 2026-12-07): Active, Negotiating, Site Selection (Research and Site Selection) and Closing Soon (Legal, Due Diligence and Closing), where Active is the sum of the other three. Prospects, parked and closed deals and National Accounts are left out. The whole card opens Deals. The full Deals Needing Attention list lives on Deals. The Lead Board snapshot counts the Leads board's New from email and Follow-up late badges and its Outreach Active leads, and opens Leads. An unavailable count is left out or said to be unavailable, never guessed; a failed refresh keeps the last counts and says they may be out of date.
+The Deal Board snapshot counts the board's active, non-parked Local Deals from Research onward in four tiles (owner, 2026-12-07): Active, Negotiating, Site Selection (Research and Site Selection) and Closing Soon (Legal, Due Diligence and Closing), where Active is the sum of the other three. Prospects, parked and closed deals and National Accounts are left out. The whole card opens Deals. The full Deals Needing Attention list lives on Deals. The Lead Board snapshot shows Hot Leads, Engaged and ETL Sent and opens Leads. ETL Sent uses the Opportunity stage as an interim measure of conversion readiness. An unavailable count is left out or said to be unavailable, never guessed; a failed refresh keeps the last counts and says they may be out of date.
 
 ## Coming up
 

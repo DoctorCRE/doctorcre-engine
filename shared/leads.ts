@@ -12,6 +12,9 @@ export type LeadCounts = {
 	new_from_email: number;
 	follow_ups_late: number;
 	outreach_active: number;
+	hot_leads: number;
+	engaged: number;
+	etl_sent: number;
 };
 
 export type LeadOpportunityEvent = {

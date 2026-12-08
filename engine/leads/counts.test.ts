@@ -33,15 +33,15 @@ async function seed(tx: Reader) {
 	await sql`select set_config('engine.job', 'old_system', true)`.execute(tx);
 	await sql`with partner as (insert into party (id, kind, name)
 			values (${uuid(1)}, 'person', 'Example Partner') returning id)
-		insert into app_user (id, slug, is_account_partner) select id, 'joe', true from partner`.execute(
+		insert into app_user (id, slug, is_account_partner) select id, 'example-partner', true from partner`.execute(
 		tx,
 	);
-	await sql`insert into how_found (slug, label) values ('referral', 'Referral');
+	await sql`insert into how_found (slug, label) values ('referral', 'Referral'), ('inbound', 'Inbound');
 		insert into role (slug, label) values ('lead', 'Lead'), ('vendor', 'Vendor'),
 			('client', 'Client'), ('client_contact', 'Client contact');
 		insert into stage (role, slug, label) values ('lead', 'new', 'New'),
 			('lead', 'nurture', 'Nurture'), ('lead', 'outreach_active', 'Outreach Active'),
-			('lead', 'archived', 'Archived');
+			('lead', 'engaged', 'Engaged'), ('lead', 'opportunity', 'Opportunity'), ('lead', 'archived', 'Archived');
 		-- These rows stand in for mail intake and an evidenced archive.
 		alter table lead_email_attention disable trigger lead_email_attention_change;
 		alter table party_role disable trigger lead_stage_needs_evidence`.execute(
@@ -55,14 +55,15 @@ async function seed(tx: Reader) {
 type Lead = {
 	stage?: string;
 	quiet?: boolean;
+	captureDaysAgo?: number;
 	attention?: "pending" | "acknowledged";
 	restricted?: boolean;
 	client?: "itself" | "linked" | "deal";
 };
 
-const party = (tx: Reader, n: number) =>
+const party = (tx: Reader, n: number, howFound = "referral") =>
 	sql`insert into party (id, kind, name, how_found)
-		values (${uuid(n)}, 'person', ${`Example Person ${n}`}, 'referral')`.execute(
+		values (${uuid(n)}, 'person', ${`Example Person ${n}`}, ${howFound})`.execute(
 		tx,
 	);
 
@@ -73,12 +74,13 @@ async function client(tx: Reader, n: number) {
 	);
 }
 
-// A quiet lead was added long ago and never contacted; any other was added now.
 async function lead(tx: Reader, n: number, l: Lead = {}) {
-	await party(tx, n);
+	await party(tx, n, l.captureDaysAgo === undefined ? "referral" : "inbound");
 	await sql`insert into party_role (party_id, role, stage, created_at)
 		values (${uuid(n)}, 'lead', ${l.stage ?? "new"},
-			${l.quiet ? sql`'2020-01-01'::timestamptz` : sql`now()`})`.execute(tx);
+			${l.quiet ? sql`'2020-01-01'::timestamptz` : sql`now() - make_interval(hours => ${(l.captureDaysAgo ?? 0) * 24})`})`.execute(
+		tx,
+	);
 	if (l.attention)
 		await sql`insert into lead_email_attention (party_id, activity_id, acknowledged_by_user_id, acknowledged_at)
 			values (${uuid(n)}, ${uuid(n + 1000)},
@@ -105,6 +107,39 @@ async function lead(tx: Reader, n: number, l: Lead = {}) {
 			insert into deal_party (deal_id, party_id, role) select id, ${uuid(n)}, 'client_contact' from added`.execute(
 			tx,
 		);
+}
+
+async function activity(
+	tx: Reader,
+	n: number,
+	kind: "email" | "call" | "meeting",
+	from: number | null = null,
+	reached: boolean | null = null,
+) {
+	const id = uuid(n + 2000);
+	await sql`with recorded as (
+		insert into activity (id, kind, happened_at, from_party_id, reached)
+		values (${id}, ${kind}, now(), ${from === null ? null : uuid(from)}, ${reached}) returning id
+	)
+	insert into activity_about (activity_id, party_id) select id, ${uuid(n)} from recorded`.execute(
+		tx,
+	);
+	return id;
+}
+
+async function emailCapture(tx: Reader, n: number) {
+	const id = await activity(tx, n, "email", n);
+	const sender = `prospect-${n}@example.test`;
+	await sql`with filed as (
+		insert into email (activity_id, imported, sender, subject, body)
+		values (${id}, true, ${sender}, 'Example inquiry', 'Example message') returning activity_id
+	), mailbox_copy as (
+		insert into email_mailbox (activity_id, user_id)
+		select activity_id, ${uuid(1)} from filed returning activity_id, user_id
+	)
+	insert into lead_email_source (activity_id, party_id, mailbox_user_id, prospect, evidence)
+	select activity_id, ${uuid(n)}, user_id, jsonb_build_object('name', 'Example Prospect', 'email', ${sender}::text), 'Example evidence'
+	from mailbox_copy`.execute(tx);
 }
 
 test("counts only leads the board shows unfiltered: pending email attention, a lead's quiet follow-up past its due day, and active outreach", () =>
@@ -134,6 +169,87 @@ test("counts only leads the board shows unfiltered: pending email attention, a l
 			new_from_email: 2,
 			follow_ups_late: 2,
 			outreach_active: 1,
+			hot_leads: 0,
+			engaged: 0,
+			etl_sent: 0,
+		});
+	}));
+
+test("recent inbound email and web captures count once per open lead and decay from capture", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 10, { captureDaysAgo: 60, attention: "acknowledged" });
+		await lead(tx, 11, { captureDaysAgo: 61 });
+		await lead(tx, 12, { captureDaysAgo: 1, stage: "archived" });
+		await lead(tx, 13, { captureDaysAgo: 1, restricted: true });
+		await lead(tx, 14, { captureDaysAgo: 1, client: "linked" });
+		await lead(tx, 15, { quiet: true });
+		await lead(tx, 16, { quiet: true });
+		await lead(tx, 17);
+		await emailCapture(tx, 15);
+		await sql`with account as (
+			insert into social_account (id, platform, owner_party_id, handle)
+			values (${uuid(90)}, 'facebook', ${uuid(1)}, 'example-account') returning id
+		), concept as (
+			insert into idea (id, angle, hook, pillar, is_exploration)
+			values (${uuid(91)}, 'Example angle', 'Example hook', 'Example pillar', true) returning id
+		), published as (
+			insert into post (id, social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id, idea_id)
+			select ${uuid(92)}, account.id, 'facebook', 'text', now(), 'published', now(), 'example-post', concept.id
+			from account, concept returning id
+		)
+			insert into tracked_link (code, post_id, destination, offer)
+			select 'sample1', id, 'https://example.test/inquire/sample1', 'lease_timeline_audit' from published`.execute(
+			tx,
+		);
+		await sql`insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, party_id)
+			values (${uuid(93)}, now(), 'sample1', ${uuid(92)}, 'lease_timeline_audit', 'Example Prospect', 'web@example.test', 'known_contact', ${uuid(16)}),
+				(${uuid(94)}, now(), 'sample1', ${uuid(92)}, 'lease_timeline_audit', 'Example Prospect', 'web@example.test', 'known_contact', ${uuid(15)}),
+				(${uuid(95)}, now() - interval '61 days', 'sample1', ${uuid(92)}, 'lease_timeline_audit', 'Example Prospect', 'web@example.test', 'known_contact', ${uuid(17)})`.execute(
+			tx,
+		);
+		assert.equal((await readLeadCounts(tx)).hot_leads, 3);
+		assert.equal((await readLeadCounts(tx, { hotLeadDays: 30 })).hot_leads, 2);
+	}));
+
+test("Engaged counts recorded conversations, inbound responses and meetings for open leads", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		for (const n of [10, 11, 12, 13, 14, 15, 16, 17]) await lead(tx, n);
+		await lead(tx, 18, { stage: "engaged" });
+		await lead(tx, 19, { stage: "archived" });
+		await activity(tx, 10, "call", null, true);
+		await activity(tx, 11, "meeting");
+		await activity(tx, 12, "email", 12);
+		await activity(tx, 13, "email", 1);
+		await activity(tx, 14, "call", null, false);
+		await activity(tx, 15, "call");
+		await emailCapture(tx, 16);
+		await activity(tx, 17, "email");
+		await activity(tx, 19, "call", null, true);
+		assert.equal((await readLeadCounts(tx)).engaged, 3);
+	}));
+
+test("ETL Sent uses the Opportunity stage among open leads", () =>
+	withRollback(async (tx) => {
+		await seed(tx);
+		await lead(tx, 10, { stage: "opportunity" });
+		await lead(tx, 11, { stage: "opportunity", client: "itself" });
+		await lead(tx, 12, { stage: "opportunity", restricted: true });
+		await lead(tx, 13, { stage: "engaged" });
+		assert.equal((await readLeadCounts(tx)).etl_sent, 1);
+	}));
+
+test("an empty board returns zeros for every count", () =>
+	withRollback(async (tx) => {
+		assert.deepEqual(await readLeadCounts(tx), {
+			schema_version: "lead-counts.v1",
+			new_from_email: 0,
+			follow_ups_late: 0,
+			outreach_active: 0,
+			hot_leads: 0,
+			engaged: 0,
+			etl_sent: 0,
 		});
 	}));
 
