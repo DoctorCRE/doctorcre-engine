@@ -36,6 +36,7 @@ import {
 import { runPhonePushAlarm } from "./phone-push/alarm.ts";
 import type { PhonePushBindings } from "./phone-push/routes.ts";
 import type { WriterEnv } from "./save.ts";
+import { runTerritoryRadar } from "./territory-radar/delivery.ts";
 import worker, {
 	partnerApp,
 	recordWorkerStart,
@@ -65,7 +66,8 @@ export default Object.assign(worker, {
 			MetaSyncBindings &
 			Parameters<typeof runPublisher>[0] &
 			Parameters<typeof runDirectPublisher>[0] &
-			Parameters<typeof runPaidAds>[0] & {
+			Parameters<typeof runPaidAds>[0] &
+			Parameters<typeof runTerritoryRadar>[0] & {
 				DEAL_DOCUMENTS?: Parameters<typeof cleanQuestionFiles>[0];
 			} & Pick<WorkerEnv["Bindings"], "LIVE_CHANNEL">,
 	) {
@@ -117,7 +119,13 @@ export default Object.assign(worker, {
 			);
 		};
 		return livePublishContext.run(env, () =>
-			Promise.all([marketing(), sweeps()]),
+			Promise.all([
+				marketing(),
+				sweeps(),
+				runTerritoryRadar(env, scheduledAt).catch(
+					warnScheduledFailure("Territory Radar"),
+				),
+			]),
 		);
 	},
 });
