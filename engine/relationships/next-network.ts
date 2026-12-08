@@ -6,6 +6,8 @@ import type { Snapshot } from "./network.ts";
 // The app rejects names consisting only of characters removed by String.trim().
 const nameWhitespace =
 	"\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+const automatedMailbox =
+	"^(noreply|no-reply|donotreply|mailer-daemon|postmaster|notifications)([+][^@]+)?@";
 
 export async function readNextNetwork(db: Transaction<DB>) {
 	const deals = db
@@ -14,6 +16,10 @@ export async function readNextNetwork(db: Transaction<DB>) {
 	const network = sql<Snapshot>`
 		(with parties as (
 			select * from party where btrim(name, ${nameWhitespace}) <> ''
+				and id not in (
+					select party_id from party_email group by party_id
+					having bool_and(address ~* ${automatedMailbox})
+				)
 		), deals as (
 			select * from (${deals}) d where btrim(d.name, ${nameWhitespace}) <> ''
 		), introductions as (
