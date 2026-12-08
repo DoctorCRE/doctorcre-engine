@@ -1,0 +1,572 @@
+{
+	"now": "2027-01-04T12:30:00Z",
+	"partners": [
+		{
+			"id": "00000000-0000-4000-8000-000000000091",
+			"slug": "partner_a",
+			"name": "Example Partner A",
+			"email": "partner-a@example.test"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000092",
+			"slug": "partner_b",
+			"name": "Example Partner B",
+			"email": "partner-b@example.test"
+		}
+	],
+	"items": [
+		{
+			"id": "00000000-0000-4000-8000-000000000201",
+			"story_key": "1111111111111111111111111111111111111111111111111111111111111111",
+			"corridor": "pensacola",
+			"category": "medical",
+			"stage": "filed",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "official",
+			"signal_tier": 1,
+			"relevance": 75,
+			"title": "Site plan: Harbor City Medical Office, Nine Mile Rd",
+			"summary": "Development review agenda item for a two-story medical office on 3.2 acres.",
+			"source_name": "Example County development review",
+			"source_url": "https://records.example.test/agenda/1001.pdf",
+			"published_at": "2027-01-06T19:00:00Z",
+			"detected_at": "2027-01-04T02:10:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000202",
+			"story_key": "1111111111111111111111111111111111111111111111111111111111111111",
+			"corridor": "pensacola",
+			"category": "medical",
+			"stage": "announced",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "reported",
+			"signal_tier": 4,
+			"relevance": 45,
+			"title": "Harbor City Medical Office planned on Nine Mile Rd",
+			"summary": "A local paper reports a medical office planned near the interstate.",
+			"source_name": "Example Gazette",
+			"source_url": "https://news.example.test/harbor-city-medical",
+			"published_at": "2027-01-02T14:00:00Z",
+			"detected_at": "2027-01-04T02:12:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000203",
+			"story_key": "3333333333333333333333333333333333333333333333333333333333333333",
+			"corridor": "santa-rosa",
+			"category": "multifamily",
+			"stage": "approved",
+			"previous_stage": "filed",
+			"stage_changed_at": "2027-01-04T02:15:00Z",
+			"confidence": "reported",
+			"signal_tier": 4,
+			"relevance": 50,
+			"title": "County approves rezoning for Example Bay apartments",
+			"summary": "Commissioners approved 240 apartment units on 18 acres.",
+			"source_name": "Example Coast News",
+			"source_url": "https://news.example.test/example-bay-apartments",
+			"published_at": "2026-12-30T16:00:00Z",
+			"detected_at": "2026-12-10T02:20:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000204",
+			"story_key": "4444444444444444444444444444444444444444444444444444444444444444",
+			"corridor": "eastern-shore",
+			"category": "medical",
+			"stage": "filed",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "official",
+			"signal_tier": 2,
+			"relevance": 65,
+			"title": "Certificate of Need application: Example Surgery Center",
+			"summary": "Letter of intent for a two-room ambulatory surgery center.",
+			"source_name": "Example State health planning notices",
+			"source_url": "http://health-planning.example.test/con/2027-001",
+			"published_at": "2026-12-31T15:00:00Z",
+			"detected_at": "2027-01-04T02:18:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000205",
+			"story_key": "5555555555555555555555555555555555555555555555555555555555555555",
+			"corridor": "okaloosa",
+			"category": "retail",
+			"stage": "filed",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "official",
+			"signal_tier": 2,
+			"relevance": 55,
+			"title": "ERP Individual: Example Pointe retail outparcels",
+			"summary": "Stormwater permit application for retail outparcels on 14 acres.",
+			"source_name": "Example water district notices",
+			"source_url": "https://permits.example.test/notices/NW-2027-0001",
+			"published_at": "2026-12-29T00:00:00Z",
+			"detected_at": "2027-01-04T02:19:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000206",
+			"story_key": "6666666666666666666666666666666666666666666666666666666666666666",
+			"corridor": "pensacola",
+			"category": "retail",
+			"stage": "rumored",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "rumor",
+			"signal_tier": 4,
+			"relevance": 30,
+			"title": "Rumor: grocery chain eyeing Example Plaza site",
+			"summary": "Sources say a grocery store could be coming to the corner lot.",
+			"source_name": "Example local blog",
+			"source_url": "https://blog.example.test/grocery-rumor",
+			"published_at": "2027-01-03T13:00:00Z",
+			"detected_at": "2027-01-04T02:21:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000207",
+			"story_key": "7777777777777777777777777777777777777777777777777777777777777777",
+			"corridor": "mobile",
+			"category": "office",
+			"stage": "announced",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "reported",
+			"signal_tier": 4,
+			"relevance": 30,
+			"title": "Example Tower office renovation announced",
+			"summary": "Owners announced a renovation of the downtown office tower.",
+			"source_name": "Example Bay TV",
+			"source_url": "https://tv.example.test/example-tower",
+			"published_at": "2027-01-02T22:00:00Z",
+			"detected_at": "2027-01-04T02:22:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000208",
+			"story_key": "8888888888888888888888888888888888888888888888888888888888888888",
+			"corridor": "bay",
+			"category": "restaurant",
+			"stage": "pre_application",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "official",
+			"signal_tier": 1,
+			"relevance": 50,
+			"title": "Technical review: Example Coffee drive-thru",
+			"summary": "Technical review committee look at a drive-thru coffee shop.",
+			"source_name": "Example City technical review",
+			"source_url": "https://records.example.test/agenda/2002.pdf",
+			"published_at": "2027-01-05T15:00:00Z",
+			"detected_at": "2027-01-04T02:23:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000209",
+			"story_key": "9999999999999999999999999999999999999999999999999999999999999999",
+			"corridor": "tallahassee",
+			"category": "industrial",
+			"stage": "announced",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "reported",
+			"signal_tier": 4,
+			"relevance": 20,
+			"title": "Example Logistics warehouse proposed",
+			"summary": "A distribution warehouse is proposed near the airport.",
+			"source_name": "Example Capital News",
+			"source_url": "https://news.example.test/example-logistics",
+			"published_at": "2027-01-01T12:00:00Z",
+			"detected_at": "2027-01-04T02:24:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000210",
+			"story_key": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"corridor": "dothan",
+			"category": "land_sale",
+			"stage": "land_sold",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "reported",
+			"signal_tier": 5,
+			"relevance": 20,
+			"title": "Example Farms sells 40 acres on the bypass",
+			"summary": "Forty acres sold for future commercial use.",
+			"source_name": "Example land brokerage news",
+			"source_url": "https://cre.example.test/example-farms",
+			"published_at": "2026-12-31T18:00:00Z",
+			"detected_at": "2027-01-04T02:25:00Z"
+		},
+		{
+			"id": "00000000-0000-4000-8000-000000000211",
+			"story_key": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+			"corridor": "mobile",
+			"category": "retail",
+			"stage": "filed",
+			"previous_stage": null,
+			"stage_changed_at": null,
+			"confidence": "official",
+			"signal_tier": 1,
+			"relevance": 55,
+			"title": "Site plan: Example Commons retail",
+			"summary": "An older agenda item from last month.",
+			"source_name": "Example City planning",
+			"source_url": "https://records.example.test/agenda/0999.pdf",
+			"published_at": "2026-12-02T15:00:00Z",
+			"detected_at": "2026-12-01T02:00:00Z"
+		}
+	],
+	"states_a": {
+		"00000000-0000-4000-8000-000000000209": "dismissed",
+		"00000000-0000-4000-8000-000000000210": "pinned",
+		"00000000-0000-4000-8000-000000000201": "watching"
+	},
+	"civic_events": [
+		{
+			"id": 1001,
+			"eventName": "Development Review Committee",
+			"startDateTime": "2027-01-06T19:00:00Z",
+			"categoryId": 39,
+			"publishedFiles": [
+				{
+					"fileId": 51,
+					"type": "Agenda",
+					"streamUrl": "https://records.example.test/stream/51"
+				},
+				{
+					"fileId": 52,
+					"type": "Agenda Packet",
+					"streamUrl": "https://records.example.test/stream/52"
+				}
+			]
+		},
+		{
+			"id": 1002,
+			"eventName": "Board of County Commissioners",
+			"startDateTime": "2027-01-07T15:00:00Z",
+			"categoryId": 26,
+			"publishedFiles": [
+				{
+					"fileId": 61,
+					"type": "Agenda",
+					"streamUrl": "https://records.example.test/stream/61"
+				}
+			]
+		},
+		{
+			"id": 1003,
+			"eventName": "Planning Board",
+			"startDateTime": "2027-01-05T22:00:00Z",
+			"categoryId": 32,
+			"publishedFiles": []
+		},
+		{
+			"id": 1004,
+			"eventName": "Planning Board",
+			"startDateTime": "2027-01-12T22:00:00Z",
+			"categoryId": 32,
+			"publishedFiles": [
+				{
+					"fileId": 71,
+					"type": "Agenda",
+					"streamUrl": "https://records.example.test/stream/71"
+				}
+			]
+		}
+	],
+	"nwf_rows": [
+		{
+			"fullAppNo": "NW-2027-0001",
+			"projectName": "Example Pointe retail outparcels",
+			"county": "Okaloosa",
+			"appType": "ERP Individual",
+			"receivedDate": "2026-12-29"
+		},
+		{
+			"fullAppNo": "NW-2027-0002",
+			"projectName": "Example residence well",
+			"county": "Walton",
+			"appType": "Water Well",
+			"receivedDate": "2026-12-29"
+		},
+		{
+			"fullAppNo": "NW-2027-0003",
+			"projectName": "Example farm pond",
+			"county": "Jackson",
+			"appType": "ERP General",
+			"receivedDate": "2026-12-30"
+		},
+		{
+			"fullAppNo": "NW-2027-0004",
+			"projectName": "Example Commons stormwater",
+			"county": "Escambia",
+			"appType": "ERP Exemption",
+			"receivedDate": "2026-12-31"
+		}
+	],
+	"news_xml": "<?xml version=\"1.0\"?><rss><channel><title>site:news.example.test</title>\n<item><title>Harbor City Medical Office planned on Nine Mile Rd - Example Gazette</title><link>https://news.example.test/harbor-city-medical</link><guid isPermaLink=\"false\">CBMiExampleOne</guid><pubDate>Sat, 02 Jan 2027 14:00:00 GMT</pubDate></item>\n<item><title>County approves rezoning for Example Bay apartments - Example Gazette</title><link>https://news.example.test/example-bay-apartments</link><guid isPermaLink=\"false\">CBMiExampleTwo</guid><pubDate>Wed, 30 Dec 2026 16:00:00 GMT</pubDate></item>\n</channel></rss>",
+	"dedupe_items": [
+		{
+			"fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+			"corridor": "pensacola",
+			"title": "Harbor City Medical Office site plan Nine Mile Rd"
+		},
+		{
+			"fingerprint": "1111111111111111111111111111111111111111111111111111111111111111",
+			"corridor": "pensacola",
+			"title": "Harbor City Medical Office site plan Nine Mile Rd"
+		},
+		{
+			"fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+			"corridor": "pensacola",
+			"title": "Harbor City Medical Office planned on Nine Mile Rd"
+		},
+		{
+			"fingerprint": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+			"corridor": "santa-rosa",
+			"title": "Example Bay apartments approved"
+		},
+		{
+			"fingerprint": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+			"corridor": "okaloosa",
+			"title": "Example Bay apartments approved"
+		}
+	],
+	"dedupe_recent": [
+		{
+			"fingerprint": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+			"story_key": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+			"corridor": "santa-rosa",
+			"title": "Example Bay apartments rezoning"
+		}
+	],
+	"snapshot_for_email": {
+		"schema_version": "territory-radar-snapshot.v1",
+		"week_of": "2027-01-04",
+		"window": {
+			"from": "2026-12-28T12:30:00Z",
+			"to": "2027-01-04T12:30:00Z"
+		},
+		"collector": {
+			"last_run_finished_at": "2027-01-04T02:40:00Z",
+			"missing": false
+		},
+		"top": [
+			{
+				"item_id": "00000000-0000-4000-8000-000000000201",
+				"title": "Site plan: Harbor City Medical Office, Nine Mile Rd",
+				"summary": "Development review agenda item for a two-story medical office on 3.2 acres.",
+				"corridor": "pensacola",
+				"category": "medical",
+				"stage": "filed",
+				"previous_stage": null,
+				"confidence": "official",
+				"signal_tier": 1,
+				"relevance": 75,
+				"source_name": "Example County development review",
+				"source_url": "https://records.example.test/agenda/1001.pdf",
+				"published_at": "2027-01-06T19:00:00Z",
+				"corroborations": 1,
+				"my_state": "watching"
+			},
+			{
+				"item_id": "00000000-0000-4000-8000-000000000204",
+				"title": "Certificate of Need application: Example Surgery Center",
+				"summary": "Letter of intent for a two-room ambulatory surgery center.",
+				"corridor": "eastern-shore",
+				"category": "medical",
+				"stage": "filed",
+				"previous_stage": null,
+				"confidence": "official",
+				"signal_tier": 2,
+				"relevance": 65,
+				"source_name": "Example State health planning notices",
+				"source_url": "http://health-planning.example.test/con/2027-001",
+				"published_at": "2026-12-31T15:00:00Z",
+				"corroborations": 0,
+				"my_state": null
+			},
+			{
+				"item_id": "00000000-0000-4000-8000-000000000205",
+				"title": "ERP Individual: Example Pointe retail outparcels",
+				"summary": "Stormwater permit application for retail outparcels on 14 acres.",
+				"corridor": "okaloosa",
+				"category": "retail",
+				"stage": "filed",
+				"previous_stage": null,
+				"confidence": "official",
+				"signal_tier": 2,
+				"relevance": 55,
+				"source_name": "Example water district notices",
+				"source_url": "https://permits.example.test/notices/NW-2027-0001",
+				"published_at": "2026-12-29T00:00:00Z",
+				"corroborations": 0,
+				"my_state": null
+			},
+			{
+				"item_id": "00000000-0000-4000-8000-000000000208",
+				"title": "Technical review: Example Coffee drive-thru",
+				"summary": "Technical review committee look at a drive-thru coffee shop.",
+				"corridor": "bay",
+				"category": "restaurant",
+				"stage": "pre_application",
+				"previous_stage": null,
+				"confidence": "official",
+				"signal_tier": 1,
+				"relevance": 50,
+				"source_name": "Example City technical review",
+				"source_url": "https://records.example.test/agenda/2002.pdf",
+				"published_at": "2027-01-05T15:00:00Z",
+				"corroborations": 0,
+				"my_state": null
+			},
+			{
+				"item_id": "00000000-0000-4000-8000-000000000203",
+				"title": "County approves rezoning for Example Bay apartments",
+				"summary": "Commissioners approved 240 apartment units on 18 acres.",
+				"corridor": "santa-rosa",
+				"category": "multifamily",
+				"stage": "approved",
+				"previous_stage": "filed",
+				"confidence": "reported",
+				"signal_tier": 4,
+				"relevance": 50,
+				"source_name": "Example Coast News",
+				"source_url": "https://news.example.test/example-bay-apartments",
+				"published_at": "2026-12-30T16:00:00Z",
+				"corroborations": 0,
+				"my_state": null
+			}
+		],
+		"corridors": [
+			{
+				"corridor": "mobile",
+				"label": "Mobile",
+				"group": "core",
+				"items": [
+					{
+						"item_id": "00000000-0000-4000-8000-000000000207",
+						"title": "Example Tower office renovation announced",
+						"summary": "Owners announced a renovation of the downtown office tower.",
+						"corridor": "mobile",
+						"category": "office",
+						"stage": "announced",
+						"previous_stage": null,
+						"confidence": "reported",
+						"signal_tier": 4,
+						"relevance": 30,
+						"source_name": "Example Bay TV",
+						"source_url": "https://tv.example.test/example-tower",
+						"published_at": "2027-01-02T22:00:00Z",
+						"corroborations": 0,
+						"my_state": null
+					}
+				],
+				"more": 0
+			},
+			{
+				"corridor": "dothan",
+				"label": "Dothan · Houston County",
+				"group": "extended",
+				"items": [
+					{
+						"item_id": "00000000-0000-4000-8000-000000000210",
+						"title": "Example Farms sells 40 acres on the bypass",
+						"summary": "Forty acres sold for future commercial use.",
+						"corridor": "dothan",
+						"category": "land_sale",
+						"stage": "land_sold",
+						"previous_stage": null,
+						"confidence": "reported",
+						"signal_tier": 5,
+						"relevance": 20,
+						"source_name": "Example land brokerage news",
+						"source_url": "https://cre.example.test/example-farms",
+						"published_at": "2026-12-31T18:00:00Z",
+						"corroborations": 0,
+						"my_state": "pinned"
+					}
+				],
+				"more": 0
+			}
+		],
+		"rumor_watch": [
+			{
+				"item_id": "00000000-0000-4000-8000-000000000206",
+				"title": "Rumor: grocery chain eyeing Example Plaza site",
+				"summary": "Sources say a grocery store could be coming to the corner lot.",
+				"corridor": "pensacola",
+				"category": "retail",
+				"stage": "rumored",
+				"previous_stage": null,
+				"confidence": "rumor",
+				"signal_tier": 4,
+				"relevance": 30,
+				"source_name": "Example local blog",
+				"source_url": "https://blog.example.test/grocery-rumor",
+				"published_at": "2027-01-03T13:00:00Z",
+				"corroborations": 0,
+				"my_state": null
+			}
+		],
+		"counts": {
+			"stories": 8,
+			"items": 9,
+			"stage_changes": 1
+		}
+	},
+	"quiet_snapshot": {
+		"schema_version": "territory-radar-snapshot.v1",
+		"week_of": "2027-01-11",
+		"window": {
+			"from": "2027-01-04T12:30:00Z",
+			"to": "2027-01-11T12:30:00Z"
+		},
+		"collector": {
+			"last_run_finished_at": "2027-01-04T02:40:00Z",
+			"missing": true
+		},
+		"top": [],
+		"corridors": [],
+		"rumor_watch": [],
+		"counts": {
+			"stories": 0,
+			"items": 0,
+			"stage_changes": 0
+		}
+	},
+	"app_origin": "https://app.example.test",
+	"valid_batch": {
+		"schema_version": "territory-radar-ingest.v1",
+		"run_key": "00000000-0000-4000-8000-000000000301",
+		"collector_version": "territory-radar-collector.v1",
+		"started_at": "2027-01-04T02:00:00Z",
+		"finished_at": "2027-01-04T02:40:00Z",
+		"sources": [],
+		"items": []
+	},
+	"item_id": "00000000-0000-4000-8000-000000000201",
+	"source_drc": {
+		"signal_tier": 1,
+		"default_confidence": "official",
+		"adapter": "civicclerk"
+	},
+	"source_district": {
+		"signal_tier": 2,
+		"default_confidence": "official",
+		"adapter": "nwfwmd-json"
+	},
+	"source_blog": {
+		"signal_tier": 4,
+		"default_confidence": "reported",
+		"adapter": "rss"
+	},
+	"source_news": {
+		"signal_tier": 4,
+		"default_confidence": "reported",
+		"adapter": "rss"
+	},
+	"source_health": {
+		"signal_tier": 2,
+		"default_confidence": "official",
+		"adapter": "shpda-http"
+	}
+}
