@@ -49,7 +49,9 @@ export function Calendar({
                       >
                         <Thumbnail post={post} />
                         <span className="marketing-row-title">
-                          {platformLabels[post.platform] ?? words(post.platform)} · {centralTime(post.scheduled_at)}
+                          {post.status === "scheduled" && !post.paused_at
+                            ? (platformLabels[post.platform] ?? words(post.platform))
+                            : `${platformLabels[post.platform] ?? words(post.platform)} · ${centralTime(post.scheduled_at)}`}
                         </span>
                         {allPartners && <span className="marketing-muted">{post.owner.name}</span>}
                         <span className="marketing-row-text">{post.text?.body ?? "No text yet."}</span>

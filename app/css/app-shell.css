@@ -58,7 +58,7 @@
 
 .app-shell-search { display: grid; place-items: center; border: 0; border-radius: var(--radius-2); color: var(--fg-muted); background: transparent; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
 @media (hover: hover) { .app-shell-search:hover { background: var(--surface-2); color: var(--fg); } }
-.app-shell-search[aria-current="page"], .app-shell-ask-doc[aria-current="page"] { background: var(--surface-3); color: var(--fg); }
+.app-shell-search[aria-current="page"], .app-shell-ask-doc[aria-current="page"] { background: var(--surface-3); color: var(--fg); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
 .app-shell-icon { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.65; stroke-linecap: round; stroke-linejoin: round; }
 .app-shell-calendar-day { stroke-width: 1.3; }
 .app-shell-more-toggle .app-shell-icon { stroke-width: 3; }
@@ -140,9 +140,8 @@ body.has-app-layout, html[data-first-paint] body { margin: 0; padding: 0 0 var(-
 .app-shell-navigation > a, .app-shell-more-toggle { display: grid; place-items: center; width: calc(var(--layout-rail) - 12px - var(--space-1)); min-height: var(--touch); height: var(--touch); padding: 2px 0 !important; align-content: center; gap: 2px; color: var(--fg-muted); border: 0; border-radius: var(--radius-2); background: transparent; cursor: pointer; position: relative; transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
 .app-shell-nav-label { font: var(--font-weight-strong) 9.5px/1.15 var(--font-text); letter-spacing: -0.01em; }
 @media (hover: hover) { .app-shell-navigation > a:hover, .app-shell-more-toggle:hover { color: var(--fg); background: var(--surface-2); } }
-/* Current location: a filled tone step and a short ink bar, never the accent. */
-.app-shell-navigation > a[aria-current=page], .app-shell-more-current { background: var(--surface-3); color: var(--fg); }
-.app-shell-navigation > a[aria-current=page]::before, .app-shell-more-current::before { content: ""; position: absolute; left: 0; top: 12px; bottom: 12px; width: 2px; border-radius: var(--radius-1); background: var(--fg); }
+/* Current location: a filled tone step and uniform 1px hairline ring, never the accent or a side stripe. */
+.app-shell-navigation > a[aria-current=page], .app-shell-more-current { background: var(--surface-3); color: var(--fg); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
 @keyframes app-more-open {
   0% { opacity: 0; }
   100% { opacity: 1; }
@@ -201,7 +200,7 @@ html[data-first-paint] #appShell :is(.app-shell-search, [data-pref="theme"], #co
 .app-live-status:empty { position: absolute; }
 .app-layout-topbar :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .app-layout-tabbar { position: sticky; top: 0; z-index: 80; display: flex; align-items: center; gap: var(--space-2); padding: 0 var(--space-4); background: var(--ground); border-bottom: var(--hairline-width) solid var(--hairline); }
-:is(.app-layout-tabbar, .app-layout-tools):not(:has(a, button, input, select, textarea)), #appSidebarToggle[hidden] { display: none; }
+:is(.app-layout-tabbar, .app-layout-tools):not(:has(:is(a, button, input, select, textarea):not([hidden]):not([hidden] *))), #appSidebarToggle[hidden] { display: none; }
 .app-layout-topbar .app-shell-search { margin-inline-start: auto; }
 .app-layout-tabs { display: flex; align-items: center; margin-inline-end: auto; gap: var(--space-3); min-width: 0; overflow: auto; scrollbar-width: none; }
 .app-layout-tabs > [data-layout-slot=tabs] { display: flex; gap: var(--space-1); align-items: center; padding: 0; margin: 0; border: 0; background: transparent; flex: none; width: auto; max-width: 100%; box-shadow: none; }
@@ -380,7 +379,6 @@ body.has-app-layout:has(.toast) .receipt-dock { display: none; }
   .app-shell-more { flex: none; }
   .app-shell-navigation > a, .app-shell-more-toggle { width: auto; min-width: var(--touch); height: var(--touch); min-height: var(--touch); font-size: var(--font-size-3); padding: var(--space-1) !important; grid-template-rows: auto auto; align-content: center; gap: 0; }
   .app-shell-navigation > a .app-shell-nav-label, .app-shell-more-toggle .app-shell-nav-label { font-size: 0.75rem; }
-  .app-shell-navigation > a[aria-current=page]::before, .app-shell-more-current::before { left: 10px; right: 10px; top: auto; bottom: -3px; width: auto; height: 2px; }
   /* The shared bar sticks to the top of the page, so keyboard focus scrolls clear of it. */
   html:has(.app-layout-tabbar :is(a, button, input, select, textarea)) { scroll-padding-block-start: var(--tabbar-height); }
   .app-shell-controls { flex-direction: row; grid-column: 2; grid-row: 1; gap: var(--space-1) !important; }

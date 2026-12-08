@@ -64,7 +64,7 @@
 .update-row:not([data-row]) { cursor: default; }
 #feedList .update-row[data-priority="overdue"] { background: color-mix(in srgb, var(--status-danger) 8%, var(--surface-1)); }
 #feedList .update-row[data-priority="deadline"] { background: color-mix(in srgb, var(--status-warn) 8%, var(--surface-1)); }
-@media (hover: hover) { .update-row[data-row]:hover { background: var(--surface-2); } }
+@media (hover: hover) { #feedList .update-row[data-row]:hover, .update-row[data-row]:hover { background: var(--surface-2); } }
 
 .row-title { grid-area: title; min-width: 0; margin: 0; font: var(--font-weight-regular) var(--font-size-2)/1.3 var(--font-text); }
 [data-unread] .row-title { font-weight: var(--font-weight-strong); }
@@ -212,6 +212,7 @@ a.row-lead { font-weight: var(--font-weight-strong); }
   .has-app-layout .updates-shell .update-list > * { flex: none; }
   .has-app-layout .updates-shell .update-list:has(> .empty-row) { padding: var(--space-2) var(--space-3); }
   .has-app-layout .updates-shell .update-row:last-child { border-block-end: var(--hairline-width) solid var(--hairline); }
+  .has-app-layout .updates-shell .row-meta { min-width: 8.5rem; }
   @container scroll-state(scrollable: top) {
     .has-app-layout .updates-shell .day-head { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
   }
@@ -244,7 +245,7 @@ a.row-lead { font-weight: var(--font-weight-strong); }
 
 /* Phone and small screen: the page scrolls and the panels stack; an open record leads the page. */
 @media (width < 1024px) {
-  .update-row { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title title meta" "chip detail detail" "act act act" "more more more"; }
+  .update-row { align-items: start; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "title title title" "chip detail meta" "act act act" "more more more"; }
   .row-act:empty { display: none; }
   .row-act { flex-wrap: wrap; justify-content: flex-start; gap: 0 var(--space-3); }
   #feedList .row-toggle { white-space: normal; overflow-wrap: anywhere; }
@@ -257,7 +258,7 @@ a.row-lead { font-weight: var(--font-weight-strong); }
   .updates-shell :is(.btn, .row-act .btn, .panel-head .btn, .icon-btn, .icon-act, #updateRecord button), #updatesTabs .btn { min-width: 44px; min-height: 44px; }
   .updates-shell :is(.panel-head .icon-btn, .row-act .icon-act) { width: 44px; }
   .updates-shell :is(.note-link a, .fold-list a, a.row-lead, #updateRecord .shared-record-panel-body > a) { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
-  .updates-shell .row-toggle { display: flex; align-items: center; min-height: 44px; white-space: normal; overflow-wrap: anywhere; }
+  .updates-shell .row-toggle { display: block; align-content: center; min-height: 44px; padding-block: var(--space-1); white-space: normal; overflow-wrap: anywhere; }
   .updates-shell :is(#filingDay, #updateRecord form input, #updateRecord form textarea) { min-height: 44px; }
   .updates-shell .record-details summary { min-height: 44px; }
 }
