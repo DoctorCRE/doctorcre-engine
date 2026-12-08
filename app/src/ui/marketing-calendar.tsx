@@ -30,7 +30,7 @@ export function Calendar({
             aria-label={label}
             aria-current={day === today ? "date" : undefined}
           >
-            <h3>{day === today ? `${label} · Today` : label}</h3>
+            <h2>{day === today ? `${label} · Today` : label}</h2>
             {post_ids.length === 0 ? (
               <p className="marketing-muted">No posts</p>
             ) : (

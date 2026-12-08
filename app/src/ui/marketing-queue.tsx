@@ -256,7 +256,7 @@ export function Queue({
           <nav className="marketing-list marketing-pane" aria-label="Posts">
             {[...days].map(([day, rows]) => (
               <section key={day} aria-label={day}>
-                <h3 className="marketing-day">{day}</h3>
+                <h2 className="marketing-day">{day}</h2>
                 <ul>
                   {rows.map((post) => (
                     <li key={post.id}>

@@ -26,7 +26,7 @@ body[data-directory="clients"]:not([data-record-view="page"]) {
   & #directoryTiles .tile-count { font-size: var(--font-size-3); line-height: 1; }
   & #directoryTiles .record-empty { padding: var(--space-3); }
   /* A failed read says so beside a warning edge, so it never reads as an empty directory. */
-  & :is(#directoryTiles, #listRegion) .record-empty[role="alert"] { border-inline-start: 3px solid var(--status-warn-ink); }
+  & :is(#directoryTiles, #listRegion) .record-empty[role="alert"] { border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, var(--surface-1)); background: color-mix(in srgb, var(--status-warn) 7%, var(--surface-1)); border-radius: var(--radius-2); }
 
   /* Search, status counts and selection carry a 3:1 edge; a chosen count adds a ring in the text color, not a tint alone. */
   & #searchInput { border-color: var(--clients-edge); }

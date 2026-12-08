@@ -9,7 +9,7 @@
 <link rel="preload" as="style" data-font-stylesheet href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;600&display=swap">
 <link rel="stylesheet" href="/css/app-shell.css"><link rel="stylesheet" href="/css/invoice-tracker.css">
 </head><body>
-<div id="appShell"></div><script type="module" src="/js/app-shell.js"></script><a class="invoice-skip" href="#main">Skip to invoices</a>
+<div id="appShell"></div><script type="module" src="/js/app-shell.js"></script><nav aria-label="Skip links"><a class="invoice-skip" href="#main">Skip to invoices</a></nav>
 <main id="main" class="invoice-workspace">
 <h1 class="app-page-title" data-layout-slot="title">Invoices</h1>
 <section data-layout-slot="sidebar" class="invoice-controls" aria-label="Invoice filters"><label for="invoiceSearch">Search invoices</label><input id="invoiceSearch" type="search" placeholder="Deal name" autocomplete="off"><label for="invoiceOwner">Owner</label><select id="invoiceOwner"><option value="">Everyone</option></select><button id="clearInvoiceFilters" type="button">Clear filters</button><div id="invoiceSummary" class="invoice-summary"><div class="invoice-aging" role="group" aria-label="Outstanding"><button id="allAges" class="invoice-chip" type="button" aria-pressed="true">All ages</button><div id="invoiceAging" class="invoice-aging-chips"></div></div></div></section>

@@ -22,16 +22,13 @@
 <body>
   <div id="appShell"></div><script type="module" src="/js/app-shell.js"></script>
   <a class="skip" href="#main">Skip to the notifications</a>
-  <div data-layout-slot="status">
-
-
-
-    <div class="global-controls pref-icons" role="group" aria-label="Presentation">
-      <p id="prefsLive" class="sr-only" aria-live="polite"></p>
-    </div>
-  </div>
 
   <main id="main" class="shell updates-shell">
+    <div data-layout-slot="status">
+      <div class="global-controls pref-icons" role="group" aria-label="Presentation">
+        <p id="prefsLive" class="sr-only" aria-live="polite"></p>
+      </div>
+    </div>
     <h1 id="pageTitle" tabindex="-1" data-layout-slot="title">Updates <span class="title-count" id="unreadLine"></span></h1>
 
     <nav class="updates-tabs" id="updatesTabs" data-layout-slot="tabs" aria-label="Updates views" hidden>
@@ -81,7 +78,7 @@
     <dialog id="updateRecord"></dialog>
   </main>
 
-  <div id="receiptDock" class="receipt-dock" role="group" aria-label="Command feedback"></div>
+  <div id="receiptDock" class="receipt-dock" role="region" aria-label="Command feedback"></div>
   <footer class="shell"><p class="small">DoctorCRE · Updates</p></footer>
   <script type="module" src="/js/notifications.js"></script>
 </body>

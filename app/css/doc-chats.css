@@ -150,7 +150,7 @@
   border-block-end: var(--hairline-width) solid var(--doc-edge);
 }
 .doc-chat__visual { min-inline-size: 0; }
-.doc-chat__visual h3 { margin: 0 0 var(--space-2); font-size: inherit; }
+.doc-chat__visual :is(h2, h3) { margin: 0 0 var(--space-2); font-size: inherit; }
 .doc-chat__table-scroll { overscroll-behavior-x: contain; }
 .doc-chat__chart { inline-size: 360px; max-inline-size: 100%; color: var(--fg-muted); }
 .doc-chat__chart svg { display: block; inline-size: 100%; }
@@ -575,7 +575,7 @@
 }
 /* Touch: links standing alone in tables and saved lines are full tap targets; a link inside a sentence keeps its line. */
 @media (hover: none) and (pointer: coarse) {
-  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a) {
+  .doc-chat-page :is(.doc-chat__table a, .doc-chat__saved a, .doc-chat__chart-values a, .doc-chat__sources a) {
     display: inline-flex;
     align-items: center;
     min-block-size: 44px;

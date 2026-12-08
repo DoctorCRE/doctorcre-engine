@@ -132,7 +132,7 @@
 .lead-card:hover { background: var(--surface-3); }
 .lead-card .work-card-meta { align-self: center; overflow: hidden; white-space: var(--meta-wrap, normal); text-overflow: ellipsis; }
 .lead-card [data-quick-menu] { padding-inline: 0; }
-.lead-card .work-card-status { grid-column: 1; grid-row: 3; justify-self: start; color: var(--status-warn-ink); background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); }
+.lead-card .work-card-status { grid-column: 1; grid-row: 3; justify-self: start; white-space: nowrap; color: var(--status-warn-ink); background: color-mix(in srgb, var(--status-warn) 12%, var(--surface-2)); }
 .lead-card .work-card-body { grid-column: 1; }
 .lead-email-badge { justify-self: start; padding: var(--space-1) var(--space-2); border-radius: var(--radius-round); background: color-mix(in srgb, var(--status-info-ink) 12%, var(--surface-2)); color: var(--status-info-ink); font-size: var(--font-size-1); }
 .lead-card .work-card-actions { display: contents; }
@@ -423,7 +423,9 @@ dialog::backdrop { background: var(--scrim); }
   .leads-workspace { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-2); align-content: start; }
   :is(.leads-workspace, .leads-toolbar, .lead-surface) > * { grid-column: 1 / -1; min-width: 0; }
   .leads-toolbar > .search { grid-area: 1 / 1; margin-bottom: var(--space-2); }
-  .board-status { grid-area: 1 / 2; align-self: start; margin-bottom: var(--space-2); }
+  .leads-toolbar > .search input { padding-inline: var(--space-2); }
+  .board-status { grid-area: 1 / 2; align-self: start; gap: var(--space-1); margin-bottom: var(--space-2); }
+  .board-status :is(button, .territory-entry) { padding-inline: var(--space-2); }
   /* The phone title row only fits the time; the Stage picker already names the total. */
   #leadCount { display: none; }
   .has-app-layout .leads-workspace { --leads-header-offset: calc(var(--touch) + 2 * var(--space-2) + var(--hairline-width)); }

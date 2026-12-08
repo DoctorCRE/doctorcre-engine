@@ -649,7 +649,7 @@ button.client-portal-link:disabled { cursor: wait; }
 
 .workspace-tab { flex: none; min-height: var(--touch); min-width: var(--touch); padding: 0 var(--space-3); color: var(--fg-muted); background: transparent; border: 0; border-radius: var(--radius-2); font: inherit; white-space: nowrap; cursor: pointer; }
 .workspace-tab:hover { color: var(--fg); }
-.workspace-tab[aria-selected="true"] { color: var(--fg); background: var(--surface-3); box-shadow: inset 0 -2px 0 var(--fg-quiet); }
+.workspace-tab[aria-selected="true"] { color: var(--fg); background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
 .workspace-tab:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 .deal-workspace #panelBody { position: relative; padding-block: var(--space-2) var(--space-4); }
 /* A tab without a heading of its own shows its update time over its first row's right end, not on a row above it. */
@@ -799,7 +799,7 @@ html:has(#workspace-tours:not([hidden]) .tour-editor) { scroll-padding-bottom: v
   .dealroom-page .app-section-tabs nav { gap: var(--space-1); }
   .dealroom-page .app-section-tabs a { padding: 0 var(--space-2); border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out), color var(--duration-hover) var(--ease-out); }
   @media (hover: hover) { .dealroom-page .app-section-tabs a:hover { background: var(--surface-2); color: var(--fg); } }
-  .dealroom-page .app-section-tabs a[aria-current="page"] { background: var(--surface-3); box-shadow: inset 0 -2px 0 var(--fg-quiet); }
+  .dealroom-page .app-section-tabs a[aria-current="page"] { background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-quiet); }
   .app-layout-tabs .board-toolbar .chip { padding-inline: var(--space-2); }
   .board-toolbar > #boardSummary { font-size: var(--font-size-1); margin-inline-start: var(--space-1); }
   #boardHeading > .deal-heading-actions .btn { padding-inline: var(--space-3); }

@@ -79,21 +79,20 @@
 
 /* Calendar days and List rows: two-line rows on hairline seams; the opened post is tinted and marked at its start. */
 .marketing-calendar-day { min-inline-size: 0; background: var(--surface-1); }
-.marketing-calendar-day h3, .marketing-day { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
-.marketing-calendar-day[aria-current="date"] h3 { color: var(--accent-ink); box-shadow: inset 0 2px 0 var(--accent-ink); }
+.marketing-calendar-day :is(h2, h3), .marketing-day { margin: 0; padding: var(--space-2) var(--space-3) var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); }
+.marketing-calendar-day[aria-current="date"] :is(h2, h3) { color: var(--accent-ink); background: color-mix(in srgb, var(--accent) 8%, var(--surface-1)); }
 .marketing-calendar-day > p { margin: 0; padding: 0 var(--space-3) var(--space-2); }
 .marketing-calendar-day ul, .marketing-list ul { margin: 0; }
 .marketing-calendar-day li + li, .marketing-list li + li { border-block-start: var(--hairline-width) solid var(--hairline); }
 .marketing-card, .marketing-list button { display: grid; align-content: start; gap: 2px; inline-size: 100%; min-inline-size: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: 0; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
 @media (hover: hover) { :is(.marketing-card, .marketing-list button):hover { background: var(--surface-2); } }
-:is(.marketing-card, .marketing-list button)[aria-current="true"] { background: var(--surface-3); box-shadow: inset 3px 0 0 var(--fg); }
+:is(.marketing-card, .marketing-list button)[aria-current="true"] { background: var(--surface-3); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
 .marketing-card .marketing-badge { margin-block-start: 2px; }
 .marketing-thumb { display: block; inline-size: 56px; aspect-ratio: 4 / 5; border-radius: var(--radius-1); object-fit: cover; background: var(--surface-3); }
 .marketing-card > .marketing-thumb { inline-size: min(100%, 96px); margin-block-end: var(--space-1); }
 .marketing-list button:has(> .marketing-thumb) { grid-template-columns: 56px minmax(0, 1fr); column-gap: var(--space-3); }
 .marketing-list button > .marketing-thumb { grid-row: 1 / span 4; }
 .marketing-list button:has(> .marketing-thumb) > :not(.marketing-thumb) { grid-column: 2; }
-.marketing [data-post-card]:has(> .marketing-badge.is-ok) { box-shadow: inset 3px 0 0 var(--status-ok-ink); }
 .marketing-icon { display: inline-block; inline-size: 1em; block-size: 1em; flex: none; vertical-align: -0.125em; }
 .marketing-row-title { font-weight: var(--font-weight-strong); }
 .marketing-owner { display: block; color: var(--fg-muted); font-size: var(--font-size-1); font-weight: normal; }
@@ -128,7 +127,7 @@
 .marketing-thumbs button { display: grid; place-items: center; flex: none; inline-size: 48px; block-size: 48px; padding: 0; overflow: hidden; border: var(--hairline-width) solid var(--marketing-edge); border-radius: var(--radius-2); background: var(--surface-1); cursor: pointer; }
 .marketing-thumbs button[aria-current="true"] { border: var(--focus-width) solid var(--fg); }
 .marketing-thumbs img { inline-size: 100%; block-size: 100%; object-fit: cover; }
-.marketing-revision-banner { display: grid; gap: var(--space-2); padding: var(--space-3); border-inline-start: 3px solid var(--status-danger-ink); border-radius: var(--radius-2); background: color-mix(in srgb, var(--status-danger) 9%, var(--surface-1)); color: var(--fg); }
+.marketing-revision-banner { display: grid; gap: var(--space-2); padding: var(--space-3); border: var(--hairline-width) solid color-mix(in srgb, var(--status-danger) 45%, var(--surface-1)); border-radius: var(--radius-2); background: color-mix(in srgb, var(--status-danger) 9%, var(--surface-1)); color: var(--fg); }
 .marketing-revision-line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .marketing-revision-line p { margin: 0; }
 .marketing-quality > summary { display: list-item; inline-size: fit-content; cursor: pointer; padding-block: var(--space-1); list-style-position: inside; }
@@ -287,13 +286,13 @@
   :is(.marketing-calendar-day, .marketing-list, .marketing-workspace, .marketing-snapshot > *).marketing-pane { padding-block-start: 0; }
   .marketing-calendar-day.marketing-pane, .marketing-list.marketing-pane { padding-inline: 0; }
   .marketing-calendar-day.marketing-pane::after, .marketing-list.marketing-pane::after { margin-inline: 0; }
-  .marketing-calendar-day h3, .marketing-day { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
+  .marketing-calendar-day :is(h2, h3), .marketing-day { position: sticky; top: 0; z-index: 1; background: var(--surface-1); }
   /* Keyboard focus scrolls clear of the pinned day heading: its padding and one line of its label. */
   :is(.marketing-calendar-day, .marketing-list).marketing-pane { scroll-padding-block-start: calc(var(--space-2) + var(--space-1) + var(--line-height-heading) * var(--font-size-1) + var(--focus-width)); }
   @container scroll-state(scrollable: top) {
-    :is(.marketing-calendar-day h3, .marketing-day) { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
+    :is(.marketing-calendar-day :is(h2, h3), .marketing-day) { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
   }
-  .marketing-calendar-day[aria-current="date"] h3 { box-shadow: inset 0 2px 0 var(--accent-ink); }
+  .marketing-calendar-day[aria-current="date"] :is(h2, h3) { background: color-mix(in srgb, var(--accent) 8%, var(--surface-1)); }
   .marketing-calendar-day, .marketing-list { padding-block-end: var(--space-2); }
   .marketing-workspace { padding-block-end: var(--space-3); border-inline-start: var(--hairline-width) solid var(--hairline); }
   .marketing-workspace .marketing-detail-head { margin-inline: calc(-1 * var(--space-3)); padding-inline: var(--space-3); }
