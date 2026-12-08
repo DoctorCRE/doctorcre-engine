@@ -10,6 +10,7 @@
     "build": "node scripts/build-artifact.mjs build",
     "artifact:verify": "node scripts/build-artifact.mjs verify",
     "check": "npm run check:probe && npm run check:static && npm run check:unit",
+    "check:changed": "node ../scripts/ci-test-shards.mjs --changed",
     "check:probe": "if [ -f ../scripts/code-probe/code-probe.mjs ] && git rev-parse --verify -q origin/main >/dev/null 2>&1; then npm --prefix .. run probe:diff; fi",
     "check:static": "export PYTHONDONTWRITEBYTECODE=1 && npm run typecheck && node scripts/check-typescript.ts && node scripts/check-cdp-fixtures.ts && knip && node scripts/check-javascript.ts && node scripts/check-client-safety.ts && node scripts/check-repository.mjs && node scripts/check-fixture-servers.mjs && npm run copy:check",
     "check:unit": "export PYTHONDONTWRITEBYTECODE=1 && node scripts/strict-projects.ts && node scripts/prepare-offline-tour.mjs && node --test --test-concurrency=4 ${APP_TEST_JUNIT:+--test-reporter=spec --test-reporter-destination=stdout --test-reporter=junit --test-reporter-destination=\"$APP_TEST_JUNIT\"} \"**/*.test.ts\" \"test/*-check.test.mjs\"",

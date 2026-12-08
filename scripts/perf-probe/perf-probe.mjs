@@ -14,6 +14,9 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { gzipSync } from "node:zlib";
+import { appBrowserShards } from "../ci-test-shards.mjs";
+
+const maxBrowserShardMs = 300_000;
 
 function selfTest() {
 	const dir = mkdtempSync(resolve(tmpdir(), "perf-probe-"));
@@ -100,6 +103,14 @@ function selfTest() {
 		put(".perf-audit.json", config);
 		put("dist/worker.js", bundle);
 		put("timings.json", timings);
+		put("app/test/example.browser.ts", "");
+		put("app/tests/regressions/example.e2e.ts", "");
+		put("app/scripts/native-browser-timings.json", {
+			milliseconds: { "test/example.browser.ts": 1 },
+		});
+		put("app/scripts/regression-timings.json", {
+			milliseconds: { "tests/regressions/example.e2e.ts": 1 },
+		});
 		for (const file of [
 			"engine/a.test.ts",
 			"engine/b.test.ts",
@@ -147,6 +158,23 @@ function selfTest() {
 		put("timings.json", { ...timings, typeCheckWeight: 0 });
 		assert.match(check(1, "--checks", "shards").failures.join(), /spreadMs/);
 		put("timings.json", timings);
+		for (const [lane, path, table] of [
+			["native", "test/example.browser.ts", "native-browser-timings.json"],
+			[
+				"regressions",
+				"tests/regressions/example.e2e.ts",
+				"regression-timings.json",
+			],
+		]) {
+			put(`app/scripts/${table}`, { milliseconds: { [path]: 300_000 } });
+			check(0, "--checks", "shards");
+			put(`app/scripts/${table}`, { milliseconds: { [path]: 300_001 } });
+			assert.match(
+				check(1, "--checks", "shards").failures.join(),
+				new RegExp(`${lane} shard 1.*300001 exceeds 300000`),
+			);
+			put(`app/scripts/${table}`, { milliseconds: { [path]: 300_000 } });
+		}
 		put("engine/c.test.ts", "");
 		assert.match(
 			check(1, "--checks", "shards").failures.join(),
@@ -473,6 +501,21 @@ function shards(dir, config, failures) {
 		integer(config.maxUntrackedFiles, "maxUntrackedFiles"),
 	);
 	return { weights, spreadMs, untrackedFiles };
+}
+
+function browserShards(dir, failures) {
+	return appBrowserShards({ root: dir }).map(
+		({ lane, shard, wallMilliseconds }) => {
+			const name = lane === "shard" ? "native" : lane;
+			bound(
+				failures,
+				`App ${name} shard ${shard} wallMilliseconds`,
+				wallMilliseconds,
+				maxBrowserShardMs,
+			);
+			return { lane: name, shard, wallMilliseconds };
+		},
+	);
 }
 
 function changedPaths(dir, options) {
@@ -810,6 +853,13 @@ function markdown(report, status) {
 					],
 				]
 			: []),
+		...(report.browserShards
+			? ["native", "regressions"].map((lane) => [
+					"Shards",
+					`App ${lane}`,
+					`${Math.max(...report.browserShards.filter((shard) => shard.lane === lane).map(({ wallMilliseconds }) => wallMilliseconds))} ms max estimated wall time`,
+				])
+			: []),
 		...(report.skipped
 			? [["Routes", "Skipped", "No watched files changed"]]
 			: []),
@@ -883,12 +933,14 @@ function audit(options) {
 			object(config.bundle, "bundle config"),
 			report.failures,
 		);
-	if (checks.includes("shards"))
+	if (checks.includes("shards")) {
 		report.shards = shards(
 			dir,
 			object(config.shards, "shard config"),
 			report.failures,
 		);
+		report.browserShards = browserShards(dir, report.failures);
+	}
 	if (checks.includes("static") && config.static?.codeProbe)
 		report.static = staticCheck(dir, config.static, options, report.failures);
 	const current = snapshot(report);

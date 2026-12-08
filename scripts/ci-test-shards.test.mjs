@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { globSync, readFileSync } from "node:fs";
 import { test } from "node:test";
-import { balance, engineFiles, matrices } from "./ci-test-shards.mjs";
+import {
+	balance,
+	engineFiles,
+	matrices,
+	regressionFiles,
+} from "./ci-test-shards.mjs";
 
 test("heaviest files go first and ties have a stable order", () => {
 	const timings = { a: 7, b: 5, c: 3, d: 1 };
@@ -39,7 +44,7 @@ test("every Engine and native App file belongs to exactly one balanced shard", (
 		cwd: "app",
 	});
 	assert.equal(engine.length, 4);
-	assert.equal(native.length, 12);
+	assert.equal(native.length, 16);
 	assert.deepEqual(engine.flatMap(({ files }) => files).sort(), engineFiles());
 	assert.deepEqual(
 		[...unit, ...native.flatMap(({ files }) => files)].sort(),
@@ -62,7 +67,7 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 		.sort((a, b) => milliseconds[b] - milliseconds[a])
 		.slice(0, 4);
 	const weights = engine.map((shard) => shard.milliseconds);
-	const emptyWeights = matrices([], []).engine.map(
+	const emptyWeights = matrices({ engine: [], browser: [] }).engine.map(
 		(shard) => shard.milliseconds,
 	);
 
@@ -77,15 +82,25 @@ test("Engine spreads the four slowest files and balances the type check", () => 
 	assert.ok(Math.max(...weights) - Math.min(...weights) < 1_000, weights);
 });
 
-test("schedules eight Chromium regression shards without native browser files", () => {
-	const { browser } = matrices([], []);
+test("schedules each regression file once across eight Chromium shards", () => {
+	const { browser } = matrices();
+	const shards = browser.filter(({ lane }) => lane === "regressions");
 	assert.deepEqual(
-		browser.filter(({ lane }) => lane === "regressions"),
-		[1, 2, 3, 4, 5, 6, 7, 8].map((shard) => ({
-			lane: "regressions",
-			shard,
-			total: 8,
-			browsers: "chromium",
-		})),
+		shards.map(({ shard }) => shard),
+		[1, 2, 3, 4, 5, 6, 7, 8],
+	);
+	assert.ok(
+		shards.every(
+			({ browsers, files }) => browsers === "chromium" && files.length,
+		),
+	);
+	assert.deepEqual(
+		shards.flatMap(({ files }) => files).sort(),
+		regressionFiles(),
+	);
+	assert.ok(
+		regressionFiles().includes(
+			"tests/regressions/round2/qa-027-deal-owner-reload.e2e.ts",
+		),
 	);
 });
