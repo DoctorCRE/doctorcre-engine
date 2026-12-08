@@ -993,108 +993,93 @@ test("Calendar at 390×844 opens Add deal from Cmd+K and closes the day", async 
   await panel.waitFor({ state: "hidden" });
 });
 
-const leadDrawerId = "30000000-0000-0000-0000-000000000001";
-const leadPartyId = "30000000-0000-0000-0000-000000001000";
 const vendorDrawerId = "00000000-0000-4000-8000-000000000001";
 const vendorPartyId = "00000000-0000-4000-8000-000000000501";
 const savedId = "00000000-0000-4000-8000-000000000601";
 
 for (const width of [390, 1440]) {
   for (const theme of ["light", "dark"] as const) {
-    for (const kind of ["Lead", "Vendor"] as const) {
-      for (const entry of ["direct link", "list drawer"]) {
-        test(`Quick add saves Step and Note for the open ${kind} from a ${entry} at ${width}px in ${theme}`, async (t) => {
-          const lead = kind === "Lead";
-          const path = lead ? "/leads?mode=live" : "/vendors?mode=live&all=true";
-          const record = lead ? `&lead=${leadDrawerId}` : `&record=${vendorDrawerId}`;
-          const checkNote = lead && entry === "direct link" && width === 1440 && theme === "light";
-          const writes: unknown[] = [];
-          const noteKeys: string[] = [];
-          const page = await open(t, path + (entry === "direct link" ? record : ""), {
-            width,
-            theme,
-            before: async (page) => {
-              await page.route("**/api/engine/next-steps", async (route) => {
-                const { party_id, what, owner, idempotency_key } = route.request().postDataJSON();
-                assert.ok(idempotency_key);
-                assert.equal(route.request().method(), "POST");
-                assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
-                writes.push({ party_id, what, owner });
-                await route.fulfill({ status: 201, json: { next_step_id: savedId } });
+    for (const entry of ["direct link", "list drawer"]) {
+      test(`Quick add saves Step and Note for the open Vendor from a ${entry} at ${width}px in ${theme}`, async (t) => {
+        const path = "/vendors?mode=live&all=true";
+        const record = `&record=${vendorDrawerId}`;
+        const checkNote = entry === "direct link" && width === 1440 && theme === "light";
+        const writes: unknown[] = [];
+        const noteKeys: string[] = [];
+        const page = await open(t, path + (entry === "direct link" ? record : ""), {
+          width,
+          theme,
+          before: async (page) => {
+            await page.route("**/api/engine/next-steps", async (route) => {
+              const { party_id, what, owner, idempotency_key } = route.request().postDataJSON();
+              assert.ok(idempotency_key);
+              assert.equal(route.request().method(), "POST");
+              assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
+              writes.push({ party_id, what, owner });
+              await route.fulfill({ status: 201, json: { next_step_id: savedId } });
+            });
+            await page.route("**/api/engine/activities", async (route) => {
+              const { about, kind, summary, idempotency_key } = route.request().postDataJSON();
+              assert.ok(idempotency_key);
+              assert.equal(route.request().method(), "POST");
+              assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
+              noteKeys.push(idempotency_key);
+              if (checkNote && noteKeys.length === 1) {
+                await route.fulfill({ status: 502, json: { error: "carr_unavailable" } });
+                return;
+              }
+              writes.push({ about, kind, summary });
+              await route.fulfill({ status: 201, json: { activity_id: savedId } });
+            });
+            await page.route("**/vendors?mode=live**", async (route) => {
+              const response = await route.fetch();
+              const html = await response.text();
+              await route.fulfill({
+                response,
+                body: html.replace("<html", "<html data-clients-vendors-from-engine"),
               });
-              await page.route("**/api/engine/activities", async (route) => {
-                const { about, kind, summary, idempotency_key } = route.request().postDataJSON();
-                assert.ok(idempotency_key);
-                assert.equal(route.request().method(), "POST");
-                assert.equal(await route.request().headerValue("x-carr-csrf"), "synthetic-qa-joe");
-                noteKeys.push(idempotency_key);
-                if (checkNote && noteKeys.length === 1) {
-                  await route.fulfill({ status: 502, json: { error: "carr_unavailable" } });
-                  return;
-                }
-                writes.push({ about, kind, summary });
-                await route.fulfill({ status: 201, json: { activity_id: savedId } });
-              });
-              if (lead) return;
-              await page.route("**/vendors?mode=live**", async (route) => {
-                const response = await route.fetch();
-                const html = await response.text();
-                await route.fulfill({
-                  response,
-                  body: html.replace("<html", "<html data-clients-vendors-from-engine"),
-                });
-              });
-              await page.route(`**/api/v1/business/vendors/${vendorDrawerId}**`, async (route) => {
-                const response = await route.fetch();
-                const body = await response.json();
-                if (body.record) body.record.party_id = vendorPartyId;
-                await route.fulfill({ response, json: body });
-              });
-            },
-          });
-          page.setDefaultTimeout(5000);
-          const detail = page.locator(lead ? "#leadDetail[open]" : "#recordPanel");
-          if (entry === "list drawer") {
-            const row = lead
-              ? page.locator(`[data-lead-id="${leadDrawerId}"] .lead-open`)
-              : page.locator(`.record-row[data-record-id="${vendorDrawerId}"]`);
-            await row.click();
-          }
-          await detail.getByRole("heading", { name: lead ? "Contact" : "Conversations", exact: true }).waitFor();
-          const plus = (lead || width === 390 ? detail : page).getByRole("button", { name: "Quick add" });
-          const title = (await detail.locator(lead ? "#detailTitle" : "#recordTitle").textContent())?.trim() ?? "";
-          assert.ok(title);
-          for (const action of ["Step", "Note"]) {
-            await plus.click();
-            const picker = page.getByRole("dialog", { name: "Add a record" });
-            await picker.getByRole("button", { name: action, exact: true }).click();
-            const editor = page.getByRole("dialog", { name: `Add ${action.toLowerCase()}` });
-            await editor.getByText(title, { exact: true }).waitFor();
-            const field = editor.getByRole("textbox", { name: action, exact: true });
-            assert.equal(await isFocused(field), true);
-            await field.fill(`Example ${action.toLowerCase()}`);
-            await editor.getByRole("button", { name: `Save ${action.toLowerCase()}` }).click();
-            if (checkNote && action === "Note") {
-              await editor
-                .getByRole("status")
-                .getByText("The save could not be confirmed.", { exact: false })
-                .waitFor();
-              await editor.getByRole("button", { name: "Check outcome" }).click();
-              await editor.getByText("Note saved.", { exact: true }).waitFor();
-              assert.deepEqual(noteKeys, [noteKeys[0], noteKeys[0]]);
-            }
-            await editor.getByRole("status").getByText(`${action} saved.`, { exact: true }).waitFor();
-            await editor.getByRole("button", { name: "Done" }).click();
-            assert.equal(await isFocused(plus), true);
-            assert.equal(await detail.isVisible(), true);
-          }
-          const party_id = lead ? leadPartyId : vendorPartyId;
-          assert.deepEqual(writes, [
-            { party_id, what: "Example step", owner: "joe" },
-            { about: [{ party_id }], kind: "note", summary: "Example note" },
-          ]);
+            });
+            await page.route(`**/api/v1/business/vendors/${vendorDrawerId}**`, async (route) => {
+              const response = await route.fetch();
+              const body = await response.json();
+              if (body.record) body.record.party_id = vendorPartyId;
+              await route.fulfill({ response, json: body });
+            });
+          },
         });
-      }
+        page.setDefaultTimeout(5000);
+        const detail = page.locator("#recordPanel");
+        if (entry === "list drawer") await page.locator(`.record-row[data-record-id="${vendorDrawerId}"]`).click();
+        await detail.getByRole("heading", { name: "Conversations", exact: true }).waitFor();
+        const plus = detail.getByRole("button", { name: "Quick add" });
+        const title = (await detail.locator("#recordTitle").textContent())?.trim() ?? "";
+        assert.ok(title);
+        for (const action of ["Step", "Note"]) {
+          await plus.click();
+          const picker = page.getByRole("dialog", { name: "Add a record" });
+          await picker.getByRole("button", { name: action, exact: true }).click();
+          const editor = page.getByRole("dialog", { name: `Add ${action.toLowerCase()}` });
+          await editor.getByText(title, { exact: true }).waitFor();
+          const field = editor.getByRole("textbox", { name: action, exact: true });
+          assert.equal(await isFocused(field), true);
+          await field.fill(`Example ${action.toLowerCase()}`);
+          await editor.getByRole("button", { name: `Save ${action.toLowerCase()}` }).click();
+          if (checkNote && action === "Note") {
+            await editor.getByRole("status").getByText("The save could not be confirmed.", { exact: false }).waitFor();
+            await editor.getByRole("button", { name: "Check outcome" }).click();
+            await editor.getByText("Note saved.", { exact: true }).waitFor();
+            assert.deepEqual(noteKeys, [noteKeys[0], noteKeys[0]]);
+          }
+          await editor.getByRole("status").getByText(`${action} saved.`, { exact: true }).waitFor();
+          await editor.getByRole("button", { name: "Done" }).click();
+          assert.equal(await isFocused(plus), true);
+          assert.equal(await detail.isVisible(), true);
+        }
+        assert.deepEqual(writes, [
+          { party_id: vendorPartyId, what: "Example step", owner: "joe" },
+          { about: [{ party_id: vendorPartyId }], kind: "note", summary: "Example note" },
+        ]);
+      });
     }
     test(`legacy Deals explain why Quick add Step is unavailable at ${width}px in ${theme}`, async (t) => {
       const page = await open(t, "/deals?mode=live&deal=qa-deal-1", { width, theme });

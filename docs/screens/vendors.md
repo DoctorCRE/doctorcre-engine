@@ -16,7 +16,7 @@ Territory is where a vendor serves, even when their own location is elsewhere. K
 
 ## Inside a category
 
-On a computer the category fills the screen without page scroll: one framed surface with the search bar, a single sideways row of territories, a single row of filters, the list scrolling on its own and the open card docked beside it. The bar stays still as filters, Quiet, search and the card change. Below a computer's width the card is a drawer over the list with Back, and each vendor reads in two lines on a phone. Territory and filter rows scroll sideways rather than wrap. [Spatial regressions](../../app/tests/regressions/vendors-category-spatial.e2e.ts)
+On a computer the category fills the screen without page scroll: one framed surface with the search bar, a single row of filters led by a **Territories** button, and the list scrolling on its own. Territories opens its choices in a popover and names the chosen territory on the button. The bar stays still as filters, Quiet and search change. From a small window up, an opened vendor takes the whole screen as a focus view with Close and Escape; opening its large relationships view docks the card beside that view until Back. On a phone the card is a dialog and each vendor reads in two lines. The filter row scrolls sideways rather than wrap. [Spatial regressions](../../app/tests/regressions/vendors-category-spatial.e2e.ts)
 
 ## A vendor's card
 

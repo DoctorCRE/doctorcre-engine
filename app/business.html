@@ -71,7 +71,10 @@
     </div>
     <div id="chipBar" class="chip-bar" role="group" aria-label="Active filters"></div>
 
-    <div id="vendorTerritories" class="vendor-territories" role="group" aria-label="Territories" hidden></div>
+    <div id="vendorTerritories" class="vendor-territories" hidden>
+      <button type="button" id="vendorTerritoryPicker" class="territory-picker" popovertarget="vendorTerritoryList"><span>Territories</span></button>
+      <div id="vendorTerritoryList" class="territory-picker-list" role="group" aria-label="Territories" popover></div>
+    </div>
 
     <div id="noticeRegion" class="notice-region" role="status" aria-live="polite"></div>
 

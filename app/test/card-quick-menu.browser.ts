@@ -790,6 +790,11 @@ test("directory row actions open beside and as page while preserving linked-name
       await page.clock.fastForward(700);
       await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
       assert.equal(await menu.count(), 0, "long-press on linked name preserves preview");
+      // The long-press ends in a tap that opens the record; a vendor covers the list, so it closes before the keyboard steps.
+      if (await page.locator("#recordPanel").isVisible()) {
+        await page.keyboard.press("Escape");
+        await page.locator("#recordPanel").waitFor({ state: "hidden" });
+      }
 
       // Keyboard ContextMenu / Shift+F10 on the focused row link itself opens Quick actions.
       await rowLink.focus();

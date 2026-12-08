@@ -28,7 +28,7 @@
 .skip:focus { top: var(--space-3); }
 
 .leads-workspace { display: flex; flex-direction: column; width: 100%; padding: var(--space-5) var(--space-6) var(--space-7); }
-:is(#leadCount, #boardUpdated) { margin-left: var(--space-2); white-space: nowrap; color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
+#leadCount { margin-left: var(--space-2); white-space: nowrap; color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); font-variant-numeric: tabular-nums; }
 /* Below desktop the toolbar's parts are the page's own rows, so the stage picker can stay pinned while the board scrolls. */
 .leads-toolbar, .lead-surface { display: contents; }
 .board-status { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-2); }
@@ -53,7 +53,7 @@
 .section-heading time { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 #territoryMapFrame { position: relative; display: grid; grid-template-areas: "map" "legend"; grid-template-columns: minmax(0, 1fr); }
 #territoryMap { grid-area: map; --map-border: var(--fg-muted); position: relative; height: 220px; overflow: hidden; border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); background: var(--surface-2); }
-#territoryMap[hidden] ~ .territory-legend { display: none; }
+#territoryMap[hidden] ~ :is(.territory-legend, .map-place-members) { display: none; }
 .territory-legend { grid-area: legend; justify-self: end; display: grid; grid-template-areas: "y grid" ". x"; align-items: center; gap: var(--space-1) var(--space-2); padding-block: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
 .territory-legend-y { grid-area: y; }
 .territory-legend-x { grid-area: x; text-align: center; }
@@ -183,16 +183,28 @@
 dialog::backdrop { background: var(--scrim); }
 .dialog-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); padding-bottom: var(--space-3); border-bottom: var(--hairline-width) solid var(--hairline); }
 .dialog-heading h2 { flex: 1; min-width: 0; font-size: var(--font-size-3); overflow-wrap: anywhere; }
-.dialog-heading #copyLeadLink { flex: none; font-size: var(--font-size-2); white-space: nowrap; }
-.copy-status { flex-basis: 100%; margin: 0; color: var(--fg-muted); font-size: var(--font-size-2); }
-.copy-status:empty { display: none; }
 .dialog-heading button { min-width: var(--touch); background: transparent; color: var(--fg-muted); font-size: var(--font-size-3); line-height: 1; }
 .dialog-heading button:hover { background: var(--surface-2); color: var(--fg); }
 #detailFollowUp { margin: 0 0 var(--space-4); color: var(--fg-muted); font-size: var(--font-size-2); }
-.detail-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); margin-bottom: var(--space-5); }
-.detail-summary h3 { margin-bottom: var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-.detail-summary label { display: grid; gap: var(--space-1); width: min(55%, 280px); color: var(--fg-muted); }
-.detail-overview { display: grid; grid-template-columns: 1fr 1.2fr; gap: var(--space-5); margin-bottom: var(--space-5); }
+/* One bar holds what a partner changes or does now: Stage, the score beside it, then the actions. */
+.detail-summary { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3) var(--space-5); margin-bottom: var(--space-4); padding-bottom: var(--space-4); border-bottom: var(--hairline-width) solid var(--hairline); }
+.detail-summary h3 { margin-bottom: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-regular); }
+.detail-summary .detail-stage { display: grid; flex: 0 1 15rem; gap: var(--space-1); color: var(--fg-muted); font-size: var(--font-size-1); }
+.detail-summary .detail-stage select { color: var(--fg); font-size: var(--font-size-2); }
+.detail-summary .detail-actions { flex: 1 1 auto; justify-content: flex-end; margin: 0; }
+.detail-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(14rem, .9fr); gap: var(--space-5); margin-bottom: var(--space-5); }
+/* A lead's general location: the territory drawn still, its market ringed. */
+/* The picture and its caption line keep their space, so the panel holds its place while it loads and nothing below it moves. */
+.lead-location-body { display: grid; grid-template-rows: 9rem minmax(1lh, auto); gap: var(--space-2); font-size: var(--font-size-2); }
+.lead-location-body > p:not(.empty) { color: var(--fg); }
+.lead-location-body small { color: var(--fg-muted); font-size: var(--font-size-1); }
+.lead-location-map { --map-border: var(--fg-muted); display: block; width: 100%; height: 100%; background: var(--map-water); border: var(--hairline-width) solid var(--hairline); border-radius: var(--radius-2); }
+.lead-location-map .water { fill: var(--map-water); }
+.lead-location-map .context { fill: var(--map-context); stroke: var(--map-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lead-location-map .land { fill: var(--map-land); stroke: var(--map-border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.lead-location-map .area { fill: var(--accent); fill-opacity: .18; stroke: var(--accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.lead-location-map .spot { fill: var(--accent-ink, var(--fg)); stroke: var(--surface-1); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.lead-location .empty { padding: 0; align-self: center; }
 .detail-panel { min-width: 0; padding-top: var(--space-4); border-top: var(--hairline-width) solid var(--hairline); }
 .detail-panel h3 { margin-bottom: var(--space-3); }
 .detail-panel dl { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: var(--space-2) var(--space-3); margin: 0; }
@@ -403,6 +415,7 @@ dialog::backdrop { background: var(--scrim); }
 }
 @media (max-width: 1100px) {
   .detail-overview { grid-template-columns: 1fr 1fr; }
+  .detail-overview > .lead-location { grid-column: 1 / -1; }
 }
 /* Phone and small touch screen: the page scrolls. Search shares its row with Territory and refresh, the filters take two compact rows, and Stage stays pinned. */
 @media (max-width: 1023px) {
@@ -556,7 +569,6 @@ body[data-lead-view="beside"] .app-layout-main { padding-inline-end: calc(var(--
 /* The narrow pane gives the name its own full line under the actions. */
 .detail-dialog[data-view="beside"]:not(:modal) .dialog-heading > h2 { flex-basis: 100%; order: 1; }
 .detail-dialog[data-view="beside"]:not(:modal) .dialog-heading > h2 + * { margin-inline-start: auto; }
-.detail-dialog[data-view="beside"]:not(:modal) .dialog-heading > .copy-status { order: 2; }
 
 body[data-lead-view="page"] main.leads-workspace { display: none; }
 .detail-dialog[data-view="page"] { position: fixed; inset: var(--topbar-height, 0px) 0 0 0; width: 100%; max-width: none; max-height: none; margin: 0; border: 0; border-radius: 0; box-shadow: none; z-index: 40; }

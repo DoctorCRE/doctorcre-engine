@@ -40,7 +40,7 @@ async function observe(page: Page, origin: string) {
     throw unavailable("Natural research lead required");
   await page.locator("#showTerritory").click();
   await page.locator("#territoryMap canvas").waitFor();
-  await page.locator("#showTerritory").waitFor({ state: "hidden" });
+  await page.locator('#showTerritory[aria-expanded="true"]', { hasText: "Hide territory" }).waitFor();
   for (const width of [1440, 390])
     for (const theme of ["light", "dark"]) {
       await page.setViewportSize({ width, height: 1000 });

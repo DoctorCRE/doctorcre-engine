@@ -64,6 +64,11 @@ for (const [width, height] of [
     await page.goto(`${server.url}${vendorCategoryPath("heavy")}`);
     await page.locator("#vendorTerritories > button").first().waitFor();
     assert.deepEqual(await smallTargets(page, "#main, .app-layout-tabs"), [], "the list's controls");
+    await page.locator("#vendorTerritoryPicker").tap();
+    await page.locator("#vendorTerritoryList:popover-open").waitFor();
+    assert.deepEqual(await smallTargets(page, "#vendorTerritoryList"), [], "the territory choices");
+    await page.keyboard.press("Escape");
+    await page.locator("#vendorTerritoryList:popover-open").waitFor({ state: "detached" });
 
     await page.locator(`#row-${richVendorId}`).tap();
     await page.locator("#recordPanel .vendor-relationships-section .client-deal-head").waitFor();
@@ -75,7 +80,9 @@ for (const [width, height] of [
       assert.deepEqual(await smallTargets(page, "#recordActions"), [], "the card's actions");
       await page.keyboard.press("Escape");
     }
-    await page.locator("#recordBack").tap();
+    // A phone's card closes with Back; from a small window up the full-screen vendor closes with its x.
+    const back = page.locator("#recordBack");
+    await ((await back.isVisible()) ? back : page.locator("#recordClose")).tap();
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
-    assert.ok(await page.locator(`#row-${richVendorId}`).isVisible(), "Back returns to the list");
+    assert.ok(await page.locator(`#row-${richVendorId}`).isVisible(), "closing returns to the list");
   });
