@@ -31,6 +31,8 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-controls input { width: 9rem; }
 .invoice-controls select { width: auto; }
 .invoice-controls button { background: transparent; color: var(--fg-muted); white-space: nowrap; }
+#clearInvoiceFilters { background: var(--surface-1); color: var(--fg-muted); border-color: var(--invoice-edge); }
+#clearInvoiceFilters:hover { background: var(--surface-2); color: var(--fg); }
 .invoice-tabs { display: flex; align-items: center; gap: var(--space-1); min-width: 0; }
 .invoice-tabs button { font-size: var(--font-size-1); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid transparent; background: transparent; color: var(--fg-muted); white-space: nowrap; }
 .invoice-tabs button:focus-visible { outline-color: var(--fg); outline-offset: calc(-1 * var(--focus-width)); }
@@ -38,7 +40,7 @@ body { background: var(--ground); color: var(--fg); }
 /* The chosen tab carries a uniform 1px hairline border, not a double shadow. */
 .invoice-tabs button[aria-pressed="true"] { border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-3); color: var(--fg); box-shadow: none !important; }
 .invoice-updated, .invoice-updated > div { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.invoice-updated button { display: inline-grid; place-items: center; min-width: var(--touch); padding: 0; border-color: var(--invoice-edge); background: var(--surface-1); color: var(--fg-muted); line-height: 1; }
+.invoice-updated button { display: inline-grid; place-items: center; min-width: var(--touch); padding: 0; border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-1); color: var(--fg-muted); line-height: 1; }
 .invoice-updated button:hover { background: var(--surface-2); color: var(--fg); }
 .invoice-updated-stamp { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #invoiceNotice { margin: 0 0 var(--space-2); }
@@ -52,8 +54,8 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-aging-chips { display: contents; }
 .invoice-controls .invoice-chip { --age: var(--data-1); padding-block: 0; padding-inline: var(--space-2); background: transparent; color: var(--fg-muted); }
 .invoice-controls .invoice-chip:hover { background: var(--surface-2); color: var(--fg); }
-/* The chosen age carries a uniform 1px hairline ring matching the active status tab, distinct from focus. */
-.invoice-controls .invoice-chip[aria-pressed="true"] { border-color: transparent; background: var(--surface-3); color: var(--fg); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
+/* The chosen age carries a uniform 1px hairline ring and stronger weight so it reads unmistakably apart from Clear filters. */
+.invoice-controls .invoice-chip[aria-pressed="true"] { border-color: transparent; background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
 .invoice-age .age-label { color: var(--fg-muted); }
 .age-count { min-width: 18px; padding: 0 var(--space-1); border-radius: var(--radius-round); background: var(--surface-2); color: var(--fg-muted); font-weight: var(--font-weight-regular); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .invoice-chip[aria-pressed="true"] .age-count { background: var(--surface-1); color: var(--fg); font-weight: var(--font-weight-strong); }
@@ -214,7 +216,8 @@ body { background: var(--ground); color: var(--fg); }
   #appToolsSlot .invoice-controls .invoice-aging { flex-wrap: nowrap; }
   .invoice-controls input { flex: none; width: 6.5rem; padding-inline: var(--space-2); }
   .invoice-controls :is(select, button) { flex: none; padding-inline: var(--space-2); }
-  .invoice-controls .invoice-chip { flex: none; gap: 3px; padding-inline: 5px; }
+  .invoice-controls .invoice-chip { flex: none; gap: 4px; padding-inline: var(--space-2); }
+  #allAges { padding-inline: var(--space-3); }
   .invoice-controls .invoice-chip:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 }
 @media (min-width: 1024px) {

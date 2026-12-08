@@ -216,6 +216,7 @@ a.row-lead { font-weight: var(--font-weight-strong); }
   .has-app-layout .updates-shell .update-list:has(> .empty-row) { padding: var(--space-2) var(--space-3); }
   .has-app-layout .updates-shell .update-row:last-child { border-block-end: var(--hairline-width) solid var(--hairline); }
   .has-app-layout .updates-shell .row-meta { min-width: 5.5rem; }
+  .has-app-layout .updates-shell #feedList .row-meta { min-width: 7.25rem; }
   @container scroll-state(scrollable: top) {
     .has-app-layout .updates-shell .day-head { box-shadow: 0 var(--hairline-width) 0 var(--hairline); }
   }

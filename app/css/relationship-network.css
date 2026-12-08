@@ -87,6 +87,7 @@
 #appToolsSlot .relationship-filters select { flex: none; max-width: none; }
 :is(.relationship-filters, .introduction-review) :is(input, textarea)::placeholder { color: var(--fg-muted); opacity: 1; }
 .relationship-filters a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); flex: none; color: var(--fg-muted); text-decoration: none; white-space: nowrap; }
+.relationship-filters a::after { content: " ↗"; margin-inline-start: 2px; font-size: 0.78em; opacity: 0.75; }
 @media (hover: hover) { .relationship-filters a:hover { color: var(--fg); } }
 #networkFilters > summary { display: none; }
 #networkFilters > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
@@ -403,7 +404,7 @@ dialog.introduction-review { width: min(620px, calc(100vw - 24px)); }
   :is(.relationship-intros, .relationship-directory, #referralsView) > h2 { margin-bottom: var(--space-1); }
   .relationship-filters { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); width: 100%; }
   #networkSearch { flex: 1 1 0; padding-inline: var(--space-2); font-size: var(--font-size-1); }
-  #networkFilters > summary { display: flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); padding-inline: var(--space-1); color: var(--fg); font-size: var(--font-size-1); cursor: pointer; }
+  #networkFilters > summary { display: flex; align-items: center; justify-content: center; min-width: var(--touch); min-height: var(--touch); padding-inline: var(--space-2); border: var(--hairline-width) solid var(--relationship-edge); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-size: var(--font-size-1); cursor: pointer; }
   #networkFilters[open] { flex-basis: 100%; order: 1; }
   #networkFilters > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-block-end: var(--space-2); }
   #networkFilters > div > :is(#networkKindFilter, #networkOwner) { grid-column: 1 / -1; }

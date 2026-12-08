@@ -348,6 +348,9 @@ a.home-tile-link:focus-visible { outline: 2px solid var(--focus-ring); outline-o
   @media (max-height: 760px) {
     .home-columns > .home-snapshot .home-snapshot-count { padding: var(--space-2); }
     .home-columns > .home-snapshot .home-snapshot-count > strong { font-size: var(--font-size-3); }
+    .home-columns > .home-today .home-today-row > summary,
+    .home-columns > .home-today .home-tour { padding-block: var(--space-2); }
+    .home-columns > .home-today .home-now-line { padding-block: var(--space-1); }
   }
   /* A tile's scrollbar stays out of sight until the pointer is over the tile. */
   .home-redesigned .home-columns > .home-bento-tile { scrollbar-color: transparent transparent; }

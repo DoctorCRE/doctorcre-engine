@@ -250,6 +250,7 @@
 .cal-list-filters { margin-block-end: var(--space-1); }
 .cal-list-filters .cal-segments button { width: auto; padding-inline: var(--space-3); }
 .cal-list { max-block-size: min(65dvh, calc(100dvh - 13rem)); overflow: auto; overscroll-behavior: contain; }
+.cal-list:empty { display: none; }
 .cal-list h3 { margin: var(--space-3) 0 var(--space-1); font-size: var(--font-size-2); }
 .cal-list section:first-child h3 { margin-block-start: var(--space-1); }
 .cal-list ul { margin: 0; padding: 0; list-style: none; }
