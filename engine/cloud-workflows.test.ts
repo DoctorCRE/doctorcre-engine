@@ -79,7 +79,7 @@ for (const [name, job, schedule, enabled, secrets] of [
 	});
 }
 
-test("only the encrypted backup is uploaded, with 90 days of retention", () => {
+test("only the encrypted backup is uploaded, with 3 days of retention", () => {
 	const source = workflow("backup-nightly");
 	assert.match(source, /\/usr\/lib\/postgresql\/18\/bin/);
 	assert.ok(
@@ -89,7 +89,7 @@ test("only the encrypted backup is uploaded, with 90 days of retention", () => {
 	);
 	assert.match(
 		source,
-		/path: \$\{\{ runner\.temp \}\}\/doctorcre-backup\.dump\.age\n {10}if-no-files-found: error\n {10}retention-days: 90/,
+		/path: \$\{\{ runner\.temp \}\}\/doctorcre-backup\.dump\.age\n {10}if-no-files-found: error\n {10}retention-days: 3/,
 	);
 });
 
