@@ -188,7 +188,7 @@
 .kanban-card.work-card--tile:not(.deal-card) .work-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); grid-column: 1 / -1; min-height: 22px; font-size: 12px; }
 .kanban-card.deal-card { grid-template-columns: minmax(0, 1fr) auto; align-items: start; column-gap: var(--space-1); padding: calc(var(--space-1) - var(--hairline-width)) var(--space-1) calc(var(--space-1) - var(--hairline-width)) var(--space-2); }
 @media (hover: hover) {
-  .kanban-card.work-card--tile:hover { background: var(--surface-3); border-color: var(--hairline-strong); }
+  .kanban-card.work-card--tile:hover { background: var(--surface-3); border-color: var(--fg-quiet); box-shadow: 0 1px 3px color-mix(in srgb, var(--ground) 55%, transparent); }
 }
 .kanban-card.work-card--tile .card-open:hover { text-decoration: none; }
 .kanban-card.work-card--tile[data-lifted="true"] { box-shadow: 0 0 0 2px var(--fg-muted), var(--shadow-overlay); }

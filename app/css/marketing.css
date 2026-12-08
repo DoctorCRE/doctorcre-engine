@@ -47,16 +47,19 @@
 .marketing-bar, .marketing-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-4); min-inline-size: 0; }
 .marketing-bar > .marketing-partners, .marketing-toolbar > .marketing-filters { flex: 0 1 auto; }
 .marketing-week { display: flex; flex: none; align-items: center; gap: var(--space-1); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); white-space: nowrap; }
-.marketing-week .btn { padding-inline: var(--space-2); }
+.marketing-week .btn { padding-inline: var(--space-2); font-weight: var(--font-weight-regular); color: var(--fg-muted); }
+.marketing-week .btn:hover { color: var(--fg); }
+.marketing-week-current { padding-inline: var(--space-2); color: var(--fg); font-weight: var(--font-weight-strong); }
 .marketing-count, .marketing-toolbar > p { margin: 0; }
-.marketing-notice { margin: 0; padding: var(--space-2) var(--space-3); background: color-mix(in srgb, var(--status-warn) 9%, var(--surface-1)); color: var(--fg); }
+.marketing-notice { margin: 0; padding: var(--space-1) var(--space-3); background: color-mix(in srgb, var(--status-warn) 8%, var(--surface-1)); color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.4; }
 
-/* Mine's four cells and the team snapshot meet at hairline seams. */
+/* Mine's four cells form a compact horizontal summary ribbon meeting at hairline seams. */
 .marketing-strip { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--hairline-width); background: var(--hairline); }
-.marketing-cell { display: grid; align-content: start; gap: 0; min-inline-size: 0; padding: var(--space-2) var(--space-3); border: 0; border-radius: 0; background: var(--surface-1); color: var(--fg); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
+.marketing-cell { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-2); row-gap: 1px; min-inline-size: 0; padding: 6px var(--space-3); border: 0; border-radius: 0; background: var(--surface-1); color: var(--fg); font: inherit; text-align: start; cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out); }
 @media (hover: hover) { .marketing-cell:hover { background: var(--surface-2); } }
-.marketing-cell-label, .marketing-cell-detail { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.35; }
-.marketing-cell-value { font-size: var(--font-size-3); font-weight: var(--font-weight-strong); line-height: 1.25; }
+.marketing-cell-label { flex: 1 0 100%; color: var(--fg-muted); font-size: 11px; line-height: 1.25; }
+.marketing-cell-value { font-size: var(--font-size-2); font-weight: var(--font-weight-strong); line-height: 1.3; font-variant-numeric: tabular-nums; }
+.marketing-cell-detail { color: var(--fg-muted); font-size: var(--font-size-1); line-height: 1.3; }
 .marketing-snapshot { display: flex; flex-direction: column; min-block-size: 0; }
 .marketing-snapshot-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-3); padding: var(--space-2) var(--space-3) 0; }
 .marketing-snapshot-head > * { margin: 0; }
@@ -68,8 +71,8 @@
 .marketing-table .marketing-badge { white-space: nowrap; }
 .marketing-table tbody tr:last-child > * { border-block-end: 0; }
 
-/* Status pills keep their ink at 4.5:1 on a 9% tint of the surface, whatever row they sit on, and carry an edge of the same ink. */
-.marketing-badge { display: inline-flex; align-items: center; gap: var(--space-1); justify-self: start; padding: 1px var(--space-2); border-radius: var(--radius-1); background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); box-shadow: inset 0 0 0 var(--hairline-width) color-mix(in srgb, currentColor 85%, transparent); }
+/* Status pills share the unified subtle-tint + 1px hairline pill grammar across screens. */
+.marketing-badge { display: inline-flex; align-items: center; gap: var(--space-1); justify-self: start; padding: 1px var(--space-2); border-radius: var(--radius-round); background: var(--surface-1); color: var(--fg-muted); font-size: var(--font-size-1); box-shadow: inset 0 0 0 var(--hairline-width) color-mix(in srgb, currentColor 85%, transparent); }
 .marketing-badge.is-ok { background: color-mix(in srgb, var(--status-ok) 9%, var(--surface-1)); color: var(--status-ok-ink); }
 .marketing-badge.is-quiet:has(> svg) { background: var(--surface-3); }
 .marketing-badge.is-warn { background: color-mix(in srgb, var(--status-warn) 9%, var(--surface-1)); color: var(--status-warn-ink); }
@@ -241,7 +244,7 @@
   }
   .marketing-panel > * { flex: none; margin: 0; }
   .marketing-panel > * + *, .marketing-linkedin > * + * { border-block-start: var(--hairline-width) solid var(--hairline); }
-  .marketing-bar, .marketing-toolbar { flex-wrap: nowrap; min-block-size: 48px; padding-inline: var(--space-3) var(--space-2); }
+  .marketing-bar, .marketing-toolbar { flex-wrap: nowrap; min-block-size: 40px; padding-inline: var(--space-3) var(--space-2); }
   .marketing-toolbar { padding-block: var(--space-1); }
   .marketing-queue-tools { flex-wrap: wrap; justify-content: flex-start; }
   .marketing-queue-tools .marketing-focus-filters { margin-inline-start: auto; }

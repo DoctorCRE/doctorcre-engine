@@ -635,7 +635,7 @@ export function createCallMode(deps) {
     const automatic = post.report?.automatic;
     if (!automaticSettled(post.report)) {
       return post.applyTimedOut
-        ? 'Call processed, but the plainly stated changes have not been confirmed as applied yet. Press ↻ to check again.'
+        ? 'Call processed, but the plainly stated changes have not been confirmed as applied yet. Press Refresh to check again.'
         : 'Call processed. Applying the changes stated plainly…';
     }
     const applied = Number(automatic?.applied) || 0;

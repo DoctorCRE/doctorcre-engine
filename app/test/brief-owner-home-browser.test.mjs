@@ -21,7 +21,7 @@ after(async () => {
 });
 
 for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
-  test(`built Invoices owner buttons read Both, Joe and Dell and fit at ${width}px in ${theme}`, async t => {
+  test(`built Invoices owner buttons read All, Joe and Dell and fit at ${width}px in ${theme}`, async t => {
     const browser = await chromium.launch();
     t.after(() => browser.close());
     const page = await browser.newPage({ viewport: { width, height: 900 }, reducedMotion: 'reduce' });
@@ -41,7 +41,7 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) {
       const { width, height } = node.getBoundingClientRect();
       return { label: node.textContent, width, height, fits: node.scrollWidth <= node.clientWidth };
     }));
-    assert.deepEqual(targets.map(target => target.label), ['Both', 'Joe', 'Dell']);
+    assert.deepEqual(targets.map(target => target.label), ['All', 'Joe', 'Dell']);
     for (const target of targets) assert.ok(target.fits && target.width >= 44 && target.height >= controlFloor(width),
       `${target.label}: ${target.width}x${target.height}`);
   });

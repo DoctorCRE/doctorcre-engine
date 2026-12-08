@@ -83,7 +83,7 @@ import { pageScroller } from './touch-layout.js';
 
 
 const $ = (id) => document.getElementById(id);
-const { el, fragment, template: templateNode } = dom(document);
+const { el, svg, fragment, template: templateNode } = dom(document);
 const actorName = (slug) => ACTOR_LABEL[slug] || slug || 'Unassigned';
 const incomingScope = new URLSearchParams(globalThis.location?.search);
 const scopeFilters = new Set(['all', 'flagged', 'no-next-step']);
@@ -3272,7 +3272,10 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
       ) : '',
       el("time", { "id": "detailUpdated", "title": "Last updated" }),
       el("button", { "class": "btn icon-btn", "type": "button", "data-refresh-detail": "", "aria-label": "Refresh deal", "title": "Refresh" },
-        "↻",
+        svg("svg", { class: "app-shell-icon app-refresh-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+          svg("path", { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }),
+          svg("path", { d: "M21 3v5h-5" }),
+        ),
       ),
     ),
   ];

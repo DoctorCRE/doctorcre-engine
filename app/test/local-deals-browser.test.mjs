@@ -1213,7 +1213,7 @@ test('the Deals header refresh updates the footer timestamp', async t => {
   const { page, errors } = await open(t, { width: 1440 });
   const band = await page.locator('.dealroom-heading').evaluate(node => {
     const visible = [...node.querySelectorAll('button, time, .as-of')].filter(n => n.getClientRects().length && getComputedStyle(n).visibility !== 'hidden');
-    return { refresh: visible.filter(n => n.textContent.trim() === '↻').length, clocks: visible.filter(n => /\d:\d\d/.test(n.textContent)).length };
+    return { refresh: visible.filter(n => n.matches('[data-layout-refresh]') && Boolean(n.querySelector('svg.app-refresh-icon'))).length, clocks: visible.filter(n => /\d:\d\d/.test(n.textContent)).length };
   });
   assert.deepEqual(band, { refresh: 1, clocks: 0 });
   const stamp = page.locator('footer #boardAsOf');

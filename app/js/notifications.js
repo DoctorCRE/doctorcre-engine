@@ -414,7 +414,16 @@ function renderFeed() {
   block.setAttribute("data-state", state.state);
   const failed = ["refused", "unavailable", "unknown"].includes(state.state);
   const retry = $("retryRead");
-  retry.textContent = failed ? "Retry" : "↻";
+  if (failed) {
+    retry.textContent = "Retry";
+  } else {
+    retry.replaceChildren(
+      svg("svg", { class: "app-shell-icon app-refresh-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+        svg("path", { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }),
+        svg("path", { d: "M21 3v5h-5" }),
+      ),
+    );
+  }
   retry.classList.toggle("icon-btn", !failed);
   retry.title = failed ? "" : "Refresh";
   if (failed) retry.removeAttribute("aria-label");

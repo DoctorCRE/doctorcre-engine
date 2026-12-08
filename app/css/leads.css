@@ -15,7 +15,7 @@
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) textarea { padding-block: var(--space-2); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(input, select, textarea):hover { border-color: var(--fg-muted); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) input::placeholder { color: var(--fg-quiet); }
-:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) select { width: 100%; }
+:where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) select { width: 100%; appearance: none; padding-inline-end: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238b949e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
 .leads-body #appTabsSlot button:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 :where(.leads-workspace, .controls, .freshness, .detail-dialog, .stage-dialog) :is(h1, h2, h3) { margin: 0; font-weight: var(--font-weight-strong); line-height: var(--line-height-heading); }
@@ -138,8 +138,13 @@
 .lead-card .work-card-actions { display: contents; }
 .lead-card-tools, .lead-card-outreach { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .lead-card { grid-template-columns: var(--card-columns, minmax(0, 1fr) auto); column-gap: var(--space-2); }
+.lead-card > .lead-open, .lead-card .work-card-title { grid-column: 1 / -1; }
 .lead-card-tools { grid-column: var(--tools-column, 2); grid-row: 2; align-self: center; }
 .lead-card-outreach { grid-column: var(--outreach-column, 1 / -1); grid-row: var(--outreach-row, 3); align-self: center; margin-top: var(--outreach-gap, var(--space-1)); }
+.lead-card :is([data-reach-out], [data-quick-menu], [data-claim]) { border-color: transparent; background: transparent; color: var(--fg-muted); }
+@media (hover: hover) {
+  .lead-card :is([data-reach-out], [data-quick-menu], [data-claim]):hover { border-color: transparent; background: var(--surface-2); color: var(--fg); }
+}
 [data-reach-out] { min-width: var(--touch); }
 [data-reach-out][aria-disabled="true"] { opacity: .5; cursor: wait; }
 .outreach-status:empty { position: absolute; }

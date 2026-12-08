@@ -105,9 +105,9 @@ a.row-lead { font-weight: var(--font-weight-strong); }
 :is(#feedState[data-state="empty"], .empty-row) h3 { color: var(--fg-muted); font: var(--font-weight-regular) var(--font-size-2)/1.4 var(--font-text); }
 .note-delivery { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; color: var(--fg-quiet); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 
-.severity-chip { display: inline-flex; align-items: center; padding: 0 var(--space-2); border: var(--hairline-width) solid var(--updates-edge); border-radius: var(--radius-round); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); line-height: 1.5; white-space: nowrap; }
-.severity-chip[data-severity="action_required"] { border-color: var(--status-warn); color: var(--status-warn-ink); }
-.severity-chip[data-severity="failure"] { border: 3px double var(--status-danger); color: var(--status-danger-ink); }
+.severity-chip { display: inline-flex; align-items: center; padding: 1px var(--space-2); border: var(--hairline-width) solid var(--updates-edge); border-radius: var(--radius-round); background: var(--surface-2); color: var(--fg-muted); font-size: var(--font-size-1); font-weight: var(--font-weight-strong); line-height: 1.4; white-space: nowrap; }
+.severity-chip[data-severity="action_required"] { border-color: color-mix(in srgb, var(--status-warn) 55%, var(--surface-1)); background: color-mix(in srgb, var(--status-warn) 10%, var(--surface-1)); color: var(--status-warn-ink); }
+.severity-chip[data-severity="failure"] { border-color: color-mix(in srgb, var(--status-danger) 55%, var(--surface-1)); background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-1)); color: var(--status-danger-ink); }
 .read-mark { color: var(--fg-quiet); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; }
 
 /* ------------------------------------------------------------------ states
@@ -137,6 +137,7 @@ a.row-lead { font-weight: var(--font-weight-strong); }
 
 /* ------------------------------------------------------------ Color Assist */
 :root[data-color-assist="on"] .severity-chip[data-severity="action_required"] { border-style: dashed; }
+:root[data-color-assist="on"] .severity-chip[data-severity="failure"] { border: 3px double var(--status-danger); }
 :root[data-color-assist="on"] #feedList .update-row[data-priority="overdue"] { background-image: repeating-linear-gradient(135deg, color-mix(in srgb, var(--status-danger) 14%, transparent) 0 2px, transparent 2px 7px); }
 :root[data-color-assist="on"] #feedList .update-row[data-priority="deadline"] { border-left-style: dashed; }
 :root[data-color-assist="on"] .quiet-banner { border-style: dashed; }

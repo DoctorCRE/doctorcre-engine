@@ -76,6 +76,13 @@
   color: var(--fg);
   font: inherit;
 }
+.relationship-filters select {
+  appearance: none;
+  padding-inline-end: 28px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238b949e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
 #appToolsSlot .relationship-filters select { flex: none; max-width: none; }
 :is(.relationship-filters, .introduction-review) :is(input, textarea)::placeholder { color: var(--fg-muted); opacity: 1; }
 .relationship-filters a { display: inline-flex; align-items: center; min-width: var(--touch); min-height: var(--touch); flex: none; color: var(--fg-muted); text-decoration: none; white-space: nowrap; }
@@ -97,12 +104,13 @@
 /* Panes: each a heading row, a body and, for the network and directory, a footer action. */
 .relationship-graph-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2); }
 .relationship-legend { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); color: var(--fg-muted); font-size: var(--font-size-1); }
-/* Each legend mark takes its node's icon colour and optical size; the words stay in text colour. */
-.relationship-legend [data-kind] > [aria-hidden] { display: inline-flex; align-items: center; justify-content: center; width: 14px; line-height: 1; }
-.relationship-legend [data-kind="vendor"] > [aria-hidden] { color: var(--data-1); font-size: 13px; }
-.relationship-legend [data-kind="client"] > [aria-hidden] { color: var(--data-2); font-size: 15px; }
-.relationship-legend [data-kind="deal"] > [aria-hidden] { color: var(--data-3); font-size: 12px; }
-.relationship-legend [data-kind="lead"] > [aria-hidden] { color: var(--data-4); font-size: 11px; }
+/* Each legend mark takes its node's icon colour and matched 12px geometric SVG scale; words stay in text colour. */
+.relationship-legend [data-kind] { display: inline-flex; align-items: center; gap: 5px; }
+.relationship-legend .legend-shape { flex: none; width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.relationship-legend [data-kind="vendor"] .legend-shape { color: var(--data-1); }
+.relationship-legend [data-kind="client"] .legend-shape { color: var(--data-2); }
+.relationship-legend [data-kind="deal"] .legend-shape { color: var(--data-3); }
+.relationship-legend [data-kind="lead"] .legend-shape { color: var(--data-4); }
 .relationship-legend .legend-edge { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
 .relationship-legend .legend-edge > [aria-hidden] { display: inline-block; width: 12px; height: 0; border-top: 2px solid var(--fg-quiet); }
 .relationship-legend .legend-edge[data-edge="referred"] > [aria-hidden] { border-top: 2.5px solid var(--data-3); }
@@ -147,11 +155,15 @@
 .relationship-node:focus-visible rect { stroke: var(--focus-ring); stroke-width: 3; }
 .relationship-node text { fill: var(--fg); font-family: var(--font-text); font-size: var(--font-size-1); pointer-events: none; }
 .relationship-node .node-kind { fill: var(--fg-muted); font-size: var(--font-size-1); }
-.relationship-node .node-icon { fill: var(--data-1); font-size: 15px; }
-.relationship-node[data-kind="client"] .node-icon { fill: var(--data-2); font-size: 18px; }
-.relationship-node[data-kind="deal"] .node-icon { fill: var(--data-3); font-size: 13.5px; }
-.relationship-node[data-kind="lead"] .node-icon,
-.relationship-node[data-kind="contact"] .node-icon { fill: var(--data-4); font-size: 12px; }
+.relationship-node .node-icon-shape { fill: none; stroke: var(--data-1); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.relationship-node .node-icon-shape .node-icon-dot { fill: var(--data-1); stroke: none; }
+.relationship-node[data-kind="client"] .node-icon-shape { stroke: var(--data-2); }
+.relationship-node[data-kind="deal"] .node-icon-shape { stroke: var(--data-3); }
+.relationship-node[data-kind="deal"] .node-icon-shape .node-icon-dot { fill: var(--data-3); }
+.relationship-node[data-kind="lead"] .node-icon-shape,
+.relationship-node[data-kind="contact"] .node-icon-shape { stroke: var(--data-4); }
+.relationship-node[data-kind="lead"] .node-icon-shape .node-icon-dot,
+.relationship-node[data-kind="contact"] .node-icon-shape .node-icon-dot { fill: var(--data-4); }
 
 /* Rows: a name, then what it is; the opened record is tinted and marked at its start. */
 .relationship-card {

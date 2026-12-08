@@ -53,6 +53,7 @@ import { activityCopy, activityRequest, activityState } from "./record-activity-
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const { el, fragment } = createDom(document);
+const { svg } = createDom(document);
 const EXPIRY_TICK_MS = 5_000;
 const SEARCH_DEBOUNCE_MS = 350;
 
@@ -575,7 +576,10 @@ function directoryReloadButton(area, label = "Refresh", className = "action seco
   const icon = label === "Refresh";
   const button = el("button", {
     type: "button", class: className, "aria-label": icon ? label : null, title: icon ? label : null,
-  }, icon ? el("span", { "aria-hidden": "true" }, "↻") : label);
+  }, icon ? svg("svg", { class: "app-shell-icon app-refresh-icon", viewBox: "0 0 24 24", "aria-hidden": "true" },
+    svg("path", { d: "M21 12a9 9 0 1 1-2.64-6.36L21 8" }),
+    svg("path", { d: "M21 3v5h-5" }),
+  ) : label);
   button.dataset.retry = area;
   return button;
 }

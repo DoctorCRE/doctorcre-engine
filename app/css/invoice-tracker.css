@@ -13,6 +13,7 @@
 :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) button { min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--invoice-edge); border-radius: var(--radius-2); background: var(--surface-2); cursor: pointer; transition: background-color var(--duration-hover) var(--ease-out), border-color var(--duration-hover) var(--ease-out); }
 :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) button:hover { background: var(--surface-3); }
 :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) :is(input, select) { width: 100%; min-width: 0; min-height: var(--touch); padding: var(--space-1) var(--space-3); border: var(--hairline-width) solid var(--invoice-edge); border-radius: var(--radius-2); background: var(--surface-2); }
+:where(.invoice-workspace, .invoice-controls, .invoice-detail) select { appearance: none; padding-inline-end: 28px; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none'%3E%3Cpath d='M3 4.5L6 7.5L9 4.5' stroke='%238b949e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 10px center; }
 :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) :is(input, select):hover { border-color: var(--fg-quiet); }
 :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) input::placeholder { color: var(--fg-muted); }
 :where(.invoice-workspace, .invoice-controls, .invoice-tabs, .invoice-updated, .invoice-detail) :is(button, a, input, select, summary):focus-visible { outline: var(--focus-width) solid var(--focus-ring); outline-offset: 2px; }
@@ -36,8 +37,9 @@ body { background: var(--ground); color: var(--fg); }
 /* The chosen tab carries a uniform 1px hairline border, not a double shadow. */
 .invoice-tabs button[aria-pressed="true"] { border: var(--hairline-width) solid var(--invoice-edge); background: var(--surface-3); color: var(--fg); box-shadow: none !important; }
 .invoice-updated, .invoice-updated > div { display: flex; align-items: center; gap: var(--space-2); margin-inline-start: auto; color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.invoice-updated button { min-width: var(--touch); padding: 0; background: transparent; color: var(--fg-muted); font-size: 18px; line-height: 1; }
+.invoice-updated button { display: inline-grid; place-items: center; min-width: var(--touch); padding: 0; border-color: var(--invoice-edge); background: var(--surface-1); color: var(--fg-muted); line-height: 1; }
 .invoice-updated button:hover { background: var(--surface-2); color: var(--fg); }
+.invoice-updated-stamp { color: var(--fg-muted); font-size: var(--font-size-1); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #invoiceNotice { margin: 0 0 var(--space-2); }
 [data-color-assist="on"] #invoiceNotice { border-left-style: dashed; }
 #appToolsSlot .invoice-controls :is(.invoice-summary, .invoice-aging) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); min-width: 0; }
@@ -54,6 +56,7 @@ body { background: var(--ground); color: var(--fg); }
 .invoice-age .age-label { color: var(--fg-muted); }
 .age-count { min-width: 18px; padding: 0 var(--space-1); border-radius: var(--radius-round); background: var(--surface-3); color: var(--fg); font-weight: var(--font-weight-strong); line-height: 16px; text-align: center; font-variant-numeric: tabular-nums; }
 .invoice-chip[aria-pressed="true"] .age-count { background: var(--surface-1); }
+[data-age="0"], .invoice-controls .invoice-chip[data-age="0"] { --age: var(--data-1); }
 [data-age="1"], .invoice-controls .invoice-chip[data-age="1"] { --age: var(--data-2); }
 [data-age="2"], .invoice-controls .invoice-chip[data-age="2"] { --age: var(--status-warn); }
 [data-age="3"], .invoice-controls .invoice-chip[data-age="3"] { --age: var(--status-danger); }

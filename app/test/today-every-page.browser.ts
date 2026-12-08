@@ -322,7 +322,7 @@ for (const width of [360, 1280])
       );
       assert.equal(await meetings.getByText(/Last synced/).count(), 0);
       const owners = today.getByRole("group", { name: "Reminders for" });
-      const both = owners.getByRole("button", { name: "Both", exact: true });
+      const both = owners.getByRole("button", { name: "All", exact: true });
       const dell = owners.getByRole("button", { name: "Dell", exact: true });
       await both.waitFor();
       const buttons = await owners.getByRole("button").evaluateAll((nodes) =>

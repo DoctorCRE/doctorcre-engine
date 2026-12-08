@@ -566,7 +566,7 @@ test("Call Mode stops waiting after three minutes and still claims nothing", asy
     at += 3 * 60 * 1000;
     await h.controller.refreshPostCall({ quiet: true });
     assert.equal(h.controller.state.pollTimer, null);
-    assert.match(h.doc.getElementById("postCallStatus").innerHTML, /not been confirmed as applied yet\. Press ↻ to check again\./);
+    assert.match(h.doc.getElementById("postCallStatus").innerHTML, /not been confirmed as applied yet\. Press Refresh to check again\./);
   } finally { h.controller.dispose(); }
 });
 
