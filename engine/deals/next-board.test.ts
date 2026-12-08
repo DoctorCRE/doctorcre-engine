@@ -1001,7 +1001,7 @@ test("market and phase edits supersede the imported display values", async () =>
 	);
 });
 
-test("the board Timeline dates a copied Prospective Client move and omits the seed date", async () => {
+test("List and Timeline date a copied Prospective Client move and omit the seed date", async () => {
 	const copied = id(550);
 	const seed = id(551);
 	const rollback = new Error("roll back example copied phase moves");
@@ -1022,6 +1022,13 @@ test("the board Timeline dates a copied Prospective Client move and omits the se
 				alter table deal_phase_change enable trigger stamp_change;
 				set local role engine_reader;
 				set local search_path = next_partner, next, pg_temp`.execute(tx);
+			const deals = await readNextBoardDeals(tx, allBoards, "open");
+			assert.deepEqual(
+				[seed, copied].map(
+					(id) => deals.find((d) => d.id === id)?.phase_entered_on,
+				),
+				[null, "2025-01-01"],
+			);
 			const board = await readNextBoard(tx, { partner: "partner_one" });
 			const pendingSpan = (id: string) =>
 				board.deals
