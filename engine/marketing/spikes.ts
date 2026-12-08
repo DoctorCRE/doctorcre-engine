@@ -10,6 +10,15 @@ const central = new Intl.DateTimeFormat("en-CA", {
 	timeZone: "America/Chicago",
 });
 
+export function isLookbackDate(since: string | undefined): since is string {
+	const today = central.format(new Date());
+	return (
+		isCalendarDate(since) &&
+		since <= today &&
+		Date.parse(today) - Date.parse(since) <= 31 * 86_400_000
+	);
+}
+
 async function readSpikes(db: Transaction<DB>, since: string) {
 	const { rows } = await sql<{
 		source_id: string;
@@ -101,13 +110,7 @@ export const marketingSpikes = new Hono<DatabaseEnv & WriterEnv>().get(
 	"/marketing-spikes",
 	async (c) => {
 		const since = c.req.query("since");
-		const today = central.format(new Date());
-		if (
-			!isCalendarDate(since) ||
-			since > today ||
-			Date.parse(today) - Date.parse(since) > 31 * 86_400_000
-		)
-			return c.json({ error: "invalid_since" }, 400);
+		if (!isLookbackDate(since)) return c.json({ error: "invalid_since" }, 400);
 		const database = c.env.DATABASE_WRITER ?? c.env.DATABASE;
 		if (!database) return c.json(DATABASE_UNAVAILABLE, 503);
 		const spikes = await nextTransaction(

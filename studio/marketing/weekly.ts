@@ -41,7 +41,7 @@ import {
 	selectPresentationFormat,
 	selectSlotTicket,
 	type TerritorySignal,
-	territorySignal,
+	territorySignalsResponse,
 } from "./signals.ts";
 
 const scoped = z.union([
@@ -814,16 +814,20 @@ export async function weeklyContent(
 		.toISOString()
 		.slice(0, 10);
 	const query = new URLSearchParams({ owner: plan.owner, week: plan.week });
-	const [weekly, { spikes }, publicFindings, radar, monthPosts] =
+	const radarQuery = new URLSearchParams({ since, owner: plan.owner });
+	const [weekly, { spikes }, publicFindings, territory, monthPosts] =
 		await Promise.all([
 			intake(`/intake/marketing-week?${query}`, brief),
 			intake(`/intake/marketing-spikes?since=${since}`, marketingSpikes),
 			adapters.signals(),
-			adapters.territorySignals?.() ?? [],
+			adapters.territorySignals?.() ??
+				intake(
+					`/intake/territory-signals?${radarQuery}`,
+					territorySignalsResponse,
+				).then(({ signals }) => signals),
 			facebookHistory(intake, plan.slots),
 		]);
 	const external = externalSignals.parse(publicFindings);
-	const territory = z.array(territorySignal).parse(radar);
 	const lessons = weekly.lessons.revisions.flatMap((entry) => {
 		const approved = knowledgeEntry.safeParse(entry);
 		return approved.success ? [approved.data] : [];
@@ -887,6 +891,7 @@ export async function weeklyContent(
 			recentPosts,
 			now,
 		});
+		const lead = ranked.fresh_signals[0];
 		const recentFormats =
 			presentations.get(planned.social_account_id) ??
 			presentations.get(undefined) ??
@@ -920,7 +925,7 @@ export async function weeklyContent(
 			recordedHistory: history.slice(0, recordedPostCount).filter(isPrior),
 			draftedHistory: history.slice(recordedPostCount).filter(isPrior),
 			weekSlotIndex: week * accountWeek.count + position,
-			signal: ranked.fresh_signals[0],
+			signal: lead,
 		});
 		const scope = {
 			platform: planned.platform,
@@ -995,6 +1000,7 @@ export async function weeklyContent(
 		recentPosts.push({
 			...tracked,
 			source_url: slot_ticket.primary_signal_id,
+			story_key: lead?.source_type === "territory" ? lead.story_key : undefined,
 			links: output.links.flatMap((link) =>
 				"destination" in link ? [link.destination] : [],
 			),

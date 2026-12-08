@@ -106,6 +106,7 @@ import { socialSignIn } from "./marketing/sign-in.ts";
 import { marketingSpikes } from "./marketing/spikes.ts";
 import { syncStatus } from "./marketing/sync-status.ts";
 import { marketingTemplates } from "./marketing/templates.ts";
+import { marketingTerritorySignals } from "./marketing/territory-signals.ts";
 import { partnerMarketingWeek, studioMarketingWeek } from "./marketing/week.ts";
 import { mondayReviewMarks } from "./monday-review/marks.ts";
 import { mondayReviewReads } from "./monday-review/read.ts";
@@ -401,6 +402,7 @@ app.route("/intake", intake);
 app.route("/intake", linkedinSync);
 app.route("/intake", studioMarketingWeek);
 app.route("/intake", marketingSpikes);
+app.route("/intake", marketingTerritorySignals);
 app.route("/", trackedLinkRedirects);
 
 // The old system's Studio jobs save here, each naming itself and the partner it works for.

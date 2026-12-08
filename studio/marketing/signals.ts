@@ -4,19 +4,28 @@ import { centralDate } from "./intake.ts";
 
 const text = z.string().trim().min(1);
 const httpsUrl = z.url({ protocol: /^https$/ });
+const httpUrl = z.url({ protocol: /^https?$/ });
 const timestamp = z.iso.datetime({ offset: true });
 const spikeKeyPattern = /^[a-f0-9]{64}$/;
 
 export const territorySignal = z.strictObject({
 	corridor: text,
+	corridor_label: text.optional(),
+	jurisdiction: text.optional(),
+	source_name: text.optional(),
+	story_key: text.optional(),
+	signal_tier: z.int().min(1).max(5).optional(),
 	category: text,
 	stage: text,
 	confidence: z.enum(["official", "reported", "rumor"]),
 	relevance: z.number().min(0).max(100),
 	title: text,
 	summary: text,
-	source_url: httpsUrl,
+	source_url: httpUrl,
 	detected_at: timestamp,
+});
+export const territorySignalsResponse = z.strictObject({
+	signals: z.array(territorySignal),
 });
 export const externalSignal = z.strictObject({
 	title: text,
@@ -63,10 +72,13 @@ function signalId(signal: FreshSignal) {
 }
 
 const categoryWeight = new Map([
+	["medical", 24],
 	["healthcare", 24],
 	["retail", 16],
 	["mixed use", 12],
 	["office", 8],
+	["infrastructure", 6],
+	["land sale", 6],
 ]);
 const confidenceWeight = { official: 30, reported: 12, rumor: 0 };
 const day = 86_400_000;
@@ -81,7 +93,7 @@ function normalized(text: string) {
 
 function canonicalUrl(value: string) {
 	const url = URL.parse(value);
-	if (url?.protocol !== "https:") return undefined;
+	if (url?.protocol !== "https:" && url?.protocol !== "http:") return undefined;
 	url.hash = "";
 	for (const key of [...url.searchParams.keys()]) {
 		if (/^(?:utm_.+|fbclid|gclid)$/i.test(key)) url.searchParams.delete(key);
@@ -102,6 +114,7 @@ const recentPost = z.object({
 	text: z.string().nullish(),
 	url: z.string().nullish(),
 	source_url: z.string().nullish(),
+	story_key: z.string().nullish(),
 	citation_sources: z.array(z.string()).nullish(),
 	links: z
 		.array(z.union([z.string(), z.object({ destination: z.string() })]))
@@ -121,6 +134,7 @@ const recentPost = z.object({
 function recentKeys(posts: readonly unknown[]) {
 	const topics = new Set<string>();
 	const sources = new Set<string>();
+	const stories = new Set<string>();
 	for (const post of posts) {
 		const parsed = recentPost.safeParse(post);
 		if (!parsed.success) continue;
@@ -131,10 +145,12 @@ function recentKeys(posts: readonly unknown[]) {
 			text,
 			url,
 			source_url,
+			story_key,
 			links,
 			idea,
 			citation_sources,
 		} = parsed.data;
+		if (story_key) stories.add(story_key);
 		for (const topic of [
 			angle,
 			title,
@@ -160,7 +176,7 @@ function recentKeys(posts: readonly unknown[]) {
 			if (key) sources.add(key);
 		}
 	}
-	return { topics, sources };
+	return { topics, sources, stories };
 }
 
 function recency(date: string | undefined, now: number) {
@@ -184,7 +200,7 @@ function summarizeCorridors(signals: FreshSignal[]) {
 		const signals = [first, ...rest];
 		return [
 			{
-				corridor: first.corridor,
+				corridor: first.corridor_label ?? first.corridor,
 				count: signals.length,
 				top_category: mostCommon(signals.map(({ category }) => category)),
 				top_stage: mostCommon(signals.map(({ stage }) => stage)),
@@ -233,29 +249,38 @@ export function rankFreshSignals({
 				recency(signal.detected_at, clock),
 			title: signal.title,
 			source: signal.source_url,
+			story: signal.story_key,
 		})),
 		...external.map((signal) => ({
 			signal: { ...signal, source_type: "external" } satisfies FreshSignal,
 			score: 45 + weight(signal.category) + recency(signal.published_at, clock),
 			title: signal.title,
 			source: signal.url,
+			story: undefined,
 		})),
 		...spikes.map((signal) => ({
 			signal: { ...signal, source_type: "spike" } satisfies FreshSignal,
 			score: 45 + recency(`${signal.month}-01`, clock),
 			title: signal.signal,
 			source: signal.spike_key,
+			story: undefined,
 		})),
 	];
-	const { topics, sources } = recentKeys(recentPosts);
+	const { topics, sources, stories } = recentKeys(recentPosts);
 	const fresh_signals: FreshSignal[] = [];
-	for (const { signal, title, source } of candidates.sort(
+	for (const { signal, title, source, story } of candidates.sort(
 		(a, b) => b.score - a.score,
 	)) {
 		const topic = normalized(title);
 		const key = sourceKey(source);
-		if (topics.has(topic) || (key && sources.has(key))) continue;
+		if (
+			topics.has(topic) ||
+			(key && sources.has(key)) ||
+			(story && stories.has(story))
+		)
+			continue;
 		if (key) sources.add(key);
+		if (story) stories.add(story);
 		if (topic && signal.source_type !== "spike") topics.add(topic);
 		fresh_signals.push(signal);
 	}

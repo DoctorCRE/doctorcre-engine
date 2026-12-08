@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { z } from "zod";
+import { RADAR_CORRIDORS } from "../../shared/territory-radar.ts";
 import {
 	instagramCoverFindings,
 	renderVisualHtml,
@@ -147,6 +148,38 @@ test("each editorial format emits 4:5 panels with distinct editorial structure",
 			[],
 		);
 	}
+});
+
+const longestRadarCorridors = visualSpec.parse({
+	kind: "corridor_map",
+	...editorial,
+	corridors: RADAR_CORRIDORS.map(({ label }) => label)
+		.toSorted((a, b) => b.length - a.length)
+		.slice(0, 6)
+		.map((label, index) => ({
+			label,
+			count: 6 - index,
+			category: "Healthcare",
+			stage: "Site review",
+			highlight: index === 0,
+		})),
+	takeaway: "Follow the corridors with permits in review.",
+});
+
+test("corridor maps accept every territory radar corridor label", () => {
+	for (const { label } of RADAR_CORRIDORS)
+		assert.equal(
+			visualSpec.safeParse({
+				kind: "corridor_map",
+				...editorial,
+				corridors: [
+					{ label, count: 1, category: "Healthcare", stage: "Site review" },
+				],
+				takeaway: "Follow the corridors with permits in review.",
+			}).success,
+			true,
+			label,
+		);
 });
 
 test("visual specs reject unknown fields, malformed bars, invalid counts and carousel lengths", () => {
@@ -373,6 +406,18 @@ test("offline Chromium renders each portrait visual and preserves legacy templat
 				},
 			);
 	}
+	assert.deepEqual(
+		layoutFindings(
+			z.array(geometry).parse(
+				render({
+					html: renderVisualHtml(longestRadarCorridors),
+					format: "photo",
+				}),
+			),
+			32,
+		),
+		[],
+	);
 	const carousel = visuals.find(({ kind }) => kind === "carousel");
 	assert.ok(carousel);
 	assert.equal(

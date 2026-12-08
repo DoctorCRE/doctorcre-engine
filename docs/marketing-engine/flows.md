@@ -54,9 +54,9 @@ Each step has a stable ID. Slices, lanes and verification cite these IDs. Saved 
 ### MK-4 Zero-chore fuel is gathered
 
 - **Trigger.** Weekly Studio workflow (#2095).
-- **Input.** `GET /intake/marketing-spikes?since=<date>` (14 days back) and the external signal pass (public news and trend sources the workflow cites).
+- **Input.** `GET /intake/marketing-spikes?since=<date>` (14 days back), `GET /intake/territory-signals?since=<date>&owner=<slug>` (the same window of Territory Radar filings, minus withdrawn items and the owner's dismissals) and the external signal pass (public news and trend sources the workflow cites).
 - **Output.** Spikes: `{ spike_key, kind, practice_type, practice_stage, market, size_band, money_band, month, signal }`, where `spike_key` is a one-way hash of the source row IDs. External findings become `draft` `knowledge_revision` rows with `knowledge_source.locator` set to the cited public URL and topic `marketing_learning`.
-- **Refusals.** `400 invalid_since` when the date is more than 31 days back or in the future.
+- **Refusals.** `400 invalid_since` when the date is more than 31 days back or in the future; `400 unknown_owner` on the radar read.
 - **Access.** The spike read is the hard firewall on the way out. It selects typed columns only and bands every number. No party, property, email, phone, free text or record ID is in the response.
 
 ### MK-5 A draft is written
