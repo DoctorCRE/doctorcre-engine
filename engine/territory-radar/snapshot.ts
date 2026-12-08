@@ -1,0 +1,301 @@
+import { sql, type Transaction } from "kysely";
+import {
+	RADAR_COLLECTOR_STALE_HOURS,
+	RADAR_CORRIDOR_LIMIT,
+	RADAR_CORRIDORS,
+	RADAR_RUMOR_LIMIT,
+	RADAR_SNAPSHOT_VERSION,
+	RADAR_TOP_PICKS,
+	type RadarCard,
+	type RadarItem,
+	type RadarPartnerState,
+	type RadarSnapshot,
+} from "../../shared/territory-radar.ts";
+import type { DB } from "../next-database.d.ts";
+import { radarSnapshotWindow } from "./schedule.ts";
+
+type SnapshotItem = Pick<
+	RadarItem,
+	| "id"
+	| "story_key"
+	| "detected_at"
+	| "stage_changed_at"
+	| "title"
+	| "summary"
+	| "corridor"
+	| "category"
+	| "stage"
+	| "previous_stage"
+	| "confidence"
+	| "signal_tier"
+	| "relevance"
+	| "source_name"
+	| "source_url"
+	| "published_at"
+>;
+type PartnerStates = Readonly<Record<string, RadarPartnerState>>;
+type Story = { card: RadarCard; detected_at: string };
+type StoredPayload = RadarSnapshot & { items?: SnapshotItem[] };
+type StoredSnapshot = { id: string; payload: StoredPayload };
+
+const confidenceRank = { official: 0, reported: 1, rumor: 2 };
+const scoreOrder = (a: SnapshotItem | RadarCard, b: SnapshotItem | RadarCard) =>
+	b.relevance - a.relevance || a.signal_tier - b.signal_tier;
+const newestFirst = (a: string | null, b: string | null) =>
+	Date.parse(b ?? "") - Date.parse(a ?? "") ||
+	Number(a === null) - Number(b === null);
+
+function makeStory(
+	items: SnapshotItem[],
+	states: PartnerStates,
+	inWindow: (at: string | null) => boolean,
+): Story {
+	const [lead, ...others] = items.toSorted(
+		(a, b) =>
+			confidenceRank[a.confidence] - confidenceRank[b.confidence] ||
+			scoreOrder(a, b) ||
+			a.id.localeCompare(b.id),
+	);
+	if (!lead) throw new Error("Cannot compose an empty radar story");
+	const moved = items
+		.filter(({ stage_changed_at }) => inWindow(stage_changed_at))
+		.toSorted(
+			(a, b) =>
+				newestFirst(a.stage_changed_at, b.stage_changed_at) ||
+				a.id.localeCompare(b.id),
+		)[0];
+	return {
+		card: {
+			item_id: lead.id,
+			title: lead.title,
+			summary: lead.summary,
+			corridor: lead.corridor,
+			category: lead.category,
+			stage: moved?.stage ?? lead.stage,
+			previous_stage: moved?.previous_stage ?? null,
+			confidence: lead.confidence,
+			signal_tier: lead.signal_tier,
+			relevance: lead.relevance,
+			source_name: lead.source_name,
+			source_url: lead.source_url,
+			published_at: lead.published_at,
+			corroborations: others.length,
+			my_state: states[lead.id] ?? null,
+		},
+		detected_at: items.reduce(
+			(latest, item) =>
+				Date.parse(item.detected_at) > Date.parse(latest)
+					? item.detected_at
+					: latest,
+			lead.detected_at,
+		),
+	};
+}
+
+const snapshotOrder = (a: RadarCard, b: RadarCard) =>
+	scoreOrder(a, b) ||
+	newestFirst(a.published_at, b.published_at) ||
+	a.item_id.localeCompare(b.item_id);
+
+export function composeSnapshot({
+	week_of,
+	items,
+	states,
+	latest_run_finished_at,
+}: {
+	week_of: string;
+	items: readonly SnapshotItem[];
+	states: PartnerStates;
+	latest_run_finished_at: string | null;
+}): RadarSnapshot {
+	const window = radarSnapshotWindow(week_of);
+	const from = Date.parse(window.from);
+	const to = Date.parse(window.to);
+	const inWindow = (value: string | null) => {
+		const at = Date.parse(value ?? "");
+		return at >= from && at < to;
+	};
+	const groups = new Map<string, SnapshotItem[]>();
+	let itemCount = 0;
+	let stageChanges = 0;
+	for (const item of items) {
+		const changed = inWindow(item.stage_changed_at);
+		if (
+			(!changed && !inWindow(item.detected_at)) ||
+			states[item.id] === "dismissed"
+		)
+			continue;
+		let group = groups.get(item.story_key);
+		if (!group) {
+			group = [];
+			groups.set(item.story_key, group);
+		}
+		group.push(item);
+		itemCount++;
+		stageChanges += Number(changed);
+	}
+	const stories = [...groups.values()].map((group) =>
+		makeStory(group, states, inWindow),
+	);
+	const ranked = stories
+		.filter(({ card }) => card.confidence !== "rumor")
+		.map(({ card }) => card)
+		.sort(snapshotOrder);
+	const corridors = RADAR_CORRIDORS.flatMap((display) => {
+		const cards = ranked
+			.slice(RADAR_TOP_PICKS)
+			.filter(({ corridor }) => corridor === display.corridor);
+		cards.sort(
+			(a, b) =>
+				Number(b.my_state === "pinned") - Number(a.my_state === "pinned"),
+		);
+		return cards.length
+			? [
+					{
+						...display,
+						items: cards.slice(0, RADAR_CORRIDOR_LIMIT),
+						more: Math.max(0, cards.length - RADAR_CORRIDOR_LIMIT),
+					},
+				]
+			: [];
+	});
+	const rumor_watch = stories
+		.filter(({ card }) => card.confidence === "rumor")
+		.sort(
+			(a, b) =>
+				newestFirst(a.detected_at, b.detected_at) ||
+				a.card.item_id.localeCompare(b.card.item_id),
+		)
+		.slice(0, RADAR_RUMOR_LIMIT)
+		.map(({ card }) => card);
+	const lastRun = Date.parse(latest_run_finished_at ?? "");
+	return {
+		schema_version: RADAR_SNAPSHOT_VERSION,
+		week_of,
+		window,
+		collector: {
+			last_run_finished_at: latest_run_finished_at,
+			missing: !(
+				lastRun >= to - RADAR_COLLECTOR_STALE_HOURS * 3_600_000 && lastRun <= to
+			),
+		},
+		top: ranked.slice(0, RADAR_TOP_PICKS),
+		corridors,
+		rumor_watch,
+		counts: {
+			stories: stories.length,
+			items: itemCount,
+			stage_changes: stageChanges,
+		},
+	};
+}
+
+export async function storedSnapshot(tx: Transaction<DB>, weekOf?: string) {
+	const {
+		rows: [row],
+	} = await sql<StoredSnapshot>`
+		select id, payload from territory_radar_snapshot
+		where ${weekOf ? sql`week_of = ${weekOf}::date` : sql`true`}
+		order by week_of desc limit 1`.execute(tx);
+	return row;
+}
+
+export async function storeSnapshot(
+	tx: Transaction<DB>,
+	weekOf: string,
+	at: Date,
+) {
+	const existing = await storedSnapshot(tx, weekOf);
+	if (existing) return existing;
+	const { from, to } = radarSnapshotWindow(weekOf);
+	const {
+		rows: [candidates],
+	} = await sql<{
+		latest_run: { id: string; finished_at: string } | null;
+		items: SnapshotItem[];
+	}>`
+		select
+			(select to_jsonb(run) from (
+				select id, finished_at from territory_radar_run where finished_at <= ${to}::timestamptz
+				order by finished_at desc, id desc limit 1
+			) run) as latest_run,
+			(select coalesce(jsonb_agg(item order by item.id), '[]'::jsonb) from (
+				select id, story_key, corridor, category, stage, previous_stage, stage_changed_at,
+					confidence, signal_tier, relevance, title, summary, source_name, source_url,
+					published_at, detected_at
+				from territory_radar_item
+				where (detected_at >= ${from}::timestamptz and detected_at < ${to}::timestamptz)
+					or (stage_changed_at >= ${from}::timestamptz and stage_changed_at < ${to}::timestamptz)
+			) item) as items`.execute(tx);
+	if (!candidates)
+		throw new Error("Territory Radar snapshot candidates unavailable");
+	const { items, latest_run } = candidates;
+	for (const item of items) {
+		item.detected_at = radarTimestamp(item.detected_at);
+		item.stage_changed_at =
+			item.stage_changed_at && radarTimestamp(item.stage_changed_at);
+		item.published_at = item.published_at && radarTimestamp(item.published_at);
+	}
+	const snapshot = composeSnapshot({
+		week_of: weekOf,
+		items,
+		states: {},
+		latest_run_finished_at: latest_run
+			? radarTimestamp(latest_run.finished_at)
+			: null,
+	});
+	// Keep the week's full candidate set so personalisation can refill a dismissed card.
+	const payload = JSON.stringify({ ...snapshot, items });
+	const {
+		rows: [inserted],
+	} = await sql<StoredSnapshot>`
+		insert into territory_radar_snapshot (week_of, composed_at, latest_run_id, payload, item_count)
+		values (${weekOf}::date, ${at}, ${latest_run?.id ?? null}, ${payload}::jsonb, ${snapshot.counts.items})
+		on conflict (week_of) do nothing returning id, payload`.execute(tx);
+	return inserted ?? (await storedSnapshot(tx, weekOf));
+}
+
+export function radarTimestamp(value: string) {
+	return value.replace(" ", "T").replace(/\+00(?::00)?$/, "Z");
+}
+
+export async function personalSnapshot(
+	tx: Transaction<DB>,
+	{ items, ...snapshot }: StoredPayload,
+	userId: string,
+): Promise<RadarSnapshot> {
+	const ids =
+		items?.map(({ id }) => id) ??
+		[
+			...snapshot.top,
+			...snapshot.corridors.flatMap((corridor) => corridor.items),
+			...snapshot.rumor_watch,
+		].map(({ item_id }) => item_id);
+	const { rows } = await sql<{ item_id: string; state: RadarPartnerState }>`
+		select item_id, state from territory_radar_partner_state
+		where user_id = ${userId}::uuid and item_id = any(${ids}::uuid[])
+		order by item_id`.execute(tx);
+	const states: PartnerStates = Object.fromEntries(
+		rows.map(({ item_id, state }) => [item_id, state]),
+	);
+	if (items)
+		return composeSnapshot({
+			week_of: snapshot.week_of,
+			items,
+			states,
+			latest_run_finished_at: snapshot.collector.last_run_finished_at,
+		});
+	const cards = (entries: RadarCard[]) =>
+		entries
+			.filter(({ item_id }) => states[item_id] !== "dismissed")
+			.map((card) => ({ ...card, my_state: states[card.item_id] ?? null }));
+	return {
+		...snapshot,
+		top: cards(snapshot.top),
+		rumor_watch: cards(snapshot.rumor_watch),
+		corridors: snapshot.corridors.map((corridor) => ({
+			...corridor,
+			items: cards(corridor.items),
+		})),
+	};
+}
