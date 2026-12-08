@@ -10,6 +10,7 @@ import { answerNextSave, type NextSaveEnv } from "../next-door.ts";
 import { DATABASE_UNAVAILABLE } from "../reader.ts";
 import { isStoredText, isUuid } from "../request-shape.ts";
 import { SaveRefusal } from "../save.ts";
+import { type Reading, rollingChannelRankings } from "./diagnostics.ts";
 
 const ruleTopic = z.enum([
 	"marketing_claims",
@@ -88,7 +89,7 @@ type Brain = {
 	})[];
 };
 
-async function readBrain(db: Transaction<DB>, week: string) {
+async function readBrain(db: Transaction<DB>, week: string, now: Date) {
 	const { rows } = await sql<Brain>`
 		with viewer as (
 			select knowledge_partner() as id
@@ -154,7 +155,23 @@ async function readBrain(db: Transaction<DB>, week: string) {
 		), '[]') as pending
 		from brief b
 	`.execute(db);
-	return rows[0];
+	const brain = rows[0];
+	if (!brain) return undefined;
+	const {
+		rows: [day7],
+	} = await sql<{ readings: Reading[] | null }>`
+		select jsonb_agg(post order by post_id) as readings from (
+			select id as post_id, platform, published_at, idea_id, design_template_id,
+				jsonb_object_agg(metric, value) as metrics
+			from post_day_7(${now.toISOString()}::timestamptz)
+			where published_at >= ${now.toISOString()}::timestamptz - interval '30 days'
+			group by id, platform, published_at, idea_id, design_template_id
+		) post
+	`.execute(db);
+	return {
+		...brain,
+		channel_rankings: rollingChannelRankings(day7?.readings ?? [], now),
+	};
 }
 
 function parse<T>(schema: z.ZodType<T>, body: object) {
@@ -348,7 +365,7 @@ export const marketingBrain = new Hono<NextSaveEnv>()
 		const brain = await nextPartnerRead(
 			database.connectionString,
 			c.get("partner").slug,
-			(db) => readBrain(db, week),
+			(db) => readBrain(db, week, new Date()),
 		);
 		return brain ? c.json(brain) : c.json({ error: "unknown_owner" }, 400);
 	})

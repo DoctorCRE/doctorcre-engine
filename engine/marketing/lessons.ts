@@ -4,6 +4,41 @@ import { z } from "zod";
 import { nextTransaction } from "../next-connection.ts";
 import type { DB } from "../next-database.d.ts";
 import { stampNextSave } from "../next-save.ts";
+import {
+	evaluateLearningCandidate,
+	type LearningCandidate,
+} from "./diagnostics.ts";
+
+/** Proposes a shared channel lesson only when every anti-overfitting gate passes; the database dates its expiry. */
+export async function proposeGuardedPerformanceLesson(
+	tx: Transaction<DB>,
+	candidate: LearningCandidate & { title: string; notes: string },
+	now: Date,
+) {
+	const evaluation = evaluateLearningCandidate(candidate, now);
+	if (evaluation.failed_gates.length > 0)
+		return { proposed: false as const, failed_gates: evaluation.failed_gates };
+	const { platform, mode, horizon, members } = candidate;
+	const locators = [...new Set(members.map(({ locator }) => locator))].sort();
+	const cohort = createHash("sha256")
+		.update(JSON.stringify([candidate.title, locators]))
+		.digest("hex");
+	const key = `performance:${platform}:${horizon === "macro" ? "macro" : mode}:${cohort}`;
+	const bounds = [evaluation.wilson_lb_90, evaluation.wilson_ub_90]
+		.map((bound) => bound.toFixed(4))
+		.join("-");
+	await sql`select propose_marketing_lesson(
+		null, ${key}, ${candidate.title},
+		${`${candidate.notes}\nEvidence: ${members.length} ${mode} ${platform} results, ${evaluation.direction} at ${evaluation.rpi_vs_median?.toFixed(2)}x the channel median, 90% bounds ${bounds}.`},
+		${locators}::text[]
+	)`.execute(tx);
+	const lesson = await tx
+		.selectFrom("knowledge_revision")
+		.select(sql<string>`expires_on::text`.as("expires_on"))
+		.where("import_key", "=", `marketing:generated:${key}:shared:1`)
+		.executeTakeFirstOrThrow();
+	return { proposed: true as const, expires_on: lesson.expires_on };
+}
 
 const sentences = new Intl.Segmenter("en", { granularity: "sentence" });
 

@@ -329,6 +329,8 @@ test("the inquiry migration matches the fresh catalog and rolls back a repeat", 
 			[id(5), code, post, offer],
 		);
 		await migrated.query(conversion);
+		// A later migration redefines marketing_week.
+		await migrated.query(await readSchema("add-performance-lesson-expiry.sql"));
 		assert.deepEqual(await catalog(), fresh);
 		assert.deepEqual(
 			(

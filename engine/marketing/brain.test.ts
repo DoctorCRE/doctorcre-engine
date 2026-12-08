@@ -13,6 +13,29 @@ const week = "2025-01-20";
 const brainBody = z.strictObject({
 	week_start: z.string(),
 	averages: z.json(),
+	channel_rankings: z.array(
+		z.strictObject({
+			platform: z.string(),
+			basis: z.enum(["native", "engagement"]),
+			median_rate: z.number(),
+			mature_posts: z.number(),
+			impressions: z.number(),
+			sample_sufficient: z.boolean(),
+			posts: z.array(
+				z.strictObject({
+					post_id: z.string(),
+					idea_id: z.string().nullable(),
+					design_template_id: z.string().nullable(),
+					published_at: z.string(),
+					impressions: z.number(),
+					high_intent_actions: z.number(),
+					rate: z.number(),
+					rpi_vs_median: z.number().nullable(),
+					wilson_lb_90: z.number(),
+				}),
+			),
+		}),
+	),
 	knowledge: z.array(z.object({ item_id: z.string() }).passthrough()),
 	pending: z.array(
 		z.strictObject({
@@ -476,6 +499,100 @@ describe("brain on the partner door", () => {
 				},
 			],
 		});
+	});
+
+	test("brain ranks mature posts of the last 30 days inside each channel", async () => {
+		const before = brainBody.parse(await (await read("partner_a")).json());
+		assert.deepEqual(before.channel_rankings, []);
+		await db.query(`
+			begin;
+			set local engine.job = 'intake';
+			insert into post (id, social_account_id, platform, format, scheduled_at, published_at,
+				platform_post_id, status)
+			select id, account, platform, 'text', now() - age, now() - age, 'example-rank-' || n, 'published'
+			from (values
+				(1, '${id(301)}'::uuid, '${id(4)}'::uuid, 'linkedin', interval '10 days'),
+				(2, '${id(302)}', '${id(4)}', 'linkedin', interval '12 days'),
+				(3, '${id(303)}', '${id(4)}', 'linkedin', interval '3 days'),
+				(4, '${id(304)}', '${id(4)}', 'linkedin', interval '40 days'),
+				(5, '${id(305)}', '${id(5)}', 'facebook', interval '9 days'),
+				(6, '${id(306)}', '${id(5)}', 'facebook', interval '11 days')
+			) seeded(n, id, account, platform, age);
+			insert into measurement (post_id, platform, metric, taken_at, source, value)
+			select p.id, p.platform, m.metric, p.published_at + interval '168 hours', 'example',
+				case m.metric
+					when 'views' then case p.platform when 'linkedin' then 1000 else 400 end
+					when 'reactions' then case p.id when '${id(301)}' then 40 else 20 end
+					when 'shares' then case p.id when '${id(305)}' then 4 when '${id(306)}' then 12 else 0 end
+					else 0
+				end
+			from post p join platform_metric m on m.platform = p.platform
+			where p.id in ('${id(301)}', '${id(302)}', '${id(303)}', '${id(304)}', '${id(305)}', '${id(306)}');
+			commit;
+		`);
+		const body = brainBody.parse(await (await read("partner_a")).json());
+		assert.deepEqual(
+			body.channel_rankings.map(
+				({
+					platform,
+					basis,
+					median_rate,
+					mature_posts,
+					impressions,
+					sample_sufficient,
+					posts,
+				}) => ({
+					platform,
+					basis,
+					median_rate,
+					mature_posts,
+					impressions,
+					sample_sufficient,
+					posts: posts.map(({ post_id, high_intent_actions, rate }) => [
+						post_id,
+						high_intent_actions,
+						rate,
+					]),
+				}),
+			),
+			[
+				{
+					platform: "linkedin",
+					basis: "engagement",
+					median_rate: 0.03,
+					mature_posts: 2,
+					impressions: 2000,
+					sample_sufficient: false,
+					posts: [
+						[id(301), 40, 0.04],
+						[id(302), 20, 0.02],
+					],
+				},
+				{
+					platform: "facebook",
+					basis: "native",
+					median_rate: 0.02,
+					mature_posts: 2,
+					impressions: 800,
+					sample_sufficient: false,
+					posts: [
+						[id(306), 12, 0.03],
+						[id(305), 4, 0.01],
+					],
+				},
+			],
+		);
+		const [linkedin] = body.channel_rankings;
+		assert.deepEqual(
+			linkedin?.posts.map(({ rpi_vs_median }) => rpi_vs_median?.toFixed(4)),
+			["1.3333", "0.6667"],
+		);
+		assert.ok(
+			linkedin?.posts.every(
+				({ wilson_lb_90, rate }) => wilson_lb_90 > 0 && wilson_lb_90 < rate,
+			),
+		);
+		assert.deepEqual(body.averages, before.averages);
 	});
 
 	test("brain selects eligible revisions and PostgreSQL RLS limits each partner to their own voice", async () => {
