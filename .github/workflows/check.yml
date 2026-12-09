@@ -79,6 +79,7 @@ jobs:
       - run: node --test scripts/ci-test-*.test.mjs
       - run: node --test scripts/check-pr-body.test.ts
       - run: node --test scripts/database-check.test.ts
+      - run: node --test scripts/formal-check.test.ts
       - name: Check plain-English PR explanation
         if: github.event_name == 'pull_request'
         env:
@@ -97,6 +98,22 @@ jobs:
           source "$RUNNER_TEMP/studio-mail-venv/bin/activate"
           python3 -m pip install -r studio/mail/requirements.txt
           python3 -m unittest discover -s studio/mail/tests
+
+  formal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - *setup-engine
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: out/tla2tools-1.7.4.jar
+          key: tla2tools-v1.7.4-936a262061c91469
+      - name: Run formal TLA+ models
+        run: node scripts/formal-check.ts --download
 
   engine:
     name: engine (shard ${{ matrix.shard }})
@@ -430,6 +447,7 @@ jobs:
       [
         changes,
         engine-static,
+        formal,
         engine,
         app-static,
         app-privacy,
@@ -443,6 +461,7 @@ jobs:
         env:
           CHANGES: ${{ needs.changes.result }}
           ENGINE_STATIC: ${{ needs.engine-static.result }}
+          FORMAL: ${{ needs.formal.result }}
           ENGINE: ${{ needs.engine.result }}
           RUN_ENGINE: ${{ needs.changes.outputs.run_engine }}
           RUN_APP: ${{ needs.changes.outputs.app }}
@@ -455,6 +474,7 @@ jobs:
         run: |
           test "$CHANGES" = success
           test "$ENGINE_STATIC" = success
+          test "$FORMAL" = success
           case "$RUN_ENGINE" in
             true) test "$ENGINE" = success ;;
             false) test "$ENGINE" = skipped ;;
