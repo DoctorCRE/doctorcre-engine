@@ -273,7 +273,8 @@ function leadsFit(browser: Browser) {
         [...document.querySelectorAll("#leadBoard .stage-column")].every((lane) => {
           const style = getComputedStyle(lane);
           return style.overflowY === "auto" && style.overscrollBehaviorY === "contain";
-        }) && (!list?.matches(".lead-list") || getComputedStyle(list).overflowY === "auto"),
+        }) &&
+        (!list?.matches(".lead-list") || getComputedStyle(list).overflowY === "auto"),
       list: Boolean(list?.checkVisibility()),
       listScrolls: list ? list.scrollHeight - list.clientHeight > 1 : false,
       clipped: [
@@ -461,12 +462,15 @@ function leadsContrast(browser: Browser, focusOnly = false) {
       getComputedStyle(node).boxShadow.match(/(rgba?|oklab|oklch|color)\([^)]*\)/)?.[0] ?? "transparent";
     const mark = (node: Element) => {
       const style = getComputedStyle(node);
-      return painted(style, "borderTop") ? edge(node, style.borderTopColor) : ratio(channels(shadow(node)), backdrop(node));
+      return painted(style, "borderTop")
+        ? edge(node, style.borderTopColor)
+        : ratio(channels(shadow(node)), backdrop(node));
     };
     // The ring the keyboard paints: the focused control's outline, or the lead card's inset ring when it is a lead.
     const focused = document.activeElement;
     const focusMarks: (readonly [string, number])[] =
-      focused?.matches(":focus-visible") && focused.closest(".leads-band, .leads-workspace, #appStatusLine, dialog[open]")
+      focused?.matches(":focus-visible") &&
+      focused.closest(".leads-band, .leads-workspace, #appStatusLine, dialog[open]")
         ? [focused].map((node) => {
             const own = getComputedStyle(node);
             const card = node.closest(".lead-card");
@@ -600,7 +604,7 @@ function leadsPhone(browser: Browser, top: boolean) {
         .filter((node) => ["sticky", "fixed"].includes(getComputedStyle(node).position) && node.checkVisibility())
         .map((node) => node.id || node.className),
       dialogInside: Boolean(box && box.left >= 0 && box.right <= innerWidth),
-      dialog: box ? [dialog?.id, box.left, box.right, innerWidth] : null,
+      dialog: box ? [dialog?.id ?? "", box.left, box.right, innerWidth] : null,
       // A list row ends a long name in an ellipsis by design; the lead's sheet shows it whole.
       clipped: [...(scope?.querySelectorAll("button:not(.v2-row), h2, h3, .lead-group-heading, a, summary") ?? [])]
         .filter((node) => visible(node) && !node.closest(".sr-only") && node.scrollWidth > node.clientWidth + 1)
