@@ -173,6 +173,36 @@ test("MS-4 portal notifications show the fixed upload and message wording", asyn
   );
 });
 
+test("a marketing inquiry notice shows fixed wording and opens only Leads", async () => {
+  for (const payload of [
+    { schema_version: "web-push.v1", notice: "marketing_inquiry" },
+    {
+      schema_version: "web-push.v1",
+      notice: "marketing_inquiry",
+      target_ref: "al1_forged",
+      destination: "/a/al1_forged",
+    },
+  ]) {
+    const w = worker();
+    await w.event("push", { data: { json: () => payload } });
+    assert.equal(w.shown[0]?.title, "DoctorCRE");
+    assert.equal(w.shown[0]?.options.body, "New marketing inquiry");
+    await w.event("notificationclick", { notification: { close() {}, data: w.shown[0]?.options.data } });
+    assert.deepEqual(w.opened, ["https://app.example.test/leads"]);
+  }
+  const forged = worker();
+  await forged.event("notificationclick", { notification: { close() {}, data: { destination: "/leads?next=x" } } });
+  assert.deepEqual(forged.opened, ["https://app.example.test/notifications.html"]);
+});
+
+test("an unknown notice stays generic", async () => {
+  const w = worker();
+  await w.event("push", { data: { json: () => ({ schema_version: "web-push.v1", notice: "sample_unknown" }) } });
+  assert.equal(w.shown[0]?.options.body, "Open DoctorCRE to review.");
+  await w.event("notificationclick", { notification: { close() {}, data: w.shown[0]?.options.data } });
+  assert.deepEqual(w.opened, ["https://app.example.test/notifications.html"]);
+});
+
 test("the worker cancels stalled network requests and uses the existing offline responses", async () => {
   for (const path of ["/api/example", "/offline.html"]) {
     const client = new AbortController();
