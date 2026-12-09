@@ -33,7 +33,11 @@ async function open(t,width=1280,{theme='dark',sparse=false,showDetail=true,heig
  if(showDetail) await page.waitForSelector('.deal-path');
  return {page,errors};
 }
-const showView=(page,view)=>page.locator(`#dealView [data-view="${view}"]`).click();
+// A phone shows only the grouped board, so it reaches the list by its address.
+async function showView(page,view){
+ if(await page.locator('#dealView').isVisible()) return page.locator(`#dealView [data-view="${view}"]`).click();
+ const url=new URL(page.url());url.searchParams.set('view',view);await page.goto(url.href);
+}
 async function showArchive(page,name){
  await page.getByRole('button',{name:'Display options'}).click();
  await page.getByRole('button',{name,exact:true}).click();
@@ -132,7 +136,8 @@ test('deal review prioritizes cards, page tabs and Add deal in both themes and w
   const {page,errors}=await open(t,width,{theme,sparse:true,showDetail:false});
   const evidence=async name=>page.screenshot({path:new URL(`${width}-${theme}-${name}.png`,dir).pathname,animations:'disabled'});
   assert.equal(await page.locator('html').getAttribute('data-theme'),theme);
-  const columns=await page.locator('.kanban-column:visible').evaluateAll(nodes=>nodes.map(n=>({top:n.getBoundingClientRect().top,cards:n.querySelectorAll('.kanban-card').length})).sort((a,b)=>a.top-b.top));
+  // Prospects lead the phone list; the first phase after them holds active deals.
+  const columns=await page.locator('.kanban-column:not([data-column="pending"]):visible').evaluateAll(nodes=>nodes.map(n=>({top:n.getBoundingClientRect().top,cards:n.querySelectorAll('.kanban-card').length})).sort((a,b)=>a.top-b.top));
   assert.ok(columns[0].cards>0 || width>760,'the first phone stage contains active deals');
   if(width===1440){
    assert.equal(new Set(columns.map(n=>Math.round(n.top))).size,1,'desktop stages share one row');
@@ -391,14 +396,15 @@ test('readable phone phase labels stay inside their rail columns',async t=>{
  assert.deepEqual(overflow,[]);
 });
 
-for (const width of [390,1280]) test(`a long practice name clamps to two lines and keeps its full name at ${width}px`,async t=>{
+// A computer's card gives the name three lines; a phone's row gives it two.
+for (const [width,most] of [[390,2],[1280,3]]) test(`a long practice name clamps to ${most} lines and keeps its full name at ${width}px`,async t=>{
  const {page}=await open(t,width,{showDetail:false,denseBoard:true});
  const name='Demo multidisciplinary healthcare practice with a deliberately long full name number 0';
  const card=page.locator('[data-id="demo-dense-0"]');
  assert.equal(await card.locator('.card-open').textContent(),name);
  assert.match(await card.getAttribute('aria-label'),new RegExp(`^${name}`));
  const lines=await card.locator('.v2-card-title').evaluate(title=>Math.round(title.getBoundingClientRect().height/parseFloat(getComputedStyle(title).lineHeight)));
- assert.ok(lines<=2,`the name takes at most two lines (${lines})`);
+ assert.ok(lines<=most,`the name takes at most ${most} lines (${lines})`);
 });
 
 for (const width of [390,1280]) for (const theme of ['light','dark']) test(`100-card stage keeps its heading when folded at ${width}px in ${theme}`,async t=>{
