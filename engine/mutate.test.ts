@@ -19,6 +19,8 @@ function runMutation(cwd: string, input: string): Promise<MutationRun> {
 			{
 				cwd,
 				env: { ...process.env, NODE_OPTIONS: "--test-isolation=none" },
+				timeout: 5_000,
+				killSignal: "SIGKILL",
 			},
 		);
 		let stderr = "";
@@ -26,15 +28,8 @@ function runMutation(cwd: string, input: string): Promise<MutationRun> {
 		child.stderr.setEncoding("utf8").on("data", (chunk) => {
 			stderr += chunk;
 		});
-		const timer = setTimeout(() => child.kill(), 5_000);
-		child.on("error", (error) => {
-			clearTimeout(timer);
-			reject(error);
-		});
-		child.on("close", (status) => {
-			clearTimeout(timer);
-			resolve({ status, stderr });
-		});
+		child.on("error", reject);
+		child.on("close", (status) => resolve({ status, stderr }));
 		child.stdin.end(input);
 	});
 }
