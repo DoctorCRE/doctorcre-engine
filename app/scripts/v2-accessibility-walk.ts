@@ -21,12 +21,12 @@ export async function walkV2Accessibility(page: Page, origin: string, capture: (
     results.push(result);
   };
   for (const [name, path, ready] of [
-    ["Home", "/", ".inbox-row"],
+    ["Home", "/", "[data-inbox-row]"],
     ["Deals board", "/deals", ".kanban-card .card-open:visible"],
     ["Tours bookmark", "/tours", "#oldToursMoved"],
     ["Vendors Research", "/vendors?all=true", "#recordList > li:not(.list-head)"],
     ["Relationships", "/relationships", "#networkRefresh"],
-    ["Leads", "/leads", ".lead-card"],
+    ["Leads", "/leads", ":is(.lead-card, .lead-row)"],
   ] satisfies [string, string, string][]) {
     await page.goto(new URL(path, origin).href);
     await page.locator(ready).first().waitFor({ state: "visible", timeout: 10000 });

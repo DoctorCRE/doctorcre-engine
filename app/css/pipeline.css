@@ -48,7 +48,7 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
 .kanban > .kanban-column[hidden], .deals-phase-jump { display: none; }
 .v2-lane-heading { display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--font-size-body); }
 .v2-lane-heading:has(> button) { padding-inline: 0; }
-.v2-lane-heading > button { display: flex; align-items: center; gap: 6px; inline-size: 100%; min-block-size: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-medium); text-align: start; cursor: pointer; }
+.v2-lane-heading > button { display: flex; align-items: center; gap: 6px; inline-size: 100%; min-block-size: var(--touch); padding: 0 var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-medium); text-align: start; cursor: pointer; }
 .v2-lane-heading > button:hover { background-color: var(--hover); }
 .v2-lane-heading > button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .v2-lane-heading > button > span:first-child { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -542,7 +542,7 @@ body.workspace-open #appLayout > #appSheet:has(> .app-layout-tabbar .board-toolb
   .app-layout-main:has(#recordPanel:not([hidden])) { padding-block-start: 0; }
   .deal-detail > .workspace-header { padding-block: 0; }
   .deal-workspace #panelBody { padding-block-start: 0; }
-  #panelClose { font-size: 0; }
+  #panelClose { min-width: var(--touch); font-size: 0; }
   .deal-crumb h1::before { content: none; }
   #workspaceFacts { order: -2; flex: 1 1 100%; padding-block: 0; }
   /* A signing date shares the facts line; the Plan status keeps a row of its own under the tabs. */
