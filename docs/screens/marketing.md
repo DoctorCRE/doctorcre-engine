@@ -10,7 +10,7 @@ The address keeps only values the screen can use. An unknown `partner`, `tab`, `
 
 Open **Marketing** from the sidebar or the phone's bottom navigation.
 
-The header holds the tabs (Queue, LinkedIn day 7, Campaign Book, Scorecard, Brain & voice, Accounts, Paid ads) and a quiet **New post** button, which opens Ask Doc because Doc drafts new posts. The band under it holds the week stepper, Calendar or List, the partner view, a **N need review** quick filter and **Filter** for channel and status. A chosen filter shows as a chip with a remove button. When an account needs a new sign-in, or a partner's LinkedIn sync stopped, the band shows one warning tag. The status line at the foot of the window gives the week's scheduled count and last week's reach.
+The header holds the tabs (Queue, LinkedIn day 7, Campaign Book, Scorecard, Brain & voice, Accounts, Paid ads) and a quiet **New post** button, which opens Ask Doc because Doc drafts new posts. The band under it holds the week stepper, Calendar or List, the partner view, a **N need review** quick filter and **Filter** for channel and status. A chosen filter shows as a chip with a remove button. When something is unhealthy the band shows one warning, and choosing it opens Accounts. A broken account sign-in comes first, then a LinkedIn sync waiting on a sign-in, then a LinkedIn page that changed, then a Meta or LinkedIn sync with no run in 48 hours (**Numbers stopped syncing**). Healthy shows nothing. The status line at the foot of the window gives the week's scheduled count and last week's reach.
 
 On a computer (1024px and wider) the page never scrolls. The week, each tab and the 432px review pane scroll inside their own frames, and at 1280×640 the seven day columns slide sideways inside the week. Below 1024px the page scrolls and the header and band wrap. On a touch screen every control is at least 44px.
 
@@ -40,9 +40,9 @@ The current designs, newest first, filtered by format (`format`) and approval (`
 
 ## Scorecard
 
-Last week's day-7 coverage and best format follow the selected partner view, as do the top and bottom posts by account. Idea and template averages carry their real names. Attributed leads, link clicks, the AI writing check pass rate and cold audiences describe the team.
+Last week's day-7 coverage and best format follow the selected partner view, as do the top and bottom posts by account. Idea and template averages carry their real names. **Channel rankings** show one block per channel for posts 7 to 30 days old, busiest channel first: post and view counts, the median rate and its basis, and the best three and weakest post, each with its rate against the median and its 90% lower bound. Posts are never ranked across channels. A channel under the sample floor shows **Too few posts to rank**. Outside **All partners** the posts follow the partner view while the counts and median stay team-wide. Attributed leads, link clicks, the AI writing check pass rate and cold audiences describe the team.
 
-**Paid ads this month** sits beside **Last week** on a computer. It compares paid and organic human clicks and leads for the current Central month. Paid results include spend against the ceiling, Meta impressions and link clicks, and cost per lead, with one row per ad. The pane appears when the month has a ceiling, ad results or inquiries. Under each of the paid and organic totals, the inquiry line counts new leads, known contacts and submissions to review.
+**Paid ads this month** sits beside **Last week** on a computer. It compares paid and organic human clicks and leads for the current Central month. Paid results include spend against the ceiling, Meta impressions and link clicks, and cost per lead, with one row per ad. The pane appears when the month has a ceiling, ad results or inquiries. Under each of the paid and organic totals, the inquiry line counts new leads, known contacts and submissions to review. **How they heard about us** groups the month's inquiry answers, ignoring case and spacing, into the top eight with a share bar each, then other answers and no answer.
 
 ## Brain & voice
 
@@ -51,6 +51,8 @@ Last week's day-7 coverage and best format follow the selected partner view, as 
 In **Mine**, use **Add rule** to write a shared claim, playbook or visual rule, or a private voice guide. Edit and retire active rules in their own sections. If someone saves a newer version while you edit, the form keeps your text. **All partners** and individual owner views show shared guidance and shared waiting revisions. Each partner can see their private voice guide and private drafts only in **Mine**.
 
 ## Accounts
+
+**Syncs** comes first: the Meta sync, the office Mac's LinkedIn sync and the LinkedIn sync of each partner in view, each with its state and last run. A source with no run in 48 hours says so.
 
 One card per social account: platform and handle, the owner outside **Mine**, the connection (connected, sign in again by a date, sign-in expired or not connected), which publisher posts it now (Blotato, or directly from a Central date) and who signed in when. **Mine** lists the partner's own accounts and the company accounts. The cut-over date is read only.
 

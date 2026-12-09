@@ -7,7 +7,7 @@ import { businessDay } from "../../js/business-date.js";
 import { createCurrentRead, fetchRead } from "../../js/live-client.js";
 import { TOUCH_LAYOUT } from "../../js/touch-layout.js";
 import { Accounts } from "./marketing-accounts.tsx";
-import { accountsFor, brokenConnections, signInNotice } from "./marketing-accounts-model.ts";
+import { accountsFor, connectionWarning, signInNotice } from "./marketing-accounts-model.ts";
 import { adsPath, PaidAdsTab } from "./marketing-ads.tsx";
 import { adsSchema, paidScorecardSchema } from "./marketing-ads-model.ts";
 import { Brain } from "./marketing-brain.tsx";
@@ -234,8 +234,30 @@ const brainRevision = z.object({
   notes: nullableText,
   is_private: z.boolean(),
 });
+const rankedPost = z.object({
+  post_id: text,
+  published_at: text,
+  impressions: z.number(),
+  rate: z.number(),
+  rpi_vs_median: z.number().nullable(),
+  wilson_lb_90: z.number(),
+  // Labels added after the rankings shipped, so an older Engine still parses.
+  social_account_id: text.optional(),
+  account_handle: text.optional(),
+  text_preview: nullableText.optional(),
+});
+const channelRanking = z.object({
+  platform: text,
+  basis: z.enum(["native", "engagement"]),
+  median_rate: z.number(),
+  mature_posts: z.number(),
+  impressions: z.number(),
+  sample_sufficient: z.boolean(),
+  posts: z.array(rankedPost),
+});
 const brainSchema = z.object({
   week_start: text,
+  channel_rankings: z.array(channelRanking).default([]),
   averages: z.object({
     ideas: z.array(average.extend({ idea_id: text, angle: text, hook: nullableText, pillar: nullableText })),
     templates: z.array(average.extend({ design_template_id: text, name: text, format: text })),
@@ -268,6 +290,7 @@ export type Sync = z.infer<typeof syncSchema>["syncs"][number];
 export type Week = z.infer<typeof weekSchema>;
 export type Template = z.infer<typeof templatesSchema>["templates"][number];
 export type MarketingBrain = z.infer<typeof brainSchema>;
+export type ChannelRanking = z.infer<typeof channelRanking>;
 export type SocialAccount = z.infer<typeof accountsSchema>["accounts"][number];
 export type Read<T> = { state: "loading" } | { state: "failed" } | { state: "ready"; data: T };
 export type Saved = { ok: true; data: unknown } | { ok: false; error: string };
@@ -512,27 +535,31 @@ function visibleAccounts(
   return { state: "ready", data: accountsFor({ accounts: read.data.accounts, view }) };
 }
 
-/** The band's sign-in warning: accounts that cannot post come first, then a stopped LinkedIn sync. */
-function connectionWarning({
+/** Sources with no good run in 48 hours; none until the week loads. */
+const staleSources = (brief: Read<Week>) => (brief.state === "ready" ? brief.data.stale_sources : []);
+
+/** The band's one warning from the reads that have arrived; nothing shows while the accounts load. */
+function bandWarning({
   accounts,
-  now,
   syncs,
   partners,
   view,
+  stale,
+  now,
 }: {
   accounts: Read<SocialAccount[]>;
-  now: string;
   syncs: Read<Sync[]>;
   partners: MarketingPartner[] | null;
   view: PartnerView;
-}): string | null {
-  const broken = accounts.state === "ready" ? brokenConnections({ accounts: accounts.data, now }).length : 0;
-  const syncNotice =
-    syncs.state === "ready" && partners ? syncNoticeFor({ syncs: syncs.data, partners, view }) : "none";
-  if (broken) return `${broken} ${broken === 1 ? "account needs" : "accounts need"} sign-in`;
-  if (syncNotice === "needs_sign_in") return "LinkedIn sync needs sign-in";
-  if (syncNotice === "page_changed") return "LinkedIn sync stopped";
-  return null;
+  stale: string[];
+  now: string;
+}) {
+  return connectionWarning({
+    accounts: accounts.state === "ready" ? accounts.data : null,
+    now,
+    syncNotice: syncs.state === "ready" && partners ? syncNoticeFor({ syncs: syncs.data, partners, view }) : "none",
+    stale,
+  });
 }
 
 function queueSummary({
@@ -732,7 +759,8 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
   const queuePosts = selectedQueue.state === "ready" ? selectedQueue.data.posts : [];
   const channelPosts = queuePosts.filter((post) => platform === "all" || post.platform === platform);
   const waiting = channelPosts.filter((post) => postFocus(post) === "review").length;
-  const warning = connectionWarning({ accounts, now, syncs, partners, view });
+  const stale = staleSources(brief);
+  const warning = bandWarning({ accounts, syncs, partners, view, stale, now });
   const reach =
     brief.state === "ready"
       ? brief.data.posts.reduce((total, post) => total + (post.day_7?.views?.value ?? 0), 0)
@@ -816,11 +844,13 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
           setQueueFocus={setQueueFocus}
         />
       )}
-      {warning && (
-        <span className="v2-tag marketing-warning" data-status="warn" role="status">
-          <span className="v2-status-glyph" aria-hidden="true" />
-          {warning}
-        </span>
+      {warning !== null && (
+        <button className="v2-btn v2-btn--ghost marketing-warning" type="button" onClick={() => choose("accounts")}>
+          <span className="v2-tag" data-status="warn">
+            <span className="v2-status-glyph" aria-hidden="true" />
+            {warning}
+          </span>
+        </button>
       )}
     </>
   );
@@ -900,7 +930,7 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
             brief={brief}
             brain={brain}
             queue={selectedQueue}
-            allPartners={allPartners}
+            view={view}
             paid={paid}
             reloadPaid={reloadPaid}
             reload={() => {
@@ -916,6 +946,10 @@ function Marketing({ hosts }: { hosts: Record<"header" | "tabs" | "band" | "stat
         return (
           <Accounts
             read={accounts}
+            syncs={syncs}
+            stale={stale}
+            partners={partners ?? []}
+            view={view}
             mine={mine}
             now={now}
             notice={accountsNotice}

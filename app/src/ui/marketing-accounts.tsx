@@ -1,8 +1,18 @@
 import { useState } from "react";
 import { words } from "./knowledge-values.tsx";
-import { type Api, platformLabels, type Read, type SocialAccount } from "./marketing.tsx";
+import {
+  type Api,
+  dateLabel,
+  type MarketingPartner,
+  platformLabels,
+  type Read,
+  type SocialAccount,
+  type Sync,
+} from "./marketing.tsx";
 import { centralDate, connectionBadge, publisherLine } from "./marketing-accounts-model.ts";
+import { syncBadges } from "./marketing-header.tsx";
 import { BadgeView } from "./marketing-review.tsx";
+import { type PartnerView, syncFor } from "./marketing-view.ts";
 
 const accountPath = (account: SocialAccount, action: "connect" | "disconnect") =>
   `/api/engine/marketing/accounts/${encodeURIComponent(account.id)}/${action}`;
@@ -64,8 +74,69 @@ function Actions({
   );
 }
 
+type SyncRow = { label: string; source: Sync["source"]; sync: Sync | null };
+
+/** The office's Meta and LinkedIn syncs, then the LinkedIn sync of each partner in view. */
+function syncRows(syncs: Sync[], partners: MarketingPartner[], view: PartnerView): SyncRow[] {
+  const people = partners.filter(
+    (partner) =>
+      partner.slug !== null &&
+      (view.kind === "all" || (view.kind === "owner" ? partner.id === view.id : partner.is_self)),
+  );
+  return [
+    { label: "Meta sync", source: "meta_insights", sync: syncFor({ syncs, source: "meta_insights", ownerId: null }) },
+    {
+      label: "Office Mac LinkedIn sync",
+      source: "linkedin_chrome",
+      sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: null }),
+    },
+    ...people.map((partner) => ({
+      label: partner.is_self ? "Your LinkedIn sync" : `${partner.name}'s LinkedIn sync`,
+      source: "linkedin_chrome" as const,
+      sync: syncFor({ syncs, source: "linkedin_chrome", ownerId: partner.id }),
+    })),
+  ];
+}
+
+function Syncs({
+  read,
+  stale,
+  partners,
+  view,
+  today,
+}: {
+  read: Read<Sync[]>;
+  stale: readonly string[];
+  partners: MarketingPartner[];
+  view: PartnerView;
+  today: string;
+}) {
+  if (read.state !== "ready") return null;
+  return (
+    <section className="marketing-scroll" aria-label="Syncs">
+      <h2>Syncs</h2>
+      <ul className="marketing-rows">
+        {syncRows(read.data, partners, view).map(({ label, source, sync }) => (
+          <li key={label}>
+            <span className="marketing-row-title">{label}</span>
+            <span className="marketing-badges">
+              <BadgeView badge={syncBadges[sync?.outcome ?? "no_run"] ?? { tone: "quiet", label: "No run yet" }} />
+              {stale.includes(source) && <BadgeView badge={{ tone: "warn", label: "No run in 48 hours" }} />}
+              {sync && <span className="marketing-muted">Ran {dateLabel(sync.run_on, today)}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 export function Accounts({
   read,
+  syncs,
+  stale,
+  partners,
+  view,
   mine,
   now,
   notice,
@@ -74,6 +145,10 @@ export function Accounts({
   reload,
 }: {
   read: Read<SocialAccount[]>;
+  syncs: Read<Sync[]>;
+  stale: readonly string[];
+  partners: MarketingPartner[];
+  view: PartnerView;
   mine: boolean;
   now: string;
   notice: string | null;
@@ -81,10 +156,15 @@ export function Accounts({
   api: Api;
   reload: () => Promise<unknown>;
 }) {
-  const status = notice && (
-    <p className="marketing-notice" role="status">
-      {notice}
-    </p>
+  const status = (
+    <>
+      {notice && (
+        <p className="marketing-notice" role="status">
+          {notice}
+        </p>
+      )}
+      <Syncs read={syncs} stale={stale} partners={partners} view={view} today={api.today} />
+    </>
   );
   if (read.state === "loading")
     return (
