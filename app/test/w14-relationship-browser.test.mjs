@@ -637,7 +637,8 @@ for (const width of [1440, 390])
     const { page, setMode } = await open(t, width);
     setMode("labels");
     await page.goto("http://localhost/relationships?mode=live");
-    await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : ".rel-node");
+    // The map first draws a grid, then replaces it with the layered layout; measure the final drawing.
+    await page.waitForSelector(width === 390 ? "#networkNodes [data-node]" : '#networkCanvas svg[data-layout="layered"] .rel-node');
     assert.doesNotMatch(await page.locator("#networkNodes").textContent(), /"value"/);
     assert.match(await page.locator("#networkNodes").textContent(), /Demo Dental Relocation/);
     const overflow = await page.locator(".rel-node").evaluateAll(nodes => nodes.flatMap(n => {
