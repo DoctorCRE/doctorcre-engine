@@ -10,13 +10,13 @@ test("QA-005 the Opportunity card can be opened above the phone controls", {
   await browser.setViewport({ width: 390, height: 844 });
   await app.open("/leads");
   await expect(browser.locator("#leadBoard")).toHaveAttribute("aria-busy", "false");
-  await screen.getByLabel("Board stage", { exact: true }).selectOption({ value: "opportunity" });
+  // A phone shows every stage as one grouped list; Opportunity is its last group.
   const opener = screen.getByRole("button", "Dr. Demo 12", { exact: true });
   await expect(opener).toBeVisible();
   await opener.scrollIntoView();
   const unobstructed = await browser.evaluate(() => {
     const button = Array.from(document.querySelectorAll("#leadBoard .lead-open")).find(
-      (candidate) => candidate.textContent.trim() === "Dr. Demo 12",
+      (candidate) => candidate.querySelector("[data-lead-name]")?.textContent.trim() === "Dr. Demo 12",
     );
     if (!button) return false;
     const { left, top, width, height } = button.getBoundingClientRect();

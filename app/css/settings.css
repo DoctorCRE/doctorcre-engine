@@ -13,6 +13,8 @@ body:has(#main.settings) #appMainSlot { overflow: auto; scroll-padding-block: va
 /* The band keeps the links' full width so it scrolls to the last one, with room for its focus ring at either end. */
 .app-layout-tabs > .settings-nav[data-layout-slot] { display: flex; flex: none; gap: var(--space-1); min-inline-size: max-content; padding-inline: 2px; }
 .settings-nav .v2-tab { flex: none; white-space: nowrap; scroll-margin-inline: var(--space-1); }
+/* The band scrolls sideways and clips, so each link draws its ring inside its own edge; this outranks the shell's outside ring. */
+.app-layout-tabs > .settings-nav .v2-tab:focus-visible { outline-offset: -2px; }
 body:has(#dateReminderSettings:empty) .settings-nav a[href="#dateReminderSettings"],
 body:has(#signIns:empty) .settings-nav a[href="#signIns"],
 body:has(#claudeConnections:empty) .settings-nav a[href="#claudeConnections"],

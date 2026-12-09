@@ -102,6 +102,10 @@ body.has-app-layout .pipeline-layout { display: flex; flex: 1; align-items: stre
   .app-layout-tabs > .deals-tabs { padding: 2px; }
   #dealView, #dealDisplayOpen { margin-inline-start: auto; }
   #boardSummary { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* A failed read leaves no board, so its words take their own toolbar row instead of the clipped title line. */
+  body:has(#kanban[aria-busy="false"]:empty) #boardSummary { position: static; flex-basis: 100%; inline-size: auto; block-size: auto; margin: 0; overflow: visible; clip-path: none; }
+  body:has(#kanban[aria-busy="false"]:empty) #boardLive { white-space: normal; }
+  body:has(#kanban[aria-busy="false"]:empty) .deals-title-count { display: none; }
   .deals-header { gap: var(--space-2); }
   .deals-title-count { display: block; min-inline-size: 0; overflow: hidden; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); text-overflow: ellipsis; white-space: nowrap; }
   .workspace-open .deals-title-count { display: none; }

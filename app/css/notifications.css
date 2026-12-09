@@ -18,6 +18,10 @@
 .updates-page #appToolsSlot { flex: 1; overflow: visible; }
 .updates-page #appToolsSlot > .updates-band { flex: 1; flex-wrap: nowrap; min-inline-size: 0; }
 .updates-tabs { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
+/* The shell wraps its tool groups; the scope strip stays one line and scrolls sideways instead. */
+#appToolsSlot > .updates-band > .updates-tabs { flex-wrap: nowrap; }
+/* Outranks the shell's outside ring, which the strip's sideways scroll would clip. */
+.app-layout #updatesTabs .v2-segment:focus-visible { outline-offset: -2px; }
 .updates-tabs[hidden] { display: none; }
 [data-scope-count]:not(:empty)::before { content: " · "; }
 #markAllRead { margin-inline-start: auto; white-space: nowrap; }
@@ -32,7 +36,7 @@
 .updates-shell { display: grid; flex: 1; grid-template: minmax(0, 1fr) / minmax(0, 1fr) auto; min-block-size: 0; color: var(--fg-1); }
 .updates-panel { display: flex; flex-direction: column; grid-area: 1 / 1; min-inline-size: 0; min-block-size: 0; }
 .updates-panel[hidden] { display: none; }
-.update-list { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 0; align-content: start; gap: 2px; min-block-size: 0; margin: 0; padding: var(--space-2) var(--space-3) var(--space-4); list-style: none; overflow: auto; scroll-padding-block-start: 40px; }
+.update-list { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 0; align-content: start; gap: 2px; min-block-size: 0; margin: 0; padding: var(--space-2) var(--space-3) var(--space-4); list-style: none; overflow: auto; scroll-padding-block-start: calc(var(--space-2) + 36px); }
 .update-list:empty { display: none; }
 /* Each day's rows sit under one quiet heading that stays in view while its rows scroll. */
 .day-head { position: sticky; inset-block-start: 0; z-index: 1; display: flex; align-items: center; min-block-size: 36px; padding-inline: var(--space-3); background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); }
@@ -43,6 +47,8 @@
 .note-subject { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .update-row .v2-row-meta { min-inline-size: 0; margin: 0; }
 .row-toggle { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+/* A block toggle carries the heading's ellipsis, and focus scrolls its whole ringed row clear of the pinned day. */
+.row-heading > .row-toggle { display: block; max-inline-size: 100%; overflow: hidden; text-overflow: ellipsis; scroll-margin-block-start: var(--space-2); }
 .row-toggle::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-2); }
 .row-toggle:focus-visible { outline: none; }
 .update-row > .v2-row:has(.row-toggle:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
@@ -85,6 +91,8 @@
 
 /* The shared record panel takes the pane's exact place when Open record shows a record beside the list. */
 #updateRecord { grid-area: 1 / 2; }
+/* Its shared width is a share of its column, which here sizes to it; it keeps the pane's width so the list keeps its own. */
+#updateRecord:not(:modal) { inline-size: var(--pane-width, 400px); }
 .updates-shell:has(> #updateRecord[open]:not(:modal)) > #updatePane { display: none; }
 #updateRecord .shared-record-panel-body { display: grid; align-content: start; gap: var(--space-3); }
 #updateRecord .shared-record-panel-body > * { margin: 0; overflow-wrap: anywhere; }
@@ -93,6 +101,10 @@
 #updateRecord form > label { grid-column: 1 / -1; }
 #updateRecord :is(form textarea, form input) { box-sizing: border-box; inline-size: 100%; min-block-size: var(--touch); padding: var(--space-1) var(--space-2); border: 1px solid var(--ring); border-radius: var(--radius-2); background-color: var(--bg-raised); color: var(--fg-1); font: inherit; }
 #updateRecord .update-panel-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+/* The record's bordered buttons need an edge that holds 3:1, which the shared hairline does not. */
+#updateRecord .btn:not(.btn-quiet, .btn-primary) { border-color: color-mix(in srgb, var(--fg-3) 85%, var(--bg-sheet)); }
+/* The date's calendar button takes focus inside the field, where :focus-visible no longer matches it. */
+#updateRecord form input[type="date"]:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* ------------------------------------------------------ phone: the list scrolls the page and the pane is a sheet */
 @media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
@@ -101,10 +113,13 @@
   .updates-page #appActionsSlot:has(.updates-header-actions) { flex-basis: 100%; margin: 0; }
   .updates-page .app-layout-tabbar { min-block-size: 44px; }
   .updates-page #appToolsSlot { max-block-size: none; }
+  .updates-page #appToolsSlot > .updates-band { flex-wrap: wrap; }
+  .updates-page #appToolsSlot > .updates-band > .updates-tabs { flex-basis: 100%; }
   .updates-views .v2-tab, .updates-tabs .v2-segment, #markAllRead, #updatesFilter { min-block-size: 44px; padding-inline: var(--space-2); }
   .updates-shell { display: block; }
   .update-list { flex: none; overflow: visible; padding-inline: var(--space-1); }
   .update-row > .v2-row { min-block-size: 56px; }
   .panel-more, .quiet-banner { margin-inline: var(--space-4); padding-inline: 0; }
   #updatePane .v2-btn, #updatePane summary, #updatePane a[href] { min-block-size: 44px; }
+  #updateRecord .shared-record-panel-body a[href] { display: inline-flex; align-items: center; min-block-size: 44px; }
 }

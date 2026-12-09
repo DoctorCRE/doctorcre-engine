@@ -11,6 +11,8 @@
 .leads-band .v2-segment { flex: none; }
 /* On a narrow screen the owners give way first and scroll inside their control. */
 .leads-body #appToolsSlot > .leads-band > #ownerScope { flex: 0 1 auto; min-inline-size: 0; overflow-x: auto; scrollbar-width: none; }
+/* That strip clips, so an owner draws its ring inside its own edge; this outranks the shell's outside ring. */
+.app-layout #ownerScope .v2-segment:focus-visible { outline-offset: -2px; }
 .leads-search { position: relative; display: flex; flex: 0 1 11rem; align-items: center; min-inline-size: 8rem; }
 .leads-search > .v2-icon { position: absolute; inset-inline-start: var(--space-2); color: var(--fg-3); pointer-events: none; }
 .leads-body #appToolsSlot #leadSearch { inline-size: 100%; max-inline-size: none; block-size: 28px; padding-inline-start: calc(var(--space-2) + 22px); }
@@ -70,7 +72,8 @@
 .lead-card:has(.lead-open:focus-visible) { box-shadow: inset 0 0 0 2px var(--focus); }
 .lead-card :is([data-claim], .directory-select) { position: relative; z-index: 1; }
 .lead-card [data-claim] { min-block-size: var(--touch); padding-inline: var(--space-2); }
-.lead-card .v2-card-meta { block-size: var(--touch); }
+/* A narrow lane wraps a second tag under the first instead of pushing it past the card's edge. */
+.lead-card .v2-card-meta { flex-wrap: wrap; row-gap: var(--space-1); min-block-size: var(--touch); }
 .lead-owner { display: inline-flex; align-items: center; }
 .lead-source { overflow: hidden; margin-block-start: var(--space-1); color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); white-space: nowrap; text-overflow: ellipsis; }
 .lead-card[aria-grabbed="true"] { box-shadow: inset 0 0 0 1px var(--ring), var(--shadow); }
@@ -100,13 +103,14 @@
 .leads-body:has(#leadBoard[data-unavailable]) :is(#appToolsSlot > .leads-band > :not(#leadCount), .territory) { display: none; }
 .territory h2 { margin: 0; font-size: var(--font-size-body); font-weight: var(--font-weight-medium); }
 #marketCounts { display: flex; flex: 1; flex-wrap: wrap; gap: var(--space-1); min-inline-size: 0; max-block-size: calc(var(--touch) + 8px); padding: 4px; overflow: hidden; }
-.territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts { max-block-size: min(25dvh, 12rem); overflow: hidden auto; }
+/* Every market and the map together keep under half a short computer screen, so the lanes keep the rest. */
+.territory:has(#moreMarkets[aria-expanded="true"]) #marketCounts { max-block-size: min(12dvh, 12rem); overflow: hidden auto; }
 #marketCounts .v2-btn { flex: none; max-inline-size: 100%; }
 #marketCounts .v2-btn > span:first-child { min-inline-size: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 #marketCounts .empty { color: var(--fg-3); font-size: var(--font-size-small); }
 #territoryMapFrame { position: relative; display: grid; flex: 1 0 100%; grid-template-areas: "map" "legend"; grid-template-columns: minmax(0, 1fr); }
 #territoryMapFrame:not(:has(#territoryMap:not([hidden]))) { display: none; }
-#territoryMap { --map-border: var(--fg-3); position: relative; grid-area: map; block-size: clamp(9rem, 24dvh, 16rem); overflow: hidden; border-radius: var(--radius-2); background-color: var(--bg-app); }
+#territoryMap { --map-border: var(--fg-3); position: relative; grid-area: map; block-size: clamp(8rem, 18dvh, 16rem); overflow: hidden; border-radius: var(--radius-2); background-color: var(--bg-app); }
 #territoryMap[aria-busy="true"]::after { content: ""; position: absolute; inset: var(--space-3); border-radius: var(--radius-2); background-color: var(--fill); }
 .map-credit { flex-basis: 100%; color: var(--fg-3); font-size: var(--font-size-small); line-height: var(--line-height-small); text-align: end; }
 .territory:has(#territoryMap[hidden]) .map-credit { display: none; }
@@ -145,6 +149,8 @@
 #leadDetail[data-view="page"] { inline-size: 100%; border: 0; }
 .lead-surface:has(> #leadDetail[data-view="page"][open]) > .lead-main { display: none; }
 #leadDetail .v2-pane-body { overflow-anchor: none; }
+/* The shared step and note forms still draw the older outlined button; its edge holds 3:1 on the pane. */
+#leadDetail .btn:not(.btn-quiet, .btn-primary) { border-color: color-mix(in srgb, var(--fg-3) 85%, var(--bg-sheet)); }
 /* A wide screen opens the first lead as the board arrives; the skeleton holds the pane's place so nothing shifts. */
 @media (min-width: 1280px) {
   .lead-surface:has(.lead-skeleton):not(:has(> #leadDetail[open]))::after { content: ""; grid-column: 2; inline-size: 400px; border-inline-start: 1px solid var(--line-1); }
@@ -270,7 +276,8 @@
   .leads-body #appLayout > #appSheet:has(.leads-band) { grid-template-rows: 52px auto minmax(0, 1fr) 32px; min-block-size: calc(100dvh - var(--layout-bottom)); }
   .leads-body .app-layout-tabbar { min-block-size: 44px; }
   /* A row scrolled into view, by focus or a link, stops above the bottom menu. */
-  :root:has(> .leads-body) { scroll-padding-block-end: calc(var(--layout-bottom) + var(--space-2)); }
+  /* A row scrolled into view, by focus or a link, also stops below the sticky 52px header. */
+  :root:has(> .leads-body) { scroll-padding-block: calc(52px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
   .leads-body #appToolsSlot { max-block-size: none; }
   #leadPaneToggle, .leads-body #appToolsSlot #leadView { display: none; }
   /* Owner and the count on the first line; search, Needs attention and Filter on the second; Inquiries and chips last. */
@@ -299,6 +306,7 @@
   #territoryMap { block-size: 180px; }
   .map-place-members { position: static; grid-area: auto; inline-size: auto; block-size: 280px; margin-block-start: var(--space-2); }
   #leadDetail.v2-sheet .v2-pane-actions .v2-btn, #leadDetail.v2-sheet .v2-pane-band .v2-btn, #inquiryPane .v2-btn { min-block-size: 44px; }
+  #leadDetail.v2-sheet .v2-pane-band .v2-segment { min-block-size: 44px; min-inline-size: 44px; }
   :is(#leadDetail, #inquiryPane, #stageDialog) :is(a[href], summary) { display: inline-flex; align-items: center; max-inline-size: 100%; min-block-size: var(--touch); }
   :is(#leadDetail, #inquiryPane, #stageDialog) summary { display: list-item; }
   .stage-dialog { padding: var(--space-4); }

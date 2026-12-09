@@ -11,7 +11,10 @@ test("QA-001 account menu labels remain fully painted beside the rail", {
   await screen.getByRole("button", /account and settings/i).focus();
   await browser.keyboard.press("Enter");
   await browser.keyboard.press("Tab");
-  expect(await browser.evaluate(() => document.activeElement?.id ?? "")).toBe("accountProfile");
+  // v2 opens the menu on its first item, the Theme switch.
+  expect(
+    await browser.evaluate(() => document.activeElement === document.querySelector("#accountMenu .v2-menu-item")),
+  ).toBe(true);
   await expect(screen.getByRole("link", "Settings")).toBeVisible();
   const label = await paintedText(browser, '#accountMenu a[href="/settings"]');
   expect(label.full, JSON.stringify(label)).toBe(true);
