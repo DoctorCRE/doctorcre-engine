@@ -208,7 +208,7 @@ try {
 } catch (error) {
 	if (!stop.signal.aborted) {
 		console.error(error);
-		// Foreman treats an unexecutable mutation command as an infrastructure error.
+		// Exit 126 signals an infrastructure error when running mutation checks.
 		process.exitCode = 126;
 	}
 }

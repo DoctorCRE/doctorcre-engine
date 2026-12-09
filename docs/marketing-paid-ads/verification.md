@@ -105,7 +105,7 @@ Probe IDs missing, duplicated, extra or reordered
 
 ### NC-1 · An approval over the monthly ceiling is refused
 
-Runs as one rolled-back script on a disposable PostgreSQL 18 database built the way [the Foreman contract](../../.foreman/contract.yaml) builds `engine_verify` (`schema/business.sql`, then `schema/next.sql` in schema `next`), on the integrated head. The first account-partner slug is read from the schema's own `is_account_partner` expression, so the script names no real partner. Fixture rows for the party, social account, published post and post text are inserted the same way E1's `engine/marketing/ads/schema.test.ts` inserts them.
+Runs as one rolled-back script on a disposable PostgreSQL 18 database built the way `npm run check` builds `engine_verify` (`schema/business.sql`, then `schema/next.sql` in schema `next`), on the integrated head. The first account-partner slug is read from the schema's own `is_account_partner` expression, so the script names no real partner. Fixture rows for the party, social account, published post and post text are inserted the same way E1's `engine/marketing/ads/schema.test.ts` inserts them.
 
 ```sql
 begin;
