@@ -26,7 +26,7 @@ for (const { name, path, ready } of screens) {
     if (process.platform !== "linux") return;
     await expect(screen).toHaveScreenshot(`${name}.png`, {
       // The fixture server's clock keeps running through the suite, so its "Updated" times move.
-      mask: [browser.locator("#boardAsOf, #detailUpdated, #calAsOf")],
+      mask: [browser.locator("#appFreshnessSlot, #boardAsOf, #detailUpdated, #calAsOf")],
       maskColor: "#808080",
       // Small enough that a missing tile or badge fails; anti-aliasing drift stays under it.
       maxDiffPixels: 100,
