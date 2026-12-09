@@ -87,7 +87,7 @@ async function saveInquiry(
 	return "recorded";
 }
 
-// The push carries no target or wording of its own, so a lock screen shows nothing of the prospect.
+// The push carries no target and only a fixed notice kind, so a lock screen shows nothing of the prospect.
 async function alertPartners(
 	tx: Transaction<DB>,
 	inquiryId: string,

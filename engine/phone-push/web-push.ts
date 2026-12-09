@@ -94,6 +94,8 @@ function encryptPush(job: PhoneDelivery) {
 			notification_id: job.id,
 			target_ref: job.target_ref,
 			...(job.portal_notice && { portal_notice: job.portal_notice }),
+			// The phone shows fixed wording; nothing about the prospect leaves the Engine.
+			...(job.marketing_inquiry && { notice: "marketing_inquiry" }),
 		}),
 	);
 	// RFC 8291 uses one RFC 8188 record with a 4,096-byte record size.

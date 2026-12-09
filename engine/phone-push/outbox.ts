@@ -32,6 +32,7 @@ export type PhoneDelivery = {
 	auth: string;
 	target_ref: string | null;
 	portal_notice?: PortalNoticeKind | null;
+	marketing_inquiry?: boolean;
 };
 export type PushOutcome =
 	| { kind: "accepted" | "failed" | "gone" | "unknown" }
@@ -146,6 +147,8 @@ async function claim(tx: Transaction<DB>, target: PushTarget, now: Date) {
 					when ${portalNoticeBody.message} then 'message'
 					when ${portalNoticeBody.upload} then 'upload'
 				end as portal_notice,
+				-- An inquiry alert reuses the inquiry's ID as its event ID.
+				exists (select from marketing_inquiry m where m.id = e.id and e.update_id is null) as marketing_inquiry,
 				case when q.state = 'sending' then 'unknown'
 					when not coalesce(${deliveryEligibility(target, at)}, false) then 'skipped'
 					when ${attentionQuietAt(sql`local.stamp::time`)} then 'pending'
@@ -172,7 +175,7 @@ async function claim(tx: Transaction<DB>, target: PushTarget, now: Date) {
 			end
 		from due where (q.event_id,q.device_id) = (due.event_id,due.device_id)
 		returning q.event_id as id, q.device_id, q.user_id, q.generation, q.attempts, q.state,
-			due.endpoint, due.p256dh, due.auth, due.target_ref, due.portal_notice
+			due.endpoint, due.p256dh, due.auth, due.target_ref, due.portal_notice, due.marketing_inquiry
 	`.execute(tx);
 	return job;
 }

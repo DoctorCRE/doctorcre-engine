@@ -645,10 +645,38 @@ const scorecardInquiries = sql`
 		group by c.paid
 	) counts`;
 
+// Free-text answers group ignoring case and outer whitespace, under their most-used spelling.
+const scorecardHeardAbout = sql`
+	with answers as (
+		select nullif(regexp_replace(i.heard_about, '^[[:space:]]+|[[:space:]]+$', '', 'g'), '') as answer
+		from marketing_inquiry i cross join bounds b
+		where i.received_at >= b.starts_at and i.received_at < b.ends_at
+	), spellings as (
+		select lower(answer) as grouped, answer, count(*) as uses
+		from answers where answer is not null group by answer
+	), groups as (
+		select row_number() over (order by sum(uses) desc, grouped collate "C") as place,
+			(array_agg(answer order by uses desc, answer collate "C"))[1] as answer, sum(uses) as inquiries
+		from spellings group by grouped
+	)
+	select jsonb_build_object(
+		'answers', coalesce((
+			select jsonb_agg(jsonb_build_object('answer', answer, 'inquiries', inquiries) order by place)
+			from groups where place <= 8
+		), '[]'),
+		'other', (select coalesce(sum(inquiries), 0) from groups where place > 8),
+		'unanswered', (select count(*) from answers where answer is null)
+	)`;
+
 const scorecardRows = (firstDay: string) => sql<{
 	ceiling_cents: string | null;
 	paid: Results & { inquiries: InquiryCounts };
 	organic: { human_clicks: number; leads: number; inquiries: InquiryCounts };
+	heard_about: {
+		answers: { answer: string; inquiries: number }[];
+		other: number;
+		unanswered: number;
+	};
 	ads: (Results & { ad_id: string; name: string; status: string })[];
 }>`
 		with days as (
@@ -703,6 +731,7 @@ const scorecardRows = (firstDay: string) => sql<{
 				'leads', (select coalesce(sum(leads), 0) from leads where ad_id is null),
 				'inquiries', (select totals from inquiries where not paid)
 			) as organic,
+			(${scorecardHeardAbout}) as heard_about,
 			(select coalesce(jsonb_agg(shown_ads order by spend_cents desc, name, ad_id), '[]') from shown_ads) as ads
 		from bounds b left join ad_spend_ceiling ceiling on ceiling.month = b.first_day
 	`;
@@ -721,6 +750,7 @@ async function readScorecard(db: Transaction<DB>, month: string) {
 			scorecard.ceiling_cents === null ? null : Number(scorecard.ceiling_cents),
 		paid: withCostPerLead(scorecard.paid),
 		organic: scorecard.organic,
+		heard_about: scorecard.heard_about,
 		ads: scorecard.ads.map(withCostPerLead),
 	};
 }

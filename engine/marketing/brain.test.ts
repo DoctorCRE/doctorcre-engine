@@ -26,6 +26,9 @@ const brainBody = z.strictObject({
 					post_id: z.string(),
 					idea_id: z.string().nullable(),
 					design_template_id: z.string().nullable(),
+					social_account_id: z.string(),
+					account_handle: z.string(),
+					text_preview: z.string().max(90).nullable(),
 					published_at: z.string(),
 					impressions: z.number(),
 					high_intent_actions: z.number(),
@@ -528,9 +531,41 @@ describe("brain on the partner door", () => {
 				end
 			from post p join platform_metric m on m.platform = p.platform
 			where p.id in ('${id(301)}', '${id(302)}', '${id(303)}', '${id(304)}', '${id(305)}', '${id(306)}');
+			insert into post_text (post_id, version, body) values
+				('${id(301)}', 1, E'  Example lease tip:\n\nRenew early, compare all three landlord offers and keep a twelve month runway before signing anything new.  '),
+				('${id(302)}', 1, 'Saw a Reel about lease renewals?'),
+				('${id(305)}', 1, 'Example clinic move checklist');
 			commit;
 		`);
 		const body = brainBody.parse(await (await read("partner_a")).json());
+		assert.deepEqual(
+			body.channel_rankings.flatMap(({ posts }) =>
+				posts.map(
+					({ post_id, social_account_id, account_handle, text_preview }) => [
+						post_id,
+						social_account_id,
+						account_handle,
+						text_preview,
+					],
+				),
+			),
+			[
+				[
+					id(301),
+					id(4),
+					"example-partner-a",
+					"Example lease tip: Renew early, compare all three landlord offers and keep a twelve month",
+				],
+				[
+					id(302),
+					id(4),
+					"example-partner-a",
+					"Saw a Reel about lease renewals?",
+				],
+				[id(306), id(5), "example-partner-b", null],
+				[id(305), id(5), "example-partner-b", "Example clinic move checklist"],
+			],
+		);
 		assert.deepEqual(
 			body.channel_rankings.map(
 				({

@@ -4,3 +4,8 @@ export const portalNoticeBody = {
 } as const;
 
 export type PortalNoticeKind = keyof typeof portalNoticeBody;
+
+export const marketingInquiryNotice = {
+	body: "New marketing inquiry",
+	destination: "/leads",
+} as const;

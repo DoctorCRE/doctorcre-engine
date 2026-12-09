@@ -436,17 +436,31 @@ test("a queue entry expands the latest text, checks, media, template and idea", 
 	});
 });
 
-test("only signed-in partners can stream stored post media", async () => {
-	const keys: string[] = [];
-	const env = {
-		...bindings,
-		POST_MEDIA: {
-			async get(key: string) {
-				keys.push(key);
-				return { body: new Blob([samplePng]).stream() };
-			},
+// Serves explicit ranges the way R2 does.
+function mediaBucket(bytes: Uint8Array, calls: string[] = []) {
+	return {
+		async head(key: string) {
+			calls.push(`head ${key}`);
+			return { size: bytes.length };
+		},
+		async get(
+			key: string,
+			options?: { range: { offset: number; length: number } },
+		) {
+			calls.push(key);
+			const start = options?.range.offset ?? 0;
+			const end = start + (options?.range.length ?? bytes.length);
+			return {
+				size: bytes.length,
+				body: new Blob([bytes.subarray(start, end)]).stream(),
+			};
 		},
 	};
+}
+
+test("only signed-in partners can stream stored post media", async () => {
+	const keys: string[] = [];
+	const env = { ...bindings, POST_MEDIA: mediaBucket(samplePng, keys) };
 	assert.equal((await app.request(mediaPath(id(12)), {}, env)).status, 401);
 	assert.equal(
 		(await partner("example_nonpartner", env)(mediaPath(id(12)))).status,
@@ -461,8 +475,85 @@ test("only signed-in partners can stream stored post media", async () => {
 	assert.equal(response.headers.get("Content-Type"), "image/png");
 	assert.equal(response.headers.get("Cache-Control"), "private, no-store");
 	assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+	assert.equal(response.headers.get("Accept-Ranges"), "bytes");
+	assert.equal(response.headers.get("Content-Length"), `${samplePng.length}`);
 	assert.deepEqual(Buffer.from(await response.arrayBuffer()), samplePng);
 	assert.deepEqual(keys, [id(12)]);
+});
+
+test("post media answers byte ranges so a phone can play and seek video", async () => {
+	const calls: string[] = [];
+	const size = samplePng.length;
+	const read = (range: string, bytes: Uint8Array = samplePng) => {
+		const env = { ...bindings, POST_MEDIA: mediaBucket(bytes, calls) };
+		return partner("partner_b", env)(mediaPath(id(12)), {
+			headers: { Range: range },
+		});
+	};
+	for (const [range, start, end] of [
+		["bytes=0-1", 0, 1],
+		["bytes=5-", 5, size - 1],
+		["bytes=-3", size - 3, size - 1],
+		["bytes=4-999999", 4, size - 1],
+	] as const) {
+		const response = await read(range);
+		assert.equal(response.status, 206, range);
+		assert.equal(
+			response.headers.get("Content-Range"),
+			`bytes ${start}-${end}/${size}`,
+		);
+		assert.equal(response.headers.get("Content-Length"), `${end - start + 1}`);
+		assert.equal(response.headers.get("Accept-Ranges"), "bytes");
+		assert.equal(response.headers.get("Content-Type"), "image/png");
+		assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+		assert.equal(response.headers.get("X-Content-Type-Options"), "nosniff");
+		assert.deepEqual(
+			Buffer.from(await response.arrayBuffer()),
+			samplePng.subarray(start, end + 1),
+		);
+	}
+
+	calls.length = 0;
+	for (const [range, bytes] of [
+		["bytes=999999-", samplePng],
+		["bytes=-0", samplePng],
+		["bytes=0-1", new Uint8Array()],
+		["bytes=-1", new Uint8Array()],
+	] as const) {
+		const response = await read(range, bytes);
+		assert.equal(response.status, 416, range);
+		assert.equal(
+			response.headers.get("Content-Range"),
+			`bytes */${bytes.length}`,
+		);
+		assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+		assert.equal(await response.text(), "");
+	}
+	assert.deepEqual(calls, Array(4).fill(`head ${id(12)}`));
+
+	// A malformed or multi-part range is ignored and the whole file is sent.
+	for (const range of ["items=0-1", "bytes=3-1", "bytes=0-1,4-5"]) {
+		const response = await read(range);
+		assert.equal(response.status, 200, range);
+		assert.equal(response.headers.get("Content-Length"), `${size}`);
+		assert.equal(response.headers.get("Content-Range"), null);
+		assert.deepEqual(Buffer.from(await response.arrayBuffer()), samplePng);
+	}
+
+	const ranged = { headers: { Range: "bytes=0-1" } };
+	const gone = {
+		...bindings,
+		POST_MEDIA: { ...mediaBucket(samplePng), head: async () => null },
+	};
+	assert.equal(
+		(await partner("partner_b", gone)(mediaPath(id(12)), ranged)).status,
+		404,
+	);
+	const stored = { ...bindings, POST_MEDIA: mediaBucket(samplePng) };
+	assert.equal(
+		(await partner("partner_a", stored)(mediaPath(id(13)), ranged)).status,
+		404,
+	);
 });
 
 test("LinkedIn day 7 uses the current age of a post while a selected week is still open", async () => {
