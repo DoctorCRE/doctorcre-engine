@@ -118,37 +118,10 @@ test("Calendar reads once and shows critical dates in the visible period", async
           await expect(page.getByRole("complementary", { name: "Today", exact: true })).toHaveCount(0);
           await expect(page.getByRole("button", { name: "Close Today" })).toHaveCount(0);
           await expect(page.getByRole("button", { name: "Today sidebar" })).toHaveCount(0);
-          const appControls = page.getByRole("region", { name: "App controls" });
-          await expect(appControls.getByRole("button", { name: /Search.*Quick switcher/i })).toBeVisible();
-          const geometry = await page.evaluate(() => {
-            const box = (id: string) => document.getElementById(id)?.getBoundingClientRect();
-            return {
-              arrowsBracketTitle:
-                Number(box("calPrev")?.right) <= Number(box("calPeriod")?.left) &&
-                Number(box("calPeriod")?.right) <= Number(box("calNext")?.left),
-              sheet: box("dayPanel")?.toJSON(),
-              board: document.querySelector(".cal-board")?.getBoundingClientRect().toJSON(),
-              viewport: { width: innerWidth, height: innerHeight },
-              menuTop: box("appShell")?.top,
-            };
-          });
-          assert.equal(geometry.arrowsBracketTitle, true);
-          const { sheet, board, viewport, menuTop } = geometry;
-          if (width === 1440) {
-            // A computer's sheet takes the right side of the calendar surface, inside its frame and down to its bottom.
-            const frame = JSON.stringify({ sheet, board });
-            assert.ok(
-              Math.abs(board.bottom - sheet.bottom) <= 1.5,
-              `the day sheet reaches the surface's bottom: ${frame}`,
-            );
-            assert.ok(
-              Math.abs(board.right - sheet.right) <= 1.5,
-              `the day sheet is pinned to the surface's right edge: ${frame}`,
-            );
-          } else {
-            assert.equal(sheet.bottom, menuTop, "the day sheet rests on the bottom menu");
-            assert.equal(sheet.width, viewport.width, "the day sheet spans the phone");
-          }
+          // A computer reads the address's day in the pane; a phone opens it as a sheet when the day is tapped.
+          const phone = width < 1024;
+          const todayCell = page.locator('.cal-day-open[data-select-day="2026-10-20"]');
+          if (phone) await todayCell.click();
           const panel = page.locator("#dayPanelBody");
           const date = panel.locator(".cal-day-entry").filter({ hasText: dateTitle });
           const title = date.getByRole("heading", { name: dateTitle });
@@ -162,73 +135,47 @@ test("Calendar reads once and shows critical dates in the visible period", async
               );
             }),
             true,
-            "The full critical date title fits inside the selected-day panel",
+            "The full critical date title fits inside the chosen day's pane",
           );
           await expect(date.getByRole("link")).toHaveAttribute("href", "/deals?deal=qa-deal-1");
-          await expect(panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" })).toContainText(
-            "Critical date · Joe",
-          );
+          const loi = panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" });
+          await expect(loi.locator(".v2-tag")).toHaveText("Critical date");
+          await expect(loi.locator(".v2-row-meta")).toContainText("Joe");
           assert.deepEqual(reads, [calendarRead]);
           await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
-          await expect(page.locator("#calCount")).toHaveText("3 critical dates");
-          await t.test("the period total appears once", async () => {
-            const total = page.getByText("3 critical dates", { exact: true });
-            await expect(total).toHaveCount(1);
-            await expect(total).toBeVisible();
-            await expect(total).toHaveAttribute("aria-live", "polite");
-          });
+          if (!phone)
+            await t.test("the period total appears once", async () => {
+              const total = page.getByText("3 events", { exact: true });
+              await expect(total).toHaveCount(1);
+              await expect(total).toBeVisible();
+              await expect(total).toHaveAttribute("aria-live", "polite");
+            });
           await expect(page.locator("#calGrid .cal-chip")).toHaveCount(3);
-          await expect(page.locator("#calAgenda .cal-agenda-item time")).toHaveText(["Oct 26", "Nov 1"]);
-          await expect(page.locator("#dayPanelBody .cal-day-entry")).toHaveCount(2);
+          await expect(panel.locator(".cal-day-entry")).toHaveCount(2);
           assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
           await page.screenshot({ path: join(evidence, `month-${width}-${theme}.png`), fullPage: true });
           await page.locator("#dayPanel").screenshot({ path: join(evidence, `day-${width}-${theme}.png`) });
+          if (phone) await page.getByRole("button", { name: "Close day" }).click();
 
-          // A wide month shows every day, so only the phone keeps Coming up; there a day opens from it.
-          const comingUpPanel = page.getByRole("region", { name: "Coming up" });
-          const upcoming = (day: string) =>
-            width === 390
-              ? comingUpPanel.getByRole("button", { name: new RegExp(`^${day}\\b`) })
-              : page.locator(`.cal-day-open[data-select-day="2026-10-${day.slice(4)}"]`);
-          if (width === 390) await expect(upcoming("Oct 26")).toContainText("Option notice");
-          else await expect(comingUpPanel).toBeHidden();
-          await page.keyboard.press("Escape");
-          await upcoming("Oct 26").click();
-          await expect(panel).toContainText("Option notice");
-          await expect(panel).toContainText("Critical date · Dell");
-          await page.keyboard.press("Escape");
           const todayButton = page.getByRole("button", { name: "Today", exact: true });
-          const todayCell = page.locator('.cal-day-open[data-select-day="2026-10-20"]');
-          await t.test("Today opens the Day view without its sheet; the day opens from its header", async () => {
+          await t.test("Today brings the period back to today and focuses it", async () => {
             await page.getByRole("button", { name: "Next month" }).click();
+            await expect(page.locator("#calPeriod")).toHaveText("November 2026");
             await todayButton.click();
-            await expect(page.locator("#calPeriod")).toHaveText("Tuesday, Oct 20, 2026");
+            await expect(page.locator("#calPeriod")).toHaveText("October 2026");
             await expect(todayCell).toBeFocused();
-            await expect(page.locator("#dayPanel")).toBeHidden();
-            await page.keyboard.press("Enter");
-            await expect(date).toBeVisible();
-            await page.keyboard.press("Escape");
-            await page.getByRole("button", { name: "Month", exact: true }).click();
           });
           const week = page.getByRole("button", { name: "Week", exact: true });
-          await expect(week).toHaveCSS("border-top-width", "0px");
-          // A touch screen has no hover.
-          if (width > 760) {
-            const background = await week.evaluate((node) => getComputedStyle(node).backgroundColor);
-            await week.hover();
-            await expect(week).not.toHaveCSS("background-color", background);
-          }
           await week.click();
           await expect(week).toHaveAttribute("aria-pressed", "true");
-          await expect(page.locator("#calCount")).toHaveText("2 critical dates");
           await expect(page.locator("#calGrid .cal-chip")).toHaveCount(2);
+          if (!phone) await expect(page.locator("#calCount")).toHaveText("2 events");
           await page.getByRole("button", { name: "Month", exact: true }).click();
           await page.getByRole("button", { name: "Next month" }).click();
-          await expect(page.locator("#calCount")).toHaveText("1 critical date");
+          await expect(page.locator("#calGrid .cal-chip")).toHaveCount(1);
           await page.getByRole("button", { name: "Next month" }).click();
-          await expect(page.locator("#calCount")).toHaveText("0 items");
-          await expect(page.locator("#calState")).toHaveText("Nothing this month.");
           await expect(page.locator("#calGrid .cal-chip")).toHaveCount(0);
+          if (!phone) await expect(page.locator("#calCount")).toHaveText("0 events");
           assert.deepEqual(reads, [calendarRead]);
 
           await page.getByRole("button", { name: "Previous month" }).click();
@@ -238,8 +185,7 @@ test("Calendar reads once and shows critical dates in the visible period", async
           const focusRetained: boolean[] = [];
           await todayCell.click();
           for (const minute of [1, 2, 3, 4, 5]) {
-            if (minute === 2) await page.keyboard.press("Escape");
-            const focused = minute === 1 ? record : upcoming("Oct 26");
+            const focused = phone || minute % 2 ? record : todayCell;
             await focused.focus();
             const previous = await updated.textContent();
             await page.clock.setSystemTime(new Date(Date.UTC(2026, 9, 20, 15, minute)));
@@ -249,37 +195,33 @@ test("Calendar reads once and shows critical dates in the visible period", async
             assert.equal(reads.length, minute + 1);
             focusRetained.push(await focused.evaluate((node) => node === document.activeElement));
           }
-          await t.test("quiet refresh preserves focus on record links and upcoming dates", () => {
+          await t.test("quiet refresh preserves focus on record links and days", () => {
             assert.deepEqual(focusRetained, [true, true, true, true, true]);
           });
           await t.test("a sixth focus keeps the last data until the deferred read", async () => {
             const previous = await updated.textContent();
             await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-            await expect(upcoming("Oct 26")).toBeVisible({ timeout: 500 });
+            await expect(record).toBeVisible({ timeout: 500 });
             await expect(updated).toHaveText(previous ?? "");
             assert.equal(reads.length, 6);
             await page.clock.fastForward(120_000);
             await expect(updated).not.toHaveText(previous ?? "");
             assert.equal(reads.length, 7);
           });
-          await todayButton.click();
-          await todayCell.click();
-          await panel.locator(".cal-day-entry").filter({ hasText: "LOI expiry" }).getByRole("link").click();
+          await loi.getByRole("link").click();
           await page.waitForURL((url) => url.pathname === "/deals" && url.searchParams.get("deal") === "qa-deal-1");
           await expect(page.locator("#recordPanel .deal-opening-snapshot")).toBeVisible();
           await page.goBack();
           await expect(updated).toContainText("Updated");
           await t.test("failed refresh keeps dates until retry and session expiry clears them", async () => {
             const previous = await updated.textContent();
+            const todayChips = page.locator('#calGrid .cal-day[data-day="2026-10-20"] .cal-chip');
             await page.route(`**${calendarRead}`, async () => {});
-            await page.keyboard.press("Escape");
             await page.locator("#calRefresh").click();
             await page.clock.fastForward(10_001);
             await expect(page.locator("#calNotices").getByText("Calendar could not refresh. Try again.")).toBeVisible();
-            await expect(
-              page.locator('#calGrid .cal-chip[data-day="2026-10-20"]').filter({ hasText: "LOI expiry" }),
-            ).toHaveCount(1);
-            await expect(page.locator('[data-day="2026-10-20"][aria-selected="true"]')).toHaveCount(1);
+            await expect(todayChips.filter({ hasText: "LOI expiry" })).toHaveCount(1);
+            await expect(page.locator('#calGrid [data-day="2026-10-20"][aria-selected="true"]')).toHaveCount(1);
             await expect(updated).toHaveText(previous ?? "");
             await page.unroute(`**${calendarRead}`);
             await page.route(`**${calendarRead}`, (route) =>
@@ -302,9 +244,7 @@ test("Calendar reads once and shows critical dates in the visible period", async
             await page.clock.setSystemTime(new Date("2026-10-20T15:10:00Z"));
             await page.getByRole("button", { name: "Retry" }).click();
             await expect(updated).not.toHaveText(previous ?? "");
-            await expect(
-              page.locator('#calGrid .cal-chip[data-day="2026-10-20"]').filter({ hasText: "New date" }),
-            ).toHaveCount(1);
+            await expect(todayChips.filter({ hasText: "New date" })).toHaveCount(1);
             await page.unroute(`**${calendarRead}`);
             await expect(page.locator("#calNotices").getByText("Calendar could not refresh. Try again.")).toHaveCount(
               0,

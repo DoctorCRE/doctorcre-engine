@@ -86,10 +86,15 @@ test('Calendar opens each owning deal and Back restores the selected period and 
         }
         return route.fulfill({ json: payload });
       });
+      // A computer opens the address's day in the pane; a phone opens it as a sheet when the day is tapped.
+      const openDay = async () => {
+        if (width < 1024) await page.locator('.cal-day-open[data-select-day="2026-10-20"]').click();
+      };
       try {
         await page.request.post(`${origin}/api/test/seed`, { data: { namespace: `deal-links-${width}-${theme}`, reset: true } });
         await page.goto(`https://doctorcre-app-staging.joe-bookout-carr-us.workers.dev${calendarPath}`);
         await expect(page.locator('#calAsOf')).toContainText('Updated');
+        await openDay();
         await expect(page.locator('#dayPanelBody .cal-day-entry')).toHaveCount(3);
         const links = page.locator('#dayPanelBody a');
         await expect(links).toHaveCount(3);
@@ -138,14 +143,15 @@ test('Calendar opens each owning deal and Back restores the selected period and 
           await expect(page).toHaveURL(calendarUrl);
           await expect(page.locator('#calAsOf')).toContainText('Updated');
           await expect(page.locator('#calPeriod')).toHaveText(period);
-          await expect(page.locator('#dayPanelTitle')).toContainText(id === undatedId ? 'Without a date' : 'Oct 20');
+          if (width < 1024) await (id === undatedId ? page.locator('#calUndated').click() : openDay());
+          await expect(page.locator('#dayPanel .v2-pane-title')).toContainText(id === undatedId ? 'Without a date' : 'Oct 20');
           if (id === undatedId) await expect(undatedLink).toHaveAccessibleName(/^Demo/);
         }
         assert.equal(calls.includes('add-critical-date'), false);
         await page.getByRole('button', { name: 'Close day' }).click();
         empty = true;
         await page.locator('#calRefresh').click();
-        await expect(page.locator('#calState')).toContainText('Nothing this month.');
+        await expect(page.locator('#calCount')).toHaveText('0 events');
         await expect(links).toHaveCount(0);
         empty = false;
         missingDestination = true;

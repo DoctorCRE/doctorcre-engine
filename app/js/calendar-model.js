@@ -3,8 +3,9 @@ import { BUSINESS_TIME_ZONE, businessDay, meetingTime } from './business-date.js
 import { partnerName } from './visual-system.js';
 // Calendar days use UTC arithmetic. Today uses America/Chicago.
 
-/** Widest to narrowest; a change toward the end zooms in. */
-export const CALENDAR_VIEWS = Object.freeze(["month", "week", "day"]);
+export const CALENDAR_VIEWS = Object.freeze(["month", "week", "list"]);
+const OWNER_SCOPES = Object.freeze(["both", "joe", "dell"]);
+const ENTRY_KINDS = Object.freeze(["date", "meeting", "tour"]);
 /** The sheet's target when it lists the dates that could not be read. */
 export const UNDATED = "undated";
 const READ_CONCURRENCY = 4;
@@ -115,14 +116,6 @@ export function weekStrip(anchor) {
   return { title, days };
 }
 
-const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-
-/** The anchor alone. */
-function dayStrip(anchor) {
-  const date = asUtc(anchor);
-  return { title: `${WEEKDAY_NAMES[date.getUTCDay()]}, ${shortDate(anchor)}, ${date.getUTCFullYear()}`, days: [{ day: anchor, inMonth: true }] };
-}
-
 /* ---------------------------------------------------------------- URL memory */
 
 /** The view the address names; anything unrecognised falls back, never errors. */
@@ -130,76 +123,49 @@ export function parseCalendarState(search, today, fallback = "month") {
   const params = new URLSearchParams(search || "");
   const requested = params.get("view");
   const day = params.get("day") === UNDATED ? UNDATED : toDay(params.get("day"));
-  // A link to a day opens the month at that day, whatever the opening view.
-  const view = requested === "list" || CALENDAR_VIEWS.includes(requested) ? requested : day ? "month" : fallback;
+  // A link to a day opens the month at that day, whatever the opening view; an old Day link opens its week.
+  const view = CALENDAR_VIEWS.includes(requested) ? requested : requested === "day" ? "week" : day ? "month" : fallback;
   const anchor = toDay(params.get("d")) || toDay(day) || today;
-  return settleOpenDay({ view, anchor, day });
+  const owner = OWNER_SCOPES.includes(params.get("owner")) ? params.get("owner") : "both";
+  const kinds = (params.get("kind") || "").split(",").filter(kind => ENTRY_KINDS.includes(kind));
+  return settleOpenDay({ view, anchor, day: day || (requested === "day" ? anchor : null), owner, kinds: [...new Set(kinds)] });
 }
 
-/** The days a state shows. */
+/** The days a state shows: the month's weeks, or the anchor's week for Week and List. */
 export function calendarLayout({ view, anchor }) {
-  switch (view) {
-    case "day": return dayStrip(anchor);
-    case "week": return weekStrip(anchor);
-    default: return monthGrid(anchor);
-  }
+  return view === "month" ? monthGrid(anchor) : weekStrip(anchor);
 }
 
-/** A move that leaves the open day outside the shown period closes it, so the sheet never shows a day the grid does not. */
+/** A move that leaves the selected day outside the shown period clears it, so the pane never shows a day the grid does not. */
 export function settleOpenDay(state) {
-  if (state.view === "list") return { ...state, day: null };
   const shown = calendarLayout(state).days.some(cell => cell.inMonth && cell.day === state.day);
   return state.day && state.day !== UNDATED && !shown ? { ...state, day: null } : state;
 }
 
-export function calendarHref(state, listSearch = "") {
+export function calendarHref(state) {
   const params = new URLSearchParams({ view: state.view, d: state.anchor });
   if (state.day) params.set("day", state.day);
-  if (state.view === "list") {
-    const filters = new URLSearchParams(listSearch);
-    for (const name of ["group", "owner"]) {
-      const value = filters.get(name);
-      if (value !== null) params.set(name, value);
-    }
-  }
+  if (state.owner && state.owner !== "both") params.set("owner", state.owner);
+  if (state.kinds?.length) params.set("kind", state.kinds.join(","));
   return `/calendar?${params}`;
 }
 
-/** One period forward (1) or back (-1). */
+/** One period forward (1) or back (-1): a month, or a week for Week and List. */
 export function stepAnchor(state, direction) {
-  const anchor = state.view === "month" ? addMonths(state.anchor, direction)
-    : addDays(state.anchor, (state.view === "week" ? 7 : 1) * direction);
+  const anchor = state.view === "month" ? addMonths(state.anchor, direction) : addDays(state.anchor, 7 * direction);
   return { ...state, anchor };
 }
 
-/** Which way the grid should move when the view changes from `before` to `after`. */
-export function motionDirection(before, after) {
-  if (!before) return "enter";
-  if (before.view !== after.view) return CALENDAR_VIEWS.indexOf(after.view) > CALENDAR_VIEWS.indexOf(before.view) ? "zoom-in" : "zoom-out";
-  if (before.anchor === after.anchor) return "none";
-  return after.anchor > before.anchor ? "forward" : "back";
+/** The partners an entry belongs to. */
+const entryOwners = entry => (entry.owners ?? [entry.owner]).filter(owner => typeof owner === "string" && owner);
+
+/** The entries the owner scope and the chosen kinds leave on screen; no kind chosen means every kind. */
+export function shownEntries(entries, { owner = "both", kinds = [] }) {
+  return entries.filter(entry => (owner === "both" || entryOwners(entry).includes(owner)) && (!kinds.length || kinds.includes(entry.type)));
 }
 
-/* ------------------------------------------------------------------- motion */
-
-/**
- * How near a date is, and the marker that says so. The marker is a still
- * shape: a double ring for today and anything overdue (urgent), a ringed dot
- * for this week (attention), a dot for the rest of the month (calm), and a
- * hollow ring for anything further out or settled (still).
- */
-export function approach(entry, today) {
-  const days = daysBetween(today, entry.day);
-  const label = days === 0 ? "today" : days === 1 ? "tomorrow" : days === -1 ? "yesterday"
-    : days > 0 ? `in ${days} days` : `${-days} days ago`;
-  // A meeting or tour on a past day happened or did not; either way it is not overdue.
-  if (entry.settled || (days < 0 && (entry.type === "meeting" || entry.type === "tour"))) return { band: "settled", days, pulse: "still", label };
-  if (days < 0) return { band: "overdue", days, pulse: "urgent", label };
-  if (days === 0) return { band: "today", days, pulse: "urgent", label };
-  if (days <= 7) return { band: "soon", days, pulse: "attention", label };
-  if (days <= 30) return { band: "near", days, pulse: "calm", label };
-  return { band: "later", days, pulse: "still", label };
-}
+/** A meeting or tour on a past day happened or did not; a critical date stays open until it is resolved. */
+export const isPast = (entry, today) => entry.type !== "date" && entry.day < today;
 
 /* ---------------------------------------------------------------- entries */
 
@@ -261,48 +227,11 @@ export function entriesByDay(entries) {
 /* ---------------------------------------------------------------- timeline */
 
 const CENTRAL_CLOCK = new Intl.DateTimeFormat("en-US", { timeZone: BUSINESS_TIME_ZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" });
-const DAY_MINUTES = 24 * 60;
-const DEFAULT_MEETING_MINUTES = 30;
 
 /** Minutes past Central midnight. */
 export function centralMinutes(instant) {
   const parts = Object.fromEntries(CENTRAL_CLOCK.formatToParts(new Date(instant)).map(part => [part.type, part.value]));
   return Number(parts.hour) * 60 + Number(parts.minute);
-}
-
-/**
- * A day's timed meetings as blocks: start and end in minutes past Central
- * midnight, and the column of `columns` each takes so overlapping ones sit
- * side by side. A meeting that runs past midnight ends at midnight.
- */
-export function timelineBlocks(entries) {
-  const blocks = entries.filter(entry => entry.at && !entry.all_day).map(entry => {
-    const start = centralMinutes(entry.at);
-    const length = entry.end ? Math.round((Date.parse(entry.end) - Date.parse(entry.at)) / 60_000) : 0;
-    return { entry, start, end: Math.min(DAY_MINUTES, start + (length > 0 ? length : DEFAULT_MEETING_MINUTES)), column: 0, columns: 1 };
-  }).sort((a, b) => a.start - b.start || b.end - a.end);
-  let cluster = [];
-  let clusterEnd = -1;
-  const settle = () => { for (const block of cluster) block.columns = Math.max(...cluster.map(other => other.column)) + 1; };
-  for (const block of blocks) {
-    if (block.start >= clusterEnd) { settle(); cluster = []; }
-    const taken = new Set(cluster.filter(other => other.end > block.start).map(other => other.column));
-    block.column = Array.from({ length: cluster.length + 1 }, (_, column) => column).find(column => !taken.has(column));
-    cluster.push(block);
-    clusterEnd = Math.max(clusterEnd, block.end);
-  }
-  settle();
-  // Give short meetings room only after sizing lanes from their actual times.
-  const ends = new Set(blocks.map(block => block.end));
-  for (const block of blocks) {
-    if (ends.has(block.start)) continue;
-    const preferred = Math.min(DAY_MINUTES, block.start + DEFAULT_MEETING_MINUTES);
-    if (block.end < preferred) {
-      const nextStart = blocks.find(other => other.start >= block.end)?.start ?? DAY_MINUTES;
-      block.end = Math.min(preferred, nextStart);
-    }
-  }
-  return blocks;
 }
 
 /* ---------------------------------------------------------------- template */
@@ -311,8 +240,7 @@ const RECORD_WORDS = { deal: "Deal" };
 const dealRecord = (id, name) => ({ kind: "deal", name, url: id ? `/deals?deal=${encodeURIComponent(id)}` : null });
 
 /** "Joe", or "Joe and Dell" for a meeting both partners attend. */
-export const ownerNames = entry => (entry.owners ?? [entry.owner]).filter(owner => typeof owner === "string" && owner)
-  .map(partnerName).join(" and ");
+export const ownerNames = entry => entryOwners(entry).map(partnerName).join(" and ");
 
 /** What an entry is for: its named records and the word for their kind, which stays blank when the kinds differ or are unknown. */
 export function recordsFor(entry) {

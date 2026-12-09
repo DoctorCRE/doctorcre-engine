@@ -62,7 +62,7 @@ const schedule = {
   },
 };
 
-test("Calendar shows commitments and excludes reminders in every dated view and its day sheet", async (t) => {
+test("Calendar shows commitments and excludes reminders in every view and its day pane", async (t) => {
   const outDir = await temporaryDirectory("calendar-dated-days-");
   t.after(() => rm(outDir, { recursive: true, force: true }));
   await buildArtifact({ root, outDir, commit: "0".repeat(40) });
@@ -94,20 +94,29 @@ test("Calendar shows commitments and excludes reminders in every dated view and 
         await page.request.post(`${server.origin}/api/test/seed`, {
           data: { namespace: `calendar-dated-days-${width}`, reset: true },
         });
-        for (const view of ["month", "week", "day"]) {
+        for (const view of ["month", "week", "list"]) {
           await page.goto(`${app}/calendar?view=${view}&d=${today}`);
           await expect(page.locator("#calAsOf")).toContainText("Updated");
+          await expect(page.locator("#calCount")).toHaveText(view === "month" ? "5 events" : "4 events");
+          if (view === "list") {
+            const agenda = page.locator(`#calAgenda .cal-agenda-group[data-day="${today}"]`);
+            await expect(agenda.locator(".cal-agenda-row")).toHaveCount(titles.length);
+            await expect(page.locator("#calAgenda")).not.toContainText("Synthetic reminder");
+            continue;
+          }
           const grid = page.locator("#calGrid");
           const cell = grid.locator(`.cal-day[data-day="${today}"]`);
-          await expect(cell.locator(".cal-chip")).toHaveCount(titles.length);
-          const count = view === "month" ? "3 critical dates" : "2 critical dates";
-          await expect(page.locator("#calCount")).toHaveText(`${count} · 1 meeting · 1 tour`);
+          // A month day folds what does not fit into "N more"; every item is still counted.
+          await expect
+            .poll(async () => {
+              const more = (await cell.locator(".cal-more").allTextContents()).join("");
+              return (await cell.locator(".cal-chip").count()) + Number(more.match(/\d+/)?.[0] ?? 0);
+            })
+            .toBe(titles.length);
           await expect(grid).not.toContainText("Synthetic reminder");
           await expect(grid.locator('.cal-day[data-day="2026-10-15"] .cal-chip')).toHaveCount(0);
 
-          const meeting = cell.getByRole("button", { name: /Lease review/ });
-          if (await meeting.isVisible()) await meeting.click();
-          else await cell.getByRole("button", { name: /more on/ }).click();
+          await cell.locator(".cal-day-open").click();
           const panel = page.locator("#dayPanel");
           await expect(panel).toBeVisible();
           await expect(panel.locator(".cal-day-entry")).toHaveCount(titles.length);
@@ -120,16 +129,13 @@ test("Calendar shows commitments and excludes reminders in every dated view and 
           await expect(panel).not.toContainText("Synthetic reminder");
           await expect(panel.getByRole("button", { name: /Add step|Move step/ })).toHaveCount(0);
           await page.getByRole("button", { name: "Close day" }).click();
+          await expect(panel).toHaveCount(0);
         }
 
-        await page.goto(`${app}/calendar?view=week&d=${today}`);
-        const comingUp = page.getByRole("region", { name: "Coming up" });
-        await expect(comingUp.locator(".cal-agenda-item time")).toHaveText(["Oct 27"]);
-        await expect(comingUp).toContainText("Lease expiration");
-
-        await page.goto(`${app}/calendar?view=day&d=2026-10-23&day=2026-10-23`);
-        await expect(page.locator("#calCount")).toHaveText("0 items");
-        await expect(page.locator("#dayPanelBody")).toHaveText("No events scheduled.");
+        if (width > 1024) {
+          await page.goto(`${app}/calendar?view=month&d=2026-10-23&day=2026-10-23`);
+          await expect(page.locator("#dayPanelBody")).toContainText("No events scheduled.");
+        }
         assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       } finally {
         await close();
