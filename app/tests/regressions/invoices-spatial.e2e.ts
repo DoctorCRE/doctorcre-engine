@@ -64,6 +64,8 @@ function layout(browser: Browser) {
       mainScroll: main ? main.scrollHeight - main.clientHeight : 0,
       tableScroll: table ? table.scrollHeight - table.clientHeight : 0,
       rowsFit: rows.every((row) => row.getBoundingClientRect().height === 52),
+      // A phone wraps a long name to a second line instead of cutting it off.
+      phoneRowsFit: rows.every((row) => [52, 72].includes(row.getBoundingClientRect().height)),
       summaryRows: new Set(segmentBoxes.map(({ top }) => top)).size,
       summaryFits: segmentBoxes.every(({ left, right, height }) => left >= 0 && right <= innerWidth && height >= 44),
       head: box(".invoice-column-head").top,
@@ -126,7 +128,7 @@ test("Invoices has a two-by-two aging grid and docked payment actions on a phone
     const phone = await layout(browser);
     const report = JSON.stringify({ viewport, phone });
     expect(phone.sideways, report).toBe(0);
-    expect(phone.rowsFit, report).toBe(true);
+    expect(phone.phoneRowsFit, report).toBe(true);
     expect(phone.summaryFits, report).toBe(true);
     expect(phone.summaryRows, report).toBe(2);
     const row = browser.locator('[data-invoice]:has(.v2-tag[data-status="danger"])').first();

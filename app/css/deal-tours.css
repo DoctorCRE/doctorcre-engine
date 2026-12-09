@@ -6,7 +6,7 @@
  */
 #workspace-tours {
   /* A field, button or mark edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
-  --tours-edge: color-mix(in srgb, var(--fg-3) 75%, var(--bg-sheet));
+  --tours-edge: color-mix(in srgb, var(--fg-3) 85%, var(--bg-sheet));
   --tours-ground: var(--bg-app);
 }
 :root #recordPanel #workspace-tours :is(input:not([type="checkbox"], [type="radio"]), select, textarea) {

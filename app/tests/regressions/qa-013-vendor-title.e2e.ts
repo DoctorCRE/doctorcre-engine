@@ -15,7 +15,7 @@ test("QA-013 vendor search destination identifies Vendors", {
   await expect(browser.locator("#resultsTitle")).toHaveText("Vendors");
   await expect(browser.locator("#resultsTitle")).toBeVisible();
   await expect(screen.getByRole("heading", "Vendors", { exact: true })).toBeVisible();
-  await expect(browser.locator(".footer")).toHaveText("DoctorCRE · Vendors");
+  expect(await browser.evaluate(() => document.title)).toBe("Vendors · DoctorCRE");
   const context = await browser.evaluate(
     async (path) => (await import(path)).pageDocContext.snapshot(),
     "/js/doc-context.js",

@@ -103,9 +103,6 @@ test("Charts keeps every market reachable when the Market × Attention legend wr
   await browser.setViewport({ width: 1024, height: 768 });
   await app.open(chartsPath);
   await expect(browser.locator("#chartMarket [data-pick]").first()).toBeVisible();
-  if ((await browser.locator("#appTodayToggle").getAttribute("aria-expanded")) !== "true")
-    await browser.locator("#appTodayToggle").click();
-  await expect(browser.locator("#appToday")).toBeVisible();
   await settled(browser);
   const market = await browser.evaluate(() => {
     const tile = document.getElementById("chartMarket");
@@ -208,8 +205,6 @@ for (const [theme, assist] of [
       await browser.setViewport({ width: 1024, height: 768 });
       await app.open(chartsPath);
       await expect(browser.locator("#chartPhase tbody tr").first()).toBeVisible();
-      if ((await browser.locator("#appTodayToggle").getAttribute("aria-expanded")) !== "true")
-        await browser.locator("#appTodayToggle").click();
       await browser.evaluate(
         ([theme, assist]) => {
           document.documentElement.dataset.theme = theme;
@@ -218,6 +213,8 @@ for (const [theme, assist] of [
         },
         [theme, assist] as const,
       );
+      // A click on a heading gives the page focus, so the key press below reaches it.
+      await browser.locator("#chartPhase .chart-head").click();
       await browser.keyboard.press("Tab");
       await browser.locator("#chartCoverage").focus();
       const coverage = await browser.evaluate(() => {
@@ -385,7 +382,8 @@ test("Charts keeps the focused Home link's ring solid while the walkthrough high
   for (const viewport of (await isPhone(browser)) ? [{ width: 320, height: 568 }] : [{ width: 1024, height: 768 }]) {
     await browser.setViewport(viewport);
     await app.open(chartsPath);
-    const home = ".app-shell-navigation > a[aria-current=page]";
+    // Charts now sit under Reports, so the walkthrough's first step lights the visible Home link, rail or phone tab.
+    const home = "[data-app-nav-item][href='/']:not([hidden])";
     await expect(browser.locator(`${home}.app-walkthrough-target`)).toBeVisible();
     for (const [theme, assist] of [
       ["dark", "off"],

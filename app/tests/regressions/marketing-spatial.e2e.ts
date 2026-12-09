@@ -260,6 +260,8 @@ function marketingContrast(browser: Browser) {
           if (!(node instanceof HTMLElement)) return ["focus ring", node, 0];
           node.focus({ preventScroll: true });
           node.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "instant" });
+          // A v2 card eases its inset ring in; read the ring it settles on.
+          for (const animation of node.getAnimations()) animation.finish();
           const style = getComputedStyle(node);
           const width = Number.parseFloat(style.outlineWidth);
           const reach = width + Number.parseFloat(style.outlineOffset);

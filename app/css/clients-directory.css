@@ -195,7 +195,8 @@ body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
 .anniversary-table td:first-child a { color: var(--fg-1); font-weight: var(--font-weight-medium); }
 /* A link is the cell's whole line, so its ring sits inside the cell instead of under the cell's clip. */
 .anniversary-table td a { display: block; overflow: hidden; color: inherit; text-decoration: none; text-overflow: ellipsis; }
-.anniversary-table td a:focus-visible { outline-offset: -2px; }
+/* Outranks the shell's outside ring for layout links, which a phone's unpadded cell would clip. */
+.app-layout .anniversary-table td a:focus-visible { outline-offset: -2px; }
 .anniversary-table td a:hover { text-decoration: underline; }
 .anniversary-table tbody tr:hover td { background-color: var(--hover); }
 .anniversary-table :is(th, td):last-child { text-align: end; font-variant-numeric: tabular-nums; }

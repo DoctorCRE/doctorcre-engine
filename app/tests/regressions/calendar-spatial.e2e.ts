@@ -348,7 +348,7 @@ test("Calendar List keeps a reverse-tabbed row below its sticky date heading", {
   await browser.keyboard.press("Shift+Tab");
   const result = await browser.evaluate((group) => {
     const row = document.activeElement;
-    const heading = row?.closest(".cal-agenda-group")?.querySelector("h3");
+    const heading = row?.closest(".cal-agenda-group")?.querySelector(".cal-agenda-day");
     return {
       focused: row?.matches(`${group} .cal-agenda-row`) ?? false,
       clearance: row && heading ? row.getBoundingClientRect().top - heading.getBoundingClientRect().bottom : -Infinity,

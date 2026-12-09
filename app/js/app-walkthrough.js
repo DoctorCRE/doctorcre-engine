@@ -65,7 +65,8 @@ export function openWalkthrough(root) {
   const paint = () => {
     target?.classList.remove('app-walkthrough-target');
     const step = steps[index];
-    target = root.querySelector(step.target);
+    // The rail and the phone tab bar both carry each destination; light the one on screen.
+    target = root.querySelector(`${step.target}:not([hidden])`);
     guide.querySelector('[data-progress]').textContent = `${index + 1} of ${steps.length}`;
     guide.querySelector('[data-step]').textContent = step.title || target.getAttribute('aria-label');
     guide.querySelector('#walkthroughText').textContent = step.text;
