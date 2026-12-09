@@ -266,9 +266,11 @@ test("Deals List groups rows in board order and keeps move receipts and Parked a
           return { name: element.textContent, width, height };
         }),
       );
+      // The phone layout gives every control a 44px target whatever the pointer; a computer keeps 28-32px controls.
+      const fullTargets = hasTouch || width <= 760;
       assert.deepEqual(
         targets.filter((target) =>
-          hasTouch ? target.width < 44 || target.height < 44 : target.height < 28 || target.height > 32,
+          fullTargets ? target.width < 44 || target.height < 44 : target.height < 28 || target.height > 32,
         ),
         [],
       );

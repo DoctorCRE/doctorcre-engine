@@ -80,6 +80,10 @@ button:disabled { cursor: not-allowed; opacity: 0.55; }
 .toolbar { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
 /* One toolbar row under the top bar: the account, the filter, search and the actions. */
 #appToolsSlot > #openDealToolbar { flex: 1 1 auto; }
+/* A phone's tools row is one 44px line that scrolls sideways; a wrapped toolbar would push the account's back link above it. */
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  #appToolsSlot > #openDealToolbar { flex-wrap: nowrap; padding-block: 0; }
+}
 #openDealToolbar > :is(button, a), .deal-filter { flex: none; min-height: var(--touch); white-space: nowrap; }
 #openDealToolbar .secondary { display: inline-grid; place-items: center; padding-inline: var(--space-3); text-decoration: none; }
 .deal-filter { max-width: 10rem; padding: 0 var(--space-3); border: var(--hairline-width) solid var(--hairline-strong); border-radius: var(--radius-2); background: var(--surface-1); color: var(--fg); font-size: var(--font-size-1); }

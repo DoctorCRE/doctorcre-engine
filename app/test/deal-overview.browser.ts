@@ -593,7 +593,10 @@ for (const [width, height] of laptops)
     const { page } = await openDeal(t, width, height);
     const header = await box(page.locator(".workspace-header"));
     const tabs = await box(page.locator("#workspaceTabs"));
-    assert.ok(tabs.y - header.y <= 8, "the tabs open the header, the deal's name being in the top bar");
+    assert.ok(
+      Math.abs(tabs.y + tabs.height / 2 - (header.y + header.height / 2)) <= 1,
+      "the tabs fill the header's one row, the deal's name being in the top bar",
+    );
     const factTops = await page
       .locator(".workspace-facts dd")
       .evaluateAll((all) => all.map((fact) => Math.round(fact.getBoundingClientRect().top)));

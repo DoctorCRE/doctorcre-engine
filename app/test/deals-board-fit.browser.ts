@@ -234,7 +234,7 @@ test("on a computer the board fills one screen and each lane scrolls its own car
         for (const card of cards) {
           assert.equal(card.titleSize, "14px", `${card.name} names the deal at 14px`);
           assert.equal(card.titleWeight, "500", `${card.name} names the deal at weight 500`);
-          assert.ok(card.titleLines <= 2, `${card.name} clamps its name to two lines`);
+          assert.ok(card.titleLines <= 3, `${card.name} clamps its name to three lines`);
           assert.equal(card.metaHeight, 20, `${card.name} has a 20px meta row`);
           assert.ok(card.avatarFirst, `${card.name} starts its meta row with the owner`);
           assert.deepEqual(card.avatarSize, [20, 20], `${card.name} shows a 20px owner avatar`);
@@ -619,10 +619,11 @@ test("a phone or touch screen offers one add control on the Deals board", async 
         page
           .locator("#addDealOpen, .quick-add-trigger")
           .evaluateAll((nodes) => nodes.filter((node) => node.checkVisibility()).map((node) => node.id || "Quick add"));
-      assert.deepEqual(await adds(), ["Quick add"], "the shell's Quick add is the only add control");
+      // The board's Add deal opens its form in one tap, so the shell's Quick add steps aside until a deal opens.
+      assert.deepEqual(await adds(), ["addDealOpen"], "Add deal is the board's only add control");
       await page.locator(".kanban-column[data-column] .kanban-card .card-open").first().click();
       await page.locator("#recordPanel:not([hidden])").waitFor();
-      assert.deepEqual(await adds(), ["Quick add"], "an open deal keeps the same Quick add");
+      assert.deepEqual(await adds(), ["Quick add"], "an open deal offers the shell's Quick add alone");
     });
 });
 

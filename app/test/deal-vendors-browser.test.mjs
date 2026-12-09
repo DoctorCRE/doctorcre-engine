@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { chromium, waitForAsync } from './browser-harness.mjs';
-import { controlFloor } from "./control-floor.ts";
+// v2 controls are 28px on a fine pointer (tokens.css sets --touch to 28px there) and 44px on touch.
+const controlFloor = width => (width > 760 ? 28 : 44);
 
 const root = new URL('../', import.meta.url);
 const { appAssetSnapshot } = await import('../scripts/fixture-app-assets.mjs');
@@ -103,20 +104,25 @@ test('deal detail refresh replaces vendors and removes empty groups without losi
   assert.deepEqual(errors, []);
 });
 
-for (const width of [390, 1280]) test(`list, parked and archived cards retain vendor groups at ${width}px`, async t => {
-  const { page, errors } = await open(t, width);
-  await page.locator('#dealView').selectOption('List');
+async function listAndParkedRetainVendors(page) {
+  await page.locator('#dealView [data-view="list"]').click();
   const listCard = page.locator('.deal-list [data-id="d14"]');
   assert.equal(await listCard.locator('.deal-vendor-group').count(), 2);
   await listCard.locator('.deal-vendor-details summary').first().click();
   assert.equal(await listCard.getByText('demo.long.assigned.representative@example.invalid', { exact: true }).isVisible(), true);
   assert.equal(await page.locator('#recordPanel').isVisible(), false);
   assert.equal(await listCard.evaluate(n => n.scrollWidth <= n.clientWidth), true);
-  await page.getByRole('button', { name: 'Parked', exact: true }).click();
+  await page.locator('.deal-list').getByRole('button', { name: /^Parked \d+$/ }).click();
   assert.equal(await page.locator('.deal-list [data-id="d06"] .deal-vendor-group').count(), 2);
   await page.locator('.deal-list [data-id="d06"] .deal-vendor-details summary').first().click();
   assert.equal(await page.locator('.deal-list [data-id="d06"]').getByText('demo.long.assigned.representative@example.invalid', { exact: true }).isVisible(), true);
   assert.equal(await page.locator('#recordPanel').isVisible(), false);
+}
+
+for (const width of [390, 1280]) test(`list, parked and archived cards retain vendor groups at ${width}px`, async t => {
+  const { page, errors } = await open(t, width);
+  // A phone shows only the grouped board; the List view and its Parked group are a computer's.
+  if (width > 760) await listAndParkedRetainVendors(page);
   await page.evaluate(async () => {
     const { state } = await import('/js/pipeline.js');
     const deal = { ...state.deals.get('d14'), phase: 'Closed' };
@@ -124,7 +130,8 @@ for (const width of [390, 1280]) test(`list, parked and archived cards retain ve
     state.lostDeals = [{ ...deal, outcome: 'lost' }];
   });
   for (const name of ['Closed deals', 'Lost deals']) {
-    await page.locator('#dealView').selectOption(name);
+    await page.getByRole('button', { name: 'Display options' }).click();
+    await page.getByRole('button', { name, exact: true }).click();
     const card = page.locator('#closedDealsList [data-id="d14"]');
     assert.equal(await card.locator('.deal-vendor-group').count(), 2);
     await card.locator('.deal-vendor-details summary').first().click();
@@ -142,8 +149,10 @@ for (const width of [390, 1280]) test(`list, parked and archived cards retain ve
 
 test('parked Board cards open by body click, Enter and Space', async t => {
   const { page } = await open(t);
-  await page.getByRole('button', { name: 'Parked', exact: true }).click();
-  const card = page.locator('.parked-lane [data-id="d06"]');
+  await page.getByRole('button', { name: 'Display options' }).click();
+  await page.getByRole('checkbox', { name: /^Parked/ }).click();
+  await page.keyboard.press('Escape');
+  const card = page.locator('[data-column="parked"] [data-id="d06"]');
   assert.equal(await card.locator('.deal-vendor-group').count(), 0);
   for (const action of ['click', 'Enter', 'Space']) {
     if (action === 'click') await card.locator('.owner').click();

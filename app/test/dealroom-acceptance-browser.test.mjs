@@ -8,6 +8,20 @@ import { evidence, origin, dealPages, startDealFixture, useDealroomAcceptanceArt
 
 useDealroomAcceptanceArtifact();
 
+const showView = (page, view) => page.locator(`#dealView [data-view="${view}"]`).click();
+const displayOptions = page => page.getByRole('button', { name: 'Display options' }).click();
+async function showParked(page) {
+  await displayOptions(page);
+  await page.getByRole('checkbox', { name: /^Parked/ }).click();
+  await page.keyboard.press('Escape');
+}
+async function showArchive(page, name) {
+  await displayOptions(page);
+  await page.getByRole('button', { name, exact: true }).click();
+}
+// The List view groups parked deals under a collapsed heading that names its count.
+const parkedGroup = page => page.locator('.deal-list').getByRole('button', { name: /^Parked \d+$/ });
+
 for (const width of [1440, 390]) {
   test(`parking, renewal and ended deal captions at ${width}px`, async t => {
     const page = await dealPages(t).newPage({ viewport: { width, height: 900 }, timezoneId: 'America/Los_Angeles' });
@@ -76,7 +90,6 @@ for (const width of [1440, 390]) {
     const detail = page.locator('#recordPanel');
     const caption = (scope, text) => scope.getByText(text, { exact: true });
     const capture = (locator, name) => locator.screenshot({ path: join(evidence, `deal-captions-${width}-${name}.png`) });
-    const parkedToggle = page.getByRole('button', { name: 'Parked', exact: true });
     const openDetail = async row => {
       const title = row.operating_state === 'parked' ? caption(card(row), row.name)
         : card(row).getByRole('button', { name: row.name, exact: true });
@@ -87,23 +100,24 @@ for (const width of [1440, 390]) {
     const parkedPhase = caption(detail.locator('#workspaceFacts'), 'Research · Parked');
     const boardUrl = `${origin}/deals?mode=live`;
     await page.goto(boardUrl);
-    await parkedToggle.click();
+    await showParked(page);
     await card(automatic).waitFor();
-    if (width === 390) {
-      await page.locator('#dealView').selectOption('List');
-      assert.equal(await parkedToggle.getAttribute('aria-pressed'), 'false');
-      await parkedToggle.click();
+    // A phone shows only the grouped board; the List view is a computer's.
+    if (width > 760) {
+      await showView(page, 'list');
+      assert.equal(await parkedGroup(page).getAttribute('aria-expanded'), 'false');
+      await parkedGroup(page).click();
       const step = caption(card(automatic), legacyStep);
       await step.waitFor();
       assert.equal(await step.getAttribute('title'), legacyStep);
       assert.ok(await step.evaluate(el => getComputedStyle(el).textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth));
-      await page.locator('#dealView').selectOption('Board');
+      await showView(page, 'board');
     }
     await page.goto(boardUrl);
-    await parkedToggle.click();
+    await showParked(page);
     await caption(card(automatic), 'Client paused').waitFor();
     await caption(card(partner), 'Client paused').waitFor();
-    await capture(page.locator('.parked-lane'), 'parked');
+    await capture(page.locator('[data-column="parked"]'), 'parked');
     await openDetail(automatic);
     await caption(detail, 'Parked automatically').waitFor({ timeout: 5000 });
     assert.equal(await parkedPhase.isVisible(), true);
@@ -123,7 +137,7 @@ for (const width of [1440, 390]) {
       assert.deepEqual(await page.locator('#closedDealsList h3').allTextContents(), [row.name], query);
     };
     for (const [label, row] of [['Closed deals', won], ['Lost deals', lost]]) {
-      await page.locator('#dealView').selectOption(label);
+      await showArchive(page, label);
       await caption(card(row), 'Renewal').waitFor({ timeout: 5000 });
       await caption(card(row), 'Lease not recorded').waitFor({ timeout: 5000 });
       const expectedType = row === lost ? 'Sale-leaseback' : 'Not recorded';
@@ -218,16 +232,26 @@ for (const width of [1440, 390]) {
     }
 
     switches.add('deals-saves-from-engine');
-    await page.goto(`${boardUrl}&view=list`);
-    if (width === 1440) await parkedToggle.click();
-    await caption(card(automatic), 'Parked automatically').waitFor({ timeout: 5000 });
-    assert.equal(await parkedToggle.getAttribute('aria-pressed'), 'true');
     const refreshedBoard = page.waitForResponse(response => revivals === 1 && response.url().endsWith('/mcp')
       && response.request().postDataJSON()?.params?.name === 'deal-room-board');
-    await card(automatic).getByRole('button', { name: 'Revive', exact: true }).click();
+    if (width > 760) {
+      await page.goto(`${boardUrl}&view=list`);
+      // The Parked group stays open from the earlier visit.
+      assert.equal(await parkedGroup(page).getAttribute('aria-expanded'), 'true');
+      await caption(card(automatic), 'Parked automatically').waitFor({ timeout: 5000 });
+      await card(automatic).getByRole('button', { name: 'Revive', exact: true }).click();
+    } else {
+      // A phone's parked cards stay compact, so Revive lives on the deal page.
+      await page.goto(boardUrl);
+      await showParked(page);
+      await openDetail(automatic);
+      await caption(detail, 'Parked automatically').waitFor({ timeout: 5000 });
+      await detail.getByRole('button', { name: 'Revive', exact: true }).click();
+    }
     await page.getByText('Deal revived', { exact: true }).waitFor();
     await refreshedBoard;
-    await page.locator('#dealView').selectOption('Board');
+    if (width > 760) await showView(page, 'board');
+    else if (await detail.isVisible()) await back();
     await page.locator('.kanban-column').getByRole('button', { name: automatic.name, exact: true }).waitFor();
     assert.equal(revivals, 1);
     assert.equal(await caption(card(automatic), 'Parked automatically').count(), 0);
@@ -285,11 +309,11 @@ for (const width of [1440, 390]) {
     await button(late.name).waitFor({ timeout: 3000 });
     assert.equal(await button(flagged.name).count(), 0, 'a stored flag is not attention');
     assert.equal(await card(late).locator('.deal-board-badge').count(), 0);
-    assert.match(await page.locator('#boardLive').innerText(), /^1 open deals · 0 parked/);
+    assert.equal(await page.locator('#boardLive').innerText(), '1 open');
 
     await page.goto(`${url}&owner=dell`);
     await button(flagged.name).waitFor();
-    assert.match(await page.locator('#boardLive').innerText(), /^1 open deals · 0 parked/);
+    assert.equal(await page.locator('#boardLive').innerText(), '1 open');
 
     await page.goto(url);
     await card(late).waitFor();
@@ -297,18 +321,22 @@ for (const width of [1440, 390]) {
     assert.equal(await page.getByRole('region', { name: 'Prospects', exact: true }).isVisible(), true);
     const phases = ['Research', 'Site Selection', 'Negotiating', 'Legal', 'Due Diligence', 'Closing'];
     for (const name of phases) {
-      assert.equal(await page.getByRole('region', { name: `${name}, ${name === 'Research' ? 2 : 0} cards`, exact: true }).isVisible(), true);
+      const region = page.getByRole('region', { name: `${name}, ${name === 'Research' ? 2 : 0} cards`, exact: true });
+      // A phone's grouped board leaves out empty phases; a computer keeps every lane.
+      assert.equal(await region.isVisible(), width > 760 || name === 'Research', name);
     }
     await button('Collapse Research').click();
     assert.equal(await page.getByRole('region', { name: 'Research, 2 cards', exact: true }).isVisible(), true);
     await button('Expand Research').click();
-    await button('Parked').click();
+    await showParked(page);
     await card(parked).waitFor();
-    assert.match(await page.locator('#boardLive').innerText(), /^3 open deals · 1 parked/);
+    assert.equal(await page.locator('#boardLive').innerText(), '3 open');
     await page.locator('#kanban').screenshot({ path: join(evidence, `phase-attention-${width}-board.png`) });
-    await page.locator('#dealView').selectOption('List');
-    await card(late).getByText('Due Nov 17', { exact: true }).waitFor();
-    if (width === 390) await card(late).getByText('1 day late', { exact: true }).waitFor();
+    // A board card shows only the name, owner and one pill; the List row carries the step's date.
+    if (width > 760) {
+      await showView(page, 'list');
+      await card(late).getByText('Due Nov 17', { exact: true }).waitFor();
+    }
     await button(late.name).click();
     const openStep = panel.locator('.dcc-step[data-state=active]', { hasText: 'due Nov 17' });
     await openStep.waitFor();
@@ -329,7 +357,7 @@ for (const width of [1440, 390]) {
       openMetric = { status: 'unavailable' };
     await page.goto(url);
     await card(late).waitFor();
-    assert.match(await page.locator('#boardLive').innerText(), /^Open count unavailable · 1 parked/);
+    assert.equal(await page.locator('#boardLive').innerText(), 'Open count unavailable');
 
     failHistoryRead = true;
       await page.goto(`${url}&view=${view}`);
@@ -686,11 +714,12 @@ for (const width of [1280, 390]) for (const theme of ['light', 'dark']) test(`si
   const ids = await page.locator('.kanban-column .kanban-card').evaluateAll(nodes => nodes.map(node => node.dataset.id).sort());
   assert.deepEqual(ids, board.deals.map(deal => deal.id).sort());
   assert.equal(await page.locator('.kanban-column').count(), 7);
-  const closed = page.locator('[data-column="closed"][data-collapsed="true"]');
-  assert.equal(await closed.count(), 1);
-  assert.equal(await closed.getByRole('button', { name: 'Closed · 0' }).count(), 1);
-  assert.equal(await closed.locator('button').innerText(), 'Closed\n0');
-  assert.equal(await closed.locator('#closedCards .kanban-card').count(), 0);
+  // The Closed lane stays off the board until Display turns it on, and it names its count there.
+  assert.equal(await page.locator('[data-column="closed"]').count(), 0);
+  await page.getByRole('button', { name: 'Display options' }).click();
+  const closedLane = page.getByRole('checkbox', { name: 'Closed · 0', exact: true });
+  assert.equal(await closedLane.getAttribute('aria-checked'), 'false');
+  await page.keyboard.press('Escape');
   assert.doesNotMatch(await page.locator('body').innerText(), /Nothing needs you/i);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   await page.screenshot({ path: join(evidence, `${width}-${theme}-board.png`), animations: 'disabled' });
@@ -951,8 +980,9 @@ for (const width of [1440, 390]) {
     });
 
     await page.goto(`${origin}/deals?mode=live`);
-    for (const view of ['Board', 'List']) {
-      await page.locator('#dealView').selectOption(view);
+    // A phone shows only the grouped board; the List view is a computer's.
+    for (const view of width > 760 ? ['Board', 'List'] : ['Board']) {
+      if (width > 760) await showView(page, view.toLowerCase());
       const card = page.locator(`article[data-id="${deal.id}"]`);
       await card.waitFor({ timeout: 5000 });
       const visibleText = await card.innerText();
@@ -979,7 +1009,7 @@ for (const width of [1440, 390]) {
       const parked = page.locator(`#kanban [data-id="${parkedDeal.id}"]`);
       assert.equal(await parked.isVisible(), false);
       if (view === 'List') {
-        await page.getByRole('button', { name: 'Parked', exact: true }).click();
+        await parkedGroup(page).click();
         const group = page.getByRole('region', { name: 'Parked · 1' });
         assert.equal(await group.getByRole('button', { name: parkedDeal.name, exact: true }).isVisible(), true);
         assert.equal(await parked.getByRole('button', { name: 'Revive', exact: true }).isVisible(), true);
@@ -987,7 +1017,7 @@ for (const width of [1440, 390]) {
         assert.equal(await page.locator('#kanban .deal-row').last().getAttribute('data-id'), parkedDeal.id);
         assert.equal(await group.getByRole('heading', { name: 'Parked 1' }).isVisible(), true);
         await group.screenshot({ path: join(evidence, `parked-list-${width}.png`) });
-        await page.getByRole('button', { name: 'Parked', exact: true }).click();
+        await parkedGroup(page).click();
         assert.equal(await parked.isVisible(), false);
       }
     }
@@ -1151,7 +1181,7 @@ test('Undoing an invoice close restores late steps to the deal page', async t =>
   const undo = page.getByRole('button', { name: 'Undo invoice close' });
   const openClosedDeal = async () => {
     await page.goto(`${origin}/deals?mode=live`);
-    await page.locator('#dealView').selectOption('Closed deals');
+    await showArchive(page, 'Closed deals');
     if (switchesOn) {
       await page.locator('#closedDealsList .auto-move').getByText('Tue, Nov 17, 2026', { exact: true }).waitFor({ timeout: 3000 });
     }
@@ -1179,7 +1209,7 @@ test('Undoing an invoice close restores late steps to the deal page', async t =>
   assert.equal(await page.getByRole('region', { name: 'Open before this deal ended' }).count(), 0);
   assert.equal(await undo.count(), 0);
   await page.getByRole('button', { name: 'Back to deals' }).click();
-  await page.locator('#dealView').selectOption('Board');
+  await showView(page, 'board');
   await page.getByRole('button', { name, exact: true }).waitFor();
   assert.notEqual(undoRequests[0].idempotency_key, undoRequests[1].idempotency_key);
   assert.deepEqual(oldReads, []);
@@ -1238,11 +1268,14 @@ for (const width of [1440, 390]) test(`a fresh automatic call move shows its evi
   assert.equal(await caption(card).count(), 0);
   assert.equal(await caption(page.locator(`.kanban-card[data-id="${partner.id}"]`)).count(), 0);
   await card.screenshot({ path: join(evidence, `call-move-board-${width}.png`) });
-  await page.locator('#dealView').selectOption('List');
-  const row = page.locator(`.deal-row[data-id="${deal.id}"]`);
-  await hasCall(row);
-  assert.equal(await undo(row).count(), 0);
-  await row.getByRole('button', { name: deal.name, exact: true }).click();
+  // A phone shows only the grouped board, whose cards leave the move's evidence to the List view on a computer.
+  if (width > 760) {
+    await showView(page, 'list');
+    const row = page.locator(`.deal-row[data-id="${deal.id}"]`);
+    await hasCall(row);
+    assert.equal(await undo(row).count(), 0);
+  }
+  await page.getByRole('button', { name: deal.name, exact: true }).click();
   await page.locator('.deal-path').waitFor({ state: 'attached' });
   assert.equal(await page.locator('#workspacePhaseMove, #recordPanel .auto-move').count(), 0, 'automatic moves stay off the deal page');
   assert.deepEqual(writes, []);
