@@ -60,14 +60,16 @@ function unansweredMail(
 	where ${inScope}
 		and exists (
 			select from deal_party dp
-			join party_email pe on pe.party_id = dp.party_id and pe.address = e.sender
-			where dp.deal_id = a.deal_id
+			join party_email pe on pe.party_id = dp.party_id
+			where pe.address = e.sender
+				and dp.deal_id = a.deal_id
 				and dp.role in ('client', 'client_contact', 'listing_agent', 'landlord_rep')
 		)
 		and not exists (
 			select from app_user u
-			join party_email pe on pe.party_id = u.id and pe.address = e.sender
-			where u.is_account_partner
+			join party_email pe on pe.party_id = u.id
+			where pe.address = e.sender
+				and u.is_account_partner
 		)
 		and not exists (
 			select from (${mail}) reply
