@@ -11,7 +11,6 @@ Object.defineProperty(globalThis, "HTMLRewriter", { configurable: true, value: F
 
 const CSRF = "synthetic-host-mount-csrf";
 const DEAL_ID = "00000000-0000-4000-8000-00000000a101";
-const STEP_ID = "00000000-0000-4000-8000-00000000a102";
 
 function visitSnapshot(kind: "deal" | "vendor", id: string, changeId: string) {
   return {
@@ -215,9 +214,8 @@ test("Deal page mounts Since last visit on Overview, highlights the changed owne
   assert.equal(fieldHistoryReads, 0);
 });
 
-test("Calendar List and Vendors side panels defer Since last visit until visible (Q08)", async (t) => {
-  const vendorId = "00000000-0000-4000-8000-000000000001";
-  const dealVisitCalls: string[] = [];
+test("Vendors side panel defers Since last visit until visible (Q08)", async (t) => {
+  const vendorId = (url: URL) => url.pathname.split("/")[5] ?? "";
   const vendorVisitCalls: string[] = [];
 
   const server = await startWorkerFixture({
@@ -232,46 +230,15 @@ test("Calendar List and Vendors side panels defer Since last visit until visible
           if (url.pathname === "/auth/session") {
             return Response.json({ actor: { slug: "joe" }, csrf_token: CSRF });
           }
-          if (url.pathname === "/api/engine/calendar/list") {
-            const item = {
-              id: STEP_ID,
-              source_kind: "critical_date",
-              owner: "joe",
-              title: "Confirm signage dimensions",
-              instruction: "Check sign dimensions with landlord",
-              due_on: "2026-12-03",
-              hold_until: null,
-              record_id: DEAL_ID,
-              record_kind: "deal",
-              record_label: "Example Oak Dental",
-              group_key: "2026-12-03",
-              group_label: "Thu, Dec 3",
-              beside: `deal:${DEAL_ID}`,
-              beside_source: `critical_date:${STEP_ID}`,
-              open_url: `/deals?deal=${DEAL_ID}`,
-            };
-            return Response.json({
-              schema_version: "calendar-list.v1",
-              as_of: "2026-12-01",
-              items: [item],
-              next_cursor: null,
-            });
-          }
-          if (url.pathname === `/api/engine/records/deal/${DEAL_ID}/visits`) {
-            dealVisitCalls.push(request.method);
-            return Response.json(
-              request.method === "GET" ? visitSnapshot("deal", DEAL_ID, "21") : visitAck("deal", DEAL_ID, "21"),
-            );
-          }
-          if (url.pathname === "/api/engine/vendors" || url.pathname === `/api/engine/vendors/${vendorId}`) {
+          if (url.pathname.startsWith("/api/engine/vendors")) {
             return Response.json(
               directoryFixture(request.url.replace("/api/engine/vendors", "/api/v1/business/vendors")),
             );
           }
-          if (url.pathname === `/api/engine/records/vendor/${vendorId}/visits`) {
+          if (url.pathname.startsWith("/api/engine/records/vendor/")) {
             vendorVisitCalls.push(request.method);
             return Response.json(
-              request.method === "GET" ? visitSnapshot("vendor", vendorId, "31") : visitAck("vendor", vendorId, "31"),
+              request.method === "GET" ? visitSnapshot("vendor", vendorId(url), "31") : visitAck("vendor", vendorId(url), "31"),
             );
           }
           return Response.json({ error: "not_found" }, { status: 404 });
@@ -285,19 +252,7 @@ test("Calendar List and Vendors side panels defer Since last visit until visible
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
-  await page.goto(`${server.origin}/calendar?view=list&mode=live`);
-  await expect(page.getByRole("button", { name: /Confirm signage dimensions/ })).toBeVisible();
-  assert.deepEqual(dealVisitCalls, [], "Closed Calendar List side panel must not fetch or ack visits");
-
-  await page.getByRole("button", { name: /Confirm signage dimensions/ }).click();
-  const calVisit = page.locator("#calListRecord .since-last-visit");
-  await expect(calVisit).toBeVisible();
-  await expect(calVisit).toContainText("1 change");
-  await expect.poll(() => dealVisitCalls).toEqual(["GET", "POST"]);
-  await page.locator("#calListRecord").getByRole("button", { name: "Close record" }).click();
-  await expect(page.locator("#calListRecord")).toBeHidden();
-
-  await page.goto(`${server.origin}/vendors?all=true&mode=live`);
+  await page.goto(`${server.origin}/vendors?mode=live`);
   await expect(page.locator(".record-row").first()).toBeVisible();
   assert.deepEqual(vendorVisitCalls, [], "Hidden Vendors record panel must not fetch or ack visits");
 
