@@ -216,8 +216,7 @@ test("readHomeInbox reads review and mark versions in one pass however many sugg
 	const { result, plans } = await readWithPlans(
 		readerUrl,
 		joe,
-		(tx) =>
-			readHomeInbox(tx, joe, "home-inbox.v6", "2026-06-01T14:00:00.000Z"),
+		(tx) => readHomeInbox(tx, joe, "home-inbox.v6", "2026-06-01T14:00:00.000Z"),
 		({ sql }) => sql.includes("draft_groups as ("),
 	);
 	assert.ok("inbox" in result);
@@ -226,9 +225,7 @@ test("readHomeInbox reads review and mark versions in one pass however many sugg
 	);
 	assert.equal(suggestions.length, suggestionCount);
 	assert.ok(
-		suggestions.every(
-			(item) => Number(item.base_version.split(":")[0]) > 0,
-		),
+		suggestions.every((item) => Number(item.base_version.split(":")[0]) > 0),
 	);
 	const [plan] = plans;
 	assert.ok(plan);
