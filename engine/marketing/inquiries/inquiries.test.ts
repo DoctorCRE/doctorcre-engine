@@ -438,8 +438,11 @@ test("the inquiry pages stay brokerage-neutral without a disclosure", async () =
 	for (const path of ["/inquire/aud0001", "/inquire/aud0001/thanks"]) {
 		const body = await (await send(path)).text();
 		assert.ok(!body.includes('class="disclosure"'), path);
+		const start = body.indexOf("<style");
+		const end = body.indexOf("</style>");
+		assert.ok(start >= 0 && end > start, path);
 		assert.doesNotMatch(
-			body.replace(/<style[^>]*>[^<]*<\/style>/, ""),
+			`${body.slice(0, start)}${body.slice(end + "</style>".length)}`,
 			/DoctorCRE|brokerage|partner/i,
 			path,
 		);
