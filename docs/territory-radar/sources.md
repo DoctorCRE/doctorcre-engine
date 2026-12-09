@@ -1,6 +1,6 @@
 # Source registry
 
-The migration seeds `territory_radar_source` with these rows. Every enabled row was observed live and open on 2026-12-07 (the Mac Studio source audit): no login, key, CAPTCHA or paywall. All are public agencies, public feeds or public publications. Adapter parameters beyond the URL (CivicClerk category IDs, ArcGIS `where` clauses, link patterns) are set by the builder from one recorded response per adapter and kept in the seed.
+The migration and the [Wave 2 seed](../../schema/seed-territory-radar-wave2.sql) fill `territory_radar_source` with these rows. Every Wave 1 row was observed live and open on 2026-12-07 (the Mac Studio source audit): no login, key, CAPTCHA or paywall. All are public agencies, public feeds or public publications. Adapter parameters beyond the URL (CivicClerk category IDs, ArcGIS `where` clauses, link patterns) are set by the builder from one recorded response per adapter and kept in the seed.
 
 Tier: 1 agendas and review committees · 2 regulatory and health filings · 3 land records · 4 local news and EDCs · 5 firms and health systems. Confidence is the source's default before TR-11.
 
@@ -100,23 +100,39 @@ Confidence `official`. Owner names are not stored.
 
 Count: 11 + 3 + 1 + 11 + 12 + 16 = **54**.
 
+## Enabled in Wave 2 (7)
+
+Observed live and open on 2026-12-09 with the same rules. Google News rows use the `site:` feed above with `strip_publisher: true`.
+
+| id                             | Adapter    | Corridors                                          | Name                                                                                                          | Tier | Confidence |
+| ------------------------------ | ---------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---- | ---------- |
+| `rss-ballinger`                | rss        | pensacola, santa-rosa                              | Ballinger Publishing (`https://www.ballingerpublishing.com/feed/`)                                            | 4    | reported   |
+| `html-pensacola-dib`           | html-index | pensacola                                          | Pensacola Downtown Improvement Board news (`https://downtownpensacola.com/news`, story links, not pagination) | 4    | reported   |
+| `html-triumph-gulf-coast`      | html-index | pensacola, santa-rosa, okaloosa, south-walton, bay | Triumph Gulf Coast public meetings (`https://www.myfloridatriumph.com/meetings/`)                             | 2    | official   |
+| `gnews-baptist-health`         | rss        | pensacola, santa-rosa                              | Baptist Health Care, `site:ebaptisthealthcare.org`                                                            | 5    | reported   |
+| `gnews-infirmary-health`       | rss        | mobile, eastern-shore, south-baldwin               | Infirmary Health, `site:infirmaryhealth.org`                                                                  | 5    | reported   |
+| `gnews-usa-health`             | rss        | mobile, eastern-shore                              | USA Health, `site:usahealthsystem.com`                                                                        | 5    | reported   |
+| `gnews-ascension-sacred-heart` | rss        | pensacola, santa-rosa, okaloosa, south-walton, bay | Ascension Sacred Heart, `site:ascension.org Pensacola`                                                        | 5    | reported   |
+
+Enabled in total: 54 + 7 = **61**.
+
 ## Gated or unverified, seeded disabled
 
 The database refuses `enabled = true` on any row with `access = 'gated'` (decision D-4). Each names its open alternative.
 
-| id                                     | What happened on 2026-12-07                                                                                                                | Open alternative                                                                        |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `gated-gannett-articles`               | `pnj.com`, `nwfdailynews.com`, `newsherald.com`, `thedestinlog.com`, `waltonsun.com`, `tallahassee.com` article pages answer 402 (paywall) | Google News `site:` feeds above                                                         |
-| `gated-waltonsun-news`                 | Google News `site:waltonsun.com` returned 0 items                                                                                          | `rss-getthecoast`, `gnews-destinlog`                                                    |
-| `gated-reddit`                         | `.json` 403, `.rss` 404/429, login redirect                                                                                                | None automated                                                                          |
-| `gated-sunbiz-search`                  | `search.sunbiz.org` 403 to scripts                                                                                                         | Sunbiz quarterly bulk files (not in Wave 1, see questions)                              |
-| `gated-okaloosa-walton-bay-appraisers` | `okaloosapa.com`, `waltonpa.com`, `baypa.net` bot challenge (403)                                                                          | `floridagio-cadastral`                                                                  |
-| `gated-pcb-agendas`                    | `pcbfl.gov` including its Agenda Center 403                                                                                                | None found: open gap for Panama City Beach                                              |
-| `gated-leon-county-drc`                | `cms.leoncountyfl.gov`, `leoncountyfl.gov` 403                                                                                             | `civicclerk-tallahasseefl` (joint Planning Commission)                                  |
-| `gated-legistar-pensacola`             | Legistar frontends reset TLS; API 500 for every client that day                                                                            | `civicclerk-pensacolafl` (current meetings); Legistar is the 2017–Oct 2023 archive only |
-| `gated-mid-bay-business-feeds`         | `midbaynews.com/feed/`, `businessalabama.com/feed/` 403                                                                                    | `gnews-midbaynews`, `gnews-businessalabama`                                             |
-| `gated-health-system-news`             | Infirmary and USA Health news 403; HCA newsroom 429                                                                                        | Google News `site:` searches (not in Wave 1)                                            |
-| `gated-permit-portals`                 | EnerGov (Okaloosa, Mobile), Citizenserve (Foley, Gulf Shores), MGO (Pensacola), Tallahassee portals: login or search API unproven          | Agendas and state filings above                                                         |
-| `gated-oev-growdothan`                 | `oev.org`, `growdothan.com` 114-byte stub (likely bot gate)                                                                                | `gnews-tallahassee`, `gnews-dothaneagle`                                                |
+| id                                     | What happened on 2026-12-07                                                                                                                | Open alternative                                                                                     |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| `gated-gannett-articles`               | `pnj.com`, `nwfdailynews.com`, `newsherald.com`, `thedestinlog.com`, `waltonsun.com`, `tallahassee.com` article pages answer 402 (paywall) | Google News `site:` feeds above                                                                      |
+| `gated-waltonsun-news`                 | Google News `site:waltonsun.com` returned 0 items                                                                                          | `rss-getthecoast`, `gnews-destinlog`                                                                 |
+| `gated-reddit`                         | `.json` 403, `.rss` 404/429, login redirect                                                                                                | None automated                                                                                       |
+| `gated-sunbiz-search`                  | `search.sunbiz.org` 403 to scripts                                                                                                         | Sunbiz quarterly bulk files (not in Wave 1, see questions)                                           |
+| `gated-okaloosa-walton-bay-appraisers` | `okaloosapa.com`, `waltonpa.com`, `baypa.net` bot challenge (403)                                                                          | `floridagio-cadastral`                                                                               |
+| `gated-pcb-agendas`                    | `pcbfl.gov` including its Agenda Center 403                                                                                                | None found: open gap for Panama City Beach                                                           |
+| `gated-leon-county-drc`                | `cms.leoncountyfl.gov`, `leoncountyfl.gov` 403                                                                                             | `civicclerk-tallahasseefl` (joint Planning Commission)                                               |
+| `gated-legistar-pensacola`             | Legistar frontends reset TLS; API 500 for every client that day                                                                            | `civicclerk-pensacolafl` (current meetings); Legistar is the 2017–Oct 2023 archive only              |
+| `gated-mid-bay-business-feeds`         | `midbaynews.com/feed/`, `businessalabama.com/feed/` 403                                                                                    | `gnews-midbaynews`, `gnews-businessalabama`                                                          |
+| `gated-health-system-news`             | Infirmary and USA Health news 403; HCA newsroom 429                                                                                        | `gnews-baptist-health`, `gnews-infirmary-health`, `gnews-usa-health`, `gnews-ascension-sacred-heart` |
+| `gated-permit-portals`                 | EnerGov (Okaloosa, Mobile), Citizenserve (Foley, Gulf Shores), MGO (Pensacola), Tallahassee portals: login or search API unproven          | Agendas and state filings above                                                                      |
+| `gated-oev-growdothan`                 | `oev.org`, `growdothan.com` 114-byte stub (likely bot gate)                                                                                | `gnews-tallahassee`, `gnews-dothaneagle`                                                             |
 
 Known open gaps with no source yet: Bay County and Panama City agendas, Gulf Breeze, Freeport, Spanish Fort, Walton TRC, ALDOT Southwest Region, Alabama Secretary of State entities, most utility boards. Pace and Navarre are unincorporated Santa Rosa and are covered by `civicclerk-santarosacofl`.

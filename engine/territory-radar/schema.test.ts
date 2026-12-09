@@ -93,8 +93,9 @@ async function radarSchema(db: pg.Client) {
 	};
 }
 
-test("Territory Radar migration commits once, rolls back on repeat, and matches the fresh schema", async () => {
+test("Territory Radar migration commits once, rolls back on repeat, and with the Wave 2 seed matches the fresh schema", async () => {
 	const migration = await readSchema("add-territory-radar.sql");
+	const wave2 = await readSchema("seed-territory-radar-wave2.sql");
 	const schema = pinnedSchema();
 	const template = process.env.TEST_SNAPSHOT;
 	assert.ok(template, "Run npm run check");
@@ -127,7 +128,6 @@ test("Territory Radar migration commits once, rolls back on repeat, and matches 
 			(await db.query("select * from next.territory_radar_source order by id"))
 				.rows;
 		const sources = await sourceRows(prior.db);
-		assert.deepEqual(sources, await sourceRows(fresh.db));
 
 		const { rows } = await prior.db.query(
 			`
@@ -161,6 +161,12 @@ test("Territory Radar migration commits once, rolls back on repeat, and matches 
 		assert.deepEqual(await radarSchema(prior.db), migrated);
 		assert.deepEqual(await readOntologyCatalog(prior.db), beforeRetry);
 		assert.deepEqual(await sourceRows(prior.db), sources);
+
+		await prior.db.query(wave2);
+		const seeded = await sourceRows(prior.db);
+		assert.deepEqual(seeded, await sourceRows(fresh.db));
+		await prior.db.query(wave2);
+		assert.deepEqual(await sourceRows(prior.db), seeded);
 	} finally {
 		await prior.cleanup();
 	}
@@ -193,7 +199,7 @@ async function refuses(
 	}
 }
 
-test("the source seed enables 54 sources by adapter and every gated source stays disabled", () =>
+test("the source seed enables 61 sources by adapter and every gated source stays disabled", () =>
 	rolledBack(async () => {
 		const { rows } = await db.query(`
 			select adapter, count(*)::int as total from next.territory_radar_source
@@ -201,9 +207,9 @@ test("the source seed enables 54 sources by adapter and every gated source stays
 		assert.deepEqual(rows, [
 			{ adapter: "arcgis-rest", total: 2 },
 			{ adapter: "civicclerk", total: 11 },
-			{ adapter: "html-index", total: 16 },
+			{ adapter: "html-index", total: 18 },
 			{ adapter: "nwfwmd-json", total: 1 },
-			{ adapter: "rss", total: 23 },
+			{ adapter: "rss", total: 28 },
 			{ adapter: "shpda-http", total: 1 },
 		]);
 		const enabled = await db.query(`
@@ -214,10 +220,24 @@ test("the source seed enables 54 sources by adapter and every gated source stays
 			sources: enabled.rows,
 			markets: [],
 		});
+		const links = new Map<string, RegExp>();
 		for (const source of sources) {
 			if (source.adapter === "civicclerk")
 				assert.ok(source.params.category_ids.length, source.id);
+			if (source.adapter === "html-index")
+				links.set(source.id, new RegExp(source.params.link_pattern, "i"));
 		}
+		const matches = (id: string, href: string) => {
+			const pattern = links.get(id);
+			assert.ok(pattern, id);
+			return pattern.test(href);
+		};
+		assert.ok(matches("html-pensacola-dib", "/news/some-story"));
+		assert.ok(!matches("html-pensacola-dib", "/news/p2"));
+		assert.ok(matches("html-triumph-gulf-coast", "/meeting-documents/5817/"));
+		assert.ok(
+			!matches("html-triumph-gulf-coast", "/wp-content/favicon-32x32.png"),
+		);
 		const gated = await db.query<{ id: string; enabled: boolean }>(
 			"select id, enabled from next.territory_radar_source where access = 'gated' order by id collate \"C\"",
 		);

@@ -13167,7 +13167,14 @@ values
 	('html-oneokaloosa', 'One Okaloosa EDC', 'One Okaloosa EDC', 'html-index', 'https://www.oneokaloosa.org/news', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['okaloosa'], 4, 'reported', 'open', true),
 	('html-bay-edc', 'Bay EDC', 'Bay EDC', 'html-index', 'https://www.bayedc.org/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['bay'], 4, 'reported', 'open', true),
 	('html-baldwin-eda', 'Baldwin EDA', 'Baldwin EDA', 'html-index', 'https://www.baldwineda.com/', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['eastern-shore', 'south-baldwin'], 4, 'reported', 'open', true),
-	('html-stirling-news', 'Stirling Properties news', 'Stirling Properties news', 'html-index', 'https://www.stirlingprop.com/news', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['pensacola'], 5, 'reported', 'open', true);
+	('html-stirling-news', 'Stirling Properties news', 'Stirling Properties news', 'html-index', 'https://www.stirlingprop.com/news', '{"link_pattern":"(?:/news/|/press-releases?/|/blog/)"}', array['pensacola'], 5, 'reported', 'open', true),
+	('rss-ballinger', 'Ballinger Publishing', 'Ballinger Publishing', 'rss', 'https://www.ballingerpublishing.com/feed/', '{"strip_publisher":false}', array['pensacola', 'santa-rosa'], 4, 'reported', 'open', true),
+	('html-pensacola-dib', 'Pensacola Downtown Improvement Board news', 'Pensacola Downtown Improvement Board', 'html-index', 'https://downtownpensacola.com/news', '{"link_pattern":"(?:/news/(?!p\\d+$)[^/?#]+)"}', array['pensacola'], 4, 'reported', 'open', true),
+	('html-triumph-gulf-coast', 'Triumph Gulf Coast public meetings', 'Triumph Gulf Coast', 'html-index', 'https://www.myfloridatriumph.com/meetings/', '{"link_pattern":"(?:/meeting-documents/\\d+/?|\\.pdf(?:[?#]|$))"}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay'], 2, 'official', 'open', true),
+	('gnews-baptist-health', 'ebaptisthealthcare.org via Google News', 'Baptist Health Care', 'rss', 'https://news.google.com/rss/search?q=site:ebaptisthealthcare.org+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['pensacola', 'santa-rosa'], 5, 'reported', 'open', true),
+	('gnews-infirmary-health', 'infirmaryhealth.org via Google News', 'Infirmary Health', 'rss', 'https://news.google.com/rss/search?q=site:infirmaryhealth.org+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['mobile', 'eastern-shore', 'south-baldwin'], 5, 'reported', 'open', true),
+	('gnews-usa-health', 'usahealthsystem.com via Google News', 'USA Health', 'rss', 'https://news.google.com/rss/search?q=site:usahealthsystem.com+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['mobile', 'eastern-shore'], 5, 'reported', 'open', true),
+	('gnews-ascension-sacred-heart', 'ascension.org Pensacola via Google News', 'Ascension Sacred Heart', 'rss', 'https://news.google.com/rss/search?q=site:ascension.org+Pensacola+when:30d&hl=en-US&gl=US&ceid=US:en', '{"strip_publisher":true}', array['pensacola', 'santa-rosa', 'okaloosa', 'south-walton', 'bay'], 5, 'reported', 'open', true);
 
 insert into territory_radar_source (id, name, open_alternative, access, enabled) values
 	('gated-gannett-articles', 'gannett articles', 'Google News site: feeds above', 'gated', false),
@@ -13179,6 +13186,6 @@ insert into territory_radar_source (id, name, open_alternative, access, enabled)
 	('gated-leon-county-drc', 'leon county drc', 'civicclerk-tallahasseefl (joint Planning Commission)', 'gated', false),
 	('gated-legistar-pensacola', 'legistar pensacola', 'civicclerk-pensacolafl (current meetings); Legistar is the 2017–Oct 2023 archive only', 'gated', false),
 	('gated-mid-bay-business-feeds', 'mid bay business feeds', 'gnews-midbaynews, gnews-businessalabama', 'gated', false),
-	('gated-health-system-news', 'health system news', 'Google News site: searches (not in Wave 1)', 'gated', false),
+	('gated-health-system-news', 'health system news', 'gnews-baptist-health, gnews-infirmary-health, gnews-usa-health, gnews-ascension-sacred-heart', 'gated', false),
 	('gated-permit-portals', 'permit portals', 'Agendas and state filings above', 'gated', false),
 	('gated-oev-growdothan', 'oev growdothan', 'gnews-tallahassee, gnews-dothaneagle', 'gated', false);
