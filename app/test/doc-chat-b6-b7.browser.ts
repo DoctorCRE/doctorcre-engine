@@ -29,7 +29,7 @@ const answer = {
   ].join("\n\n"),
   sources: [
     {
-      ref: { kind: "territory_radar_item", id: "00000000-0000-4000-8000-000000000304" },
+      ref: { kind: "deal", id: "00000000-0000-4000-8000-000000000304" },
       label: "Example Notices",
       href: "https://example.test/guide",
     },
