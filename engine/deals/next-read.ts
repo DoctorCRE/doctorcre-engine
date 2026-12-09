@@ -35,14 +35,25 @@ export function selectOpenDeals(
 		.where("state.cohort", "=", "open");
 }
 
+// Callers correlate on their own `d`, so these aliases must not shadow it.
 export function openDealExists(
 	db: Transaction<DB>,
 	dealId: Expression<string | null>,
-	options?: { activeOnly?: boolean },
+	options: { activeOnly?: boolean } = {},
 ) {
-	return sql<boolean>`exists (${selectOpenDeals(db, options)
-		.select(sql.lit(1).as("open"))
-		.where("d.id", "=", dealId)})`;
+	return sql<boolean>`exists (${db
+		.selectFrom("deal as open_deal_row")
+		.innerJoin(
+			"deal_state as open_deal_state",
+			"open_deal_state.deal_id",
+			"open_deal_row.id",
+		)
+		.$if(Boolean(options.activeOnly), (q) =>
+			q.where("open_deal_state.parked", "=", false),
+		)
+		.where("open_deal_state.cohort", "=", "open")
+		.where("open_deal_row.id", "=", dealId)
+		.select(sql.lit(1).as("open"))})`;
 }
 
 export function selectOpenClientDeals(

@@ -566,6 +566,49 @@ test("G02 handles deal reassignment and deadline resolution cleanly", async (t) 
 	assert.equal(delivered[1]?.offset_days, 30);
 });
 
+test("a deal parked after its warning is created gets no push or Calendar warning while another deal stays open", async (t) => {
+	const fx = await warningFixture(t);
+	await fx.setPushPreference(fx.partnerA, { pushToDevice: true });
+	const openDateId = await fx.addConfirmedDate(
+		fx.deal,
+		"loi_expiry",
+		"2026-06-10",
+	);
+	await fx.addConfirmedDate(fx.dealTwo, "loi_expiry", "2026-06-10");
+
+	const delivered: ContractDateWarningPushPayload[] = [];
+	const sender: ContractDateWarningPushSender = {
+		deliver: async (payload) => {
+			delivered.push(payload);
+			return { status: "delivered" };
+		},
+	};
+	const beforePush = await fx.runAt("2026-06-07T12:00:00Z", sender);
+	assert.equal(beforePush.sweep.created, 2);
+
+	await fx.db.query(`begin;
+		set local engine.user_id = '${fx.partnerA}';
+		update deal set parking_reason = 'client_paused' where id = '${fx.dealTwo}';
+		commit;`);
+
+	const calendar = await nextTransaction(fx.readerUrl, "read", (tx) =>
+		readNextCalendarDates(tx, fx.partnerA, "2026-06-07T12:30:00Z"),
+	);
+	assert.ok("date_warnings" in calendar);
+	assert.deepEqual(
+		calendar.date_warnings.map((w) => w.critical_date_id),
+		[openDateId],
+	);
+
+	const at8am = await fx.runAt("2026-06-07T13:00:00Z", sender);
+	assert.equal(at8am.push.delivered, 1);
+	assert.equal(at8am.push.cancelled, 1);
+	assert.deepEqual(
+		delivered.map((payload) => payload.critical_date_id),
+		[openDateId],
+	);
+});
+
 test("G02 respects quiet hours, opted-out delivery, and leaves unreserved when no push sender is bound", async (t) => {
 	const fx = await warningFixture(t);
 	// Partner A: opted in, quiet hours 22:00 to 09:30 Central
