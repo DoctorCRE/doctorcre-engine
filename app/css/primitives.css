@@ -308,7 +308,8 @@ dialog.v2-sheet {
 .v2-decision-actions { display: flex; align-items: center; gap: var(--space-2); margin-block-start: var(--space-3); }
 .v2-decision-outcome { color: var(--ok-ink); }
 @media (pointer: coarse) {
-  .v2-btn--ghost, .v2-row, .v2-day { min-block-size: 44px; }
+  .v2-btn--ghost, .v2-row, .v2-day, .skip { min-block-size: 44px; }
+  .v2-tab, .v2-segment { min-block-size: 44px; min-inline-size: 44px; }
   .v2-segment, .v2-chip button { position: relative; }
   :is(.v2-segment, .v2-chip button)::after {
     content: "";

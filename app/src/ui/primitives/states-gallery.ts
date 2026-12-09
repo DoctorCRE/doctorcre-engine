@@ -149,13 +149,16 @@ export function mountStatesGallery({
     ],
     [
       "Lane",
-      (state) =>
-        el(
+      (state) => {
+        const lane = el(
           "div",
           { class: "v2-lane v2-scroll" },
           el("div", { class: "v2-lane-heading" }, "Negotiation ", el("span", { class: "v2-count" }, "1")),
           statefulRow(state),
-        ),
+        );
+        lane.tabIndex = 0;
+        return lane;
+      },
     ],
     ["Pane", () => pane({ record, onClose: noop })],
     ["Popover", () => el("div", { class: "v2-popover" }, el("button", { class: "v2-menu-item" }, "Mine"))],
@@ -201,12 +204,15 @@ export function mountStatesGallery({
       if (control) {
         control.dataset.previewState = state;
         if (state === "selected" && !control.matches("input, .v2-btn--primary")) {
-          control.setAttribute("aria-selected", "true");
+          const role = control.getAttribute("role");
+          if (role === "tab" || role === "option") control.setAttribute("aria-selected", "true");
           control.classList.add("is-selected");
         }
-        if (state === "disabled") control.disabled = true;
+        if (state === "disabled") {
+          for (const node of controls) node.disabled = true;
+        }
         if (state === "busy" && control.matches(".v2-card")) {
-          control.setAttribute("aria-grabbed", "true");
+          control.dataset.dragging = "true";
           return el("td", { class: "" }, example, el("div", { class: "v2-drop-slot" }));
         }
       }

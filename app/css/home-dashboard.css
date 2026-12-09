@@ -14,7 +14,7 @@
   color: var(--fg-2);
 }
 .home-topbar-slot time { white-space: nowrap; }
-.home-schedule-toggle, .home-workspace .home-next-meeting { display: none; }
+.home-topbar-slot .home-schedule-toggle:not([hidden]), .home-workspace .home-next-meeting { display: none; }
 
 #appMainSlot:has(.home-v2) > main,
 #appMainSlot .inbox-shell:has(.home-v2),
@@ -151,7 +151,7 @@ summary.home-group-heading { cursor: pointer; }
 }
 
 @container home-sheet (max-width: 1104px) {
-  .home-schedule-toggle { display: inline-flex; }
+  .home-topbar-slot .home-schedule-toggle:not([hidden]) { display: inline-flex; }
   .home-workspace { grid-template-columns: clamp(0px, 44cqw, 400px) minmax(0, 1fr); }
   .home-day-rail { display: none; }
   .home-day-rail[data-expanded] {

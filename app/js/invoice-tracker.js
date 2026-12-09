@@ -183,6 +183,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
   }
   function renderRow(row) {
     const invoiceDay = invoiceDate(row.invoiceDay);
+    const shortDay = invoiceDay.replace(/,\s*\d{4}$/, '');
     const amount = invoiceMoney(row.amount);
     const ageLabel = row.age === null ? '—' : `${row.age} days`;
     const partner = ownerLabel(row.owner);
@@ -194,7 +195,7 @@ export function mountInvoiceTracker({ document, window, client, today=localToday
     }, element('strong', { class: 'v2-row-title', title: row.name }, row.name),
     element('span', { class: 'invoice-sub v2-row-meta' },
       ...(row.splitPending ? [element('span', { class: 'invoice-split' }, SPLIT_PENDING), ' · '] : []), partner,
-      element('span', { class: 'invoice-sub-date' }, ` · ${invoiceDay}`)),
+      element('span', { class: 'invoice-sub-date' }, ` · ${shortDay}`)),
     element('span', { class: 'row-date' }, invoiceDay),
     element('span', { class: 'invoice-state' }, invoiceTag(row)),
     element('span', { class: 'row-age' }, ageLabel),
