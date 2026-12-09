@@ -230,9 +230,9 @@ test("the Deals band matches v2 tokens, navigates by keyboard, avoids overlap, a
           }
           return { count: controls.length, clipped, overlaps };
         });
-        // A phone moves Needs attention into Filter, so its two band rows hold one control fewer.
+        // A phone shows one grouped list, so it drops the view switcher and moves Needs attention into Filter.
         assert.ok(
-          toolbarOverlap.count >= (width > 760 ? 9 : 8),
+          toolbarOverlap.count >= (width > 760 ? 9 : 5),
           "the band renders view, owner, Needs attention, Filter and Display",
         );
         assert.deepEqual(toolbarOverlap.clipped, [], "no band control clips past the viewport");
@@ -253,7 +253,8 @@ test("the Deals band matches v2 tokens, navigates by keyboard, avoids overlap, a
         await page.keyboard.press("Space");
         assert.equal(await allToggle.getAttribute("aria-pressed"), "true");
 
-        await page.locator('#dealView [data-view="list"]').click();
+        if (width > 760) await page.locator('#dealView [data-view="list"]').click();
+        else await page.goto(page.url().replace("view=board", "view=list"));
         await page.locator(".deal-list .deal-row").first().waitFor();
 
         const optionsTrigger = page.locator('#dealDisplayOpen[data-slot="popover-trigger"]');

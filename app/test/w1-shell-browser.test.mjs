@@ -5,7 +5,8 @@ import { readFile, mkdir } from 'node:fs/promises';
 import { createQaServer } from '../scripts/qa-fixture-server.mjs';
 import { fileURLToPath } from 'node:url';
 import { chromium, returnToTab, settles, waitForAsync } from './browser-harness.mjs';
-import { controlFloor } from "./control-floor.ts";
+// v2 controls are 28px with a mouse and 44px on a touch screen; the harness gives phone-wide viewports a touch screen.
+const controlFloor = (width) => (width > 760 ? 28 : 44);
 const root = new URL('../', import.meta.url);
 const contract = (await import("../js/routes.js")).routeContract;
 const primary = navigationItems.filter(item => !item.secondary).map(item => item.label);
@@ -66,14 +67,19 @@ async function open(t, { width = 1440, height = 960, actor = 'joe', live = false
     if (url.pathname === '/auth/login') return route.fulfill({ status: 302, headers: { location: '/' } });
     if (url.pathname.startsWith('/api/') || ['/mcp', '/app-release'].includes(url.pathname)) return route.fulfill({ contentType: 'application/json', body: '{}' });
     if (url.pathname === '/public-shell/session-ended.html') return route.fulfill({contentType:'text/html',body:await readFile(new URL('public-shell/session-ended.html',root),'utf8')});
-    if (minimal && !/\.(?:m?js|css|json)$/.test(url.pathname)) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html data-theme="dark"><head><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><h1 id="viewerWorkspace">Workspace</h1><script type="module" src="/js/app-shell.js"></script></body></html>' });
+    if (minimal && !/\.(?:m?js|css|json)$/.test(url.pathname)) return route.fulfill({ contentType: 'text/html', body: '<!doctype html><html data-theme="dark"><head><link rel="stylesheet" href="/css/tokens.css"><link rel="stylesheet" href="/css/primitives.css"><link rel="stylesheet" href="/css/app-shell.css"></head><body><div id="appShell"></div><h1 id="viewerWorkspace">Workspace</h1><script type="module" src="/js/app-shell.js"></script></body></html>' });
     const file = contract.routes[url.pathname] || url.pathname.slice(1);
     try { return route.fulfill({ body: await readFile(new URL(file, root)), contentType: /\.m?js$/.test(file) ? 'text/javascript' : file.endsWith('.css') ? 'text/css' : file.endsWith('.json') ? 'application/json' : 'text/html' }); }
     catch { return route.fulfill({ status: 404, body: '' }); }
   });
   await page.goto(`http://localhost/?actor=${actor}${live ? '&mode=live' : ''}`);
-  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatar')?.textContent));
+  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatarInitial')?.textContent));
   return { page, errors, consoleErrors, calls };
+}
+// Theme, Color assist and Call mode live in the account menu.
+async function accountItem(page, label) {
+  if (!(await page.locator('#accountMenu').isVisible())) await page.locator('#selfAvatar').click();
+  await page.locator('#accountMenu').getByRole('button', { name: label, exact: true }).click();
 }
 async function connectRecorder(page) {
   await page.locator('#callModeRetry').waitFor({ state: 'attached' });
@@ -96,7 +102,7 @@ test('the live shell verifies identity on boot and return without an idle clock'
     };
   });
   await page.reload();
-  await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J');
+  await page.waitForFunction(() => document.querySelector('#selfAvatarInitial')?.textContent === 'J');
   const sessionReads = () => page.locator('html').getAttribute('data-session-reads');
   assert.equal(await sessionReads(), '1');
   for (const event of ['visibilitychange', 'focus', 'online']) {
@@ -124,9 +130,8 @@ for (const width of [390, 1440]) test(`Ask Doc replaces the old shell controls a
     assert.equal(await page.getByRole('button', { name: 'Search and quick switcher' }).isVisible(), true);
     assert.equal(await page.getByRole('button', { name: 'Open Doc', exact: true }).count(), 0);
     if (theme === 'dark') {
-      if (width === 390) await page.locator('#selfAvatar').click();
-      await page.getByRole('button', { name: 'Dark mode', exact: true }).click();
-      if (width === 390) await page.keyboard.press('Escape');
+      await accountItem(page, 'Dark mode');
+      await page.keyboard.press('Escape');
     }
   }
   assert.equal(calls.some(({ verb }) => ['list-feature-switches', 'list-doc-suggestions', 'submit-doc-request'].includes(verb)), false);
@@ -139,16 +144,16 @@ for (const actor of ['joe','dell']) test(`signed-in ${actor} gets workspace, acc
   const { page, errors, calls } = await open(t, { actor, live: true, minimal: true });
   const name = actor === 'joe' ? 'Joe' : 'Dell';
   assert.equal(await page.locator('#viewerWorkspace').textContent(), `${name}'s Workspace`);
-  assert.equal(await page.locator('#selfAvatar').textContent(), name[0]);
-  await page.getByLabel('Dark mode', {exact:true}).click(); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
-  await page.getByLabel('Color assist', {exact:true}).click();
+  assert.equal(await page.locator('#selfAvatarInitial').textContent(), name[0]);
+  await accountItem(page, 'Dark mode'); assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
+  await accountItem(page, 'Color assist');
   await page.reload(); await page.waitForFunction(() => document.documentElement.dataset.colorAssist === 'on');
   assert.equal(await page.locator('html').getAttribute('data-theme'), 'light');
   await page.locator('#selfAvatar').click(); assert.equal(await page.locator('#accountMenu').isVisible(), true);
   assert.equal(await page.locator('#accountMenu').getByText('Settings', {exact:true}).getAttribute('href'), '/settings');
   await page.keyboard.press('Escape');
-  await page.getByLabel('Dark mode', {exact:true}).click(); assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
-  await page.locator('#selfAvatar').click(); await page.getByText('Profile', {exact:true}).click();
+  await accountItem(page, 'Dark mode'); assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark');
+  await accountItem(page, 'Profile');
   assert.ok((await page.locator('.app-shell-profile').boundingBox()).width > 900);
   await page.getByLabel('Close profile').click(); await page.locator('#selfAvatar').click(); await page.keyboard.press('Escape'); assert.equal(await page.locator('#accountMenu').isVisible(), false);
   assertNoWrites(calls);
@@ -216,20 +221,24 @@ for (const signoutMode of ['timeout-submit', 'timeout-verify']) test(`sign-out r
 
 test('desktop and phone navigation, account and Call mode work with reduced motion', async t => {
   await mkdir(new URL('out/test-artifacts/w1b/regression/', root), { recursive: true });
+  const every = [...primary, ...secondary].sort();
   for (const width of [1440, 390, 320]) await t.test(String(width), async t => {
     const { page, errors, calls } = await open(t, { width, minimal: true, reducedMotion: 'reduce' });
-    assert.deepEqual(await page.locator('.app-shell-navigation > a').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))), primary);
-    await page.getByLabel('More', {exact:true}).click();
-    assert.deepEqual(await page.locator('.app-shell-more-list a').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label'))), secondary);
-    assert.equal(await page.locator('[data-app-nav-item]').count(), primary.length + secondary.length);
-    assert.equal(await page.locator('[data-app-nav-item][href="/tasks"]').count(), 0);
-    const controls = await page.locator('.app-shell-controls').evaluate(el => [...el.querySelectorAll('button')].filter(e => e.offsetParent).map(e => ({ width: e.getBoundingClientRect().width, height: e.getBoundingClientRect().height, transition: getComputedStyle(e).transitionDuration })));
-    assert.ok(controls.every(e => e.width >= controlFloor(width) && e.height >= controlFloor(width))); assert.ok(controls.every(e => e.transition === '0s'));
+    const labels = selector => page.locator(selector).evaluateAll(nodes => nodes.filter(n => !n.hidden).map(n => n.getAttribute('aria-label')));
+    if (width > 760) assert.deepEqual((await labels('#appShellNavigation [data-app-nav-item]')).sort(), every);
+    else {
+      // A phone shows four destinations and More, whose sheet lists every destination.
+      assert.deepEqual(await labels('.app-phone-navigation [data-app-nav-item]'), ['Home', 'Deals', 'Leads', 'Ask Doc']);
+      await page.locator('#appPhoneMore').click();
+      assert.deepEqual((await labels('#appPhoneMoreSheet a')).sort(), every);
+    }
+    assert.equal(await page.locator('[href="/tasks"]').count(), 0);
+    const controls = await page.locator('.app-shell-header button, .app-phone-navigation button').evaluateAll(nodes => nodes.filter(e => e.checkVisibility()).map(e => ({ width: e.getBoundingClientRect().width, height: e.getBoundingClientRect().height, transition: getComputedStyle(e).transitionDuration })));
+    assert.ok(controls.length && controls.every(e => e.width >= controlFloor(width) && e.height >= controlFloor(width)), JSON.stringify(controls)); assert.ok(controls.every(e => e.transition.split(', ').every(d => d === '0s')));
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
     await page.keyboard.press('Escape');
-    if (width <= 760) await page.locator('#selfAvatar').click();
     await connectRecorder(page);
-    await page.getByLabel('Call mode', {exact:true}).click(); await page.waitForFunction(() => document.querySelector('#callModeDialog')?.open);
+    await accountItem(page, 'Call mode'); await page.waitForFunction(() => document.querySelector('#callModeDialog')?.open);
     assert.equal(await page.locator('#callModeConsent').isChecked(), false);
     assert.equal(calls.some(isWriteCall), false, 'opening Call mode never starts recording');
     const box = await page.locator('#callModeDialog').boundingBox(); assert.ok(box.width >= Math.min(900, width - 40));
@@ -247,10 +256,10 @@ test('desktop and phone navigation, account and Call mode work with reduced moti
 
 for (const width of [320, 390]) test(`phone destinations are named, separate 44px targets clear of the safe area at ${width}`, async t => {
   const { page } = await open(t, { width, minimal: true });
-  const bar = await page.locator('.app-shell-navigation > a, .app-shell-more-toggle').evaluateAll(nodes => nodes.map(node => {
+  const bar = await page.locator('.app-phone-navigation > a:not([hidden]), #appPhoneMore').evaluateAll(nodes => nodes.map(node => {
     const label = node.querySelector('.app-shell-nav-label'), box = node.getBoundingClientRect(), text = label.getBoundingClientRect();
     return {
-      name: node.getAttribute('aria-label'),
+      name: node.getAttribute('aria-label') ?? label.innerText.trim(),
       shown: label.innerText.trim(),
       labelVisible: text.width > 8 && text.height > 8 && getComputedStyle(label).clipPath === 'none',
       labelFits: text.left >= box.left && text.right <= box.right,
@@ -261,34 +270,32 @@ for (const width of [320, 390]) test(`phone destinations are named, separate 44p
       bottom: box.bottom,
     };
   }));
-  assert.deepEqual(bar.map(item => item.shown), ['Home', 'Deals', 'Leads', 'Marketing', 'Vendors', 'More']);
+  assert.deepEqual(bar.map(item => item.shown), ['Home', 'Deals', 'Leads', 'Ask Doc', 'More']);
   assert.ok(bar.every(item => item.labelVisible), 'every phone destination shows its name');
   assert.deepEqual(bar.filter(item => !item.labelFits).map(item => item.name), [], 'labels fit their targets');
   assert.ok(bar.every(item => item.width >= 44 && item.height >= 44), 'each target is at least 44px');
   for (const [i, item] of bar.entries()) if (i) assert.ok(item.left >= bar[i - 1].right, `${item.name} does not overlap ${bar[i - 1].name}`);
-  const avatar = await page.locator('#selfAvatar').boundingBox();
-  assert.ok(bar.at(-1).right <= avatar.x, 'destinations stop before the account control');
   assert.ok(bar.every(item => item.bottom <= 960), 'targets stay inside the viewport');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.locator('.app-shell-navigation > a').first().focus();
-  const order = [await page.evaluate(() => document.activeElement.getAttribute('aria-label'))];
-  for (let i = 0; i < bar.length - 1; i++) { await page.keyboard.press('Tab'); order.push(await page.evaluate(() => document.activeElement.getAttribute('aria-label'))); }
-  assert.deepEqual(order, ['Home', 'Deals', 'Leads', 'Marketing', 'Vendors', 'More'], 'keyboard order follows the visible order');
+  await page.locator('.app-phone-navigation > a:not([hidden])').first().focus();
+  const order = [await page.evaluate(() => document.activeElement.textContent.trim())];
+  for (let i = 0; i < bar.length - 1; i++) { await page.keyboard.press('Tab'); order.push(await page.evaluate(() => document.activeElement.textContent.trim())); }
+  assert.deepEqual(order, ['Home', 'Deals', 'Leads', 'Ask Doc', 'More'], 'keyboard order follows the visible order');
 });
 
 // 200% browser zoom on a 1280x960 window is a 640x480 CSS-pixel viewport.
 test('at 200% zoom exactly the active destination is current and the bar stays usable', async t => {
   const { page } = await open(t, { width: 640, height: 480, minimal: true });
-  const current = () => page.locator('[data-app-nav-item][aria-current], [data-app-nav-item][aria-selected]').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+  const current = () => page.locator('.app-phone-navigation [aria-current]:not([hidden])').evaluateAll(nodes => nodes.map(n => n.textContent.trim()));
   assert.deepEqual(await current(), ['Home'], 'only Home is current on the home route');
-  const bar = await page.locator('.app-shell-navigation > a, .app-shell-more-toggle').evaluateAll(nodes => nodes.map(n => { const b = n.getBoundingClientRect(); return { name: n.getAttribute('aria-label'), width: b.width, height: b.height, left: b.left, right: b.right, visible: !!n.offsetParent }; }));
+  const bar = await page.locator('.app-phone-navigation > a:not([hidden]), #appPhoneMore').evaluateAll(nodes => nodes.map(n => { const b = n.getBoundingClientRect(); return { name: n.getAttribute('aria-label'), width: b.width, height: b.height, left: b.left, right: b.right, visible: !!n.offsetParent }; }));
   assert.ok(bar.every(item => item.visible && item.width >= 44 && item.height >= 44), 'every destination stays visible at 44px');
   for (const [i, item] of bar.entries()) if (i) assert.ok(item.left >= bar[i - 1].right, `${item.name} does not overlap ${bar[i - 1].name}`);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no horizontal scroll at 200% zoom');
   await page.getByRole('button', { name: 'More', exact: true }).click();
-  await page.getByRole('link', { name: 'Calendar', exact: true }).click();
+  await page.getByRole('dialog', { name: 'More destinations' }).getByRole('link', { name: 'Calendar', exact: true }).click();
   await page.waitForURL(/\/calendar/);
-  assert.deepEqual(await current(), ['Calendar'], 'only Calendar is current after navigating');
+  assert.deepEqual(await current(), ['More'], 'More is current for a destination outside the bar');
 });
 
 test('workspace pages have global controls and the old client portal bookmark fits desktop and phone', async t => {
@@ -302,7 +309,7 @@ test('workspace pages have global controls and the old client portal bookmark fi
         assert.equal(await page.getByRole('link', { name: 'Deals', exact: true }).getAttribute('href'), '/deals');
         assert.equal(await page.locator('#appShell, #selfAvatar, #callModeButton, #colorAssistButton').count(), 0);
       } else {
-        await page.waitForFunction(() => document.querySelector('#selfAvatar')?.textContent === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
+        await page.waitForFunction(() => document.querySelector('#selfAvatarInitial')?.textContent === 'J').catch(error => { error.message = `${path} ${width}px identity: ${error.message}`; throw error; });
         assert.equal(await page.getByLabel('Dark mode',{exact:true}).count(),1,path); assert.equal(await page.locator('#callModeButton').count(),1,path); assert.equal(await page.locator('#colorAssistButton').count(),1,path);
         assert.equal(await page.locator('[data-pref="density"], [data-pref="motion"]').count(),0,path);
       }
@@ -336,7 +343,7 @@ test('PR182 account portal preserves immediate forward and return keyboard paths
   await page.locator('#selfAvatar').focus();
   await page.keyboard.press('Enter');
   await page.keyboard.press('Tab');
-  assert.equal(await page.locator('#accountProfile').evaluate(n => document.activeElement === n), true);
+  assert.equal(await page.locator('#accountMenu [data-pref="theme"]').evaluate(n => document.activeElement === n), true, 'Tab enters the menu at its first item');
   await page.keyboard.press('Shift+Tab');
   assert.equal(await page.locator('#selfAvatar').evaluate(n => document.activeElement === n), true);
   assert.equal(await page.locator('#accountMenu').isVisible(), false);
@@ -419,10 +426,12 @@ for (const [width, height] of [[390, 960], [1440, 960], [390, 600], [390, 700]])
   await entry.click();
   await guide.waitFor();
   assert.equal(await guide.getByRole('button', { name: 'Back', exact: true }).isDisabled(), true);
+  // A phone's bar has no Marketing, so its guide skips that step.
+  const destination = href => `[data-app-nav-item][href="${href}"]:not([hidden])`;
   const steps = [
-    ['Home', '[data-app-nav-item][href="/"]'], ['Deals', '[data-app-nav-item][href="/deals"]'],
-    ['Leads', '[data-app-nav-item][href="/leads"]'], ['Marketing', '[data-app-nav-item][href="/marketing"]'],
-    ['Call mode', '#callModeButton'],
+    ['Home', destination('/')], ['Deals', destination('/deals')], ['Leads', destination('/leads')],
+    ...(width > 760 ? [['Marketing', destination('/marketing')]] : []),
+    ['Ask Doc', '#askDocLink'], ['Call mode', '#callModeButton'],
   ];
   for (const [index, [title, selector]] of steps.entries()) {
     assert.equal(await page.locator(selector).count(), 1, `${title} target exists`);
@@ -443,7 +452,7 @@ for (const [width, height] of [[390, 960], [1440, 960], [390, 600], [390, 700]])
     await mkdir(new URL('out/test-artifacts/walkthrough/', root), { recursive: true });
     await page.locator(selector).evaluate(async node => { await Promise.all(node.getAnimations().map(animation => animation.finished)); });
     assert.equal(await page.locator(selector).evaluate(node => getComputedStyle(node).outlineStyle), 'solid');
-    if (index === 0 || index === 4) await page.screenshot({ path: fileURLToPath(new URL(`out/test-artifacts/walkthrough/${width}-${height}-${index}.png`, root)) });
+    if (index === 0 || index === steps.length - 1) await page.screenshot({ path: fileURLToPath(new URL(`out/test-artifacts/walkthrough/${width}-${height}-${index}.png`, root)) });
     if (index === 1) {
       await guide.getByRole('button', { name: 'Back', exact: true }).click();
       await guide.getByRole('heading', { name: 'Home', exact: true }).waitFor();
@@ -534,7 +543,7 @@ test('walkthrough measures Ask Doc after making room when the window turns betwe
   await page.locator('#selfAvatar').click();
   await page.getByRole('button', { name: 'How DoctorCRE works', exact: true }).click();
   const guide = page.getByRole('dialog', { name: 'How DoctorCRE works', exact: true });
-  for (let index = 0; index < 4; index++) await guide.getByRole('button', { name: 'Next', exact: true }).click();
+  for (let index = 0; index < 3; index++) await guide.getByRole('button', { name: 'Next', exact: true }).click();
   await guide.getByRole('heading', { name: 'Ask Doc', exact: true }).waitFor();
   const placement = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => {
     const node = document.querySelector('[data-walkthrough]'), box = node.getBoundingClientRect();
@@ -556,15 +565,14 @@ for (const actor of ['joe', 'dell']) test(`first verified ${actor} sign-in opens
   await guide.waitFor();
   await guide.getByRole('heading', { name: 'Home', exact: true }).waitFor();
   await connectRecorder(page);
-  await page.waitForFunction(() => document.querySelector('[data-walkthrough] [data-progress]')?.textContent === '1 of 5');
+  await page.waitForFunction(() => /^1 of [56]$/.test(document.querySelector('[data-walkthrough] [data-progress]')?.textContent ?? ''));
   await mkdir(new URL('out/test-artifacts/walkthrough/', root), { recursive: true });
   await page.screenshot({ path: fileURLToPath(new URL(`out/test-artifacts/walkthrough/first-signin-${actor}.png`, root)) });
   await guide.getByRole('button', { name: 'Skip walkthrough' }).click();
   assert.equal(await guide.count(), 0);
-  await page.locator('#selfAvatar').click();
-  await page.getByLabel('Dark mode', { exact: true }).click();
+  await accountItem(page, 'Dark mode');
   await page.reload();
-  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatar')?.textContent));
+  await page.waitForFunction(() => ['J','D'].includes(document.querySelector('#selfAvatarInitial')?.textContent));
   await page.waitForLoadState('networkidle');
   assert.equal(await guide.count(), 0, 'theme changes and reload preserve the first-use preference');
   await page.locator('#selfAvatar').click();
@@ -582,8 +590,9 @@ test('a returning partner does not suppress another partner’s first Home walkt
   const guide = page.getByRole('dialog', { name: 'How DoctorCRE works', exact: true });
   await guide.waitFor();
   await connectRecorder(page);
-  for (let index = 0; index < 4; index++) await guide.getByRole('button', { name: 'Next', exact: true }).click();
-  assert.equal(await guide.locator('[data-progress]').textContent(), '5 of 5');
+  const total = Number((await guide.locator('[data-progress]').textContent()).split(' of ')[1]);
+  for (let index = 1; index < total; index++) await guide.getByRole('button', { name: 'Next', exact: true }).click();
+  assert.equal(await guide.locator('[data-progress]').textContent(), `${total} of ${total}`);
   await guide.getByRole('button', { name: 'Done', exact: true }).click();
   await page.locator('#selfAvatar').click();
   await page.getByRole('button', { name: 'Sign out', exact: true }).click();
@@ -665,7 +674,8 @@ for (const hasTouch of [false, true]) test(`rail footer controls stay separated 
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
     const a = await plus.boundingBox(), b = await avatar.boundingBox();
     assert.ok(a && b);
-    assert.deepEqual([a.width, a.height, b.width, b.height], Array(4).fill(hasTouch ? 44 : 32));
+    const floor = hasTouch ? 44 : 28;
+    assert.ok([a.width, a.height, b.width, b.height].every(size => size >= floor), JSON.stringify([a, b]));
     assert.ok(b.y - (a.y + a.height) >= 8, 'footer controls have breathing room');
     assert.ok(Math.abs(a.x + a.width / 2 - b.x - b.width / 2) < 1, 'footer controls align');
     await plus.click();
@@ -674,7 +684,7 @@ for (const hasTouch of [false, true]) test(`rail footer controls stay separated 
     await avatar.click();
     assert.equal(await page.locator('#accountMenu').isVisible(), true);
     await page.keyboard.press('Escape');
-    if (theme === 'dark') await page.getByLabel('Dark mode', { exact: true }).click();
+    if (theme === 'dark') await accountItem(page, 'Dark mode');
   }
 });
 
@@ -682,12 +692,12 @@ for (const height of [340, 360]) test(`rail footer stays visible at 1280x${heigh
   const { page } = await open(t, { width: 1280, height, live: true });
   for (const theme of ['dark', 'light']) {
     assert.equal(await page.locator('html').getAttribute('data-theme'), theme);
-    const home = page.locator('.app-shell-navigation > a').first();
+    const home = page.locator('#appShellNavigation a[data-app-nav-item]').first();
     await home.focus();
     await page.keyboard.press('Shift+Tab');
     await page.keyboard.press('Tab');
     const outline = await home.evaluate(node => {
-      const menu = node.closest('.app-shell-menu').getBoundingClientRect();
+      const menu = node.closest('#appShellNavigation').getBoundingClientRect();
       const rect = node.getBoundingClientRect();
       const style = getComputedStyle(node);
       const reach = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
@@ -700,24 +710,25 @@ for (const height of [340, 360]) test(`rail footer stays visible at 1280x${heigh
     });
     assert.ok(outline.visible && outline.top >= 0 && outline.left >= 0 && outline.right >= 0,
       `Home focus outline fits inside the scrolling menu: ${JSON.stringify(outline)}`);
-    const boxes = await page.locator('.app-shell-controls :is(.quick-add-trigger, #selfAvatar)').evaluateAll(nodes => nodes.map(node => {
+    const boxes = await page.locator('.app-shell-header :is(.quick-add-trigger, #selfAvatar)').evaluateAll(nodes => nodes.map(node => {
       const r = node.getBoundingClientRect();
       return { top: r.top, bottom: r.bottom, left: r.left, right: r.right };
     }));
     assert.equal(boxes.length, 2);
     for (const box of boxes) assert.ok(box.top >= 0 && box.bottom <= height && box.left >= 0 && box.right <= 1280, 'control fits viewport');
     assert.ok(boxes[1].top - boxes[0].bottom >= 8, 'controls are separated');
-    if (theme === 'dark') await page.getByLabel('Dark mode', { exact: true }).click();
+    if (theme === 'dark') await accountItem(page, 'Dark mode');
   }
 });
 
 test('touch bottom bar retains its controls at 820px', async t => {
   const { page } = await open(t, { width: 820, height: 600, hasTouch: true, live: true });
-  const controls = page.locator('.app-shell-controls');
-  assert.equal(await controls.evaluate(node => getComputedStyle(node).flexDirection), 'row');
-  const avatar = page.locator('#selfAvatar');
+  const bar = page.locator('.app-phone-navigation');
+  assert.equal(await bar.evaluate(node => getComputedStyle(node).flexDirection), 'row');
+  const barBox = await bar.boundingBox();
+  assert.ok(barBox && Math.round(barBox.y + barBox.height) === 600, JSON.stringify(barBox));
   const round = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--radius-round').trim());
-  assert.equal(await avatar.evaluate(node => getComputedStyle(node).borderRadius), round);
-  const box = await avatar.boundingBox();
+  assert.equal(await page.locator('#selfAvatarInitial').evaluate(node => getComputedStyle(node).borderRadius), round);
+  const box = await page.locator('#selfAvatar').boundingBox();
   assert.ok(box && box.y >= 0 && box.y + box.height <= 600);
 });

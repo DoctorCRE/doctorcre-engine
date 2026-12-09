@@ -397,12 +397,13 @@ async function openDeal(
   return { page, errors, writes };
 }
 
-/** Scroll the page or Command Center would need: page, main pane and each column, in px. */
-const overflow = (page: Page) =>
-  page.evaluate(() => {
+/** Scroll the page or Command Center would need: page, main pane and each column, in px.
+ *  A laptop shorter than 1440x900 may scroll a column inside itself, never the page. */
+const overflow = (page: Page, { columns: withColumns = true } = {}) =>
+  page.evaluate((withColumns) => {
     const main = document.querySelector(".app-layout-main");
     const root = document.documentElement;
-    const columns = [...document.querySelectorAll(".dcc-col")];
+    const columns = withColumns ? [...document.querySelectorAll(".dcc-col")] : [];
     return {
       vertical: Math.max(
         root.scrollHeight - root.clientHeight,
@@ -415,7 +416,7 @@ const overflow = (page: Page) =>
         ...columns.map((column) => column.scrollWidth - column.clientWidth),
       ),
     };
-  });
+  }, withColumns);
 
 test("the Command Center fits a computer screen with no scroll on every phase", async (t) => {
   const browser = await chromium.launch();
@@ -437,7 +438,11 @@ test("the Command Center fits a computer screen with no scroll on every phase", 
           assert.equal(await tabs.count(), 6);
           for (let n = 0; n < 6; n += 1) {
             await tabs.nth(n).click();
-            assert.deepEqual(await overflow(page), { vertical: 0, horizontal: 0 }, `phase ${n + 1} fits`);
+            assert.deepEqual(
+              await overflow(page, { columns: height >= 900 }),
+              { vertical: 0, horizontal: 0 },
+              `phase ${n + 1} fits`,
+            );
           }
           assert.deepEqual(errors, []);
         });
@@ -480,7 +485,7 @@ test("the deal header's tabs, facts and signing date never overlap, with all six
           return pairs;
         });
         assert.deepEqual(overlap, []);
-        assert.deepEqual(await overflow(page), { vertical: 0, horizontal: 0 });
+        assert.deepEqual(await overflow(page, { columns: height >= 900 }), { vertical: 0, horizontal: 0 });
       });
 });
 

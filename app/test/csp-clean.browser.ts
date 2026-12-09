@@ -77,6 +77,10 @@ test("Charts and Deals run under the Worker CSP", async (t) => {
         );
         await page.exposeFunction("recordCspViolation", (violation: string) => violations.push(violation));
         await page.addInitScript(() => {
+          localStorage.setItem(
+            "doctorcre.visual-preferences",
+            JSON.stringify({ walkthroughSeen: { joe: true, dell: true } }),
+          );
           document.addEventListener("securitypolicyviolation", (event) => {
             Reflect.get(
               window,

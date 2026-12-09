@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFile, mkdir } from 'node:fs/promises';
 import { chromium, animationsSettled } from './browser-harness.mjs';
 import { ownedFixtureServer as fixtureServer } from './fixture-probe.ts';
-import { controlFloor } from "./control-floor.ts";
+// v2 controls are 28px with a mouse and 44px on a touch screen; the harness gives phone-wide viewports a touch screen.
+const controlFloor = (width) => (width > 760 ? 28 : 44);
 
 for (const width of [390, 1280]) for (const theme of ['light', 'dark']) {
   test(`creation choices and locked fields stay readable at ${width}px ${theme}`, async t => {

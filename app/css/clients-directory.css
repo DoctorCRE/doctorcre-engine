@@ -72,13 +72,15 @@
   padding: 0;
   list-style: none;
 }
-body[data-directory="vendors"] .record-list { --row-columns: minmax(10rem, 2fr) minmax(0, 1fr) 5.5rem 10.5rem 8.5rem 28px; }
+/* :where keeps the vendors columns below the selection columns, which add the checkbox's 24px. */
+:where(body[data-directory="vendors"]) .record-list { --row-columns: minmax(10rem, 2fr) minmax(0, 1fr) 5.5rem 10.5rem 8.5rem 28px; }
 .record-list:has(.directory-select) { --row-columns: 24px minmax(10rem, 2fr) minmax(0, 1fr) 5.5rem 10.5rem 8.5rem 28px; }
 .record-list > li { display: grid; grid-template-columns: var(--row-columns); align-items: center; column-gap: var(--space-3); padding-inline: var(--space-3); }
 .list-head, .group-heading { position: sticky; z-index: var(--z-sticky); min-block-size: 32px; background-color: var(--bg-sheet); }
 .list-head { inset-block-start: 0; color: var(--fg-3); font-size: var(--font-size-small); }
 .list-head > * { grid-row: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.record-list:has(.directory-select) .list-head > :first-child { grid-column-start: 2; }
+/* The checkbox column has no heading; holding it keeps every heading over its own column. */
+.record-list:has(.directory-select) .list-head::before { content: ""; grid-area: 1 / 1; }
 .column-sort { appearance: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .column-sort:hover, .column-sort.on { color: var(--fg-1); }
 .column-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-1); }
@@ -88,8 +90,9 @@ body[data-directory="vendors"] .record-list { --row-columns: minmax(10rem, 2fr) 
 .record-item:hover { background-color: var(--hover); }
 .record-item.is-selected { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); --fg-3: var(--fg-2); }
 .record-item:has(> .record-row:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
-.record-row { display: grid; grid-column: span 4; grid-template-columns: subgrid; align-items: center; min-block-size: 36px; color: var(--fg-2); text-decoration: none; }
-body[data-directory="vendors"] .record-row { grid-column: span 5; }
+.record-row { display: grid; grid-column-end: span 4; grid-template-columns: subgrid; align-items: center; min-block-size: 36px; color: var(--fg-2); text-decoration: none; }
+/* The span sits on the end line, so a selection column can move the start without losing it. */
+body[data-directory="vendors"] .record-row { grid-column-end: span 5; }
 .record-list:has(.directory-select) .record-row { grid-column-start: 2; }
 .record-row:focus-visible { outline: none; }
 .record-row > *, .client-deals { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

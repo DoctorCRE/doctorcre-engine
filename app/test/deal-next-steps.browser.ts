@@ -838,8 +838,13 @@ test("Decide now opens the handed-off workflow proposal and selects its decision
     workflowWith: "filing",
   });
   await page.goto(new URL("/updates?mode=live&updates=decide", page.url()).href);
+  // The ask opens in the reading pane beside the list; its link is there.
   const row = page.locator("#feedList").getByRole("listitem").filter({ hasText: "Sample workflow handoff" });
-  const href = await row.getByRole("link", { name: "Open proposal" }).getAttribute("href", { timeout: 5000 });
+  await row.getByRole("button", { name: "Sample workflow handoff", pressed: true }).waitFor({ timeout: 5000 });
+  const href = await page
+    .locator("#updatePane")
+    .getByRole("link", { name: "Open proposal" })
+    .getAttribute("href", { timeout: 5000 });
   assert.ok(href);
   const dealDestination = new URL(`/deals?deal=${dealId}&proposal=${workflow.proposal_id}`, page.url());
   await page.route(dealDestination.href, async (route) => {

@@ -594,6 +594,7 @@ function Inbox({
     setNotice(message);
   }, []);
   const meetingOutcomes = useMeetingOutcomes(meetings.data, meetingDay, handledMeetings);
+  const queueKnown = !query.isPending && !query.isError && !meetings.isPending && !meetings.isError;
   const scheduleModalRows = useMeetingRows(meetings.data, meetingDay);
   useEffect(() => {
     if (!redesigned) return;
@@ -2286,9 +2287,13 @@ function Inbox({
                   Critical dates unavailable.
                 </p>
               )}
-              {!visibleMoves.length && phone && !query.isPending && !query.isError && (
-                <p className="home-read-message">No open moves</p>
+              {meetings.isError && (
+                <p className="home-read-message" role="status">
+                  Meeting reviews unavailable.
+                </p>
               )}
+              {/* Meeting reviews are moves too, so the queue is empty only once they have been read. */}
+              {!visibleMoves.length && phone && queueKnown && <p className="home-read-message">No open moves</p>}
             </div>
           </section>
           <section className="home-focus" aria-label="Selected move">
@@ -2297,7 +2302,7 @@ function Inbox({
             ) : (
               <div className="home-focus-empty">
                 <div className="home-band" />
-                {!query.isPending && !query.isError && (
+                {queueKnown && (
                   <>
                     <p>No open moves</p>
                     <NextMeeting rows={scheduleModalRows} today={meetingDay} />
