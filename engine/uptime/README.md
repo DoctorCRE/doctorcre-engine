@@ -42,7 +42,13 @@ Three failing samples in consecutive monitored minutes open one incident. The Wo
 The [edge liveness workflow](../../.github/workflows/edge-liveness.yml) checks
 the production App release, Engine `/health`, and the share root at 05:10,
 11:10, 17:10, and 23:10 UTC. Set `DOCTORCRE_LIVENESS_ENGINE_ORIGIN` to the
-production Engine HTTPS origin.
+production Engine HTTPS origin. The `liveness` job uses the `main`-only
+`liveness` GitHub Environment for its secrets
+(`DOCTORCRE_LIVENESS_ACCESS_CLIENT_ID`, `DOCTORCRE_LIVENESS_ACCESS_CLIENT_SECRET`
+and `DOCTORCRE_LIVENESS_HEALTHCHECKS_PING_URL`). Keep
+`DOCTORCRE_EDGE_LIVENESS_ENABLED` a repository-level variable: GitHub evaluates
+the job's `if:` before it loads environment variables, so an environment-level
+value reads empty and silently skips every scheduled run.
 
 To include the read-only cadence probe, set
 `DOCTORCRE_LIVENESS_ENGINE_JOBS_ORIGIN` and the dedicated Access token secrets

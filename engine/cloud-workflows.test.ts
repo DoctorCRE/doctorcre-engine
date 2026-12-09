@@ -34,9 +34,10 @@ function runShell(command: string, env: Record<string, string>) {
 	);
 }
 
-for (const [name, job, schedule, enabled, secrets] of [
+for (const [name, job, environment, schedule, enabled, secrets] of [
 	[
 		"backup-nightly",
+		"backup",
 		"backup",
 		"35 2 * * *",
 		"CLOUD_BACKUP",
@@ -50,6 +51,7 @@ for (const [name, job, schedule, enabled, secrets] of [
 	[
 		"edge-liveness",
 		"liveness",
+		"liveness",
 		"10 5,11,17,23 * * *",
 		"EDGE_LIVENESS",
 		[
@@ -59,7 +61,7 @@ for (const [name, job, schedule, enabled, secrets] of [
 		],
 	],
 ] as const) {
-	test(`${name} preserves its schedule and fences scheduled access behind the cutover variable`, () => {
+	test(`${name} preserves its schedule and fences scheduled access behind its protected environment and the cutover variable`, () => {
 		const source = workflow(name);
 		assert.match(
 			source,
@@ -68,7 +70,7 @@ for (const [name, job, schedule, enabled, secrets] of [
 		assert.equal(source.match(/cron: "([^"]+)"/)?.[1], schedule);
 		assert.ok(
 			source.includes(
-				`jobs:\n  ${job}:\n    if: github.event_name == 'workflow_dispatch' || vars.DOCTORCRE_${enabled}_ENABLED == 'true'\n`,
+				`jobs:\n  ${job}:\n    environment: ${environment}\n    if: github.event_name == 'workflow_dispatch' || vars.DOCTORCRE_${enabled}_ENABLED == 'true'\n`,
 			),
 		);
 		assert.deepEqual(
@@ -91,6 +93,28 @@ test("only the encrypted backup is uploaded, with 3 days of retention", () => {
 		source,
 		/path: \$\{\{ runner\.temp \}\}\/doctorcre-backup\.dump\.age\n {10}if-no-files-found: error\n {10}retention-days: 3/,
 	);
+});
+
+test("the encrypted backup skips the public Actions artifact once R2 is configured", () => {
+	assert.match(
+		workflow("backup-nightly"),
+		/- name: Upload encrypted backup\n {8}if: vars\.DOCTORCRE_BACKUP_R2_BUCKET == ''\n/,
+	);
+});
+
+test("the privacy corpus is read only by the protected push and merge queue job", () => {
+	const source = workflow("check");
+	assert.equal(source.split("secrets.DOCTORCRE_PRIVACY_CORPUS_JSON").length, 2);
+	const job = source.split("\n  app-privacy:\n")[1]?.split("\n\n")[0];
+	assert.ok(job, "app-privacy job missing");
+	assert.match(job, /^ {4}environment: privacy$/m);
+	assert.ok(
+		job.includes(
+			"if: needs.changes.outputs.app == 'true' && (github.event_name == 'merge_group' || github.event_name == 'push')",
+		),
+	);
+	assert.match(job, /secrets\.DOCTORCRE_PRIVACY_CORPUS_JSON/);
+	assert.match(source, /^ {8}app-privacy,$/m);
 });
 
 test("edge liveness runs the shared probe from the workflow entry point", () => {
