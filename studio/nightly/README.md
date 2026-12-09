@@ -165,8 +165,12 @@ rehearsing the deployment. [PostgreSQL pg_restore](https://www.postgresql.org/do
 ### Verify the cloud backup before cutover
 
 The [Nightly cloud backup](../../.github/workflows/backup-nightly.yml) runs at
-02:35 UTC in the protected `backup` environment. Keep its secrets and variables
-there. Until R2 archiving is configured, it uploads the age-encrypted PostgreSQL
+02:35 UTC. The `backup` job uses the `main`-only `backup` GitHub Environment for
+its secrets (`DOCTORCRE_BACKUP_DATABASE_URL`, `DOCTORCRE_BACKUP_AGE_RECIPIENT` and
+the R2 credentials). Keep `DOCTORCRE_CLOUD_BACKUP_ENABLED` a repository-level
+variable: GitHub evaluates the job's `if:` before it loads environment variables,
+so an environment-level value reads empty and silently skips every scheduled run
+while manual dispatch still passes. Until R2 archiving is configured, it uploads the age-encrypted PostgreSQL
 archive as an Actions artifact kept for 3 days. Once `DOCTORCRE_BACKUP_R2_BUCKET`
 is set, it skips that upload so the archive is not stored on the public
 repository's Actions storage.
