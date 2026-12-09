@@ -68,7 +68,8 @@ for(const width of [1440,390])test(`W5 rendered directories, and a vendor docked
   // A computer docks the vendor beside the table; a phone opens it as a bottom sheet over the list.
   const phone=width<768,frame=page.locator(phone?'dialog#recordSheet[open]':'#recordPanel');
   assert.equal(await page.locator('#recordPanel').evaluate(el=>el.closest('dialog:modal')!==null),phone);
-  await frame.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished)));
+  // A re-render can cancel an entrance animation; a cancelled one has settled.
+  await frame.evaluate(node=>Promise.all(node.getAnimations({subtree:true}).map(animation=>animation.finished.catch(()=>null))));
   const box=await frame.boundingBox();
   assert.ok(phone?box.width>=width*.95:Math.round(box.width)===400,'the pane is 400px; a phone sheet spans the screen');
   await page.screenshot({animations:'disabled',path:`out/test-artifacts/w5/vendor-overview-${width}.png`});
