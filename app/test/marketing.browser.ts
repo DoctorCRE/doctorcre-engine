@@ -2256,8 +2256,11 @@ for (const layout of viewports)
     assert.equal(await safeZones.getAttribute("aria-pressed"), "false");
     assert.equal(await zones.count(), 0);
 
+    await safeZones.click();
+    await zones.first().waitFor();
     await loadVideo(page, 1920, 1080);
     await safeZones.waitFor({ state: "detached" });
+    assert.equal(await zones.count(), 0, "the zones leave with the button when the video turns out landscape");
     assert.ok(await noOverflow(page), "no horizontal overflow");
   });
 

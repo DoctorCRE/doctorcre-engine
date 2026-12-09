@@ -220,7 +220,9 @@ function Reel({
         playsInline
         preload="metadata"
         aria-label={label}
-        onLoadedMetadata={(event) => onShape(event.currentTarget.videoHeight / event.currentTarget.videoWidth >= 1.7)}
+        onLoadedMetadata={({ currentTarget: { videoWidth, videoHeight } }) =>
+          onShape(videoWidth > 0 && videoHeight / videoWidth >= 1.7)
+        }
       >
         {/* The Engine stores no caption file for post media, so the track is empty. */}
         <track kind="captions" />
@@ -539,7 +541,10 @@ export function Review({
   const reel = Boolean(slide && isVideo(slide) && vertical);
   // Each video reports its own shape once it loads, so another slide never inherits the last one's.
   const showSlide = (next: number) => {
-    if (next !== slideIndex) setVertical(false);
+    if (next !== slideIndex) {
+      setVertical(false);
+      setSafeZones(false);
+    }
     setIndex(next);
   };
   const annotatedImage = post.media.find(({ position }) => position === annotationPosition);
@@ -745,7 +750,7 @@ export function Review({
           post={post}
           index={slideIndex}
           setIndex={showSlide}
-          safeZones={safeZones}
+          safeZones={reel && safeZones}
           onShape={setVertical}
           onAnnotate={open && image && !busy ? () => annotate(image.position) : undefined}
         />
