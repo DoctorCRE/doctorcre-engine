@@ -177,11 +177,18 @@ test("both seats see the same deals board and deal pages, without the other's pr
 			assert.match(page, /Harbor Dental|Pinecrest Clinic/);
 			assertPrivate(seat, page, `deal ${deal}`);
 		}
-		await read(
+		// Each email is filed to the other partner's deal, so these are the real filed pairs.
+		const own = await read(
 			seat,
-			`deals/${deals[other[seat]]}/emails/${emails[other[seat]]}`,
-			404,
+			`deals/${deals[other[seat]]}/emails/${emails[seat]}`,
 		);
+		assert.ok(own.includes(secret[seat]), `${seat} own mail body missing`);
+		const foreign = await read(
+			seat,
+			`deals/${deals[seat]}/emails/${emails[other[seat]]}`,
+		);
+		assert.deepEqual(JSON.parse(foreign), { thread: [] });
+		assertPrivate(seat, foreign, "other seat's filed email");
 	}
 });
 
