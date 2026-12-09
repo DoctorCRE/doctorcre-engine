@@ -1,4 +1,5 @@
 import { sql, type Transaction } from "kysely";
+import { portalMailSender } from "../client-portal/mail.ts";
 import type { NoticeBindings } from "../client-portal/notices.ts";
 import { failureKind } from "../failure.ts";
 import { nextTransaction } from "../next-connection.ts";
@@ -26,7 +27,10 @@ export function deliveryAction({ existing }: { existing: Delivery | null }) {
 
 type RadarMailBindings = Pick<
 	NoticeBindings,
-	"DATABASE_WRITER" | "PORTAL_MAIL"
+	| "DATABASE_WRITER"
+	| "PORTAL_MAIL"
+	| "PORTAL_MAIL_SENDER"
+	| "ENGINE_ENVIRONMENT"
 > & {
 	PARTNER_APP_ORIGIN?: string;
 };
@@ -46,6 +50,7 @@ export async function runTerritoryRadar(env: RadarMailBindings, at: Date) {
 	const writer = env.DATABASE_WRITER?.connectionString;
 	if (!writer) return;
 	const { PORTAL_MAIL: mail, PARTNER_APP_ORIGIN: origin } = env;
+	const sender = portalMailSender(env);
 	const weekOf = radarWeekOf({ at });
 	const snapshot = await mailTransaction(writer, (tx) =>
 		storeSnapshot(tx, weekOf, at),
@@ -66,6 +71,7 @@ export async function runTerritoryRadar(env: RadarMailBindings, at: Date) {
 		await deliverToPartner({
 			writer,
 			mail,
+			sender,
 			origin,
 			at,
 			snapshot,
@@ -79,6 +85,7 @@ export async function runTerritoryRadar(env: RadarMailBindings, at: Date) {
 async function deliverToPartner({
 	writer,
 	mail,
+	sender,
 	origin,
 	at,
 	snapshot: { id, payload },
@@ -87,6 +94,7 @@ async function deliverToPartner({
 }: {
 	writer: string;
 	mail: NonNullable<RadarMailBindings["PORTAL_MAIL"]>;
+	sender: string;
 	origin: string;
 	at: Date;
 	snapshot: NonNullable<Awaited<ReturnType<typeof storeSnapshot>>>;
@@ -116,7 +124,7 @@ async function deliverToPartner({
 			to: address,
 			from: {
 				name: "DoctorCRE Territory Radar",
-				email: "portal@doctorcre.com",
+				email: sender,
 			},
 		});
 	} catch (error) {

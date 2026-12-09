@@ -324,6 +324,31 @@ test("CP8 client messages land once in Activity and Home, and notices stay gener
 	);
 
 	await t.test(
+		"staging notices and invites leave from the staging sender",
+		async () => {
+			env.ENGINE_ENVIRONMENT = "staging";
+			sent.length = 0;
+			const id = await sendPartnerMessage(
+				connectionString,
+				deal,
+				owner,
+				"Example staging reply",
+			);
+			assert.ok(id);
+			await sendMessageNotices(env, id);
+			await sendPortalInvite(env, deal, contactA);
+			await db.query("delete from save_receipt where verb = 'portal-invite'");
+			delete env.ENGINE_ENVIRONMENT;
+			assert.equal(sent.length, 3);
+			for (const message of sent)
+				assert.deepEqual(message.from, {
+					name: "DoctorCRE Client Portal",
+					email: "portal-staging@doctorcre.com",
+				});
+		},
+	);
+
+	await t.test(
 		"SH-1 concurrent and retried invites send once without a deal name or credential",
 		async () => {
 			sent.length = 0;
