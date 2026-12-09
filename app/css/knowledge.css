@@ -171,9 +171,12 @@ body:has(#main.knowledge) #appActionsSlot { flex: 1; margin-inline-start: var(--
   .knowledge-filters :is(input, select) { box-sizing: border-box; inline-size: 100%; min-inline-size: 0; }
   /* The sheet reaches the navigation however short the list, so no second tone shows under it. */
   body:has(#main.knowledge) #appLayout > #appSheet { min-block-size: calc(100dvh - var(--layout-bottom)); }
-  /* Scope and Filter on one line, then search on a full-width line of its own; each group heading carries its count. */
-  .knowledge-bar { flex-wrap: wrap; padding: var(--space-1) var(--space-4); }
-  .knowledge-search { flex: 1 1 100%; inline-size: auto; }
+  /* Scope, Filter and Search stay on one scrollable row within the phone chrome budget so Search never crushes to 3 letters or overflows the page. */
+  .knowledge-bar { box-sizing: border-box; inline-size: 100%; max-inline-size: 100%; flex-wrap: nowrap; gap: 6px; padding: var(--space-1) var(--space-3); overflow-x: auto; scrollbar-width: none; }
+  .knowledge-bar .v2-segmented { flex: none; }
+  .knowledge-bar .v2-segment { padding-inline: var(--space-2); }
+  .knowledge-bar > .v2-btn { flex: none; gap: 4px; padding-inline: var(--space-2); }
+  .knowledge-search { flex: 1 0 6.5rem; inline-size: auto; min-inline-size: 6.5rem; }
   .knowledge-count { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
   .knowledge-tabs .v2-tab { padding-inline: var(--space-2); white-space: nowrap; }
   .knowledge-list .v2-row { min-block-size: 56px; }

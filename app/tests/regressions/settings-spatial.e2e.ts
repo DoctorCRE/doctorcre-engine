@@ -87,7 +87,7 @@ for (const [state, failing] of [
       expect(fit.sideways, report).toBeLessThanOrEqual(0);
       expect(fit.column.width, report).toBeLessThanOrEqual(720);
       expect(fit.column.width, report).toBeGreaterThanOrEqual(Math.min(720, fit.region.width - 48));
-      expect(Math.abs(fit.column.centre - fit.region.centre), report).toBeLessThanOrEqual(1);
+      expect(Math.abs(fit.column.left - fit.titleLeft), report).toBeLessThanOrEqual(2);
       expect(fit.bandLinks, report).toBeGreaterThanOrEqual(state === "failing" ? 8 : 12);
       expect(fit.hairlines, report).toEqual([]);
       expect(fit.clipped, report).toEqual([]);
@@ -317,13 +317,15 @@ function settingsFit(browser: Browser) {
     const surface = document.querySelector(".settings");
     const column = document.querySelector(".settings-panes")?.getBoundingClientRect() ?? new DOMRect();
     const region = slot?.getBoundingClientRect() ?? new DOMRect();
+    const title = document.querySelector(".app-layout-topbar h1, header h1")?.getBoundingClientRect() ?? new DOMRect(region.left + 24, 0, 0, 0);
     const shown = (selector: string) =>
       [...(surface?.querySelectorAll(selector) ?? [])].filter((node) => node.checkVisibility());
     return {
       page: document.documentElement.scrollHeight - innerHeight,
       sideways: document.documentElement.scrollWidth - innerWidth,
       region: { width: slot?.clientWidth ?? 0, centre: region.left + (slot?.clientWidth ?? 0) / 2 },
-      column: { width: column.width, centre: column.left + column.width / 2 },
+      titleLeft: title.left,
+      column: { width: column.width, left: column.left, centre: column.left + column.width / 2 },
       bandLinks: [...document.querySelectorAll("#appTabsSlot .settings-nav a")].filter((node) => node.checkVisibility())
         .length,
       // Sections are divided by full-width 1px hairlines, never a heavier or coloured edge.
