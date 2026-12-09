@@ -4,6 +4,7 @@ import { setImmediate as flushTasks } from "node:timers/promises";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { webcrypto, createHash } from "node:crypto";
+import { JSDOM } from "jsdom";
 import { openDom } from "./jsdom-harness.mjs";
 import { animationsSettled, chromium, settles } from "./browser-harness.mjs";
 import { controlFloor } from "./control-floor.ts";
@@ -1080,7 +1081,14 @@ test("phone and iPad composers fit the viewport and reduced motion leaves every 
       bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2022',
     });
     const shellScript = outputFiles[0].text;
-    const pageHtml = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/g, "").replace(/<link\b[^>]*>/g, "").replace("</head>", `<style>${tokensCss}\n${css}\n${evidenceCss}\n${shellCss.replace(/@import[^;]+;/, "")}</style></head>`);
+    const shell = new JSDOM(html);
+    const shellDocument = shell.window.document;
+    for (const node of shellDocument.querySelectorAll("script, link")) node.remove();
+    const inlined = shellDocument.createElement("style");
+    inlined.textContent = `${tokensCss}\n${css}\n${evidenceCss}\n${shellCss.replace(/@import[^;]+;/, "")}`;
+    shellDocument.head.append(inlined);
+    const pageHtml = shell.serialize();
+    shell.window.close();
     await page.route("https://tour.test/**", async route => {
       const request = route.request(), url = new URL(request.url());
       if (url.pathname === "/api/system-work/session") return route.fulfill({ contentType: "application/json", body: JSON.stringify({ actor: {slug: "joe"} }) });

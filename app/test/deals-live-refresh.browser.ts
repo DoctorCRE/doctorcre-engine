@@ -236,14 +236,17 @@ async function openDetails(page: Page) {
 }
 
 test("live Deals rereads its board and open deal on return without an idle clock", async (t) => {
-  const { page, data, counts, notice } = await openDeals(t, "", { simulatedClock: true });
+  const { page, data, counts, heartbeat, notice } = await openDeals(t, "", { simulatedClock: true });
   await expect.poll(() => counts.board).toBe(2);
   await page.locator(`.kanban-card[data-id="${dealId}"] .card-open`).click();
   const steps = activeStep(page);
   await expect(steps).toContainText(initialStep);
 
   const before = { ...counts };
-  await page.clock.runFor(61_000);
+  // A fast-forwarded minute holds two heartbeats; the first pong must land before the second beat.
+  await page.clock.runFor(30_000);
+  await heartbeat;
+  await page.clock.runFor(31_000);
   assert.deepEqual(counts, before, "a quiet minute reads neither the board nor the open deal");
 
   data.step = nextStep;

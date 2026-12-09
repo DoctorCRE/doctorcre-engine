@@ -163,10 +163,20 @@ export function pane(options: PaneOptions): HTMLElement {
 
 export function sheet(options: PaneOptions): HTMLDialogElement {
   const container = el("dialog", { class: "v2-sheet" });
-  populatePane(container, { ...options, onClose: () => container.close() });
-  container.addEventListener("close", options.onClose);
+  // close() queues its "close" event, so our own closes run onClose now and skip that event.
+  let closing = false;
+  const close = () => {
+    closing = container.open;
+    container.close();
+    options.onClose();
+  };
+  populatePane(container, { ...options, onClose: close });
+  container.addEventListener("close", () => {
+    if (closing) closing = false;
+    else options.onClose();
+  });
   container.addEventListener("click", (event) => {
-    if (event.target === container && event.clientY < container.getBoundingClientRect().top) container.close();
+    if (event.target === container && event.clientY < container.getBoundingClientRect().top) close();
   });
   return container;
 }

@@ -28,7 +28,7 @@ for (const scenario of [
     const captures: string[] = [];
     await page.route("http://walk.test/**", (route) => {
       const url = new URL(route.request().url());
-      let body = '<button class="inbox-row">Inbox</button>';
+      let body = '<button class="inbox-row" data-inbox-row="1">Inbox</button>';
       if (scenario === "unstable identity")
         body += `<a href="#" id="row" style="position:absolute;top:2200px;width:100px;height:60px"><span>Row</span></a><script>
           const observer = new IntersectionObserver(entries => {
