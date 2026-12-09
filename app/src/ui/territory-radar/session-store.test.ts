@@ -581,6 +581,12 @@ test("the client maps Engine refusals to outcomes and bounds every call", async 
   assert.equal(at(pages.sent, 0).init.method, undefined);
 });
 
+test("the client treats HTTP 204 No Content as not_found", async () => {
+  const signal = new AbortController().signal;
+  const reads = engine(new Response(null, { status: 204 }));
+  assert.deepEqual(await reads.client.snapshot(signal), { kind: "not_found" });
+});
+
 test("the client posts the private choice and accepts only its own receipt", async () => {
   const signal = new AbortController().signal;
   const saves = engine(

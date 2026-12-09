@@ -44,7 +44,7 @@ async function send<Data>(
     if (response.status === 401 || response.status === 403) return { kind: "unauthenticated" };
     if (response.status === 422)
       return (await errorCode(response)) === "unauthenticated" ? { kind: "unauthenticated" } : { kind: "unavailable" };
-    if (response.status === 404) return { kind: "not_found" };
+    if (response.status === 204 || response.status === 404) return { kind: "not_found" };
     if (response.status === 400) return { kind: "refused" };
     if (!response.ok) return { kind: "unavailable" };
     const data = parse(await response.json());

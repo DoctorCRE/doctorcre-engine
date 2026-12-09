@@ -182,7 +182,9 @@ export function createQaDispatcher({ seed, assets: snapshot }) {
     if (request.method === 'GET' && Object.hasOwn(homeReads, url.pathname))
       return identify(request) ? json(homeReads[url.pathname]) : json({ error: 'not_authenticated' }, 401);
     if (url.pathname === '/api/engine/territory-radar/snapshot' && request.method === 'GET')
-      return identify(request) ? json({ error: 'not_found' }, 404) : json({ error: 'not_authenticated' }, 401);
+      return identify(request)
+        ? new Response(null, { status: 204, headers: { 'cache-control': 'no-store' } })
+        : json({ error: 'not_authenticated' }, 401);
     if (url.pathname === '/api/engine/home/inbox' && request.method === 'GET') {
       const identity = identify(request);
       if (!identity) return json({ error: 'not_authenticated' }, 401);
