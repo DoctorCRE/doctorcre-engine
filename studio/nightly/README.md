@@ -187,8 +187,10 @@ To select a subset, list those schemas separated by spaces in the
 For the second off-host copy, set `DOCTORCRE_BACKUP_R2_ACCOUNT_ID` and
 `DOCTORCRE_BACKUP_R2_BUCKET` and provide the bucket-scoped read/write secrets
 `DOCTORCRE_BACKUP_R2_ACCESS_KEY_ID` and `DOCTORCRE_BACKUP_R2_SECRET_ACCESS_KEY`.
-The workflow reads the uploaded object back and compares the ciphertext. Set
-the R2 bucket variable only after a rehearsal confirms the readback passes.
+Set all four R2 values before dispatching a rehearsal: that run uploads the
+object, reads it back to compare the ciphertext, and skips the fallback Actions
+artifact upload. If readback fails, clear `DOCTORCRE_BACKUP_R2_BUCKET` so
+scheduled runs keep the 3-day Actions artifact fallback.
 
 Dispatch an authorized rehearsal before setting `DOCTORCRE_CLOUD_BACKUP_ENABLED`
 to `true` for scheduled runs. Restore the artifact in a disposable database
