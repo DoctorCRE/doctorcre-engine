@@ -161,11 +161,18 @@ async function readBrain(db: Transaction<DB>, week: string, now: Date) {
 		rows: [day7],
 	} = await sql<{ readings: Reading[] | null }>`
 		select jsonb_agg(post order by post_id) as readings from (
-			select id as post_id, platform, published_at, idea_id, design_template_id,
-				jsonb_object_agg(metric, value) as metrics
-			from post_day_7(${now.toISOString()}::timestamptz)
-			where published_at >= ${now.toISOString()}::timestamptz - interval '30 days'
-			group by id, platform, published_at, idea_id, design_template_id
+			select r.*, a.handle as account_handle, (
+				select btrim(left(btrim(regexp_replace(t.body, '[[:space:]]+', ' ', 'g')), 90))
+				from post_text t where t.post_id = r.post_id order by t.version desc limit 1
+			) as text_preview
+			from (
+				select id as post_id, social_account_id, platform, published_at, idea_id, design_template_id,
+					jsonb_object_agg(metric, value) as metrics
+				from post_day_7(${now.toISOString()}::timestamptz)
+				where published_at >= ${now.toISOString()}::timestamptz - interval '30 days'
+				group by id, social_account_id, platform, published_at, idea_id, design_template_id
+			) r
+			join social_account a on a.id = r.social_account_id
 		) post
 	`.execute(db);
 	return {

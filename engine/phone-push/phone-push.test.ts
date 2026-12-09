@@ -1,7 +1,15 @@
 import assert from "node:assert/strict";
-import { createECDH, createHmac, randomBytes, randomUUID } from "node:crypto";
+import {
+	createDecipheriv,
+	createECDH,
+	createHmac,
+	hkdfSync,
+	randomBytes,
+	randomUUID,
+} from "node:crypto";
 import { after, before, beforeEach, test } from "node:test";
 import { sql } from "kysely";
+import { marketingInquiryNotice } from "../../shared/client-portal-notices.ts";
 import { nextTransaction, setNextReadViewer } from "../next-connection.ts";
 import { SESSION_COOKIE, withPartnerAuth } from "../partner-auth.ts";
 import { readSchema } from "../test-copy.ts";
@@ -122,6 +130,40 @@ beforeEach(async () => {
 		update user_preference set quiet_from = null, quiet_until = null
 		where user_id = '${principal.appUserId}'; commit`);
 });
+
+// The phone's side of RFC 8291: decrypt what the push service would hand the service worker.
+async function readPush(request: Request) {
+	const body = Buffer.from(await request.arrayBuffer());
+	const salt = body.subarray(0, 16);
+	const senderLength = body[20] ?? 0;
+	const sender = body.subarray(21, 21 + senderLength);
+	const record = body.subarray(21 + senderLength);
+	const ikm = hkdfSync(
+		"sha256",
+		browserKey.computeSecret(sender),
+		Buffer.from("A".repeat(22), "base64url"),
+		Buffer.concat([
+			Buffer.from("WebPush: info\0"),
+			browserKey.getPublicKey(),
+			sender,
+		]),
+		32,
+	);
+	const derive = (info: string, length: number) =>
+		Buffer.from(hkdfSync("sha256", ikm, salt, info, length));
+	const decipher = createDecipheriv(
+		"aes-128-gcm",
+		derive("Content-Encoding: aes128gcm\0", 16),
+		derive("Content-Encoding: nonce\0", 12),
+	);
+	decipher.setAuthTag(record.subarray(-16));
+	const plain = Buffer.concat([
+		decipher.update(record.subarray(0, -16)),
+		decipher.final(),
+	]);
+	assert.equal(plain.at(-1), 2);
+	return JSON.parse(plain.subarray(0, -1).toString("utf8"));
+}
 
 const list = (session = principal) =>
 	nextTransaction(connectionString, "save", (tx) =>
@@ -547,6 +589,12 @@ test("a committed Doc event wakes the native alarm and a provider timeout stays 
 		/fixture private timeout details/,
 	);
 	assert.equal(requests[0]?.headers.get("content-encoding"), "aes128gcm");
+	assert.ok(requests[0]);
+	assert.deepEqual(Object.keys(await readPush(requests[0])).sort(), [
+		"notification_id",
+		"schema_version",
+		"target_ref",
+	]);
 	assert.match(requests[0]?.headers.get("authorization") ?? "", /^vapid t=/);
 	assert.ok(armed.includes(at.getTime() + 60_000));
 	await tick(new Date(at.getTime() + 60_000));
@@ -558,6 +606,76 @@ test("a committed Doc event wakes the native alarm and a provider timeout stays 
 	assert.deepEqual(rows, [
 		{ state: "unknown", attempts: 1, next_due_at: null },
 	]);
+});
+
+test("an inquiry push says only that a marketing inquiry arrived", async () => {
+	await register();
+	const inquiry = randomUUID();
+	const plain = randomUUID();
+	const account = randomUUID();
+	const post = randomUUID();
+	await db.query(`begin; set local engine.job = 'old_system';
+		insert into social_account (id, platform, handle, owner_party_id)
+		values ('${account}', 'facebook', 'demo-push-facebook', '${principal.appUserId}');
+		insert into post (id, social_account_id, platform, format, scheduled_at, status, published_at, platform_post_id)
+		values ('${post}', '${account}', 'facebook', 'text', '2025-01-01', 'published', '2025-01-01', 'demo-push');
+		insert into tracked_link (code, post_id, destination, offer)
+		values ('pushdmo', '${post}', 'https://go.example.test/inquire/pushdmo', 'lease_timeline_audit');
+		insert into marketing_inquiry
+			(id, link_code, post_id, offer, name, email, practice_name, city, heard_about, outcome)
+		values ('${inquiry}', 'pushdmo', '${post}', 'lease_timeline_audit', 'Example Prospect',
+			'prospect@example.test', 'Example Practice', 'Example City', 'Saw a Reel', 'needs_review');
+		commit`);
+	await nextTransaction(connectionString, "save", async (tx) => {
+		for (const id of [inquiry, plain]) {
+			await admitPhonePush(
+				tx,
+				{ id, userId: principal.appUserId, targetRef: null },
+				origin,
+				keyVersion,
+				at,
+			);
+		}
+	});
+	const config = await phonePushConfig(bindings);
+	assert.ok(config);
+	const payloads = new Map<string, unknown>();
+	await drainPhonePush({
+		writer: connectionString,
+		origin,
+		keyVersion,
+		now: at,
+		send: (job) =>
+			sendPhonePush(config, job, at, async (input, init) => {
+				payloads.set(job.id, await readPush(new Request(input, init)));
+				return new Response(null, { status: 201 });
+			}),
+	});
+	assert.deepEqual(Object.fromEntries(payloads), {
+		[inquiry]: {
+			schema_version: "web-push.v1",
+			notification_id: inquiry,
+			target_ref: null,
+			notice: "marketing_inquiry",
+		},
+		[plain]: {
+			schema_version: "web-push.v1",
+			notification_id: plain,
+			target_ref: null,
+		},
+	});
+	// The phone takes the wording and destination from the shared constant, never the payload.
+	const sent = JSON.stringify(payloads.get(inquiry));
+	for (const text of [
+		"Example Prospect",
+		"prospect@example.test",
+		"Example Practice",
+		"Example City",
+		"Saw a Reel",
+		marketingInquiryNotice.body,
+		marketingInquiryNotice.destination,
+	])
+		assert.ok(!sent.includes(text), text);
 });
 
 test("invalid push configuration is reported without exposing credentials", async (t) => {

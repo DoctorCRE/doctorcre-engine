@@ -61,6 +61,10 @@ export type Reading = {
 	published_at: string;
 	idea_id: string | null;
 	design_template_id: string | null;
+	// Labels the App shows beside a ranked post; the rankings never read them.
+	social_account_id?: string;
+	account_handle?: string;
+	text_preview?: string | null;
 	metrics: Record<string, number | null>;
 };
 
@@ -121,6 +125,9 @@ export function rollingChannelRankings(readings: Reading[], now: Date) {
 				post_id: reading.post_id,
 				idea_id: reading.idea_id,
 				design_template_id: reading.design_template_id,
+				social_account_id: reading.social_account_id,
+				account_handle: reading.account_handle,
+				text_preview: reading.text_preview,
 				published_at: reading.published_at,
 				impressions,
 				high_intent_actions: successes,

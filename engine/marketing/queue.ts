@@ -11,13 +11,39 @@ import type { DB } from "../next-database.d.ts";
 import { asText, DATABASE_UNAVAILABLE, type DatabaseEnv } from "../reader.ts";
 import { isUuid } from "../uuid.ts";
 
+type ByteRange = { offset: number; length: number };
 type QueueEnv = DatabaseEnv & {
 	Bindings: {
 		POST_MEDIA?: {
-			get(key: string): Promise<Pick<R2ObjectBody, "body"> | null>;
+			head(key: string): Promise<Pick<R2Object, "size"> | null>;
+			get(
+				key: string,
+				options?: { range: ByteRange },
+			): Promise<Pick<R2ObjectBody, "body" | "size"> | null>;
 		};
 	};
 };
+
+/**
+ * One RFC 9110 byte range. Null serves the whole file, as the RFC allows for a
+ * malformed or multi-part header. R2 ignores a range past the end instead of
+ * refusing it, so the route checks it against the stored size.
+ */
+function byteRange(header: string, size: number) {
+	const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+	if (!match) return null;
+	const [, first = "", last = ""] = match;
+	if (first === "") {
+		if (last === "") return null;
+		const length = Math.min(Number(last), size);
+		return length === 0 ? "unsatisfiable" : { offset: size - length, length };
+	}
+	const offset = Number(first);
+	if (last !== "" && Number(last) < offset) return null;
+	if (offset >= size) return "unsatisfiable";
+	const end = last === "" ? size - 1 : Math.min(Number(last), size - 1);
+	return { offset, length: end - offset + 1 };
+}
 
 function isMonday(week: string | undefined): week is string {
 	return (
@@ -449,13 +475,39 @@ partnerMarketingQueue.get("/marketing/media/:documentId", async (c) => {
 	if (!document) return c.json({ error: "not_found" }, 404);
 	const bucket = c.env.POST_MEDIA;
 	if (!bucket) return c.json(DATABASE_UNAVAILABLE, 503);
-	const file = await bucket.get(document.r2_key);
+	const headers = {
+		"Accept-Ranges": "bytes",
+		"Cache-Control": "private, no-store",
+		"X-Content-Type-Options": "nosniff",
+	};
+	// iPhone Safari plays video only from a server that answers byte ranges.
+	const requested = c.req.header("Range");
+	let range: ByteRange | null = null;
+	if (requested) {
+		const stored = await bucket.head(document.r2_key);
+		if (!stored) return c.json({ error: "not_found" }, 404);
+		const wanted = byteRange(requested, stored.size);
+		if (wanted === "unsatisfiable")
+			return new Response(null, {
+				status: 416,
+				headers: { ...headers, "Content-Range": `bytes */${stored.size}` },
+			});
+		range = wanted;
+	}
+	const file = await bucket.get(document.r2_key, range ? { range } : undefined);
 	if (!file) return c.json({ error: "not_found" }, 404);
+	const content = { ...headers, "Content-Type": document.content_type };
+	if (!range)
+		return new Response(file.body, {
+			headers: { ...content, "Content-Length": `${file.size}` },
+		});
+	const end = range.offset + range.length - 1;
 	return new Response(file.body, {
+		status: 206,
 		headers: {
-			"Content-Type": document.content_type,
-			"Cache-Control": "private, no-store",
-			"X-Content-Type-Options": "nosniff",
+			...content,
+			"Content-Length": `${range.length}`,
+			"Content-Range": `bytes ${range.offset}-${end}/${file.size}`,
 		},
 	});
 });

@@ -615,6 +615,7 @@ function addScorecardInquiries(db: ReturnType<typeof copyTest>["db"]) {
 }
 
 const noInquiries = { new_lead: 0, known_contact: 0, needs_review: 0 };
+const noAnswers = { answers: [], other: 0, unanswered: 0 };
 
 test("the board and Scorecard report latest readings, Central month attribution and approved Housing details", () =>
 	withDatabase(async ({ db }, env) => {
@@ -806,6 +807,7 @@ test("the board and Scorecard report latest readings, Central month attribution 
 					leads: 3,
 					inquiries: { ...noInquiries, new_lead: 1, needs_review: 1 },
 				},
+				heard_about: { ...noAnswers, unanswered: 3 },
 				ads: [
 					{
 						ad_id: a,
@@ -856,7 +858,49 @@ test("the board and Scorecard report latest readings, Central month attribution 
 				inquiries: noInquiries,
 			},
 			organic: { human_clicks: 0, leads: 0, inquiries: noInquiries },
+			heard_about: noAnswers,
 			ads: [],
+		});
+	}));
+
+test("the Scorecard totals how inquiries heard about us inside the Central month", () =>
+	withDatabase(async ({ db }, env) => {
+		await db.query(`
+			insert into tracked_link (code, post_id, destination, offer) values
+				('organic', '${postId}', 'https://go.example.test/inquire/organic', 'lease_timeline_audit');
+			insert into marketing_inquiry (id, received_at, link_code, post_id, offer, name, email, outcome, heard_about)
+			select gen_random_uuid(), ('2027-02-01'::timestamp + shift) at time zone 'America/Chicago', 'organic',
+				'${postId}', 'lease_timeline_audit', 'Example Prospect', 'prospect@example.test', 'needs_review', answer
+			from (values
+				('Instagram', interval '0 seconds'), ('Instagram', interval '1 day'), (' instagram ', interval '2 days'),
+				('podcast', interval '1 day'), ('Podcast', interval '1 day'),
+				('Saw a Reel', interval '3 days'), ('saw a reel', interval '3 days'),
+				('Radio', interval '4 days'), ('Newsletter', interval '4 days'), ('LinkedIn', interval '4 days'),
+				('Google', interval '4 days'), ('Conference', interval '4 days'), ('Billboard', interval '4 days'),
+				('A friend', interval '4 days'),
+				(null, interval '5 days'), ('', interval '5 days'), (E'  \t', interval '5 days'),
+				('Instagram', interval '-1 second'), (null, interval '-1 second'),
+				('Instagram', interval '1 month'), ('', interval '1 month')
+			) answers(answer, shift);
+		`);
+		const response = await call("/scorecard?month=2027-02", undefined, env);
+		assert.equal(response.status, 200);
+		const { heard_about } = z
+			.object({ heard_about: z.json() })
+			.parse(await response.json());
+		assert.deepEqual(heard_about, {
+			answers: [
+				{ answer: "Instagram", inquiries: 3 },
+				{ answer: "Podcast", inquiries: 2 },
+				{ answer: "Saw a Reel", inquiries: 2 },
+				{ answer: "A friend", inquiries: 1 },
+				{ answer: "Billboard", inquiries: 1 },
+				{ answer: "Conference", inquiries: 1 },
+				{ answer: "Google", inquiries: 1 },
+				{ answer: "LinkedIn", inquiries: 1 },
+			],
+			other: 2,
+			unanswered: 3,
 		});
 	}));
 
