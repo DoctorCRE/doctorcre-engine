@@ -468,6 +468,24 @@ type ClaimRead = {
 	timeout: number | null;
 };
 
+const markdownLink = /\[[^[\]\n]+\]\(((?:[^()\s]|\([^()\s]*\))+)\)/g;
+const appPath = /^\/(?!\/)[^\\\p{Cc}\s]*$/u;
+
+// Answers can echo untrusted mail and Radar text, so external links must be pages a tool returned this turn.
+function assertSourceLinks(texts: (string | null)[], state: DocClaimState) {
+	const pages = new Set(
+		Object.values(state.sources).flatMap((record) =>
+			"href" in record && /^https?:\/\//i.test(record.href)
+				? [record.href]
+				: [],
+		),
+	);
+	for (const text of texts)
+		for (const [, url = ""] of text?.matchAll(markdownLink) ?? [])
+			if (!appPath.test(url) && !pages.has(url))
+				throw new Error("Link only to app pages or this turn's source pages");
+}
+
 function isRadarSource(record: ClaimSource): record is RadarSource {
 	return record.ref.kind === "territory_radar_item";
 }
@@ -991,6 +1009,7 @@ export function validateDocAnswer(
 		visuals,
 		follow_ups,
 	} = answer.parse(payload);
+	assertSourceLinks([text, ...(stops ?? []).map((stop) => stop.text)], state);
 	if (kind === "answer" && state.continuity) {
 		const { required_refs, stale_refs } = state.continuity;
 		const needed = new Set(required_refs.length ? required_refs : stale_refs);

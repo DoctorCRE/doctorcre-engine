@@ -6,12 +6,21 @@ const inlinePattern =
 const heading = /^(#{1,3})[ \t]+(\S.*)$/;
 const listItem = /^(?:([1-9]\d{0,8})\.|[-*])[ \t]+(\S.*)$/;
 
-function safeLink(url: string) {
+type Links = ReadonlySet<string>;
+const noLinks: Links = new Set();
+
+const pageLink = (url: string) => (/^https?:\/\//i.test(url) ? URL.parse(url)?.href : undefined);
+
+// Answers can echo text from untrusted mail and Radar items, so external links open only when a tool returned them.
+export function sourceLinks(sources: readonly { href?: string | null }[]): Links {
+  return new Set(sources.flatMap(({ href }) => (href && pageLink(href)) || []));
+}
+
+function safeLink(url: string, allowed: Links) {
   if (/[\\\p{Cc}\s]/u.test(url)) return;
   if (url.startsWith("/") && !url.startsWith("//")) return { href: url };
-  if (!/^(https?:\/\/|mailto:)/i.test(url)) return;
-  const parsed = URL.parse(url);
-  if (!parsed) return;
+  const page = pageLink(url);
+  if (!page || !allowed.has(page)) return;
   return { href: url, target: "_blank", rel: "noopener noreferrer" };
 }
 
@@ -29,11 +38,11 @@ function inlineNode(groups: Record<string, string | undefined>, link: ReturnType
   return link ? <a {...link}>{label}</a> : raw;
 }
 
-function inlineParts(text: string) {
+function inlineParts(text: string, allowed: Links) {
   let end = 0;
   const parts = [...text.matchAll(inlinePattern)].map(({ 0: raw, index, groups = {} }) => {
     const { code, both, bold, italic, label, url } = groups;
-    const link = url && label ? safeLink(url) : undefined;
+    const link = url && label ? safeLink(url, allowed) : undefined;
     const before = text.slice(end, index);
     end = index + raw.length;
     return {
@@ -46,8 +55,8 @@ function inlineParts(text: string) {
   return [...parts, { index: text.length, before: text.slice(end), node: null, plain: "" }];
 }
 
-function Inline({ text }: { text: string }) {
-  return inlineParts(text).map(({ index, before, node }) => (
+function Inline({ text, allowed }: { text: string; allowed: Links }) {
+  return inlineParts(text, allowed).map(({ index, before, node }) => (
     <Fragment key={index}>
       {before}
       {node}
@@ -55,8 +64,8 @@ function Inline({ text }: { text: string }) {
   ));
 }
 
-export function markdownPlainText(text: string) {
-  return inlineParts(text.replace(/^#{1,3}[ \t]+(?=\S)/gm, ""))
+export function markdownPlainText(text: string, allowed = noLinks) {
+  return inlineParts(text.replace(/^#{1,3}[ \t]+(?=\S)/gm, ""), allowed)
     .map(({ before, plain }) => before + plain)
     .join("");
 }
@@ -94,20 +103,20 @@ function markdownBlocks(text: string) {
   return blocks;
 }
 
-export function DocMarkdown({ text }: { text: string }) {
+export function DocMarkdown({ text, allowedExternalUrls = noLinks }: { text: string; allowedExternalUrls?: Links }) {
   return markdownBlocks(text).map((block) => {
     if (block.kind === "heading") {
       const Tag = block.marker === "#" ? "h1" : block.marker === "##" ? "h2" : "h3";
       return (
         <Tag key={block.key}>
-          <Inline text={block.text} />
+          <Inline allowed={allowedExternalUrls} text={block.text} />
         </Tag>
       );
     }
     if (block.kind === "paragraph")
       return (
         <p className="doc-chat__reply" key={block.key}>
-          <Inline text={block.lines.map(({ text }) => text).join("\n")} />
+          <Inline allowed={allowedExternalUrls} text={block.lines.map(({ text }) => text).join("\n")} />
         </p>
       );
     const List = block.kind === "numbered" ? "ol" : "ul";
@@ -115,7 +124,7 @@ export function DocMarkdown({ text }: { text: string }) {
       <List key={block.key} start={block.kind === "numbered" ? block.start : undefined}>
         {block.lines.map(({ key, text }) => (
           <li key={key}>
-            <Inline text={text} />
+            <Inline allowed={allowedExternalUrls} text={text} />
           </li>
         ))}
       </List>

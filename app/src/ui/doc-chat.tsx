@@ -60,7 +60,7 @@ import {
   waitingMessage,
 } from "./doc-link";
 import { ApprovalDetails, type ApprovalScope, approvalScope } from "./doc-link-settings";
-import { type AnswerTable, answerBlocks, DocMarkdown } from "./doc-markdown";
+import { type AnswerTable, answerBlocks, DocMarkdown, sourceLinks } from "./doc-markdown";
 import { DocModelPicker, SecondOpinionPicker, secondOpinionProviders } from "./doc-model-picker";
 import { docWorkflowList, type QuickAction, useDocQuickActions, type WorkflowLaunch } from "./doc-quick-actions";
 import { DocVisuals, docVisuals } from "./doc-visuals";
@@ -1856,8 +1856,17 @@ function AnswerTableBlock({ table }: { table: AnswerTable }) {
   );
 }
 
-function DocReply({ text, owned = false }: { text: string | null; owned?: boolean }) {
+function DocReply({
+  text,
+  sources = [],
+  owned = false,
+}: {
+  text: string | null;
+  sources?: readonly { href?: string | null }[];
+  owned?: boolean;
+}) {
   const rendered = useRef<HTMLDivElement>(null);
+  const links = sourceLinks(sources);
   return (
     <>
       {owned && (
@@ -1865,13 +1874,17 @@ function DocReply({ text, owned = false }: { text: string | null; owned?: boolea
           <p className="doc-chat__speaker" data-speaker="doc">
             Doc
           </p>
-          {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current)} />}
+          {text && <CopyButton label="Copy answer" clip={() => answerClip(text, rendered.current, links)} />}
         </div>
       )}
       {text !== null && (
         <div className="doc-chat__answer" ref={rendered}>
           {answerBlocks(text).map(({ key, block, table }) =>
-            table ? <AnswerTableBlock key={key} table={table} /> : <DocMarkdown key={key} text={block} />,
+            table ? (
+              <AnswerTableBlock key={key} table={table} />
+            ) : (
+              <DocMarkdown key={key} text={block} allowedExternalUrls={links} />
+            ),
           )}
         </div>
       )}
@@ -1895,7 +1908,7 @@ function SharedTurns({ copy, preview = false }: { copy: SharedCopy; preview?: bo
           {copy.turns.map((turn) => (
             <li key={turn.id}>
               <p className="doc-chat__question">{turn.question}</p>
-              <DocReply text={turn.answer.text} />
+              <DocReply text={turn.answer.text} sources={turn.answer.sources} />
               <Sources
                 sources={turn.answer.sources}
                 matches={turn.answer.kind === "clarification"}
@@ -6486,7 +6499,7 @@ function DocChat() {
                     )}
                     {turn.answer ? (
                       <>
-                        <DocReply text={turn.answer.text} owned />
+                        <DocReply text={turn.answer.text} sources={turn.answer.sources} owned />
                         {ready && answer?.follow_ups?.length ? (
                           <fieldset className="doc-chat__follow-ups" aria-label="Suggested follow-ups">
                             {[...new Set(answer.follow_ups)].map((suggestion) => (
