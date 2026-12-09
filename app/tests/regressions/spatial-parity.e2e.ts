@@ -61,8 +61,13 @@ test("V4 every status shows in both themes and reads at 4.5:1 in each", {
   const failures: string[] = [];
   let checked = 0;
   for (const { path, ready } of screens) {
-    await app.open(path);
+    // Wait for every secondary screen read (tours, board snapshots, counts, shares) before comparing light vs dark.
+    await browser.goto(path, { waitUntil: "networkidle" });
     await expect(browser.locator(ready).first()).toBeVisible();
+    if (path === "/") {
+      await expect(browser.locator(".home-read-message").filter({ hasText: /Loading|Updating/ })).toHaveCount(0);
+      await expect(browser.locator(".home-next-meeting")).not.toContainText("Loading");
+    }
     await settled(browser);
     const sets: Record<string, string[]> = {};
     for (const theme of ["light", "dark"] as const) {

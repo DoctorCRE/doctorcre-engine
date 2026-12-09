@@ -104,15 +104,26 @@ test('Calendar opens confirmed dates while another deal is pending and clears th
         await expect(page.locator('#dayPanelBody')).toContainText('Synthetic fast date');
         await expect(page.locator('#dayPanelBody')).toContainText('may be incomplete');
         await page.keyboard.press('Escape');
-        await page.locator('.cal-day-open[data-select-day="2026-10-20"]').press('ArrowRight');
+        await expect(page.locator('#dayPanel')).toHaveCount(0);
+        await expect(page.locator('.cal-day-open[data-select-day="2026-10-20"]')).toBeFocused();
+        await page.keyboard.press('ArrowRight');
         await expect(page.locator('#calLive')).toContainText('may be incomplete');
+        await expect(page.locator('.cal-day-open[data-select-day="2026-10-21"]')).toBeFocused();
         await page.keyboard.press('Enter');
         await expect(page.locator('#dayPanel .v2-pane-title')).toContainText('Oct 21');
         await expect(page.locator('#dayPanelBody')).toContainText('may be incomplete');
         await expect(page.locator('#dayPanelBody')).not.toContainText('No critical dates');
         await page.keyboard.press('Escape');
+        await expect(page.locator('#dayPanel')).toHaveCount(0);
         await page.locator('.cal-day-open[data-select-day="2026-10-20"]').click();
-        await page.keyboard.press('Escape');
+        await expect(page.locator('#dayPanel .v2-pane-title')).toContainText('Oct 20');
+        // A closed sheet's queued close event must not yank focus back if focus already moved.
+        await page.evaluate(() => {
+          document.getElementById('dayPanel').close();
+          document.querySelector('.cal-day-open[data-select-day="2026-10-21"]').focus();
+        });
+        await expect(page.locator('#dayPanel')).toHaveCount(0);
+        await expect(page.locator('.cal-day-open[data-select-day="2026-10-21"]')).toBeFocused();
         const updated = await page.locator('#calAsOf').textContent();
         await page.clock.setSystemTime(new Date('2026-10-20T15:01:00Z'));
         calendarStatus = 503;
