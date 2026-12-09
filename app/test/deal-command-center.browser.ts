@@ -517,7 +517,7 @@ test("a read without plan, people or offers still shows a calm Command Center", 
   t.after(() => browser.close());
   const { page, errors } = await openDeal(t, browser, bareDeal, { width: 1280, height: 800 });
   await expect(page.getByText("No contacts recorded on this deal.")).toBeVisible();
-  await expect(page.getByText("No properties on this deal yet.")).toBeVisible();
+  await expect(page.getByText("No properties linked yet")).toBeVisible();
   await expect(page.getByText("No emails, calls or notes yet.")).toBeVisible();
   assert.deepEqual(await overflow(page), { vertical: 0, horizontal: 0 });
   assert.deepEqual(errors, []);

@@ -10,7 +10,7 @@ import { hasTourDrafts, legacyTourDraftScope, TOUR_DRAFT_KEYS } from './offline-
 import { createDayStore } from '../tours/day-store.js';
 import { emailConversation, redactEmailAddresses, suggestionEmail } from './ui-deal-suggestion-email.generated.js';
 import { createMcpRequests } from './mcp-requests.mjs';
-import { dealPath, pathQuestion } from './ui-deal-path.generated.js';
+import { dealPath, disclosureChevron, pathQuestion } from './ui-deal-path.generated.js';
 import { clientPortalNodes, copyClientLink, mountClientCopy } from './ui-deal-client-portal.generated.js';
 import { workCardNode } from './work-card.js';
 import { bindCardQuickMenu } from './ui-card-menu.generated.js';
@@ -85,6 +85,13 @@ import { pageScroller } from './touch-layout.js';
 
 const $ = (id) => document.getElementById(id);
 const { el, svg, fragment, template: templateNode } = dom(document);
+// A phone's top bar holds two lines of the title, so a long deal name steps down a size to show whole.
+function showPanelTitle(name) {
+  const title = $('panelTitle');
+  title.textContent = name;
+  title.toggleAttribute('data-long', name.length > 36);
+}
+const disclosureSummary = label => el("summary", null, disclosureChevron(document), label);
 const actorName = (slug) => ACTOR_LABEL[slug] || slug || 'Unassigned';
 const incomingScope = new URLSearchParams(globalThis.location?.search);
 const boardFilters = new Set(['no-next-step', 'date', 'reply']);
@@ -1117,7 +1124,7 @@ function applyBoardSnapshot(board, { ticket }) {
     disposeActivityAttribution();
     disposePanelCallReview();
     disposePanelEmailFollowups();
-    $('panelTitle').textContent = 'Deal';
+    showPanelTitle('Deal');
     $('workspaceFacts').replaceChildren();
     $('panelBody').replaceChildren(dealPlaceholder(document));
   }
@@ -1999,7 +2006,7 @@ function refusePanelDetail(error) {
   disposeActivityAttribution();
   disposePanelCallReview();
   disposePanelEmailFollowups();
-  $('panelTitle').textContent = 'Deal';
+  showPanelTitle('Deal');
   $('workspaceFacts').replaceChildren();
   $('panelBody').replaceChildren(fragment(el("p", { "role": "status" },
     "Unavailable. Sign in to reload this record. ",
@@ -2613,10 +2620,12 @@ function revealSelectedTab() {
   strip.scrollLeft += Math.min(0, box.left - edge.left) + Math.max(0, box.right - edge.right);
 }
 // A phone's path opens on the current phase; scrollIntoView would also move the page.
+// A phone's path scrolls; it opens on the finished phase before the current one, so both read whole.
 function revealCurrentPhase() {
   const path = $('panelBody').querySelector('.deal-path');
   const now = path?.querySelector('[data-place="current"]');
-  if (now) path.scrollLeft += now.getBoundingClientRect().left - path.getBoundingClientRect().left - (path.clientWidth - now.offsetWidth) / 2;
+  const lead = now?.previousElementSibling?.matches('.deal-path-tile') ? now.previousElementSibling : now;
+  if (lead) path.scrollLeft += lead.getBoundingClientRect().left - path.getBoundingClientRect().left;
 }
 function closePathQuestion({ focus = true } = {}) {
   const ask = $('panelBody').querySelector('.deal-path-ask');
@@ -3291,7 +3300,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
   const ended = isClosedDeal(d);
   const stepToday = ended ? undefined : today;
   const stepLabel = stepToday && dueOn && dueOn < stepToday ? 'Overdue action' : 'Next action';
-  const stepSummary = fromEngine ? '' : ["\n    ", nextStep ? el("p", { "class": "deal-current-action" },
+  const stepSummary = fromEngine ? '' : ["\n    ", nextStep ? el("p", { "class": "deal-current-action", "data-overdue": stepLabel === 'Overdue action' ? "" : null },
     el("span", null, stepLabel),
     ": ",
     el("strong", null, nextItem ? dealItemButton(el, d.id, nextItem, nextStep, 'btn btn-quiet') : nextStep),
@@ -3330,7 +3339,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
     ),
     "\n      ",
     ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
-      el("summary", null, "Add next step"),
+      disclosureSummary("Add next step"),
       dealUpdateFormHtml(true),
     ) : '',
     "\n    ",
@@ -3423,7 +3432,7 @@ function workspaceHtml(detail, engineMode = privateSession()?.engineSignIn) {
         renderOverviewNoteForm(document, { note: activityNoteDrafts.get(d.id) ?? '', canNote: Boolean(state.selfActor) }),
       ),
       ownStep ? el("details", { "id": "detailNextStepEditor", "class": "deal-step-editor" },
-        el("summary", null, "Add step"),
+        disclosureSummary("Add step"),
         dealUpdateFormHtml(true, true),
       ) : dealUpdateFormHtml(false),
     ),
@@ -3693,10 +3702,10 @@ function dealUpdateFormHtml(stepEditor, engine = false) {
     el("input", { "id": "dealUpdateDate", "name": "date", "type": "date", "min": businessDay() }),
     el("small", { "id": "detailUpdateDateHint", "hidden": "" }, "Current next date is overdue."),
   );
-  const noteField = [el("label", { "for": "dealUpdate" }, stepEditor ? 'Note' : 'Update'), el("textarea", { "id": "dealUpdate", "name": "text", "rows": "2", "maxlength": "10000", ...(stepEditor ? null : { "required": "" }) })];
+  const noteField = [el("label", { "for": "dealUpdate" }, stepEditor ? 'Note' : 'Update'), el("textarea", { "id": "dealUpdate", "name": "text", "rows": "2", "maxlength": "10000", "placeholder": "Log a call, note, or status update…", ...(stepEditor ? null : { "required": "" }) })];
   return el("form", { "id": "detailUpdateForm", "class": "deal-update-form", "novalidate": "" },
     "\n    ",
-    stepEditor ? [stepFields, engine ? [el("label", { "id": "dealStepRepeatLabel", "for": "dealStepRepeat" }, "Repeat"), el("select", { "id": "dealStepRepeat", "name": "cadence" }, repeatOptionNodes(document))] : '', el("details", { "id": "detailNoteEditor" }, el("summary", null, "Add a note"), noteField)] : [noteField, el("details", { "id": "detailNextStepEditor" }, el("summary", null, "Change next step"), stepFields)],
+    stepEditor ? [stepFields, engine ? [el("label", { "id": "dealStepRepeatLabel", "for": "dealStepRepeat" }, "Repeat"), el("select", { "id": "dealStepRepeat", "name": "cadence" }, repeatOptionNodes(document))] : '', el("details", { "id": "detailNoteEditor" }, disclosureSummary("Add a note"), noteField)] : [noteField, el("details", { "id": "detailNextStepEditor" }, disclosureSummary("Change next step"), stepFields)],
     "\n    ",
     el("button", { "class": "btn btn-primary", "type": "submit" }, stepEditor ? 'Save next step' : 'Add update'),
     el("button", { "class": "btn", "type": "button", "data-review-update-step": "", "hidden": "" }, "Review current next step"),
@@ -3841,7 +3850,7 @@ async function readPanel(id) {
       if ($('detailOwner') && document.activeElement !== $('detailOwner')) $('detailOwner').value = detail.deal.owner || '';
       syncUpdateForm();
       $('detailReadStatus').textContent = '';
-      $('panelTitle').textContent = dealTitle(detail.deal);
+      showPanelTitle(dealTitle(detail.deal));
       renderWorkspaceFacts(detail);
       const template = document.createElement('div'); template.replaceChildren(fragment(workspaceHtml(detail)));
       for (let fresh of template.querySelectorAll('[data-detail-read]')) {
@@ -3960,7 +3969,7 @@ function mountPanelClientCopy(detail) {
 
 function paintPanel(detail) {
   dealPlan?.dispose(); dealPlan = null;
-  $('panelTitle').textContent = dealTitle(detail.deal);
+  showPanelTitle(dealTitle(detail.deal));
   renderWorkspaceFacts(detail);
   disposeOverviewPanels();
   dealDocumentsPanel?.dispose(); dealDocumentsPanel = null;
@@ -4279,7 +4288,7 @@ async function openWorkspace(dealId, trigger, { fromHistory = false } = {}) {
     writeWorkspaceHistory({doctorcreDealWorkspace:true},url,true);
   }
   state.panelReturnTo = trigger?.closest('.kanban-card')?.dataset.id || dealId;
-  $('panelTitle').textContent = state.deals.get(dealId)?.name || 'Deal';
+  showPanelTitle(state.deals.get(dealId)?.name || 'Deal');
   document.title = 'Deal · DoctorCRE';
   $('panelBody').replaceChildren(dealPlaceholder(document));
   $('workspaceFacts').replaceChildren();

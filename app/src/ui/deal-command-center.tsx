@@ -146,7 +146,8 @@ function Track({
 }
 
 function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
-  const { summary, vitals, ballInCourt, dates, suggested } = view.stand;
+  const { headline, summary, waitingOn, openIssues, updated, vitals, ballInCourt, dates, suggested } = view.stand;
+  const waitingText = waitingOn && [waitingOn.role, waitingOn.reason].filter(Boolean).join(" · ");
   return (
     <section className="dcc-panel dcc-stand" aria-labelledby="dcc-stand-heading">
       <div>
@@ -154,6 +155,7 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
           <h2 id="dcc-stand-heading" className="dcc-caption">
             Where we stand
           </h2>
+          {updated && <span className="dcc-caption dcc-fresh">{updated}</span>}
           {vitals.length > 0 && (
             <dl className="dcc-vitals">
               {vitals.map((vital) => (
@@ -169,21 +171,44 @@ function Stand({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts
             Edit details
           </button>
         </div>
-        <p className="dcc-summary" title={summary}>
+        {headline && (
+          <p className="dcc-headline" title={headline}>
+            {headline}
+          </p>
+        )}
+        <p className="dcc-summary" data-brief={headline ? "" : undefined} title={summary}>
           {summary}
         </p>
-        {ballInCourt && (
-          <span className="dcc-court">
-            <Icon name="clock" />
-            Ball in court · <b>{ballInCourt}</b>
-          </span>
+        {openIssues.length > 0 && (
+          <ul className="dcc-issues" aria-label="Open issues">
+            {openIssues.map((issue) => (
+              <li key={issue} title={issue}>
+                {issue}
+              </li>
+            ))}
+          </ul>
         )}
-        {suggested > 0 && (
-          <button className="dcc-court dcc-suggested" type="button" onClick={ports.reviewSuggestions}>
-            <Icon name="spark" />
-            Review {plural(suggested, "suggested step")}
-          </button>
-        )}
+        <div className="dcc-stand-meta">
+          {waitingOn && (
+            <span className="dcc-court" title={waitingText ? `${waitingOn.name} · ${waitingText}` : waitingOn.name}>
+              <Icon name="clock" />
+              Waiting on · <b>{waitingOn.name}</b>
+              {waitingText && <span className="dcc-court-why"> · {waitingText}</span>}
+            </span>
+          )}
+          {ballInCourt && (
+            <span className="dcc-court">
+              <Icon name="clock" />
+              Ball in court · <b>{ballInCourt}</b>
+            </span>
+          )}
+          {suggested > 0 && (
+            <button className="dcc-court dcc-suggested" type="button" onClick={ports.reviewSuggestions}>
+              <Icon name="spark" />
+              Review {plural(suggested, "suggested step")}
+            </button>
+          )}
+        </div>
       </div>
       {dates.length > 0 && (
         <section className="dcc-dates" aria-label="Critical dates">
@@ -252,10 +277,11 @@ function focusTarget({ target }: StepView) {
 function Due({ step }: { step: StepView }) {
   const text = [step.owner, step.due].filter(Boolean).join(" · ");
   return text || step.repeat ? (
-    <span className="dcc-due" data-soon={step.dueSoon || undefined}>
+    <span className="dcc-due" data-soon={step.dueSoon || undefined} data-overdue={step.overdue || undefined}>
       {text}
       {text && step.repeat && " · "}
       {step.repeat && <span>{step.repeat}</span>}
+      {step.overdue && <span className="dcc-overdue">Overdue</span>}
     </span>
   ) : (
     <span />
@@ -409,8 +435,34 @@ function CompletedStep({ step }: { step: StepView }) {
   );
 }
 
+function EmptyTabs({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
+  return view.emptyTabs.length > 0 ? (
+    <div className="dcc-empty-tabs">
+      {view.emptyTabs.map((id) => (
+        <p className="deal-empty-tab" key={id}>
+          {EMPTY_TABS[id][0]} ·{" "}
+          <button className="dcc-link" type="button" onClick={() => ports.openTab(id)}>
+            {EMPTY_TABS[id][1]}
+          </button>
+        </p>
+      ))}
+    </div>
+  ) : null;
+}
+
 function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts }) {
   const { cards, more, summary, canCompare } = view.properties;
+  // With nothing linked, the panel is one line so the plan keeps the room.
+  if (!cards.length)
+    return (
+      <section className="dcc-panel dcc-compact" aria-labelledby="dcc-properties-heading">
+        <div className="dcc-panel-head">
+          <h2 id="dcc-properties-heading">Properties and offers</h2>
+          <span className="dcc-empty">No properties linked yet</span>
+          <EmptyTabs view={view} ports={ports} />
+        </div>
+      </section>
+    );
   return (
     <section className="dcc-panel" aria-labelledby="dcc-properties-heading">
       <div className="dcc-panel-head">
@@ -421,63 +473,48 @@ function Properties({ view, ports }: { view: CommandCenter; ports: CommandCenter
             {more > 0 && ` · ${more} not shown`}
           </span>
         )}
-        {view.emptyTabs.length > 0 && (
-          <div className="dcc-empty-tabs">
-            {view.emptyTabs.map((id) => (
-              <p className="deal-empty-tab" key={id}>
-                {EMPTY_TABS[id][0]} ·{" "}
-                <button className="dcc-link" type="button" onClick={() => ports.openTab(id)}>
-                  {EMPTY_TABS[id][1]}
-                </button>
-              </p>
-            ))}
-          </div>
-        )}
+        <EmptyTabs view={view} ports={ports} />
         {canCompare && (
           <button className="dcc-link" type="button" onClick={ports.compareOffers}>
             Compare LOIs
           </button>
         )}
       </div>
-      {cards.length ? (
-        <div className="dcc-offers">
-          {cards.map((card) => (
-            <button
-              key={card.id}
-              className="dcc-offer"
-              data-tag={card.tag.kind}
-              type="button"
-              disabled={!card.propertyId}
-              onClick={() => card.propertyId && ports.openProperty(card.propertyId)}
-            >
-              <span className="dcc-offer-top">
-                <span className="dcc-strong">{card.name}</span>
-                {card.place && <span className="dcc-caption">{card.place}</span>}
+      <div className="dcc-offers">
+        {cards.map((card) => (
+          <button
+            key={card.id}
+            className="dcc-offer"
+            data-tag={card.tag.kind}
+            type="button"
+            disabled={!card.propertyId}
+            onClick={() => card.propertyId && ports.openProperty(card.propertyId)}
+          >
+            <span className="dcc-offer-top">
+              <span className="dcc-strong">{card.name}</span>
+              {card.place && <span className="dcc-caption">{card.place}</span>}
+            </span>
+            <span className="dcc-tag">
+              {card.tag.text}
+              {card.toured && <span className="dcc-toured"> · {card.toured}</span>}
+            </span>
+            {card.rent && (
+              <span className="dcc-big">
+                {card.rent} <small>/SF/yr</small>
               </span>
-              <span className="dcc-tag">
-                {card.tag.text}
-                {card.toured && <span className="dcc-toured"> · {card.toured}</span>}
+            )}
+            {card.terms.length > 0 && (
+              <span className="dcc-terms">
+                {card.terms.map(([label, value]) => (
+                  <span key={label}>
+                    <span className="dcc-quiet">{label}</span> {value}
+                  </span>
+                ))}
               </span>
-              {card.rent && (
-                <span className="dcc-big">
-                  {card.rent} <small>/SF/yr</small>
-                </span>
-              )}
-              {card.terms.length > 0 && (
-                <span className="dcc-terms">
-                  {card.terms.map(([label, value]) => (
-                    <span key={label}>
-                      <span className="dcc-quiet">{label}</span> {value}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      ) : (
-        <p className="dcc-empty">No properties on this deal yet.</p>
-      )}
+            )}
+          </button>
+        ))}
+      </div>
     </section>
   );
 }
@@ -513,26 +550,26 @@ function Contacts({ view, ports }: { view: CommandCenter; ports: CommandCenterPo
   const wrap = useDismiss(open, setOpen);
   const total = shown.length + rest.length;
   return (
-    <section className="dcc-panel" aria-labelledby="dcc-contacts-heading">
+    <section className={total ? "dcc-panel" : "dcc-panel dcc-compact"} aria-labelledby="dcc-contacts-heading">
       <div className="dcc-panel-head">
         <h2 id="dcc-contacts-heading">Deal contacts</h2>
-        {total > 0 && (
+        {total > 0 ? (
           <span className="dcc-caption">
             {total} {total === 1 ? "person" : "people"}
           </span>
+        ) : (
+          <span className="dcc-empty">No contacts recorded on this deal.</span>
         )}
         <button className="dcc-link" type="button" onClick={ports.addContact}>
           Add
         </button>
       </div>
-      {shown.length ? (
+      {shown.length > 0 && (
         <ul className="dcc-contacts">
           {shown.map((contact) => (
             <ContactRow key={`${contact.name}|${contact.role}`} contact={contact} />
           ))}
         </ul>
-      ) : (
-        <p className="dcc-empty">No contacts recorded on this deal.</p>
       )}
       {rest.length > 0 && (
         <div className="dcc-popover-wrap" ref={wrap}>
@@ -600,6 +637,11 @@ function Rail({ view, ports }: { view: CommandCenter; ports: CommandCenterPorts 
           </ul>
         ) : (
           <p className="dcc-empty">No emails, calls or notes yet.</p>
+        )}
+        {view.hiddenNotes > 0 && (
+          <button className="dcc-more" type="button" onClick={ports.showActivity}>
+            {plural(view.hiddenNotes, "imported note")} in Activity
+          </button>
         )}
       </section>
     </aside>
