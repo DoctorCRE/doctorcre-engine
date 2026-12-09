@@ -6,7 +6,6 @@ import { quickAddParty } from "./ui-quick-add.generated.js";
 import { privateSession, sessionFetch } from "./private-session.js";
 import { createReopenLastRecord } from "./ui-keyboard-shortcuts.generated.js";
 import { bindCardQuickMenu, dismissCardQuickMenu } from "./ui-card-menu.generated.js";
-import { directoryTilePlaceholder } from "./ui-page-placeholders.generated.js";
 import { BUSINESS_TIME_ZONE } from './business-date.js';
 import { formatCalendarDate, partnerName, phoneLabel, withoutRecordCodes } from './visual-system.js';
 import { mountLocalTicker } from './visibility-poll.mjs';
@@ -40,14 +39,15 @@ import {
   DATASET_LABEL, DATASET_ROUTE, DATASET_SINGULAR, MAX_QUERY_LENGTH,
   SOURCE_LABEL, acceptsResponse, cachedPayload, clientNoteText, createBusinessState, datasetForPath, defaultQuery,
   echoesQuery, emptyCopy, expireSession, filterChips, freshnessSignature, hasActiveFilters,
-  isSessionExpiry, listPhase, listRequestUrl, ownerPresentation, pageSummary, panelTabTarget,
+  isSessionExpiry, listPhase, listRequestUrl, ownerPresentation, pageSummary,
   parseViewState, partyKindText, recordRequestUrl, recordSections, recordedCode, recordedValue, refusalCopy,
-  CLIENT_STATUS_CHIPS, accountCountsUrl, accountsFrom, clientStatusWord, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, clientPlace, defaultSort, placeCounts, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, showsTiles, sourceIsFresh,
+  accountCountsUrl, accountsFrom, groupRows, RELATIONSHIP_LEVELS, RELATIONSHIP_WORDS, defaultSort, holdsWholeList, relationshipCounts, rememberPayload, restoreSession, sameQuery, scrollIntent, searchBoxValue, sourceIsFresh,
   tilesFrom, tilesRequestUrl, validListPayload, validRecordPayload, vendorRelationship, viewHref,
 } from "./workspace-business-model.js";
+import { icon } from "./ui-primitives.generated.js";
 import { markPageEntryLoaded, resolveDealroomBoot } from "./boot-mode.js";
 import { mountNotificationBadge } from "./shell.js";
-import { pageScroller } from "./touch-layout.js";
+import { TOUCH_LAYOUT, pageScroller } from "./touch-layout.js";
 import { emailConversation } from './ui-deal-suggestion-email.generated.js';
 import { activityCopy, activityRequest, activityState } from "./record-activity-model.js";
 
@@ -58,73 +58,60 @@ const EXPIRY_TICK_MS = 5_000;
 const SEARCH_DEBOUNCE_MS = 350;
 
 const dom = {
-  footer: document.querySelector("#pageFooter"),
   resultsTitle: document.querySelector("#resultsTitle"),
-  intro: document.querySelector("#pageIntro"),
-  healthOrb: document.querySelector("#healthOrb"),
-  healthLabel: document.querySelector("#healthLabel"),
+  tabs: document.querySelector("#directoryTabs"),
+  paneToggle: document.querySelector("#recordPaneToggle"),
+  addRecord: document.querySelector("#addRecord"),
   observedAt: document.querySelector("#observedAt"),
   form: document.querySelector("#filterForm"),
   search: document.querySelector("#searchInput"),
   scopeSwitch: document.querySelector("#scopeSwitch"),
-  scopeNote: document.querySelector("#scopeNote"),
-  reset: document.querySelector("#resetFilters"),
+  filterButton: document.querySelector("#filterButton"),
+  filterMenu: document.querySelector("#filterMenu"),
   tableFilters: document.querySelector("#tableFilters"),
   territories: document.querySelector("#vendorTerritories"),
   territoryPicker: document.querySelector("#vendorTerritoryPicker"),
   territoryList: document.querySelector("#vendorTerritoryList"),
   chips: document.querySelector("#chipBar"),
+  groupBy: document.querySelector("#groupBy"),
   notices: document.querySelector("#noticeRegion"),
   summary: document.querySelector("#resultSummary"),
   listRegion: document.querySelector("#listRegion"),
-  tiles: document.querySelector("#directoryTiles"),
-  placeBack: document.querySelector("#placeBack"),
-  accountsBack: document.querySelector("#accountsBack"),
+  anniversaries: document.querySelector("#clientAnniversaries"),
   list: document.querySelector("#recordList"),
-  pager: document.querySelector("#pager"),
-  source: document.querySelector("#listSource"),
   panel: document.querySelector("#recordPanel"),
+  sheet: document.querySelector("#recordSheet"),
+  panelTabs: document.querySelector("#recordTabs"),
+  panelOpen: document.querySelector("#recordOpen"),
+  panelScroll: document.querySelector("#recordScroll"),
   panelTitle: document.querySelector("#recordTitle"),
   panelMeta: document.querySelector("#recordMeta"),
   panelRelationship: document.querySelector("#recordRelationship"),
-  panelBack: document.querySelector("#recordBack"),
   panelActions: document.querySelector("#recordActions"),
   panelMore: document.querySelector("#recordMore"),
   panelStatus: document.querySelector("#recordStatus"),
   panelSinceLastVisit: document.querySelector("#recordSinceLastVisit"),
   panelBody: document.querySelector("#recordBody"),
+  panelDoc: document.querySelector("#recordDoc"),
+  panelFooter: document.querySelector("#recordFooter"),
   panelClose: document.querySelector("#recordClose"),
-  navClients: document.querySelector("#navClients"),
-  navVendors: document.querySelector("#navVendors"),
 };
 
-// The phone bar is the only navigation a reader has under 767px, and on these two
-// pages it marked nothing at all: no current tab in markup and none in script,
-// while Home's bar has carried aria-current="page" since it shipped. These links
-// have no ids, so they are addressed the way a reader addresses them — by where
-// they go.
-const phoneNavLinks = [...document.querySelectorAll(".mobile-nav a[href]")];
+// A phone opens the record as a bottom sheet over the list; wider screens dock it beside the table.
+const phoneWidth = window.matchMedia(TOUCH_LAYOUT);
+phoneWidth.addEventListener("change", () => applyPanelModality());
 
-const phoneWidth = window.matchMedia("(max-width: 767px)");
-phoneWidth.addEventListener("change", event => {
-  if (!event.matches) document.querySelector("#secondaryFilters").open = true;
-  applyPanelModality();
-});
-// Below a computer's width a list's card is a drawer over the list, so the list keeps its width.
-const drawerWidth = window.matchMedia("(max-width: 1023px)");
-drawerWidth.addEventListener("change", () => applyPanelModality());
-
-const directoryViews = [...document.querySelectorAll("[data-directory-view]")];
 let reopenLastRecord = null;
 let pageOriginHref = null;
 let lastHistoryIndex = window.navigation?.currentEntry?.index ?? null;
 function showDirectoryView(name) {
   document.body.dataset.directoryView = name;
   if (name === "meetings") renderVendorTerritories();
-  for (const button of directoryViews) button.setAttribute("aria-pressed", String(button.dataset.directoryView === name));
+  renderTabs();
 }
 
 const scopeButtons = dom.scopeSwitch ? [...dom.scopeSwitch.querySelectorAll("[data-owner]")] : [];
+const groupButtons = dom.groupBy ? [...dom.groupBy.querySelectorAll("[data-group]")] : [];
 
 // One place holds what this view believes. Every renderer reads it, and the
 // session-state transitions live in the model so they can be tested without a
@@ -135,6 +122,7 @@ const view = Object.assign(createBusinessState(), { freshnessKey: null, returnFo
 // that has since been closed or replaced never paints.
 view.activity = { id: null, sequence: 0, result: null };
 view.sessionGeneration = 0;
+// The counts behind the tabs and Filter: a vendor summary, or the client practice types.
 view.tiles = { sequence: 0, key: null, status: "idle", payload: null };
 // The national accounts with their locations counted for one owner chip.
 view.accounts = { sequence: 0, key: null, status: "idle", list: null };
@@ -314,7 +302,8 @@ async function syncVendorMeetings() {
   const host = document.createElement('div');
   vendorMeetingsHost = host;
   host.className = 'vendor-meetings-host';
-  dom.listRegion.closest(".business-body").after(host);
+  // It takes the table's place beside the pane, so a person opened from it docks beside the overview.
+  dom.listRegion.closest(".result-column").after(host);
   try {
     const { mountVendorMeetings } = await import('./ui-vendor-meetings.generated.js');
     const { createMcpRequests } = await import('./mcp-requests.mjs');
@@ -358,11 +347,7 @@ let vendorOutreachSession;
 let openingOutreach = null;
 let vendorSelection = null;
 const vendorSelectionHost = document.createElement("section");
-const vendorTableControls = document.createElement("div");
-vendorTableControls.className = "vendor-table-controls";
-vendorTableControls.setAttribute("role", "none");
-const tableToolbar = document.createElement("div");
-tableToolbar.className = "table-toolbar";
+vendorSelectionHost.className = "table-toolbar";
 
 /**
  * The one dealroom client this page builds, for the MCP reads it makes (the
@@ -411,22 +396,6 @@ function reportDirectoryFailure(operation, error) {
   if (view.signedOut || error?.name === "AbortError" || isSessionExpiry(error?.status, error?.code)) return;
   console.warn("Directory operation failed", { operation, name: error?.name });
 }
-
-const HEALTH_LABEL = {
-  loading: "Checking…",
-  refreshing: "Refreshing…",
-  available: "Up to date",
-  stale: "Updating…",
-  unauthorized: "Signed out",
-  unavailable: "Records unavailable",
-};
-
-function setHealth(state) {
-  const orb = state === "stale" || state === "unauthorized" ? "unavailable" : state;
-  if (dom.healthOrb) dom.healthOrb.className = `status-orb ${orb}`;
-  if (dom.healthLabel) dom.healthLabel.textContent = HEALTH_LABEL[state] || HEALTH_LABEL.unavailable;
-}
-
 
 // ------------------------------------------------------------- navigation
 
@@ -480,7 +449,7 @@ function focusWithoutScrolling(element) {
  * the reader is still typing.
  */
 function renderControls({ syncSearch = false } = {}) {
-  const { dataset, query, facets } = view;
+  const { dataset, query } = view;
   partyEditor?.setDataset(dataset);
   if (dom.search) {
     const next = searchBoxValue({
@@ -494,82 +463,55 @@ function renderControls({ syncSearch = false } = {}) {
       searchTimer = null;
       dom.search.value = next;
     }
+    dom.search.placeholder = dataset === "clients" ? "Find a client" : "Find a vendor";
   }
-  // Inside a category the title names it, so the place reads without a filter chip. Until its name arrives, it is never the slug.
-  view.place = dataset === "clients" ? clientPlace(query, view.accounts.list)
-    : query.no_category ? "No category" : query.category && (facets.categories || []).find((option) => option.slug === query.category)?.label;
-  // The account tiles hold no list of their own, so Find searches every client.
-  if (dom.search) {
-    dom.search.placeholder = view.place && !query.accounts ? `Find in ${view.place}` : dataset === "clients" ? "Find a client" : "Find a vendor";
-    dom.search.parentElement.style.setProperty("--hint-length", String(dom.search.placeholder.length));
+  if (dom.resultsTitle) dom.resultsTitle.textContent = DATASET_LABEL[dataset];
+  dom.addRecord.textContent = dataset === "clients" ? "Add client" : "Add vendor";
+  dom.addRecord.hidden = !partyEditor;
+  for (const [buttons, key, value] of [[scopeButtons, "owner", query.owner], [groupButtons, "group", query.group]]) {
+    for (const button of buttons) button.setAttribute("aria-pressed", String(button.dataset[key] === value));
   }
-  dom.placeBack.hidden = !(view.place || query.category);
-  dom.placeBack.textContent = DATASET_LABEL[dataset];
-  dom.placeBack.href = viewHref({ ...defaultQuery(dataset), owner: query.owner });
-  dom.accountsBack.hidden = !query.national_account;
-  dom.accountsBack.href = viewHref({ ...defaultQuery(dataset), owner: query.owner, accounts: "true" });
-  const trail = [DATASET_LABEL[dataset], ...(query.national_account ? ["National Accounts"] : []), ...(view.place ? [view.place] : [])];
-  if (dom.resultsTitle) dom.resultsTitle.textContent = trail.join(" / ");
-  scopeButtons.forEach((button) => {
-    const selected = button.dataset.owner === query.owner;
-    button.setAttribute("aria-pressed", selected ? "true" : "false");
-    button.classList.toggle("on", selected);
-  });
-  if (dom.scopeNote) {
-    dom.scopeNote.textContent = query.scope === "mine"
-      ? "Showing the ones recorded as yours. Team is the usual view."
-      : "Showing everyone's. Switch to My work for the ones recorded as yours.";
-  }
-  markCurrentPage(dataset);
+  renderTabs();
 }
 
-/**
- * The current page is ANNOUNCED and SHOWN, on both navigations.
- *
- * aria-current alone was announced and invisible: `.primary-nav a.active` is the
- * only rule in workspace.css that paints a current tab, and nothing ever added the
- * class, so /clients and /vendors highlighted no tab for anyone reading with their
- * eyes. Both marks are now set together, from the same one dataset, so they cannot
- * disagree about which page this is.
- *
- * The phone bar takes aria-current only, exactly matching Home's bar. There is no
- * `.mobile-nav a.active` rule in the stylesheet, and adding a class that paints
- * nothing would be a second silent mark of the kind this function exists to end.
- */
-function markCurrentPage(dataset) {
-  const current = DATASET_ROUTE[dataset] || null;
-  for (const [link, route] of [[dom.navClients, DATASET_ROUTE.clients], [dom.navVendors, DATASET_ROUTE.vendors]]) {
-    if (!link) continue;
-    const here = route === current;
-    link.setAttribute("aria-current", here ? "page" : "false");
-    link.classList.toggle("active", here);
-  }
-  for (const link of phoneNavLinks) {
-    if (link.getAttribute("href") === current) link.setAttribute("aria-current", "page");
-    else link.removeAttribute("aria-current");
-  }
+/** The header's tabs: Clients by stage plus Closing anniversaries, or Vendors by category plus People worth meeting. */
+function renderTabs() {
+  const { dataset, query } = view;
+  if (!dom.tabs || !dataset) return;
+  const meetings = document.body.dataset.directoryView === "meetings";
+  const tab = (label, attrs, on) => el("button", { "type": "button", "class": "v2-tab", ...attrs, "aria-pressed": String(on) }, label);
+  const tabs = dataset === "clients"
+    ? [
+      tab("All", { "data-tab-status": "" }, !query.tab && !["active_deal", "past_client"].includes(query.status)),
+      tab("Active", { "data-tab-status": "active_deal" }, !query.tab && query.status === "active_deal"),
+      tab("Past", { "data-tab-status": "past_client" }, !query.tab && query.status === "past_client"),
+      tab("Closing anniversaries", { "data-tab-anniversaries": "" }, query.tab === "anniversaries"),
+    ]
+    : (() => {
+      const summary = directoryTileCounts();
+      const categories = summary?.categories.filter((counts) => counts.count > 0 || counts.slug === query.category)
+        ?? (view.facets.categories || []).filter(({ slug }) => slug === query.category);
+      return [
+        tab("All", { "data-tab-category": "" }, !meetings && !query.category && !query.no_category),
+        ...categories.map(({ slug, label }) => tab(label, { "data-tab-category": slug }, !meetings && query.category === slug)),
+        ...(summary?.no_category.count > 0 || query.no_category ? [tab("No category", { "data-tab-no-category": "" }, !meetings && Boolean(query.no_category))] : []),
+        tab("People worth meeting", { "data-directory-view": "meetings" }, meetings),
+      ];
+    })();
+  const focused = dom.tabs.contains(document.activeElement) ? [...dom.tabs.children].indexOf(document.activeElement) : -1;
+  const content = fragment(tabs);
+  if (sameChildren(dom.tabs, content)) return;
+  dom.tabs.replaceChildren(content);
+  if (focused >= 0) focusWithoutScrolling(dom.tabs.children[Math.min(focused, dom.tabs.children.length - 1)]);
 }
 
 function renderChips() {
-  // Clients apply each filter as it changes, so their one reset is a Clear that shows only when it would do something.
-  if (dom.reset) {
-    const clients = view.dataset === "clients";
-    dom.reset.textContent = clients ? "Clear" : "Reset";
-    dom.reset.hidden = clients && !hasActiveFilters(view.query);
-  }
-  if (!dom.chips) return;
   const chips = filterChips(view.query, view.facets);
-  if (!chips.length) {
-    dom.chips.replaceChildren();
-    return;
-  }
-  dom.chips.replaceChildren(fragment([chips.map((chip) =>
-    el("button", { "type": "button", "class": "chip", "data-chip": chip.key, ...(chip.tile ? { "data-tile-chip": "" } : null), "data-chip-reset": chip.reset },
-      el("span", { "class": "chip-label" }, chip.label),
-      el("span", { "class": "chip-value" }, chip.value),
-      el("span", { "class": "chip-remove", "aria-hidden": "true" }, "×"),
-      el("span", { "class": "visually-hidden" }, "Remove this filter"),
-    )), el("button", { "type": "button", "class": "chip chip-reset", "data-chip": "all" }, "Clear all")]));
+  dom.chips.replaceChildren(fragment(chips.map((chip) =>
+    el("span", { "class": "v2-chip" },
+      el("span", null, chip.label, " ", chip.value),
+      el("button", { "type": "button", "data-chip": chip.key, "data-chip-reset": chip.reset, "aria-label": `Remove ${chip.label} ${chip.value}` }, icon("close")),
+    ))));
 }
 
 function directoryReloadButton(area, label = "Refresh", className = "action secondary-action") {
@@ -918,7 +860,7 @@ function capturePanelState() {
     ...previous,
     open: [...dom.panelBody.querySelectorAll('details[open][data-details-key]')].map(el => el.dataset.detailsKey),
     focus: active?.matches('summary') ? { disclosure: active.parentElement.dataset.detailsKey } : null,
-    scroll: dom.panel.scrollTop,
+    scroll: dom.panelScroll.scrollTop,
   };
 }
 function restorePanelState() {
@@ -927,46 +869,25 @@ function restorePanelState() {
   dom.panelBody.querySelectorAll('details[data-details-key]').forEach(el => { el.open = state.open.includes(el.dataset.detailsKey); });
   const focus = [...dom.panelBody.querySelectorAll('details[data-details-key]')].find(el => el.dataset.detailsKey === state.focus?.disclosure)?.querySelector('summary');
   focusWithoutScrolling(focus);
-  dom.panel.scrollTop = state.scroll;
+  dom.panelScroll.scrollTop = state.scroll;
 }
-function rowFacts(dataset, row) {
-  const facts = [];
-  if (dataset === "clients") {
-    // The tiles and chips name each state, so the column uses the same words.
-    const status = clientStatusWord(row.recorded_status);
-    facts.push({ label: "Status", value: status ?? "Not recorded", known: Boolean(status) });
-    // Inside a practice type every row would repeat the tile's own name.
-    if (!view.query.practice_type && !view.query.not_set) facts.push({ label: "Practice type", value: row.vertical || "Not recorded", known: Boolean(row.vertical) });
-    // The deal's own link fills this column (see dealLinks), since a link cannot sit inside the row's.
-    facts.push({ label: "Open deal", value: "", known: false });
-    const type = recordedCode(row.recorded_client_type, row.recorded_client_type_label);
-    facts.push({ label: "Client type", value: type.text, known: type.known, unresolved: type.known && !type.resolved });
-  } else {
-    facts.push({ label: "Relationship", value: vendorRelationship(row).word, known: "id" in row });
-    // Inside a category the column would repeat the category's own name on every row.
-    if (!view.query.category && !view.query.no_category) {
-      const category = recordedCode(row.recorded_category, row.recorded_category_label);
-      facts.push({ label: "Category", value: category.text, known: category.resolved });
-    }
-    facts.push({ label: 'Territory', value: row.territory || 'Not recorded', known: Boolean(row.territory) });
-  }
-  const place = [row.city, row.state].filter(Boolean).join(", ");
-  facts.push({ label: dataset === "clients" ? "Territory" : "Location", value: place || "Not recorded", known: Boolean(place) });
-  return facts;
-}
-
 const dealHref = id => `/deals?deal=${encodeURIComponent(id)}`;
-const dealLinks = row => row.active_deals?.length
-  ? el("div", { "class": "client-deals" },
-    row.active_deals.map(deal =>
-      el("a", { "href": dealHref(deal.id) }, deal.name)),
-  )
-  : "";
 const relationshipShape = key => relationshipMark(document, key);
-const wantToMeetHtml = relationship => relationship.wantToMeet ? el("span", { "class": "want-tag" }, "Want to meet") : "";
+const wantToMeetHtml = relationship => relationship.wantToMeet ? el("span", { "class": "v2-tag want-tag" }, "Want to meet") : "";
 
-// Slash-joined places such as "Mobile/Baldwin/Dothan" wrap after a slash, never mid-word.
-const breakAfterSlashes = value => String(value ?? "").split("/").flatMap((part, index) => index ? ["/", el("wbr", null), part] : [part]);
+// One line per record, five columns: the heading names them once and each cell keeps its label for a screen reader.
+const COLUMNS = {
+  clients: ["Name", "Type", "Owner", "Updated", "Open deals"],
+  vendors: ["Name", "Type", "Owner", "Last contact", "Relationship"],
+};
+// The columns a heading click can sort, by the engine sort each one asks for.
+const COLUMN_SORTS = {
+  clients: { Name: "name", Type: "vertical", Owner: "owner", Updated: "recent" },
+  vendors: { Name: "name", Relationship: "relationship" },
+};
+
+const cellLabel = text => el("span", { "class": "fact-label" }, text);
+const factCell = (label, value) => el("span", { "class": "row-fact", "data-fact": label }, cellLabel(`${label} `), el("span", { "class": "fact-value" }, value));
 
 function rowHtml(dataset, row, selectedId) {
   const owner = ownerPresentation(row);
@@ -974,64 +895,46 @@ function rowHtml(dataset, row, selectedId) {
   const vendor = dataset === "vendors";
   const relationship = vendor ? vendorRelationship(row) : null;
   const name = relationship
-    ? [el("span", { "class": "row-name", "data-relationship": relationship.key },
-      relationshipShape(relationship.key),
-      withoutRecordCodes(row.name),
-    ), wantToMeetHtml(relationship)]
+    ? el("span", { "class": "row-name", "data-relationship": relationship.key }, relationshipShape(relationship.key), withoutRecordCodes(row.name))
     : el("span", { "class": "row-name" }, row.name);
-  const facts = rowFacts(dataset, row).filter((fact) => fact.known).map((fact) =>
-    el("span", { "class": `row-fact${fact.unresolved ? " unresolved" : ""}${fact.history ? " history" : ""}`, "data-fact": fact.label },
-      el("span", { "class": "fact-label" }, fact.label),
-      el("span", { "class": "fact-value" }, breakAfterSlashes(fact.value)),
-    ));
+  const category = vendor ? recordedCode(row.recorded_category, row.recorded_category_label) : null;
+  const cells = [
+    el("span", { "class": "row-head" }, name, relationship ? wantToMeetHtml(relationship) : ""),
+    factCell("Type", vendor ? (category.resolved ? category.text : "") : row.vertical || ""),
+    el("span", { "class": "row-owner" }, owner.known ? [cellLabel("Owner: "), owner.text] : ""),
+    vendor ? vendorContactDate(row) || el("span", { "class": "contact-note" })
+      : el("span", { "class": "row-updated" }, cellLabel("Updated "), formatMoment(row.updated_at)),
+    vendor ? factCell("Relationship", relationship.word) : "",
+  ];
   const checkbox = vendorSelection && row.revision
     ? el("label", { "class": "directory-select" },
       el("input", { "type": "checkbox", "id": `select-${row.id}`, "aria-label": `Select ${withoutRecordCodes(row.name)}` }),
     ) : "";
-  return el("li", { "class": "record-item" },
-    el("a", { "class": `record-row${selected ? " selected" : ""}`, "id": `row-${row.id}`, "data-record-id": row.id, "href": viewHref(view.query, row.id), ...(selected ? { "aria-current": "true" } : null) },
-      el("span", { "class": "row-head" }, name),
-      el("span", { "class": "row-facts" }, facts),
-      vendor ? vendorContactDate(row) : '',
-      el("span", { "class": "row-foot" },
-        owner.known ? el("span", { "class": "row-owner" }, el("span", { "class": "fact-label" }, "Owner: "), owner.text) : "",
-        el("span", { "class": "row-updated" }, el("span", { "class": "fact-label" }, "Updated "), formatMoment(row.updated_at)),
-      ),
-    ),
+  // A deal's own link cannot sit inside the row's, so the Open deals cell follows the row link.
+  const deals = vendor ? "" : el("span", { "class": "client-deals" },
+    (row.active_deals ?? []).map(deal => el("a", { "href": dealHref(deal.id) }, deal.name)));
+  return el("li", { "class": `record-item${selected ? " is-selected" : ""}` },
     checkbox,
-    dataset === "clients" ? dealLinks(row) : "",
-    el("button", { "type": "button", "id": `quick-${row.id}`, "data-quick-menu": "", "aria-label": "Quick actions" },
-      el("span", { "aria-hidden": "true" }, "⋯"),
-    ),
+    el("a", { "class": `record-row${selected ? " selected" : ""}`, "id": `row-${row.id}`, "data-record-id": row.id, "href": viewHref(view.query, row.id), ...(selected ? { "aria-current": "true" } : null) }, cells),
+    deals,
+    el("button", { "type": "button", "class": "v2-btn v2-btn--ghost v2-btn--icon", "id": `quick-${row.id}`, "data-quick-menu": "", "aria-label": "Quick actions" }, icon("more")),
   );
 }
 
-// The columns a heading click can sort, by the engine sort each one asks for.
-const COLUMN_SORTS = {
-  clients: { Name: "name", Status: "status", "Practice type": "vertical", Territory: "territory", Owner: "owner", Updated: "recent" },
-  vendors: { Name: "name", Relationship: "relationship", Territory: "territory" },
-};
-
 function columnHeading(dataset, label) {
   const sort = COLUMN_SORTS[dataset][label];
-  if (!sort) return label;
+  if (!sort) return el("span", null, label);
   const on = view.query.sort === sort;
   return el("button", { "type": "button", "class": `column-sort${on ? " on" : ""}`, "data-column-sort": sort, "aria-pressed": on }, label);
 }
 
-// Names the row columns once on a computer, where rows drop their inline labels; deal history keeps its own labels.
 function headHtml(dataset) {
-  const facts = rowFacts(dataset, {}).filter((fact) => !fact.history).map((fact) =>
-    el("span", { "class": "row-fact", "data-fact": fact.label }, columnHeading(dataset, fact.label)));
-  return el("li", { "class": "list-head" },
-    el("span", { "class": "row-head" }, columnHeading(dataset, "Name")),
-    el("span", { "class": "row-facts" }, facts),
-    dataset === "vendors" ? el("span", { "class": "contact-note" }, "Last contacted") : "",
-    el("span", { "class": "row-foot" },
-      el("span", { "class": "row-owner" }, columnHeading(dataset, "Owner")),
-      el("span", { "class": "row-updated" }, columnHeading(dataset, "Updated")),
-    ),
-  );
+  return el("li", { "class": "list-head" }, COLUMNS[dataset].map(label => columnHeading(dataset, label)));
+}
+
+// A group's heading stays at the top of the table while its rows scroll under it.
+function groupHtml({ label, rows }) {
+  return el("li", { "class": "group-heading" }, el("h3", null, label, " ", el("span", { "class": "v2-count" }, rows.length)));
 }
 
 // The approved order of the partners' markets, from west to east.
@@ -1042,8 +945,7 @@ const MARKET_ORDER = [
 ];
 
 function showsVendorTerritories(query) {
-  return query.dataset === "vendors" && query.scope === "team" && Boolean(query.category || query.no_category || query.all)
-    && document.documentElement.hasAttribute("data-vendor-territory-tiles");
+  return query.dataset === "vendors" && query.scope === "team" && document.documentElement.hasAttribute("data-vendor-territory-tiles");
 }
 
 function inVendorMarket(row, market) {
@@ -1061,11 +963,6 @@ function renderVendorTerritories() {
     : query.no_category ? summary?.no_category : summary?.all;
   if (!dom.territories) return;
   dom.territories.hidden = !counts?.markets;
-  if (counts?.markets && dom.territories.nextElementSibling !== tableToolbar) {
-    vendorTableControls.append(tableToolbar);
-  } else if (!counts?.markets && dom.territories.nextElementSibling === tableToolbar) {
-    document.querySelector(".search-dock .hero-meta").before(tableToolbar);
-  }
   if (!counts?.markets) return;
   const markets = new Map(counts.markets.map((market) => [market.name, market]));
   const ordered = MARKET_ORDER.flatMap((name) => markets.has(name) ? [markets.get(name)] : []);
@@ -1081,7 +978,7 @@ function renderVendorTerritories() {
   if (!sameChildren(dom.territoryPicker, label)) dom.territoryPicker.replaceChildren(label);
   const focus = document.activeElement?.dataset.marketFilter;
   const content = fragment(tiles.map(({ id, name, count }) =>
-    el("button", { "type": "button", "data-market-filter": id, "aria-pressed": (query.market ?? "") === id },
+    el("button", { "type": "button", "class": "v2-menu-item", "data-market-filter": id, "aria-pressed": (query.market ?? "") === id },
       el("span", null, name),
       el("span", { "class": "tile-n" }, count),
     )));
@@ -1090,46 +987,51 @@ function renderVendorTerritories() {
   if (focus !== undefined) focusWithoutScrolling(dom.territoryList.querySelector(`[data-market-filter="${CSS.escape(focus)}"]`));
 }
 
-// Inside one category the counts are the colors' key and a filter; Quiet asks the engine for quiet vendors only.
+// A Filter choice: a checkable menu item with its count, when the count is known.
+const filterItem = (label, attrs, on, count = null) =>
+  el("button", { "type": "button", "class": "v2-menu-item", ...attrs, "aria-pressed": String(on) },
+    el("span", null, label), count === null ? "" : el("span", { "class": "v2-count" }, count));
+const filterGroup = (title, items) => items.length ? el("div", { "class": "filter-group" }, el("h3", null, title), items) : "";
+
+// A whole answer counts each relationship; Quiet asks the engine for quiet vendors only.
 function vendorFiltersHtml(payload) {
-  const { relationship, quiet, category, no_category: noCategory } = view.query;
-  const inCategory = Boolean(category || noCategory || showsVendorTerritories(view.query)) && holdsWholeList(payload);
-  const rows = payload.rows.filter((row) => inVendorMarket(row, view.query.market));
-  const counts = inCategory ? relationshipCounts(rows) : null;
-  const quietCount = counts ? [" ", el("span", { "class": "tile-n" }, rows.filter((row) => row.quiet).length)] : "";
-  const words = counts ? Object.entries(RELATIONSHIP_WORDS).filter(([key]) => counts[key] > 0 || key === relationship).map(([key, word]) =>
-    el("button", { "type": "button", "class": "filter-count", "data-relationship": key, "data-relationship-filter": key, "aria-pressed": key === relationship },
-      relationshipShape(key),
-      word,
-      " ",
-      el("span", { "class": "tile-n" }, counts[key]),
-    )) : "";
-  return [words, el("button", { "type": "button", "class": "filter-count quiet-filter", "data-quiet-filter": "", "aria-pressed": quiet === "true" },
-    "Quiet",
-    quietCount,
-  )];
+  const { relationship, quiet } = view.query;
+  const whole = payload && holdsWholeList(payload);
+  const rows = whole ? payload.rows.filter((row) => inVendorMarket(row, view.query.market)) : [];
+  const counts = whole ? relationshipCounts(rows) : null;
+  return [
+    filterGroup("Relationship", counts ? Object.entries(RELATIONSHIP_WORDS).filter(([key]) => counts[key] > 0 || key === relationship).map(([key, word]) =>
+      filterItem([relationshipShape(key), word], { "data-relationship": key, "data-relationship-filter": key }, key === relationship, counts[key])) : []),
+    filterGroup("Contact", [filterItem("Quiet", { "data-quiet-filter": "" }, quiet === "true", counts ? rows.filter((row) => row.quiet).length : null)]),
+  ];
 }
 
-// Inside a Clients tile each chip asks the engine for one status and counts what the tile counted.
-function clientFiltersHtml(counts) {
-  const { status } = view.query;
-  return CLIENT_STATUS_CHIPS.filter((chip) => counts[chip.count] > 0 || chip.status === status).map((chip) =>
-    el("button", { "type": "button", "class": "filter-count", "data-status-filter": chip.status, "aria-pressed": chip.status === status },
-      chip.word,
-      " ",
-      el("span", { "class": "tile-n" }, counts[chip.count]),
-    ));
+// Clients narrow by practice type, by No deal yet, or to national account locations.
+function clientFiltersHtml(tiles) {
+  const { status, practice_type: type, not_set: notSet, national_account: account } = view.query;
+  const types = tiles?.practice_types ?? [];
+  return [
+    filterGroup("Stage", [filterItem("No deal yet", { "data-status-filter": "no_deal_yet" }, status === "no_deal_yet", tiles?.all.no_deal_yet ?? null)]),
+    filterGroup("Practice type", [
+      ...types.map((tile) => filterItem(tile.practice_type, { "data-practice-type-filter": tile.practice_type }, type.toLowerCase() === tile.practice_type.toLowerCase(), tile.total)),
+      ...(tiles?.not_set.total > 0 || notSet ? [filterItem("Not set", { "data-not-set-filter": "" }, Boolean(notSet), tiles?.not_set.total ?? null)] : []),
+    ]),
+    filterGroup("National accounts", tiles?.national_accounts.total > 0 || account ? [
+      filterItem("All locations", { "data-account-filter": "any" }, account === "any", tiles?.national_accounts.total ?? null),
+      ...(view.accounts.list ?? []).filter((item) => item.counts.total > 0 || item.id === account).map((item) =>
+        filterItem(item.name, { "data-account-filter": item.id }, account === item.id, item.counts.total)),
+    ] : []),
+  ];
 }
 
 function renderTableFilters(payload) {
   const clients = view.dataset === "clients";
-  dom.list.toggleAttribute("data-in-category", clients ? Boolean(view.query.practice_type || view.query.not_set) : Boolean(view.query.category || view.query.no_category));
-  const counts = clients && payload && view.place ? placeCounts(directoryTileCounts(), view.query, view.accounts.list) : null;
-  dom.tableFilters.hidden = !payload || (clients && !counts);
-  if (dom.tableFilters.hidden) return;
-  const focusedStatus = document.activeElement?.dataset.statusFilter;
-  dom.tableFilters.replaceChildren(fragment(clients ? clientFiltersHtml(counts) : vendorFiltersHtml(payload)));
-  if (focusedStatus) focusWithoutScrolling(dom.tableFilters.querySelector(`[data-status-filter="${CSS.escape(focusedStatus)}"]`));
+  const focused = document.activeElement && dom.tableFilters.contains(document.activeElement)
+    ? [...dom.tableFilters.querySelectorAll("button")].indexOf(document.activeElement) : -1;
+  const content = fragment(clients ? clientFiltersHtml(directoryTileCounts()) : vendorFiltersHtml(payload));
+  if (sameChildren(dom.tableFilters, content)) return;
+  dom.tableFilters.replaceChildren(content);
+  if (focused >= 0) focusWithoutScrolling(dom.tableFilters.querySelectorAll("button")[focused]);
 }
 
 /** Reuse the opening tile counts until the list refreshes. */
@@ -1155,14 +1057,19 @@ async function loadPlaceCounts(key) {
   }
   if (sequence !== view.tiles.sequence) return;
   Object.assign(view.tiles, { status: payload ? "ready" : "error", payload: payload ?? previous });
+  if (dataset !== view.dataset) return;
+  // The new and edit forms list the categories; a vendor tab may open before the list that usually carries them.
+  if (payload && dataset === "vendors") view.facets = { categories: payload.categories.map(({ slug, label }) => ({ slug, label })), ...view.facets };
   if (dataset === "vendors") renderVendorTerritories();
-  else if (payload && view.list.payload && !showsTiles(view.query)) renderTableFilters(view.list.payload);
+  renderTabs();
+  renderTableFilters(view.list.payload);
 }
 
 function paintList(html, { busy = false, rows = [] } = {}) {
   dismissCardQuickMenu(dom.list);
   const activeId = dom.list?.contains(document.activeElement) ? document.activeElement?.id : null;
   if (dom.list) dom.list.replaceChildren(fragment(html));
+  syncPaneToggle();
   vendorSelection?.bind(rows.flatMap(row => {
     const control = document.getElementById(`select-${row.id}`);
     return control ? [{ control, record: { id: row.id, revision: row.revision, label: withoutRecordCodes(row.name) } }] : [];
@@ -1176,18 +1083,10 @@ function paintList(html, { busy = false, rows = [] } = {}) {
 }
 
 function renderEmpty(phase) {
-  const clear = view.dataset === "vendors" ? "Clear filters" : "Clear all filters";
   paintList(el("li", { "class": "record-empty" },
     el("p", { "class": "empty-title" }, emptyCopy(view.dataset, phase)),
-    hasActiveFilters(view.query) ? el("button", { "type": "button", "class": "action secondary-action", "data-chip": "all" }, clear) : "",
+    hasActiveFilters(view.query) ? el("button", { "type": "button", "class": "v2-btn v2-btn--secondary", "data-chip": "all" }, "Clear filters") : "",
   ));
-}
-
-// These lists scroll inside their frame, so their sentinel follows the list.
-function placeScrollSentinel() {
-  const sentinel = document.querySelector("#scrollSentinel");
-  if (view.dataset === "vendors" || view.dataset === "clients") dom.listRegion.append(sentinel);
-  else dom.listRegion.after(sentinel);
 }
 
 let pagerObserver = null;
@@ -1200,7 +1099,7 @@ function renderPager(payload) {
 }
 
 async function loadMore() {
-  if (showsTiles(view.query) || view.loadingMore || view.failedPage || view.list.status !== 'ready' || view.loadedPageCount >= view.list.payload?.page_count) return;
+  if (view.query.tab || view.loadingMore || view.failedPage || view.list.status !== 'ready' || view.loadedPageCount >= view.list.payload?.page_count) return;
   const operation = {};
   view.loadingMore = operation;
   const epoch = view.list.sequence;
@@ -1226,10 +1125,6 @@ async function loadMore() {
   }
 }
 
-// The place stays its own span so a phone can show it as the title while the count is read aloud only.
-function paintSummary(status) {
-  dom.summary.replaceChildren(fragment(view.place ? [el("span", { "class": "summary-place" }, view.place), el("span", { "class": "summary-count" }, " · ", status)] : status));
-}
 
 function syncVendorSelection() {
   // A Clients document carries the shared engine switch; only Vendors carries the selection flag.
@@ -1242,7 +1137,7 @@ function syncVendorSelection() {
     return;
   }
   if (vendorSelection) return;
-  tableToolbar.append(vendorSelectionHost);
+  dom.listRegion.before(vendorSelectionHost);
   vendorSelection = mountEngineDirectorySelection(vendorSelectionHost, {
     dataset: "vendors", request: sessionFetch, relationships: RELATIONSHIP_WORDS,
     refresh: () => {
@@ -1255,22 +1150,23 @@ function syncVendorSelection() {
 function renderList() {
   const { dataset, list, query } = view;
   syncVendorSelection();
-  const tiles = showsTiles(query) && !view.signedOut;
-  document.body.toggleAttribute("data-tiles", tiles);
-  dom.tiles.hidden = !tiles;
-  dom.listRegion.hidden = tiles;
   renderVendorTerritories();
-  if (tiles) { vendorSelection?.bind([]); renderTableFilters(null); return renderTiles(); }
+  const anniversaries = query.tab === "anniversaries" && !view.signedOut;
+  document.body.dataset.directoryTab = anniversaries ? "anniversaries" : "list";
+  dom.listRegion.hidden = anniversaries;
+  dom.anniversaries.hidden = !anniversaries;
+  if (anniversaries) {
+    vendorSelection?.bind([]);
+    dom.summary.textContent = "";
+    renderNotices([]);
+    return void mountAnniversaries();
+  }
   const phase = listPhase({ status: list.status, payload: list.payload, query, dataset, signedOut: view.signedOut, now: Date.now });
   view.freshnessKey = list.payload ? freshnessSignature(list.payload, dataset, Date.now) : null;
 
   if (phase === "loading") {
-    setHealth("loading");
-    // A category opened from a link has no name yet, and the title stays empty rather than say "Checking…" or the slug.
-    if (dom.summary) paintSummary(view.place || !view.query.category ? "Checking…" : "");
-    if (dom.observedAt) dom.observedAt.textContent = "Checking…";
-    if (dom.source) dom.source.textContent = "Checking…";
-    if (dom.pager) dom.pager.hidden = true;
+    dom.summary.textContent = "Checking…";
+    dom.observedAt.textContent = "Checking…";
     renderNotices([]);
     paintList(Array.from({ length: 8 }, () => el("li", { class: "record-skeleton" }, el("span", { class: "skeleton-line" }), el("span", { class: "skeleton-line short" }))), { busy: true });
     return;
@@ -1278,29 +1174,21 @@ function renderList() {
 
   if (phase === "unauthorized" || phase === "unavailable") {
     const signedOut = phase === "unauthorized";
-    setHealth(signedOut ? "unauthorized" : "unavailable");
-    if (dom.summary) dom.summary.textContent = signedOut ? "Signed out" : "Nothing loaded";
-    // The result summary already says "Nothing loaded"; the toolbar stamp stays blank instead of repeating it.
-    if (dom.observedAt) dom.observedAt.textContent = signedOut ? "Session ended" : "";
-    if (dom.source) dom.source.textContent = signedOut ? "Signed out" : "Nothing loaded";
-    if (dom.pager) dom.pager.hidden = true;
+    dom.summary.textContent = signedOut ? "Signed out" : "Nothing loaded";
+    // The count already says "Nothing loaded"; the status line stays blank instead of repeating it.
+    dom.observedAt.textContent = signedOut ? "Session ended" : "";
     renderNotices([]);
     paintList(el("li", { "class": "record-empty", "role": "alert" },
       el("p", { "class": "empty-title" }, signedOut ? "Your session has ended" : "This did not load"),
       el("p", { "class": "empty-copy" }, refusalCopy(list.code || (signedOut ? "AUTHENTICATION_REQUIRED" : "INTERNAL_ERROR"))),
-      signedOut ? el("a", { "class": "action primary-action", "href": `/auth/login?return_to=${encodeURIComponent(currentHref())}` }, "Sign in") : directoryReloadButton("list"),
+      signedOut ? el("a", { "class": "v2-btn v2-btn--secondary", "href": `/auth/login?return_to=${encodeURIComponent(currentHref())}` }, "Sign in") : directoryReloadButton("list"),
     ));
     return;
   }
 
   const payload = list.payload;
-  const refreshing = phase === "refreshing";
-  const stale = phase === "stale";
-  setHealth(refreshing ? "refreshing" : stale ? "stale" : "available");
-  if (dom.observedAt) dom.observedAt.textContent = updatedLabel(payload.source.observed_at, BUSINESS_TIME_ZONE);
-  if (dom.source) dom.source.textContent = updatedLabel(payload.source?.observed_at, BUSINESS_TIME_ZONE);
-  const counted = `${payload.total} ${(payload.total === 1 ? DATASET_SINGULAR[dataset] : DATASET_LABEL[dataset]).toLowerCase()}`;
-  if (dom.summary) paintSummary(counted);
+  dom.observedAt.textContent = updatedLabel(payload.source.observed_at, BUSINESS_TIME_ZONE);
+  dom.summary.textContent = `${payload.total} ${(payload.total === 1 ? DATASET_SINGULAR[dataset] : DATASET_LABEL[dataset]).toLowerCase()}`;
   // eslint-disable-next-line no-restricted-syntax -- Business notice metadata only; 0 automatic attempts, and any retry requires a fresh user action.
   renderNotices(view.failedPage ? [{ kind: 'unavailable', title: 'Could not load more', copy: 'Retrying automatically.', retry: true }]
     : view.loadingMore ? [{ kind: 'loading', title: 'Loading more…', copy: '' }] : []);
@@ -1311,110 +1199,19 @@ function renderList() {
   if (rows.length === 0) {
     renderEmpty(payload.out_of_range ? "out-of-range" : hasActiveFilters(query) ? "empty-no-matches" : "empty-no-records");
   } else {
-    paintList([headHtml(dataset), rows.map((row) => rowHtml(dataset, row, view.recordId))], { rows });
+    paintList([headHtml(dataset), groupRows(dataset, rows, query.group).map((group) =>
+      [groupHtml(group), group.rows.map((row) => rowHtml(dataset, row, view.recordId))])], { rows });
   }
   renderPager(payload);
 }
 
-// -------------------------------------------------------------- the tiles
-
-/** One tile: a name, its number, a few smaller counts and an optional footnote. Shared by Clients and Vendors. */
-function tileHtml({ label, count, query, mix, foot = "" }) {
-  return el("li", null,
-    el("a", { "class": "directory-tile", "href": viewHref(query) },
-      el("span", { "class": "tile-head" }, el("span", { "class": "tile-name" }, label), el("span", { "class": "tile-count" }, count)),
-      el("ul", { "class": "tile-mix" }, mix),
-      foot,
-    ),
-  );
-}
-
-const mixItem = (n, word, { lead = "", attrs = null } = {}) => n > 0 ? el("li", { ...attrs }, lead, el("span", { "class": "tile-n" }, n), " ", word) : "";
-
-function vendorTiles(payload, base) {
-  const tile = (label, counts, changes) => tileHtml({
-    label, count: counts.count, query: { ...base, ...changes },
-    mix: Object.entries(RELATIONSHIP_WORDS).map(([key, word]) => mixItem(counts.relationship[key], word, { lead: relationshipShape(key), attrs: { "data-relationship": key } })),
-    foot: counts.quiet ? el("span", { "class": "tile-foot tile-quiet" }, counts.quiet, " quiet") : "",
-  });
-  // A vendor with two categories counts under both, so the tiles add up to more than All vendors.
-  return [
-    tile("All vendors", payload.all, { all: "true" }),
-    ...payload.categories.filter((counts) => counts.count > 0).map((counts) => tile(counts.label, counts, { category: counts.slug })),
-    ...(payload.no_category.count > 0 ? [tile("No category", payload.no_category, { no_category: "true" })] : []),
-  ];
-}
-
-function clientTiles({ all, national_accounts: accounts, practice_types: types, not_set: notSet }, base) {
-  const tile = (label, counts, changes, extra = {}) => tileHtml({
-    label, count: counts.total, query: { ...base, ...changes },
-    mix: [mixItem(counts.open_deal, "Open deal"), mixItem(counts.past_client, "Past client"), mixItem(counts.no_deal_yet, "No deal yet")],
-    ...extra,
-  });
-  // Other waits for the practice type list that says which types are healthcare.
-  return [
-    tile("All clients", all, { all: "true" }),
-    ...(accounts.total > 0 ? [tile("National Accounts", accounts, { accounts: "true" },
-      { count: accounts.accounts, foot: el("span", { "class": "tile-foot" }, accounts.total, " ", accounts.total === 1 ? "location" : "locations") })] : []),
-    ...types.map((type) => tile(type.practice_type, type, { practice_type: type.practice_type })),
-    ...(notSet.total > 0 ? [tile("Not set", notSet, { not_set: "true" })] : []),
-  ];
-}
-
-// An account's tile counts the locations that match the owner chip, so an account with none has no tile.
-function accountTiles(tiles, accounts, base) {
-  const tile = (label, counts, changes, foot = "") => tileHtml({
-    label, count: counts.total, query: { ...base, ...changes }, foot,
-    mix: [mixItem(counts.open_deal, "Open deal"), mixItem(counts.past_client, "Past client"), mixItem(counts.no_deal_yet, "No deal yet")],
-  });
-  return [
-    tile("All locations", tiles.national_accounts, { national_account: "any" }),
-    ...accounts.filter((account) => account.counts.total > 0).map((account) => tile(account.name, account.counts, { national_account: account.id },
-      account.owner ? el("span", { "class": "tile-foot" }, "Owner ", partnerName(account.owner)) : "")),
-  ];
-}
-
-// A repaint keeps the reader's place: the same tile when it survives, else the results summary.
-function paintTiles(html) {
-  const focused = dom.tiles.contains(document.activeElement) ? document.activeElement : null;
-  const href = focused?.getAttribute("href");
-  dom.tiles.replaceChildren(fragment(html));
-  if (!focused) return;
-  focusWithoutScrolling((href && [...dom.tiles.querySelectorAll("a.directory-tile")].find((tile) => tile.getAttribute("href") === href)) || dom.summary);
-}
-
-function renderTiles() {
-  const accounts = Boolean(view.query.accounts);
-  const status = accounts && view.tiles.payload ? view.accounts.status : view.tiles.status;
-  const payload = accounts ? view.accounts.list && view.tiles.payload : view.tiles.payload;
-  const vendors = view.dataset === "vendors";
-  document.querySelector("#scrollSentinel").hidden = true;
-  if (dom.pager) dom.pager.hidden = true;
-  renderNotices([]);
-  dom.tiles.setAttribute("aria-busy", String(status === "loading"));
-  if (!payload) {
-    const failed = status === "error";
-    setHealth(failed ? "unavailable" : "loading");
-    dom.summary.textContent = failed ? "Nothing loaded" : "Checking…";
-    paintTiles(failed
-      ? el("div", { "class": "record-empty", "role": "alert" },
-        el("p", { "class": "empty-title" }, "This did not load"),
-        el("p", { "class": "empty-copy" }, refusalCopy("DEPENDENCY_UNAVAILABLE")),
-        directoryReloadButton("tiles"),
-      )
-      : directoryTilePlaceholder(document, vendors ? 12 : 8));
-    return;
-  }
-  setHealth(status === "refreshing" ? "refreshing" : "available");
-  const base = { ...defaultQuery(view.dataset), owner: view.query.owner };
-  if (accounts) {
-    const count = payload.national_accounts.accounts;
-    dom.summary.textContent = `National Accounts · ${count} ${count === 1 ? "account" : "accounts"}`;
-    return paintTiles(el("ul", { "class": "directory-tile-grid" }, accountTiles(payload, view.accounts.list, base)));
-  }
-  const total = vendors ? payload.all.count : payload.all.total;
-  dom.summary.textContent = `${total} ${(total === 1 ? DATASET_SINGULAR : DATASET_LABEL)[view.dataset].toLowerCase()}`;
-  paintTiles(el("ul", { "class": "directory-tile-grid" }, (vendors ? vendorTiles : clientTiles)(payload, base)));
+// Closing anniversaries is its own read and table, mounted once into its tab.
+let anniversariesMounted = false;
+function mountAnniversaries() {
+  if (anniversariesMounted) return;
+  anniversariesMounted = true;
+  import("./ui-client-anniversaries.generated.js").then(({ mountClientAnniversaries }) => mountClientAnniversaries(dom.anniversaries),
+    (error) => { anniversariesMounted = false; reportDirectoryFailure("open closing anniversaries", error); });
 }
 
 /** One grouped engine read names every national account, its owner and its location counts for this owner chip. */
@@ -1433,129 +1230,49 @@ async function loadAccounts() {
   }
   if (sequence !== view.accounts.sequence) return;
   Object.assign(view.accounts, { status: list ? "ready" : "error", list });
-  renderControls();
-  renderList();
-}
-
-async function loadTiles() {
-  if (view.signedOut) return;
-  const { dataset, query } = view;
-  const key = `${dataset}:${query.owner}`;
-  const sequence = ++view.tiles.sequence;
-  // A list read still in flight must not paint over the tiles.
-  view.list.sequence++;
-  if (view.tiles.key !== key) view.tiles.payload = null;
-  view.tiles.key = key;
-  view.tiles.status = view.tiles.payload ? "refreshing" : "loading";
-  renderList();
-  let payload = null;
-  let facets = null;
-  try {
-    const response = await fetchRead(tilesRequestUrl(query), { headers: { accept: "application/json" }, cache: "no-store" });
-    if (response.status === 401) return expireNow();
-    const body = await readDirectoryJson(response);
-    if (!response.ok && isSessionExpiry(response.status, body?.error)) return expireNow();
-    if (response.ok) payload = tilesFrom(dataset, body);
-    if (payload && dataset === "clients") facets = body.facets;
-  } catch {
-    payload = null;
-  }
-  if (sequence !== view.tiles.sequence) return;
-  view.tiles.payload = payload;
-  view.tiles.status = payload ? "ready" : "error";
-  // The new and edit forms list these choices; the tiles view never reads the list that usually carries them.
-  if (facets) view.facets = facets;
-  else if (payload && dataset === "vendors") view.facets = { ...view.facets, categories: payload.categories.map(({ slug, label }) => ({ slug, label })) };
-  renderList();
+  renderTableFilters(view.list.payload);
 }
 
 // ------------------------------------------------------------- the record
 //
-// A record opens as a card beside the table, and only on a phone does the card
-// cover the page as a dialog. The dialog keeps keyboard focus inside; closing
-// either restores the launching row.
+// A record opens in one pane: docked beside the table from a small window up,
+// moved into a bottom sheet over the list on a phone, and the whole sheet as its
+// full page. The phone sheet is a modal dialog, so the browser keeps focus
+// inside it; closing either returns focus to the row that opened it.
 
-const FOCUSABLE = 'summary, a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+let paneMode = null;
 
-// A vendor list's card opens full screen at every width and a client's card is a drawer below a computer's width;
-// vendor tiles and People worth meeting keep the phone-only dialog. The large relationships view steps the card aside.
-function listDrawer() {
-  const vendorList = view.dataset === "vendors" && !showsTiles(view.query);
-  return (vendorList || (drawerWidth.matches && view.dataset === "clients"))
-    && document.body.dataset.directoryView !== "meetings" && !cardSection?.stage.childElementCount;
+function syncPaneToggle() {
+  dom.paneToggle.disabled = !view.recordId && !dom.list.querySelector("a.record-row");
 }
 
 function panelIsModal() {
-  return Boolean(view.recordId) && view.recordView !== "page" && (phoneWidth.matches || listDrawer());
-}
-
-const panelBackground = new Map();
-
-function updatePanelBackground(modal, backdrop) {
-  const covered = new Set();
-  if (modal) {
-    // eslint-disable-next-line no-restricted-syntax -- Stop at the document body after visiting the card’s ancestor chain.
-    for (let node = dom.panel; node !== document.body; node = node.parentElement) {
-      for (const sibling of node.parentElement.children) {
-        // The backdrop dismisses the record. Native dialogs manage their own modality.
-        if (sibling !== node && sibling !== backdrop && sibling instanceof HTMLElement && !(sibling instanceof HTMLDialogElement)) {
-          covered.add(sibling);
-        }
-      }
-    }
-  }
-  for (const [region, previous] of panelBackground) {
-    if (covered.has(region)) continue;
-    region.inert = previous.inert;
-    if (previous.ariaHidden === null) region.removeAttribute("aria-hidden");
-    else region.setAttribute("aria-hidden", previous.ariaHidden);
-    panelBackground.delete(region);
-  }
-  for (const region of covered) {
-    if (!panelBackground.has(region)) {
-      panelBackground.set(region, { inert: region.inert, ariaHidden: region.getAttribute("aria-hidden") });
-    }
-    region.inert = true;
-    region.setAttribute("aria-hidden", "true");
-  }
+  return Boolean(view.recordId) && view.recordView !== "page" && phoneWidth.matches;
 }
 
 function applyPanelModality() {
   if (!dom.panel) return;
-  const pageMode = Boolean(view.recordId) && view.recordView === "page";
+  const open = Boolean(view.recordId);
+  const pageMode = open && view.recordView === "page";
   const modal = panelIsModal();
   if (pageMode) document.body.dataset.recordView = "page";
   else delete document.body.dataset.recordView;
-  document.body.toggleAttribute("data-card-open", Boolean(view.recordId) && !modal && !pageMode);
-  const backdrop = document.querySelector('#recordBackdrop');
-  backdrop.hidden = !modal;
-  document.body.classList.toggle('record-open', modal);
-  dom.panel.setAttribute("role", modal ? "dialog" : pageMode ? "region" : "complementary");
-  if (modal) dom.panel.setAttribute("aria-modal", "true");
-  else dom.panel.removeAttribute("aria-modal");
-  updatePanelBackground(modal, backdrop);
-}
-
-/**
- * Tab and Shift+Tab wrap inside the dialog instead of walking under it. The
- * heading the panel opens on is inside the dialog but is not a tab stop, so
- * panelTabTarget decides for every position — including that one — rather than
- * only for the two ends.
- */
-function containPanelFocus(event) {
-  if (event.key !== "Tab" || !panelIsModal() || !dom.panel) return;
-  const stops = [...dom.panel.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
-  const active = document.activeElement;
-  const target = panelTabTarget({
-    inside: dom.panel.contains(active),
-    stopIndex: stops.indexOf(active),
-    stopCount: stops.length,
-    shiftKey: event.shiftKey,
-  });
-  if (!target) return;
-  event.preventDefault();
-  if (target === "title") return focusWithoutScrolling(dom.panelTitle);
-  focusWithoutScrolling(target === "first" ? stops[0] : stops[stops.length - 1]);
+  document.body.toggleAttribute("data-card-open", open && !modal && !pageMode);
+  document.body.classList.toggle("record-open", modal);
+  dom.panel.hidden = !open;
+  dom.paneToggle.setAttribute("aria-expanded", String(open));
+  syncPaneToggle();
+  const mode = open ? (modal ? "sheet" : "pane") : null;
+  if (mode === paneMode) return;
+  const sheetOpen = paneMode === "sheet";
+  paneMode = mode;
+  if (mode === "sheet") {
+    dom.sheet.append(dom.panel);
+    dom.sheet.showModal();
+  } else {
+    if (sheetOpen) dom.sheet.close();
+    if (dom.panel.parentElement === dom.sheet) dom.sheet.before(dom.panel);
+  }
 }
 
 function clientNote({ notes, record_links }) {
@@ -1771,17 +1488,11 @@ function renderRecordPanel() {
     disposeSinceLastVisit();
     clearCardSection();
     closePanelMenu();
-    dom.panelTitle?.classList.remove("full");
-    dom.panel.hidden = true;
-    dom.panel.classList.remove("open");
     applyPanelModality();
     return;
   }
-  dom.panel.hidden = false;
-  dom.panel.classList.add("open");
   applyPanelModality();
-  dom.panelBack.textContent = view.place || DATASET_LABEL[dataset];
-  dom.panelBack.href = viewHref(view.query);
+  paintPaneChrome(record.status === "ready" && !view.signedOut ? record.payload?.record : null);
   // A redraw keeps focus on the record action that had it, such as Edit after a save.
   const actions = () => [...(dom.panelActions?.querySelectorAll("button") ?? [])];
   const action = actions().indexOf(document.activeElement);
@@ -1822,7 +1533,7 @@ function renderRecordPanel() {
   const category = vendor ? recordedCode(payload.record.recorded_category, payload.record.recorded_category_label) : null;
   // A person vendor's firm is the company their contact line names.
   const firm = vendor && payload.record.party_kind === "person" ? payload.record.people?.find((person) => person.company)?.company.name : null;
-  paintPanelHead([firm ? el("span", null, withoutRecordCodes(firm)) : "", category?.resolved ? el("span", null, category.text) : "", owner.known ? el("span", { "class": "row-fact" }, el("span", { "class": "fact-label" }, "Owner"), el("span", { "class": "fact-value" }, owner.text)) : ""], recordActionsHtml(), relationship ? relationshipControlHtml(relationship) : "");
+  paintPanelHead([firm ? el("span", null, withoutRecordCodes(firm)) : "", category?.resolved ? el("span", null, category.text) : "", owner.known ? el("span", { "class": "row-fact" }, el("span", { "class": "fact-label" }, "Owner"), " ", el("span", { "class": "fact-value" }, owner.text)) : ""], recordActionsHtml(), relationship ? relationshipControlHtml(relationship) : "");
   if (action >= 0) focusWithoutScrolling(actions()[action]);
   if (relationshipFocused) {
     focusWithoutScrolling(dom.panelRelationship.querySelector(".rel-button:not([disabled]), [data-retry='relationship']") ?? dom.panelRelationship);
@@ -1906,7 +1617,56 @@ function renderRecordPanel() {
     const note = dom.panelBody.querySelector(".client-note > p");
     if (note) note.nextElementSibling.hidden = !note.nextElementSibling.open && note.scrollHeight <= note.clientHeight;
   }
+  paintPaneChrome(payload.record);
   syncSinceLastVisit(view.recordId);
+}
+
+const paneButton = (label, attrs = {}) => el("button", { "type": "button", "class": "v2-btn v2-btn--secondary", ...attrs }, label);
+
+/**
+ * The band's Open goes to the record's full page, Doc asks about it, and the
+ * action bar reaches its email and its note form. An action this record cannot
+ * take yet stays in place, disabled, so the bar never shifts between records.
+ */
+function paintPaneChrome(record) {
+  dom.panelOpen.href = viewHref(view.query, view.recordId, { recordView: "page" });
+  dom.panelOpen.hidden = view.recordView === "page";
+  // The Doc tab shows only its own part of the body, and no action bar.
+  dom.panel.dataset.recordTab = dom.panelTabs.querySelector('[aria-pressed="true"]').dataset.recordTab;
+  const name = record ? withoutRecordCodes(record.name) : "";
+  const live = new URLSearchParams(location.search).get("mode") === "live" ? "?mode=live" : "";
+  dom.panelDoc.replaceChildren(fragment(record ? [
+    el("p", null, `Ask Doc about ${name}.`),
+    el("a", { "class": "v2-btn v2-btn--secondary", "href": `/doc-chats${live}#${new URLSearchParams({ question: `About ${name}: ` })}` }, "Open Doc"),
+  ] : []));
+  const outreach = record && dom.panelBody.querySelector("[data-launch-vendor-email]");
+  const noteForm = record && dom.panelBody.querySelector("form.activity-note");
+  const noNote = { "disabled": "", "title": "Notes are not saved from this record yet" };
+  const actions = [
+    outreach ? paneButton("Email", { "data-launch-vendor-email": "" })
+      : record?.email ? el("a", { "class": "v2-btn v2-btn--secondary", "href": `mailto:${record.email}` }, "Email")
+      : paneButton("Email", { "disabled": "", "title": "No email recorded" }),
+    paneButton("Log a call", noteForm ? { "data-pane-note": "Called " } : noNote),
+    paneButton("Add note", noteForm ? { "data-pane-note": "" } : noNote),
+  ];
+  const content = fragment(actions);
+  if (!sameChildren(dom.panelFooter, content)) dom.panelFooter.replaceChildren(content);
+}
+
+function showRecordTab(tab) {
+  for (const button of dom.panelTabs.querySelectorAll("[data-record-tab]")) button.setAttribute("aria-pressed", String(button.dataset.recordTab === tab));
+  paintPaneChrome(view.record.status === "ready" ? view.record.payload?.record : null);
+  dom.panelScroll.scrollTop = 0;
+}
+
+// Log a call and Add note open the record's own note form, a call starting its line for the partner.
+function openNoteForm(start) {
+  const form = dom.panelBody.querySelector("form.activity-note");
+  const field = form?.elements.text;
+  if (!field || form.hidden) return;
+  if (start && !field.value.trim()) field.value = start;
+  form.scrollIntoView({ block: "nearest" });
+  field.focus();
 }
 
 function clientActivityList(rows) {
@@ -2031,14 +1791,10 @@ function expireNow() {
 
 async function loadList(reason = "initial") {
   if (view.signedOut) return;
-  const { accounts, national_account: account } = view.query;
-  if (accounts || (account && account !== "any")) void loadAccounts();
-  if (showsTiles(view.query)) return loadTiles();
+  if (view.query.tab) return renderList();
+  if (view.dataset === "clients" && view.accounts.key !== view.query.owner) void loadAccounts();
   const query = { ...view.query, page: 1, ...(showsVendorTerritories(view.query) && { markets: true }) };
-  const refreshClientCounts = query.dataset === "clients" && clientPlace(query) && (!account || account === "any");
-  if (reason === "background" && (refreshClientCounts || (query.markets && view.tiles.status !== "loading"))) {
-    void loadPlaceCounts(`${query.dataset}:${query.owner}`);
-  }
+  if (reason === "background" && view.tiles.status !== "loading") void loadPlaceCounts(`${query.dataset}:${query.owner}`);
   const targetPages = reason === 'background' ? Math.max(1, view.loadedPageCount || 1, view.failedPage || 1) : 1;
   view.loadingMore = null;
   if (reason !== 'background') view.failedPage = null;
@@ -2251,7 +2007,8 @@ function applyLocation({ reason = "initial", restoreScroll = null, relationshipR
   const historyMovedBack = reason !== "history" || currentHistoryIndex === null || lastHistoryIndex === null || currentHistoryIndex < lastHistoryIndex;
   lastHistoryIndex = currentHistoryIndex;
   const datasetChanged = parsed.dataset !== view.dataset;
-  const queryChanged = datasetChanged || !sameQuery(parsed.query, view.query);
+  // Closing anniversaries reads its own table, so leaving it reads the list it skipped.
+  const queryChanged = datasetChanged || !sameQuery(parsed.query, view.query) || parsed.query.tab !== view.query?.tab;
   const recordChanged = parsed.recordId !== view.recordId;
   const viewModeChanged = parsed.recordView !== view.recordView;
   const emailChanged = email !== view.email;
@@ -2260,22 +2017,16 @@ function applyLocation({ reason = "initial", restoreScroll = null, relationshipR
   if (recordChanged || emailChanged) view.record.emailThread = undefined;
   if (recordChanged) { view.panelState = null; delete dom.panelBody.dataset.recordId; clearCardSection(); }
   document.body.dataset.directory = parsed.dataset;
-  if (reason === "initial" || datasetChanged) {
-    document.querySelector("#secondaryFilters").open = !phoneWidth.matches;
-  }
   view.dataset = parsed.dataset;
   view.query = parsed.query;
   view.recordId = parsed.recordId;
+  if (parsed.recordId) view.lastRecordId = parsed.recordId;
   view.recordView = parsed.recordView;
   view.email = email;
   view.filedEmail = filedEmail;
-  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); placeScrollSentinel(); }
+  if (datasetChanged) { pageOriginHref = null; clearVendorMeetings(); showDirectoryView("list"); }
   if (parsed.recordView !== "page") pageOriginHref = null;
   document.title = `${DATASET_LABEL[parsed.dataset]} · DoctorCRE`;
-  if (dom.footer) dom.footer.textContent = `DoctorCRE · ${DATASET_LABEL[parsed.dataset]}`;
-  if (dom.intro) {
-    dom.intro.textContent = "";
-  }
   if (datasetChanged) {
     view.cache.clear();
     view.facets = {};
@@ -2324,11 +2075,11 @@ function updateQuery(changes, { replace = false } = {}) {
   navigate(viewHref(next, view.recordId), { replace });
 }
 
-// Clearing filters keeps the place: All, a Clients tile, or a vendor category or No category.
+// Clearing filters keeps the place: the tab and the grouping.
 function clearedQuery() {
-  const { all, category, no_category, owner, practice_type, not_set, national_account } = view.query;
-  const place = view.dataset === "vendors" ? { category, no_category, ...(showsVendorTerritories(view.query) && { owner }) } : { practice_type, not_set, national_account };
-  return { ...defaultQuery(view.dataset), all, ...place };
+  const { category, no_category, status, tab, group } = view.query;
+  const place = view.dataset === "vendors" ? { category, no_category } : { status: ["active_deal", "past_client"].includes(status) ? status : "", tab };
+  return { ...defaultQuery(view.dataset), group, ...place };
 }
 
 function closeRecord() {
@@ -2362,9 +2113,42 @@ function wireControls() {
     if (status) return updateQuery({ status: view.query.status === status ? "" : status });
     const word = event.target.closest("[data-relationship-filter]")?.dataset.relationshipFilter;
     if (word) return updateQuery({ relationship: view.query.relationship === word ? "" : word });
-    if (event.target.closest("[data-quiet-filter]")) updateQuery({ quiet: view.query.quiet ? "" : "true" });
+    if (event.target.closest("[data-quiet-filter]")) return updateQuery({ quiet: view.query.quiet ? "" : "true" });
+    const type = event.target.closest("[data-practice-type-filter]")?.dataset.practiceTypeFilter;
+    if (type) return updateQuery({ practice_type: view.query.practice_type.toLowerCase() === type.toLowerCase() ? "" : type, not_set: "" });
+    if (event.target.closest("[data-not-set-filter]")) return updateQuery({ not_set: view.query.not_set ? "" : "true", practice_type: "" });
+    const account = event.target.closest("[data-account-filter]")?.dataset.accountFilter;
+    if (account) updateQuery({ national_account: view.query.national_account === account ? "" : account });
   });
-  document.querySelector('#recordBackdrop').addEventListener('click', closeRecord);
+  dom.filterMenu.addEventListener("toggle", (event) => dom.filterButton.setAttribute("aria-expanded", String(event.newState === "open")));
+  dom.tabs.addEventListener("click", (event) => {
+    const tab = event.target.closest("button");
+    if (!tab) return;
+    if ("directoryView" in tab.dataset) return showDirectoryView(tab.dataset.directoryView);
+    if (document.body.dataset.directoryView === "meetings") showDirectoryView("list");
+    const base = { ...view.query, page: 1 };
+    if ("tabStatus" in tab.dataset) return navigate(viewHref({ ...base, tab: "", status: tab.dataset.tabStatus }));
+    if ("tabAnniversaries" in tab.dataset) return navigate(viewHref({ ...base, tab: "anniversaries" }));
+    if ("tabCategory" in tab.dataset) return navigate(viewHref({ ...base, category: tab.dataset.tabCategory, no_category: "", relationship: "" }));
+    if ("tabNoCategory" in tab.dataset) navigate(viewHref({ ...base, category: "", no_category: "true", relationship: "" }));
+  });
+  groupButtons.forEach((button) => button.addEventListener("click", () => updateQuery({ group: button.dataset.group })));
+  // The editor's own New button waits hidden in the header; Add is the header's quiet way to it.
+  dom.addRecord.addEventListener("click", () => document.querySelector(".result-heading .party-new")?.click());
+  // The toggle closes the open record, or opens the last one read, else the first row.
+  dom.paneToggle.addEventListener("click", () => {
+    if (view.recordId) return closeRecord();
+    const last = view.lastRecordId && document.getElementById(`row-${view.lastRecordId}`);
+    const row = last || dom.list.querySelector("a.record-row");
+    if (!row) return;
+    view.returnFocusId = row.id;
+    navigate(row.getAttribute("href"));
+  });
+  // A phone sheet's Escape, or a tap on its scrim, closes the record the way Close does.
+  dom.sheet.addEventListener("cancel", (event) => { event.preventDefault(); closeRecord(); });
+  dom.sheet.addEventListener("click", (event) => {
+    if (event.target === dom.sheet && event.clientY < dom.sheet.getBoundingClientRect().top) closeRecord();
+  });
   const sentinel = document.querySelector('#scrollSentinel');
   if (typeof IntersectionObserver === 'function') {
     pagerObserver = new IntersectionObserver(entries => { if (entries.some(e => e.isIntersecting)) loadMore(); }, { rootMargin: '400px' });
@@ -2387,11 +2171,6 @@ function wireControls() {
       updateQuery({ q: value }, { replace: Boolean(view.query.q) && Boolean(value) });
     }, SEARCH_DEBOUNCE_MS);
   });
-  dom.reset?.addEventListener("click", () => navigate(viewHref(clearedQuery(), view.recordId)));
-  directoryViews.forEach(button => button.addEventListener("click", () => {
-    showDirectoryView(button.dataset.directoryView);
-    if (button.dataset.directoryView === "list") navigate(viewHref({ ...defaultQuery("vendors"), owner: view.query.owner }));
-  }));
 
   scopeButtons.forEach((button) => {
     button.addEventListener("click", () => updateQuery({ owner: button.dataset.owner, scope: "team" }));
@@ -2410,7 +2189,6 @@ function wireControls() {
   dom.chips?.addEventListener("click", (event) => {
     const chip = event.target.closest("[data-chip]");
     if (!chip) return;
-    if (chip.classList.contains("chip-reset")) return navigate(viewHref(clearedQuery(), view.recordId));
     updateQuery({ [chip.dataset.chip]: chip.dataset.chipReset ?? "" });
   });
 
@@ -2482,27 +2260,25 @@ function wireControls() {
     navigate(row.getAttribute("href"));
   });
 
-  dom.tiles.addEventListener("click", (event) => {
-    if (event.target.closest("[data-retry='tiles']")) return void loadList();
-    const tile = event.target.closest("a.directory-tile");
-    if (!tile || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    event.preventDefault();
-    navigate(tile.getAttribute("href"));
-  });
-
   dom.notices?.addEventListener("click", (event) => {
     if (event.target.closest("[data-retry='list']")) loadList("background");
   });
 
-  dom.pager?.addEventListener("click", (event) => {
-    const link = event.target.closest("a[href]");
-    if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
-    event.preventDefault();
-    navigate(link.getAttribute("href"));
-  });
-
   dom.panelClose?.addEventListener("click", () => closeRecord());
-  dom.panelBack.addEventListener("click", (event) => { event.preventDefault(); closeRecord(); });
+  dom.panelTabs.addEventListener("click", (event) => {
+    const tab = event.target.closest("[data-record-tab]")?.dataset.recordTab;
+    if (tab) showRecordTab(tab);
+  });
+  dom.panelFooter.addEventListener("click", (event) => {
+    const note = event.target.closest("[data-pane-note]");
+    if (note) openNoteForm(note.dataset.paneNote);
+  });
+  dom.panelOpen.addEventListener("click", (event) => {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    pageOriginHref = currentHref();
+    navigate(dom.panelOpen.getAttribute("href"));
+  });
   dom.panelRelationship.addEventListener("beforetoggle", (event) => { if (event.newState === "open") showRulingQuestion(null); }, true);
   dom.panelRelationship.addEventListener("click", (event) => {
     if (event.target.closest("[data-retry='relationship']")) return void loadRole(view.recordId);
@@ -2523,8 +2299,6 @@ function wireControls() {
     dom.panelMore?.setAttribute("aria-expanded", String(event.newState === "open"));
   });
   dom.panel?.addEventListener("click", (event) => {
-    // A long name is cut to one line; a tap shows all of it.
-    if (event.target.closest("#recordTitle")) dom.panelTitle.classList.toggle("full");
     if (event.target.closest("#recordActions button")) closePanelMenu();
     const copy = event.target.closest("[data-copy-record-link]");
     if (copy) return void copyRecordLink();
@@ -2543,9 +2317,7 @@ function wireControls() {
   });
 
   document.addEventListener("keydown", (event) => {
-    if (event.target.closest?.("dialog:modal")) return;
-    // Tab stays inside the record dialog.
-    containPanelFocus(event);
+    if (event.target.closest?.("dialog:modal") || dom.filterMenu.matches(":popover-open")) return;
     if (event.key !== "Escape" || !view.recordId) return;
     // Escape leaves the panel, never the page, and never the reader's place.
     event.preventDefault();
@@ -2618,12 +2390,15 @@ function start() {
     partyEditor.setDataset(view.dataset);
     if (view.recordId) { renderRecordPanel(); void loadRole(view.recordId); }
   });
-  dom.territories.before(vendorTableControls);
-  vendorTableControls.append(dom.territories);
-  dom.tableFilters.before(tableToolbar);
-  tableToolbar.append(dom.tableFilters);
+  // A phone has no room for the tabs beside the title, so they take their own row above the list.
+  const placeTabs = () => (phoneWidth.matches ? document.querySelector("#directoryPhoneTabs") : dom.paneToggle.parentElement).prepend(dom.tabs);
+  phoneWidth.addEventListener("change", placeTabs);
+  placeTabs();
+  dom.paneToggle.replaceChildren(icon("pane"));
+  dom.panelMore.replaceChildren(icon("more"));
+  dom.panelClose.replaceChildren(icon("close"));
+  dom.filterButton.prepend(icon("filter"));
   wireControls();
-  const searchDock = document.querySelector('.search-dock');
   reopenLastRecord = createReopenLastRecord({
     doc: document,
     hostKey: () => `${view.dataset ?? ""}:${document.body.dataset.directoryView || "list"}`,
@@ -2634,33 +2409,10 @@ function start() {
       navigate(viewHref(view.query, id, { recordView: "beside" }));
     },
   });
-  if (document.documentElement.hasAttribute("data-vendor-territory-tiles")) {
-    const wide = matchMedia("(min-width: 1024px) and (pointer: fine)");
-    const field = dom.search.closest(".field-search");
-    const placeSearch = () => {
-      const tabs = document.querySelector(".app-layout-tabs");
-      if (wide.matches && tabs) tabs.querySelector(".result-heading")?.after(field);
-      else searchDock.prepend(field);
-    };
-    wide.addEventListener("change", placeSearch);
-    placeSearch();
-  }
-  const searchDockObserver = new ResizeObserver(() => {
-    document.documentElement.style.setProperty('--search-dock-height', `${searchDock.getBoundingClientRect().height}px`);
-  });
-  searchDockObserver.observe(searchDock, { box: "border-box" });
-  // A card's sections scroll under its pinned head, so its height is the card's scroll padding.
-  const panelHead = dom.panel?.querySelector(".record-panel-head");
-  const panelHeadObserver = new ResizeObserver(() => {
-    dom.panel?.style.setProperty("--record-head-height", `${panelHead?.getBoundingClientRect().height ?? 0}px`);
-  });
-  if (panelHead) panelHeadObserver.observe(panelHead, { box: "border-box" });
   const expiryTimer = watchExpiry();
   const autoRefresh = mountAutoRefresh({ document, window: globalThis.window, refresh: async () => { await loadList("background"); if (view.recordId) await loadRecord(view.recordId); } });
   window.addEventListener('doctorcre-session-invalidated', () => {
     reopenLastRecord?.dispose();
-    searchDockObserver.disconnect();
-    panelHeadObserver.disconnect();
     autoRefresh.dispose();
     expiryTimer.dispose();
     clearTimeout(searchTimer);

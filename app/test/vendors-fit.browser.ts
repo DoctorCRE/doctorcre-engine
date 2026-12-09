@@ -63,15 +63,14 @@ async function openVendors(t: TestContext, width: number, height: number, today?
       json: { jsonrpc: "2.0", id: request.id, result: { content: [{ type: "text", text: JSON.stringify(payload) }] } },
     });
   });
-  await page.goto(`${server.url}/vendors?all=true`);
+  await page.goto(`${server.url}/vendors`);
   await page.locator(".record-row").first().waitFor();
-  await page.getByRole("button", { name: /^Quiet/ }).waitFor();
   return page;
 }
 
 const firstScreen = (page: Page) =>
   page.evaluate(() => {
-    const rows = [...document.querySelectorAll(".record-row")].map((row) => row.getBoundingClientRect());
+    const rows = [...document.querySelectorAll(".record-item")].map((row) => row.getBoundingClientRect());
     return {
       pageScrolls: document.documentElement.scrollHeight > innerHeight,
       sideways: document.documentElement.scrollWidth > innerWidth,
@@ -143,31 +142,11 @@ const rowLayout = (page: Page) =>
     });
     return {
       columns: Object.fromEntries(
-        [
-          "[data-fact=Relationship]",
-          "[data-fact=Category]",
-          "[data-fact=Territory]",
-          "[data-fact=Location]",
-          ".contact-note",
-        ].map((s) => [s, lefts(s)]),
+        ["[data-fact=Type]", ".row-owner", ".contact-note", "[data-fact=Relationship]"].map((s) => [s, lefts(s)]),
       ),
       brokenMidWord: brokenMidWord.map((value) => value.textContent),
     };
   });
-
-const cutFilters = (page: Page) =>
-  page.evaluate(() =>
-    [...document.querySelectorAll<HTMLSelectElement>("#filterForm select")]
-      .filter((select) => select.checkVisibility())
-      .filter((select) => {
-        const shown = select.getBoundingClientRect().width;
-        select.style.width = "max-content";
-        const needed = select.getBoundingClientRect().width;
-        select.style.width = "";
-        return shown + 0.5 < needed;
-      })
-      .map((select) => select.selectedOptions[0]?.text),
-  );
 
 for (const [width, height, today] of [
   [1200, 750, undefined],
@@ -183,22 +162,22 @@ for (const [width, height, today] of [
     const layout = await rowLayout(page);
     for (const [fact, lefts] of Object.entries(layout.columns))
       assert.equal(lefts.length, 1, `${fact} starts at one x on every row, not ${lefts.join(", ")}`);
-    const [relationship = 0, category = 0, territory = 0, location = 0] = Object.values(layout.columns).map(
+    const [type = 0, owner = 0, contact = 0, relationship = 0] = Object.values(layout.columns).map(
       ([left]) => left ?? 0,
     );
     assert.ok(
-      relationship < category && category < territory && territory < location,
+      type < owner && owner < contact && contact < relationship,
       `facts sit side by side: ${JSON.stringify(layout.columns)}`,
     );
     assert.deepEqual(layout.brokenMidWord, [], "facts wrap between words");
-    assert.deepEqual(await cutFilters(page), [], "every filter shows its whole choice");
+    assert.equal(await page.locator("#filterForm select").count(), 0, "Filter replaces the dropdowns");
     assert.ok((await firstScreen(page)).listTop <= (today ? 160 : 112), "the toolbar stays compact");
   });
 
 test("the vendor toolbar has no dropdowns, Reset or refresh", async (t) => {
   const page = await openVendors(t, 1200, 750);
   const shown = await page.evaluate(() =>
-    ["#resetFilters", "#applyFilters", "#refreshList"].filter((selector) =>
+    ["#resetFilters", "#applyFilters", "#filterForm select"].filter((selector) =>
       document.querySelector(selector)?.checkVisibility(),
     ),
   );
@@ -212,21 +191,22 @@ test("vendor rows take one line each under one header row that names the columns
   const columns = await page.evaluate(() => {
     const left = (node: Element | null | undefined) => Math.round(node?.getBoundingClientRect().left ?? Number.NaN);
     const row = document.querySelector(".record-row");
-    return [...document.querySelectorAll(".list-head :is(.row-head, [data-fact], .contact-note, .row-owner)")].map(
-      (label) => {
-        const fact = label.getAttribute("data-fact");
-        const value = fact
-          ? row?.querySelector(`[data-fact="${fact}"] .fact-value`)
-          : label.classList.contains("row-head")
-            ? row?.querySelector(".row-head")
-            : row?.querySelector(`.${label.className}`);
-        return { label: label.textContent, header: left(label), value: left(value) };
-      },
-    );
+    const values = [
+      ".row-head",
+      '[data-fact="Type"] .fact-value',
+      ".row-owner",
+      ".contact-note",
+      '[data-fact="Relationship"] .fact-value',
+    ];
+    return [...document.querySelectorAll(".list-head > *")].map((label, index) => ({
+      label: label.textContent,
+      header: left(label),
+      value: left(row?.querySelector(values[index] ?? "")),
+    }));
   });
   assert.deepEqual(
     columns.map(({ label }) => label),
-    ["Name", "Relationship", "Category", "Territory", "Location", "Last contacted", "Owner"],
+    ["Name", "Type", "Owner", "Last contact", "Relationship"],
   );
   for (const { label, header, value } of columns) assert.equal(value, header, `${label} values sit under their label`);
 });
@@ -234,61 +214,72 @@ test("vendor rows take one line each under one header row that names the columns
 // A 1280 window with a mouse loses 15px to its scrollbar; the headless browser draws none, so those two are 1265 wide.
 for (const [name, width, height] of [
   ["1280x599 with a scrollbar", 1265, 599],
-  ["1280x640 with a scrollbar", 1265, 640],
   ["1280x640", 1280, 640],
   ["1440x900", 1440, 900],
   ["1024x700", 1024, 700],
 ] as const)
-  test(`an opened vendor takes the whole screen and Escape returns to the table at ${name}`, async (t) => {
+  test(`an opened vendor docks beside the table, Open shows its whole page, and Escape returns at ${name}`, async (t) => {
     const page = await openVendors(t, width, height);
     await page.locator(".record-row .row-head").first().click();
-    await page.locator('#recordPanel[aria-modal="true"]').waitFor();
-    await page.screenshot({ path: `${shots}/vendors-card-${width}x${height}.png` });
-    const card = await page.evaluate(() => {
-      const panel = document.getElementById("recordPanel")?.getBoundingClientRect();
-      const close = document.getElementById("recordClose")?.getBoundingClientRect();
+    const pane = page.getByRole("complementary");
+    await pane.locator("#recordTitle").waitFor();
+    await page.screenshot({ path: `${shots}/vendors-pane-${width}x${height}.png` });
+    const docked = await page.evaluate(() => {
+      const panel = document.getElementById("recordPanel")?.getBoundingClientRect() ?? new DOMRect();
+      const list = document.getElementById("listRegion")?.getBoundingClientRect() ?? new DOMRect();
       return {
-        covers: Boolean(
-          panel && panel.left <= 0 && panel.top <= 0 && panel.right >= innerWidth && panel.bottom >= innerHeight,
-        ),
-        closeOnScreen: Boolean(
-          close && close.width > 0 && close.left >= 0 && close.right <= innerWidth && close.top >= 0,
-        ),
+        width: Math.round(panel.width),
+        beside: list.right <= panel.left + 1 && list.width > 0,
+        modal: document.getElementById("recordPanel")?.getAttribute("aria-modal") ?? null,
         tableInert: Boolean(document.querySelector("#recordList")?.closest("[inert]")),
         sideways: document.documentElement.scrollWidth > innerWidth,
       };
     });
-    assert.deepEqual(card, { covers: true, closeOnScreen: true, tableInert: true, sideways: false });
+    assert.deepEqual(docked, { width: 400, beside: true, modal: null, tableInert: false, sideways: false });
+    await pane.getByRole("link", { name: "Open", exact: true }).click();
+    await page.waitForURL(/record-view=page/);
+    const full = await page.evaluate(() => {
+      const panel = document.getElementById("recordPanel")?.getBoundingClientRect() ?? new DOMRect();
+      const sheet = document.getElementById("appSheet")?.getBoundingClientRect() ?? new DOMRect();
+      return {
+        fills: Math.round(panel.width) === Math.round(sheet.width),
+        sideways: document.documentElement.scrollWidth > innerWidth,
+      };
+    });
+    assert.deepEqual(full, { fills: true, sideways: false }, "the vendor's page takes the whole sheet");
+    await page.keyboard.press("Escape");
+    await page.waitForURL((url) => !url.searchParams.has("record-view"));
     await page.keyboard.press("Escape");
     await page.locator("#recordPanel").waitFor({ state: "hidden" });
     const table = await page.evaluate(() => ({
       header: document.querySelector(".list-head")?.checkVisibility() ?? false,
-      rowHeights: [...document.querySelectorAll(".record-row")].map((row) =>
-        Math.round(row.getBoundingClientRect().height),
-      ),
+      rowHeights: [
+        ...new Set(
+          [...document.querySelectorAll(".record-item")].map((row) => Math.round(row.getBoundingClientRect().height)),
+        ),
+      ],
       sideways: document.documentElement.scrollWidth > innerWidth,
     }));
-    assert.equal(table.header, true, "the header row that names the columns shows");
-    assert.ok(
-      Math.max(...table.rowHeights) <= 52,
-      `every vendor takes one line, not ${Math.max(...table.rowHeights)}px`,
+    assert.deepEqual(
+      table,
+      { header: true, rowHeights: [36], sideways: false },
+      "the table returns with one-line rows",
     );
-    assert.equal(table.sideways, false, "nothing scrolls sideways");
   });
 
 test("Vendors stays usable on a phone", async (t) => {
   const page = await openVendors(t, 390, 844);
   await page.screenshot({ path: `${shots}/vendors-390.png` });
   assert.equal((await firstScreen(page)).sideways, false, "nothing scrolls sideways");
-  const row = await page.locator(".record-row").first().boundingBox();
-  const nav = await page.locator("#appShell").boundingBox();
+  const row = await page.locator(".record-item").first().boundingBox();
+  const nav = await page.locator(".app-phone-navigation").boundingBox();
   assert.ok(row && nav && row.y + row.height <= nav.y, "the first vendor is whole on the first screen");
 });
 
 test("vendor rows leave out deal counts that no history backs", async (t) => {
   const page = await openVendors(t, 1440, 900);
   const row = (await page.locator(".record-row").first().textContent()) ?? "";
-  assert.match(row, /CategoryBanking/);
+  assert.match(row, /Type Architecture/);
   assert.doesNotMatch(row, /Referred|Worked|Win rate/);
 });
 
@@ -298,9 +289,9 @@ test("at least 11 vendors with deal history fit at 1280x640", async (t) => {
   const fit = await firstScreen(page);
   assert.ok(fit.wholeRows >= 11, `at least 11 vendors show whole, got ${fit.wholeRows}`);
   const heights = await page
-    .locator(".record-row")
+    .locator(".record-item")
     .evaluateAll((rows) => rows.map((row) => row.getBoundingClientRect().height));
-  assert.ok(Math.max(...heights) <= 40, `vendor rows are at most 40px, got ${Math.max(...heights)}px`);
+  assert.ok(Math.max(...heights) <= 36, `vendor rows are one 36px line, got ${Math.max(...heights)}px`);
   await page.locator(".record-row .row-head").first().click();
   await page.getByRole("region", { name: "Partnership" }).getByText("Deals worked", { exact: true }).waitFor();
 });
@@ -313,8 +304,8 @@ test("People worth meeting is a tab beside the list", async (t) => {
   await meetings.getByText("Ada Synthetic", { exact: true }).waitFor();
   assert.equal(await page.locator("#recordList").isVisible(), false, "the list steps aside");
   const panel = await meetings.boundingBox();
-  assert.ok(panel && panel.y <= 112, `the panel starts near the top, not at ${panel?.y}px`);
+  assert.ok(panel && panel.y <= 128, `the panel starts under the header and band, not at ${panel?.y}px`);
   await page.screenshot({ path: `${shots}/meetings-1280.png` });
-  await page.getByRole("button", { name: "Categories", exact: true }).click();
-  await page.locator(".directory-tile[href]").first().waitFor();
+  await page.locator(".v2-tab", { hasText: /^All$/ }).click();
+  await page.locator(".record-row").first().waitFor();
 });

@@ -1,253 +1,281 @@
 /*
- * Clients (issue #2206): the tiles it opens on, a tile's list and a client's card. On a computer each is one flush
- * surface under the top bar, like Home, the Deals board and a Vendors category: the page never scrolls, and the tiles,
- * the table and an open card each scroll themselves above a hairline fold. Below a computer the page scrolls.
+ * Clients and Vendors share one layout: the header's tabs, a band of scope, search, Filter, chips and Group by,
+ * then one grouped table beside a docked reading pane. On a phone the table is a grouped list and a record opens
+ * as a bottom sheet. Tokens and primitives only; this sheet sets layout.
  */
-body[data-directory="clients"]:not([data-record-view="page"]) {
-  /* An edge that holds 3:1 against either surface in every theme; the shell's hairline would not. */
-  --clients-edge: color-mix(in srgb, var(--fg-quiet) 75%, var(--surface-1));
+.directory-page #appMainSlot { display: flex; flex-direction: column; padding: 0; overflow: hidden; scroll-padding: 0; }
+.directory-page #appTabsSlot:empty { display: none; }
+.directory-page #appTopbar:has(.directory-header) { gap: var(--space-5); }
+.directory-page #appActionsSlot:has(.directory-header) { flex: 1; margin: 0; }
+.directory-page #appToolsSlot { flex: 1; overflow: visible; padding: 0; }
 
-  /* The tiles are one mosaic: each tile is a cell that draws the seams on its right and below. */
-  & #directoryTiles:not([hidden]) { display: flex; flex-direction: column; min-width: 0; }
-  & #directoryTiles .directory-tile-grid { flex: none; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); align-content: start; gap: var(--hairline-width); }
-  & #directoryTiles .directory-tile {
+/* Header: title, tabs, then the pane toggle and a quiet Add at the trailing edge. */
+.directory-header { display: flex; flex: 1; align-items: center; gap: var(--space-3); min-inline-size: 0; }
+.directory-tabs { display: flex; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.directory-tabs .v2-tab { flex: none; white-space: nowrap; }
+#recordPaneToggle { margin-inline-start: auto; }
+#addRecord { flex: none; white-space: nowrap; }
+
+/* Band: owner scope, search, Filter, chips and Group by on one line, the count at the trailing edge. */
+.directory-page #appToolsSlot > .directory-band { flex: 1; flex-wrap: nowrap; gap: var(--space-2); }
+.directory-search { display: flex; align-items: center; min-inline-size: 0; }
+.directory-page #appToolsSlot #searchInput { inline-size: 11rem; max-inline-size: none; block-size: 28px; }
+#filterButton, #vendorTerritoryPicker { flex: none; white-space: nowrap; }
+.directory-page #appToolsSlot .directory-chips { display: flex; flex: 0 1 auto; flex-wrap: nowrap; align-items: center; gap: var(--space-1); min-inline-size: 0; overflow-x: auto; scrollbar-width: none; padding: 2px; }
+.directory-chips .v2-chip { flex: none; }
+.directory-group { display: flex; flex: none; align-items: center; gap: var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); white-space: nowrap; }
+.directory-count { flex: none; margin: 0 0 0 auto; color: var(--fg-3); font-size: var(--font-size-small); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.directory-count:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* Filter: one popover of checkable choices under its button. */
+/* The shell lays out every div in the band; a closed Filter and an empty chip row stay out of it. */
+.directory-page #appToolsSlot :is(#filterMenu:not(:popover-open), #chipBar:empty) { display: none; }
+#filterMenu { inline-size: 18rem; max-block-size: min(28rem, calc(100dvh - var(--space-7))); }
+#tableFilters:empty::before { content: "Nothing to filter yet."; display: block; padding: var(--space-2); color: var(--fg-3); }
+@supports (position-area: bottom) {
+  #filterButton { anchor-name: --directory-filter; }
+  #filterMenu { position-anchor: --directory-filter; position-area: bottom span-right; margin-block-start: var(--space-1); }
+}
+.filter-group + .filter-group { margin-block-start: var(--space-2); padding-block-start: var(--space-2); box-shadow: inset 0 1px 0 var(--line-1); }
+.filter-group h3 { margin: 0; padding: var(--space-1) var(--space-2); color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-medium); }
+:is(#filterMenu, #vendorTerritoryList) .v2-menu-item { gap: var(--space-2); }
+:is(#filterMenu, #vendorTerritoryList) .v2-menu-item > .v2-count, #vendorTerritoryList .tile-n { margin-inline-start: auto; }
+:is(#filterMenu, #vendorTerritoryList) .v2-menu-item[aria-pressed]::before {
+  content: "";
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+  box-sizing: border-box;
+  border: 1px solid var(--ring);
+  border-radius: var(--radius-1);
+}
+:is(#filterMenu, #vendorTerritoryList) .v2-menu-item[aria-pressed="true"]::before { border-color: var(--fg-1); background-color: var(--fg-1); }
+
+/* Content: the table and the docked pane share the sheet; each scrolls on its own and the page never does. */
+.business-shell { display: flex; flex: 1; flex-direction: column; min-block-size: 0; color: var(--fg-1); }
+.business-body { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) auto; min-block-size: 0; }
+.result-column { display: flex; flex-direction: column; min-block-size: 0; min-inline-size: 0; }
+#listRegion { flex: 1; min-block-size: 0; overflow: auto; padding: 0 var(--space-3) var(--space-3); scroll-padding-block-start: 64px; }
+#listRegion[hidden], .directory-anniversaries[hidden] { display: none; }
+#scrollSentinel { block-size: 2px; }
+#scrollSentinel[hidden] { display: none; }
+.notice-region { display: grid; gap: var(--space-2); padding: var(--space-2) var(--space-5) 0; }
+.notice-region:empty { display: none; }
+
+/* The table: a sticky column heading, sticky group headings with counts, and 36px one-line rows. */
+.record-list {
+  --row-columns: minmax(10rem, 2fr) minmax(0, 1fr) 5.5rem 10.5rem minmax(0, 1.3fr) 28px;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+body[data-directory="vendors"] .record-list { --row-columns: minmax(10rem, 2fr) minmax(0, 1fr) 5.5rem 10.5rem 8.5rem 28px; }
+.record-list:has(.directory-select) { --row-columns: 24px minmax(10rem, 2fr) minmax(0, 1fr) 5.5rem 10.5rem 8.5rem 28px; }
+.record-list > li { display: grid; grid-template-columns: var(--row-columns); align-items: center; column-gap: var(--space-3); padding-inline: var(--space-3); }
+.list-head, .group-heading { position: sticky; z-index: var(--z-sticky); min-block-size: 32px; background-color: var(--bg-sheet); }
+.list-head { inset-block-start: 0; color: var(--fg-3); font-size: var(--font-size-small); }
+.list-head > * { grid-row: 1; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.record-list:has(.directory-select) .list-head > :first-child { grid-column-start: 2; }
+.column-sort { appearance: none; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.column-sort:hover, .column-sort.on { color: var(--fg-1); }
+.column-sort:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--radius-1); }
+.group-heading { inset-block-start: 32px; }
+.group-heading h3 { grid-column: 1 / -1; margin: 0; font-size: var(--font-size-small); line-height: var(--line-height-small); font-weight: var(--font-weight-medium); color: var(--fg-2); }
+.record-item { position: relative; min-block-size: 36px; border-radius: var(--radius-2); transition: background-color var(--duration-hover) var(--ease-out); }
+.record-item:hover { background-color: var(--hover); }
+.record-item.is-selected { background-color: var(--selected); box-shadow: inset 0 0 0 1px var(--ring); --fg-3: var(--fg-2); }
+.record-item:has(> .record-row:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.record-row { display: grid; grid-column: span 4; grid-template-columns: subgrid; align-items: center; min-block-size: 36px; color: var(--fg-2); text-decoration: none; }
+body[data-directory="vendors"] .record-row { grid-column: span 5; }
+.record-list:has(.directory-select) .record-row { grid-column-start: 2; }
+.record-row:focus-visible { outline: none; }
+.record-row > *, .client-deals { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row-head { display: flex; align-items: center; gap: var(--space-2); }
+.row-name { min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; color: var(--fg-1); font-weight: var(--font-weight-medium); }
+.row-name[data-relationship] .rel-shape { margin-inline-end: 6px; vertical-align: -1px; }
+.row-head .want-tag { flex: none; }
+:is(.row-updated, .contact-note) { font-size: var(--font-size-small); }
+.contact-note.quiet { color: var(--warn-ink); }
+/* Each cell keeps its label for a screen reader; the column heading names it on screen. */
+.record-row .fact-label { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.record-item > .client-deals { flex-wrap: nowrap; gap: var(--space-3); font-size: inherit; }
+.client-deals a { min-inline-size: 0; overflow: hidden; color: var(--fg-1); text-decoration: none; text-overflow: ellipsis; }
+.client-deals a:hover { text-decoration: underline; }
+.record-item > [data-quick-menu] { grid-column: -2; color: var(--fg-2); }
+.record-skeleton { grid-column: 1 / -1; display: grid; gap: var(--space-2); min-block-size: 36px; align-content: center; }
+.record-skeleton .skeleton-line { margin: 0; }
+.record-empty { display: grid; grid-column: 1 / -1; justify-items: start; gap: var(--space-2); padding: var(--space-6) var(--space-3); }
+.empty-title { margin: 0; font-weight: var(--font-weight-medium); }
+.empty-copy { max-inline-size: 56ch; margin: 0; color: var(--fg-2); }
+.table-toolbar:not(:empty) { padding: var(--space-2) var(--space-5) 0; }
+
+/* The reading pane: Details | Doc, Open and Close in its band; Email, Log a call and Add note docked below. */
+#recordPanel[hidden] { display: none; }
+/* The shell floats any #recordPanel as a centred dialog; here it docks beside the table instead. */
+.directory-page aside#recordPanel:not(main) {
+  position: static;
+  inset: auto;
+  z-index: auto;
+  box-sizing: border-box;
+  inline-size: 400px;
+  block-size: 100%;
+  max-block-size: none;
+  padding: 0;
+  overflow: hidden;
+  transform: none;
+  background-color: var(--bg-sheet);
+  box-shadow: inset 1px 0 0 var(--line-1);
+  color: var(--fg-1);
+}
+/* On a phone the same pane sits inside the bottom sheet, which supplies its surface, grabber and gutter. */
+#recordSheet[open] { display: flex; flex-direction: column; }
+.directory-page #recordSheet > aside#recordPanel:not(main) { flex: 1; inline-size: 100%; block-size: auto; min-block-size: 0; background: none; box-shadow: none; }
+#recordPanel .v2-pane-band { gap: var(--space-1); }
+#recordPanel .v2-pane-band > :first-child { margin-inline-end: auto; }
+#recordPanel .v2-pane-title { margin-block-start: var(--space-1); overflow-wrap: anywhere; }
+#recordPanel .v2-pane-eyebrow { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
+#recordPanel .v2-pane-eyebrow:empty { display: none; }
+/* Firm · category on one line; Owner, labelled like the other facts, on its own. */
+#recordMeta > :not(.row-fact) + :not(.row-fact)::before { content: "·"; margin-inline-end: var(--space-2); }
+#recordMeta > .row-fact { display: flex; flex-basis: 100%; gap: var(--space-1); }
+#recordPanel[data-record-tab="doc"] #recordScroll > :not(#recordDoc),
+#recordPanel[data-record-tab="doc"] #recordFooter,
+#recordPanel:not([data-record-tab="doc"]) #recordDoc { display: none; }
+#recordDoc > p { margin: 0 0 var(--space-3); color: var(--fg-2); }
+#recordOpen[hidden] { display: none; }
+.record-panel-actions:not(:popover-open) { display: none; }
+@supports (position-area: bottom) {
+  #recordMore { anchor-name: --record-more; }
+  .record-panel-actions { position-anchor: --record-more; position-area: bottom span-left; margin-block-start: var(--space-1); }
+}
+.record-panel-actions .party-record-actions { display: grid; gap: 2px; margin: 0; }
+.record-panel-actions :is(button, .action) { justify-content: flex-start; inline-size: 100%; min-block-size: 28px; margin: 0; padding-inline: var(--space-2); border: 0; border-radius: var(--radius-2); background: none; color: var(--fg-1); font: inherit; font-weight: var(--font-weight-medium); text-align: start; cursor: pointer; }
+.record-panel-actions :is(button, .action):hover { background-color: var(--hover); }
+.record-panel-status { margin: 0 0 var(--space-3); color: var(--fg-2); }
+.record-panel-status:empty { display: none; }
+.record-relationship:not([hidden]) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-block-end: var(--space-4); }
+/* An opened deal or relationships view takes the table's place, and the pane stays beside it. */
+.result-column:has(> .client-deal-stage:not(:empty)) > :not(.client-deal-stage) { display: none; }
+.result-column > .client-deal-stage:not(:empty) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; overflow: auto; padding: var(--space-4) var(--space-5); }
+
+/* A record's full page: the pane takes the whole sheet. */
+body[data-record-view="page"] .result-column { display: none; }
+body[data-record-view="page"] .business-body { grid-template-columns: minmax(0, 1fr); }
+body[data-record-view="page"] aside#recordPanel:not(main) { inline-size: 100%; box-shadow: none; }
+body[data-record-view="page"] #recordScroll > * { max-inline-size: 72rem; }
+
+/* People worth meeting replaces the table; the band's list controls step aside. */
+body[data-directory-view="meetings"] :is(.result-column, .directory-band > :not(#scopeSwitch)) { display: none; }
+body:not([data-directory-view="meetings"]) .vendor-meetings-host { display: none; }
+/* Closing anniversaries reads its own table, so only the tabs stay above it. */
+body[data-directory-tab="anniversaries"] :is(.directory-band, #recordPaneToggle) { visibility: hidden; }
+body:not([data-directory="vendors"]) #vendorTerritories { display: none; }
+
+/* Closing anniversaries: one table with a sticky heading and one-line rows, on the same 24px edge. */
+.directory-anniversaries:not([hidden]) { display: flex; flex: 1; flex-direction: column; min-block-size: 0; padding: 0 var(--space-3); }
+.anniversaries, .anniversary-body { display: flex; flex: 1; flex-direction: column; min-block-size: 0; min-inline-size: 0; overflow-wrap: anywhere; }
+.anniversary-scroll { flex: 1; min-block-size: 0; overflow: auto; overscroll-behavior: contain; padding-block-end: var(--space-3); scroll-padding-block-start: 36px; }
+.anniversary-note { margin: 0; padding: var(--space-2) var(--space-3); color: var(--fg-3); font-size: var(--font-size-small); }
+.anniversary-skeleton { display: grid; gap: var(--space-4); max-inline-size: 40rem; padding: var(--space-3); }
+.anniversary-skeleton > div { display: grid; gap: var(--space-2); }
+.anniversary-skeleton .skeleton-line { margin: 0; }
+.anniversary-empty { margin: 0; padding: var(--space-6) var(--space-3); color: var(--fg-2); text-align: center; }
+.anniversary-state { display: grid; justify-items: start; gap: var(--space-2); padding: var(--space-3); }
+.anniversary-state p { margin: 0; }
+.anniversary-table { inline-size: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; }
+.anniversary-table th:nth-child(1) { inline-size: 30%; }
+.anniversary-table th:nth-child(2) { inline-size: 34%; }
+.anniversary-table th:nth-child(3) { inline-size: 22%; }
+.anniversary-table :is(th, td) { block-size: 36px; padding: 0 var(--space-3); text-align: start; vertical-align: middle; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.anniversary-table th { position: sticky; inset-block-start: 0; z-index: var(--z-sticky); block-size: 32px; background-color: var(--bg-sheet); color: var(--fg-3); font-size: var(--font-size-small); font-weight: var(--font-weight-regular); }
+.anniversary-table td { color: var(--fg-2); }
+.anniversary-table td:first-child a { color: var(--fg-1); font-weight: var(--font-weight-medium); }
+/* A link is the cell's whole line, so its ring sits inside the cell instead of under the cell's clip. */
+.anniversary-table td a { display: block; overflow: hidden; color: inherit; text-decoration: none; text-overflow: ellipsis; }
+.anniversary-table td a:focus-visible { outline-offset: -2px; }
+.anniversary-table td a:hover { text-decoration: underline; }
+.anniversary-table tbody tr:hover td { background-color: var(--hover); }
+.anniversary-table :is(th, td):last-child { text-align: end; font-variant-numeric: tabular-nums; }
+
+/* Phone: tabs above a grouped list of two-line rows, and a record in a bottom sheet. */
+#directoryPhoneTabs:empty { display: none; }
+@media (max-width: 760px), (hover: none) and (pointer: coarse) and (max-width: 1023px) {
+  .directory-page #appLayout > #appSheet:has(.directory-band) {
+    min-block-size: calc(100dvh - var(--layout-bottom));
+    grid-template-rows: 52px auto minmax(0, 1fr) 32px;
+  }
+  .directory-page #appMainSlot { overflow: visible; }
+  /* The phone scrolls the page: a focused row clears the sticky group heading above and the navigation below. */
+  html:has(> body.directory-page) { scroll-padding-block: calc(52px + 32px + var(--space-2)) calc(var(--layout-bottom) + var(--space-2)); }
+  .directory-page #appToolsSlot { max-block-size: none; }
+  #recordPaneToggle, #addRecord { display: none; }
+  body[data-directory-tab="anniversaries"] #appToolsSlot > .directory-band { display: none; }
+  /* Owner and Group by on the first line; search, Filter and the count on the second; chips on a third. */
+  .directory-page #appToolsSlot > .directory-band {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
     gap: var(--space-2);
-    min-height: 0;
-    padding: var(--space-3);
-    border-radius: 0;
-    box-shadow:
-      var(--hairline-width) 0 0 var(--clients-edge),
-      0 var(--hairline-width) 0 var(--clients-edge),
-      var(--hairline-width) var(--hairline-width) 0 var(--clients-edge);
+    padding-block: var(--space-1);
   }
-  & #directoryTiles a.directory-tile:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
-  & #directoryTiles .tile-head { flex-wrap: nowrap; align-items: start; }
-  & #directoryTiles .tile-name { flex: 1; font-size: var(--font-size-2); }
-  & #directoryTiles .tile-count { font-size: var(--font-size-3); line-height: 1; }
-  & #directoryTiles .tile-n { min-width: 0; text-align: left; }
-  & #directoryTiles .record-empty { padding: var(--space-3); }
-  /* A failed read says so beside a warning edge, so it never reads as an empty directory. */
-  & :is(#directoryTiles, #listRegion) .record-empty[role="alert"] { border: var(--hairline-width) solid color-mix(in srgb, var(--status-warn) 45%, var(--surface-1)); background: color-mix(in srgb, var(--status-warn) 7%, var(--surface-1)); border-radius: var(--radius-2); }
-
-  /* Search, status counts and selection carry a 3:1 edge; a chosen count adds a ring in the text color, not a tint alone. */
-  & #searchInput { border-color: var(--clients-edge); }
-  & #searchInput::placeholder { color: var(--fg-muted); }
-  & .filter-count { border-color: var(--clients-edge); }
-  & .filter-count[aria-pressed="true"] { border-color: var(--fg); background: var(--surface-3); color: var(--fg); box-shadow: inset 0 0 0 var(--hairline-width) var(--fg); }
-  & [data-retry] { border-color: var(--clients-edge); }
-  & .record-row.selected { box-shadow: inset 0 0 0 var(--hairline-width) var(--fg-muted); }
-  & .record-item > [data-quick-menu] { color: var(--fg-muted); }
-
-  /* The card's controls hold 3:1 edges too; a light accent fill is too pale for its edge, so a primary is outlined. */
-  & #recordPanel :is(.action:not(.primary-action), .client-deal-add) { border-color: var(--clients-edge); }
-  & #recordPanel .record-panel-actions:popover-open { border-color: var(--clients-edge); }
-  & :is(#recordPanel, dialog.party-editor) :is(input:not([type="checkbox"], [type="radio"]), select, textarea):not([aria-invalid="true"]) { border-color: var(--clients-edge); }
-  & dialog.party-editor button { border-color: var(--clients-edge); }
-  & :is(#recordPanel .primary-action, dialog.party-editor .party-submit) { border-color: var(--accent-ink); }
-  /* A Shift+Tab back up the card stops below its pinned head. */
-  & #recordPanel { scroll-padding-block-start: calc(var(--record-head-height, 0px) + var(--space-2)); }
-
-  /* Each pane's fold: a hairline that stays in layout and shows only while more waits below, so it never shifts a row. */
-  & :is(#directoryTiles, #listRegion, #recordPanel)::after {
-    content: "";
-    position: sticky;
-    bottom: 0;
-    z-index: 3;
-    display: block;
-    flex: none;
-    height: 0;
-    margin-block-start: calc(-1 * var(--hairline-width));
-    border-block-start: var(--hairline-width) solid var(--fg-quiet);
-    visibility: hidden;
-    pointer-events: none;
+  #scopeSwitch { grid-row: 1; grid-column: 1; justify-self: start; }
+  .directory-group { grid-row: 1; grid-column: 2 / -1; justify-self: end; }
+  #groupByLabel { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .directory-search { grid-row: 2; grid-column: 1; }
+  #filterButton { grid-row: 2; grid-column: 2; }
+  .directory-count { grid-row: 2; grid-column: 3; margin: 0; }
+  #vendorTerritories { grid-row: 3; grid-column: 1 / -1; }
+  .directory-chips { grid-row: 4; grid-column: 1 / -1; }
+  .directory-page #appToolsSlot #searchInput { inline-size: 100%; block-size: 44px; }
+  :is(#scopeSwitch, #groupBy) .v2-segment, #filterButton, #vendorTerritoryPicker { min-block-size: 44px; padding-inline: var(--space-2); }
+  :is(#filterMenu, #vendorTerritoryList) .v2-menu-item { min-block-size: 44px; }
+  #directoryPhoneTabs { display: flex; padding: var(--space-1) var(--space-4) var(--space-2); box-shadow: inset 0 -1px 0 var(--line-1); }
+  #directoryPhoneTabs .v2-tab { min-block-size: 44px; padding-inline: var(--space-2); }
+  .business-shell { display: block; }
+  .business-body { display: block; }
+  #listRegion, .directory-anniversaries:not([hidden]), .anniversary-scroll { overflow: visible; padding-inline: var(--space-1); }
+  .record-list > .list-head { display: none; }
+  .record-list > li { grid-template-columns: minmax(0, 1fr); }
+  .group-heading { inset-block-start: 52px; padding-inline: var(--space-3); }
+  .record-list > li { padding-inline: var(--space-3); }
+  /* The row link stays one focusable box: line one is the name, line two the type, owner and last update or contact. */
+  .record-list > .record-item, .record-list:has(.directory-select) > .record-item {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    column-gap: var(--space-2);
+    min-block-size: 52px;
   }
-  & #recordPanel::after { margin-inline: calc(-1 * var(--space-4)); }
+  .record-list:has(.directory-select) > .record-item { grid-template-columns: 24px minmax(0, 1fr) 44px; }
+  .record-list > .record-item > .record-row {
+    grid-column: 1;
+    grid-template-columns: minmax(0, max-content) minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    column-gap: var(--space-2);
+    padding-block: var(--space-1);
+  }
+  .record-list:has(.directory-select) > .record-item > .record-row { grid-column: 2; }
+  .record-row > .row-head { grid-area: 1 / 1 / 2 / 4; }
+  .record-row > :is([data-fact="Type"], .row-owner, .row-updated, .contact-note) { grid-row: 2; font-size: var(--font-size-small); }
+  .record-row > .row-owner { color: var(--fg-3); }
+  .record-row > [data-fact="Type"]:has(.fact-value:not(:empty)) + .row-owner:not(:empty)::before { content: "· "; }
+  .record-row > :is(.row-updated, .contact-note) { grid-column: 3; justify-self: end; }
+  .record-row > [data-fact="Relationship"] { display: none; }
+  .record-item > .client-deals { display: none; }
+  .record-item > [data-quick-menu] { grid-column: -2; inline-size: 44px; block-size: 44px; }
+  .record-item:has(> .record-row:focus-visible) { outline-offset: -2px; }
+  /* On a phone the whole row is the link, so its label rows stay readable when they wrap. */
+  .record-row > .row-head .row-name { white-space: nowrap; }
+  #recordSheet :is(.v2-pane-band, .v2-pane-actions) .v2-btn { min-block-size: 44px; }
+  #recordSheet .v2-pane-actions:not([hidden]) { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .anniversary-table, .anniversary-table tbody { display: block; }
+  .anniversary-table thead { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .anniversary-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-3); min-block-size: 44px; padding: var(--space-2) var(--space-3); }
+  .anniversary-table td { block-size: auto; grid-column: 1; padding: 0; white-space: normal; }
+  .anniversary-table td:nth-child(2), .anniversary-table td:nth-child(3) { font-size: var(--font-size-small); }
+  .anniversary-table td:last-child { grid-area: 1 / 2 / span 3; font-size: var(--font-size-small); }
+  .anniversary-table a { display: inline-flex; align-items: center; min-block-size: 44px; }
 }
 
-/* Every table row is one line: a long name or fact shortens, and the full one is on the client's card. */
-@container (min-width: 36rem) {
-  body[data-directory="clients"] .record-row :is(.row-head, .row-fact) { min-width: 0; }
-  body[data-directory="clients"] .record-row :is(.row-name, .fact-value) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-/* Between the narrow table and a wide one, Client type and Updated step aside so the other columns keep their words. */
-@container (52rem <= width < 60rem) {
-  body[data-directory="clients"]:not([data-card-open]) #recordList { grid-template-columns: minmax(11rem, 1.4fr) 7rem minmax(0, 1fr) minmax(0, 1.6fr) minmax(0, 1fr) max-content; }
-  body[data-directory="clients"]:not([data-card-open]) #recordList[data-in-category] { grid-template-columns: minmax(11rem, 1.4fr) 7rem minmax(0, 1.6fr) minmax(0, 1fr) max-content; }
-  body[data-directory="clients"]:not([data-card-open]) :is([data-fact="Client type"], .row-updated) { display: none; }
-  body[data-directory="clients"]:not([data-card-open]) [data-fact="Territory"] { grid-column: calc(var(--deal) + 1); }
-  body[data-directory="clients"]:not([data-card-open]) :is(.record-row, .list-head) .row-owner { grid-area: 1 / calc(var(--deal) + 2); }
-}
-
-/*
- * Computer: the shell is the surface and its search row the bar. The tiles or the table fill the rest; an open card is
- * the surface's right pane on a hairline seam, beside a table that keeps its one-line rows.
- */
-@media (min-width: 1024px) {
-  body[data-directory="clients"]:not([data-record-view="page"]) {
-    /* Wide enough for a client's deals at 1024, never so wide the table loses its name column. */
-    --clients-card: clamp(340px, 30vw, 420px);
-    /* An opened deal needs its width, so the card gives way to its narrowest. */
-    &:has(.result-column > .client-deal-stage:not(:empty)) { --clients-card: 340px; }
-
-    & .app-layout-main { display: flex; flex-direction: column; overflow: clip; padding-block-start: var(--space-3); padding-inline-end: var(--pad); }
-    & .business-shell {
-      flex: 1;
-      flex-flow: column nowrap;
-      align-items: stretch;
-      gap: 0;
-      min-height: 0;
-      border: var(--hairline-width) solid var(--hairline);
-      border-radius: var(--panel-radius);
-      background: var(--surface-1);
-      overflow: clip;
-    }
-    & .business-shell > * { flex: none; margin: 0; }
-    & .search-dock.glass {
-      position: static;
-      flex-wrap: nowrap;
-      gap: var(--space-2);
-      /* The search starts where a row's text does. */
-      padding: var(--space-1) var(--space-3);
-      border-block-end: var(--hairline-width) solid var(--hairline);
-      background: transparent;
-    }
-    & .search-dock .field-search { flex: 0 0 16rem; }
-    /* The counts keep one line and slide sideways; a hairline fold marks counts past the row's edge. */
-    & #tableFilters {
-      container-type: scroll-state;
-      flex: 0 1 auto;
-      flex-wrap: nowrap;
-      gap: var(--space-1);
-      min-width: 0;
-      margin: 0;
-      padding: 3px 0 3px 3px;
-      overflow: auto hidden;
-      overscroll-behavior-x: contain;
-      scrollbar-width: none;
-    }
-    & #tableFilters::-webkit-scrollbar { display: none; }
-    & #tableFilters > button { flex: none; }
-    & #tableFilters::after {
-      content: "";
-      position: sticky;
-      right: 0;
-      z-index: 1;
-      flex: none;
-      align-self: stretch;
-      width: var(--space-4);
-      margin-inline-start: calc(-1 * var(--space-4));
-      border-inline-end: var(--hairline-width) solid var(--fg-quiet);
-      background: var(--surface-1);
-      visibility: hidden;
-    }
-    @container scroll-state(scrollable: inline-end) {
-      & #tableFilters::after { visibility: visible; }
-    }
-    & #noticeRegion { padding: var(--space-2); border-block-end: var(--hairline-width) solid var(--hairline); }
-    & #noticeRegion:empty { display: none; }
-
-    & .business-body { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr); min-height: 0; anchor-name: --clients-body; }
-    /* The card lives at the page's end (the shell moves it there), so it docks onto the space the table leaves it. */
-    &[data-card-open] .business-body { padding-inline-end: var(--clients-card); }
-    & .result-column { display: flex; flex-direction: column; gap: 0; min-width: 0; min-height: 0; container-type: inline-size; }
-    & :is(#directoryTiles:not([hidden]), .list-region) {
-      container-type: scroll-state;
-      flex: 1;
-      min-height: 0;
-      overflow: hidden auto;
-      overscroll-behavior: contain;
-      scrollbar-width: none;
-    }
-    & :is(#directoryTiles, .list-region)::-webkit-scrollbar { display: none; }
-    /* A row reached by Shift+Tab stops below the pinned column names. */
-    & .list-region { scroll-padding-block-start: calc(var(--space-6) + var(--hairline-width)); }
-    & .list-head { top: 0; background: var(--surface-1); }
-    & .record-row { min-height: 33px; padding-block: 6px; }
-    & #scrollSentinel { height: 0; margin: 0; }
-    /* An opened deal takes the table's place inside the surface and scrolls both ways itself. */
-    & .result-column > .client-deal-stage:not(:empty) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
-    & .client-deal-opened { flex: 1; height: auto; min-height: 0; border-radius: 0; overscroll-behavior: contain; }
-
-    /* An open card is the surface's right pane: its head stays put while its sections scroll. */
-    &.has-app-layout aside#recordPanel.record-card {
-      container-type: scroll-state;
-      position-anchor: --clients-body;
-      inset: anchor(top) anchor(right) anchor(bottom) auto;
-      width: var(--clients-card);
-      min-height: 0;
-      max-height: none;
-      padding: 0 var(--space-4);
-      border: 0;
-      border-inline-start: var(--hairline-width) solid var(--hairline);
-      border-radius: 0 0 var(--panel-radius) 0;
-      box-shadow: none;
-      transform: none;
-      overflow: hidden auto;
-      overscroll-behavior: contain;
-      scrollbar-width: none;
-    }
-    & #recordPanel::-webkit-scrollbar { display: none; }
-    & .record-card .record-panel-head { margin-block-end: var(--space-4); padding-block: var(--space-2); }
-    & .record-card .record-panel-body { padding-block-end: var(--space-4); }
-
-    @container scroll-state(scrollable: bottom) {
-      & :is(#directoryTiles, #listRegion, #recordPanel)::after { visibility: visible; }
-    }
-  }
-}
-
-/* Below a computer the page scrolls: the tiles keep their own frame and the counts one sideways row. */
-@media (width < 1024px) {
-  body[data-directory="clients"]:not([data-record-view="page"]) {
-    & #directoryTiles:not([hidden]) {
-      border: var(--hairline-width) solid var(--clients-edge);
-      border-radius: var(--panel-radius);
-      background: var(--surface-1);
-      overflow: clip;
-    }
-    & #directoryTiles::after { display: none; }
-    & #tableFilters { flex-wrap: nowrap; padding: 3px 0 3px 3px; overflow: auto hidden; scrollbar-width: none; }
-    & #tableFilters > button { flex: none; }
-    /* A short, turned screen keeps its rows in reach: nothing above the list stays pinned. */
-    @media (height <= 500px) {
-      & :is(.search-dock, .list-head) { position: static; }
-    }
-  }
-}
-@media (max-width: 767px) {
-  body[data-directory="clients"]:not([data-record-view="page"]) {
-    & #directoryTiles .directory-tile-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-    & #directoryTiles .tile-head { flex-wrap: wrap; }
-    & #directoryTiles .tile-name { flex: 0 1 auto; }
-    & .field-search { max-width: none; }
-  }
-}
-
-/* A small window or tablet opens the card as a drawer over the list, with Back to return (the phone's takes the screen). */
-@media (768px <= width < 1024px) {
-  body[data-directory="clients"]:not([data-record-view="page"]) {
-    &.has-app-layout aside#recordPanel.record-card {
-      inset: 0 0 0 auto;
-      width: min(28rem, 100%);
-      max-height: none;
-      padding-block-end: calc(var(--layout-bottom, 0px) + var(--space-4));
-      border-block: 0;
-      border-inline-end: 0;
-      border-radius: 0;
-    }
-    /* An opened deal takes the screen, so the drawer steps aside until its Back. */
-    &.has-app-layout:has(.result-column > .client-deal-stage:not(:empty)) aside#recordPanel.record-card { display: none; }
-    & .record-card .panel-back { display: inline-flex; grid-row: 1; align-items: center; justify-self: start; min-height: var(--touch); color: var(--fg-muted); font-size: var(--font-size-2); text-decoration: none; }
-    & .record-card .panel-back::before { content: "‹" / ""; margin-inline-end: var(--space-2); font-size: var(--font-size-3); }
-  }
-}
-
-/* Every control on the tiles, the list and the card is a full touch target on a touch screen. */
-@media (hover: none) and (pointer: coarse) and (width < 1024px) {
-  body[data-directory="clients"]:not([data-record-view="page"]) {
-    & :is(#directoryTiles a.directory-tile, #searchInput, .filter-count, [data-retry]) { min-height: var(--touch); }
-    & .record-item > .client-deals a { display: inline-flex; align-items: center; min-height: var(--touch); }
-    & #recordPanel :is(button, summary, select, input:not([type="checkbox"], [type="radio"]), textarea, .action, .panel-back) { min-width: var(--touch); min-height: var(--touch); }
-    & #recordPanel a:not(.action, .panel-back) { display: inline-flex; align-items: center; min-height: var(--touch); }
-  }
+@media (prefers-reduced-motion: reduce) {
+  .record-item { transition: none; }
 }

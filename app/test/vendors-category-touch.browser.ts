@@ -44,7 +44,13 @@ for (const [width, height] of [
     t.after(() => server.stop());
     const browser = await chromium.launch();
     t.after(() => browser.close());
-    const page = await browser.newPage({ viewport: { width, height }, hasTouch: true, isMobile: width < 900 });
+    // Popovers measure at rest, not mid-way through their opening fade.
+    const page = await browser.newPage({
+      viewport: { width, height },
+      hasTouch: true,
+      isMobile: width < 900,
+      reducedMotion: "reduce",
+    });
     // The production switch that shows territory tiles marks the page itself.
     await page.route(
       (url) => url.pathname === "/vendors",

@@ -41,10 +41,15 @@ for (const width of [390, 1280]) {
     await empty.waitFor();
     assert.equal(await panel.textContent(), "No closing anniversaries in the next 30 days.");
     assert.equal(await empty.evaluate((node) => getComputedStyle(node).textAlign), "center");
-    assert.equal(await page.locator("#main").getByRole("button").count(), 0, "no Show or Hide button");
-    const title = page.locator(".app-layout-center").getByText("Closing anniversaries", { exact: true });
-    assert.equal(await title.count(), 1, "the title shows once");
-    assert.equal(await title.evaluate((node) => node.tagName), "H1");
+    await page.waitForURL(/\/clients\?tab=anniversaries/);
+    assert.equal(await page.locator("#clientAnniversaries").getByRole("button").count(), 0, "no Show or Hide button");
+    assert.equal(
+      await page.getByRole("heading", { level: 1 }).textContent(),
+      "Clients",
+      "the old address opens the Clients tab",
+    );
+    const tab = page.getByRole("button", { name: "Closing anniversaries", exact: true });
+    assert.equal(await tab.getAttribute("aria-pressed"), "true", "the tab names the view once");
   });
 
   for (const [known, answer, line] of [

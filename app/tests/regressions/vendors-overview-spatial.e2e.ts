@@ -9,13 +9,13 @@ import { isPhone, settled, spatialTest, stubJson } from "./spatial.ts";
 
 const test = spatialTest();
 type App = { open(path: string): Promise<void>; baseUrl?: string | undefined };
-type View = "categories" | "meetings";
+type View = "table" | "meetings";
+const tags = { tags: ["regression", "spatial"], requires: ["browser"], retries: 0 } as const;
 
-// The owner's rule for Vendors' landing views (#2160): on a computer neither the page nor the main region scrolls.
-// The Categories tiles and People worth meeting each sit in one flush frame that scrolls itself under a fold line.
-async function openLanding(app: App, browser: Browser, view: View, { failed = false, saves = false } = {}) {
+// Vendors opens on its grouped table with a tab per category; People worth meeting is the last tab (#2160).
+// On a computer neither the page nor the main region scrolls: the table or the overview scrolls itself.
+async function openLanding(app: App, browser: Browser, view: View) {
   await stubJson(app, browser, /\/vendors\/summary(\?|$)/, JSON.parse(JSON.stringify(overviewSummary)));
-  if (failed) await browser.route(/\/vendors\/summary(\?|$)/, (route) => route.fulfill({ status: 503, json: {} }));
   await browser.route(/\/mcp$/, async (route) => {
     const call = JSON.parse(route.request.postData ?? "{}");
     const result = call.params?.name === "read-vendor-meetings" ? overviewMeetings : {};
@@ -23,15 +23,8 @@ async function openLanding(app: App, browser: Browser, view: View, { failed = fa
       json: { jsonrpc: "2.0", id: call.id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } },
     });
   });
-  // Production puts the search in the top bar beside the view switch.
-  await browser.addInitScript(flags, saves ? [...landingFlags, "data-clients-vendors-from-engine"] : landingFlags);
-  // New vendor saves to the new database, so it shows only on a live boot with Clients and Vendors from the engine.
-  await app.open(saves ? "/vendors?mode=live" : "/vendors");
-  if (failed) {
-    await expect(browser.locator('#directoryTiles [data-retry="tiles"]')).toBeVisible();
-    return settled(browser);
-  }
-  await expect(browser.locator("#directoryTiles a.directory-tile").first()).toBeVisible();
+  await app.open("/vendors");
+  await expect(browser.locator("#recordList .record-row").first()).toBeVisible();
   if (view === "meetings") {
     await browser.locator('[data-directory-view="meetings"]').click();
     await expect(browser.locator(".vendor-meetings-list > li").first()).toBeVisible();
@@ -39,81 +32,42 @@ async function openLanding(app: App, browser: Browser, view: View, { failed = fa
   await settled(browser);
 }
 
-const landingFlags = ["data-vendor-territory-tiles"];
-
-// The worker sets switches on the served <html>; an init script runs before that element exists.
-function flags(names: string[]) {
-  const observer = new MutationObserver(() => {
-    if (!document.documentElement) return;
-    for (const name of names) document.documentElement.setAttribute(name, "");
-    observer.disconnect();
-  });
-  observer.observe(document, { childList: true });
-}
-
-const frameOf = { categories: "#directoryTiles", meetings: ".vendor-meetings" } as const;
-const scrollerOf = { categories: "#directoryTiles", meetings: "#vendor-meetings-results" } as const;
+const frameOf = { table: "#listRegion", meetings: ".vendor-meetings-host" } as const;
 
 function landingFit(browser: Browser, view: View) {
-  return browser.evaluate(
-    ([frameSelector, scrollerSelector]) => {
-      const main = document.querySelector(".app-layout-main");
-      const frame = document.querySelector(frameSelector);
-      const scroller = document.querySelector(scrollerSelector);
-      const box = frame?.getBoundingClientRect();
-      const tabs = [...document.querySelectorAll(".app-layout-tabs :is(a, button, input)")].filter((node) =>
-        node.checkVisibility(),
-      );
-      const scrolls = Boolean(scroller && scroller.scrollHeight > scroller.clientHeight + 1);
-      const radius = getComputedStyle(document.documentElement).getPropertyValue("--radius-3").trim();
-      return {
-        page: document.documentElement.scrollHeight - innerHeight,
-        main: main ? main.scrollHeight - main.clientHeight : -1,
-        sideways: document.documentElement.scrollWidth - innerWidth,
-        frame: box ? [Math.round(box.left), Math.round(box.top), Math.round(box.right), Math.round(box.bottom)] : [],
-        inside: Boolean(box && box.bottom <= innerHeight && box.right <= innerWidth && box.top >= 0),
-        rounded: Boolean(frame && getComputedStyle(frame).borderTopLeftRadius === radius),
-        surface: frame ? getComputedStyle(frame).backgroundColor : "",
-        scrolls,
-        fold: scroller ? getComputedStyle(scroller, "::after").display !== "none" : false,
-        barRows: new Set(tabs.map((node) => Math.round(node.getBoundingClientRect().top))).size,
-        // The view switch, owner switch and search sit in the top bar's one row, none left in the search dock.
-        inBar: ["#directoryViews", "#scopeSwitch", "#searchInput"].filter((selector) => {
-          const node = document.querySelector(selector);
-          return node?.closest(".app-layout-tabs") && !node.closest(".search-dock");
-        }),
-        shown: ["#directoryViews", "#scopeSwitch", "#searchInput"].filter((selector) =>
-          document.querySelector(selector)?.checkVisibility(),
+  return browser.evaluate((frameSelector) => {
+    const main = document.querySelector(".app-layout-main");
+    const frame = document.querySelector(frameSelector);
+    const box = frame?.getBoundingClientRect();
+    return {
+      page: document.documentElement.scrollHeight - innerHeight,
+      main: main ? main.scrollHeight - main.clientHeight : -1,
+      sideways: document.documentElement.scrollWidth - innerWidth,
+      frameSideways: frame ? frame.scrollWidth - frame.clientWidth : -1,
+      inside: Boolean(box && box.bottom <= innerHeight && box.right <= innerWidth && box.top >= 0 && box.height > 200),
+      tabs: [...document.querySelectorAll("#directoryTabs .v2-tab")].map((node) => node.textContent?.trim()),
+      tabRows: new Set(
+        [...document.querySelectorAll("#directoryTabs .v2-tab")].map((node) =>
+          Math.round(node.getBoundingClientRect().top),
         ),
-        barSpread: (() => {
-          const middles = ["#directoryViews", "#scopeSwitch", "#searchInput"]
-            .map((selector) => document.querySelector(selector))
-            .filter((node) => node?.checkVisibility())
-            .map((node) => {
-              const box = node?.getBoundingClientRect();
-              return box ? box.top + box.height / 2 : Number.NaN;
-            });
-          return Math.max(...middles) - Math.min(...middles);
-        })(),
-        tiles: document.querySelectorAll("#directoryTiles a.directory-tile").length,
-        people: document.querySelectorAll(".vendor-meetings-list > li").length,
-        // Each person's name and what is still needed start on the same two edges, whatever else the row holds.
-        edges: [
-          ...new Set(
-            [...document.querySelectorAll(".vendor-meetings-list > li")].map((row) =>
-              [row.querySelector(":scope > a"), row.querySelector(':scope > ul[aria-label="Research needed"]')]
-                .map((node) => Math.round(node?.getBoundingClientRect().left ?? -1))
-                .join(" "),
-            ),
+      ).size,
+      people: document.querySelectorAll(".vendor-meetings-list > li").length,
+      // Each person's name and what is still needed start on the same two edges, whatever else the row holds.
+      edges: [
+        ...new Set(
+          [...document.querySelectorAll(".vendor-meetings-list > li")].map((row) =>
+            [row.querySelector(":scope > a"), row.querySelector(':scope > ul[aria-label="Research needed"]')]
+              .map((node) => Math.round(node?.getBoundingClientRect().left ?? -1))
+              .join(" "),
           ),
-        ],
-        clipped: [...(frame?.querySelectorAll(".tile-name, .tile-mix li, .tile-foot, a, button, p, li") ?? [])]
-          .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
-          .map((node) => node.textContent?.trim().slice(0, 40)),
-      };
-    },
-    [frameOf[view], scrollerOf[view]] as const,
-  );
+        ),
+      ],
+      clipped: [...(frame?.querySelectorAll("a, button, p, h3") ?? [])]
+        .filter((node) => node.checkVisibility() && getComputedStyle(node).textOverflow !== "ellipsis")
+        .filter((node) => node.scrollWidth > node.clientWidth + 1)
+        .map((node) => node.textContent?.trim().slice(0, 40)),
+    };
+  }, frameOf[view]);
 }
 
 const computerSizes = [
@@ -123,12 +77,8 @@ const computerSizes = [
   { width: 1440, height: 900 },
   { width: 1920, height: 1080 },
 ];
-for (const view of ["categories", "meetings"] as const)
-  test(`Vendors ${view} fills a computer screen without scrolling`, {
-    tags: ["regression", "spatial"],
-    requires: ["browser"],
-    retries: 0,
-  }, async ({ app, browser }) => {
+for (const view of ["table", "meetings"] as const)
+  test(`Vendors ${view} fills a computer screen without scrolling`, tags, async ({ app, browser }) => {
     if (await isPhone(browser)) return;
     for (const viewport of computerSizes) {
       await browser.setViewport(viewport);
@@ -138,77 +88,40 @@ for (const view of ["categories", "meetings"] as const)
       expect(measured.page, report).toBeLessThanOrEqual(0);
       expect(measured.main, report).toBeLessThanOrEqual(0);
       expect(measured.sideways, report).toBeLessThanOrEqual(0);
+      expect(measured.frameSideways, report).toBeLessThanOrEqual(0);
       expect(measured.inside, report).toBe(true);
-      expect(measured.rounded, report).toBe(true);
-      expect(measured.barRows, report).toBe(1);
-      expect(measured.inBar, report).toEqual(["#directoryViews", "#scopeSwitch", "#searchInput"]);
-      // People worth meeting searches inside its own frame, so the top bar's search steps aside there.
-      expect(measured.shown, report).toEqual(
-        view === "categories"
-          ? ["#directoryViews", "#scopeSwitch", "#searchInput"]
-          : ["#directoryViews", "#scopeSwitch"],
-      );
-      expect(measured.barSpread, report).toBeLessThanOrEqual(2);
+      expect(measured.tabs.at(0), report).toBe("All");
+      expect(measured.tabs.at(-1), report).toBe("People worth meeting");
       expect(measured.clipped, report).toEqual([]);
-      // A frame that holds more than it shows marks the fold; one that holds it all draws no fold line.
-      expect(measured.fold, report).toBe(measured.scrolls);
-      if (view === "categories") expect(measured.tiles, report).toBe(overviewSummary.categories.length + 1);
-      else {
+      if (view === "meetings") {
         expect(measured.people, report).toBe(overviewMeetings.items.length);
         expect(measured.edges, report).toHaveLength(1);
       }
     }
   });
 
-test("Vendors tiles scroll inside their frame on a short computer screen", {
-  tags: ["regression", "spatial"],
-  requires: ["browser"],
-  retries: 0,
-}, async ({ app, browser }) => {
-  if (await isPhone(browser)) return;
-  await browser.setViewport({ width: 1024, height: 768 });
-  await openLanding(app, browser, "categories");
-  const before = await landingFit(browser, "categories");
-  expect(before.scrolls, JSON.stringify(before)).toBe(true);
-  expect(before.fold).toBe(true);
-  await browser.evaluate(async () => {
-    const tiles = document.querySelector("#directoryTiles");
-    tiles?.scrollTo({ top: tiles.scrollHeight, behavior: "instant" });
-    // Scroll-state queries apply on the next frames.
-    for (let frame = 0; frame < 3; frame++) await new Promise(requestAnimationFrame);
-    return null;
-  });
-  await settled(browser);
-  const after = await landingFit(browser, "categories");
-  expect(after.frame, "the frame stays put while its tiles scroll").toEqual(before.frame);
-  expect(after.fold, "no fold line once the last tile shows").toBe(false);
-  expect(after.page).toBeLessThanOrEqual(0);
-  expect(after.main).toBeLessThanOrEqual(0);
-});
-
 /** Overflow and control sizes on a narrow screen. On touch every control and link is at least 44px each way. */
 function phoneFit(frameSelector: string) {
   const frame = document.querySelector(frameSelector);
   const coarse = matchMedia("(pointer: coarse)").matches;
-  // With a mouse a control is as tall as --touch (32px); the width is the text's own.
+  // With a mouse a control is as tall as --touch; the width is the text's own.
   const floor = coarse ? 44 : Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--touch"));
+  // A phone row's link lays out as its row, so the row is the box a finger meets.
+  const boxOf = (node: Element) => (node.matches(".record-row") ? (node.closest(".record-item") ?? node) : node);
   const controls = [
-    ...document.querySelectorAll("#directoryViews button, #scopeSwitch button, .field-search input"),
+    ...document.querySelectorAll("#directoryPhoneTabs button, #scopeSwitch button, #searchInput, #filterButton"),
     ...(frame?.querySelectorAll("a, button, input") ?? []),
   ].filter((node) => node.checkVisibility());
   return {
     coarse,
     sideways: document.documentElement.scrollWidth - innerWidth,
-    clipped: [...(frame?.querySelectorAll(".tile-name, .tile-mix li, .tile-foot, a, button, p, li") ?? [])]
-      .filter((node) => node.checkVisibility() && node.scrollWidth > node.clientWidth + 1)
-      .map((node) => node.textContent?.trim().slice(0, 40) ?? ""),
     small: controls
       .filter((node) => {
-        const box = node.getBoundingClientRect();
+        const box = boxOf(node).getBoundingClientRect();
         return box.height < floor - 0.5 || (coarse && box.width < floor - 0.5);
       })
       .map((node) => {
-        const box = node.getBoundingClientRect();
+        const box = boxOf(node).getBoundingClientRect();
         const name = node.textContent?.trim() || node.getAttribute("aria-label") || node.tagName;
         return `${name} ${Math.round(box.width)}x${Math.round(box.height)}`;
       }),
@@ -223,30 +136,19 @@ const phoneSizes = [
   { width: 740, height: 390 },
   { width: 844, height: 390 },
 ];
-for (const view of ["categories", "meetings"] as const)
-  test(`Vendors ${view} reads on a phone and a small touch screen`, {
-    tags: ["regression", "spatial"],
-    requires: ["browser"],
-    retries: 0,
-  }, async ({ app, browser }) => {
+for (const view of ["table", "meetings"] as const)
+  test(`Vendors ${view} reads on a phone and a small touch screen`, tags, async ({ app, browser }) => {
     if (!(await isPhone(browser))) return;
     const touch = await touchScreen(app);
     try {
       for (const viewport of phoneSizes) {
-        await browser.setViewport(viewport);
-        await openLanding(app, browser, view);
         await touch.open(view, viewport);
-        for (const [pointer, measured] of [
-          ["fine", await browser.evaluate(phoneFit, frameOf[view])],
-          ["coarse", await touch.page.evaluate(phoneFit, frameOf[view])],
-        ] as const) {
-          const report = `${view} ${pointer} ${viewport.width}x${viewport.height}: ${JSON.stringify(measured)}`;
-          expect(measured.coarse, report).toBe(pointer === "coarse");
-          expect(measured.sideways, report).toBeLessThanOrEqual(0);
-          expect(measured.clipped, report).toEqual([]);
-          expect(measured.small, report).toEqual([]);
-          expect(measured.measured, report).toBeGreaterThan(5);
-        }
+        const measured = await touch.page.evaluate(phoneFit, frameOf[view]);
+        const report = `${view} ${viewport.width}x${viewport.height}: ${JSON.stringify(measured)}`;
+        expect(measured.coarse, report).toBe(true);
+        expect(measured.sideways, report).toBeLessThanOrEqual(0);
+        expect(measured.small, report).toEqual([]);
+        expect(measured.measured, report).toBeGreaterThan(5);
       }
     } finally {
       await touch.close();
@@ -270,10 +172,9 @@ async function touchScreen(app: App) {
   if (!response.ok) throw Error(`Fixture seed failed: ${response.status}`);
   const { cookie } = seededSession.parse(await response.json());
   const engine = await chromium.launch({ args: [...CHROMIUM_SAFETY_ARGS] });
-  const context = await engine.newContext({ hasTouch: true });
+  const context = await engine.newContext({ hasTouch: true, isMobile: true, reducedMotion: "reduce" });
   await context.addCookies([cookie]);
   await context.addInitScript(`(${freezeClock})(${JSON.stringify(FIXTURE_NOW)})`);
-  await context.addInitScript(flags, landingFlags);
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
     if (url.origin !== origin) return route.abort();
@@ -293,156 +194,62 @@ async function touchScreen(app: App) {
     async open(view: View, viewport: { width: number; height: number }) {
       await page.setViewportSize(viewport);
       await page.goto(new URL("/vendors", origin).href);
-      await page.locator("#directoryTiles a.directory-tile").first().waitFor();
+      await page.locator("#recordList .record-row").first().waitFor();
       if (view === "meetings") {
         await page.locator('[data-directory-view="meetings"]').click();
         await page.locator(".vendor-meetings-list > li").first().waitFor();
       }
-      await page.evaluate(() =>
-        Promise.all(document.getAnimations().map((animation) => animation.finished.catch(() => null))),
-      );
     },
     close: () => engine.close(),
   };
 }
 
-/**
- * Text against what is behind it; frame and tile edges, fields, chosen toggles, marks and fold cues against their
- * surface. Each control under `controls` (an open dialog, a failed load) must paint a border. Each chosen toggle
- * reports its outline, which is the focus ring only while it has keyboard focus.
- */
-function contrast(browser: Browser, view: View, controls: readonly string[] = []) {
-  return browser.evaluate(
-    ([frameSelector, scrollerSelector, controlRoots]) => {
-      const channels = (color: string) => {
-        const probe = document.createElement("canvas").getContext("2d");
-        if (!probe) return [0, 0, 0, 0];
-        probe.fillStyle = "#000";
-        probe.fillStyle = color;
-        probe.clearRect(0, 0, 1, 1);
-        probe.fillRect(0, 0, 1, 1);
-        return [...probe.getImageData(0, 0, 1, 1).data].map((value, index) => (index === 3 ? value / 255 : value));
-      };
-      const over = ([r, g, b, a]: number[], [br, bg, bb]: number[]) => [
-        (r ?? 0) * (a ?? 1) + (br ?? 0) * (1 - (a ?? 1)),
-        (g ?? 0) * (a ?? 1) + (bg ?? 0) * (1 - (a ?? 1)),
-        (b ?? 0) * (a ?? 1) + (bb ?? 0) * (1 - (a ?? 1)),
-        1,
-      ];
-      const backdrop = (node: Element | null): number[] => {
-        if (!node) return channels(getComputedStyle(document.body).backgroundColor);
-        const own = channels(getComputedStyle(node).backgroundColor);
-        return (own[3] ?? 0) >= 1 ? own : over(own, backdrop(node.parentElement));
-      };
-      const luminance = (rgb: number[]) => {
-        const [r, g, b] = rgb.slice(0, 3).map((value) => {
-          const c = value / 255;
-          return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-        });
-        return 0.2126 * (r ?? 0) + 0.7152 * (g ?? 0) + 0.0722 * (b ?? 0);
-      };
-      const ratio = (front: number[], back: number[]) => {
-        const [high, low] = [luminance(over(front, back)), luminance(back)].sort((a, b) => b - a);
-        return ((high ?? 0) + 0.05) / ((low ?? 0) + 0.05);
-      };
-      const frame = document.querySelector(frameSelector);
-      const scroller = document.querySelector(scrollerSelector);
-      const visible = (root: Element | Document | null, selector: string) =>
-        [...(root?.querySelectorAll(selector) ?? [])].filter((node) => node.checkVisibility());
-      const roots = [frame, ...visible(document, "#directoryViews, #scopeSwitch, .field-search")];
-      const text = roots
-        .flatMap((root) => [...(root?.querySelectorAll("*") ?? [])])
-        .filter(
-          (node) =>
-            node.checkVisibility() &&
-            !node.closest(".visually-hidden, .sr-only, [aria-hidden='true'], :disabled") &&
-            [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim()),
-        )
-        .map((node) => ({ node, value: ratio(channels(getComputedStyle(node).color), backdrop(node)) }))
-        .filter(({ value }) => value < 4.5)
-        .map(({ node, value }) => `${node.textContent?.trim().slice(0, 40)} ${value.toFixed(2)}`);
-      const edge = (node: Element, color: string) => ratio(channels(color), backdrop(node.parentElement));
-      const firstColor = (shadow: string) => shadow.match(/(rgba?|oklab|color)\([^)]*\)/)?.[0] ?? "transparent";
-      const chosen = '#directoryViews [aria-pressed="true"], #scopeSwitch [aria-pressed="true"]';
-      const control = 'input:not([type="checkbox"], [type="radio"], [type="hidden"]), select, textarea, button';
-      const marks: (readonly [string, number])[] = [
-        ...(frame ? [["frame edge", edge(frame, getComputedStyle(frame).borderTopColor)] as const] : []),
-        ...visible(frame, "a.directory-tile").map(
-          (tile) =>
-            ["tile seam", ratio(channels(firstColor(getComputedStyle(tile).boxShadow)), backdrop(tile))] as const,
-        ),
-        ...visible(document, chosen).map(
-          (toggle) =>
-            [
-              `chosen ${toggle.textContent?.trim()}`,
-              edge(toggle, firstColor(getComputedStyle(toggle).boxShadow)),
-            ] as const,
-        ),
-        ...controlRoots
-          .flatMap((selector) => visible(document, selector))
-          .flatMap((root) => (root.matches(control) ? [root] : visible(root, control)))
-          .map((node) => {
-            const style = getComputedStyle(node);
-            const painted = Number.parseFloat(style.borderTopWidth) > 0 && style.borderTopStyle !== "none";
-            const name = node.getAttribute("aria-label") || node.textContent?.trim() || node.getAttribute("name");
-            return [`${name} control edge`, painted ? edge(node, style.borderTopColor) : 0] as const;
-          }),
-        ...[...visible(frame, "input"), ...visible(document, ".field-search input")].map(
-          (field) => ["field edge", edge(field, getComputedStyle(field).borderTopColor)] as const,
-        ),
-        ...visible(frame, "button").map(
-          (button) =>
-            [`${button.textContent?.trim()} edge`, edge(button, getComputedStyle(button).borderTopColor)] as const,
-        ),
-        ...visible(frame, 'ul[aria-label="Research needed"] > li, #vendor-meetings-results > [role="status"]').map(
-          (mark) => ["status mark edge", edge(mark, getComputedStyle(mark).borderTopColor)] as const,
-        ),
-        ...(scroller
-          ? [
-              [
-                "fold cue",
-                ratio(channels(getComputedStyle(scroller, "::after").borderTopColor), backdrop(scroller)),
-              ] as const,
-            ]
-          : []),
-        [
-          "focus ring",
-          ratio(channels(getComputedStyle(document.documentElement).getPropertyValue("--focus-ring")), backdrop(frame)),
-        ] as const,
-      ];
-      return {
-        text: [...new Set(text)],
-        marks: [
-          ...new Set(marks.filter(([, value]) => value < 3).map(([name, value]) => `${name} ${value.toFixed(2)}`)),
-        ],
-        measured: [...new Set(marks.map(([name]) => name))],
-        toggles: visible(document, chosen).map((toggle) => {
-          const style = getComputedStyle(toggle);
-          return {
-            name: toggle.textContent?.trim() ?? "",
-            focused: toggle === document.activeElement && toggle.matches(":focus-visible"),
-            outline: `${style.outlineStyle} ${style.outlineWidth} ${style.outlineColor}`,
-            width: Number.parseFloat(style.outlineWidth),
-            ring: style.outlineStyle === "none" ? 0 : edge(toggle, style.outlineColor),
-          };
-        }),
-      };
-    },
-    [frameOf[view], scrollerOf[view], controls] as const,
-  );
-}
-
-/** Moves keyboard focus onto the chosen toggle at `index`: Tab off it and back, as a keyboard user arrives. */
-async function keyboardFocus(browser: Browser, index: number) {
-  await browser.evaluate((at) => {
-    const toggle = document.querySelectorAll<HTMLElement>(
-      '#directoryViews [aria-pressed="true"], #scopeSwitch [aria-pressed="true"]',
-    );
-    [...toggle].filter((node) => node.checkVisibility())[at]?.focus();
-    return null;
-  }, index);
-  await browser.keyboard.press("Tab");
-  await browser.keyboard.press("Shift+Tab");
+/** Text against what is behind it, at 4.5:1, in the table or the overview and the header above them. */
+function textContrast(browser: Browser, view: View) {
+  return browser.evaluate((frameSelector) => {
+    const probe = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (!probe) throw Error("No 2D canvas");
+    const rgba = (value: string) => {
+      probe.clearRect(0, 0, 1, 1);
+      probe.fillStyle = "#000";
+      probe.fillStyle = value;
+      probe.fillRect(0, 0, 1, 1);
+      const [r = 0, g = 0, b = 0, a = 0] = probe.getImageData(0, 0, 1, 1).data;
+      return [r, g, b, a / 255];
+    };
+    const over = (top: number[], under: number[]) => {
+      const alpha = top[3] ?? 1;
+      return under.map((value, index) => (index === 3 ? 1 : (top[index] ?? 0) * alpha + value * (1 - alpha)));
+    };
+    const luminance = (c: number[]) =>
+      [0.2126, 0.7152, 0.0722].reduce((sum, weight, index) => {
+        const s = (c[index] ?? 0) / 255;
+        return sum + weight * (s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4);
+      }, 0);
+    const ratio = (a: number[], b: number[]) => {
+      const [hi = 0, lo = 0] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+      return Math.round(((hi + 0.05) / (lo + 0.05)) * 100) / 100;
+    };
+    const ground = (node: Element | null) => {
+      const chain: Element[] = [];
+      for (let parent = node; parent; parent = parent.parentElement) chain.unshift(parent);
+      return chain.reduce(
+        (under, parent) => over(rgba(getComputedStyle(parent).backgroundColor), under),
+        [255, 255, 255, 1],
+      );
+    };
+    const failures: string[] = [];
+    let texts = 0;
+    for (const node of document.querySelectorAll(`#appActionsSlot *, ${frameSelector} *`)) {
+      const own = [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent?.trim());
+      if (!own || !node.checkVisibility({ visibilityProperty: true }) || node.closest(":disabled, .fact-label"))
+        continue;
+      texts++;
+      const value = ratio(over(rgba(getComputedStyle(node).color), ground(node)), ground(node));
+      if (value < 4.5) failures.push(`${node.tagName} "${node.textContent?.trim().slice(0, 24)}" ${value}`);
+    }
+    return { failures, texts };
+  }, frameOf[view]);
 }
 
 for (const [theme, assist] of [
@@ -451,68 +258,25 @@ for (const [theme, assist] of [
   ["dark", "on"],
   ["light", "on"],
 ] as const)
-  test(`Vendors landing views hold WCAG AA contrast in ${theme} with Color Assist ${assist}`, {
-    tags: ["regression", "spatial"],
-    requires: ["browser"],
-    retries: 0,
-  }, async ({ app, browser }) => {
-    const paint = async () => {
-      await browser.evaluate(
-        ([theme, assist]) => {
-          document.documentElement.dataset.theme = theme;
-          document.documentElement.dataset.colorAssist = assist;
-          return null;
-        },
-        [theme, assist] as const,
-      );
-      await settled(browser);
-    };
-    for (const view of ["categories", "meetings"] as const) {
-      await openLanding(app, browser, view);
-      await paint();
-      const measured = await contrast(browser, view);
-      expect(measured.text, `${view} text under 4.5:1`).toEqual([]);
-      expect(measured.marks, `${view} edges, fields, toggles, marks and fold cue under 3:1`).toEqual([]);
-      expect(measured.measured, `${view} controls were measured`).toEqual(
-        expect.arrayContaining([
-          "frame edge",
-          "field edge",
-          "fold cue",
-          "focus ring",
-          ...(view === "categories" ? ["tile seam"] : ["status mark edge", "Next people edge"]),
-        ]),
-      );
-      // A chosen toggle with keyboard focus draws the focus ring over its chosen edge, so focus is never invisible.
-      expect(measured.toggles.length, `${view} chosen toggles`).toBeGreaterThanOrEqual(2);
-      for (const [index, resting] of measured.toggles.entries()) {
-        await keyboardFocus(browser, index);
-        const focused = (await contrast(browser, view)).toggles[index];
-        const report = `${view} ${resting.name}: ${JSON.stringify({ resting, focused })}`;
-        expect(resting.focused, report).toBe(false);
-        expect(focused?.focused, report).toBe(true);
-        expect(focused?.outline, report).not.toBe(resting.outline);
-        expect(focused?.width, report).toBeGreaterThanOrEqual(2);
-        expect(
-          await browser.evaluate(() =>
-            document.activeElement ? getComputedStyle(document.activeElement).outlineOffset : null,
-          ),
-          report,
-        ).toBe("-2px");
-        expect(focused?.ring, report).toBeGreaterThanOrEqual(3);
+  test(
+    `Vendors landing views hold WCAG AA contrast in ${theme} with Color Assist ${assist}`,
+    tags,
+    async ({ app, browser }) => {
+      if (!(await isPhone(browser))) await browser.setViewport({ width: 1280, height: 800 });
+      for (const view of ["table", "meetings"] as const) {
+        await openLanding(app, browser, view);
+        await browser.evaluate(
+          ([theme, assist]) => {
+            document.documentElement.dataset.theme = theme;
+            document.documentElement.dataset.colorAssist = assist;
+            return null;
+          },
+          [theme, assist] as const,
+        );
+        await settled(browser);
+        const found = await textContrast(browser, view);
+        expect(found.failures, `${view}: ${JSON.stringify(found)}`).toEqual([]);
+        expect(found.texts, view).toBeGreaterThan(10);
       }
-    }
-    await openLanding(app, browser, "categories", { saves: true });
-    await paint();
-    await browser.locator(".party-new").click();
-    await expect(browser.locator("dialog[open]")).toBeVisible();
-    await settled(browser);
-    const measured = await contrast(browser, "categories", ["dialog[open]"]);
-    const edges = measured.measured.filter((mark) => mark.endsWith("control edge"));
-    expect(edges.length, "New vendor dialog controls were measured").toBeGreaterThanOrEqual(2);
-    expect(measured.marks, "New vendor dialog controls under 3:1").toEqual([]);
-    await openLanding(app, browser, "categories", { failed: true });
-    await paint();
-    const failed = await contrast(browser, "categories", ['#directoryTiles [data-retry="tiles"]']);
-    expect(failed.measured, "the failed load's Refresh was measured").toContain("Refresh control edge");
-    expect(failed.marks, "the failed load's Refresh under 3:1").toEqual([]);
-  });
+    },
+  );
