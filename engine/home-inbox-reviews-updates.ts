@@ -290,6 +290,11 @@ function updateText(
 	return {};
 }
 
+// The change view is a security barrier, so a per-row record match cannot use its index; one grouped scan serves every row.
+function latestChange(table: "home_update" | "home_mark") {
+	return sql`(select record, max(id) as id from change where table_name = ${sql.lit(table)} group by record)`;
+}
+
 export async function readHomeUpdates(
 	db: Transaction<DB>,
 	userId: string,
@@ -340,15 +345,10 @@ export async function readHomeUpdates(
 		) dashboard
 		left join property on property.id = u.property_id
 		left join home_mark m on (m.user_id, m.item_kind, m.item_id) = (u.user_id, 'home_update', u.id)
-		cross join lateral (
-			select max(id) as id from change
-			where table_name = 'home_update' and record = jsonb_build_object('id', u.id)
-		) update_change
-		cross join lateral (
-			select max(id) as id from change
-			where table_name = 'home_mark'
-				and record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
-		) mark_change
+		left join ${latestChange("home_update")} update_change
+			on update_change.record = jsonb_build_object('id', u.id)
+		left join ${latestChange("home_mark")} mark_change
+			on mark_change.record = jsonb_build_object('user_id', u.user_id, 'item_kind', 'home_update', 'item_id', u.id)
 		${pageFirst ? order : sql`${where} ${order} limit ${limit}`}
 	`.execute(db);
 	return rows.map((update) => {
